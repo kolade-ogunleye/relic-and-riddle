@@ -123,6 +123,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/graph_watch.py` | The Graph token's expiry and the Graph API version's sunset, watched (QF-34) |
 | `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
+| `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
 | `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and the build retimed (drawn faster, never past SPEED_MAX) or the beat lengthened when the reading does not fit (FX-MOTION F01). |
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
 | `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |

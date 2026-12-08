@@ -31,7 +31,7 @@ FONT_FILES = {"Anton": "Anton-Regular.ttf", "Montserrat": "Montserrat-Variable.t
               "IBM Plex Mono": "IBMPlexMono-SemiBold.ttf"}
 VARIABLE_WEIGHTS = {"Montserrat": 600, "Cinzel": 700}  # SemiBold labels; Bold display serif for titles (art direction, 2026-10-24)
 # Static families: one file per weight. IBM Plex Mono 2.5.0 (OFL 1.1, fonts/license_evidence.json) is the data font
-# from 2026-10-29 (visual critic round 4): figures, units beside a figure, scale bars, photo credits. Fixed-pitch,
+# from 2026-10-29 (visual critic round 4): figures, units beside a figure, photo credits. Fixed-pitch,
 # so a count-up's digits hold their place, with a plain zero (JetBrains Mono's dotted one reads as code).
 STATIC_WEIGHTS = {"IBM Plex Mono": {500: "IBMPlexMono-Medium.ttf", 600: "IBMPlexMono-SemiBold.ttf"}}
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")
@@ -650,9 +650,7 @@ def run_unit_forms(narration: str) -> dict:
     """{unit_key: (singular, plural) or the abbreviation} for EVERY unit of the table: the run's ONE form per unit
     (UNIT_FORM_RULE). A unit the narration writes takes the narration's first form, in its own spelling; any other
     unit is spelled (legibility: a spelled unit reads at a glance), in the narration's metric spelling (metre where it
-    writes "-metre", else meter).
-    Exempt (lander ruling on round 11b-2): the map scale bar (graphics.scale_bar). It is a cartographic ruler, and its
-    KM / MI labels are the ruler's axis labels in both systems, not the run's prose form of a unit."""
+    writes "-metre", else meter)."""
     if not (narration or "").strip():
         return {}         # no narration (a caller without the run): no run form, the variant rule alone
     metre = bool(_re_mod.search(r"metres?\b", narration or "", _re_mod.IGNORECASE))
@@ -1874,7 +1872,7 @@ def remeasure(layout, im: Image.Image, plates: Dict[str, List[TextPlate]]) -> No
 
 def spoken_system(narration: str, dimension: str = "length") -> Optional[str]:
     """The unit system ("metric" or "imperial") the narration speaks first for a dimension, None if it gives
-    none: a figure drawn without a figure to copy (a map's scale bar, 2026-10-29) is drawn in this system."""
+    none: a figure drawn without a figure to copy is drawn in this system."""
     for m in _FIGURE.finditer(narration or ""):
         info = _unit(m.group("unit"))
         if info and _figure_ok(m) and info[0] == dimension:

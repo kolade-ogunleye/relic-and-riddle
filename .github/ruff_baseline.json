@@ -472,9 +472,9 @@
   "src/graphics.py": {
    "B007": 9,
    "B023": 1,
-   "B905": 73,
+   "B905": 71,
    "E402": 10,
-   "E501": 118,
+   "E501": 113,
    "E731": 5,
    "E741": 5,
    "F841": 1
@@ -1333,7 +1333,7 @@
   },
   "tests/test_freeze_c8_maps16.py": {
    "B905": 2,
-   "E501": 7,
+   "E501": 3,
    "F401": 2
   },
   "tests/test_freeze_captions_2026_11_04.py": {
@@ -1362,7 +1362,6 @@
    "F401": 1
   },
   "tests/test_freeze_lane_a_c3.py": {
-   "E501": 2,
    "F401": 1
   },
   "tests/test_freeze_lane_d_c1.py": {
@@ -1694,7 +1693,7 @@
    "E501": 10
   },
   "tests/test_plan_review_2026_10_28.py": {
-   "E501": 3
+   "E501": 2
   },
   "tests/test_plate_form_c6.py": {
    "E501": 1,
@@ -2198,9 +2197,6 @@
   "tests/test_safe_zones.py": {
    "B905": 1,
    "E501": 11,
-   "F401": 1
-  },
-  "tests/test_scale_bar_2026_11_03.py": {
    "F401": 1
   },
   "tests/test_scale_graphic_2026_11_01.py": {

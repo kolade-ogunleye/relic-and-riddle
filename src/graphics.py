@@ -22,7 +22,7 @@ import re
 import subprocess
 import uuid
 import weakref
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from itertools import pairwise
@@ -51,7 +51,6 @@ from .typography import (
     get_font,
     plan_text,
     probe_text,
-    spoken_system,
     spoken_units,
     tracked_width,
 )
@@ -577,785 +576,8 @@ def record_contrast(out: Path, frame: Image.Image, plates: list[tuple[str, Any]]
     return record
 
 
-# Round 6 (2026-11-03): the dual-unit scale bar. One 3 px line (SCALE_LINE) cased 1 px in INK either side, a shared
-# zero tick 9 px up and down, the primary unit's end tick up and the secondary's down, each label right-aligned to
-# its own end tick (no "0"). Round 7 (coordinator R1, R2): the unit the narration speaks on top, KM without one (the
-# metric default for a global audience); the primary a 1-2-5 length (SCALE_SERIES x 10^n), the longest in the
-# orientation's range, and the bar is the primary's length; the secondary is a labelled tick on that same bar at its
-# nearest round value (SCALE_SECONDARY_SERIES) at least SCALE_MIN_SEP_PX and SCALE_MIN_SEP_SHARE short of the end,
-# never a second bar past it and never the same number, else it is dropped (logged).
-SCALE_SERIES = (1.0, 2.0, 5.0)            # the primary's lengths x 10^n (round 7, R2: 1.5 and 2.5 were in it)
-SCALE_STEPS = tuple(sorted({round(s * 10 ** n, 6) for s in SCALE_SERIES for n in range(-1, 5)}))
-SCALE_SECONDARY_SERIES = (1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0)   # the secondary tick's round values x 10^n
-SCALE_SECONDARY_STEPS = tuple(sorted({round(s * 10 ** n, 6) for s in SCALE_SECONDARY_SERIES for n in range(-1, 5)}))
-# coordinator ruling R10 (round 11): the primary bar 80-240 px on 9:16 and 100-300 px on 16:9 (150-230 and 180-280
-# before: most locator bars fell short of the floor and were logged out of range)
-SCALE_RANGE_TALL = (80.0, 240.0)     # px: the longer bar on 9:16
-SCALE_RANGE_WIDE = (100.0, 300.0)    # px: and on 16:9 (design px)
-SCALE_MIN_SEP_PX = 40.0              # px between the two end ticks
-SCALE_MIN_SEP_SHARE = 0.25           # and the share of the longer they differ by
-# the line, ticks and labels: brand.SCALE_LINE (#E8E3DA)
-SCALE_LINE_W = 3
-SCALE_CASE_W = 1
-SCALE_TICK = 9
-SCALE_LABEL_PX = 24                  # the data face (IBM Plex Mono) 600 on both orientations (freeze cycle 3, A-S2-3:
-#                                      ruling 3, the data face for rulers, axes and units; Montserrat 600 before)
-SCALE_LABEL_WEIGHT = 600
-SCALE_LABEL_TRACK = 0.0              # em (cycle 3: the mono face spaces itself; 0.08 was Montserrat's)
-SCALE_LABEL_AIR = 12                 # px from the line to the top label's baseline and the bottom label's cap top
-#                                      (freeze cycle 3: 8 put the bar's own light line inside its figures' measured
-#                                      10 px ring, "80 MI" planned 3.89:1 at a full halo; 12 keeps the line out of it)
-SCALE_LABEL_HALO = 0.75             # freeze cycle 3: 0.6 left a corner bar's "80 MI" at 4.44:1 as drawn over relief
-SCALE_LABEL_HALO_PX = 21            # the figures' halo spread (px): part of the bar's footprint on the map's marks
-SCALE_ORIGIN_TALL = (89.0, 1030.0)   # the zero tick's x and the line's y, 9:16
-SCALE_ORIGIN_WIDE = (140.0, 790.0)   # 16:9 (y above title-safe's foot, 820: the labels stay inside it)
-SCALE_SHIFT = 40.0                   # px a bar moves right (or left, mirrored) until it is clear
-SCALE_HOME_MAX = 0.20                # the most of the bar's box over the home fill
-SCALE_LABEL_CLEAR = 24.0             # px the bar and its labels keep from every other label (round 7: 16)
-SCALE_COAST_AIR = 16.0               # px from route legs and coasts
-SCALE_DRAW_S = 0.4                   # the line draws from zero over this, labels in over its last 0.15 s
-SCALE_BAR_LIFT = 0                   # retired (round 6): the bar no longer rises for a second unit
-
-
-def _nice_text(value: float) -> str:
-    """A scale value as written: 100 -> "100", 1500 -> "1,500", 2.5 -> "2.5"."""
-    return f"{value:,.0f}" if abs(value - round(value)) < 1e-9 else f"{value:g}"
-
-
 def _km_per_deg(lat: float) -> float:
     return geo.map_geometry.meridian_km_per_degree(lat)
-
-
-def _nice_below(limit_px: float, px_per_unit: float) -> list[float]:
-    """Every nice length whose bar is no longer than `limit_px`, longest first."""
-    return [v for v in sorted(SCALE_STEPS, reverse=True) if v * px_per_unit <= limit_px + 1e-9]
-
-
-def scale_ends_apart(a_px: float, b_px: float) -> bool:
-    """Whether two end ticks read as two lengths: SCALE_MIN_SEP_PX apart and SCALE_MIN_SEP_SHARE different."""
-    longer = max(a_px, b_px)
-    return abs(a_px - b_px) >= SCALE_MIN_SEP_PX and longer > 0 and abs(a_px - b_px) >= SCALE_MIN_SEP_SHARE * longer
-
-
-@dataclass(frozen=True)
-class ScaleUnit:
-    """One unit of the scale bar: its nice value, its unit ("KM" or "MI") and the px its end tick is from zero."""
-    value: float
-    unit: str
-    px: float
-
-    @property
-    def label(self) -> str:
-        return f"{_nice_text(self.value)} {self.unit}"
-
-    def __getitem__(self, key: str) -> float | str:
-        """Read access by the field names of the dict it replaced ("value", "unit", "px", "label")."""
-        if key not in ("value", "unit", "px", "label"):
-            raise KeyError(key)
-        got: float | str = getattr(self, key)
-        return got
-
-
-@dataclass(frozen=True)
-class ScaleBar:
-    """The map's dual-unit scale bar (round 6; round 7, R1): the primary unit (the narration's, KM without one) on top, the
-    secondary under it or None (dropped, logged), the bar's length (the longer of the two, px) and the km per degree
-    of latitude it was measured at."""
-    primary: ScaleUnit
-    secondary: ScaleUnit | None
-    length: float
-    km_per_deg_lat: float
-    air: float = 12.0   # SCALE_LABEL_AIR; freeze cycle 8 (maps16): a map's bar takes scale_label_air(width)
-    plate: bool = False   # round 3 (review F2): the bar and its figures on their own held plate (scale_bar_plate)
-
-    @property
-    def value(self) -> float:
-        return self.primary.value
-
-    @property
-    def unit(self) -> str:
-        return self.primary.unit
-
-    @property
-    def px(self) -> float:
-        return self.primary.px
-
-    @property
-    def label(self) -> str:
-        return self.primary.label
-
-    def one_unit(self) -> "ScaleBar":
-        """The same bar with its primary unit alone."""
-        return ScaleBar(self.primary, None, self.primary.px, self.km_per_deg_lat, self.air)
-
-    def __getitem__(self, key: str) -> float | str | ScaleUnit | None:
-        """Read access by the keys of the dict it replaced ("value", "unit", "px", "label", "secondary",
-        "length", "km_per_deg_lat")."""
-        if key not in ("value", "unit", "px", "label", "secondary", "length", "km_per_deg_lat"):
-            raise KeyError(key)
-        got: float | str | ScaleUnit | None = getattr(self, key)
-        return got
-
-    def get(self, key: str, default: ScaleUnit | None = None) -> float | str | ScaleUnit | None:
-        got = self[key]
-        return default if got is None else got
-
-
-SCALE_SHORT_MIN_PX = 40.0            # px: the shorter end tick at least this far from zero (a readable length)
-SCALE_LABEL_HOLD = 0.6               # and at least this share of its label's width (round 6 review)
-
-
-def scale_label_air(width: int) -> float:
-    """Freeze cycle 8 (maps16, panel 9 TY-A1: the figures' held plates covered the bar and the tick they name): the
-    px from a map's or route's bar line to its figures, so the figures' known ground (GroundCalm, ground_reach) stands
-    clear of the bar's line and end ticks, which are then drawn over it, never under a figure's ground or plate.
-    At least SCALE_LABEL_AIR."""
-    half = SCALE_LINE_W / 2 + SCALE_CASE_W
-    reach = LABEL_GROUND_RING * max(1.0, width / 960)
-    return float(max(SCALE_LABEL_AIR, math.ceil(reach + SCALE_TICK + SCALE_CASE_W - half) + 1))   # +1: the ink box rounds
-
-
-def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float | None = None,
-              bar_range: tuple[float, float] = SCALE_RANGE_TALL, air: float | None = None) -> ScaleBar:
-    """The map's dual-unit scale bar (round 7, coordinator R1 and R2). The primary unit is the one the narration
-    speaks, KM where it speaks none. The primary is the longest 1-2-5 length (SCALE_STEPS) no longer than the
-    range's top (and `max_px`, a route's ceiling ladder) that holds its own label, and the bar is that long (under
-    the range's foot where the series has no length in it: logged). The secondary is a tick on the same bar at the
-    longest round value (SCALE_SECONDARY_STEPS) that ends at least SCALE_MIN_SEP_PX and SCALE_MIN_SEP_SHARE short of
-    the primary's end (scale_ends_apart), at least SCALE_SHORT_MIN_PX from zero, holds its label and is not the
-    primary's number ("50 KM" over "50 MI" read as a mistake); none: the primary alone (logged). O(s) over the
-    ladders."""
-    km_per_deg = _km_per_deg(lat)
-    primary_metric = spoken_system(narration) != "imperial"
-    px_km = px_per_deg_lat / km_per_deg
-    units = {"KM": px_km, "MI": px_km * 1.609344}
-    u1, u2 = ("KM", "MI") if primary_metric else ("MI", "KM")
-    hi = bar_range[1] if max_px is None else min(bar_range[1], max_px)
-    lo = min(bar_range[0], 0.65 * hi)
-    font = data_font(SCALE_LABEL_PX, SCALE_LABEL_WEIGHT, role='map_data')
-
-    def holds(v: float, unit: str) -> bool:
-        # long enough to read: SCALE_SHORT_MIN_PX, and at least SCALE_LABEL_HOLD of its own label's width (a
-        # label wider than its run starts at the zero end instead of passing it: scale_bar_label_specs)
-        rel = ink_box((0.0, 0.0), f"{_nice_text(v)} {unit}", font, "ls", font.size * SCALE_LABEL_TRACK)
-        need = max(SCALE_SHORT_MIN_PX, SCALE_LABEL_HOLD * (rel[2] - rel[0]) if rel else 0.0)
-        return v * units[unit] >= need
-    firsts = [v for v in _nice_below(hi, units[u1]) if holds(v, u1)] or _nice_below(hi, units[u1]) or [min(SCALE_STEPS)]
-    v1 = firsts[0]
-    p1 = v1 * units[u1]
-    if p1 < lo - 0.5:
-        # coordinator R10: where no 1-2-5 length is in the range, the one nearest it (by ratio), either side; one
-        # over the top only where no route ceiling (`max_px`) binds
-        up = next((v for v in SCALE_STEPS if v * units[u1] > hi and holds(v, u1)), None)
-        if up is not None and max_px is None and up * units[u1] / hi < lo / max(p1, 1e-9):
-            v1, p1 = up, up * units[u1]
-        log.info("Scale bar: no 1-2-5 length of %s inside %.0f-%.0f px; the nearest, %s at %.0f px.", u1, lo, hi,
-                 _nice_text(v1), p1)
-    for v2 in sorted(SCALE_SECONDARY_STEPS, reverse=True):     # the longest round tick short enough of the end
-        p2 = v2 * units[u2]
-        if p2 > p1 or not scale_ends_apart(p1, p2):
-            continue
-        if abs(v1 - v2) < 1e-9:
-            continue                 # never the primary's number
-        if not holds(v2, u2):
-            break                    # every shorter one is shorter still: no readable secondary
-        return ScaleBar(ScaleUnit(v1, u1, round(p1, 1)), ScaleUnit(v2, u2, round(p2, 1)), round(p1, 1),
-                        round(km_per_deg, 3), SCALE_LABEL_AIR if air is None else float(air))
-    log.info("Scale bar: no %s tick reads apart from %s %s (%.0f px); drawn in one unit.", u2, _nice_text(v1), u1, p1)
-    return ScaleBar(ScaleUnit(v1, u1, round(p1, 1)), None, round(p1, 1), round(km_per_deg, 3), SCALE_LABEL_AIR if air is None else float(air))
-
-
-ROUTE_BAR_STEPS = (260, 180, 120)  # round 4 review 3: a route's scale bar, longest first, until every stop is named
-ROUTE_SCALE_AIR = 24  # round 4 review 3: px a route stop's name keeps from the scale bar's figures (plus the 8 px margin)
-# Round 4 review 4 (2026-11-02): the rulers' figures are reference type, a step under the stops' 34 px names: Plex
-# Mono Medium at the 30 px tertiary floor (round 6: the map's scale bar labels are SCALE_LABEL_PX Montserrat 600).
-SCALE_FIGURE_PX = 30
-SCALE_FIGURE_WEIGHT = 500
-# Round 4 review 6 (2026-11-03): on 16:9 the 30 px figures (cap 21) stood too close to the 34 px names (cap 24); they
-# are 26 px there (over WIDE_TERTIARY_MIN), clearly the reference type.
-SCALE_FIGURE_PX_WIDE = 26
-
-
-def scale_figure_px(width: int, height: int) -> int:
-    """The rulers' figures' size for a frame: SCALE_FIGURE_PX on 9:16, SCALE_FIGURE_PX_WIDE on 16:9."""
-    return SCALE_FIGURE_PX if height > width else SCALE_FIGURE_PX_WIDE
-
-
-def scale_range(width: int, height: int) -> tuple[float, float]:
-    """The longer bar's px range on a frame (SCALE_RANGE_TALL on 9:16, SCALE_RANGE_WIDE scaled on 16:9)."""
-    if height > width:
-        return SCALE_RANGE_TALL
-    k = min(width / 1920, height / 1080)
-    return SCALE_RANGE_WIDE[0] * k, SCALE_RANGE_WIDE[1] * k
-
-
-def scale_label_font(width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> FreeTypeFont:
-    """The scale bar's labels' font on a frame (never under the 9:16 label floor: cycle 0 round 7, F16)."""
-    k = 1.0 if height > width else min(width / 1920, height / 1080)
-    return data_font(max(1, data_floored(SCALE_LABEL_PX * k, width, height)), SCALE_LABEL_WEIGHT, role='map_data')
-
-
-@dataclass(frozen=True)
-class ScaleBarLayout:
-    """Where a scale bar is drawn (round 6): the zero tick's x, the line's y, its direction (1 runs right from x,
-    -1 runs left: the mirrored bottom-right bar keeps its zero on the right), each label's anchor point (its ink's
-    right edge on its own end tick) and the box the bar and its labels take."""
-    x: float
-    y: float
-    direction: int
-    length: float
-    primary_end: float
-    secondary_end: float | None
-    box: tuple[float, float, float, float]
-
-
-def scale_bar_label_specs(bar: ScaleBar, x: float, y: float, font: FreeTypeFont,
-                          direction: int = 1) -> list[tuple[str, str, tuple[float, float]]]:
-    """(name, text, (x, baseline)) of the bar's labels, each placed so its ink's right edge (ink_box) is on its own
-    end tick: the primary over the line (its baseline SCALE_LABEL_AIR above it), the secondary under it (its cap top
-    SCALE_LABEL_AIR below)."""
-    track = font.size * SCALE_LABEL_TRACK
-    half = SCALE_LINE_W / 2 + SCALE_CASE_W
-    out: list[tuple[str, str, tuple[float, float]]] = []
-    air = float(getattr(bar, "air", SCALE_LABEL_AIR))   # freeze cycle 8 (maps16): scale_label_air on a map's bar
-    rows: list[tuple[str, ScaleUnit, float]] = [("scale", bar.primary, y - half - air)]
-    if bar.secondary is not None:
-        rows.append(("scale_secondary", bar.secondary, y + half + air + cap_height(font)))
-    for name, part, base in rows:
-        tick = x + direction * part.px
-        rel = ink_box((0.0, 0.0), part.label, font, "ls", track)
-        if rel is None:
-            continue
-        ink_w = rel[2] - rel[0]
-        if ink_w > part.px + 0.5:
-            # freeze lane A cycle 4 (TY MG-1: the 9:16 map's "30 MI" started at the zero end, under the bar's start,
-            # and read as "100 KM = 30 MI"): a label wider than its own run is centred on its tick, so it still
-            # names that tick (scale_bar keeps a run at least SCALE_LABEL_HOLD of its label, so the centred ink
-            # stays clear of the zero end)
-            lx = tick - (rel[0] + rel[2]) / 2
-        elif direction > 0:
-            lx = tick - rel[2]                 # its ink's right edge on the tick
-        else:                                  # mirrored: the label stays inside the bar's run (right of its tick)
-            lx = tick - rel[0]
-        out.append((name, part.label, (lx, base)))
-    return out
-
-
-def scale_bar_box(bar: ScaleBar, x: float, y: float, font: FreeTypeFont, direction: int = 1) -> Box:
-    """The box a bar takes with its ticks and labels."""
-    track = font.size * SCALE_LABEL_TRACK
-    x_end = x + direction * bar.length
-    boxes = [(min(x, x_end) - 3, y - SCALE_TICK - 2, max(x, x_end) + 3, y + SCALE_TICK + 2)]
-    for _n, text, xy in scale_bar_label_specs(bar, x, y, font, direction):
-        bb = ink_box(xy, text, font, "ls", track)
-        if bb:
-            boxes.append(bb)
-    return _union(boxes)
-
-
-def _scale_bar_plates(rest: Image.Image, bar: ScaleBar, x: float, y: float, px: int | None = None,
-                      direction: int = 1) -> list[tuple[str, TextPlate]]:
-    """The bar's labels as measured plates. Freeze lane A cycle 4 (TY-S2-map-halo: a 0.75 halo floor drew a dark
-    cloud about twice the labels' box on flat gold land): both labels ONE overlay label on the one overlay-label rule
-    (typography.plan_label, operator ruling 2, 2026-11-17, as the map's place labels): SCALE_LINE on a halo no deeper
-    than place.halo_max, else INK type (the country name's treatment on a light fill), else a held INK plate; the
-    halo floor is retired. Only where no step holds, the old knockout (halo raised to the gate), so a bar's figures
-    are never dropped."""
-    from .brand_system import tok
-    from .typography import plan_label
-    font = data_font(px if px is not None else SCALE_LABEL_PX, SCALE_LABEL_WEIGHT, role='map_data')
-    track = font.size * SCALE_LABEL_TRACK
-    specs = scale_bar_label_specs(bar, x, y, font, direction)
-    if not specs:
-        return []
-    boost = max(label_boost(n_) for n_, _t, _xy in specs)    # freeze cycle 7 (M1): raised by the delivered frame
-    if boost <= 1.0:
-        # freeze cycle 8 (maps16): the figures on their known ground, by construction. Their colour is the one that
-        # stands further from the ground's median under them (SCALE_LINE, else INK: the overlay rule's dark type on a
-        # light fill), that ground calmed (or lifted) to LABEL_GROUND_RATIO; the bar's line and ticks stand outside
-        # their ring (scale_label_air) and are drawn over them (no plate or halo ever covers them)
-        import numpy as np
-
-        from .typography import contrast_ratio
-        boxes = [b_ for b_ in (ink_box(xy, text, font, "ls", track) for _n, text, xy in specs) if b_]
-        arr = np.asarray(rest.convert("RGB"))
-        px_ = [arr[max(0, int(b_[1])):max(1, int(b_[3])), max(0, int(b_[0])):max(1, int(b_[2]))].reshape(-1, 3)
-               for b_ in boxes]
-        px_ = [a_ for a_ in px_ if a_.size]
-        med = tuple(int(v) for v in np.median(np.concatenate(px_), axis=0)) if px_ else tuple(brand.INK)
-        fill = (brand.SCALE_LINE if contrast_ratio(brand.SCALE_LINE, med) >= contrast_ratio(brand.INK, med)
-                else brand.INK)
-        rows = on_known_ground(rest, lambda g: [
-            plan_text(g, xy, text, font, fill, "ls", track=track, target=GATES["contrast.place"],
-                      halo_px=SCALE_LABEL_HALO_PX, max_halo=float(tok("place.halo_max")))
-            for _n, text, xy in specs], fill)
-        if all(not p_.empty and (p_.contrast or 0.0) >= GATES["contrast.place"] for p_ in rows):
-            for p_ in rows:
-                p_.step = ("ground", 0 if fill == brand.SCALE_LINE else -1)
-            return [(name, pl) for (name, _t, _xy), pl in zip(specs, rows)]
-        log.info("Scale bar labels: short on their known ground (%s); the overlay-label rule.",
-                 ", ".join(f"{p_.contrast or 0.0:.2f}" for p_ in rows))
-    rows5 = [(xy, text, font, "ls", track) for _n, text, xy in specs]
-    plates, rec = plan_label(rest, rows5, (brand.SCALE_LINE,), extra=plate_ring_extra(rows5, rest.width),
-                             target=GATES["contrast.place"] * boost, halo_px=SCALE_LABEL_HALO_PX,
-                             halo_max=tok("place.halo_max"))
-    if rec.get("shown") and len(plates) == len(specs):
-        return [(name, pl) for (name, _t, _xy), pl in zip(specs, plates)]
-    log.warning("Scale bar labels: no overlay-label step holds (%s); set as knockouts.", rec.get("reason"))
-    return [(name, plan_text(rest, xy, text, font, brand.SCALE_LINE, "ls", track=track,
-                             halo_px=SCALE_LABEL_HALO_PX, min_halo=SCALE_LABEL_HALO))
-            for name, text, xy in specs]
-
-
-def _draw_scale_bar(im: Image.Image, bar: ScaleBar, x: float, y: float, ab: float, direction: int = 1) -> None:
-    """The bar drawn from its zero tick (`ab` 0-1): one SCALE_LINE line on an INK casing, the shared zero tick up and
-    down, the primary's end tick up and the secondary's down, each drawn once the line reaches it."""
-    if ab <= 0:
-        return
-    d = raster.Draw(im, "RGBA")                       # QF-26: antialiased (it grew in whole-pixel steps)
-    reach = bar.length * min(1.0, ab)
-    x1 = x + direction * reach
-    case = SCALE_LINE_W + 2 * SCALE_CASE_W
-    ticks = [(x, -SCALE_TICK, SCALE_TICK)]
-    ticks.append((x + direction * bar.primary.px, -SCALE_TICK, 0))
-    if bar.secondary is not None:
-        ticks.append((x + direction * bar.secondary.px, 0, SCALE_TICK))
-    shown = [(tx, a, b) for tx, a, b in ticks if abs(tx - x) <= reach + 0.5]
-    for tx, a, b in shown:                                      # the casing first, then the cores over it
-        d.line([(tx, y + a - SCALE_CASE_W), (tx, y + b + SCALE_CASE_W)], fill=(*brand.INK, 255), width=case)
-    d.line([(min(x, x1), y), (max(x, x1), y)], fill=(*brand.INK, 255), width=case)
-    for tx, a, b in shown:
-        d.line([(tx, y + a), (tx, y + b)], fill=(*brand.SCALE_LINE, 255), width=SCALE_LINE_W)
-    d.line([(min(x, x1), y), (max(x, x1), y)], fill=(*brand.SCALE_LINE, 255), width=SCALE_LINE_W)
-
-
-def scale_plate_grow(width: int) -> float:
-    """Freeze cycle 8 (maps16 round 3, review F2): px a scale bar's own plate reaches past the bar's box (its line,
-    ticks and figures' ink), so the figures' measured ring is on the plate: the measure's ring as delivered
-    (ground_reach), 1.5x for the square ring past a rounded corner (as plate_ring_extra)."""
-    return 1.5 * ground_reach(width)
-
-
-def scale_bar_plate(bar: ScaleBar, box: Box, size: tuple[int, int]) -> Any:
-    """The held INK plate under a bar set on its own plate (`bar.plate`): the bar's box grown by scale_plate_grow;
-    None for a bar without one."""
-    if not bar.plate:
-        return None
-    from .brand_system import scaled, tok
-    from .typography import LabelBacking
-    g_ = scale_plate_grow(size[0])
-    return LabelBacking((box[0] - g_, box[1] - g_, box[2] + g_, box[3] + g_), size, float(tok("plate.held")),
-                        scaled(tok("plate.radius"), size[0]))
-
-
-def _with_bar(rest: Image.Image, bar: ScaleBar, x: float, y: float, box: Box | None = None) -> Image.Image:
-    """`rest` with the bar drawn: the ground its labels are planned on (their ticks stand in the ring they are
-    measured against, so the halo is solved for them); a bar on its own plate (`box` its layout box) on it."""
-    im = rest.copy()
-    plate = scale_bar_plate(bar, box, im.size) if box is not None else None
-    if plate is not None:
-        im = plate.draw(im.convert("RGB"))
-    _draw_scale_bar(im, bar, x, y, 1.0)
-    return im
-
-
-def scale_bar_motion(t: float, start: float) -> tuple[float, float]:
-    """(line drawn 0-1, labels' alpha 0-1) at `t` for a bar starting at `start`: the line from zero over SCALE_DRAW_S
-    (ease-out cubic), the labels fading in over its last 0.15 s."""
-    ab = _ease((t - start) / SCALE_DRAW_S)
-    al = max(0.0, min(1.0, (t - start - (SCALE_DRAW_S - 0.15)) / 0.15))
-    return ab, al
-
-
-SCALE_RISE_ROWS = 12                 # round 7: rows (SCALE_SHIFT apart) the bar may rise from its origin's line
-SCALE_RISE_ROWS_LOCATOR = 20         # round 9: on a locator, as far as the box's top band (SCALE_TOP_BAND)
-SCALE_HERO_AIR = 48.0                # round 9: px the bar keeps from the marker and the site's name, always
-SCALE_TOP_BAND = 0.25                # and, risen past the marker's foot, only into this top share of the text box
-SCALE_NEAR_ROWS = 4                  # round 11: rows within which a locator's bar may sit over the home fill
-
-
-def place_scale_bar(bar: ScaleBar, width: int, height: int, labels: Sequence[Box],
-                    home: BoolArray | None = None, obstacles: BoolArray | None = None,
-                    origin: tuple[float, float] | None = None, box_x: tuple[float, float] | None = None,
-                    prefer: str = "l", hero: Box | None = None, rise_rows: int = SCALE_RISE_ROWS) -> ScaleBarLayout:
-    """The bar's place (round 6; round 7 review 3: in two dimensions). From the bottom-left origin, in SCALE_SHIFT
-    steps right, then the same mirrored from the bottom-right (`prefer` "r": the bottom-right first), on the origin's
-    line and then up to SCALE_RISE_ROWS rows above it (inside the text box), the first place whose box keeps
-    SCALE_LABEL_CLEAR from every label (`labels`), SCALE_COAST_AIR from `obstacles` (a bool array, frame px: route
-    legs, coasts, the land a route bar must not sit on) and has no more than SCALE_HOME_MAX of its area over `home`
-    (the home fill, frame px). Where none keeps every rule, the place that breaks the fewest (a label first, then
-    the obstacles' pixels, then the home fill's excess), logged. Round 9 (review 5): never inside `hero` (the
-    marker and the site's name) grown by SCALE_HERO_AIR, not even as the least-bad place (Iguazu's bar rose 280 px
-    to sit 40 px over the site's name), and risen past the hero's foot only into the text box's top SCALE_TOP_BAND
-    (a corner, never mid-map). Each place is tested in O(1) on summed-area tables, the bar's box measured
-    once and moved."""
-    import cv2
-    import numpy as np
-    font = scale_label_font(width, height)
-    tall = height > width
-    k = 1.0 if tall else min(width / 1920, height / 1080)
-    ox, oy = origin if origin is not None else ((SCALE_ORIGIN_TALL if tall else SCALE_ORIGIN_WIDE)[0] * k,
-                                                 (SCALE_ORIGIN_TALL if tall else SCALE_ORIGIN_WIDE)[1] * k)
-    tb_ = get_text_box(width, height)
-    # freeze cycle 3 (lane A, A-S1-2): on 9:16 the whole bar, its ticks and casing too, stays inside the text column
-    # (the Reel box's safe zone, RUBRIC 0.7): the 30 px of slack past it (QF-24) set a route's zero tick at x 95-97,
-    # 16-18 px outside the Reel box (x 113). 16:9 keeps its slack inside title-safe's margin.
-    lo_x, hi_x = box_x if box_x is not None else ((tb_[0], tb_[2]) if tall else (tb_[0] - 30 * k, tb_[2] + 30 * k))
-    if origin is None:          # its labels inside the text box (the secondary's under the line): moved into it
-        over = scale_bar_box(bar, ox, oy, font)[3] - tb_[3]
-        if over > 0:
-            oy -= math.ceil(over)
-        lefts = [b_[0] for b_ in (ink_box(xy, t, font, "ls", font.size * SCALE_LABEL_TRACK)
-                                  for _n, t, xy in scale_bar_label_specs(bar, ox, oy, font)) if b_]
-        if lefts and min(lefts) < tb_[0]:
-            ox += math.ceil(tb_[0] - min(lefts))
-        if tall:                # and its zero tick's casing (scale_bar_box: 3 px either side of the line's ends)
-            ox = max(ox, lo_x + 3)
-    home_a = None if home is None else (np.asarray(home) > 127) if np.asarray(home).dtype != bool else np.asarray(home)
-    obs_a = None
-    if obstacles is not None:
-        r = int(SCALE_COAST_AIR)
-        obs_a = cv2.dilate((np.asarray(obstacles) > 0).astype(np.uint8),
-                           cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
-    ii_obs = _integral(obs_a) if obs_a is not None else None
-    ii_home = _integral(home_a) if home_a is not None else None
-    b0 = scale_bar_box(bar, ox, oy, font)
-    # QF-24: on 9:16 the bar's line and ticks keep their 30 px of slack past the text box, its words stay inside it
-    # (the organic Reel box, x 113-848: with the slack a route's "500 KM" was set to x 872)
-    labs0 = [b_ for b_ in (ink_box(xy, t, font, "ls", font.size * SCALE_LABEL_TRACK)
-                           for _n, t, xy in scale_bar_label_specs(bar, ox, oy, font)) if b_]
-    lab0 = _union(labs0) if tall and labs0 else None
-    a_ = SCALE_LABEL_CLEAR       # round 6 review: clear of every label by this, not only off it
-
-    def faults(b: Box) -> tuple[int, int, float]:
-        hit = sum(1 for lb in labels
-                  if not (b[2] + a_ < lb[0] or b[0] - a_ > lb[2] or b[3] + a_ < lb[1] or b[1] - a_ > lb[3]))
-        x0, y0, x1, y1 = (max(0, int(b[0])), max(0, int(b[1])), min(width, math.ceil(b[2])), min(height, math.ceil(b[3])))
-        if x1 <= x0 or y1 <= y0:
-            return hit, 0, 0.0
-        obs = _box_sum(ii_obs, (x0, y0, x1, y1)) if ii_obs is not None else 0
-        share = _box_sum(ii_home, (x0, y0, x1, y1)) / ((x1 - x0) * (y1 - y0)) if ii_home is not None else 0.0
-        return hit, obs, max(0.0, share - SCALE_HOME_MAX)
-
-    def tries() -> Iterator[tuple[float, float, Box]]:
-        start_r = ox + (hi_x - (b0[0] - lo_x)) - b0[2]   # mirrored: its box as far inside the right edge
-        order = ((ox, SCALE_SHIFT), (start_r, -SCALE_SHIFT))
-        for row in range(rise_rows + 1):
-            dy = -SCALE_SHIFT * k * row
-            if b0[1] + dy < tb_[1]:
-                break
-            for start, step in (order if prefer == "l" else order[::-1]):
-                for j in range(60):
-                    x = start + step * j
-                    b = (b0[0] + x - ox, b0[1] + dy, b0[2] + x - ox, b0[3] + dy)
-                    if b[0] < lo_x - 0.5 or b[2] > hi_x + 0.5:
-                        if j:
-                            break
-                        continue
-                    if lab0 is not None and (lab0[0] + x - ox < tb_[0] - 0.5 or lab0[2] + x - ox > tb_[2] + 0.5):
-                        continue
-                    yield x, oy + dy, b
-    ha = SCALE_HERO_AIR * k
-    hero_g = None if hero is None else (hero[0] - ha, hero[1] - ha, hero[2] + ha, hero[3] + ha)
-    best: tuple[tuple[int, int, int, float, int], float, float, Box] | None = None
-    near: tuple[float, float, float, Box] | None = None     # round 11: the near rows' least home cover, else clear
-    near_dy = SCALE_NEAR_ROWS * SCALE_SHIFT * k
-    for i, (x, y, b) in enumerate(tries()):
-        if hero_g is not None and (LayoutConstraintSolver.boxes_intersect(b, hero_g, 0) or (
-                b[3] < hero[3] and b[1] > tb_[1] + SCALE_TOP_BAND * (tb_[3] - tb_[1]))):
-            continue    # by the hero, or risen over its foot short of the box's top band (mid-map)
-        f = faults(b)
-        if f == (0, 0, 0.0) and near is not None and oy - y > near_dy + 0.5:
-            # round 12 (review: Eureka's bar rose 520 px to a clear place): a near-row place over the home fill
-            # alone outranks a clear one further up, not only one that breaks a rule
-            _e, x_, y_, b_ = near
-            log.info("Scale bar: kept within %.0f px of its line over the home fill (%.0f %% past its limit) rather "
-                     "than raised %.0f px to a clear place.", oy - y_, 100 * _e, oy - y)
-            return _scale_layout(bar, x_, y_, 1, b_)
-        if f == (0, 0, 0.0):
-            if i and y != oy:
-                log.info("Scale bar: raised %.0f px off its line to keep clear.", oy - y)
-            return _scale_layout(bar, x, y, 1, b)
-        # round 11 (review: Burana's bar rose 520 px, Vostok's 600, to float in the top corner among the
-        # neighbours' names): on a locator (`hero` given) a place within SCALE_NEAR_ROWS of the line that breaks
-        # only the home-fill limit (the bar is cased and its labels haloed) is kept, the least cover first
-        if hero is not None and f[0] == 0 and f[1] == 0 and oy - y <= near_dy + 0.5:
-            if near is None or f[2] < near[0] - 1e-9:
-                near = (f[2], x, y, b)
-        elif near is not None and oy - y > near_dy + 0.5:
-            _e, x_, y_, b_ = near
-            log.info("Scale bar: kept within %.0f px of its line over the home fill (%.0f %% past its limit) rather "
-                     "than raised further.", oy - y_, 100 * _e)
-            return _scale_layout(bar, x_, y_, 1, b_)
-        key = (f[0], int(f[1] > 0), f[1], f[2], i)
-        if best is None or key < best[0]:
-            best = (key, x, y, b)
-    if best is None:
-        if hero is None:
-            log.info("Scale bar: no place in the box; set at its origin.")
-        else:
-            log.warning("Scale bar: no place in the box clear of the marker and the site's name; set at its origin.")
-        return _scale_layout(bar, ox, oy, 1, b0)
-    (hit, _o, obs, excess, _i), x, y, b = best
-    log.info("Scale bar: no clear place; set where it breaks the least (%d label(s), %d obstacle px, %.0f %% over "
-             "the home fill's limit).", hit, obs, 100 * excess)
-    return _scale_layout(bar, x, y, 1, b)
-
-
-def _scale_layout(bar: ScaleBar, x: float, y: float, direction: int, box: Box) -> ScaleBarLayout:
-    sec = bar.secondary
-    return ScaleBarLayout(x=x, y=y, direction=direction, length=bar.length, primary_end=x + direction * bar.primary.px,
-                          secondary_end=None if sec is None else x + direction * sec.px, box=box)
-
-
-# ---- the scale bar is reference furniture and never sits on data (freeze lane A cycle 3, operator finding on the
-# real Amber renders: the route's "500 KM / 200 MI" over Catherine Palace's dot and the route's start, the 16:9
-# route's bar against the same dot, the 9:16 map's bar across the Latvia / Lithuania borders; the lander's ruling).
-# Home: the lower-left corner of the map's content box (the 9:16 text column, 16:9 title-safe; above the caption
-# band), then the other corners in the fixed order SCALE_CORNERS, each moved along its edge (from the corner inward,
-# SCALE_SHIFT a step) and at most SCALE_CORNER_STEPS steps off it: the bar stays on the content box's bottom or top
-# band, never mid-map. The bar is placed after every name. A place is CLEAR when the bar keeps SCALE_LABEL_PAD from
-# every name and the pin, and its line, ticks and figures (with their halo) keep SCALE_MARK_PAD from every mark: the
-# route's path with its casing, the stops' dots, the coasts, the home's outline and every land border (all hard: lander
-# ruling, the 9:16 Amber route's bar crossed Russia's outline and border). Where no place is clear, the shorter round
-# dual-unit bars (SCALE_SHORTER) are tried the same way; else no bar, recorded (refusal.omit).
-SCALE_CORNERS = ("ll", "lr", "ul", "ur")
-SCALE_CORNERS_WIDE = ("ll", "ul", "ur", "lr")   # 16:9: the lower-right is YouTube's timestamp side (review 5), last
-SCALE_CORNER_STEPS = 4
-SCALE_MARK_PAD = 12          # px (1080 / 1920 reference) the bar's box keeps from every mark
-SCALE_LABEL_PAD = 36         # and from every word: its figures' halo (21 px) and a word's measured ring (10 px) never
-#                              meet (12 px put the bar's halo in TURKEY's ring: 4.45:1 drawn)
-SCALE_SHORTER = (0.7, 0.5, 0.35)   # shares of the first bar's length the shorter round bars are capped at
-
-
-def bare_footprint(box: Box, halo: float) -> Box:
-    """A bare scale bar's drawn footprint (maptokens c8, R8's keep-out for bare bars): its box (line, ticks and
-    figures' ink) grown by its figures' halo, the area the bar reads as on the map. It covers no border or coast."""
-    return (box[0] - halo, box[1] - halo, box[2] + halo, box[3] + halo)
-
-
-@dataclass(frozen=True)
-class FurnitureBar:
-    """A scale bar placed as furniture: the bar, its layout, the corner it sits in and the soft pixels under it."""
-    bar: ScaleBar
-    layout: ScaleBarLayout
-    corner: str
-    soft: int
-
-
-def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, labels: Sequence[Box],
-                        hard: BoolArray | None = None, soft: BoolArray | None = None,
-                        box: Box | None = None, whole: BoolArray | None = None,
-                        home: BoolArray | None = None) -> FurnitureBar | None:
-    """The bar's place by the furniture rule above, of `bars` (the first the preferred length, then shorter ones),
-    or None (the caller records the omission). Lander ruling (cycle 3): every mark is HARD: `hard` (the route's
-    path, the stops' dots, coasts, the home's outline) and `soft` (the land borders) alike; the bar's line and ticks
-    keep SCALE_MARK_PAD from each, its figures that plus their halo (SCALE_LABEL_HALO_PX: the 9:16 Amber route's
-    halo smeared Russia's outline), and the whole bar SCALE_LABEL_PAD from every name. Plates never cover `whole`
-    features. Clear bare and plated locations off `home` take priority over clear locations on it."""
-    import cv2
-    import numpy as np
-    tall = height > width
-    k = 1.0 if tall else min(width / 1920, height / 1080)
-    font = scale_label_font(width, height)
-    tb = box if box is not None else get_text_box(width, height)
-    # the bar's words keep their measured ring (10 px) inside the content box too: set on its very foot, "80 MI"
-    # drew 4.44:1 against the ground under the box
-    tb = (tb[0], tb[1], tb[2], tb[3] - SCALE_MARK_PAD * k)
-    pad = SCALE_MARK_PAD * k
-    label_pad = SCALE_LABEL_PAD * k
-    halo = SCALE_LABEL_HALO_PX * k
-    step = SCALE_SHIFT * k
-    marks = None
-    for m_ in (hard, soft):
-        if m_ is not None:
-            marks = (np.asarray(m_) > 0) if marks is None else (marks | (np.asarray(m_) > 0))
-    ii_hard = None
-    if marks is not None:
-        r = max(1, int(round(pad)))
-        grown = cv2.dilate(marks.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
-        ii_hard = _integral(grown > 0)
-
-    def count(b: Box) -> int:
-        if ii_hard is None:
-            return 0
-        x0, y0 = max(0, int(b[0])), max(0, int(b[1]))
-        x1, y1 = min(width, math.ceil(b[2])), min(height, math.ceil(b[3]))
-        return 0 if x1 <= x0 or y1 <= y0 else int(_box_sum(ii_hard, (x0, y0, x1, y1)))
-
-    def parts(bar: ScaleBar) -> list[Box]:
-        """The bar's footprint at the origin: its line and ticks (cased), and each figure's ink grown by its halo."""
-        out = [(-3.0, -SCALE_TICK - 2.0, bar.length + 3.0, SCALE_TICK + 2.0)]
-        for _n, text, xy in scale_bar_label_specs(bar, 0.0, 0.0, font):
-            bb = ink_box(xy, text, font, "ls", font.size * SCALE_LABEL_TRACK)
-            if bb:
-                out.append((bb[0] - halo, bb[1] - halo, bb[2] + halo, bb[3] + halo))
-        return out
-
-    def places(bar: ScaleBar):
-        rel = scale_bar_box(bar, 0.0, 0.0, font)
-        w, h = rel[2] - rel[0], rel[3] - rel[1]
-        across = max(0, int((tb[2] - tb[0] - w) // step))   # the whole edge, from the corner inward
-        for corner in (SCALE_CORNERS if tall else SCALE_CORNERS_WIDE):
-            for j in range(SCALE_CORNER_STEPS + 1):           # along the bottom / top edge first, then up / down it
-                for i in range(across + 1):
-                    bx0 = tb[0] + i * step if corner[1] == "l" else tb[2] - w - i * step
-                    by0 = tb[3] - h - j * step if corner[0] == "l" else tb[1] + j * step
-                    if bx0 < tb[0] - 0.5 or bx0 + w > tb[2] + 0.5 or by0 < tb[1] - 0.5 or by0 + h > tb[3] + 0.5:
-                        continue
-                    yield corner, (bx0 - rel[0], by0 - rel[1]), (bx0, by0, bx0 + w, by0 + h)
-
-    lines = None
-    for m_ in (hard, soft):
-        if m_ is not None:
-            lines = (np.asarray(m_) > 0) if lines is None else (lines | (np.asarray(m_) > 0))
-    ii_lines = _integral(lines) if lines is not None else None
-
-    def under(ii: Any, pl: Box) -> int:
-        x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
-        x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
-        return 0 if ii is None or x1 <= x0 or y1 <= y0 else int(_box_sum(ii, (x0, y0, x1, y1)))
-    ii_whole = _integral(np.asarray(whole) > 0) if whole is not None else None
-    ii_home = _integral(np.asarray(home) > 0) if home is not None else None
-    bare_least: tuple[int, int, FurnitureBar] | None = None
-    bare_order = 0
-    on_home: FurnitureBar | None = None
-    for bar in bars:
-        foot = parts(bar)
-        for corner, (x, y), b in places(bar):
-            if any(LayoutConstraintSolver.boxes_intersect(b, lb, label_pad) for lb in labels):
-                continue
-            if any(count((p[0] + x, p[1] + y, p[2] + x, p[3] + y)) for p in foot):
-                continue
-            footprint = bare_footprint(b, halo)
-            covered_bare = under(ii_lines, footprint)
-            if covered_bare:
-                bare_order += 1
-                if bare_least is None or covered_bare < bare_least[0]:
-                    bare_least = (covered_bare, bare_order, FurnitureBar(bar, _scale_layout(bar, x, y, 1, b),
-                                                                         "fallback-bare-" + corner, covered_bare))
-            # maptokens c8 (maps16 merge-review S3-2, R8's drawn-plate keep-out extended to the bare bar): a bare
-            # bar's drawn footprint is its box grown by its figures' halo (SCALE_LABEL_HALO_PX), the box the bare
-            # bar reads as on the map; like a drawn plate it covers no drawn border and no coast, so no bare bar sits
-            # on a coastline or border (Aswan 16:9: 41-88 border/coast px under its box + 21 px, by the Red Sea)
-            if covered_bare:
-                continue
-            # maptokens MT2 (lander ruling S2-2, one rule for plates and bare bars): a bar prefers a place clear of
-            # every border and coast AND off the home's fill (`whole`, the plate's keep-off: legend_keep_off); a clear
-            # place on the home's fill is taken only when no clear place off it exists, bare or plated (Aswan 16:9's
-            # bar sat in Egypt's gold fill at the frame's upper-left entry)
-            if under(ii_whole, footprint) or under(ii_home, footprint):
-                if on_home is None:
-                    on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "keepoff-" + corner, 0)
-                continue
-            return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
-    # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
-    # were tried above): the bar and its figures on their own held plate, then the legend corner: the plate at a corner
-    # of the content box, clear of every word (SCALE_LABEL_PAD), never on a protected whole island or lake.
-    # Round 7b (rulings R6 + R7, "boundaries are truth"): either plate covers no
-    # drawn border and no coast (`hard` | `soft`: every coast, an islet's under the feature floor too, the home's
-    # outline, a border). Ruled fallback when every corner hits one: of the places clear of every word and whole
-    # feature, the one whose plate covers the fewest border and coast px, recorded (corner "fallback-...", its px in
-    # `soft`). M6's air between the bar and its figures is kept.
-    g_ = scale_plate_grow(width)
-    least: tuple[int, int, FurnitureBar] | None = None
-    order = 0
-    for legend in (False, True):
-        for bar in bars:
-            pb = dataclasses.replace(bar, plate=True)
-            seen: set[str] = set()
-            for corner, (x, y), b in places(pb):
-                if legend and corner in seen:
-                    continue        # the legend corner: the corner's own place only
-                seen.add(corner)
-                pl = (b[0] - g_, b[1] - g_, b[2] + g_, b[3] + g_)
-                if pl[0] < 0 or pl[1] < 0 or pl[2] > width or pl[3] > height:
-                    continue
-                if any(LayoutConstraintSolver.boxes_intersect(pl, lb, label_pad) for lb in labels):
-                    continue
-                if under(ii_whole, pl):
-                    continue
-                covered = under(ii_lines, pl)
-                kind = ("legend-" if legend else "plate-") + corner
-                if under(ii_home, pl):
-                    if not covered and on_home is None:
-                        on_home = FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "keepoff-" + kind, 0)
-                    continue
-                if not covered:
-                    log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
-                    return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), kind, count(pl))
-                order += 1
-                if least is None or covered < least[0]:
-                    least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
-                                                          covered))
-    # No clear place off home. On home, a clear bare location precedes a clear plate.
-    if on_home is not None:
-        log.info("Scale bar: no clear place off the home's fill; clear on it (%s).", on_home.corner)
-        return on_home
-    # maptokens c8: where no bare place and no plate place is clear, the ruled fallback is the place, bare or on its
-    # plate, whose footprint covers the fewest border and coast px (a tie keeps the bare bar: a plate hides the line
-    # it covers, a bare bar's halo only lies over it), recorded (corner "fallback-...", its px in `soft`)
-    if bare_least is not None and (least is None or bare_least[0] <= least[0]):
-        log.info("Scale bar: no place is clear of the borders and coasts; the ruled fallback %s (bare) covers %d px "
-                 "of them under its halo.", bare_least[2].corner, bare_least[0])
-        return bare_least[2]
-    if least is not None:
-        log.info("Scale bar: every plate place covers a border or coast; the ruled fallback %s covers %d px of them.",
-                 least[2].corner, least[0])
-        return least[2]
-    return None
-
-
-# Freeze cycle 8 (maps16, lander ruling on round 4, the feature-size floor): a feature (an island, a lake) delivered
-# smaller than the measure's own ring square (ground_reach squared on the frame: 196 px, about 14 x 14, on the
-# 1080-wide frame) can't be read as a feature at feed size, so a bar's plate may cover it. Islands, lakes and named
-# places at or above the floor stay uncovered. In ring squares, so it follows the frame's width.
-FEATURE_FLOOR_RING_SQUARES = 1.0
-
-
-def legend_keep_off(home: BoolArray | None, land: BoolArray) -> BoolArray:
-    """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
-    Islands): what a legend corner's plate keeps off: every island (a piece of land wholly in view, touching no edge
-    of the frame) and every lake (a water body wholly in view), of at least the measure's ring square as delivered
-    (ground_reach squared: a smaller islet does not read as a shape; Colossi 9:16's 33 px islet), and `home`'s fill
-    when given. The product caller passes home=None: since MT2 (lander ruling S2-2) a clear plate may sit on the home
-    as the last clear choice, so the home is a preference in furniture_scale_bar, not a keep-off here; the `home`
-    argument serves the maps16 tests. A coast or border running on past the plate (a mainland's) may pass under it; a
-    whole feature may not. A bar or plate placed on a keep-off is recorded "keepoff-<corner>"."""
-    import cv2
-    import numpy as np
-    # Location maps supply home separately so that a clear plate can sit on mainland home as a last resort.
-    out = np.zeros_like(land, dtype=bool) if home is None else np.asarray(home) > 0
-    least = FEATURE_FLOOR_RING_SQUARES * ground_reach(out.shape[1]) ** 2     # under it, not a shape at feed size
-    for m_ in ((np.asarray(land) > 0), ~(np.asarray(land) > 0)):
-        _n, lab = cv2.connectedComponents(m_.astype(np.uint8), connectivity=8)
-        edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
-        sizes = np.bincount(lab.ravel())
-        small = np.nonzero(sizes < least)[0]
-        out |= m_ & ~np.isin(lab, edge) & ~np.isin(lab, small)
-    return out
-
-
-def scale_bar_family(make: Callable[[float | None], ScaleBar]) -> list[ScaleBar]:
-    """The bar at its preferred length, then shorter round bars (SCALE_SHORTER of it), DUAL-UNIT only (lander
-    ruling, cycle 3: every bar shipped carries both units, each tick at its true length; "50 KM" alone was refused):
-    `make(max_px)` builds a bar no longer than max_px (None: the preferred). A length with no second unit that reads
-    apart from it is left out; none left: [] (no bar, recorded by the caller)."""
-    first = make(None)
-    out = [first]
-    for share in SCALE_SHORTER:
-        b = make(first.length * share)
-        if all(b.length < o.length - 0.5 for o in out):
-            out.append(b)
-    return [b for b in out if b.secondary is not None]
-
-
-def scale_bar_record(fb: FurnitureBar | None) -> dict[str, Any]:
-    """The bar's place as a layout record (its box, corner, length, the soft pixels under it; omitted: no box)."""
-    if fb is None:
-        return {"omitted": True}
-    return {"box": [round(v, 2) for v in fb.layout.box], "corner": fb.corner, "length": fb.bar.length,
-            "label": fb.bar.label, "soft_px": fb.soft, "pad": SCALE_MARK_PAD}
 
 
 NEIGHBOUR_NAME_RULE = "a map names its home's neighbours (round 11)"
@@ -1439,11 +661,6 @@ def yield_part(surface: str, element: str, rule: str, reason: str) -> None:
 def surface_of(kind: str, out: Path | str | None) -> str:
     """The ledger's name for a lane A surface: its kind and its file ("timeline graphic_timeline.mp4")."""
     return f"{kind} {Path(out).name}" if out else kind
-
-
-def omit_scale_bar(surface: str, reason: str) -> None:
-    """The bar left out, recorded on the omission ledger (refusal.omit; with none open the surface is refused)."""
-    record_drop(surface, "the scale bar", "scale bar is furniture: never on data (lane A cycle 3 ruling)", reason)
 
 
 # ---------------------------------------------------------------------- map
@@ -1548,8 +765,8 @@ def site_name_disc(lay: "MarkerLayout", k: float = 1.0) -> float:
 def globe_box(width: int, height: int, corner: str = "tr", shrink: float = 1.0) -> tuple[int, int, int, int]:
     """Where the context globe sits (round 6): 9:16 in the Reel box's top-right corner (x 648-848, its top on the
     text box's, y 330: the graphics box's 288 is above it); 16:9 its right edge on title-safe's (1766), its top at
-    130 (clear of YouTube's timestamp corner, bottom-right). `corner` "tl" mirrors it, "br" and "bl" set it low (over
-    the scale bar's row); `shrink` draws it smaller, from the same corner."""
+    130 (clear of YouTube's timestamp corner, bottom-right). `corner` "tl" mirrors it, "br" and "bl" set it low;
+    `shrink` draws it smaller, from the same corner."""
     if width > height:
         k = min(width / 1920, height / 1080)
         size = round(GLOBE_PX_WIDE * k * shrink)
@@ -2781,7 +1998,7 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     # wide as its own row: past the end of a longer row the ring under its descenders (KAILASA TEMPLE,'s comma) fell on
     # the shorter row's side of the cut, off the plate (3.17 on its held plate, round 1). Each row's width is carried across
     # the cut, a ring deep, into its neighbour's band. Round 6b-2 (F5): a map name's plate (plan_label one_plate) is
-    # the rows' whole width on every band, so its outline no longer steps; the scale bar's rows keep their own bands.
+    # the rows' whole width on every band, so its outline no longer steps; other rows keep their own bands.
     reach = 1.5 * ground_reach(width)
     boxes = sorted((bb for bb in (ink_box(*r_) for r_ in rows) if bb), key=lambda b: b[1])
     for j, bb in enumerate(boxes):
@@ -2964,7 +2181,7 @@ MARKER_LABEL_MEASURE, MARKER_LABEL_MEASURE_WIDE = 640, 760
 MARKER_LABEL_ROWS = 2
 MARKER_LABEL_GAP = 16          # px: label to the pin's head, to a dot's edge
 MARKER_LABEL_TOP_AIR = 40      # px: a pin label this near the box top flips under the pin
-MARKER_LABEL_CLEAR = 24        # px a dot's label keeps from the globe, the scale bar and other labels
+MARKER_LABEL_CLEAR = 24        # px a dot's label keeps from the globe and other labels
 MARKER_COAST_SHARE = 0.30      # the most of a dot label's width that may straddle a coast
 MARKER_LEAD_RING_GAP = 4       # px a leader stops short of the dot's ring
 MARKER_LEAD_LABEL_GAP = 6      # and of its label
@@ -2988,7 +2205,7 @@ WATER_MAX = 2
 # (geo.marine_polygons), each body only inside its own polygon; the nearest-anchor table (WATER_SEAS, sea_names)
 # named Portobelo's Caribbean the Pacific. Without the file no water is named.
 WATER_STEP = 12                  # px: the grid a sea's name is tried on
-WATER_CLEAR = 48                 # round 7 (review 5): px a sea's name keeps from every word and the bar (24 before:
+WATER_CLEAR = 48                 # round 7 (review 5): px a sea's name keeps from every word (24 before:
                                  # Mont-Saint-Michel 9:16 stacked ATLANTIC OCEAN, FRANCE and the bar in 80 px)
 
 
@@ -6402,8 +5619,6 @@ def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[
     return out
 
 
-SCALE_NAME_AIR = 56            # round 10 (review): px a neighbour's name keeps from the scale bar's box
-MARKER_SCALE_AIR = 56          # round 8 (review 4): px past SCALE_LABEL_CLEAR the scale bar keeps from the marker
 
 
 def land_borders(id_map: "npt.NDArray[np.uint16]", width: int, height: int) -> BoolArray:
@@ -6424,7 +5639,7 @@ def land_borders(id_map: "npt.NDArray[np.uint16]", width: int, height: int) -> B
 def place_globe(width: int, height: int, home: BoolArray | None, obstacles: Sequence[Box]
                 ) -> tuple[int, int, int, int] | None:
     """The locator's globe corner (B): top-right, then top-left, bottom-right, bottom-left (then each at 0.7 size),
-    the first whose disc keeps GLOBE_MAP_AIR from every obstacle (plates, labels, the bar) and from the home fill
+    the first whose disc keeps GLOBE_MAP_AIR from every obstacle (plates, labels) and from the home fill
     (no pixel of the fill under it); None where no corner does (logged)."""
     import cv2
     import numpy as np
@@ -6741,8 +5956,7 @@ def neighbour_name_fault(text: str, box: Box, table: tuple["npt.NDArray[np.uint1
 # a 9:16 map, laid as the carousel's map slide lays its poster (q90 poster, 1440 wide, the slide's JPEG) and re-encoded.
 # Freeze cycle 8 (maps16): each label is drawn on its known ground (GroundCalm), so this is a CHECK, not a search: a
 # label under the gate on any view is withheld at once (a name: not drawn, recorded; the site's own name or the home's
-# on a map of more than one country cannot be: the map is declined; the scale bar's figures: the bar is left out,
-# recorded). The cycle-7 ladder (targets raised by the shortfall, deeper halos, held plates, up to three raises a
+# on a map of more than one country cannot be: the map is declined). The cycle-7 ladder (targets raised by the shortfall, deeper halos, held plates, up to three raises a
 # label) is retired. The slide's own ground over the map (its masthead scrim, its ink foot) is answered by the slide
 # (multi_format, MAP_SLIDE_LABELS), on the same boosts.
 LABEL_REPLAN_MAX = 1          # the plans after the first a label may take: one, to withhold it (multi_format reads it)
@@ -6993,7 +6207,7 @@ def label_element(name: str) -> str:
 def record_withheld_labels(surface: str, drawn: set[str]) -> None:
     """Every label this render's boosts withheld (math.inf) and that is not drawn, on the omission ledger."""
     for name, (f, r, view, *_n) in sorted((_LABEL_BOOST.get() or {}).items()):
-        if f == math.inf and name not in drawn and not name.startswith("scale"):
+        if f == math.inf and name not in drawn:
             record_drop(surface, label_element(name), MAP_LABEL_RULE,
                         f"under the {brand.TEXT_CONTRAST}:1 gate on its delivered frame ({view}: {r:.2f}:1) at every "
                         "ruled step")
@@ -7056,8 +6270,8 @@ def write_label_masks(out: Path, plates: Sequence[tuple[str, Any]]) -> None:
         log.warning("Map label masks not written for %s (%s).", Path(out).name, e)
 
 
-def render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-               narration: str = "") -> Path | None:
+def render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT
+               ) -> Path | None:
     """The locator map (_render_map). Round 15 (coordinator directive 1): drawn from the 1:10m entities
     (geo.detail_view), the home being the entity whose polygon holds the site, else the nearest within
     geo.SITE_NEAR_KM (geo.site_home: the site's own geometry decides; the topic's country only chooses between
@@ -7068,7 +6282,7 @@ def render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heigh
         return None
     token = _SPAN_MEMO.set({})
     try:   # freeze cycle 7 (M1): planned again while a label misses the gate on its delivered frame
-        return replanned(lambda: _render_map_resolved(place, out, width, height, narration), "Map")
+        return replanned(lambda: _render_map_resolved(place, out, width, height), "Map")
     finally:
         _SPAN_MEMO.reset(token)
 
@@ -7080,7 +6294,7 @@ class _HomeTwoRows(Exception):
 _HOME_TWO_ROWS: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar("home_two_rows", default=False)
 
 
-def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: int, narration: str) -> Path | None:
+def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: int) -> Path | None:
     with geo.detail_view():
         found = geo.site_home(float(place["lon"]), float(place["lat"]), hint=str(place.get("country") or ""))
         home = found.country
@@ -7110,7 +6324,7 @@ def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: i
                     place = {**place, "lon": moved[0], "lat": moved[1]}
         reason = "neutral or unmatched ground; no country name or highlight" if home is None and found.km == 0 else ""
         try:
-            return _render_map(place, out, width, height, narration, open_sea=home is None, home_entity=home,
+            return _render_map(place, out, width, height, open_sea=home is None, home_entity=home,
                                resolved=True, home_reason=reason)
         except _HomeTwoRows:
             # maps16 round 6a: no framing held the home's name on one row in its fill, outside it or off its ground;
@@ -7118,7 +6332,7 @@ def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: i
             log.info("Map: the home's name has no one-row place at any framing; framed again with its two-row form.")
             tok_ = _HOME_TWO_ROWS.set(True)
             try:
-                return _render_map(place, out, width, height, narration, open_sea=home is None, home_entity=home,
+                return _render_map(place, out, width, height, open_sea=home is None, home_entity=home,
                                    resolved=True, home_reason=reason)
             finally:
                 _HOME_TWO_ROWS.reset(tok_)
@@ -7261,7 +6475,7 @@ def locator_name_frame(lat: float, lon: float, home: geo.Country | None, width: 
 
 
 def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                narration: str = "", open_sea: bool = False, home_entity: geo.Country | None = None,
+                open_sea: bool = False, home_entity: geo.Country | None = None,
                 resolved: bool = False, zoom: float = 1.0, home_reason: str = "",
                 marker_policy: str | None = None, view_shift: tuple[float, float] | None = None,
                 home_pan: int = 0, pan_zoom: float | None = None) -> Path | None:
@@ -7269,9 +6483,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     fill covers 20-60 % of the graphics box (locator_span; camera_spans' log-space ease, then held) while the context
     globe turns into the site and fades out before the arrival; then the marker (MAP_MARKER_STYLE: the pin drops,
     squashes and settles with one ripple, or the dot pops) with the site's name beside it, the country's name set
-    inside its fill, the seas in view named, and the dual-unit scale bar drawn from its zero tick. A point that
+    inside its fill and the seas in view named (no scale bar: removed by lander ruling, 2026-12-08). A point that
     stands for the topic's whole region (geo.is_region_fallback) is drawn as an area with "APPROX. LOCATION", never
-    with a marker. `narration`: the run's narration (typography.spoken_system)."""
+    with a marker."""
     import numpy as np
     if not geo.available():
         return None
@@ -7397,8 +6611,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         agreed = name_ground_mask(home, pv_frame.inverse, width, height)
         if agreed is not None:
             rings.allow = agreed if rings.allow is None else rings.allow & agreed
-    # the scale bar, placed after the site's and the country's words (C)
-    bar = scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height), air=scale_label_air(width))
     cname = None
     # round 15 (coordinator directive 1): the home's own name, its entity's (geo.entity_name: written out, accents
     # folded, never an initialism), and its shorter written-out forms
@@ -7417,7 +6629,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     home_site = (comps_hl[0][0] == site_part_lab) if comps_hl[0] is not None and site_part_lab else home_f
     home_drop = "" if home is not None else home_reason or f"the open sea: no ground within {geo.SITE_NEAR_KM:.0f} km of the site"
     if home is not None and c_text:
-        # its place on geometry first, so the bar, the globe and the neighbours keep clear of it; its ink is
+        # its place on geometry first, so the globe and the neighbours keep clear of it; its ink is
         # measured on the finished frame below. Round 15 (coordinator directive 2, LEADER OR DROP): inside its own
         # fill, in every form and at every size, before any place outside it; outside only over open water (never
         # over any land, of any size: RUSSIA was set on Lithuania at Kaliningrad), with a leader to its own ground;
@@ -7460,7 +6672,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 break
         if spot is None and required_neighbours:
             log.info("Map framing: provisional view cannot retain the home name; restore original framing.")
-            return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
+            return _render_map(place, out, width, height, open_sea, home_entity=home, resolved=True,
                                zoom=original_zoom, home_reason=home_reason, marker_policy=style,
                                view_shift=(0.0, 0.0))
         # Every locator now shares the site-centred projection, so a view that
@@ -7472,7 +6684,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             # against HEAD): a fill large enough to be a country, not a speck, that holds its name nowhere is drawn
             # closer (HOME_ZOOM_STEP a time, to HOME_ZOOM_MIN) before the name is dropped
             log.info("Map: the home's name %r has no place at %.2f degrees; framed closer.", c_text, span_close)
-            return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
+            return _render_map(place, out, width, height, open_sea, home_entity=home, resolved=True,
                                zoom=zoom * HOME_ZOOM_STEP, home_reason=home_reason, marker_policy=style,
                                view_shift=view_shift, pan_zoom=zoom if pan_zoom is None else pan_zoom)
         if spot is None and not area and big_fill and home_pan < len(HOME_PANS):
@@ -7490,7 +6702,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             shift = ((tx - centre[0]) * fx, (ty - centre[1]) * fy)
             log.info("Map: the home's name %r has no place; the site panned (%+.0f, %+.0f) inside the middle third.",
                      c_text, *shift)
-            return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
+            return _render_map(place, out, width, height, open_sea, home_entity=home, resolved=True,
                                zoom=zoom if pan_zoom is None else pan_zoom, home_reason=home_reason,
                                marker_policy=style, view_shift=shift, home_pan=home_pan + 1, pan_zoom=pan_zoom)
         offground = False
@@ -7523,24 +6735,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             words.append(spot.box)
             cname = CountryName(c_text, spot.xy, spot.px, brand.INK, spot.box, spot.inside, 0.0, 0.0, spot.rows,
                                 offground=offground)
-    import cv2
-    # round 8 (review 4): the land borders are obstacles to the bar too (Narva's bar sat on Russia's): `borders` below
-    # and the marker keeps the bar off by MARKER_SCALE_AIR more than the words do (Narva's bar sat 40 px under the
-    # pin's tip and read as part of the marker)
-    mb = lay.marker_box
-    m_air = MARKER_SCALE_AIR * k
-    # freeze lane A cycle 3 (lander ruling: names are data, the bar is furniture; a bar never displaces a name): the
-    # bar is placed AFTER every name (the neighbours', the seas', the country's, the site's), in the room they leave
-    # (furniture_scale_bar, below the name checks); until then it holds no place
-    home_u8 = home_f.astype(np.uint8)
-    home_line = (home_u8 - cv2.erode(home_u8, np.ones((3, 3), np.uint8))) > 0
-    land_u8 = land_f.astype(np.uint8)
-    coastline = (land_u8 - cv2.erode(land_u8, np.ones((3, 3), np.uint8))) > 0
-    borders = land_borders(ids[0], width, height) if ids is not None else None
-    placed: FurnitureBar | None = None
-    bar, sbl = None, _scale_layout(scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height),
-                                               air=scale_label_air(width)),
-                                   -10_000.0, -10_000.0, 1, (-10_001.0, -10_001.0, -10_000.0, -10_000.0))
     gbox = place_globe(width, height, land_f, words)
     # round 9 (coordinator R6): on an island close-up the globe stays at rest as its locator inset (the frame is
     # mostly ocean; the globe says where in it the island is), instead of fading out before the pin lands; round 12
@@ -7550,18 +6744,13 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
 
     from_frame = pv_frame.inverse
     water_dropped: list[tuple[str, str]] = []
-    wl = water_labels(width, height, from_frame, land_f, words + [sbl.box] + ([gbox] if gbox else []),
+    wl = water_labels(width, height, from_frame, land_f, words + ([gbox] if gbox else []),
                       to_frame=to_frame, site=anchor, dropped=water_dropped)
     # FX-MAPS2 (F08): a base name keeps MARKER_LABEL_CLEAR from the words, as the close-up's names do (16 px before)
     ra = MARKER_LABEL_CLEAR * k
     reserved = tuple(box_to_base((b[0] - ra, b[1] - ra, b[2] + ra, b[3] + ra)) for b in words + [column, site_plate])
     if spot is not None and not spot.inside:    # round 10 (review 2): no neighbour's name stacked on the home's
         reserved += (box_to_base(_grow(spot.box, COUNTRY_OUT_NB_AIR * k)),)
-    # round 9: the bar keeps a base name MARKER_LABEL_CLEAR off, as it does every other word (16: Iguazu's BOLIVIA)
-    # round 10 (review): SCALE_NAME_AIR, not 28 px (Hallstatt's and Utqiagvik's 16:9 bars stacked under ITALY and
-    # RUSSIA and read as one block with them)
-    sa = SCALE_NAME_AIR * k
-    reserved += (box_to_base((sbl.box[0] - sa, sbl.box[1] - sa, sbl.box[2] + sa, sbl.box[3] + sa)),)
     reserved += tuple(box_to_base((w.box[0] - 12, w.box[1] - 12, w.box[2] + 12, w.box[3] + 12)) for w in wl)
     if gbox:
         reserved += (box_to_base((gbox[0] - 16, gbox[1] - 16, gbox[2] + 16, gbox[3] + 16)),)
@@ -7631,7 +6820,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             # it); framed closer, HOME_ZOOM_STEP a time to HOME_ZOOM_MIN, before the map is declined (logged); checked
             # here, before any omission is recorded for this framing
             log.info("Map: the site's name reads in no label variant at %.2f degrees; framed closer.", span_close)
-            return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
+            return _render_map(place, out, width, height, open_sea, home_entity=home, resolved=True,
                                zoom=zoom * HOME_ZOOM_STEP, home_reason=home_reason, marker_policy=style,
                                view_shift=view_shift)
     # Neighbours' names under the measured-contrast rule (round 4): each name drawn into the base is measured on
@@ -7712,7 +6901,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # round 10 (review 1): the globe's box keeps the close-up's names out only where the globe stays at rest (an
     # island's locator inset); elsewhere it is gone before the pin lands and a name there fades in after it
     # (Pannonhalma's SLOVAKIA had its only room under the faded globe's corner)
-    taken = [*words, site_plate, _grow(sbl.box, max(0.0, SCALE_NAME_AIR - MARKER_LABEL_CLEAR) * k),
+    taken = [*words, site_plate,
              *([gbox] if gbox and globe_rest else []), *(water_box(w_, _p) for w_, _p in waters),
              *(nm.box for nm in names), *([cname.box] if cname else []), *rest_boxes]
     if cname is not None and not cname.inside:
@@ -7847,7 +7036,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             | {nb.name.upper() for nb in near_names}
         if cname is None or not set(required_neighbours) <= final_names:
             log.info("Map framing: final furniture/name checks reject provisional view; restore original framing.")
-            return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
+            return _render_map(place, out, width, height, open_sea, home_entity=home, resolved=True,
                                zoom=original_zoom, home_reason=home_reason, marker_policy=style,
                                view_shift=(0.0, 0.0))
     for c_ in checks:
@@ -7881,25 +7070,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if region_text:
         yield_part(surface_of("map", out), f"the region line {region_line(place)}", REGION_YIELD_RULE, region_text[-1])
     LAST_NAME_CHECKS[:] = checks
-    # freeze lane A cycle 3 (lander ruling): the scale bar now, in the room every name leaves: the lower-left corner
-    # of the content box first (furniture_scale_bar), never on a word, the pin, the home's outline or a coast; a thin
-    # border inside a fill is crossed only where no place is clear of the borders (the quietest); else no bar, recorded
-    named_boxes = [*words, (mb[0] - m_air, mb[1] - m_air, mb[2] + m_air, mb[3] + m_air), _union([lb, mb]),
-                   *(water_box(w_, _p) for w_, _p in waters), *(nm.box for nm in names), *(nb.box for nb in near_names),
-                   *([cname.box] if cname else []), *([gbox] if gbox else []),
-                   *((float(lab["box"][0]), float(lab["box"][1]), float(lab["box"][0] + lab["mask"].width),
-                      float(lab["box"][1] + lab["mask"].height)) for lab in shown_rest)]
-    placed = furniture_scale_bar(
-        scale_bar_family(lambda m: scale_bar(site_lat, kf, narration, m, bar_range=scale_range(width, height),
-                                             air=scale_label_air(width))),
-        width, height, named_boxes, hard=home_line | coastline, soft=borders,
-        whole=legend_keep_off(None, land_f), home=home_f)
-    if placed is None:
-        omit_scale_bar(f"map {Path(out).name}" if out else "map",
-                       "no corner of the content box, at any shorter round length, is clear of the names, the pin, "
-                       "the coasts and the home's outline")
-    else:
-        bar, sbl = placed.bar, placed.layout
     nb_plates = neighbour_plates(rest, near_names)
     # freeze cycle 7 (M1): a close-up name planned again under its delivered-frame boost that cannot reach it is not
     # drawn (recorded below with the label's reading)
@@ -8008,13 +7178,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                           "delivered frame where it stands and on the held plate there")
         err.code = "map_home_label_refused"
         raise err
-    if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
-        omit_scale_bar(f"map {Path(out).name}" if out else "map", f"its figures are under the {brand.TEXT_CONTRAST}:1 "
-                       "gate on the delivered frame at every ruled step (freeze cycle 7, M1)")
-        bar = None
-    bar_plates = (_scale_bar_plates(_with_bar(rest, bar, sbl.x, sbl.y, sbl.box), bar, sbl.x, sbl.y,
-                                    px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
-    bar_plate = scale_bar_plate(bar, sbl.box, (width, height)) if bar else None   # round 3 (F2)
     # the context globe: centred on the site's longitude, turning into it (cached per tenth of a degree)
     lon_half_c = (bw / zf_last / 2) / (kx * coslat)
     lat_half_c = (bh / zf_last / 2) / kx
@@ -8040,7 +7203,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             globes[key] = globe_inset(gbox[2] - gbox[0], lo, la, home, footprint, (site_lon, site_lat))
         return globes[key]
     t_pin = MAP_PIN_AT
-    t_bar = MAP_PIN_AT + 0.5
     early: dict[str, Any] = {}   # FX-MOTION F03: the home's name held from the opening (opening_name, below)
     last: list[Image.Image] = []
     marker_masks: list[tuple[str, Image.Image]] = []
@@ -8135,14 +7297,6 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 im = draw_plate(im, plate, a_lab, round(rise))
             if lay.leader is not None and "site" not in bare:   # the leader draws from the label toward the dot
                 im = _draw_leader(im, lay.leader, k, _ease((t - t_pin - DOT_POP_S - 0.5) / 0.2))
-            if bar:
-                ab, al = scale_bar_motion(t, t_bar)
-                if ab > 0:   # freeze cycle 8 (maps16): the figures and their ground first, the bar over them
-                    if bar_plate is not None:   # round 3 (F2): its own plate under both, in with the line
-                        im = bar_plate.draw(im, min(1.0, ab))
-                    for _n, pl in bar_plates:
-                        im = draw_plate(im, pl, al)
-                    _draw_scale_bar(im, bar, sbl.x, sbl.y, ab)
             return im
 
     resting_frame = draw_frame(n - 1)
@@ -8161,7 +7315,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             for _n, pl in own:
                 if pl is not None:
                     pl.own_marks = m_
-    measured = (label_plates + c_plates + bar_plates + nb_plates + [(f"neighbour_{nm.text}", nm) for nm in names]
+    measured = (label_plates + c_plates + nb_plates + [(f"neighbour_{nm.text}", nm) for nm in names]
                 # round 7 (review 6): a name drawn on the frames that is still shown at rest, measured too
                 + [(f"neighbour_{lab['name'].upper()}", _MaskPlate(str(lab["name"]).upper(), lab["mask"],
                                                                    lab["box"][:2], brand.MAP_NAME, judged_frame))
@@ -8195,8 +7349,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if result and last:
         record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
-        write_map_timing(out, "map", "pin" if style == "pin" and not area else "dot", t_pin, t_bar,
-                         label_plates + ([] if early.get("from") is not None else c_plates), bar_plates,
+        write_map_timing(out, "map", "pin" if style == "pin" and not area else "dot", t_pin,
+                         label_plates + ([] if early.get("from") is not None else c_plates),
                          [(n_, pl, n_ in nb_after_globe) for n_, pl in nb_plates] + [(f"water_{w_.name}", pl, False)
                                                                                      for w_, pl in waters],
                          early=c_plates if early.get("from") is not None else (),
@@ -8209,14 +7363,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if gbox is not None:
             _record_globe_contrast(out, rest, globe_at(1.0), gbox)
         import json
-        Path(str(out) + ".scale.json").write_text(json.dumps(
-            {**dataclasses.asdict(bar), "label": bar.label, "x": sbl.x, "y": sbl.y, "box": list(sbl.box)}
-            if bar else {"omitted": True, "rule": "scale bar is furniture: never on data"},
-            indent=1), encoding="utf-8", newline="\n")
         Path(str(out) + ".layout.json").write_text(json.dumps({
             "style": style if not area else "area", "label": label, "anchor": list(anchor),
             "label_box": list(lay.label_box),
-            "scale_bar": scale_bar_record(placed),
             "position": lay.position, "leader": [list(p) for p in lay.leader] if lay.leader else None,
             "country": None if cname is None else {"text": cname.text, "box": list(cname.box), "inside": cname.inside, "rows": [r_ for r_, _xy in cname.rows],
                                                    "ink": cname.ink,
@@ -8388,20 +7537,16 @@ def marker_label_window(style: str, t0: float | None = None) -> tuple[float, flo
     return t0 + DOT_POP_S + 0.15, t0 + DOT_POP_S + 0.15 + 0.35
 
 
-def write_map_timing(out: Path, kind: str, style: str, t_pin: float, t_bar: float | None,
-                     names: Sequence[tuple[str, Any]], bar: Sequence[tuple[str, Any]],
+def write_map_timing(out: Path, kind: str, style: str, t_pin: float, names: Sequence[tuple[str, Any]],
                      ambient: Sequence[tuple[str, Any, bool]], early: Sequence[tuple[str, Any]] = (),
                      early_at: float = 0.0) -> None:
     """FX-MOTION F01: the locator's (and the route's) text items for graphic_timing: the site's and the home's names
-    with the marker, the scale's figures with its bar, the neighbours and seas as ambient (context, scanned)."""
+    with the marker, the neighbours and seas as ambient (context, scanned)."""
     from . import graphic_timing as gt
     s0, s1 = marker_label_window(style, t_pin)
     items = [gt.item(n_, pl.text, s0, s1) for n_, pl in names if pl is not None and not getattr(pl, "empty", False)]
     items += [gt.item(n_, pl.text, early_at, early_at + COUNTRY_EARLY_IN) for n_, pl in early
               if pl is not None and not getattr(pl, "empty", False)]
-    if t_bar is not None:
-        items += [gt.item(n_, pl.text, t_bar + SCALE_DRAW_S - 0.15, t_bar + SCALE_DRAW_S)
-                  for n_, pl in bar if pl is not None and not getattr(pl, "empty", False)]
     for n_, pl, after_globe in ambient:
         if pl is None or getattr(pl, "empty", False):
             continue
@@ -8519,7 +7664,7 @@ def get_text_box(width: int, height: int) -> tuple[int, int, int, int]:
 def map_text_box(width: int, height: int) -> tuple[int, int, int, int]:
     """Where a route's frame, stops and their names, and any map's seas' names, may sit: on 9:16 the Reel box's own
     width, not the 687 px text column. Freeze lane A cycle 3: the column left far stops unnamed (tests/test_r4_graphics rr4 and rr8 9:16); the safe
-    box is the gate their ink keeps. 16:9, the locator maps' words and the column copy (titles, scale bars) keep
+    box is the gate their ink keeps. 16:9, the locator maps' words and the column copy (titles) keep
     get_text_box."""
     token = _BOX_COLUMN.set(True)
     try:
@@ -11475,7 +10620,7 @@ def data_floored(px: float, width: int, height: int) -> int:
     """`px` raised to the frame's DATA-label floor on either orientation (brand_system.TYPE_FLOOR "data_label": 27 px
     on 9:16 at 1080, 30 on 16:9 at 1920). Freeze cycle 3 (lane A, stress items 2 and 8, real Derinkuyu): the 16:9
     rulers' figures were set at 28 (scale) and 26 (section) px, under the 30 px floor label_floor leaves unenforced
-    on 16:9; a ruler, axis or scale-bar figure reads this floor on both."""
+    on 16:9; a ruler or axis figure reads this floor on both."""
     from .brand_system import label_floor_px
     return max(round(px), math.ceil(label_floor_px(width, height, "data_label") - 1e-6))
 
@@ -12116,7 +11261,7 @@ def heading_clear(heads: list[tuple[float, float, float, float]], xa: float, xb:
 # narration, captions, number card and cover say FEET): the scale graphic's ONE reader of the run's unit decision.
 # render_scale sets the run's forms (typography.run_unit_forms of its narration); every drawn unit token of the graphic
 # passes scale_run_form where its text is made (scale_figure, landmark_text, scale_statement, the rulers, the drawing's
-# subject figure and bracket note). Exempt (lander ruling on F1, as the map scale bar): the rulers' tick marks
+# subject figure and bracket note). Exempt (lander ruling on F1): the rulers' tick marks
 # (height_ruler, _depth_ruler: the zero, the steps, a depth's floor mark) are a ruler's axis labels and keep the short
 # form ("0 FT", "ABOUT 280 FT" at the floor). The arithmetic and the operands' records keep the drawing's own FT / M
 # (scale_operands, measure_text): only the drawn unit words change, never a number.
@@ -16038,7 +15183,7 @@ def bowed_leg(a: tuple[float, float], b: tuple[float, float], land: BoolArray | 
 
 
 ROUTE_MAX_STOPS = 5         # the stops a route draws
-ROUTE_NAME_PX = 34          # a stop's name, both orientations (round 4 review 5: 30 on 16:9, the bar figures' size)
+ROUTE_NAME_PX = 34          # a stop's name, both orientations (round 4 review 5: 30 on 16:9 before)
 ROUTE_LEADER_AT = 56        # round 4 review 5: px from a stop to its name's block beyond which a leader ties them
 ROUTE_LEADER_W = 2          # round 4 review 5: the leader's core, the timeline flags' weight (GOLD_DIM, 2 px at 1080)
 ROUTE_LEADER_CASE = 6       # and its ink casing, so it reads on the relief as the locator's pin leader does
@@ -16365,13 +15510,13 @@ ROUTE_HOME_RULE = ("a route names its home country wherever it names a country: 
 
 
 @_replans("Route")
-def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                 narration: str = "") -> Path | None:
+def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT
+                 ) -> Path | None:
     """The journey on the relief map (round 3, 2026-11-02: brought to the locator's standard): each leg a
     great-circle arc (great_circle), drawn at constant speed as a gold stroke over an ink casing with a leading
     dot; each stop a gold disc and its name as a measured knockout label (halo, recorded on the last frame) inside
     the graphics box, moved off an earlier label (with a leader) rather than over it; the neighbours' names inside
-    the safe box and above the caption band; a scale bar once the route is drawn. Stops are located like the topic
+    the safe box and above the caption band. Stops are located like the topic
     itself (inside their stated country, or skipped)."""
     import itertools
     if not geo.available():
@@ -16450,10 +15595,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         arrive.append(arrive[-1] + t_draw * ln / total_len)
     n = int(CLIP_SECONDS * VIDEO_FPS)
     # The stops' labels are placed first, on geometry alone (a plate's box does not depend on its ground), so the
-    # neighbours' names can keep clear of them as well as of the legs and the scale bar; each is then measured on
+    # neighbours' names can keep clear of them as well as of the legs; each is then measured on
     # the finished map (round 3 review, 2026-11-02).
     rest = Image.new("RGB", (width, height), brand.INK)
-    # round 4 review 5: 34 px on 16:9 too (30 before, the scale bar's own figures' size): the names dominate
+    # round 4 review 5: 34 px on 16:9 too (30 before): the names dominate
     name_steps = place_steps(width, height)              # cycle 0 round 7 (F14): the place-label role
     f_lab = place_font(name_steps[0])
     label_w = 380
@@ -16653,7 +15798,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     deep = [False]                    # review 9: the last pass also tries a left stop's later places first
 
     def arrange(places: list[dict[str, Any]], furniture: list[tuple[float, float, float, float]]):
-        """Every stop's name at its first place clear of the furniture (the globe, the scale bar and its figures)
+        """Every stop's name at its first place clear of the furniture (the globe)
         and of the names placed before it: in the route's order, then the stops with the fewest places first, then
         those with the fewest clear ones (nearer their own stop than any other) first; the order that names the
         most stops, then leaves the fewest vague outside a cluster, is kept: (name specs, leaders, the stops left
@@ -16796,68 +15941,32 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             return False
         return not any(seg_dist(c, *ld) - r < ROUTE_LEADER_CASE / 2 + GLOBE_AIR for ld in leaders if ld)
 
-    bar_range = scale_range(width, height)
-    bar_font = scale_label_font(width, height)
-
     def globe_layout(corner: str, shrink: float) -> dict[str, Any]:
         gb = globe_box(width, height, corner, shrink)
         return {"box": gb, "boxes": [(gb[0] - 12, gb[1] - 12, gb[2] + 12, gb[3] + 12)],
                 "why": f"{'top-left' if corner == 'tl' else 'top-right'}{'' if shrink == 1 else ', smaller'}"}
 
-    # Round 4 review 4 (2026-11-02): the stops' names outrank the globe and the scale bar (the globe took
-    # Trebizond's name and the lifted bar Attaleia's, where the commit before had both). Layouts are tried in order,
-    # moving before dropping: the globe top-right then top-left; the bar bottom-left then bottom-right at each
-    # length in ROUTE_BAR_STEPS; the bar with its second unit, then without; then a smaller globe; then no globe;
-    # then no bar. The first layout that names every stop wins; else the one naming the most (the earliest).
-    # freeze lane A cycle 3 (the furniture ruling; the real Amber route's bar lay over Catherine Palace's dot and the
-    # route's start): ONE bar place, by furniture_scale_bar: the lower-left corner of the content box, then the other
-    # corners, then shorter round bars; never on the route's path (with its casing) or a stop's dot, off the coasts
-    # where any place is; else no bar (recorded). The stops' names are placed after it and keep clear of it.
-    hard_m = Image.new("L", (width, height), 0)
-    hd = ImageDraw.Draw(hard_m)
-    for leg in legs + chords:
-        hd.line(leg, fill=255, width=ROUTE_LEG_W + 2 * ROUTE_LEG_CASE)
-    for k_, (x_, y_) in enumerate(pts):
-        hd.ellipse([x_ - stop_r[k_] - 4, y_ - stop_r[k_] - 4, x_ + stop_r[k_] + 4, y_ + stop_r[k_] + 4], fill=255)
-    land_u8 = land_f.astype(np.uint8)
-    import cv2
-    route_coast = (land_u8 - cv2.erode(land_u8, np.ones((3, 3), np.uint8))) > 0
-    fam = scale_bar_family(lambda m: scale_bar(lat_c, kx / scale, narration,
-                                               ROUTE_BAR_STEPS[0] if m is None else min(m, ROUTE_BAR_STEPS[0]),
-                                               bar_range=bar_range, air=scale_label_air(width)))
-    def furniture_layout(fb: FurnitureBar) -> dict[str, Any]:
-        bar, x, y = fb.bar, fb.layout.x, fb.layout.y
-        figs = [f for f in (ink_box(xy, text, bar_font, "ls", bar_font.size * SCALE_LABEL_TRACK)
-                            for _n, text, xy in scale_bar_label_specs(bar, x, y, bar_font)) if f]
-        a = ROUTE_SCALE_AIR
-        boxes = [(x - 12, y - 20, x + bar.length + 12, y + 20)] + [(b[0] - a, b[1] - a, b[2] + a, b[3] + a)
-                                                                       for b in figs]
-        return {"bar": bar, "x": x, "y": y, "boxes": boxes, "figs": figs,
-                "why": f"{fb.corner} corner at {bar.length:.0f} px{'' if bar.secondary else ', one unit'}"}
-    bars2, bars1 = [], []     # cycle 3: the bar is placed after the names (below), never one of these layouts
+    # Round 4 review 4 (2026-11-02): the stops' names outrank the globe (the globe took Trebizond's name). Layouts
+    # are tried in order, moving before dropping: the globe top-right then top-left; then a smaller globe; then no
+    # globe. The first layout that names every stop wins; else the one naming the most (the earliest).
     globes = [globe_layout("tr", 1.0), globe_layout("tl", 1.0)]
     small = [globe_layout("tr", 0.7), globe_layout("tl", 0.7)]
-    layouts = ([(g, b) for b in bars2 for g in globes] + [(g, b) for b in bars1 for g in globes]
-               + [(g, b) for b in bars2 + bars1 for g in small] + [(None, b) for b in bars2 + bars1]
-               + [(g, None) for g in globes + small] + [(None, None)])
-    # Round 4 review 6 (2026-11-03): a layout is ranked on clarity too: every layout is tried (the one-unit bar on
-    # the left among them) until one names every stop, each nearer its own stop than any other; a vague name is
+    layouts = [*globes, *small, None]
+    # Round 4 review 6 (2026-11-03): a layout is ranked on clarity too: every layout is tried until one names every
+    # stop, each nearer its own stop than any other; a vague name is
     # accepted only inside a cluster of stops (logged), and a globe never covers a stop, a leg or a leader.
     def choose_layout():
         best_ = None
-        for rank_, (g, b) in enumerate(layouts):
-            furniture = (g["boxes"] if g else []) + (b["boxes"] if b else [])
-            plates_, leaders_, unlabelled_, vague_, hero_, stacked_, near_ = place_names(furniture)
+        for rank_, g in enumerate(layouts):
+            plates_, leaders_, unlabelled_, vague_, hero_, stacked_, near_ = place_names(g["boxes"] if g else [])
             if g and not globe_clear(g["box"], leaders_):
                 continue
-            if g and b and any(LayoutConstraintSolver.boxes_intersect(g["box"], bb, 12) for bb in b["boxes"]):
-                continue                        # cycle 3: a bar in an upper corner and the globe never share it
             # review 9: the destination first of all (it was third, so a layout naming one stop more left it out)
             # round 12: then the fewest names stacked on another's (stacks_clear)
             key = (len(pts) - 1 in unlabelled_, len(unlabelled_), sum(k not in cluster for k in vague_),
                    len(stacked_), rank_)
             if best_ is None or key < best_[0]:
-                best_ = (key, g, b, (plates_, leaders_), unlabelled_, vague_, hero_, stacked_, near_)
+                best_ = (key, g, (plates_, leaders_), unlabelled_, vague_, hero_, stacked_, near_)
             if key[:4] == (False, 0, 0, 0):
                 break
         return best_
@@ -16866,15 +15975,15 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # rr8's stop 2, 242 px; the zigzag destination) its name takes the last pass of name_places (smaller sizes to
     # ROUTE_NAME_MIN_PX, finer steps, a ring of places round the stop) and every layout is tried again; the
     # neighbours' country names are placed after the stops' (relief_base's `reserved`), so they give way to it
-    if best is not None and (best[4] or best[0][0]):
-        for k in best[4]:
+    if best is not None and (best[3] or best[0][0]):
+        for k in best[3]:
             places[k] = name_places(k, *pts[k], located[k]["label"], last=True)
         deep[0] = True
         again = choose_layout()
         if again is not None and again[0][:4] < best[0][:4]:
             best = again
     assert best is not None
-    (rank_key, glay, blay, (plates, leaders), unlabelled, vague, hero, stacked, near_touch) = best
+    (rank_key, glay, (plates, leaders), unlabelled, vague, hero, stacked, near_touch) = best
     for k in near_touch:          # FX-MAPS2 round 6: no place, nor the route's next size step, clears the legs
         log.warning("Route: the held plate of stop %d's name (%s) keeps under its reach from a leg; no place at its "
                     "size, nor every stop's name one size step down, clears it at no cost.", k, located[k]["label"])
@@ -16883,9 +15992,8 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         log.info("Route: the name of stop %d (%s) is stacked on another stop's name; no layout keeps it %d px off "
                  "one.", k, located[k]["label"], ROUTE_STACK_AIR)
     if rank:
-        log.info("Route: globe %s, scale bar %s, so %d of %d stops keep their names.",
-                 glay["why"] if glay else "dropped", blay["why"] if blay else "dropped",
-                 len(pts) - len(unlabelled), len(pts))
+        log.info("Route: globe %s, so %d of %d stops keep their names.",
+                 glay["why"] if glay else "dropped", len(pts) - len(unlabelled), len(pts))
     for k in unlabelled:                              # review 8: a last resort, so a WARNING
         log.warning("Route: no clear place for the label of stop %d (%s); the stop is drawn unlabelled.", k,
                     located[k]["label"])
@@ -16903,8 +16011,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         else:                                         # review 8: still nearer its own stop, by under the margin
             log.warning("Route: the name of stop %d (%s) is nearer its own stop by under %d px; no layout gives it "
                         "a clear place.", k, located[k]["label"], ROUTE_NAME_MARGIN)
-    bar = blay["bar"] if blay else None
-    bar_x, bar_y = (blay["x"], blay["y"]) if blay else (0.0, 0.0)
     # round 16 (review: the Vietnam route's THAILAND sat 6 px under HUE IMPERIAL CITY, VIETNAM under Hanoi's name,
     # and the stop read as Thailand's): every country's name keeps ROUTE_NAME_NB_AIR off a stop's name
     nb_air = ROUTE_NAME_NB_AIR * min(width, height) / 1080
@@ -16916,9 +16022,8 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     home = geo.site_home(float(located[-1]["lon"]), float(located[-1]["lat"]),
                          hint=str(located[-1].get("country") or "")).country
     gbox = glay["box"] if glay else None
-    # round 6 review: the seas the route crosses named (E), off its legs, stops, names, globe and bar
+    # round 6 review: the seas the route crosses named (E), off its legs, stops, names and globe
     route_words = [sp[4] for _, sp in plates] + [_leader_box(ld) for ld in leaders if ld] + list(fixed[:len(pts)])
-    route_words += list(blay["boxes"]) if blay else []
     route_words += [gbox] if gbox else []
 
     from_frame = to_frame_r.inverse
@@ -16933,9 +16038,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                     (w_.box[3] + 12) * scale) for w_ in wl)
     if gbox:
         words += (((gbox[0] - 16) * scale, (gbox[1] - 16) * scale, (gbox[2] + 16) * scale, (gbox[3] + 16) * scale),)
-    if blay:                                          # no neighbour's name on the bar or its figures
-        bx0, by0, bx1, by1 = _union(blay["boxes"])
-        words += (((bx0 - 8) * scale, (by0 - 42) * scale, (bx1 + 8) * scale, (by1 + 8) * scale),)
     token = _RELIEF_CTX.set(ReliefContext(base_per_px=float(scale), wide=not portrait, frame_width=width,
                                           plates=tuple((b[0] * scale, b[1] * scale, b[2] * scale, b[3] * scale)
                                                        for b in [sp[4] for _, sp in plates])))
@@ -16960,7 +16062,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     def _route_relief(skip_: set[str]) -> Image.Image:
         return relief_base(lat0, lon0, bw, bh, kx, coslat, home, project, (0, 0, bw, bh),
                            label_bottom_fraction=bottom / height,
-                           reserved=corridor + words,   # no name under the route, a stop's name, the globe or the bar
+                           reserved=corridor + words,   # no name under the route, a stop's name or the globe
                            final_safe=(sx0 * scale, sy0 * scale, sx1 * scale, sy1 * scale),
                            # freeze cycle 5 (FIGURES, panel 6 FIG-10: route 16:9 "RUSSIA" in the neighbours' light
                            # stone on an ink halo over its own lit fill, 2.3-2.7:1 and never measured): the base
@@ -17027,7 +16129,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # every nudge lay under the route), as a locator names it (country_spot: in its fill, else 12 px off its border),
     # and the neighbours in view the base left unnamed (close_neighbours), two in all where there is room
     taken_r = (route_words + list(fixed) + [w_.box for w_ in wl] + ([gbox] if gbox else [])
-               + (list(blay["boxes"]) if blay else [])
                + [_grow(sp[4], nb_air) for _, sp in plates])     # round 16: ROUTE_NAME_NB_AIR off a stop's name
     # FX-MAPS2 (F07: RUSSIA squeezed between the 9:16 plates): the home's name keeps ROUTE_NAME_NB_AIR off a stop's
     # held plate as drawn (its whole reach); round 4 (review F07: the Egypt route lost ISRAEL and named IRAQ when the
@@ -17134,36 +16235,12 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             record_name_check(surface_of("route", out), c_)
     LAST_NAME_CHECKS[:] = r_checks
     record_water_drops(surface_of("route", out), water_dropped_r, {w_.name.upper() for w_ in keep_wl})
-    # freeze lane A cycle 3 (lander ruling: a bar never displaces a name): the route's scale bar now, after every
-    # name (the stops', the leaders, the base's and the close-up's neighbours, the country's, the seas'), in the room
-    # they leave; never on the route's path, a stop's dot or a coast; else no bar, recorded
     if home is not None:     # an adjacent neighbour left unnamed is recorded, never only logged (Morocco's ALGERIA)
         named_fin = ({nm.upper() for nm in named} | gave_way_r | {n.name.upper() for n in r_near})
         for nm in adj_r[:NEIGHBOUR_MAX]:
             if nm.upper() not in named_fin:
                 omit_neighbour_name(f"route {Path(out).name}" if out else "route", nm,
                                     "no place on its own ground in the box keeps clear of the route and its words")
-    route_names = ([sp[4] for _, sp in plates] + [_leader_box(ld) for ld in leaders if ld]
-                   + [w_.box for w_ in keep_wl] + [nb.box for nb in r_near] + [pl.box for _n, pl in r_cplates]
-                   + [(b_[0] / scale, b_[1] / scale, b_[2] / scale, b_[3] / scale) for _nm, b_ in named_bx]
-                   + ([gbox] if gbox else []))
-    # the home's outline and every land border are marks too (lander ruling: the 9:16 Amber route's bar crossed
-    # Russia's outline and its land border; the route passed only its path, dots and coasts)
-    route_marks = (np.asarray(hard_m) > 0) | route_coast
-    if home is not None:
-        import cv2
-        route_marks |= land_borders(ids_b[0], width, height)
-        if home_b is not None:
-            hb_u8 = home_b.astype(np.uint8)
-            route_marks |= (hb_u8 - cv2.erode(hb_u8, np.ones((3, 3), np.uint8))) > 0
-    placed = furniture_scale_bar(fam, width, height, route_names, hard=route_marks, home=home_b)
-    blay = furniture_layout(placed) if placed is not None else None
-    bar = blay["bar"] if blay else None
-    bar_x, bar_y = (blay["x"], blay["y"]) if blay else (0.0, 0.0)
-    if blay is None:
-        omit_scale_bar(f"route {Path(out).name}" if out else "route",
-                       "no corner of the content box, at any shorter round length, is clear of the route's names, "
-                       "path, stops and coasts")
     if home is not None and str(home["display"]) not in named and r_cname is None:
         # freeze cycle 8 (maps16; c7 B5, lander ruling R3 for routes): the home's name left out is recorded, always; a
         # route that names a neighbour of it and not the home is a false impression, and is declined
@@ -17211,13 +16288,12 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             rest = got[0]
             waters.append((w_, got[1]))
     base = rest
-    # cycle 0 round 7 (integration): the names and the bar's figures are planned on the last frame's own ground (the
+    # cycle 0 round 7 (integration): the names are planned on the last frame's own ground (the
     # globe, the country names, the legs and arrows, the dots and leaders: under()), not the bare base, where a 0.7
     # halo floor was the margin for whatever passed under a name; the place-label role's halo is the least that reaches
     # the target, so it is measured where it is drawn
     leg_colour = brand.GOLD if tuple(accent()) == tuple(brand.TEAL) else accent()
     leg_pad = (ROUTE_LEG_W + 2 * ROUTE_LEG_CASE) / 2 + ROUTE_ARROW_PX * k_px + 4
-    t_bar = arrive[-1] + 0.3
     view = [to_frame_r.inverse(x, y) for x, y in
             [(width * f / 8, 0) for f in range(9)] + [(width, height * f / 8) for f in range(9)]
             + [(width * (1 - f / 8), height) for f in range(9)] + [(0, height * (1 - f / 8)) for f in range(9)]]
@@ -17245,7 +16321,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     bare_stops: set[int] = set()   # freeze cycle 8 (M4): stops whose marks a frame leaves off
 
     def under(t: float) -> Image.Image:
-        """The frame at `t` under the stops' names and the scale bar's figures."""
+        """The frame at `t` under the stops' names."""
         # round 6: the globe fades out as the first leg starts drawing
         im = _draw_globe(base.convert("RGB"), globe, gbox or (0, 0, 0, 0), t, out_at=globe_out)
         a_names = _ease((t - 0.2) / 0.4)    # round 7: the country names the base could not take, from the start
@@ -17307,12 +16383,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             log.warning("Route: under the gate on its delivered frame on the held plate too, the label of stop %d (%s); "
                         "the stop is drawn unlabelled.", int(name[4:]), located[int(name[4:])].get("label"))
     stop_of = {id(pl): int(name[4:]) for name, pl in plates}
-    if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
-        omit_scale_bar(f"route {Path(out).name}" if out else "route", f"its figures are under the {brand.TEXT_CONTRAST}:1 "
-                       "gate on the delivered frame at every ruled step (freeze cycle 7, M1)")
-        bar, blay = None, None
-    bar_plates = (_scale_bar_plates(_with_bar(ground_last, bar, bar_x, bar_y), bar, bar_x, bar_y,
-                                    px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
 
     def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
         t = clip_time(i) if t_at is None else t_at
@@ -17322,11 +16392,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             a = _ease((t - arrive[k] - 0.05) / 0.35)
             if a > 0:
                 im = draw_plate(im, pl, a, round(8 * (1 - a)))
-        ab, al = scale_bar_motion(t, t_bar)
-        if bar and ab > 0:   # freeze cycle 8 (maps16): the figures and their ground first, the bar over them
-            for _n, pl in bar_plates:
-                im = draw_plate(im, pl, al)
-            _draw_scale_bar(im, bar, bar_x, bar_y, ab)
         return im
 
     # freeze cycle 7 (M1): the resting frame judged on its delivered views before anything is encoded; the names the
@@ -17357,7 +16422,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                         brand.MAP_NAME, judged_frame)
         mp.halo = float(lab.get("halo_depth", MAP_NAME_HALO))
         base_names.append((f"neighbour_{str(lab['name']).upper()}", mp))
-    measured = (plates + bar_plates + r_cplates + r_nbplates + [(f"water_{w_.name}", pl) for w_, pl in waters]
+    measured = (plates + r_cplates + r_nbplates + [(f"water_{w_.name}", pl) for w_, pl in waters]
                 + base_names)
     short = delivered_shortfalls(judged_frame, measured)
     if short:
@@ -17378,14 +16443,12 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     if result and last:
         record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
-        from . import graphic_timing as gt   # FX-MOTION F01: each stop's name as its leg arrives, then the bar
+        from . import graphic_timing as gt   # FX-MOTION F01: each stop's name as its leg arrives
         gt.write(out, "route", [gt.item(name, pl.text, arrive[stop_of[id(pl)]] + 0.05, arrive[stop_of[id(pl)]] + 0.40)
                                 for name, pl in plates if not pl.empty]
                  + [gt.item(n_, pl.text, 0.2, 0.6) for n_, pl in r_cplates if pl is not None and not pl.empty]
                  + [gt.item(n_, pl.text, 0.2, 0.6, ambient=True) for n_, pl in r_nbplates
-                    if pl is not None and not pl.empty]
-                 + ([gt.item(n_, pl.text, t_bar + SCALE_DRAW_S - 0.15, t_bar + SCALE_DRAW_S) for n_, pl in bar_plates
-                     if not pl.empty] if bar else []))
+                    if pl is not None and not pl.empty])
         # the globe is gone by the last frame: measured on the map with it shown
         shown = _draw_globe(rest.copy(), globe, gbox or (0, 0, 0, 0), GLOBE_FADE + 0.05, out_at=globe_out)
         record_nontext(out, shown, globe_marks(globe, gbox or (0, 0, 0, 0), (width, height)))
@@ -17393,7 +16456,6 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         # round 14: the route's own layout sidecar, its names' verdicts with it (as the locator's)
         Path(str(out) + ".layout.json").write_text(json.dumps({
             "kind": "route",
-            "scale_bar": scale_bar_record(placed if blay is not None else None),
             "stops": [[float(x_), float(y_), float(stop_r[k_])] for k_, (x_, y_) in enumerate(pts)],
             "country": ({"text": r_cname.text, "box": list(r_cname.box), "inside": r_cname.inside,
                          "leader": [list(p_) for p_ in r_leader] if r_leader else None} if r_cname is not None
@@ -17511,8 +16573,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         if updates:
             place = dict(place, **updates)
     if place:
-        jobs.append(("map", lambda: render_map(place, out_of("map"), width=width, height=height,
-                                               narration=payload.get("narration_script") or "")))
+        jobs.append(("map", lambda: render_map(place, out_of("map"), width=width, height=height)))
     if payload.get("timeline"):
         jobs.append(("timeline", lambda: render_timeline(payload["timeline"], out_of("timeline"), width=width,
                                                          height=height, photo=photo)))
@@ -17545,8 +16606,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                   "brand": brand.fingerprint(),
                   "spec": {key: payload.get(key) for key in ("stat_cards", "cross_section", "route",
                            "timeline", "scale_fact")}}
-        # figures (a map's scale bar) in the narration's units (2026-10-29); the scale graphic's unit form (captype F1)
-        if name in ("numbers", "map", "scale"):
+        # figures in the narration's units (2026-10-29); the scale graphic's unit form (captype F1)
+        if name in ("numbers", "scale"):
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias
@@ -17605,8 +16666,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                 retime_refused[name] = f"failed: {e}"
             return None
 
-    # freeze lane A cycle 3: the graphics' recorded omissions (refusal.omit: a map or route drawn without its scale
-    # bar) go on one ledger, handed on to the review card and the release gate as layout holds
+    # freeze lane A cycle 3: the graphics' recorded omissions (refusal.omit: a graphic drawn without a part) go on
+    # one ledger, handed on to the review card and the release gate as layout holds
     from .refusal import collecting, hold_rows
     if retime is not None:
         jobs = [(name, job) for name, job in jobs if name in retime]

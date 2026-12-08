@@ -221,7 +221,9 @@ def test_render_adds_beat_images_and_replans_once_on_picture_mismatch(db, monkey
 
     def plan(beats, media, feedback=""):
         plans.append((list(media), feedback))
-        return [beat_img] + topic_photos[1:], [3.0] * 9, "n"
+        # the re-plan answers the finding on beat 1 (D-16: a re-plan that left beat 1 as it was is not rendered)
+        first = [beat_img] + topic_photos[1:]
+        return (first if len(plans) == 1 else [topic_photos[0], beat_img] + topic_photos[2:]), [3.0] * 9, "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
     monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": i * 3, "end": (i + 1) * 3, "text": "A door."} for i in range(9)])
     monkeypatch.setattr(main, "render_parallax", lambda *a: None)

@@ -4,9 +4,8 @@ maps16 merge review S3-2):
 - the map roles (brand_system.MAP_ROLES) are rows of the token table: role_sizes answers them, from one ladder that
   graphics reads (place_steps, site_steps, map_floored are the token table's map_steps / map_floored_px);
 - every word a registry map or route draws carries a map role and is one of its tokens on its frame (none open but the
-  size-specific relief-base and length-measure exceptions);
-- R8's drawn-plate keep-out covers the bare scale bar too: a bare bar's box grown by its figures' halo covers no border
-  or coast (Aswan 16:9, 41-88 border/coast px under it at int6).
+  size-specific relief-base and length-measure exceptions).
+(The scale bar's keep-out tests left with the bar: lander ruling, 2026-12-08.)
 
 Reverts are in docs/reviews/maptokens-c8-2026-12/README.md (each fails a test below)."""
 from __future__ import annotations
@@ -16,7 +15,6 @@ import runpy
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 # autouse (lane A: a module that renders a lane A surface opens it); the redundant alias marks the re-export
@@ -30,7 +28,7 @@ JUDGE = ROOT / "docs" / "reviews" / "maptokens-c8-2026-12" / "offtoken.py"
 # the map surfaces' own sites (graphics functions that draw a map's or a route's words)
 MAP_SITES = ("relief_base", "country_", "home_plate_plates", "water_labels", "close_neighbours", "neighbour_plates",
              "_render_map", "render_route", "place_", "marker_label_lines", "label_plates_for", "with_region_line",
-             "_scale_bar_plates", "scale_bar", "_home_plate", "_JoinedPlate", "_plan_thin", "_place_name",
+             "_home_plate", "_JoinedPlate", "_plan_thin", "_place_name",
              "_MaskPlate", "draw_plate", "ink_box", "<lambda>", "<listcomp>", "_italic_mask")
 
 
@@ -59,14 +57,12 @@ def test_map_roles_are_rows_of_the_token_table(canvas):
     floor = graphics.map_floored(0, w, h)
     assert set(label) == {float(v) for v in [*graphics.place_steps(w, h), *graphics.site_steps(w, h), floor]}
     assert label == tuple(sorted(label, reverse=True)) and min(label) == floor
-    assert bs.role_sizes("map_data", canvas) == (float(graphics.data_floored(0, w, h)),)
     # every size the map's own ladders and floors reach is a token (names under the floor are raised to it)
     for px in range(0, int(floor) + 1):
         assert bs.token_problem("map_label", canvas, graphics.map_floored(px, w, h)) == ""
     for px in (graphics.COUNTRY_PX if canvas == "tall" else graphics.COUNTRY_PX_WIDE, graphics.MAP_NAME_PX,
                graphics.MAP_NAME_PX_WIDE, graphics.WATER_PX, *graphics.COUNTRY_SMALL_PX):
         assert bs.token_problem("map_label", canvas, graphics.map_floored(px, w, h)) == "", px
-    assert bs.token_problem("map_data", canvas, graphics.scale_label_font(w, h).size) == ""
     # a size between two tokens is off (a free size is never drawn)
     assert bs.token_problem("map_label", canvas, 29 if canvas == "tall" else 37) != ""
     assert bs.token_problem("map_label", canvas, max(label) - 1) != ""
@@ -120,7 +116,7 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
             if not (r.get("site") or "").startswith("graphics:") or not site.startswith(MAP_SITES):
                 continue
             role = r.get("role") or "?"
-            if judge["measure_only"](r, bs.CANVASES[canvas]):
+            if judge["measure_only"](r):
                 continue
             if r["site"] == "graphics:_place_name" and role == "map_label":
                 why = judge["relief_name_issue"](r, *bs.CANVASES[canvas])
@@ -175,143 +171,22 @@ def test_frame_judge_counts_draws_and_distinct_lines_after_measures(tmp_path):
     assert (result["measure_only_draws"], result["measure_only_lines"]) == (5, 2)
 
 
-def test_frame_judge_limits_both_map_exceptions_to_the_ruled_size(tmp_path):
+def test_frame_judge_limits_the_relief_name_exception_and_measures_every_ink_box_draw(tmp_path):
     # 1.5 base pixels per frame pixel at rest, e.g. a 3x relief base with 2x camera zoom.
     def row(site, role, px):
         return dict(site="graphics:" + site, role=role, text="map", px=px, canvas=[100, 50], relief_view_width=2880)
 
     records = tmp_path / "records.json"
     rows = [row("_place_name", "map_label", px) for px in (54, 53)]
-    rows.extend(row("ink_box", "map_data", px) for px in (24, 25, 30))
     rows.append(dict(row("_place_name", "map_label", 36), token_role=("map_label", "wide", 1920, None)))
+    # ink_box only measures glyph bounds (the scale bar, its one draw judged at its size, was removed): every draw
+    # there is a measure, an older record's bar figures (role map_data, off the 24 px ruling) included
+    rows.extend(row("ink_box", role, px) for role, px in (("map_label", 30), ("map_data", 24), ("map_data", 25)))
     records.write_text(json.dumps({"surfaces": {"registry|example:wide": rows}}), encoding="utf-8")
     result = runpy.run_path(str(JUDGE))["judge"](ROOT, [records])
-    assert result["exempt_measure_only"]["graphics:ink_box"]["n"] == 2
+    assert result["exempt_measure_only"]["graphics:ink_box"]["n"] == 3
     assert result["off_token_ruled"] == 1
-    assert {(r["site"], tuple(r["px"])) for r in result["open"]} == {
-        ("graphics:_place_name", (36, 53)), ("graphics:ink_box", (25,))}
-
-
-def _bars(w, h):
-    return graphics.scale_bar_family(lambda m: graphics.scale_bar(45.0, 60.0, "", m,
-                                                                  bar_range=graphics.scale_range(w, h)))
-
-
-@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
-def test_bare_bar_keeps_its_halo_off_borders_and_coasts(size):
-    """R8's drawn-plate keep-out for the bare bar: a border run SCALE_MARK_PAD + 4 px under the home place's line (clear
-    of the line's padded casing, inside the figures' halo reach) moves the bar; the bare bar's box grown by its
-    halo covers 0 border px, and it stays bare where a bare place is clear. Revert: furniture_scale_bar's bare loop
-    without the `bare_footprint` check (the bar stays on the border, its footprint over 50+ border px)."""
-    w, h = size
-    k = 1.0 if h > w else min(w / 1920, h / 1080)
-    free = graphics.furniture_scale_bar(_bars(w, h), w, h, [])
-    assert free is not None and not free.bar.plate
-    b = free.layout.box
-    soft = np.zeros((h, w), bool)
-    y = int(b[3] + graphics.SCALE_MARK_PAD * k + 4)
-    soft[y, int(b[0]):int(b[2])] = True                      # a border just under the bar's box, in its halo's reach
-    got = graphics.furniture_scale_bar(_bars(w, h), w, h, [], soft=soft)
-    assert got is not None and not got.bar.plate, "a bare place clear of the border exists"
-    fx0, fy0, fx1, fy1 = graphics.bare_footprint(got.layout.box, graphics.SCALE_LABEL_HALO_PX * k)
-    under = soft[max(0, int(fy0)):int(np.ceil(fy1)), max(0, int(fx0)):int(np.ceil(fx1))].sum()
-    assert under == 0, (got.corner, got.layout.box, under)
-    assert got.layout.box != free.layout.box
-
-
-def _two_bar_places(w, h, monkeypatch):
-    """A one-bar-wide column and no inward steps leave just its top and bottom positions."""
-    monkeypatch.setattr(graphics, "SCALE_CORNER_STEPS", 0)
-    bar = graphics.ScaleBar(graphics.ScaleUnit(200, "KM", 300), graphics.ScaleUnit(100, "MI", 241.4), 300, 111)
-    rel = graphics.scale_bar_box(bar, 0, 0, graphics.scale_label_font(w, h))
-    box = (200, 100, 200 + rel[2] - rel[0], 800)
-    return bar, box, rel
-
-
-@pytest.mark.parametrize("upper_pixels,corner,covered", [
-    (1, "fallback-plate-ul", 1), (2, "fallback-bare-ll", 2), (3, "fallback-bare-ll", 2),
-])
-def test_least_cover_compares_bare_halo_and_plate(upper_pixels, corner, covered, monkeypatch):
-    """Both fallbacks exist. The lower bare halo covers two pixels, its plate three.
-    The upper mark crosses the bar itself, leaving only a plate there. A tie stays bare."""
-    w, h = 1920, 1080
-    bar, box, rel = _two_bar_places(w, h, monkeypatch)
-    marks = np.zeros((h, w), bool)
-    bottom_top = int(box[3] - graphics.SCALE_MARK_PAD - (rel[3] - rel[1]))
-    marks[bottom_top, box[0] - 17:box[0] - 15] = True   # inside the 21 px halo, clear of ticks and figures
-    marks[bottom_top, box[0] - 26] = True               # inside only the wider plate
-    marks[round(box[1] - rel[1]), 250:250 + upper_pixels] = True
-    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, box=box)
-    assert got is not None
-    assert (got.corner, got.soft, got.bar.plate) == (corner, covered, corner == "fallback-plate-ul")
-
-
-@pytest.mark.parametrize("mark,corner", [
-    ("none", "ul"), ("near figure", "plate-ul"), ("on bar", "keepoff-ll"),
-])
-def test_bar_prefers_clear_off_home_then_clear_home_before_least_cover(mark, corner, monkeypatch):
-    """The clear lower bar is on home. Both an upper bare bar and an upper plate outrank it
-    when clear of the border. If the upper plate covers even one pixel, the lower bare bar wins."""
-    w, h = 1080, 1920
-    bar, box, rel = _two_bar_places(w, h, monkeypatch)
-    home = np.zeros((h, w), bool)
-    home[600:, :] = True
-    marks = np.zeros_like(home)
-    if mark == "near figure":
-        # Just outside the plate but inside the upper figure's halo + mark pad.
-        marks[box[1] + 5, int(box[2]) + 23] = True
-    elif mark == "on bar":
-        marks[round(box[1] - rel[1]), 250] = True
-    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, home=home, box=box)
-    assert got is not None
-    assert (got.corner, got.bar.plate) == (corner, corner == "plate-ul")
-
-
-@pytest.mark.parametrize("upper_clear,island,corner,covered", [
-    (True, False, "plate-ul", 0),
-    (False, False, "keepoff-plate-ll", 0),
-    (False, True, "fallback-plate-ul", 1),
-])
-def test_home_plate_precedes_border_cover_and_preserves_islands(upper_clear, island, corner, covered, monkeypatch):
-    w, h = 1080, 1920
-    bar, box, rel = _two_bar_places(w, h, monkeypatch)
-    home = np.zeros((h, w), bool)
-    home[600:, :] = True
-    land = np.ones_like(home)
-    if island:
-        land[600:, :] = False
-        land[730:770, 250:300] = True    # above the whole-feature floor, even within the home mask
-    marks = np.zeros_like(home)
-    bottom_top = round(box[3] - graphics.SCALE_MARK_PAD - (rel[3] - rel[1]))
-    marks[bottom_top + 5, int(box[2]) + 23] = True  # bare fails its mark pad, held plate covers no border
-    if upper_clear:
-        marks[box[1] + 5, int(box[2]) + 23] = True
-    else:
-        marks[round(box[1] - rel[1]), 250] = True   # the only off-home plate covers a border pixel
-    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, box=box,
-                                       whole=graphics.legend_keep_off(None, land), home=home)
-    assert got is not None and got.bar.plate
-    assert got.corner == corner
-    plate = graphics.scale_bar_plate(got.bar, got.layout.box, (w, h))
-    x0, y0, x1, y1 = plate.box
-    assert int(marks[int(y0):int(np.ceil(y1)), int(x0):int(np.ceil(x1))].sum()) == covered
-
-
-def test_route_passes_the_destination_fill_to_its_bar(tmp_path, monkeypatch):
-    import surface_registry
-
-    class ReachedBar(Exception):
-        pass
-
-    def inspect(bars, width, height, labels, *, hard, home=None):
-        assert home is not None and home.shape == hard.shape == (height, width)
-        assert home.any() and not home.all()
-        raise ReachedBar
-
-    monkeypatch.setattr(graphics, "furniture_scale_bar", inspect)
-    with pytest.raises(ReachedBar):
-        surface_registry.render_all(tmp_path,
-                                    each=lambda key, go: go() if key == "graphics.render_route:tall" else None)
+    assert {(r["site"], tuple(r["px"])) for r in result["open"]} == {("graphics:_place_name", (36, 53))}
 
 
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}
@@ -320,9 +195,9 @@ ASWAN = "The obelisk would have stood between roughly 137 and 138 feet (41.75 to
 
 def test_map_roles_have_checked_palette_rows():
     from src import brand
-    assert set(bs.MAP_ROLES) == {"map_label", "map_data"}
+    assert set(bs.MAP_ROLES) == {"map_label"}   # map_data left with the scale bar (lander ruling, 2026-12-08)
     assert not hasattr(bs.MAP_ROLES, "values") and not hasattr(bs, "MAP_RULE")
-    for role, px, ink in (("map_label", 36, brand.BONE), ("map_data", 30, brand.SCALE_LINE)):
+    for role, px, ink in (("map_label", 36, brand.BONE),):
         assert bs.token_problem(role, "wide", px, colour=ink) == ""
         assert "colour" in bs.token_problem(role, "wide", px, colour=(1, 2, 3))
     # MT3 (S2-A): the map's own reviewed inks are on the map_label row
@@ -345,7 +220,6 @@ def test_the_home_name_ink_is_accepted_only_as_country_spot_builds_it():
             assert bs.token_problem("map_label", "wide", 36, colour=fill) == "", (k, a, fill)
     assert bs.home_name_ink((0x26, 0x24, 0x1e))
     assert not bs.home_name_ink((200, 30, 30)) and not bs.home_name_ink((1, 2, 3))
-    assert "colour" in bs.token_problem("map_data", "wide", 30, colour=(0x26, 0x24, 0x1e))   # map_label only
 
 
 def test_the_wide_line_of_meaning_steps_only_to_label_tokens(tmp_path, monkeypatch):

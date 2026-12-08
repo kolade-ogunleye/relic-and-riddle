@@ -187,15 +187,6 @@ def test_figure_parts():
     assert graphics.figure_parts("94–104 MILLION YEARS")["num"] == "94–104"
 
 
-def test_scale_bar_follows_the_narration_unit():
-    feet = graphics.scale_bar(21.1, 60, "The rings span 25 miles (40 km) across.")
-    metres = graphics.scale_bar(21.1, 60, "It reaches 85 m (280 ft) down.")
-    assert feet["unit"] == "MI" and metres["unit"] == "KM" and graphics.scale_bar(21.1, 60, "")["unit"] == "KM"
-    for bar in (feet, metres):
-        assert 90 <= bar["px"] <= 260
-    assert feet["px"] == pytest.approx(feet["value"] * 1.609344 / feet["km_per_deg_lat"] * 60, rel=1e-3)
-
-
 @needs_ffmpeg
 def test_number_card_fits_the_box_and_measures_on_the_graded_frame(tmp_path, monkeypatch):
     monkeypatch.setattr(graphics, "CLIP_SECONDS", 2.0)

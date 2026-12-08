@@ -1,0 +1,96 @@
+{
+ "916/nazca_lines_runway_paradox": {
+  "run": "run_nazca_lines_runway_paradox_1796698298",
+  "place": "Nazca",
+  "country": "Peru",
+  "before": {
+   "bar": "200 KM / 60 MI  [keepoff-ul]",
+   "box": [
+    497.0,
+    370.0,
+    595.3,
+    453.0
+   ],
+   "longest_scale_line_run_px": 95
+  },
+  "after": {
+   "made": true,
+   "scale_json_written": false,
+   "longest_scale_line_run_px": 30,
+   "omitted": [
+    "the neighbour's name BOLIVIA",
+    "the neighbour's name COLOMBIA",
+    "the neighbour's name ECUADOR"
+   ]
+  }
+ },
+ "916/trepanation_miracle": {
+  "run": "run_trepanation_miracle_1792995462",
+  "place": "Paracas Peninsula",
+  "country": "Peru",
+  "before": {
+   "bar": "no bar (omitted, recorded)",
+   "box": null,
+   "longest_scale_line_run_px": 27
+  },
+  "after": {
+   "made": true,
+   "scale_json_written": false,
+   "longest_scale_line_run_px": 27,
+   "omitted": [
+    "the sea's name NORTH PACIFIC OCEAN",
+    "the neighbour's name BOLIVIA"
+   ]
+  }
+ },
+ "916/richat_structure_sahara_eye": {
+  "run": "run_richat_structure_sahara_eye_1796358116",
+  "place": "Ouadane",
+  "country": "Mauritania",
+  "before": {
+   "bar": "200 KM / 60 MI  [ul]",
+   "box": [
+    137.0,
+    330.0,
+    229.6,
+    413.0
+   ],
+   "longest_scale_line_run_px": 89
+  },
+  "after": {
+   "made": true,
+   "scale_json_written": false,
+   "longest_scale_line_run_px": 29,
+   "omitted": [
+    "the sea's name NORTH ATLANTIC OCEAN",
+    "the neighbour's name SPAIN",
+    "the neighbour's name PORTUGAL"
+   ]
+  }
+ },
+ "169/amber_room_heist": {
+  "run": "run_amber_room_heist_1792805842",
+  "place": "Catherine Palace",
+  "country": "Russia",
+  "before": {
+   "bar": "100 KM / 40 MI  [keepoff-ll]",
+   "box": [
+    713.0,
+    703.0,
+    908.9,
+    808.0
+   ],
+   "longest_scale_line_run_px": 192
+  },
+  "after": {
+   "made": true,
+   "scale_json_written": false,
+   "longest_scale_line_run_px": 29,
+   "omitted": [
+    "the sea's name BALTIC SEA",
+    "the sea's name GULF OF BOTHNIA",
+    "the sea's name GULF OF RIGA"
+   ]
+  }
+ }
+}

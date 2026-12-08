@@ -728,7 +728,7 @@ def _shape(path: str, size: float, variations: tuple[tuple[str, float], ...], te
 
 
 # Freeze cycle 8 (captype, TY-A1 / TY-R10-MONO / TY-R1-DATA): the data.unit_gap token drawn by construction. A data
-# label set in the data face as one string ("100 KM", "0 M", "40 MI": scale bars, specimen lines, any drawing's own
+# label set in the data face as one string ("100 KM", "0 M", "40 MI": specimen lines, any drawing's own
 # figure with its unit) took the fixed-pitch face's whole word space between figure and unit, 1.0-1.05 cap, where the
 # rulers (ruler_label, two runs) join them at data.unit_gap (0.25 em, about 0.36 cap). Every draw, measure and mask of
 # the data face now closes such a space to the token, so no surface can set the whole word space there.

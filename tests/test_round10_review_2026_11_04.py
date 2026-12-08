@@ -132,11 +132,6 @@ def test_pannonhalmas_label_holds_and_slovakia_is_named_or_recorded(tmp_path, mo
     assert all(p.font.size >= graphics.label_floor(1080, 1920) for n, p in st["plates"] if n.startswith("neighbour"))
 
 
-def test_the_scale_bar_keeps_the_names_further_off() -> None:
-    assert graphics.SCALE_NAME_AIR > graphics.MARKER_LABEL_CLEAR + 4
-    assert graphics.COUNTRY_OUT_NB_AIR >= 3 * graphics.MAP_NAME_PX
-
-
 # ---------------------------------------------------------------------------------------------- the poles
 def test_the_view_past_the_south_pole_fades_to_the_sea() -> None:
     from PIL import Image

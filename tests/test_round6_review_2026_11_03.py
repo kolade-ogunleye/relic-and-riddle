@@ -108,23 +108,6 @@ def test_tracked_wrap_avoids_a_row_ending_on_a_short_word() -> None:
     assert all(r.split()[-1] not in graphics.TALL_STOP_WORDS for r in rows[:-1]), rows
 
 
-def test_scale_bar_never_repeats_its_number_and_keeps_the_primary_in_range() -> None:
-    for d in np.linspace(20, 400, 60):
-        bar = graphics.scale_bar(39.0, float(d), "")
-        if bar.secondary is not None:
-            assert bar.secondary.value != bar.primary.value
-        assert bar.length <= graphics.SCALE_RANGE_TALL[1] + 0.5
-    wide = graphics.scale_bar(16.8, 241 / 250 * graphics._km_per_deg(16.8), "44 metres",
-                              bar_range=graphics.SCALE_RANGE_WIDE)
-    assert wide.length <= 280 + 0.5                                       # the 16:9 ceiling is 280, not 260
-    # round 7 (deliberate, coordinator R2: 1-2-5 only, 250 KM is no longer a length): 200 KM at 224 px, the
-    # 280 px ceiling still holding (280 px for 250 KM before)
-    assert graphics.scale_bar(16.8, 280 / 250 * graphics._km_per_deg(16.8), "44 metres",
-                              bar_range=graphics.SCALE_RANGE_WIDE).px == pytest.approx(224, abs=1)
-    assert graphics.scale_bar(16.8, 280 / 200 * graphics._km_per_deg(16.8), "44 metres",
-                              bar_range=graphics.SCALE_RANGE_WIDE).px == pytest.approx(280, abs=1)
-
-
 @pytest.mark.skipif(not geo.available(), reason="Natural Earth data not downloaded")
 def test_locator_span_leaves_room_for_the_neighbours_and_frames_small_islands() -> None:
     turkey = geo.find_country("Turkey")

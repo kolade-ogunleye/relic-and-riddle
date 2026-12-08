@@ -98,20 +98,6 @@ def test_land_borders_are_found_between_two_countries_only() -> None:
     assert cols and all(18 <= c <= 21 for c in cols)                   # the 1|2 border, not the coasts
 
 
-def test_the_scale_bar_keeps_off_a_border_and_away_from_the_marker() -> None:
-    w, h = 1080, 1920
-    border = np.zeros((h, w), bool)
-    border[:, 300] = True                                               # a border down the bar's bottom row
-    bar = graphics.scale_bar(40.0, 100.0, "")
-    sbl = graphics.place_scale_bar(bar, w, h, [], obstacles=border)
-    assert not (sbl.box[0] - graphics.SCALE_COAST_AIR <= 300 <= sbl.box[2] + graphics.SCALE_COAST_AIR)
-    marker = (60.0, 960.0, 600.0, 1060.0)
-    keep = (marker[0] - graphics.MARKER_SCALE_AIR, marker[1] - graphics.MARKER_SCALE_AIR,
-            marker[2] + graphics.MARKER_SCALE_AIR, marker[3] + graphics.MARKER_SCALE_AIR)
-    sbl = graphics.place_scale_bar(bar, w, h, [keep])
-    assert not graphics.LayoutConstraintSolver.boxes_intersect(sbl.box, marker, graphics.MARKER_SCALE_AIR)
-
-
 # ---------------------------------------------------------------------------------------------- review 5: neighbours
 def test_a_neighbour_on_a_narrow_strip_is_named_a_step_smaller(monkeypatch) -> None:
     home, other = _box("Home", -5, -5, 0, 5), _box("Sweden", 0, -5, 5, 5)

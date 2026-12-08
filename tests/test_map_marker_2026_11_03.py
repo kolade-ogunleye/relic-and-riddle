@@ -157,7 +157,7 @@ def test_every_style_names_the_site_nearest_and_the_country_away(tmp_path, monke
                                                                   size) -> None:
     st = _map(monkeypatch, tmp_path, style, size=size)
     anchor = tuple(st["layout"]["anchor"])
-    words = [(n, p) for n, p in st["plates"] if not n.startswith(("scale", "neighbour", "water"))]
+    words = [(n, p) for n, p in st["plates"] if not n.startswith(("neighbour", "water"))]
     nearest = min(words, key=lambda np_: graphics.box_distance(anchor, np_[1].box))
     assert nearest[0] == "place" and "DERINKUYU" in nearest[1].text
     assert not any(p.text == "TURKEY" and n == "place" for n, p in st["plates"])     # no floating title either
@@ -170,17 +170,10 @@ def test_every_style_names_the_site_nearest_and_the_country_away(tmp_path, monke
     assert math.dist(c, anchor) >= graphics.COUNTRY_ANCHOR_AIR * k - 1
     low = [(e["text"], round(e["drawn"], 2), e["box"]) for e in st["record"]["elements"]
            if e["name"] == "country" and e["drawn"] < brand.TEXT_CONTRAST]
-    assert not low, (low, st["layout"].get("scale_bar"))
+    assert not low, low
     assert st["layout"]["style"] == style
-    # freeze lane A cycle 3 (lander ruling: a bar never displaces or touches a name): the bar is placed after every
-    # name, its box SCALE_LABEL_PAD clear of each one drawn, or it is omitted and recorded
-    sb = st["layout"].get("scale_bar") or {}
-    if sb.get("box"):
-        for n, p in st["plates"]:
-            if not n.startswith("scale"):
-                assert not graphics.LayoutConstraintSolver.boxes_intersect(tuple(sb["box"]), p.box), (n, p.text, sb)
-    else:
-        assert any(r["omitted"] == "the scale bar" for r in st["omitted"]), st["omitted"]
+    # lander ruling, 2026-12-08: the map draws no scale bar
+    assert "scale_bar" not in st["layout"] and not any(n.startswith("scale") for n, _p in st["plates"])
     if style == "leader":
         assert st["layout"]["leader"] is not None
 

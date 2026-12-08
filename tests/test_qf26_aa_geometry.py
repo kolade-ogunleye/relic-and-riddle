@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from src import brand, geo, graphics
+from src import geo, graphics
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 
 
@@ -101,21 +101,6 @@ def test_colour_is_unchanged_inside_and_mixed_only_at_the_edge():
     la = np.asarray(layer).astype(int)
     part = (la[..., 3] > 20) & (la[..., 3] < 235)
     assert part.sum() > 50 and np.abs(la[part][:, :3] - ink).max() <= 2
-
-
-def test_the_scale_bar_grows_through_fractional_pixels():
-    bar = graphics.scale_bar(41.0, 40.0, "")
-    im = Image.new("RGB", (900, 200), brand.INK)
-    x, y = 100.0, 100.0
-    reach = 0.53 * bar.length
-    graphics._draw_scale_bar(im, bar, x, y, 0.53)
-    end = x + reach
-    arr = np.asarray(im).astype(int)
-    col = arr[y.__int__() - 1:int(y) + 2, int(end) - 2:int(end) + 3]
-    lum = col.mean(axis=-1)
-    line, ink = np.mean(graphics.SCALE_LINE), np.mean(brand.INK)
-    assert ((lum > ink + 20) & (lum < line - 20)).any()           # the bar's end lies inside a pixel
-    assert (arr[int(y), int(x) + 20] == graphics.SCALE_LINE).all()  # its colour unchanged inside
 
 
 @pytest.fixture

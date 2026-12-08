@@ -105,47 +105,11 @@ def test_a_name_by_a_third_country_is_never_chosen() -> None:
 def test_great_zimbabwe_names_zimbabwe_on_9x16(tmp_path, monkeypatch, style) -> None:
     monkeypatch.setattr(graphics, "MAP_MARKER_STYLE", style)
     place = {"lat": -20.2675, "lon": 30.9338, "country": "Zimbabwe", "label": "Great Zimbabwe", "approximate": False}
-    st = _render_fast(monkeypatch, lambda: graphics.render_map(place, tmp_path / "z.mp4", narration="11 metres"))
+    st = _render_fast(monkeypatch, lambda: graphics.render_map(place, tmp_path / "z.mp4"))
     country = dict(st["plates"]).get("country")
     assert country is not None and country.text == "ZIMBABWE"
     home = graphics.geo.find_country("Zimbabwe")
     assert home is not None
-
-
-# ---------------------------------------------------------------------------------------------- R1, R2: scale bar
-def test_the_scale_bar_order_and_values_follow_the_rulings() -> None:
-    assert graphics.scale_bar(21.1, 60, "")["unit"] == "KM"             # R1: KM without a narration unit
-    assert graphics.scale_bar(21.1, 60, "a wall 30 feet high")["unit"] == "MI"
-    assert graphics.scale_bar(21.1, 60, "a wall 9 metres high")["unit"] == "KM"
-    for px_per_deg in np.linspace(5, 3000, 90):
-        for rng in (graphics.SCALE_RANGE_TALL, graphics.SCALE_RANGE_WIDE):
-            bar = graphics.scale_bar(21.1, float(px_per_deg), "", bar_range=rng)
-            m = bar.value / 10 ** math.floor(math.log10(bar.value) + 1e-9)
-            assert round(m, 6) in (1, 2, 5), bar.label                     # R2: the primary 1-2-5
-            assert bar.length == bar.px                                    # one bar, the primary's
-            if bar.secondary is not None:                                  # a tick on it, never past it
-                assert bar.secondary.px < bar.px and graphics.scale_ends_apart(bar.px, bar.secondary.px)
-                assert bar.secondary.value != bar.value                    # never the same number
-
-
-def test_place_scale_bar_rises_off_a_blocked_bottom_row() -> None:
-    bar = graphics.scale_bar(16.8, 0.9 * graphics._km_per_deg(16.8), "")
-    w, h = 1080, 1920
-    tb = graphics.get_text_box(w, h)
-    blocker = (tb[0], 980.0, tb[2], tb[3])                              # the whole bottom row is a label
-    lay = graphics.place_scale_bar(bar, w, h, [blocker])
-    assert not graphics.LayoutConstraintSolver.boxes_intersect(lay.box, blocker, graphics.SCALE_LABEL_CLEAR - 0.5)
-    assert lay.y < graphics.SCALE_ORIGIN_TALL[1] and tb[1] <= lay.box[1]
-
-
-def test_place_scale_bar_breaks_the_least_where_nothing_is_clear(caplog) -> None:
-    bar = graphics.scale_bar(16.8, 0.9 * graphics._km_per_deg(16.8), "")
-    w, h = 1080, 1920
-    home = np.ones((h, w), bool)                                        # all home fill: no place keeps 20 %
-    with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        lay = graphics.place_scale_bar(bar, w, h, [], home=home)
-    assert "breaks the least" in caplog.text
-    assert graphics.get_text_box(w, h)[1] <= lay.box[1]
 
 
 # ---------------------------------------------------------------------------------------------- R4: neighbours

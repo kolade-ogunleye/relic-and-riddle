@@ -65,6 +65,7 @@ platform markers.
 | `numpy` | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | all |
 | `onnxruntime` | 1.24.4 | MIT License | not win32 |
 | `onnxruntime-directml` | 1.24.4 | MIT License | win32 |
+| `openai` | 3.58.0 | Apache-2.0 | all |
 | `opencv-python-headless` | 4.14.0.94 | Apache Software License | all |
 | `packageurl-python` | 0.17.6 | MIT License | all |
 | `packaging` | 26.3 | Apache-2.0 OR BSD-2-Clause | all |

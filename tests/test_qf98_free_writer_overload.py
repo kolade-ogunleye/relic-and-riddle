@@ -1,5 +1,6 @@
-"""QF-98: an overloaded free writer hands over to the capped billed key on consecutive 503s/timeouts, with jittered
-backoff, and every request is in llm_calls.jsonl.
+"""QF-98: an overloaded free writer hands over to the capped billed key on a 503 or timeout (the first one since
+rc-failover, 2026-12-08; two in a row before), with jittered backoff when nothing stands behind the free key, and every
+request is in llm_calls.jsonl.
 
 Offline replays of the 2026-11-10 development-run sequences (decisions WRITER-TIMEOUT diagnosis): one fast 503 then a
 300 s read timeout (runs 1 and 2), and 503 on every request (run 3). The request times come from the diagnosis
@@ -51,13 +52,14 @@ def replay(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(free_llm, "time", SimpleNamespace(perf_counter=clock.perf_counter, monotonic=clock.monotonic,
                                                           sleep=clock.sleep))
-    keys = []
+    keys, limits = [], []
 
     def play(free_outcomes, billed_seconds=91.0, **kwargs):
         free = list(free_outcomes)
 
         def stub(system, prompt, schema, model=None, key=None, **kw):
             keys.append("billed" if key == BILLED else "free")
+            limits.append(kw.get("timeout"))
             if key == BILLED:
                 clock.now += billed_seconds
                 return Draft(narration="billed draft")
@@ -74,29 +76,28 @@ def replay(monkeypatch, tmp_path):
         started = clock.now
         result = free_llm.structured("s", "p", Draft, **kwargs)
         return result, clock.now - started
-    play.keys, play.clock, play.db = keys, clock, db
+    play.keys, play.limits, play.clock, play.db = keys, limits, clock, db
     return play
 
 
-def test_one_503_then_a_timeout_reaches_the_billed_key_and_says_what_happened(replay, caplog):
+def test_one_503_reaches_the_billed_key_and_says_what_happened(replay, caplog):
+    # rc-failover (operator, 2026-12-08): the first 503 or timeout moves the call when the billed key can take it
     caplog.set_level("INFO", logger="src.free_llm")
     result, seconds = replay([("503", 4.4), ("timeout", 300.0)])
-    assert result.narration == "billed draft" and replay.keys == ["free", "free", "billed"]
-    # the reason counts the failures as they were, not "2 attempts"
-    assert "did not answer in time (2 attempts): 1 busy (HTTP 503), 1 timed out" in caplog.text
-    assert seconds <= 4.4 + 15 * 1.5 + 300 + 91
+    assert result.narration == "billed draft" and replay.keys == ["free", "billed"]
+    assert "stayed overloaded (1 attempts): 1 busy (HTTP 503)" in caplog.text
+    assert seconds == pytest.approx(4.4 + 91)
     with replay.db._conn() as conn:   # the billed call counts against the heavy cap
         assert conn.execute("SELECT COUNT(*) FROM llm_usage WHERE task = 'paid-fallback:heavy'").fetchone()[0] == 1
 
 
-def test_503_on_every_request_hands_over_after_two_not_four(replay, caplog):
+def test_503_on_every_request_hands_over_after_one_not_four(replay, caplog):
     caplog.set_level("INFO", logger="src.free_llm")
     result, seconds = replay([("503", 4.4)] * 4)
     assert result.narration == "billed draft"
-    assert replay.keys == ["free"] * free_llm.CAPACITY_FAILURES_BEFORE_BILLED + ["billed"] == ["free", "free", "billed"]
-    assert "stayed overloaded (2 attempts): 2 busy (HTTP 503)" in caplog.text
-    assert len(replay.clock.sleeps) == 1 and 7.5 <= replay.clock.sleeps[0] <= 22.5   # one jittered 15 s wait
-    assert seconds <= 2 * 4.4 + 22.5 + 91
+    assert replay.keys == ["free"] * free_llm.CAPACITY_FAILURES_BEFORE_BILLED + ["billed"] == ["free", "billed"]
+    assert "stayed overloaded (1 attempts): 1 busy (HTTP 503)" in caplog.text
+    assert replay.clock.sleeps == [] and seconds == pytest.approx(4.4 + 91)   # no backoff wait
 
 
 def test_the_billed_hand_over_stays_within_the_monthly_cap(replay, monkeypatch):
@@ -119,15 +120,17 @@ def test_two_real_timeouts_still_give_up_on_the_free_key_without_a_billed_key(re
     assert replay.keys == ["free", "free"]
 
 
-def test_a_dropped_connection_breaks_the_run_of_capacity_failures(replay):
-    result, _ = replay([("503", 4.4), ("dropped", 1.0), ("503", 4.4), ("ok", 75.0)])
-    assert result.narration == "free draft" and replay.keys == ["free"] * 4
+def test_a_dropped_connection_is_sent_again_on_the_free_key_not_billed(replay):
+    result, _ = replay([("dropped", 1.0), ("dropped", 1.0), ("ok", 75.0)])
+    assert result.narration == "free draft" and replay.keys == ["free"] * 3
 
 
 def test_an_operator_facing_call_never_bills_on_a_timeout(replay):
-    with pytest.raises(free_llm.LLMError, match="timed out"):
-        replay([("503", 4.4), ("timeout", 45.0)], attempts=2, timeout=free_llm.INTERACTIVE_TIMEOUT)
-    assert replay.keys == ["free", "free"]
+    # rc-failover: its first 503 now hands it to the billed key, within the operator's own limit (never Gemini's
+    # 300 s default); its timeouts still never reach the billed key (tests/test_rc_failover_2026_12_08.py)
+    result, _ = replay([("503", 4.4), ("timeout", 45.0)], attempts=2, timeout=free_llm.INTERACTIVE_TIMEOUT)
+    assert result.narration == "billed draft" and replay.keys == ["free", "billed"]
+    assert replay.limits == [free_llm.INTERACTIVE_TIMEOUT, free_llm.INTERACTIVE_TIMEOUT]
 
 
 def test_every_request_is_in_llm_calls_jsonl_with_its_status_and_seconds(replay, tmp_path, monkeypatch):
@@ -141,9 +144,8 @@ def test_every_request_is_in_llm_calls_jsonl_with_its_status_and_seconds(replay,
     finally:
         sink.stop()
     rows = [json.loads(ln) for ln in (tmp_path / "run_x" / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert rows[0]["outcome"] == "ok" and rows[0]["seconds"] == 4.4 + 18 + 300 + 91
+    assert rows[0]["outcome"] == "ok" and rows[0]["seconds"] == 4.4 + 91
     assert rows[0]["attempts"] == [{"key": "free", "status": "503", "seconds": 4.4},
-                                   {"key": "free", "status": "timeout", "seconds": 300.0, "waited": 18.0},
                                    {"key": "billed", "status": "ok", "seconds": 91.0}]
     # L-1 (2026-12-07): an overloaded free model with nothing behind it is waited on for at most
     # FAILOVER_WAIT_SECONDS in all (18 s, then the 12 s left), not 18 + 36 + 72 s; the call is then an outage

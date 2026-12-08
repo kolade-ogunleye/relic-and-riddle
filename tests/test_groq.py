@@ -72,7 +72,7 @@ def test_light_text_tasks_use_their_own_free_model_and_photos_do_not(monkeypatch
     monkeypatch.setattr(config, "GEMINI_FREE_API_KEY", "free")
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
     monkeypatch.setattr(config, "FREE_LIGHT_MODEL", "gemini-3.6-flash")
-    monkeypatch.setattr(gemini, "structured", lambda s, p, schema, model=None, key=None: seen.append(model) or _Out(answer="x"))
+    monkeypatch.setattr(gemini, "structured", lambda s, p, schema, model=None, key=None, **_: seen.append(model) or _Out(answer="x"))
     free_llm.structured("s", "text", _Out, task_class="light")
     free_llm.structured("s", [{"type": "text", "text": "photo"}], _Out, task_class="light")   # photo review
     free_llm.structured("s", "text", _Out, task_class="heavy")
@@ -82,7 +82,7 @@ def test_light_text_tasks_use_their_own_free_model_and_photos_do_not(monkeypatch
 def test_spare_free_key_is_used_only_when_permitted(monkeypatch):
     used = []
 
-    def fake(system, prompt, schema, model=None, key=None):
+    def fake(system, prompt, schema, model=None, key=None, **_):
         used.append(key)
         if key == "free":
             raise gemini.QuotaExhausted("429")

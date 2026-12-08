@@ -1314,6 +1314,24 @@ class PipelineDatabase:
         import statistics
         return [float(statistics.median(h[n] for h in history)) for n in range(total)]
 
+    def active_progress_step(self) -> Optional[tuple]:
+        """(run_id, step, total_steps) of the active progress record while its run is being made, else None: the
+        state the home dashboard's "Making … step N of M" line shows (control.making_line). One statement that
+        reads no script and clears nothing, for the renderer's few-second check (D-18); get_active_progress
+        stays the record's reader."""
+        try:
+            with self._conn() as conn:
+                row = conn.execute(
+                    "SELECT json_extract(s.value, '$.run_id') AS run_id, json_extract(s.value, '$.step') AS step,"
+                    " json_extract(s.value, '$.total_steps') AS total FROM settings s"
+                    " JOIN runs r ON r.run_id = json_extract(s.value, '$.run_id')"
+                    " WHERE s.key = 'active_progress' AND r.status = 'producing'").fetchone()
+        except sqlite3.Error:   # a malformed record: no run is shown as being made
+            return None
+        if row is None:
+            return None
+        return (row["run_id"], int(row["step"] or 1), int(row["total"] or 5))
+
     def clear_active_progress(self, run_id=None) -> None:
         """Clears active render state when a job completes, fails, or is cancelled."""
         with self._conn() as conn:

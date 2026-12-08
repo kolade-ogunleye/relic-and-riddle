@@ -4675,8 +4675,11 @@ class PipelineCoordinator:
         self._verify_final_copy(payload, topic)
         from src.multi_format import restore_story_body_omissions
         restore_story_body_omissions(payload, story_slides)
-        # Persist the final payload: publishing reads it back (caption incl. music/image credits).
-        self.db.update_run(run_id, "pending_approval", master_video_path=master_mp4, script_payload=payload,
+        # Persist the final payload: publishing reads it back (caption incl. music/image credits). The run stays
+        # "producing" until its progress panel is finished below (D-18): every progress consumer reads any other
+        # status as "ended" (the reaper deleted the panel 30 s later, Progress said nothing was being made), and
+        # the dry run's carousel draw still had ~7 minutes to go. A crash before the flip is an interrupted run.
+        self.db.update_run(run_id, "producing", master_video_path=master_mp4, script_payload=payload,
                            thumbnail_cover_path=thumb_916, thumbnail_grid_path=thumb_1x1)
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -4686,7 +4689,7 @@ class PipelineCoordinator:
                                    self_healing=payload.get("self_healing"))
         from src.credits import add_provenance_attributions, short_link_lookup
         add_provenance_attributions(payload, ledger, lookup=short_link_lookup())
-        self.db.update_run(run_id, "pending_approval", script_payload=payload)
+        self.db.update_run(run_id, "producing", script_payload=payload)
         (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         from src.release import ReleaseReportLocked, locked_report, write_release_report
         try:
@@ -4699,7 +4702,14 @@ class PipelineCoordinator:
         # review, through the slot's own path (carousel_lazy.draw_for_review); nothing is booked or posted. Before
         # the gate, so a run the gate blocks still shows it.
         carousel_lazy.seal_posters(run_dir)   # F2: the plan's posters as production finished them (every run)
-        carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload) if dry_run else None
+        carousel_review = None
+        if dry_run:
+            self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
+            carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)
+        # A stage boundary: a cancel asked while the panel was still up is honoured here, never left to cancel the
+        # approved run at its upload (_publish_run_locked); then production ends, the review is awaited.
+        self._check_cancel(run_id)
+        self.db.update_run(run_id, "pending_approval")
         # 8-9. Human approval (never implicit). The production card is finished either way.
         self._finish_progress(topic.get("title", tid), run_id, success=True)
         decision = None

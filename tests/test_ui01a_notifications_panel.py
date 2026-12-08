@@ -563,8 +563,8 @@ def test_the_publish_receipt_is_one_item_updated_in_place(db, monkeypatch):
     ("⛔ <b>Blocked at the release gate</b>, not approved (by you)\n\nNothing was posted.",
      ("⛔", "Blocked at the release gate", "", "not approved (by you)\nNothing was posted.")),
     ("⏰ Missed the 18:00 slot for Sigiriya (the daemon was off or paused). Moved to Sat 18:00.",
-     ("⏰", "Missed the 18:00 slot for Sigiriya…", "",
-      "Missed the 18:00 slot for Sigiriya (the daemon was off or paused). Moved to Sat 18:00.")),
+     # rc-notehead: the first clause, no ellipsis; the body goes on from it (title and body keep every word)
+     ("⏰", "Missed the 18:00 slot for Sigiriya", "", "(the daemon was off or paused). Moved to Sat 18:00.")),
 ])
 def test_a_senders_message_becomes_title_subject_and_body_with_no_word_lost(text, expected):
     emoji, title, subject, body = notes().parse(text)

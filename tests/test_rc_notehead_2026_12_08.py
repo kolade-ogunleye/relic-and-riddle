@@ -1,0 +1,264 @@
+"""rc-notehead (operator, 2026-12-08, from the phone's pinned Notifications panel): "Could we make the headings of
+notifications intuitive, precise and concise instead of the ellipsis?"
+
+A heading names the event and its subject in a few words: icon, event, the topic's short name (its place, as the
+review card's "(Nazca Desert)", else its short title) and "run N" for a run, within notifications.HEADING_ROOM
+visible units; too long, the run goes first, then the subject's last words, never an ellipsis and never a word cut.
+The body adds facts and never repeats the heading.
+
+The topics and hook titles are the dev database's (runs 49, 52, 53 and the Piri Reis topic, 2026-12-08); every item
+is written by the real sender (the bot's notify into the panel, the conditions' sync, the coordinator's notice) and
+read back from the real panel render."""
+from __future__ import annotations
+
+import html
+import json
+import time
+import pytest
+from test_ui01b_dashboard_in_place import make_bot
+
+import main
+from src import asset_pipeline, config, notice_conditions, notifications as notes
+from src.db import PipelineDatabase
+
+TOPICS = [
+    {"id": "nazca_lines_runway_paradox", "title": "The Nazca Lines", "hook": "h",
+     "location": {"name": "Nazca Desert", "country": "Peru"}},
+    {"id": "richat_structure_sahara_eye", "title": "The Richat Structure: The Eye of the Sahara", "hook": "h",
+     "location": {"name": "Ouadane", "country": "Mauritania"}},
+    {"id": "piri_reis_1513_map", "title": "The Piri Reis Map of 1513", "hook": "h",
+     "location": {"name": "Topkapi Palace", "country": "Turkey"}},
+    {"id": "kailasa_temple_monolith", "title": "The Kailasa Temple Monolith", "hook": "h",
+     "location": {"name": "Kailasa Temple, Ellora Caves", "country": "India"}},
+]
+HOOKS = {   # the dev runs' script titles (runs 53, 52 and 49)
+    "run_nazca_53": ("nazca_lines_runway_paradox", "The ancient desert lines etched across Peru 🇵🇪"),
+    "run_nazca_52": ("nazca_lines_runway_paradox", "The Desert Lines Drawn Before Flight 🦅"),
+    "run_richat_49": ("richat_structure_sahara_eye", "The Giant Saharan Bullseye Visible From Orbit 🛰️"),
+    "run_kailasa_9": ("kailasa_temple_monolith", "The Rock-Cut Temple Carved Top Down From One Cliff 🏛️"),
+}
+
+
+@pytest.fixture(autouse=True)
+def clean_chat(monkeypatch):
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+
+
+@pytest.fixture
+def db(tmp_path):
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": TOPICS}), encoding="utf-8")
+    store = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    for run_id, (topic, hook) in HOOKS.items():
+        store.create_run(run_id, topic)
+        store.update_run(run_id, "producing", script_payload={"title": hook, "topic_id": topic})
+    return store
+
+
+def headings(db) -> list[str]:
+    """The list page's headings as the phone shows them (the number and the heading line of each item)."""
+    text, _ = notes.render(db, time.time(), db.run_key)
+    return [notes.plain(line).split(" ", 1)[1] for line in text.splitlines() if line and line[0] in notes.CIRCLED]
+
+
+def heading_of(db, key) -> str:
+    item = notes.open_item(db, key)
+    assert item is not None, key
+    return notes.plain(notes._heading(item, db.run_key))
+
+
+def fits(heading: str) -> bool:
+    return "…" not in heading and notes.tg_len(heading) <= notes.HEADING_ROOM
+
+
+def pending(db, run_id):
+    db.update_run(run_id, "pending_approval")
+    db.record_approval(run_id, HOOKS[run_id][0], window_seconds=3600)
+
+
+# ------------------------------------------------------------------------------------------ the screenshot's items
+def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
+    """① 🎬 Review waiting · "The ancient desert lines etched… -> its place and run, whole."""
+    pending(db, "run_nazca_53")
+    notice_conditions.sync(db)
+    shown = headings(db)
+    assert shown == [f"🎬 Review waiting · Nazca Desert · run {db.run_key('run_nazca_53')}"]
+    assert fits(shown[0])
+    item = notes.open_item(db, "cond:reviews")
+    assert "ancient desert lines" not in notes.plain(item["body"])
+    assert notes.plain(item["body"]).startswith("Closes at ")
+
+
+def test_a_timed_out_reviews_heading_names_its_place_and_run_and_its_body_never_repeats_it(db, monkeypatch):
+    """③ ⏰ Review timed out · "The Giant Saharan Bullseye Visible… and a body that started with the title again."""
+    bot, _ = make_bot(db, monkeypatch)
+    db.update_run("run_richat_49", "timeout")
+    bot.timeout_notice("run_richat_49")
+    heading = heading_of(db, "fail:run_richat_49")
+    assert heading == f"⏰ Review timed out · Ouadane · run {db.run_key('run_richat_49')}"
+    assert fits(heading)
+    body = notes.plain(notes.open_item(db, "fail:run_richat_49")["body"])
+    assert body.startswith("No decision came within the review window, so nothing was posted.")
+    assert "Bullseye" not in body and "Ouadane" not in body and "Review timed out" not in body
+
+
+def test_the_piri_reis_item_reads_in_plain_words(db, monkeypatch):
+    """⑤ 🖼 The Piri Reis Map of 1513 was not… / "was not started not approved"."""
+    bot, _ = make_bot(db, monkeypatch)
+    co = object.__new__(main.PipelineCoordinator)
+    co.db, co.telegram_bot = db, bot
+    reason = "not approved: 1 topic photo, 0 context: 1 of 9 usable"
+    monkeypatch.setattr(asset_pipeline, "first_ready",
+                        lambda topics, assets_dir=None, skipped=None: skipped.append((topics[0], reason)))
+    result = co._named_topic_not_ready(db.get_topic_by_id("piri_reis_1513_map"))
+    assert result["status"] == "not_ready"
+    heading = heading_of(db, "not-ready:piri_reis_1513_map")
+    assert heading == "🖼 Photos not ready · Piri Reis Map of 1513"
+    assert fits(heading)
+    body = notes.plain(notes.open_item(db, "not-ready:piri_reis_1513_map")["body"])
+    assert body.startswith(f"Not started: its photo set is not ready ({reason}). Nothing was made or spent; it stays "
+                           "in the queue.")
+    assert "started not" not in body and "Piri Reis" not in body
+
+
+def test_a_subject_too_long_drops_the_run_first_then_words_never_mid_word(db):
+    item = {"emoji": "⚠️", "title": "Review not delivered", "subject": db.run_name("run_kailasa_9"),
+            "run_id": "run_kailasa_9"}
+    heading = notes.plain(notes._heading(item, db.run_key))
+    assert heading == "⚠️ Review not delivered · Kailasa Temple"
+    assert fits(heading)
+    item["title"] = "Did it post?"
+    assert notes.plain(notes._heading(item, db.run_key)) == "⚠️ Did it post? · Kailasa Temple, Ellora"
+    # a cut never ends on a joining word ("Piri Reis Map of")
+    assert notes.words_within("Piri Reis Map of 1513", lambda t: len(t) <= 17) == "Piri Reis Map"
+
+
+# ------------------------------------------------------------------------------------------ every kind, table-driven
+def _label(db, run_id):
+    return html.escape(db.run_label(run_id))
+
+
+KINDS = [
+    # (kind, how it is said: a sender's text through the bot's notify, with its item fields; expected heading)
+    ("review not delivered",
+     lambda db: (f"⚠️ <b>Review not delivered</b> · {_label(db, 'run_nazca_52')}\n\nApproval is unavailable.",
+                 {"group": "needs", "key": "undelivered:run_nazca_52", "run": "run_nazca_52",
+                  "subject": db.run_label("run_nazca_52")}),
+     "⚠️ Review not delivered · Nazca Desert"),   # "· run N" goes first: 46 units with it
+    ("run interrupted",
+     lambda db: (f"⚠️ <b>Run interrupted</b> · {_label(db, 'run_nazca_53')}\n\nIts worker ended.",
+                 {"group": "needs", "key": "fail:run_nazca_53", "run": "run_nazca_53"}),
+     "⚠️ Run interrupted · Nazca Desert · run {run_nazca_53}"),
+    ("run failed (its failure notice)",
+     lambda db: (f"❌ <b>Test run failed</b>\n\n<b>{_label(db, 'run_nazca_53')}</b>\nThe topic is set aside.",
+                 {"group": "needs", "key": "fail:run_nazca_53", "run": "run_nazca_53"}),
+     "❌ Test run failed · Nazca Desert · run {run_nazca_53}"),
+    ("regenerating",
+     lambda db: (f"🔄 <b>Regenerating</b> · {_label(db, 'run_nazca_52')}\n\nWith your feedback.",
+                 {"group": "runs", "run": "run_nazca_52"}),
+     "🔄 Regenerating · Nazca Desert · run {run_nazca_52}"),
+    ("preparing the review video",
+     lambda db: (f"🎞 <b>Preparing the review video</b> · {_label(db, 'run_richat_49')}\n\nThe review card follows.",
+                 {"group": "reviews", "key": "review-video:run_richat_49", "run": "run_richat_49"}),
+     "🎞 Preparing the review video · Ouadane"),   # 47 with its run
+    ("review not sent",
+     lambda db: (f"⚠️ <b>Review not sent</b> · {_label(db, 'run_richat_49')}\n\nHTTP 500",
+                 {"group": "needs", "key": "review-lost:run_richat_49", "run": "run_richat_49"}),
+     "⚠️ Review not sent · Ouadane · run {run_richat_49}"),
+    ("topics skipped (a long bold title)",
+     lambda db: ("🖼 <b>Topics skipped: not enough photos a video can use</b>\n• The Piri Reis Map of 1513",
+                 {"group": "info", "key": "photos-skipped"}),
+     "🖼 Topics skipped"),
+    ("pre-flight failed",
+     lambda db: ("🩺 <b>Run not started: a pre-flight check failed</b>\n• services: HTTP 401",
+                 {"group": "needs", "key": "preflight"}),
+     "🩺 Run not started"),
+    ("a posted receipt (a plain line naming the run)",
+     lambda db: (f"✅ Reel posted for {_label(db, 'run_nazca_53')}", {"group": "info"}),
+     "✅ Reel posted"),
+    ("paused skip",
+     lambda db: ("⏸ Scheduled run skipped (paused). Send /resume to re-enable.", {"group": "info", "key": "paused"}),
+     "⏸ Scheduled run skipped"),
+    ("an edit prompt closed (a comma clause)",
+     lambda db: ("ℹ️ This edit prompt has closed, so nothing was changed today.", {"group": "info"}),
+     "ℹ️ This edit prompt has closed"),
+    ("taps cut off",
+     lambda db: ("⚠️ <b>3 tap(s) cut off by the restart</b>\n\nThey were not run again.",
+                 {"group": "needs", "key": "taps-interrupted"}),
+     "⚠️ 3 tap(s) cut off by the restart"),
+]
+
+
+@pytest.mark.parametrize("kind, said, expected", KINDS, ids=[k[0] for k in KINDS])
+def test_every_kinds_heading(db, monkeypatch, kind, said, expected):
+    bot, _ = make_bot(db, monkeypatch)
+    text, fields = said(db)
+    if str(fields.get("key", "")).startswith("fail:"):
+        db.update_run(fields["run"], "failed")   # a failure item stays while its run is stopped (notice_conditions)
+    notes.say(bot.notify, text, **fields)
+    item = max((i for i in notes.open_items(db) if not i["dedupe_key"].startswith("cond:")), key=lambda i: i["id"])
+    heading = notes.plain(notes._heading(item, db.run_key))
+    assert heading == expected.format(**{r: db.run_key(r) for r in HOOKS})
+    assert fits(heading)
+    body = notes.plain(item["body"])
+    assert not body.startswith(item["title"]), body   # the body goes on from the heading, never repeats it
+    if item.get("run_id"):
+        assert db.run_label(item["run_id"]) not in body.splitlines()[0] or kind.startswith("run failed")
+
+
+CONDITIONS = [
+    # (kind, the state that raises it, its key, expected heading)
+    ("reviews waiting (two)", lambda db: (pending(db, "run_nazca_53"), pending(db, "run_richat_49")),
+     "cond:reviews", "🎬 Reviews waiting · 2"),
+    ("did it post? (an upload of unknown outcome)", lambda db: db.update_run("run_nazca_52", "publish_unknown"),
+     "cond:unconfirmed:run_nazca_52", "⚠️ Did it post? · Nazca Desert · run {run_nazca_52}"),
+    ("review timed out (the condition)", lambda db: db.update_run("run_nazca_53", "timeout"),
+     "cond:timed-out", "⏰ Review timed out · Nazca Desert · run {run_nazca_53}"),
+    ("reviews timed out (two)", lambda db: (db.update_run("run_nazca_53", "timeout"),
+                                             db.update_run("run_richat_49", "timeout")),
+     "cond:timed-out", "⏰ 2 reviews timed out"),
+]
+
+
+@pytest.mark.parametrize("kind, state, key, expected", CONDITIONS, ids=[c[0] for c in CONDITIONS])
+def test_every_conditions_heading(db, kind, state, key, expected):
+    state(db)
+    notice_conditions.sync(db)
+    heading = heading_of(db, key)
+    assert heading == expected.format(**{r: db.run_key(r) for r in HOOKS})
+    assert fits(heading)
+
+
+def test_direct_items_name_the_run_by_its_short_name(db):
+    """review_panel's decisions and the bot's cancel/interrupt items give run_label as the subject: it is headed by
+    the short name and run instead."""
+    for title, emoji, run in (("Approved", "✅", "run_nazca_53"), ("Rejected", "❌", "run_richat_49"),
+                              ("New version", "🔄", "run_nazca_52"), ("Render cancelled", "⏹️", "run_nazca_53")):
+        notes.post(db, notes.INFO, f"{title}:{run}", title, "Nothing was posted.", emoji=emoji,
+                   subject=db.run_label(run), run=run, replace=True)
+        heading = heading_of(db, f"{title}:{run}")
+        assert heading == f"{emoji} {title} · {db.run_name(run)} · run {db.run_key(run)}"
+        assert fits(heading)
+
+
+def test_short_names_come_from_the_topic(db):
+    assert db.run_name("run_nazca_53") == "Nazca Desert"
+    assert db.run_name("run_richat_49") == "Ouadane"
+    from src.db import short_title
+    assert short_title("The Richat Structure: The Eye of the Sahara") == "Richat Structure"
+    assert short_title("The Piri Reis Map of 1513") == "Piri Reis Map of 1513"
+    assert short_title("Ancient Skull Surgery (Trepanation)") == "Ancient Skull Surgery"
+    assert short_title("Great Zimbabwe") == "Great Zimbabwe"
+
+
+def test_the_posting_receipt_is_headed_by_the_short_name_not_the_hook(db, monkeypatch):
+    """Its header named the episode by its hook title ("✅ Posted · The ancient desert lines etched…")."""
+    bot, _ = make_bot(db, monkeypatch)
+    from src.telegram_bot import PublishReceipt
+    receipt = PublishReceipt(bot, "run_nazca_53", HOOKS["run_nazca_53"][1], ["instagram", "facebook"])
+    receipt.update_platform("instagram", "live")
+    receipt.update_platform("facebook", "live")
+    receipt.finalize()
+    heading = heading_of(db, "posted:run_nazca_53")
+    assert heading == f"✅ Posted · Nazca Desert · run {db.run_key('run_nazca_53')}"
+    assert fits(heading)

@@ -58,6 +58,13 @@ class QueueEmpty(RuntimeError):
     """Every topic is published, rejected or in production; nothing new to make."""
 
 
+def short_title(title: str) -> str:
+    """A topic's title as a notice heading names it: no leading article, subtitle or bracket ("The Richat Structure:
+    The Eye of the Sahara" -> "Richat Structure", "The Piri Reis Map of 1513" -> "Piri Reis Map of 1513")."""
+    name = re.split(r":| \(", str(title or ""))[0].strip()
+    return re.sub(r"^(the|a|an) ", "", name, flags=re.IGNORECASE) or str(title or "")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -1024,6 +1031,15 @@ class PipelineDatabase:
         if place and place.lower() not in title.lower():
             label += f" ({place})"
         return label + (f" · {when}" if when else "")
+
+    def run_name(self, run_id: str) -> str:
+        """A run's short name for a notice heading (rc-notehead): its topic's place, as its card's "(Nazca Desert)",
+        else the topic's short title; never the long hook title run_label leads with."""
+        run = self.get_run(run_id)
+        if not run:
+            return run_id
+        topic = self.get_topic_by_id(run["topic_id"]) or {}
+        return (topic.get("location") or {}).get("name") or short_title(topic.get("title") or run["topic_id"])
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

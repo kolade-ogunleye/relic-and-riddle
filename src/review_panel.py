@@ -1705,7 +1705,7 @@ class ReviewPanel:
         from . import notifications as notes
         from .local_time import show
         notice_conditions.sync(self.db)
-        line = notes.clip(f"⏰ Review closes {show(closes, '%H:%M')} · {self.db.run_label(run_id)}", 38)
+        line = notes.clip(f"⏰ Review closes {show(closes, '%H:%M')} · {self.db.run_name(run_id)}", 38)
         with self.db._conn() as conn:
             conn.execute("UPDATE notifications SET push_pending = 1, alert = ? WHERE dedupe_key = ? AND state = 'open'",
                          (line, notice_conditions.PREFIX + "reviews"))   # the alert keeps its ⏰ (design §9)

@@ -419,9 +419,9 @@ def test_v2_delivery_saves_what_approve_posts(db, tmp_path, monkeypatch):
     assert mid and "sendRichMessage" in [m for m, _ in calls]
     assert publishable.load_record(db, root.name)["copy"]["reel.caption"]
     notice = next(kw["data"]["text"] for m, kw in calls if m == "sendMessage" and "Review waiting" in kw["data"].get("text", ""))
-    label = db.run_label(root.name)
-    assert notice == "🎬 Review waiting · " + (label if len(label) <= 36 else notice.split(" · ", 1)[1])
-    assert len(label) <= 36 or notice.endswith("…")
+    # rc-notehead: the short name and run, never the hook title cut with an ellipsis
+    assert notice == f"🎬 Review waiting · {db.run_name(root.name)} · run {db.run_key(root.name)}"
+    assert "…" not in notice
 
 
 # ---------------------------------------------------------------------------------------------- V2 state machine

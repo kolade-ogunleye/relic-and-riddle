@@ -89,11 +89,11 @@ def _reviews(db) -> list[dict[str, Any]]:
                     else f"{names[0]} is waiting.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
-        newest = db.run_label(pending[0]["run_id"])
+        short = [f"{db.run_name(p['run_id'])} · run {db.run_key(p['run_id'])}" for p in (first, pending[0])]
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
                     "title": "Review waiting" if len(pending) == 1 else "Reviews waiting",
-                    "subject": str(len(pending)) if len(pending) > 1 else db.run_label(first["run_id"]),
-                    "body": body, "count": len(pending), "alert": f"Review waiting · {newest}",
+                    "subject": str(len(pending)) if len(pending) > 1 else short[0],
+                    "body": body, "count": len(pending), "alert": f"Review waiting · {short[1]}",
                     "actions": [_reviews_action(db)]})
     return out
 
@@ -113,14 +113,14 @@ def _timed_out(db) -> list[dict[str, Any]]:
         # The clean chat's review panel (UI-01e, mock-up 3): the one review that timed out, with Resend for review
         run_id = timed_out[0]["run_id"]
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "title": "Review timed out",
-                    "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "No decision came within the review window, so nothing was posted. The render is kept: "
                             "Resend for review brings its card back, with its decision buttons.",
                     "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
     elif timed_out:
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰",
                     "title": "Review timed out" if len(timed_out) == 1 else f"{len(timed_out)} reviews timed out",
-                    "subject": db.run_label(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
+                    "subject": db.run_name(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
                     "body": "Nothing was posted; the render is kept. Resend it from 🎬 Reviews: its card comes back with "
                             "its decision buttons."
                             + ("\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3]) if len(timed_out) > 1 else ""),
@@ -204,7 +204,7 @@ def _late(db) -> list[dict[str, Any]]:
         reason = control.short_reason(for_surface(late.get("error") or "", FAILED), limit=1000)
         key = db.run_key(late["run_id"])
         out.append({"key": PREFIX + "late:" + late["run_id"], "section": notes.NEEDS, "emoji": "🔁", "title": what,
-                    "subject": db.run_label(late["run_id"]), "run": late["run_id"],
+                    "subject": db.run_name(late["run_id"]), "run": late["run_id"],
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
@@ -219,7 +219,7 @@ def _candidate(db) -> list[dict[str, Any]]:
     if candidates:
         run_id = candidates[0]["run_id"]
         out.append({"key": PREFIX + "candidate:" + run_id, "section": notes.NEEDS, "emoji": "🚀", "title": "Post candidate",
-                    "subject": db.run_label(run_id), "run": run_id,
+                    "subject": db.run_name(run_id), "run": run_id,
                     "body": "A finished dry run that can be posted for real (you are asked to confirm first).", "count": 1,
                     "actions": [{"text": "Post for real", "callback_data": f"postreal:{db.run_key(run_id)}"}]})
     return out
@@ -263,7 +263,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
             continue
         key = db.run_key(run_id)
         out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
-                    "title": "Did it post?", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "title": "Did it post?", "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
                             "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
                             "or It didn't post.",
@@ -298,7 +298,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
         title = "Did the retry post?" if "rpok" in verbs else "Not posted: choose"
         actions = choices + details
         out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
-                    "title": title, "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "title": title, "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": body, "actions": actions})
     return out
 
@@ -326,7 +326,7 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
             actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
         name = POST_NAME.get(kind, kind)
         out.append({"key": PREFIX + UNKNOWN_BOOKING + str(pid), "section": notes.NEEDS, "emoji": "⚠️",
-                    "title": "Did it post?", "subject": f"{db.run_label(post['run_id'])} · {name}",
+                    "title": "Did it post?", "subject": f"{db.run_name(post['run_id'])} · {name}",
                     "run": post["run_id"], "count": 1,
                     "body": f"Its {html.escape(name)} upload started and no confirmation came, so it may be live. It "
                             f"is not sent again until you answer. Check {where}, then tap It posted or It didn't post.",

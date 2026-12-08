@@ -130,7 +130,8 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     [item] = open_by_key(db, "cond:reviews")
     assert item["section"] == "needs" and item["title"] == "Review waiting" and item["emoji"] == "🎬"
     assert item["actions"] == [{"text": "🎬 Reviews", "callback_data": "creviews:"}]
-    assert item["body"].startswith("Closes at ") and item["subject"] == db.run_label(run)   # its title said once (D-01)
+    # its short name and run head it (rc-notehead); the long label is said nowhere (D-01)
+    assert item["body"].startswith("Closes at ") and item["subject"] == f"{db.run_name(run)} · run {db.run_key(run)}"
     assert db.run_label(run) not in item["body"]
     assert notes().pending_pushes(db) and notes().pending_pushes(db)[0]["alert"].startswith("Review waiting · ")
     # no Dismiss on a condition: it resolves itself

@@ -218,7 +218,7 @@ def test_a_review_video_that_cannot_be_sent(chat, monkeypatch, clean):
     bot = SimpleNamespace(notify=lambda text, **kw: said.append((text, kw.get("buttons") or kw.get("actions"))) or 1,
                           send_approval_request=lambda *a: None)
     telegram_bot.send_prepared_review(bot, chat.db, chat.db.get_run("rev_a"), root / "thumbnail_cover.jpg", payload)
-    failure = [s for s in said if "Couldn't send" in s[0]]
+    failure = [s for s in said if "Review not sent" in s[0]]
     assert failure
     advice_names_its_buttons(*failure[-1])
 

@@ -343,8 +343,8 @@ def review_video_notice(bot, db, run_id: str) -> Callable[[], None]:
     def notice() -> None:
         label = html.escape(db.run_label(run_id))
         # Keyed to the run (D-05): the delivery closes it (review_delivered), as the card it promises arrives
-        notifications.say(bot.notify, f"🎞 Preparing the review video of {label}; the review card follows. The bot "
-                          "stays usable meanwhile.", record_alert=False, transient=True, group="reviews",
+        notifications.say(bot.notify, f"🎞 <b>Preparing the review video</b> · {label}\n\nThe review card follows; "
+                          "the bot stays usable meanwhile.", record_alert=False, transient=True, group="reviews",
                           key=REVIEW_VIDEO_KEY + run_id, run=run_id, replace=True)
     return notice
 
@@ -372,7 +372,7 @@ def send_prepared_review(bot, db, run: dict[str, Any], cover: Path, payload: dic
     except Exception as e:  # noqa: BLE001 - said, with a retry
         log.warning("The review of %s was not sent: %s", run_id, e)
         resend = [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
-        notifications.say(bot.notify, f"⚠️ Couldn't send the review of {html.escape(db.run_label(run_id))}: "
+        notifications.say(bot.notify, f"⚠️ <b>Review not sent</b> · {html.escape(db.run_label(run_id))}\n\n"
                           f"{html.escape(str(e)[:400], quote=False)}",
                           buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
     finally:
@@ -668,8 +668,9 @@ class PublishReceipt:
             # A partial outcome opens its episode's Posting page, where Retry and Post Short now are (QF-198)
             episode = ([{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(self.run_id)}"}]
                        if missed and hasattr(db, "run_key") else [])
+            name = db.run_name(self.run_id) if hasattr(db, "run_name") and db.get_run(self.run_id) else None
             self.bot.notify(text, group="runs", section="needs" if missed else "info", key=f"posted:{self.run_id}",
-                            run=self.run_id, replace=True, **({"actions": episode} if episode else {}))
+                            run=self.run_id, replace=True, subject=name, **({"actions": episode} if episode else {}))
             return
         if not self.message_id:
             res = self.bot.notify(text, buttons=buttons, group="runs", silent=True)
@@ -3365,7 +3366,6 @@ class TelegramApprovalBot:
 
     def _send_review_need_notice(self, run_id: str, video_mid: int) -> None:
         """Retry only the alert for this still-pending delivery, including after a restart."""
-        from .control import clip_words
         from .publication_lock import exclusive
         from .telegram_state import get
         marker = {"pending": video_mid}
@@ -3381,7 +3381,7 @@ class TelegramApprovalBot:
             try:
                 result = self._api("sendMessage", data={
                     "chat_id": self.chat_id, "message_thread_id": config.TELEGRAM_TOPICS["needs"],
-                    "text": f"🎬 Review waiting · {clip_words(self.db.run_label(run_id), 36)}",
+                    "text": f"🎬 Review waiting · {self.db.run_name(run_id)} · run {self.db.run_key(run_id)}",
                     "link_preview_options": json.dumps({"is_disabled": True}),
                 })
             except Exception as e:
@@ -6603,7 +6603,7 @@ class TelegramApprovalBot:
         from . import notifications as notes
         from .control import AUDIT_NAMES
         names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in taps} - {""}))
-        notes.say(self.notify, f"⚠️ <b>{len(taps)} tap(s) not finished before the restart</b>\n\n"
+        notes.say(self.notify, f"⚠️ <b>{len(taps)} tap(s) cut off by the restart</b>\n\n"
                   + (f"Their buttons: {html.escape(names)}. " if names else "")
                   + "They were not run again. Check the screen they were on, and tap again if it did not happen.",
                   group="needs", key="taps-interrupted", replace=True)

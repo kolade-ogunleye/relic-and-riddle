@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_DIR, POST_SCHEDULING, TIMEZONE
 from src.credits import caption_credit_line, generate_provenance_ledger, load_credits
-from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
+from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty, short_title
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
 from src.run_cost import run_context, stage_context, submit_with_context
@@ -404,9 +404,10 @@ class PipelineCoordinator:
         try:
             # P-03: the topic is the item's subject and the reason a sentence of its own ("was not started not
             # approved" read as one line); the item closes once the set is ready (notice_conditions) or the topic runs
-            _notice(self, f"🖼 <b>Topic not started</b> · {html.escape(topic.get('title') or topic['id'])}\n\n"
-                          f"Its photo set is not ready ({html.escape(reason)}). Nothing was made or spent; it stays in "
-                          "the queue. Pictures has its photo set.", section="needs", key=f"not-ready:{topic['id']}",
+            name = html.escape(short_title(topic.get("title") or topic["id"]))
+            _notice(self, f"🖼 <b>Photos not ready</b> · {name}\n\nNot started: its photo set is not ready "
+                          f"({html.escape(reason)}). Nothing was made or spent; it stays in the queue. Pictures "
+                          "has its photo set.", section="needs", key=f"not-ready:{topic['id']}",
                     actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
@@ -565,8 +566,9 @@ class PipelineCoordinator:
                 next_t = None
             then = (f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
-            _notice(self, f"⚠️ <b>Topic set aside for lack of sources</b> · {html.escape(topic.get('title') or tid)}\n\n"
-                          f"<code>{html.escape(tid)}</code>\n\n{html.escape(str(e))}\n\n{then}", section="info",
+            _notice(self, f"⚠️ <b>Too few sources</b> · {html.escape(short_title(topic.get('title') or tid))}\n\n"
+                          f"Set aside for lack of sources: <code>{html.escape(tid)}</code>\n\n"
+                          f"{html.escape(str(e))}\n\n{then}", section="info",
                     key=f"fact-starved:{run_id}", run=run_id)   # QF-185: one record per topic's run
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
@@ -5095,7 +5097,7 @@ class PipelineCoordinator:
         if res["status"] == "published":
             _notice(self, f"✅ {what} posted for {label}", section="info", run=post["run_id"], buttons=open_post)
         elif res["status"] == "simulated":
-            _notice(self, f"🧪 {what} for {label}: dry run, the request was recorded and not sent",
+            _notice(self, f"🧪 <b>{what}: dry run</b> · {label}\n\nThe request was recorded and not sent.",
                     section="info", run=post["run_id"], buttons=open_post)
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {what} posted</b> for {label} "
@@ -5288,18 +5290,20 @@ class PipelineCoordinator:
                 _write_booking(self.db, story["id"], "pending", due_at=when, expect=story.get("status"))
         missed = post_schedule.fmt(datetime.fromisoformat(post["due_at"]))
         label = html.escape(self.db.run_label(post["run_id"]))
+        name = html.escape(self.db.run_name(post["run_id"]))
         detail = dict(post.get("detail") or {})
         held = detail.get("held")
         if held:   # held at its slot (QF-110): said with why, and once per reason, never again each day
             if detail.get("moved_said") == held:
                 return
             _write_booking(self.db, post["id"], "pending", detail={**detail, "moved_said": held}, expect="pending")
-            _notice(self, f"⏰ {label} could not post at its {html.escape(missed)} slot: it is still held "
+            _notice(self, f"⏰ <b>Still held at its slot</b> · {name}\n\n{label} could not post at its "
+                        f"{html.escape(missed)} slot: it is still held "
                         f"({html.escape(held)}). Moved to {html.escape(post_schedule.fmt(slot))}; it keeps moving to "
                         "the next free slot until it can post, and you'll hear again only if the reason changes.", section="needs", key=f"missed:{post['id']}",
                          actions=self._episode_action(post["run_id"]))
             return
-        _notice(self, f"⏰ Missed the {html.escape(missed)} slot for {label} "
+        _notice(self, f"⏰ <b>Slot missed</b> · {name}\n\nMissed the {html.escape(missed)} slot for {label} "
                     f"(the daemon was off or paused). Moved to {html.escape(post_schedule.fmt(slot))}.", section="needs", key=f"missed:{post['id']}",
                      actions=self._episode_action(post["run_id"]))
 
@@ -8498,7 +8502,9 @@ def main(argv=None) -> int:
                     run = coordinator.db.get_run(run_id) or {}
                     started = launch_worker(run.get("content_format") or "reel",
                                             ["--topic-id", result["topic_id"], "--regenerate-from", run_id])
-                    bot.notify(f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback. {started}", group="runs")
+                    notifications.say(bot.notify, f"🔄 <b>Regenerating</b> · "
+                                      f"{html.escape(coordinator.db.run_name(run_id))}\n\n"
+                                      f"With your feedback. {started}", group="runs", run=run_id)
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -8801,7 +8807,9 @@ def main(argv=None) -> int:
                     follow_review(result["run_id"], resend=False,
                                   after=lambda decided: continue_batch(decided, resumed=resume is not None, manual=manual))
                     label = html.escape(coordinator.db.run_label(result["run_id"]))
-                    bot.notify(f"🎬 <b>{label}</b> still waits for your review; the daily run can start meanwhile."
+                    name = html.escape(coordinator.db.run_name(result["run_id"]))
+                    bot.notify(f"🎬 <b>Still waiting for review</b> · {name}\n\n{label} still waits for your "
+                               "review; the daily run can start meanwhile."
                                + (" The batch's next episode starts after your decision." if manual and int(
                                    coordinator.db.get_setting(PRODUCE_KEY) or 0) > 0 else ""), group="runs")
                 elif status in ("published", "simulated", "rejected", "scheduled"):
@@ -9071,8 +9079,9 @@ def main(argv=None) -> int:
                     scheduler.add_job(production_run, kwargs={
                         "manual": True, "content_format": run.get("content_format") or "reel",
                         "extra": ["--topic-id", result["topic_id"], "--regenerate-from", run_id]})
-                    bot.notify(f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback; "
-                               "its progress card follows.", group="runs")
+                    notifications.say(bot.notify, f"🔄 <b>Regenerating</b> · "
+                                      f"{html.escape(coordinator.db.run_name(run_id))}\n\n"
+                                      "With your feedback; its progress card follows.", group="runs", run=run_id)
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:

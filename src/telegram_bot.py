@@ -1826,7 +1826,8 @@ class TelegramApprovalBot:
     def draw_reviews_dashboard(self, now: float | None = None) -> bool:
         """D-13: the home dashboard drawn again when the reviews waiting (control.reviews_waiting, the one count of
         D-03) differ from its 🎬 Reviews (N): a review delivered, decided or timed out in any process redraws it (it
-        said "Reviews (1)" with two waiting). Only while the panel shows the home dashboard, at the revision read
+        said "Reviews (1)" with two waiting), and when its "⏳ Making … step N" line is no longer the run being made
+        or its step (D-18, _making_differs). Only while the panel shows the home dashboard, at the revision read
         (show_dashboard's expect): a screen the operator opened is left alone, and counts when home is next drawn.
         The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a note
         leading the dashboard (⏸ Paused…) is kept. Automatic: a failed edit is never answered with a fresh dashboard
@@ -1846,19 +1847,49 @@ class TelegramApprovalBot:
         if shown is None:
             return False
         waiting = reviews_waiting_count(self.db)
-        if waiting == shown:
+        making = self._making_differs(content[0])
+        if waiting == shown and making is None:
             return False
         now = time.time() if now is None else now
-        asked = (panel, revision, shown, waiting)
+        asked = (panel, revision, shown, waiting, making)
         last = getattr(self, "_reviews_redrawn", None)
         if last and last[0] == asked and now - last[1] < self.REVIEWS_REDRAW_SECONDS:
             return False
+        if making is not None and waiting == shown:
+            # D-18: one redraw per run step and panel for REVIEWS_REDRAW_SECONDS, whatever the revision, so a line
+            # that a drawn home still does not match is never drawn again on every check
+            made = getattr(self, "_making_redrawn", None)
+            if made and made[0] == (panel, making) and now - made[1] < self.REVIEWS_REDRAW_SECONDS:
+                return False
+            self._making_redrawn = ((panel, making), now)
         self._reviews_redrawn = (asked, now)
         text, buttons = self._home_again(content[0])
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
         return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+
+    def _making_differs(self, text: str) -> tuple | None:
+        """D-18: None while home's "⏳ Making … step N of M" line (control.making_line) is the run being made now and
+        its step; else what is being made now ((run_id, step, total), or "ended"), so draw_reviews_dashboard draws
+        home again. It said "step 1 of 5" through steps 2-5 and after the run ended. One lean read each check
+        (db.active_progress_step); the run's label is read only when the run or its step changes, so home is drawn
+        again on a step change, never on every check."""
+        from .control import MAKING_RE
+        found = MAKING_RE.search(text or "")
+        now = self.db.active_progress_step() if hasattr(self.db, "active_progress_step") else None
+        if found is None and now is None:
+            return None
+        if found is None or now is None:
+            return now or ("ended",)
+        if (int(found.group(2)), int(found.group(3))) != now[1:]:
+            return now
+        asked = (now, found.group(1))
+        cached = getattr(self, "_making_label", None)
+        if not cached or cached[0] != asked:
+            # the run's label (a title written during the run changes it), read once per run, step and line shown
+            self._making_label = cached = (asked, html.escape(self.db.run_label(now[0])))
+        return None if cached[1] == found.group(1) else now
 
     def _mark_counting(self, message_id, text) -> None:
         """QF-115: the panel's revision when a dashboard that says it is counting the photo sets is drawn in it;

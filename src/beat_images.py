@@ -166,8 +166,10 @@ def picture_look(path: Path, query: str, size: int = 512, ask: Optional[str] = N
                                          models=config.LIGHT_TASK_MODELS)
             else:
                 try:
-                    answer = free_llm.structured(PICTURE_SYSTEM, content, PictureVerdict, role="checker", task_class="light",
-                                                 thinking="low", request_timeout=PICTURE_LOOK_TIMEOUT)
+                    with free_llm.claude_behind():   # Claude takes the look below when Gemini fails
+                        answer = free_llm.structured(PICTURE_SYSTEM, content, PictureVerdict, role="checker",
+                                                     task_class="light", thinking="low",
+                                                     request_timeout=PICTURE_LOOK_TIMEOUT)
                 except free_llm.LLMError as err:
                     if free_llm.claude_fallback_ready():
                         log.warning("Gemini picture check failed (%s); using Claude fallback.", err)

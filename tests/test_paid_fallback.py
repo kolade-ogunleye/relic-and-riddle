@@ -17,7 +17,7 @@ def keys(monkeypatch, tmp_path):
     monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: db)
     calls = []
 
-    def fake(system, prompt, schema, model=None, key=None):
+    def fake(system, prompt, schema, model=None, key=None, **_):
         calls.append(key)
         if key == "free-key-123":
             raise gemini.QuotaExhausted("Gemini quota exceeded (HTTP 429).")

@@ -312,7 +312,7 @@ def test_the_plans_posters_are_sealed_once_production_drew_them(tmp_path, curate
 def test_production_seals_the_posters_then_draws_a_dry_runs_carousel_before_the_gate():
     src = inspect.getsource(__import__("main").PipelineCoordinator._render_approve_publish)
     seal = src.index("carousel_lazy.seal_posters(run_dir)")
-    review = src.index("self._draw_carousel_for_review(run_id, run_dir, payload) if dry_run else None")
+    review = src.index("carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)")
     gate = src.index('blocked = self._blocked_at_gate(run_id, release, dry_run, "auto-approve flag")')
     assert seal < review < gate
     assert '"carousel_review": carousel_review' in src[gate:]

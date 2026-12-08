@@ -671,6 +671,11 @@ def _picture_findings(report) -> list:
     return out
 
 
+def picture_findings(report) -> list:
+    """The video check's findings about what a beat shows (_picture_findings): the ones a repair answers."""
+    return _picture_findings(report)
+
+
 def picture_issues(report) -> str:
     """QA findings about what a beat shows, as planner feedback. Minor ones count too: a picture that does
     not show what is said is a mismatch whatever its rating (beat 8 of Roman concrete was "minor")."""

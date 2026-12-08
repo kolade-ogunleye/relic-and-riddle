@@ -4268,6 +4268,12 @@ class PipelineCoordinator:
         durations: List[float] = []
         late_graphics: List[Dict[str, Any]] = []
         pinned_beats: Dict[int, Path] = {}
+        # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
+        # change any flagged span stops before rendering it again, and the review shows the last render)
+        from src import graphic_repair
+        repair_spans: list[Any] = []
+        repair_others = ""
+        shown_scenes: list[Path] = []
         self._check_cancel(run_id)
         for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
             from src.scene_planner import repair_placement
@@ -4301,6 +4307,18 @@ class PipelineCoordinator:
             beats, scenes, durations, fit_report, held, step = self._hold_short_pool(
                 run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
             where = [step[w] for w in where] if repaired is not None else step
+            same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
+            if repair_spans and len(same) == len(repair_spans) and not repair_others:
+                # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
+                # identical span. The review shows the last render, the card says what the repair could not change
+                scenes = shown_scenes
+                note = graphic_repair.stop_note(same)
+                payload["scene_plan_note"] = "\n".join(n for n in (note, payload.get("scene_plan_note")) if n)
+                payload.setdefault("self_healing_actions", []).append(
+                    {"attempt": attempt, "stopped": "the repair could not change the flagged span(s)",
+                     "unchanged": graphic_repair.record(same)})
+                log.warning("Self-healing stopped before attempt %d's render: %s", attempt, note)
+                break
             planned = list(scenes)
             used = beat_images.used_credits(scenes, beat_credits)
             used_footage = [c for c in footage_credits if Path(c["file"]) in scenes]
@@ -4568,6 +4586,28 @@ class PipelineCoordinator:
             late_graphics = placement_only((payload.get("self_healing") or {}).get("issues"), beat_images.picture_issues(qa))
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
+            # D-16: a finding on one of our graphics reaches the graphic (the planner locks a graphic to the beat that
+            # names it, so a re-plan alone never removed it): redrawn with the fix its finding names, else withdrawn
+            # from the choices so the re-planned photo shows. Each flagged span (the plan's source) is checked against
+            # the next plan.
+            repair_spans = graphic_repair.flags(beat_images.picture_findings(qa), planned, durations)
+            repair_others = audit_scene_feedback(payload.get("self_healing"))
+            shown_scenes = list(scenes)
+            fixed_graphics, dropped_graphics = graphic_repair.repair_graphics(
+                repair_spans, payload, lambda name: graphics.make_all(
+                    payload, topic, run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"),
+                    words=words, only=[name]))
+            if dropped_graphics:
+                candidates = graphic_repair.withdraw_graphics(candidates, dropped_graphics)
+                own_graphics = graphic_repair.withdraw_graphics(own_graphics, dropped_graphics)
+            if fixed_graphics:
+                payload["self_healing_actions"][-1]["graphics"] = graphic_repair.record(fixed_graphics)
+                for fl in fixed_graphics:
+                    log.info("Self-healing: beat %d's %s %s (%s).", fl.beat, fl.source.name, fl.action,
+                             "; ".join(fl.notes) or fl.finding)
+                done = {"redrawn": "was redrawn without the flagged part",
+                        "dropped": "is withdrawn: choose a photo for it"}
+                feedback += "".join(f"\nBeat {fl.beat}'s graphic {done[fl.action]}." for fl in fixed_graphics)
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence, relevance and privacy steps as the first search).
             gaps = beat_images.mismatched_beats(qa)

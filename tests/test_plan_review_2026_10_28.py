@@ -296,9 +296,12 @@ def test_the_repair_after_the_render_cannot_put_the_pantheon_back(db, monkeypatc
                                [lambda fb: [hook, pantheon, lime, core], lambda fb: [hook, lime, core, pantheon]],
                                [flagged, QAReport(summary="", issues=[])])
 
-    assert len(renders) == 2 and "pantheon_dome.jpg" not in renders[1]
-    assert renders[1] == ["aqueduct.jpg", "lime_clasts.jpg", "drill_core.jpg"]   # the drill core held over the last line
+    # the second plan's check keeps the Pantheon off the last line (from cache where it can): the drill core is held
+    # over it, so beat 4's span is the drill core again. D-16 (2026-12-07): a re-plan that leaves the flagged span as
+    # it was is not rendered; the review shows the first render with the finding, and the Pantheon never comes back
+    assert len(renders) == 1 and "pantheon_dome.jpg" not in renders[0][3:]
     assert ("pantheon_dome.jpg", MODERN) in looks
+    assert "Repair stopped: beat 4 (drill_core.jpg)" in payload["scene_plan_note"]
 
 
 def test_a_graphic_that_declares_nothing_is_never_placed_as_what_a_line_says(tmp_path, monkeypatch):

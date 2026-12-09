@@ -404,11 +404,9 @@ class PipelineCoordinator:
         try:
             # P-03: the topic is the item's subject and the reason a sentence of its own ("was not started not
             # approved" read as one line); the item closes once the set is ready (notice_conditions) or the topic runs
-            name = html.escape(short_title(topic.get("title") or topic["id"]))
-            _notice(self, f"🖼 <b>Photos not ready</b> · {name}\n\nNot started: its photo set is not ready "
-                          f"({html.escape(reason)}). Nothing was made or spent; it stays in the queue. Pictures "
-                          "has its photo set.", section="needs", key=f"not-ready:{topic['id']}",
-                    actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
+            from src.notice_conditions import NOT_READY_ACTIONS, not_ready_text
+            _notice(self, not_ready_text(topic, reason), section="needs", key=f"not-ready:{topic['id']}",
+                    actions=NOT_READY_ACTIONS)
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
         return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}
@@ -5301,11 +5299,11 @@ class PipelineCoordinator:
                         f"{html.escape(missed)} slot: it is still held "
                         f"({html.escape(held)}). Moved to {html.escape(post_schedule.fmt(slot))}; it keeps moving to "
                         "the next free slot until it can post, and you'll hear again only if the reason changes.", section="needs", key=f"missed:{post['id']}",
-                         actions=self._episode_action(post["run_id"]))
+                         run=post["run_id"], actions=self._episode_action(post["run_id"]))
             return
         _notice(self, f"⏰ <b>Slot missed</b> · {name}\n\nMissed the {html.escape(missed)} slot for {label} "
                     f"(the daemon was off or paused). Moved to {html.escape(post_schedule.fmt(slot))}.", section="needs", key=f"missed:{post['id']}",
-                     actions=self._episode_action(post["run_id"]))
+                     run=post["run_id"], actions=self._episode_action(post["run_id"]))
 
     CAROUSEL_CAPTION_MAX = 2200  # Instagram's caption and comment limit
 
@@ -8808,10 +8806,11 @@ def main(argv=None) -> int:
                                   after=lambda decided: continue_batch(decided, resumed=resume is not None, manual=manual))
                     label = html.escape(coordinator.db.run_label(result["run_id"]))
                     name = html.escape(coordinator.db.run_name(result["run_id"]))
-                    bot.notify(f"🎬 <b>Still waiting for review</b> · {name}\n\n{label} still waits for your "
-                               "review; the daily run can start meanwhile."
-                               + (" The batch's next episode starts after your decision." if manual and int(
-                                   coordinator.db.get_setting(PRODUCE_KEY) or 0) > 0 else ""), group="runs")
+                    batch = manual and int(coordinator.db.get_setting(PRODUCE_KEY) or 0) > 0
+                    notifications.say(bot.notify, f"🎬 <b>Review still waiting</b> · {name}\n\n{label} still "
+                                      "waits for your review; the daily run can start meanwhile."
+                                      + (" The batch's next episode starts after your decision." if batch else ""),
+                                      group="runs", run=result["run_id"])
                 elif status in ("published", "simulated", "rejected", "scheduled"):
                     ping_healthcheck()
                 elif status == "queue_empty":

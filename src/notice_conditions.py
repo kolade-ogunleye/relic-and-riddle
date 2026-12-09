@@ -89,11 +89,13 @@ def _reviews(db) -> list[dict[str, Any]]:
                     else f"{names[0]} is waiting.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
-        short = [f"{db.run_name(p['run_id'])} · run {db.run_key(p['run_id'])}" for p in (first, pending[0])]
+        one = len(pending) == 1   # rc-notehead F1: one review is its run's item ("" clears a stored run)
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
-                    "title": "Review waiting" if len(pending) == 1 else "Reviews waiting",
-                    "subject": str(len(pending)) if len(pending) > 1 else short[0],
-                    "body": body, "count": len(pending), "alert": f"Review waiting · {short[1]}",
+                    "title": "Review waiting" if one else "Reviews waiting",
+                    "subject": db.run_name(first["run_id"]) if one else str(len(pending)),
+                    "run": first["run_id"] if one else "", "body": body, "count": len(pending),
+                    "alert": "Review waiting · " + f"{db.run_name(pending[0]['run_id'])} · run "
+                             + db.run_key(pending[0]["run_id"]),
                     "actions": [_reviews_action(db)]})
     return out
 
@@ -325,8 +327,9 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
         if kind == "tiktok":
             actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
         name = POST_NAME.get(kind, kind)
+        what = name.removeprefix("Facebook ")   # rc-notehead F2: the platform is the event's, never cut
         out.append({"key": PREFIX + UNKNOWN_BOOKING + str(pid), "section": notes.NEEDS, "emoji": "⚠️",
-                    "title": "Did it post?", "subject": f"{db.run_name(post['run_id'])} · {name}",
+                    "title": f"{what[:1].upper()}{what[1:]}: did it post?", "subject": db.run_name(post["run_id"]),
                     "run": post["run_id"], "count": 1,
                     "body": f"Its {html.escape(name)} upload started and no confirmation came, so it may be live. It "
                             f"is not sent again until you answer. Check {where}, then tap It posted or It didn't post.",
@@ -383,7 +386,8 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         if c.get("keep"):
             continue   # not known yet: neither posted nor resolved
         last = rows.get(c["key"])
-        same = last and (last["title"], last["subject"], last["body"]) == (c["title"], c["subject"], c["body"])
+        same = last and (last["title"], last["subject"], last["body"], last["run_id"] or "") == (
+            c["title"], c["subject"], c["body"], c.get("run") or "")
         if last and same and last["state"] == notes.OPEN and _actions(last) != _actions(c):
             # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
             # without ringing and without moving the item up the list
@@ -458,6 +462,14 @@ def resolve_events(db) -> int:
         kind, _, ref = key.partition(":")
         if kind == "not-ready":
             done = ready([ref])
+            item = notes.open_item(db, key)
+            if not done and ref in topics and item and item["title"] != NOT_READY_TITLE:
+                # rc-notehead F4: an item stored before the new wording ("The Piri Reis Map of 1513 was not…") is
+                # said again in it, once, in place: its time kept, no ring
+                from .asset_pipeline import not_ready_reason
+                emoji, title, subject, body = notes.parse(not_ready_text(topics[ref], not_ready_reason(ref)))
+                notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
+                           actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
         elif key == "photos-not-ready":
             try:
                 done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
@@ -492,6 +504,19 @@ def resolve_events(db) -> int:
         if done:
             gone.append(key)
     return sum(notes.close_key(db, key, notes.RESOLVED) for key in gone)
+
+
+NOT_READY_TITLE = "Photos not ready"
+NOT_READY_ACTIONS = [{"text": "🖼 Pictures", "callback_data": "cimages:"}]
+
+
+def not_ready_text(topic: dict[str, Any], reason: str) -> str:
+    """A named topic's "not started" notice (P-03, rc-notehead): its short title is the subject, the reason a
+    sentence of its own."""
+    from .db import short_title
+    return (f"🖼 <b>{NOT_READY_TITLE}</b> · {html.escape(short_title(topic.get('title') or topic['id']))}\n\n"
+            f"Not started: its photo set is not ready ({html.escape(reason)}). Nothing was made or spent; it stays in "
+            "the queue. Pictures has its photo set.")
 
 
 def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:

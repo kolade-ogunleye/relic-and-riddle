@@ -1034,16 +1034,20 @@ class PipelineDatabase:
             label += f" ({place})"
         return label + (f" · {when}" if when else "")
 
-    def run_name(self, run_id: str) -> str:
-        """A run's short name for a notice heading (rc-notehead): its topic's short title ("Nazca Lines", "Piri Reis
-        Map of 1513"), else its place; never the long hook title run_label leads with. The place alone was imprecise
-        for an object (the Piri Reis Map's is "Topkapi Palace": lander ruling, 2026-12-08)."""
+    def run_names(self, run_id: str) -> tuple[str, str] | None:
+        """A run's (short title, place) for a notice heading (rc-notehead), or None for a run not on record. The
+        heading says the short title ("Nazca Lines", "Piri Reis Map of 1513"; the place alone was imprecise for an
+        object: lander ruling 2026-12-08) and the place only when the title would be cut."""
         run = self.get_run(run_id)
         if not run:
-            return run_id
+            return None
         topic = self.get_topic_by_id(run["topic_id"]) or {}
-        return (short_title(topic.get("title") or "") or (topic.get("location") or {}).get("name")
-                or run["topic_id"])
+        return short_title(topic.get("title") or ""), str((topic.get("location") or {}).get("name") or "")
+
+    def run_name(self, run_id: str) -> str:
+        """A run's short name: its short title, else its place, else its topic (run_names)."""
+        names = self.run_names(run_id)
+        return (names[0] or names[1] or self.get_run(run_id)["topic_id"]) if names else run_id
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

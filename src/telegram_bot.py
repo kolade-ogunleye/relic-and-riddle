@@ -4901,7 +4901,7 @@ class TelegramApprovalBot:
         """The list page that holds an open item now (QF-153), as the panel packs it; the fallback when it is closed.
         Taken just before the item closes, so a list that changed while its page was open returns to the right page."""
         from . import notifications as notes
-        return notes.page_of(notes.open_items(self.db), int(item_id), time.time(),
+        return notes.page_of(notes.shown_items(self.db), int(item_id), time.time(),
                              getattr(self.layout, "_run_key", None)) or fallback
 
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,

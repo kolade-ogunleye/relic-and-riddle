@@ -175,9 +175,9 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
         raise ValueError(f"a notification needs a section (needs or info), not {section!r}")
     ensure(db)
     now = time.time() if now is None else now
-    if run and hasattr(db, "run_name") and (not subject or subject == db.run_label(run)):
+    if run and hasattr(db, "run_name") and run_labelled(db, run, subject):
         subject = db.run_name(run)   # rc-notehead: a run's item is headed by its short name, never the hook title
-    key = key or auto_key(title, subject)
+    key = key or auto_key(title, subject, run)
     payload = json.dumps([{"text": str(a.get("text", "")), "callback_data": str(a.get("callback_data", ""))}
                           for a in actions if a.get("callback_data")])
     with db._conn() as conn:
@@ -223,9 +223,18 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
     return {"id": item_id, "push": push}
 
 
-def auto_key(title: str, subject: str = "") -> str:
-    """A key for a sender that gives none: the same title and subject are the same item (×n)."""
-    return "auto:" + hashlib.sha1(f"{title}\n{subject}".encode()).hexdigest()[:16]
+def run_labelled(db, run: str, subject: str) -> bool:
+    """Whether `subject` only names its run: empty, or the run's label ('"<hook>" (<place>) · <date>'), its date in
+    whichever zone it was written in."""
+    label = db.run_label(run)
+    return not subject or subject.startswith(label.rpartition(" · ")[0] or label)
+
+
+def auto_key(title: str, subject: str = "", run: str | None = None) -> str:
+    """A key for a sender that gives none: the same title and subject are the same item (×n), per run (rc-notehead
+    F3: two episodes of one topic share their short name, never their item)."""
+    said = f"{title}\n{subject}" + (f"\n{run}" if run else "")
+    return "auto:" + hashlib.sha1(said.encode()).hexdigest()[:16]
 
 
 def _retain(conn, now: float) -> None:
@@ -548,18 +557,25 @@ def clip(text: str, limit: int) -> str:
     return (cut or text[:limit - 1]) + "…"
 
 
-_DANGLING = {"a", "an", "and", "at", "for", "in", "of", "on", "or", "the", "to"}
+_DANGLING = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "so", "that",
+             "the", "to", "with"}
 
 
-def words_within(text: str, fits) -> str:
+def words_within(text: str, fits, least: int = 1) -> str:
     """`text` cut at a word until fits(cut) holds: never mid-word, never an ellipsis, and a cut never ends on a joining
-    word ("Piri Reis Map of"). Empty when not even its first word fits."""
+    word ("Piri Reis Map of") or leaves a quote or bracket open. Empty when fewer than `least` content words (or all
+    it has) would be left."""
     words = str(text or "").split()
     whole = len(words)
-    while words and not fits(" ".join(words)):
+
+    def ragged(cut: str) -> bool:
+        return len(words) < whole and (words[-1].lower().strip(",;:·(—-") in _DANGLING | {""}
+                                       or cut.count('"') % 2 == 1 or cut.count("(") > cut.count(")"))
+    while words and (not fits(" ".join(words)) or ragged(" ".join(words))):
         words.pop()
-    while words and len(words) < whole and words[-1].lower().strip(",;:·(—-") in _DANGLING | {""}:
-        words.pop()
+    content = lambda ws: sum(w.lower() not in _DANGLING for w in ws)   # noqa: E731
+    if content(words) < min(least, content(str(text or "").split())):
+        return ""
     return " ".join(words).rstrip(" ,;:·(—-")
 
 
@@ -597,9 +613,7 @@ def parse(text: str) -> tuple[str, str, str, str]:
             title = line.rstrip(":")
     if len(title) > TITLE_LIMIT:   # rc-notehead: its first clause, never an ellipsis; the body goes on from there,
         line = title = " ".join(title.split())   # so it adds to the heading and never repeats it
-        for breaks in (r"[:;.!?] | \(| — ", r" for | of |, "):
-            if len(title) > TITLE_LIMIT:
-                title = re.split(breaks, title, maxsplit=1)[0]
+        title = re.split(r"[:;.!?] | \(| — ", title, maxsplit=1)[0]
         title = words_within(title, lambda t: len(t) <= TITLE_LIMIT) or title.split()[0]
         rest = line[len(title):].lstrip(" ,;:.—-")
         lead = html.escape(rest[:1].upper() + rest[1:]) + (" " + lead if lead else "")
@@ -921,17 +935,28 @@ def _meta(item: dict[str, Any], now: float) -> str:
 
 
 def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> str:
-    """The item's emoji, bold event, short subject and run ("🎬 Review waiting · Nazca Desert · run 53"), within
+    """The item's emoji, bold event, short subject and run ("🎬 Review waiting · Nazca Lines · run 53"), within
     `room` visible units (rc-notehead; QF-216: an uncapped subject pushed a list page past the transport's cut). Too
-    long: the run goes first, then the subject's last words; never an ellipsis, never a word cut."""
+    long: the run goes first; then the run's place when it fits whole (shown_items sets it); then the subject cut
+    at words, never below two content words; then the event's last words. Never an ellipsis, never a word cut."""
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
-    run = item.get("run_id")
-    tail = [str(item.get("subject") or ""), f"run {run_key(run) if run_key else run}" if run else ""]
-    if tg_len(" · ".join([lead + item["title"]] + [t for t in tail if t])) > room:
-        tail[1] = ""
-        tail[0] = words_within(tail[0], lambda t: tg_len(f"{lead}{item['title']} · {t}") <= room)
-    return html.escape(lead) + f"<b>{html.escape(item['title'])}</b>" + "".join(
-        f" · {html.escape(t)}" for t in tail if t)
+    title, subject, place = item["title"], str(item.get("subject") or ""), str(item.get("place") or "")
+    run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
+    fits = lambda event, *tail: tg_len(" · ".join([lead + event, *[t for t in tail if t]])) <= room   # noqa: E731
+    if fits(title, subject, run):
+        tail = [subject, run]
+    elif fits(title, subject) or not subject:
+        tail = [subject]
+    elif place and fits(title, place):
+        tail = [place]
+    else:
+        subject = subject.replace('"', "")   # a quoted name cut at words is never left open
+        cut = words_within(subject, lambda t: fits(title, t), least=2)
+        while not cut and len(title.split()) > 1:
+            title = words_within(title, lambda t: len(t) < len(title))
+            cut = words_within(subject, lambda t: fits(title, t), least=2)
+        tail = [cut]
+    return html.escape(lead) + f"<b>{html.escape(title)}</b>" + "".join(f" · {html.escape(t)}" for t in tail if t)
 
 
 def lines_of(body: str) -> str:
@@ -1008,10 +1033,31 @@ def set_view(db, page: int = 1, item: int | None = None, came_from: int = 1, tap
                                          "part": max(1, int(part))}))
 
 
+def _named(db, item: dict[str, Any], seen: dict) -> dict[str, Any]:
+    """rc-notehead F4: a run item headed by its run as it stands (db.run_names: short title, and the place the
+    heading falls back to), so a row stored with the long run_label reads in the new form with no rewrite. A
+    subject a sender chose (not the run's label or name) is kept."""
+    run = item.get("run_id")
+    if not run or not hasattr(db, "run_names"):
+        return item
+    if run not in seen:
+        seen[run] = db.run_names(run)
+    names, subject = seen[run], str(item.get("subject") or "")
+    if not names or not (subject == (names[0] or names[1]) or run_labelled(db, run, subject)):
+        return item
+    return {**item, "subject": names[0] or names[1], "place": names[1] if names[0] else ""}
+
+
+def shown_items(db) -> list[dict[str, Any]]:
+    """The open items as the panel heads them (_named), in open_items' order."""
+    seen: dict = {}
+    return [_named(db, i, seen) for i in open_items(db)]
+
+
 def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[dict[str, str]]]]:
     """The panel as it stands: the item page when one is open, else the list page in view."""
     now = time.time() if now is None else now
-    items = open_items(db)
+    items = shown_items(db)
     state = view(db)
     undo = undo_state(db, now)
     needs = sum(1 for i in items if i["section"] == NEEDS)
@@ -1020,6 +1066,7 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
     if state.get("item"):
         item = get(db, state["item"])
         if item:
+            item = _named(db, item, {})
             return _item_page(item, items, head, now, run_key, int(state.get("from") or 1),
                               int(state.get("part") or 1))
     return _list_page(items, head, int(state.get("page") or 1), undo, now, run_key)

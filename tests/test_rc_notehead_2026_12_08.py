@@ -62,7 +62,8 @@ def headings(db) -> list[str]:
 
 
 def heading_of(db, key) -> str:
-    item = notes.open_item(db, key)
+    """An open item's heading as the panel shows it (notifications.shown_items: its run's names as they stand)."""
+    item = next((i for i in notes.shown_items(db) if i["dedupe_key"] == key), None)
     assert item is not None, key
     return notes.plain(notes._heading(item, db.run_key))
 
@@ -292,3 +293,145 @@ def test_the_posting_receipt_is_headed_by_the_short_name_not_the_hook(db, monkey
     heading = heading_of(db, "posted:run_nazca_53")
     assert heading == f"✅ Posted · Nazca Lines · run {db.run_key('run_nazca_53')}"
     assert fits(heading)
+
+
+# ------------------------------------------------------------------------------------------ round 2 (review F1-F4, F6)
+LONG = {   # dev topics (title, place) whose short title is long, with a review's or a gate's event
+    "piri_reis_1513_map": ("The Piri Reis Map of 1513", "Topkapi Palace"),
+    "antikythera_mechanism": ("The Antikythera Mechanism: 2,000-Year-Old Analog Computer", "Antikythera Shipwreck"),
+    "greek_fire_siphon": ("Byzantine Greek Fire: The Lost Thermal Weapon", "The Golden Horn"),
+    "trepanation": ("Ancient Skull Surgery (Trepanation)", "Paracas Peninsula"),
+    "tunguska": ("The Tunguska Event of 1908", "Podkamennaya Tunguska"),
+    "dyatlov": ("The Dyatlov Pass Mystery", "Kholat Syakhl"),
+    "dancing_plague": ("The Dancing Plague of 1518", "Strasbourg"),
+    "claw_of_archimedes": ("The Claw of Archimedes", "Syracuse"),
+    "thonis_heracleion": ("The Sunken City of Thonis-Heracleion", "Abukir Bay"),
+}
+
+
+@pytest.fixture
+def long_db(tmp_path):
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": k, "title": t, "hook": "h", "location": {"name": p, "country": "X"}}
+                                           for k, (t, p) in LONG.items()]}), encoding="utf-8")
+    store = PipelineDatabase(db_path=tmp_path / "long.db", topic_bank_file=bank)
+    for topic in LONG:
+        store.create_run(f"run_{topic}", topic)
+        store.update_run(f"run_{topic}", "producing", script_payload={"title": "A Long Hook Title Said Once 🛰️"})
+    return store
+
+
+@pytest.mark.parametrize("topic", ["piri_reis_1513_map", "antikythera_mechanism", "greek_fire_siphon", "trepanation",
+                                   "tunguska", "dyatlov", "dancing_plague"])
+def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
+    """F1: the condition put "· run N" in its subject, so a long name lost "60" and kept "· run". The item now has
+    its run; "· run N" goes first and whole, and stays in the alert line."""
+    db, run = long_db, f"run_{topic}"
+    pending(db, run) if run in HOOKS else (db.update_run(run, "pending_approval"),
+                                          db.record_approval(run, topic, window_seconds=3600))
+    notice_conditions.sync(db)
+    [shown] = headings(db)
+    name, key = db.run_name(run), db.run_key(run)
+    assert shown in (f"🎬 Review waiting · {name} · run {key}", f"🎬 Review waiting · {name}"), shown
+    assert not shown.endswith(" run") and fits(shown)
+    assert notes.open_item(db, "cond:reviews")["alert"] == f"Review waiting · {name} · run {key}"
+    if topic == "piri_reis_1513_map":
+        assert shown == "🎬 Review waiting · Piri Reis Map of 1513"   # 49 units with its run
+
+
+def _gate(db, monkeypatch, run):
+    bot, _ = make_bot(db, monkeypatch)
+    db.update_run(run, "failed")
+    notes.say(bot.notify, f"⛔ <b>Blocked at the release gate</b>, not approved (by you)\n\n"
+              f"<b>{html.escape(db.run_label(run))}</b>\nNothing was posted.", group="needs", key=f"gate:{run}",
+              run=run)
+    return heading_of(db, f"gate:{run}")
+
+
+@pytest.mark.parametrize("topic, expected", [
+    ("claw_of_archimedes", "⛔ Blocked at the release gate · Syracuse"),          # 50 with the title: the place
+    ("thonis_heracleion", "⛔ Blocked at the release gate · Abukir Bay"),
+    ("piri_reis_1513_map", "⛔ Blocked at the release gate · Topkapi Palace"),
+])
+def test_f2_a_title_that_would_be_cut_gives_way_to_its_place(long_db, monkeypatch, topic, expected):
+    heading = _gate(long_db, monkeypatch, f"run_{topic}")
+    assert heading == expected and fits(heading)
+
+
+def test_f2_the_platform_is_the_events_and_never_cut(long_db):
+    """A TikTok and a photo card of one run read apart ("Did it post? · Sunken City" lost "TikTok")."""
+    db, run = long_db, "run_thonis_heracleion"
+    db.update_run(run, "approved")
+    for kind in ("tiktok", "fb_photo"):
+        db.add_scheduled_post(run, kind, "2026-12-08T12:00:00+00:00", [], status="unknown")
+    notice_conditions.sync(db)
+    shown = sorted(h for h in headings(db) if "did it post?" in h)
+    assert shown == ["⚠️ Photo card: did it post? · Abukir Bay", "⚠️ TikTok: did it post? · Abukir Bay"]
+    assert all(fits(h) for h in shown)
+
+
+def test_f2_a_cut_keeps_two_content_words_then_the_event_gives_way():
+    """Topic-agnostic: no place, a subject whose two first words do not fit after the event: the event's last
+    words go (never to a joining word), never the subject below two content words."""
+    item = {"emoji": "🎞", "title": "Preparing the review video", "subject": "Thonis-Heracleion Sunken Harbour City"}
+    heading = notes.plain(notes._heading(item))
+    assert heading == "🎞 Preparing · Thonis-Heracleion Sunken Harbour" and fits(heading)
+    item = {"emoji": "⛔", "title": "Blocked at the release gate", "subject": "Underground City of Derinkuyu"}
+    assert notes.plain(notes._heading(item)) == "⛔ Blocked at the release gate · Underground City"
+
+
+def test_f3_two_runs_of_one_topic_are_two_items_each_with_its_link(db, monkeypatch):
+    """F3: an automatic key of (event, short name) merged runs 52 and 53 into one item ×2 with the later link."""
+    bot, _ = make_bot(db, monkeypatch)
+    for run in ("run_nazca_52", "run_nazca_53"):
+        key = db.run_key(run)
+        notes.say(bot.notify, f"✅ TikTok posted for {html.escape(db.run_label(run))}", group="info", run=run,
+                  buttons=[[{"text": "🗓️ Posting", "callback_data": f"cpost:{key}"}]])
+        notes.say(bot.notify, f"🎬 <b>Review still waiting</b> · {html.escape(db.run_name(run))}\n\nIt waits.",
+                  group="runs", run=run)
+    for event in ("TikTok posted", "Review still waiting"):
+        mine = [i for i in notes.open_items(db) if i["title"] == event]
+        assert sorted(i["run_id"] for i in mine) == ["run_nazca_52", "run_nazca_53"]
+        assert all(int(i["count"]) == 1 for i in mine)
+        assert {heading_of(db, i["dedupe_key"]).rpartition(" · ")[2] for i in mine} == {
+            f"run {db.run_key(r)}" for r in ("run_nazca_52", "run_nazca_53")}
+    posted = {i["run_id"]: i["actions"] for i in notes.open_items(db) if i["title"] == "TikTok posted"}
+    assert posted == {r: [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(r)}"}]
+                      for r in ("run_nazca_52", "run_nazca_53")}
+
+
+def test_f3_the_slot_and_still_waiting_senders_pass_their_run():
+    import inspect
+    source = inspect.getsource(main)
+    for event in ("Still held at its slot", "Slot missed", "Review still waiting"):
+        at = source.index(event)
+        assert 'run=post["run_id"]' in source[at:at + 700] or 'run=result["run_id"]' in source[at:at + 700], event
+
+
+def test_f4_items_stored_before_read_in_the_new_form_without_a_rewrite(db):
+    """F4: the operator's screenshot rows as base stored them (the subject the long run_label, the not-started
+    title cut with "…") read in the new form: a run item at render time, the not-started item said again once by
+    the condition sync (its time kept, no ring)."""
+    now = time.time() - 3600
+    old = [("fail:run_richat_49", "⏰", "Review timed out", db.run_label("run_richat_49"), "run_richat_49"),
+           ("regen:run_nazca_52", "🔄", "New version", db.run_label("run_nazca_52"), "run_nazca_52"),
+           ("not-ready:piri_reis_1513_map", "🖼", "The Piri Reis Map of 1513 was not…", "", None)]
+    db.update_run("run_richat_49", "timeout")
+    notes.ensure(db)
+    with db._conn() as conn:
+        for key, emoji, title, subject, run in old:
+            conn.execute("INSERT INTO notifications (dedupe_key, section, emoji, title, subject, body, run_id, "
+                         "created_at, updated_at) VALUES (?, 'needs', ?, ?, ?, 'The Piri Reis Map of 1513 was not "
+                         "started not approved: 1 topic photo, 0 context: 1 of 9 usable.', ?, ?, ?)",
+                         (key, emoji, title, subject, run, now, now))
+    assert notes.open_item(db, "fail:run_richat_49")["subject"] == db.run_label("run_richat_49")   # stored as it was
+    shown = headings(db)
+    assert f"⏰ Review timed out · Richat Structure · run {db.run_key('run_richat_49')}" in shown
+    assert f"🔄 New version · Nazca Lines · run {db.run_key('run_nazca_52')}" in shown
+    notice_conditions.sync(db)
+    item = notes.open_item(db, "not-ready:piri_reis_1513_map")
+    assert (item["title"], item["subject"]) == ("Photos not ready", "Piri Reis Map of 1513")
+    assert notes.plain(item["body"]).startswith("Not started: its photo set is not ready (")
+    assert float(item["updated_at"]) == pytest.approx(now) and not item["push_pending"]
+    assert "🖼 Photos not ready · Piri Reis Map of 1513" in headings(db)
+    assert all("…" not in h and fits(h) for h in headings(db))

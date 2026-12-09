@@ -251,8 +251,8 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     assert before + window - 5 <= closes <= time.time() + window             # the true end, from the delivery
     bot.layout.tick(force=True)                                             # the renderer's next round
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    label = f"{db.run_name('run_resent')} · run {db.run_key('run_resent')}"   # rc-notehead: its short name
-    assert item["subject"] == label
+    label = db.run_name("run_resent")   # rc-notehead: its short name, and the run is the item's
+    assert item["subject"] == label and item["run_id"] == "run_resent"
     assert item["body"] == f"Closes at {html.escape(notice_conditions.closes_text(closes))}."
     assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it

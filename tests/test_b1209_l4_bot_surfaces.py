@@ -149,3 +149,31 @@ def test_a_sub_step_inside_the_edit_limit_is_kept_for_the_next_redraw(db, monkey
     bot.update_progress_card(mid, 1, 5, "Petra", run, "Writing draft 1 of 3")
     bot.update_progress_card(mid, 1, 5, "Petra", run, "Fact check of draft 1")   # within 1.2 s: not drawn now
     assert db.get_active_progress()["details"] == "Fact check of draft 1"         # the ticker draws it next
+
+
+# ------------------------------------------------------------------ 4. /produce names the review holding the slot
+def test_produce_refused_by_a_review_wait_names_the_review_and_how_to_free_it(db):
+    import main
+    db.create_run("run_w", "stone_city")
+    db.update_run("run_w", "pending_approval", script_payload={"title": "The City Inside the Hill"})
+    db.record_approval("run_w", "stone_city", None)
+    refused = main.reserve_batch(db, 2, lambda: pytest.fail("launched"), lambda: main.busy_reply(db, 4242))
+    assert refused.done is False
+    text = str(refused)
+    assert f"run #{db.run_key('run_w')} “The City Inside the Hill” is waiting for your review" in text
+    assert "Approve, Reject or Regenerate it on its review card to free the slot" in text and "PID" not in text
+    db.update_approval_decision("run_w", "approved")   # decided: no review holds the slot any more
+    assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
+                                         "progress updates.")
+
+
+def test_a_run_being_made_is_not_called_a_review_wait(db):
+    import main
+    db.create_run("run_w", "stone_city")
+    db.update_run("run_w", "pending_approval", script_payload={"title": "Waiting"})
+    db.record_approval("run_w", "stone_city", None)
+    db.create_run("run_m", "stone_city")
+    db.update_run("run_m", "producing")
+    db.set_active_progress(run_id="run_m", topic_title="Made", step=2, total_steps=5)
+    assert main.review_holding_slot(db) is None
+    assert main.busy_reply(db).startswith("A production run is already in progress.")

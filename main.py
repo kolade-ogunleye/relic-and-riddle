@@ -7638,6 +7638,42 @@ def daily_hand_off_at(db: PipelineDatabase, now: datetime | None = None) -> floa
     return (start - DAILY_HAND_OFF).timestamp()
 
 
+def review_holding_slot(db: PipelineDatabase) -> str | None:
+    """The run whose review a production worker is waiting on while nothing is being made (that worker keeps the
+    one production slot until the decision): the daemon lease's review, else the newest run waiting for review with
+    an undecided approval. None while a run is being made."""
+    progress = db.get_active_progress() if hasattr(db, "get_active_progress") else None
+    if progress and progress.get("run_id"):
+        return None
+    try:
+        lease = json.loads(db.get_setting("busy:" + PRODUCTION_LEASE) or "{}")
+    except (TypeError, ValueError):
+        lease = {}
+    if isinstance(lease, dict) and lease.get("review"):
+        return lease["review"]
+    for run in db.list_recent_runs(limit=40):
+        if run["status"] == "producing":
+            return None
+        if run["status"] == "pending_approval" and (db.get_approval(run["run_id"]) or {}).get("decision") == "pending":
+            return run["run_id"]
+    return None
+
+
+def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
+    """/produce (or Render) refused because the production slot is taken (batch 2026-12-09): a worker waiting on a
+    review holds it as a run being made does, and the bare "already in progress" sent the operator looking for a
+    run that was not there. Names the review and how to free the slot. run_lock itself is unchanged."""
+    waiting = review_holding_slot(db)
+    if waiting:
+        run = db.get_run(waiting) or {}
+        title = (run.get("script_payload") or {}).get("title") or db.run_label(waiting)
+        return (f"Nothing new was started: run #{db.run_key(waiting)} “{html.escape(title)}” is waiting for your "
+                "review, and its production run stays open until you decide. Approve, Reject or Regenerate it on its "
+                "review card to free the slot; a production run already in progress holds it until then.")
+    return (f"A production run is already in progress{f' (PID {pid})' if pid else ''}. Watch Telegram for progress "
+            "updates.")
+
+
 @contextlib.contextmanager
 def review_wait_lease(db: PipelineDatabase, run_id: str):
     """While the daemon's production worker only waits on a human review, its lease names that review, so the release
@@ -8602,9 +8638,7 @@ def main(argv=None) -> int:
                     run_ref = queued_run_id(entry)
                     return queued_reply(db, run_ref) if run_ref else notifications.Outcome(
                         "🎬 Queued: it starts when the current run finishes.", done=True)
-                pid_info = f" (PID {worker_proc.pid})" if worker_proc else ""
-                return notifications.Outcome(f"A production run is already in progress{pid_info}. Watch Telegram "
-                                             "for progress updates.", done=False)
+                return notifications.Outcome(busy_reply(db, worker_proc.pid if worker_proc else None), done=False)
 
             def monitor_worker(proc, attempt, limits):
                 deadline, hard_stop = limits  # seconds: the worker's deadline, and that plus its grace
@@ -8718,7 +8752,7 @@ def main(argv=None) -> int:
             cleanly, i.e. after your decision."""
             def busy() -> str | None:
                 if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
-                    return "A production run is already in progress. Watch Telegram for progress updates."
+                    return busy_reply(db, worker_proc.pid if worker_proc else None)
                 return None
             return reserve_batch(db, n, launch_worker, busy)
 
@@ -8986,7 +9020,9 @@ def main(argv=None) -> int:
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
-                return "A run is already in progress." if run_lock.locked() or batch_starting.is_set() else None
+                if run_lock.locked():
+                    return busy_reply(coordinator.db)
+                return "A run is already in progress." if batch_starting.is_set() else None
 
             def launch() -> str:
                 # Set before the run is scheduled (the scheduler may start it at once, and its clear must come after

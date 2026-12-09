@@ -135,17 +135,29 @@ def test_a_single_word_core_admits_its_inflections_by_its_stem(core, stem):
 
 
 def test_generic_proposed_keywords_are_dropped_and_specific_ones_kept_off_name():
-    # review F1: off-name but specific proposals stay (icehouse, meybod); generic ones never (roman, bronze, site)
+    # review F1: off-name but specific proposals stay (icehouse); generic ones never (roman, bronze, site)
     kept = pq.subject_keywords(["yakhchal", "meybod", "icehouse", "persian"], ["Yakhchāl"],
                                pq.setting_words("Meybod", "Yazd", "Iran"))
-    assert kept == ["yakhchal", "meybod", "icehouse"]
+    assert kept == ["yakhchal", "icehouse"]
     assert pq.subject_keywords(["roman", "bronze", "artifact", "site"], ["Roman dodecahedron"]) == ["dodecahedr"]
+
+
+def test_a_proposal_of_setting_words_alone_is_dropped_unless_the_subjects_own_name_says_it():
+    # lander ruling (round 2): a region word admits every file of its region
+    setting = pq.setting_words("Xi'an", "Shaanxi Province", "China")
+    assert pq.subject_keywords(["shaanxi", "xi an", "china", "lintong"], ["Mausoleum of Qin Shi Huang"],
+                               setting) == ["qin shi huang", "lintong"]
+    # ... but a place word of the subject's own name names it (Antikythera mechanism, found off Antikythera)
+    assert pq.subject_keywords(["antikythera"], ["Antikythera mechanism"],
+                               pq.setting_words("Antikythera", "Aegean Sea", "Greece")) == ["antikythera"]
+
+
 
 
 @pytest.mark.parametrize("names, places, proposed, queries, title", [
     # review F1, the real titles it lost: a specific proposal off the cited page's name, or the name's inflection
     (["Yakhchāl"], ("Meybod", "Yazd", "Iran"), ["yakhchal", "meybod", "icehouse", "persian"], [],
-     "File:20110102 Ice House (exterior) Meybod Iran.jpg"),
+     "File:Yakhchāl of Kashmar2021-04-05 7.jpg"),
     (["Trepanning"], ("", "", ""), [], [], "File:Trepanned skull, Neolithic.jpg"),
     (["Trepanning"], ("", "", ""), ["trephin"], [], "File:Trephined skull of a woman.jpg"),
     (["Roman dodecahedron"], ("Tongeren", "Limburg", "Belgium"), [], [], "File:Roman dodecahedra (Lyon).jpg"),
@@ -210,7 +222,7 @@ def test_without_wikidata_the_spec_says_its_names_were_not_checked(monkeypatch, 
         spec = pq.new_topic_spec({"queries": ["Roman dodecahedron Tongeren Gallo-Roman Museum"],
                                   "keywords": ["roman", "dodecahedron", "bronze", "tongeren"]},
                                  wikipedia_title="Roman dodecahedron", places=("Tongeren", "Limburg", "Belgium"))
-    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedr", "tongeren"]
+    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedr"]   # "tongeren": its city
     assert "Roman dodecahedron" in spec["names_unchecked"] and "names not checked" in caplog.text
     assert waits == [60]   # a rate limit is waited out (commons._get honours HTTP 429 Retry-After) for up to a minute
     assert "languages" not in spec
@@ -247,9 +259,11 @@ def test_an_approved_proposal_writes_the_subject_spec(db, tmp_path, monkeypatch,
 SETS = json.loads((Path(__file__).parent / "fixtures" / "b1209_l5_photo_sets.json")
                   .read_text(encoding="utf-8"))["topics"]
 SCENE_MIN = 9
-# The one set under SCENE_MIN: its two other kept photos are the museum building ("Gallo-Roman Museum of Tongres"),
-# which only a generic keyword ("roman") admitted.
-BELOW = {"roman_dodecahedra": 8}
+# Sets under SCENE_MIN. roman_dodecahedra (lander ruling, round 2: accepted): its two other kept photos show the museum
+# building ("Gallo-Roman Museum of Tongres"), Context-class shots only a generic keyword ("roman") admitted.
+# ancient_persian_yakhchals (AWAITING LANDER RULING): its other 14 kept photos are titled by their town alone
+# ("Meybod 20.jpg", "Irnl120-Meybod-Lodówka.jpg"), which the round 2 setting-word ruling refuses ("meybod").
+BELOW = {"roman_dodecahedra": 8, "ancient_persian_yakhchals": 3}
 
 
 def _respec(monkeypatch, topic):

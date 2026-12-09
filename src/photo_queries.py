@@ -330,15 +330,17 @@ def subject_keywords(proposed: list[str], names: list[str], setting: frozenset =
                      queries: list[str] = ()) -> list[str]:
     """The title keywords of a subject called `names` (its names, then its parts' names), standing in `setting`
     (setting_words), by KEYWORD_RULE: each name's core (and a single-word core's stem), and each `proposed` keyword
-    that is specific (a word of the setting may be one: "meybod" for the ice houses of Meybod; never a generic or
-    common word alone). A word capitalised in the names or in the proposed `queries` is a proper name, not a common
-    word ("pantheon" where the searches write "Pantheon Rome"). A keyword that contains another adds nothing (the
+    that is specific: never generic, setting or common words alone (lander ruling, round 2: "shaanxi", "xi an"
+    admit every file of their region; a place word of the subject's own name names it, "antikythera" for
+    the Antikythera mechanism). A word capitalised in the names or in the proposed `queries` is a proper name, not a
+    common word ("pantheon" where the searches write "Pantheon Rome"). A keyword that contains another adds nothing (the
     title test is a substring test) and is dropped. When no name has a core: the first name, whole."""
     names = [n for n in names if _words(n)]
     proper = proper_words([*names, *queries])
+    named = frozenset(w for n in names for w in _words(n))   # a place word of its own name names it
     cores = [keyword_core(n, setting, proper) for n in names]
     found = [k for c in cores for k in (c, stem(c))] + [
-        _norm(k) for k in proposed or [] if specific_keyword(k, frozenset(), proper)]
+        _norm(k) for k in proposed or [] if specific_keyword(k, setting - named, proper)]
     found = [k for k in dict.fromkeys(found) if k]
     if not found and names:
         found = [_norm(names[0])]

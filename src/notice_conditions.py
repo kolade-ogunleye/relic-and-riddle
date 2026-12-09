@@ -59,7 +59,8 @@ def current(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
-                       (_late, ("late:*",)), (_queued, ("queued:*",)), (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
+                       (_late, ("late:*",)), (_queued, ("queued:*",)),
+                       (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
                        (_candidate, ("candidate:*",)), (_digest, ("digest",))):
         try:
@@ -218,9 +219,10 @@ def _queued(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for place, run_id in enumerate(control.queued_run_ids(db)):
         key = db.run_key(run_id)
-        out.append({"key": PREFIX + "queued:" + run_id, "section": notes.INFO, "emoji": "🔁", "title": "New version queued",
-                    "subject": db.run_label(run_id), "run": run_id, "count": 1,
-                    "body": "Starts when the current run finishes" + (f", after {place} queued before it." if place else "."),
+        after = f", after {place} queued before it." if place else "."
+        out.append({"key": PREFIX + "queued:" + run_id, "section": notes.INFO, "emoji": "🔁",
+                    "title": "New version queued", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": "Starts when the current run finishes" + after,
                     "actions": [{"text": "⏹ Cancel", "callback_data": f"runstopok:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
     return out

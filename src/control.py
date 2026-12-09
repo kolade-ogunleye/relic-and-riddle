@@ -714,7 +714,7 @@ def _worth_resuming(run: Dict[str, Any]) -> bool:
     return worth_resuming(config.OUTPUT_DIR / run["run_id"], run)
 
 
-def rerenderable_runs(db: PipelineDatabase) -> List[Dict[str, Any]]:
+def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     """Every recent run, newest first, that failed after its video was made (or was rejected or sent back to
     Regenerate) and whose topic has not been made again since: one per topic, each offered Re-render or Make again.
     A run whose new version is queued is not among them; its queued item says so (U-26: only the newest was
@@ -724,7 +724,7 @@ def rerenderable_runs(db: PipelineDatabase) -> List[Dict[str, Any]]:
     queued = queued_run_ids(db)
     made_since: set = set()
     tried_since: set = set()  # topics with any later run at all
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for r in db.list_recent_runs(limit=10):
         if (r.get("updated_at") or r.get("created_at") or "") < since:
             break
@@ -752,7 +752,7 @@ MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the r
 _MANUAL_QUEUE_LOCK = threading.Lock()
 
 
-def queue_manual_run(db, run: Dict[str, Any]) -> int:
+def queue_manual_run(db, run: dict[str, Any]) -> int:
     """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
     progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
     line, after the operator had been told it was queued). Returns how many wait."""
@@ -763,7 +763,7 @@ def queue_manual_run(db, run: Dict[str, Any]) -> int:
         return len(queued)
 
 
-def next_manual_run(db) -> Optional[Dict[str, Any]]:
+def next_manual_run(db) -> dict[str, Any] | None:
     """The first queued manual run, taken off the queue (None when it is empty)."""
     with _MANUAL_QUEUE_LOCK:
         try:
@@ -776,7 +776,7 @@ def next_manual_run(db) -> Optional[Dict[str, Any]]:
         return queued[0]
 
 
-def queued_run_id(entry: Dict[str, Any]) -> Optional[str]:
+def queued_run_id(entry: dict[str, Any]) -> str | None:
     """The run a queued manual run makes again (Re-render resumes it, Regenerate or Make again starts from it)."""
     extra = list(entry.get("extra") or [])
     if "--regenerate-from" in extra[:-1]:
@@ -784,7 +784,7 @@ def queued_run_id(entry: Dict[str, Any]) -> Optional[str]:
     return entry.get("resume") or None
 
 
-def queued_run_ids(db) -> List[str]:
+def queued_run_ids(db) -> list[str]:
     """The runs whose new version or re-render waits for the run slot, in the order they start (U-26)."""
     try:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")

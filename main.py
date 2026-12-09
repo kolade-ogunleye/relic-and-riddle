@@ -44,7 +44,7 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
-from src.control import MANUAL_QUEUE_KEY, next_manual_run, queue_manual_run, queued_run_id, queued_run_ids  # noqa: F401
+from src.control import next_manual_run, queue_manual_run, queued_run_id, queued_run_ids
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
@@ -7404,8 +7404,9 @@ def queued_reply(db, run_id: str, waiting: int) -> "notifications.Outcome":
     """A Regenerate, Make again or Re-render chosen while another run holds the run slot: it waits, persisted, and
     starts by itself when that run ends (U-26: it was refused, and the operator's decision was lost)."""
     ahead = f" ({waiting - 1} ahead of it)" if waiting > 1 else ""
-    return notifications.Outcome(f"🔁 <b>New version queued</b> · {html.escape(db.run_label(run_id))}{ahead}: it starts "
-                                 "when the current run finishes.", done=True)
+    label = html.escape(db.run_label(run_id))
+    return notifications.Outcome(f"🔁 <b>New version queued</b> · {label}{ahead}: it starts when the current run "
+                                 "finishes.", done=True)
 
 
 def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
@@ -8498,8 +8499,9 @@ def main(argv=None) -> int:
                     run = coordinator.db.get_run(run_id) or {}
                     started = launch_worker(run.get("content_format") or "reel",
                                             ["--topic-id", result["topic_id"], "--regenerate-from", run_id], queue=True)
+                    label = html.escape(coordinator.db.run_label(run_id))
                     bot.notify(started if run_id in queued_run_ids(coordinator.db) else
-                               f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback. {started}", group="runs")
+                               f"🔄 <b>Regenerating</b> {label} with your feedback. {started}", group="runs")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -8510,7 +8512,7 @@ def main(argv=None) -> int:
             # A named Render's topic and /render's options reach the worker as the daemon passes them (QF-173)
             return launch_worker(content_format, extra)
 
-        def launch_worker(content_format: str = "reel", extra: Optional[List[str]] = None, resume: Optional[str] = None,
+        def launch_worker(content_format: str = "reel", extra: list[str] | None = None, resume: str | None = None,
                           queue: bool = False) -> str:
             """Starts a worker; with `queue` (a regeneration, a re-render, a batch's next episode) a busy slot queues
             the run, persisted, and drain_queue starts it when the worker ends (U-26), as the daemon does."""
@@ -8610,7 +8612,8 @@ def main(argv=None) -> int:
                 return   # the worker holding the slot starts it when it ends
             queued = next_manual_run(db)
             if queued:
-                launch_worker(queued.get("content_format") or "reel", queued.get("extra"), queued.get("resume"), queue=True)
+                launch_worker(queued.get("content_format") or "reel", queued.get("extra"), queued.get("resume"),
+                              queue=True)
 
         def rerender_in_bot(run_id: str) -> str:
             return rerender_reply(coordinator, run_id, lambda extra: launch_worker(extra=extra, queue=True) if extra
@@ -9088,10 +9091,11 @@ def main(argv=None) -> int:
                             log.warning("Batch continuation after the review failed: %s", e)
                 if result.get("decision") == "regenerate":
                     run = coordinator.db.get_run(run_id) or {}
-                    waits = start_or_queue(run_id, {"content_format": run.get("content_format") or "reel",
-                                                    "extra": ["--topic-id", result["topic_id"], "--regenerate-from", run_id]})
-                    bot.notify(waits or f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your "
-                               "feedback; its progress card follows.", group="runs")
+                    extra = ["--topic-id", result["topic_id"], "--regenerate-from", run_id]
+                    waits = start_or_queue(run_id, {"content_format": run.get("content_format") or "reel", "extra": extra})
+                    label = html.escape(coordinator.db.run_label(run_id))
+                    bot.notify(waits or f"🔄 <b>Regenerating</b> {label} with your feedback; its progress card follows.",
+                               group="runs")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -9259,7 +9263,7 @@ def main(argv=None) -> int:
                         "it's rendered; nothing posts without your approval.")
             return "🎬 Starting a run now. You'll get the review card when it's rendered; nothing posts without your approval."
 
-        def start_or_queue(run_id: str, run: Dict[str, Any]) -> Optional[str]:
+        def start_or_queue(run_id: str, run: dict[str, Any]) -> str | None:
             """A regeneration or a re-render starts now, or waits behind the run in progress (U-26), said by the
             reply it returns; None when it was started."""
             if run_lock.locked():

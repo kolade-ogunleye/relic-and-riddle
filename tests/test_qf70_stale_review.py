@@ -20,7 +20,7 @@ import pytest
 
 import main
 from scripts import release_gate
-from src import config
+from src import config, control
 from src.telegram_bot import TelegramApprovalBot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -343,7 +343,7 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
             gate["while_daily"] = True
             assert _wait_for(lambda: len(_jobs()) >= 1)
             _run_job(_jobs()[0])                  # the queued manual run fires while the daily holds the lock
-            assert _wait_for(lambda: settings.get(main.MANUAL_QUEUE_KEY, "[]") != "[]")
+            assert _wait_for(lambda: settings.get(control.MANUAL_QUEUE_KEY, "[]") != "[]")
         return {"status": "simulated", "run_id": f"r{len(calls)}"}
     daily, _notes, followed = _daily(monkeypatch, {}, worker=worker, decided=decided, settings=settings)
     daily(manual=True)                              # the batch episode, handed over
@@ -353,7 +353,7 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
     assert gate.get("while_daily")
     after = _jobs()
     assert len(after) == 2 and after[-1].get("manual") is True     # the daily run ended: the queued run starts
-    assert json.loads(settings[main.MANUAL_QUEUE_KEY]) == []
+    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []
     _run_job(after[-1])
     assert calls[-1] == expected                    # it ran: the episode / the regeneration was not dropped
 
@@ -364,7 +364,7 @@ def test_queued_manual_runs_survive_a_restart(monkeypatch):
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", "t"], "resume": None})
     _daily(monkeypatch, {}, settings=settings)      # the daemon starts again
     assert _jobs() == [{"manual": True, "content_format": "reel", "extra": ["--topic-id", "t"], "resume": None}]
-    assert json.loads(settings[main.MANUAL_QUEUE_KEY]) == []
+    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []
 
 
 def test_a_review_decision_is_not_acted_on_while_a_release_hold_is_pending(tmp_path, monkeypatch):

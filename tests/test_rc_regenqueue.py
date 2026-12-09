@@ -98,7 +98,8 @@ def _end_worker(bot, proc):
         start()
 
 
-def test_a_regenerate_decided_while_another_worker_holds_the_slot_is_queued_shown_and_started(db, tmp_path, monkeypatch):
+def test_a_regenerate_decided_while_another_worker_holds_the_slot_is_queued_shown_and_started(db, tmp_path,
+                                                                                             monkeypatch):
     """The resumed review of #53 decided Regenerate while #54's worker ran: it waits, its item says so, and it starts
     when that worker ends (it was refused and lost)."""
     nazca, richat = db.list_all_topics()[0]["id"], db.list_all_topics()[1]["id"]
@@ -159,7 +160,7 @@ def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
     _sent_back(db, tmp_path, "run_54", second, status="rejected")
     items = {i["run"]: i for i in notice_conditions._late(db)}
     assert set(items) == {"run_53", "run_54"}
-    assert items["run_53"]["actions"][0]["text"] == "Make again" and items["run_54"]["actions"][0]["text"] == "Make again"
+    assert [items[r]["actions"][0]["text"] for r in ("run_53", "run_54")] == ["Make again", "Make again"]
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", first, "--regenerate-from", "run_53"]})
     assert [i["run"] for i in notice_conditions._late(db)] == ["run_54"]   # queued: its own item, not Make again
     assert [i["run"] for i in notice_conditions._queued(db)] == ["run_53"]

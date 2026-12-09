@@ -2256,9 +2256,13 @@ class TelegramApprovalBot:
         origin = self._panel_origin.get(self._current_panel(destination[0][0])) if destination[0] else None
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
-        def announce(job):
+        def announce(job, behind=0):
             buttons = [[{"text": "Cancel job", "callback_data": f"jobcancel:{job['id']}"}], [{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
-            text = f"⏳ <b>{html.escape(title)}</b>\n\nYou can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight request may finish."
+            text = (f"⏳ <b>{html.escape(title)}</b>\n\n"
+                    + (f"Waiting behind {behind} job{'s' * (behind != 1)}: it starts when a worker is free (Jobs lists "
+                       "them). " if behind else "")
+                    + "You can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight "
+                      "request may finish.")
             if destination[0]:
                 self.update_navigation_target(destination[0], text, buttons)
             else:
@@ -2292,7 +2296,8 @@ class TelegramApprovalBot:
                 # (a second message would leave two cards in the chat).
                 delivered = type(self.show_dashboard(text, navigation_buttons(buttons), fresh=True)) is int
             return delivered
-        return self.jobs.submit(self._background(), title, work, complete, resource, announce)
+        return self.jobs.submit(self._background(), title, work, complete, resource, announce,
+                                waiting=lambda job, behind: announce(job, behind))
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
@@ -2303,7 +2308,9 @@ class TelegramApprovalBot:
             runs = conn.execute("SELECT run_id FROM runs WHERE status='producing' ORDER BY created_at DESC LIMIT 3").fetchall()
         lines, buttons = ["🧰 <b>Jobs</b>", "", "<b>Running now</b>"], []
         for job in running:
-            lines.append(f"⏳ {e(job['title'])} · since {show_time(job['updated_at'], '%H:%M')}")
+            behind = self.jobs.ahead(job["id"]) if job["state"] == "queued" else 0
+            lines.append(f"⏳ {e(job['title'])} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
+                                                      else f"since {show_time(job['updated_at'], '%H:%M')}"))
             from .telegram_ui import label
             buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:

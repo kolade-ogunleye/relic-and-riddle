@@ -177,3 +177,26 @@ def test_a_run_being_made_is_not_called_a_review_wait(db):
     db.set_active_progress(run_id="run_m", topic_title="Made", step=2, total_steps=5)
     assert main.review_holding_slot(db) is None
     assert main.busy_reply(db).startswith("A production run is already in progress.")
+
+
+# ------------------------------------------------------------------ 5. a queued operator job says what it waits on
+def test_a_job_queued_behind_busy_workers_says_how_many_it_waits_behind(db, monkeypatch):
+    from types import SimpleNamespace
+    from tests.test_ui01c_progress_panel import make_bot
+    bot, _ = make_bot(db, monkeypatch)
+    pending = []
+    bot._workers = SimpleNamespace(submit=pending.append, _max_workers=2,   # nothing starts until popped
+                                   shutdown=lambda **kw: None)
+    drawn = []
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: drawn.append(text) or 500 + len(drawn))
+    monkeypatch.setattr(bot, "update_navigation_target", lambda target, text, buttons: drawn.append(text) or True)
+    for n in range(3):
+        bot.start_operator_job(f"Job {n}", lambda: "done", resource=f"r{n}")
+    assert len(drawn) == 1 and "Waiting behind 2 jobs: it starts when a worker is free" in drawn[0]
+    assert drawn[0].startswith("⏳ <b>Job 2</b>")
+    text, _ = bot.jobs_view()
+    assert "⏳ Job 2 · waiting behind 2 jobs" in text and "Job 0 · waiting" not in text
+    pending.pop(0)()   # Job 0 ends: Job 2 now waits behind Job 1 alone, until a worker takes it
+    assert "⏳ Job 2 · waiting" not in bot.jobs_view()[0]   # one worker is free: it is next to start
+    pending.pop()()    # it starts: its screen is the running one, without the waiting line
+    assert "Waiting behind" not in [t for t in drawn if t.startswith("⏳ <b>Job 2</b>")][-1]

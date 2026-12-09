@@ -235,7 +235,34 @@ def test_qf183_past_damage_keeps_future_free_times(db, tmp_path):
     assert "cposts:" in _callbacks(rows)
 
 
-def test_qf183_sensitive_carousel_forecast_survives_unplaceable_neighbour(db, tmp_path):
+# Mon 7 Dec 2026 10:00 EST. A carousel goes out 48 h to 7 days after its Reel, on a Tue-Thu slot whose hour
+# alternates by date (src/post_schedule.py). From a Reel posted on a Tuesday after that week's Thursday slot, the
+# carousel's first slot is the next Tuesday, outside the Slots screen's 7 days, and the forecast line this test
+# reads is not on the screen; from this Monday it is Wednesday 9 Dec, inside it.
+QF183_NOW = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return QF183_NOW.astimezone(tz) if tz else QF183_NOW.astimezone().replace(tzinfo=None)
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    """The Reel's posting time (this module), the bookings' created_at (src.db), the spacing check
+    (src.topic_policy) and the Slots screen with its carousel plan (src.posting_view, src.post_schedule) all read
+    one fixed instant, so the forecast does not depend on the day and hour the test runs."""
+    import sys
+
+    from src import db as db_module
+    from src import posting_view, topic_policy
+    for module in (sys.modules[__name__], db_module, posting_view, post_schedule, topic_policy, control):
+        monkeypatch.setattr(module, "datetime", _FrozenDatetime)
+    return QF183_NOW
+
+
+def test_qf183_sensitive_carousel_forecast_survives_unplaceable_neighbour(db, tmp_path, frozen_clock):
     from src.topic_policy import UNCONFIRMED
 
     first, other, plain = db.list_all_topics()

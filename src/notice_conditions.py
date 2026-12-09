@@ -217,13 +217,12 @@ def _queued(db) -> list[dict[str, Any]]:
     """U-26: each new version or re-render waiting for the run slot, in the order they start, with Cancel."""
     from . import control
     out: list[dict[str, Any]] = []
-    for place, run_id in enumerate(control.queued_run_ids(db)):
+    for run_id in control.queued_run_ids(db):
         key = db.run_key(run_id)
-        after = f", after {place} queued before it." if place else "."
         out.append({"key": PREFIX + "queued:" + run_id, "section": notes.INFO, "emoji": "🔁",
                     "title": "New version queued", "subject": db.run_label(run_id), "run": run_id, "count": 1,
-                    "body": "Starts when the current run finishes" + after,
-                    "actions": [{"text": "⏹ Cancel", "callback_data": f"runstopok:{key}"},
+                    "body": html.escape(control.queued_wait_text(db, run_id)),
+                    "actions": [{"text": "⏹ Cancel", "callback_data": f"unqueue:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
     return out
 

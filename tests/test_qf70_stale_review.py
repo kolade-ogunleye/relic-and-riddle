@@ -329,33 +329,43 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
         monkeypatch, decided, expected):
     """Review 2: after a hand-off the decision queued a manual run (the batch's next episode, or a regeneration)
     while the daily run held the run lock; it returned with a log line and was never started, after "queued" /
-    "Regenerating". It now waits behind the run in progress (persisted) and starts when that run ends."""
+    "Regenerating". It now waits behind the run in progress (persisted) and starts when that run ends. U-26 round 2
+    (F2): the hand-off frees the slot for the daily run, so the decided work waits for the daily run to end first."""
+    from test_daemon_wiring import FakeScheduler
+
     from src import config as cfg
     settings = {"produce_remaining": "2", "produce_started_at": datetime.now(UTC).isoformat()}
     monkeypatch.setattr(cfg, "BOT_RUNS_DRY", False, raising=False)
-    calls, gate = [], {}
+    handles = []
+
+    def add_job(self, func, trigger=None, **kwargs):   # the daily job's handle says when it runs next
+        self.jobs.append((func, trigger, kwargs))
+        handles.append((trigger, SimpleNamespace(next_run_time=None)))
+        return handles[-1][1]
+    monkeypatch.setattr(FakeScheduler, "add_job", add_job)
+    calls = []
 
     def worker(fmt, **kw):
         calls.append(kw.get("extra"))
         if len(calls) == 1:   # the batch episode: its review goes to the daemon before the daily run
             return {"status": "pending_approval", "handed_off": True, "run_id": "r1"}
-        if len(calls) == 2:   # the daily run, holding the lock while the decision comes and queues its work
-            gate["while_daily"] = True
-            assert _wait_for(lambda: len(_jobs()) >= 1)
-            _run_job(_jobs()[0])                  # the queued manual run fires while the daily holds the lock
-            assert _wait_for(lambda: settings.get(control.MANUAL_QUEUE_KEY, "[]") != "[]")
         return {"status": "simulated", "run_id": f"r{len(calls)}"}
     daily, _notes, followed = _daily(monkeypatch, {}, worker=worker, decided=decided, settings=settings)
+    cron = next(h for t, h in handles if t not in ("interval", None) and t is not None)
+    cron.next_run_time = datetime.now(UTC) + timedelta(minutes=10)   # the hand-off comes 15 minutes before it
     daily(manual=True)                              # the batch episode, handed over
     assert _wait_for(lambda: followed)              # the daemon followed the review and it was decided
-    assert _wait_for(lambda: len(_jobs()) >= 1)     # decision -> a manual run asked for
-    daily(content_format="dual")                    # the daily run: the manual run found the lock held and queued
-    assert gate.get("while_daily")
+    assert _wait_for(lambda: settings.get(control.MANUAL_QUEUE_KEY, "[]") != "[]")   # it waits, persisted
+    assert _jobs() == []                            # nothing takes the slot kept for the daily run
+    cron.next_run_time = datetime.now(UTC) + timedelta(days=1)       # the daily run fires
+    daily(content_format="dual")
     after = _jobs()
-    assert len(after) == 2 and after[-1].get("manual") is True     # the daily run ended: the queued run starts
-    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []
-    _run_job(after[-1])
+    assert len(after) == 1 and after[0].get("manual") is True       # the daily run ended: the queued run starts
+    _run_job(after[0])
     assert calls[-1] == expected                    # it ran: the episode / the regeneration was not dropped
+    # taken off once it started (F5); a batch episode that ended cleanly queues the batch's last one
+    left = json.loads(settings[control.MANUAL_QUEUE_KEY])
+    assert left == ([] if expected else [{"content_format": "reel", "extra": None, "resume": None}])
 
 
 def test_queued_manual_runs_survive_a_restart(monkeypatch):
@@ -363,8 +373,11 @@ def test_queued_manual_runs_survive_a_restart(monkeypatch):
     db = SimpleNamespace(get_setting=lambda k, d=None: settings.get(k, d), set_setting=settings.__setitem__)
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", "t"], "resume": None})
     _daily(monkeypatch, {}, settings=settings)      # the daemon starts again
-    assert _jobs() == [{"manual": True, "content_format": "reel", "extra": ["--topic-id", "t"], "resume": None}]
-    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []
+    (job,) = _jobs()
+    assert job == {"manual": True, "content_format": "reel", "extra": ["--topic-id", "t"], "resume": None,
+                   "queued": True}
+    _run_job(job)
+    assert json.loads(settings[control.MANUAL_QUEUE_KEY]) == []     # taken off once it started (F5)
 
 
 def test_a_review_decision_is_not_acted_on_while_a_release_hold_is_pending(tmp_path, monkeypatch):

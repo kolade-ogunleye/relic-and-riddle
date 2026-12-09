@@ -2,8 +2,9 @@
 run slot was refused ("A production run is already in progress"), nothing started, the run was offered in no list
 (only the newest run could be made again) and its topic stayed "in_production". A Regenerate or Make again chosen
 while the slot is held now waits in the persisted queue, is shown with Cancel, and starts when the slot frees."""
+import json
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import main
@@ -115,8 +116,8 @@ def test_a_regenerate_decided_while_another_worker_holds_the_slot_is_queued_show
     assert any("New version queued" in s for s in bot.said)
     (item,) = notice_conditions._queued(db)
     assert item["title"] == "New version queued" and item["run"] == "run_53"
-    assert item["body"] == "Starts when the current run finishes."
-    assert item["actions"][0] == {"text": "⏹ Cancel", "callback_data": f"runstopok:{db.run_key('run_53')}"}
+    assert item["body"] == "Starts after the current run."
+    assert item["actions"][0] == {"text": "⏹ Cancel", "callback_data": f"unqueue:{db.run_key('run_53')}"}
     assert [r["run_id"] for r in control.rerenderable_runs(db)] == []   # offered once, as queued
     assert control.stale_topics(db) == {}                               # its topic is held by the waiting version
     _sent_back(db, tmp_path, "run_richat", richat, status="rejected")   # #54 decided; its worker ends
@@ -166,6 +167,14 @@ def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
     assert [i["run"] for i in notice_conditions._queued(db)] == ["run_53"]
 
 
+def _decided_at(db, run_id, topic_id, minutes_ago):
+    db.record_approval(run_id, topic_id)
+    when = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
+    with db._conn() as conn:
+        conn.execute("UPDATE approvals SET decision = 'regenerate', decision_timestamp = ? WHERE run_id = ?",
+                     (when, run_id))
+
+
 def test_no_topic_is_left_in_production_without_a_live_or_queued_run(db, tmp_path, monkeypatch):
     """A queued version holds its topic; Cancel releases it (Make again stays on the run); at startup a topic whose
     new version never started and does not wait is released (the lander requeued Nazca by hand)."""
@@ -173,27 +182,125 @@ def test_no_topic_is_left_in_production_without_a_live_or_queued_run(db, tmp_pat
     _sent_back(db, tmp_path, "run_53", first)
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", first, "--regenerate-from", "run_53"]})
     handle = make_command_handler(db, lambda: None, lambda **kw: "started")
-    reply = handle("runstopok", db.run_key("run_53"))
-    text = reply[0] if isinstance(reply, tuple) else reply
-    assert "cancelled" in text and control.queued_run_ids(db) == []
+    text, _ = handle("unqueue", db.run_key("run_53"))
+    assert text.startswith("⏹ Not started: the queued new version") and control.queued_run_ids(db) == []
     assert _topic_status(db, first) == "queued"
     assert [r["run_id"] for r in control.rerenderable_runs(db)] == ["run_53"]
     _sent_back(db, tmp_path, "run_77", second)                          # a Regenerate a restart left unstarted
+    _decided_at(db, "run_77", second, minutes_ago=main.REGENERATE_RELEASE_SECONDS / 60 + 1)
     coordinator = SimpleNamespace(db=db, topic_engine=None, telegram_bot=SimpleNamespace(notify=lambda *a, **k: None))
     main._report_interrupted(coordinator, coordinator.telegram_bot)
     assert _topic_status(db, second) == "queued" and control.stale_topics(db) == {}
 
 
-def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock_are_queued_and_said(db, tmp_path,
-                                                                                                    monkeypatch):
-    """The daemon's resumed review queued its regeneration silently, and its Make again was refused while busy."""
+def test_the_release_waits_out_the_reason_window_and_never_touches_a_run_a_live_process_owns(db, tmp_path,
+                                                                                               monkeypatch):
+    """F3: a live worker's own Regenerate released its run and waits for the reason before its new run exists."""
+    from src.telegram_bot import REGEN_DETAIL_SECONDS
+    assert main.REGENERATE_RELEASE_SECONDS > 120 + REGEN_DETAIL_SECONDS + 60   # the reason window and a grace
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_77", topic)
+    _decided_at(db, "run_77", topic, minutes_ago=3)                     # its worker may still be waiting for words
+    assert main.release_unstarted_regenerations(db) == [] and _topic_status(db, topic) == "in_production"
+    _decided_at(db, "run_77", topic, minutes_ago=main.REGENERATE_RELEASE_SECONDS / 60 + 1)
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda db_, run_id: 4242)   # a live process owns it
+    assert main.release_unstarted_regenerations(db) == [] and _topic_status(db, topic) == "in_production"
+    monkeypatch.setattr(main, "run_owned_elsewhere", lambda db_, run_id: None)
+    assert main.release_unstarted_regenerations(db) == [topic] and _topic_status(db, topic) == "queued"
+
+
+def test_cancel_after_the_queued_run_started_never_cancels_the_running_run(db, tmp_path):
+    """F1: a stale Cancel on the queued item, tapped after its Re-render started, cancelled the live run unasked."""
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_60", topic)
+    db.update_run("run_60", "producing")                                # its Re-render started before the tap
+    handle = make_command_handler(db, lambda: None, lambda **kw: "started")
+    text, buttons = handle("unqueue", db.run_key("run_60"))
+    assert "already started" in text and "Cancel run" in text
+    assert db.get_setting("cancel_run:run_60") in (None, "")            # nothing was cancelled
+    assert buttons[0] == [{"text": "⏳ Progress", "callback_data": "cprog:"}]
+
+
+def test_a_launch_that_fails_or_loses_the_slot_keeps_its_place_at_the_front(db, tmp_path, monkeypatch):
+    """F5: the entry was taken off the queue before the launch; a failed launch lost it, a lost race sent it last."""
+    first, second = db.list_all_topics()[0]["id"], db.list_all_topics()[1]["id"]
+    _sent_back(db, tmp_path, "run_53", first)
+    _sent_back(db, tmp_path, "run_54", second)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    bot.trigger()
+    bot.actions["rerender"]("run_53")
+    bot.actions["rerender"]("run_54")
+    monkeypatch.setattr(main.config, "worker_environment", lambda: (_ for _ in ()).throw(OSError("no env")))
+    _end_worker(bot, bot.procs[0])                                      # the launch raises
+    assert control.queued_run_ids(db) == ["run_53", "run_54"] and len(bot.launched) == 1
+    monkeypatch.undo()
+    bot = _bot(db, monkeypatch, {"decision": "pending"})                # starts again: the head starts first
+    assert "run_53" in bot.launched[0] and control.queued_run_ids(db) == ["run_54"]
+    bot.timers.clear()
+    bot.trigger()                                                       # someone else's Render took the slot
+    assert len(bot.launched) == 1                                       # refused: the head is still waiting
+    assert control.queued_run_ids(db) == ["run_54"]
+
+
+def test_paused_or_installing_the_queue_waits_and_its_item_says_why(db, tmp_path, monkeypatch):
+    """F8: the queue started a paid run while paused, and inside a release install."""
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_53", topic)
+    main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", topic, "--regenerate-from", "run_53"]})
+    db.set_setting(control.PAUSED_KEY, "true")
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert bot.launched == [] and control.queued_run_ids(db) == ["run_53"]
+    assert notice_conditions._queued(db)[0]["body"].endswith("Waiting: paused (/resume starts it).")
+    db.set_setting(control.PAUSED_KEY, "false")
+    receipt = tmp_path / "control" / "release.json"
+    receipt.parent.mkdir()
+    receipt.write_text("{}", encoding="utf-8")
+    (receipt.parent / "Pipeline.hold").write_text("v1", encoding="utf-8")
+    monkeypatch.setenv("RELIC_RELEASE_RECEIPT", str(receipt))
+    assert notice_conditions._queued(db)[0]["body"].endswith("Waiting: an update is being installed.")
+    monkeypatch.undo()
+    monkeypatch.setenv("RELIC_RELEASE_RECEIPT", str(receipt))
+    (receipt.parent / "Pipeline.hold").unlink()                         # installed: the 3-minute check after it
+    receipt.write_text(json.dumps({"outcome": "deployed", "at": datetime.now(UTC).isoformat()}), encoding="utf-8")
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert bot.launched == [] and control.queue_wait_reason(db) == "an update is being installed"
+    earlier = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    receipt.write_text(json.dumps({"outcome": "deployed", "at": earlier}), encoding="utf-8")
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    assert len(bot.launched) == 1 and control.queued_run_ids(db) == []
+
+
+def test_the_queued_wording_counts_what_you_can_see_and_names_a_review_the_slot_waits_on(db, tmp_path):
+    """F4: the reply counted batch episodes you cannot see, and the item and the reply said it differently."""
+    first, second, third = (t["id"] for t in db.list_all_topics())
+    for run_id, topic in (("run_53", first), ("run_54", second)):
+        _sent_back(db, tmp_path, run_id, topic)
+    main.queue_manual_run(db, {"content_format": "reel"})               # a batch episode, not shown
+    for run_id, topic in (("run_53", first), ("run_54", second)):
+        main.queue_manual_run(db, {"content_format": "reel",
+                                   "extra": ["--topic-id", topic, "--regenerate-from", run_id]})
+    bodies = [i["body"] for i in notice_conditions._queued(db)]
+    assert bodies == ["Starts after the current run.", "Starts after the current run and 1 queued."]
+    assert html_free(main.queued_reply(db, "run_54")).endswith("Starts after the current run and 1 queued.")
+    db.create_run("run_90", third)                                      # the slot's worker waits on its review
+    db.update_run("run_90", "pending_approval")
+    db.record_approval("run_90", third)
+    db.set_setting("run_owner:run_90", '{"pid": 1}')
+    assert control.queued_wait_text(db, "run_53") == f"Starts after the review of {db.run_label('run_90')}."
+
+
+def html_free(text):
+    import html
+    import re
+    return html.unescape(re.sub(r"<[^>]+>", "", str(text)))
+
+
+def _daemon(db, monkeypatch, during, topic, decision="regenerate"):
+    """main.py daemon as it starts, offline: its jobs, what it said, its run actions and the daily job's handle."""
     import contextlib
 
     import apscheduler.schedulers.blocking as blocking
-    topic = db.list_all_topics()[0]["id"]
-    _sent_back(db, tmp_path, "run_53", topic)
-    _sent_back(db, tmp_path, "run_60", db.list_all_topics()[2]["id"], status="rejected")
-    jobs, said, captured, seen = [], [], {}, {}
+    jobs, said, captured, handles = [], [], {}, []
 
     class Scheduler:
         def __init__(self, *a, **k):
@@ -201,7 +308,8 @@ def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock
 
         def add_job(self, func, trigger=None, **kwargs):
             jobs.append((func, trigger, kwargs))
-            return SimpleNamespace(next_run_time=None)
+            handles.append((trigger, SimpleNamespace(next_run_time=None)))
+            return handles[-1][1]
 
         def start(self):
             raise KeyboardInterrupt
@@ -222,7 +330,7 @@ def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock
     coordinator = SimpleNamespace(telegram_bot=bot, db=db, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None), post_due=lambda: None,
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None,
-                                  request_approval=lambda run_id, **k: {"decision": "regenerate", "topic_id": topic},
+                                  request_approval=lambda run_id, **k: {"decision": decision, "topic_id": topic},
                                   rerender_refusal=lambda run_id: None,
                                   remake_args=lambda run_id: ["--regenerate-from", run_id, "--topic-id", "t"])
 
@@ -230,13 +338,11 @@ def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock
         captured.update(trigger=trigger_run, actions=kwargs.get("run_actions"))
         return _stand_in_handler()
 
-    def run_in_worker(*a, **k):   # while this run holds the lock: the resumed decision, then Make again on another
+    def run_in_worker(*a, **k):
         monkeypatch.setattr(main, "threading", fake_threading)
-        captured["follow"]("run_53", resend=False)
-        captured["threads"][-1].target()
-        seen["make_again"] = captured["actions"]["rerender"]("run_60")
+        result = during(captured) if during else None
         monkeypatch.setattr(main, "threading", threading)
-        return {"status": "simulated"}
+        return result or {"status": "simulated"}
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "make_command_handler", handler)
     monkeypatch.setattr(main, "is_paused", lambda db: False)
@@ -246,10 +352,76 @@ def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock
     monkeypatch.setattr(main, "resume_reviews", lambda coord, follow, waits, **k: captured.setdefault("follow", follow))
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
     assert main.main(["daemon", "--time", "07:00", "--dry-run"]) == 0
+    cron = next(h for t, h in handles if t is not None and t != "interval")
     production_run = next(f for f, t, k in jobs if getattr(f, "__name__", "") == "production_run")
-    production_run(manual=True)                                         # holds the lock; ends; the queue drains
-    assert any("New version queued" in s for s in said)                 # said, not silently queued
+
+    def started():
+        return [k["kwargs"] for f, t, k in jobs if t is None and getattr(f, "__name__", "") == "production_run"]
+    return SimpleNamespace(jobs=jobs, said=said, cron=cron, run=production_run, started=started)
+
+
+def test_daemon_a_resumed_regenerate_and_a_make_again_while_a_run_holds_the_lock_are_queued_and_said(db, tmp_path,
+                                                                                                    monkeypatch):
+    """The daemon's resumed review queued its regeneration silently, and its Make again was refused while busy."""
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_53", topic)
+    _sent_back(db, tmp_path, "run_60", db.list_all_topics()[2]["id"], status="rejected")
+    seen = {}
+
+    def during(captured):   # while this run holds the lock: the resumed decision, then Make again on another
+        if seen:
+            return None   # the queued regeneration's own run
+        captured["follow"]("run_53", resend=False)
+        captured["threads"][-1].target()
+        seen["make_again"] = captured["actions"]["rerender"]("run_60")
+    d = _daemon(db, monkeypatch, during, topic)
+    d.run(manual=True)                                                  # holds the lock; ends; the queue drains
+    assert any("New version queued" in s for s in d.said)               # said, not silently queued
     assert seen["make_again"].done is True and "New version queued" in seen["make_again"]
-    started = [k["kwargs"] for f, t, k in jobs if t is None and getattr(f, "__name__", "") == "production_run"]
-    assert started[0]["extra"][-1] == "run_53"                          # the first queued starts when the lock frees
+    (job,) = d.started()
+    assert job["extra"][-1] == "run_53" and job["queued"] is True       # the first queued starts when the lock frees
+    assert control.queued_run_ids(db) == ["run_53", "run_60"]           # taken off only once it runs (F5)
+    d.run(**job)
     assert control.queued_run_ids(db) == ["run_60"]                     # the next waits for that one
+
+
+def test_daemon_a_hand_off_keeps_the_slot_for_the_daily_run_and_the_queued_run_starts_after_it(db, tmp_path,
+                                                                                                 monkeypatch):
+    """F2: the queued run took the slot the hand-off freed, and the daily run was skipped."""
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_60", topic, status="rejected")
+    main.queue_manual_run(db, {"content_format": "reel", "extra": ["--regenerate-from", "run_60", "--topic-id", topic]})
+    order = []
+
+    def during(captured):   # the first run hands its review off; the others end as usual
+        order.append("run")
+        return {"status": "pending_approval", "handed_off": True, "run_id": "run_x"} if len(order) == 1 else None
+    d = _daemon(db, monkeypatch, during, topic, decision="pending")   # the handed-off review stays undecided
+    d.jobs.clear()
+    d.cron.next_run_time = datetime.now(UTC) + timedelta(minutes=10)
+    d.run(manual=True)                                                  # a worker hands its review off and ends
+    assert d.started() == []                                            # the slot is kept for the daily run
+    d.run(content_format="dual")                                        # a run ending inside the window: no drain
+    assert d.started() == []
+    d.cron.next_run_time = datetime.now(UTC) + timedelta(days=1)        # the daily run has fired
+    d.run(content_format="dual")
+    (job,) = d.started()
+    assert job["extra"][1] == "run_60"                                  # the queued run starts after it
+
+
+def test_daemon_the_queued_run_starts_before_the_batchs_next_episode(db, tmp_path, monkeypatch):
+    """F5: continue_batch scheduled its episode beside the drained run; which took the lock was up to the scheduler."""
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_60", topic, status="rejected")
+    main.queue_manual_run(db, {"content_format": "reel", "extra": ["--regenerate-from", "run_60", "--topic-id", topic]})
+    db.set_setting("produce_remaining", "1")
+    db.set_setting("produce_started_at", datetime.now(UTC).isoformat())
+    d = _daemon(db, monkeypatch, None, topic)
+    d.jobs.clear()
+    d.run(manual=True)                                                  # a batch episode ends cleanly
+    (job,) = d.started()
+    assert job["extra"][1] == "run_60"                                  # one start: the queued version
+    d.jobs.clear()
+    d.run(**job)
+    (job,) = d.started()
+    assert job["extra"] is None and job["queued"] is True               # then the batch's next episode

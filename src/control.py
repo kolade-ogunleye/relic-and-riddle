@@ -626,6 +626,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
+               "unqueue": "Cancel a queued version",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
                "cideas": "Topic ideas", "cdisc": "UNESCO marvels", "cprop": "Waiting ideas", "cpropose": "Research ideas",
                "cimages": "Images", "cmusic": "Music", "cstat": "Full status", "jobs": "Jobs", "jobcancel": "Cancel job",
@@ -763,17 +764,73 @@ def queue_manual_run(db, run: dict[str, Any]) -> int:
         return len(queued)
 
 
-def next_manual_run(db) -> dict[str, Any] | None:
-    """The first queued manual run, taken off the queue (None when it is empty)."""
+def peek_manual_run(db) -> dict[str, Any] | None:
+    """The first queued manual run, left on the queue: it is taken off only once it has started (remove_manual_run),
+    so a launch that fails or loses the slot keeps its place at the front (U-26 round 2, F5)."""
+    try:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return queued[0] if queued else None
+
+
+def remove_manual_run(db, entry: dict[str, Any]) -> bool:
+    """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
+    the same entry, or a Cancel that came first)."""
     with _MANUAL_QUEUE_LOCK:
-        try:
-            queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        except (AttributeError, TypeError, ValueError):
-            return None
-        if not queued:
-            return None
-        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[1:]))
-        return queued[0]
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
+        for i, e in enumerate(queued):
+            if {k: e.get(k) for k in wanted} == wanted:
+                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
+                return True
+        return False
+
+
+RELEASE_PROBATION_SECONDS = 4 * 60   # the deployer's 3-minute check that the daemon stays up, and a margin
+
+
+def queue_wait_reason(db) -> str | None:
+    """Why the queue does not start its next run although the slot is free (U-26 round 2, F8): paused, or a release
+    is being installed (the launcher's control/Pipeline.hold, which the deployer writes while it installs and tests a
+    release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json)."""
+    if is_paused(db):
+        return "paused (/resume starts it)"
+    import os
+    receipt = os.environ.get("RELIC_RELEASE_RECEIPT")
+    if not receipt:
+        return None
+    path = Path(receipt)
+    if (path.parent / "Pipeline.hold").exists():
+        return "an update is being installed"
+    try:
+        done = json.loads(path.read_text(encoding="utf-8-sig"))
+        at = datetime.fromisoformat(str(done.get("at")))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if done.get("outcome") == "deployed" and (datetime.now(UTC) - at).total_seconds() < RELEASE_PROBATION_SECONDS:
+        return "an update is being installed"
+    return None
+
+
+def queued_wait_text(db, run_id: str) -> str:
+    """When a queued version starts, said one way in its reply and its item (F4): after the current run (or that
+    run's review, when its worker waits on one) and the versions queued before it; and why it waits, if it does."""
+    ids = queued_run_ids(db)
+    ahead = ids.index(run_id) if run_id in ids else len(ids)
+    current = "the current run"
+    if not (db.get_active_progress() if hasattr(db, "get_active_progress") else None):
+        try:   # a worker that holds the slot while it waits on its review (its owner record is set)
+            for p in db.list_pending_approvals():
+                if db.get_setting("run_owner:" + p["run_id"]):
+                    current = f"the review of {db.run_label(p['run_id'])}"
+                    break
+        except (AttributeError, TypeError, KeyError):
+            pass
+    text = f"Starts after {current}" + (f" and {ahead} queued" if ahead else "") + "."
+    reason = queue_wait_reason(db)
+    return text + (f" Waiting: {reason}." if reason else "")
 
 
 def queued_run_id(entry: dict[str, Any]) -> str | None:
@@ -3310,15 +3367,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
                     f"{html.escape(db.run_label(run_id))}\nAlready incurred provider usage is retained. An in-flight stage may finish. This does not cancel an upload.",
                     [[{"text": "Confirm cancellation", "callback_data": f"runstopok:{db.run_key(run_id)}"}], [HOME]])
-        if command == "runstopok":
+        if command == "unqueue":   # U-26: a queued new version's Cancel; never a running run's (that one asks first)
             run_id = db.resolve_run(args)
-            if unqueue_run(db, run_id):   # U-26: a queued new version is taken off the queue, its topic released
-                run = db.get_run(run_id) or {}
-                if run.get("topic_id") in stale_topics(db):
-                    db.requeue_topic(run["topic_id"], stale=True)
-                return (f"⏹ Not started: the queued new version of {html.escape(db.run_label(run_id))} was cancelled. "
-                        "Its run keeps Make again.", [[HOME]])
-            accepted = db.request_run_cancel(run_id)
+            label = html.escape(db.run_label(run_id))
+            if not unqueue_run(db, run_id):
+                return (f"⏹ {label} has already started; use Cancel run on its progress panel (it asks first).",
+                        [[{"text": "⏳ Progress", "callback_data": "cprog:"}], [HOME]])
+            run = db.get_run(run_id) or {}
+            if run.get("topic_id") in stale_topics(db):   # nothing else holds its topic now
+                db.requeue_topic(run["topic_id"], stale=True)
+            return (f"⏹ Not started: the queued new version of {label} was cancelled. Its run keeps Make again.",
+                    [[HOME]])
+        if command == "runstopok":
+            accepted = db.request_run_cancel(db.resolve_run(args))
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."
             return text, [[{"text": "Jobs", "callback_data": "jobs:"}], [HOME]]
         if command in ("qrender", "qdoc", "qretry"):

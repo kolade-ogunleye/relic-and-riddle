@@ -87,11 +87,12 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
     produce = captured["produce"]
     assert produce is not None
 
-    def run_pending():  # the jobs trigger_run and the batch add: run each production_run once
-        pending = [f for f, t, k in scheduler.jobs if t is None and f.__name__ == "production_run"]
+    def run_pending():  # the jobs trigger_run and the batch add: run each production_run once, as scheduled
+        pending = [(f, k.get("kwargs") or {}) for f, t, k in scheduler.jobs
+                   if t is None and f.__name__ == "production_run"]
         scheduler.jobs = [j for j in scheduler.jobs if not (j[1] is None and j[0].__name__ == "production_run")]
-        for f in pending:
-            f(manual=True)
+        for f, kwargs in pending:
+            f(**{"manual": True, **kwargs})
         return len(pending)
 
     assert "Producing 3 episode(s)" in produce(3) and settings["produce_remaining"] == "2"

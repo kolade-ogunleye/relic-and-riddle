@@ -44,7 +44,8 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
-from src.control import next_manual_run, queue_manual_run, queued_run_id, queued_run_ids
+from src.control import (peek_manual_run, queue_manual_run, queue_wait_reason, queued_run_id, queued_run_ids,
+                         queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
@@ -7400,13 +7401,12 @@ def made_again_refusal(db, newer: str) -> str:
     return f"{MADE_AGAIN} ({db.run_label(newer)}); the newer run is the one to follow, and this item is closed."
 
 
-def queued_reply(db, run_id: str, waiting: int) -> "notifications.Outcome":
+def queued_reply(db, run_id: str) -> "notifications.Outcome":
     """A Regenerate, Make again or Re-render chosen while another run holds the run slot: it waits, persisted, and
     starts by itself when that run ends (U-26: it was refused, and the operator's decision was lost)."""
-    ahead = f" ({waiting - 1} ahead of it)" if waiting > 1 else ""
     label = html.escape(db.run_label(run_id))
-    return notifications.Outcome(f"🔁 <b>New version queued</b> · {label}{ahead}: it starts when the current run "
-                                 "finishes.", done=True)
+    return notifications.Outcome(f"🔁 <b>New version queued</b> · {label}. {html.escape(queued_wait_text(db, run_id))}",
+                                 done=True)
 
 
 def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
@@ -7853,6 +7853,41 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
     return runs
 
 
+# A live worker's own Regenerate waits for its reason (120 s, then REGEN_DETAIL_SECONDS for words) after it released
+# the run, before its new run row exists: a decision younger than this may still be starting its new version.
+REGENERATE_RELEASE_SECONDS = INTERRUPTED_GRACE_SECONDS
+
+
+def release_unstarted_regenerations(db) -> list[str]:
+    """At startup and in the daemon's 10-minute reconcile (U-26): a topic still "in production" whose newest run was
+    sent back to Regenerate, whose new version never started and is not queued, goes back to the queue. Only once
+    the decision is older than REGENERATE_RELEASE_SECONDS, never while a run is being made, and never for a run a live
+    process still owns (round 2, F3). Returns the topics released."""
+    from src.control import stale_topics
+    if db.get_active_progress() is not None:
+        return []
+    released = []
+    for topic_id, status in stale_topics(db).items():
+        if status != "regenerate":
+            continue
+        with db._conn() as conn:
+            row = conn.execute("SELECT run_id, updated_at FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1",
+                               (topic_id,)).fetchone()
+        decided = (db.get_approval(row["run_id"]) or {}).get("decision_timestamp") or row["updated_at"]
+        try:
+            when = datetime.fromisoformat(str(decided))
+            when = when if when.tzinfo else when.replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if (datetime.now(UTC) - when).total_seconds() < REGENERATE_RELEASE_SECONDS:
+            continue
+        if run_owned_elsewhere(db, row["run_id"]) or not db.requeue_topic(topic_id, stale=True):
+            continue
+        log.info("Topic %s is back in the queue: its new version never started.", topic_id)
+        released.append(topic_id)
+    return released
+
+
 def _report_interrupted(coordinator, bot) -> None:
     import sqlite3
     try:   # once per database: the runs made before music_selections existed (QF-84), so their publications count
@@ -7869,10 +7904,7 @@ def _report_interrupted(coordinator, bot) -> None:
     except Exception as e:   # noqa: BLE001 - never stops startup; the next start tries again (the key is unset)
         log.warning("Could not record the earlier publications in the content ledger: %s", e)
     try:   # U-26: never "in_production" with no live or queued run; the run keeps Make again
-        from src.control import stale_topics
-        for topic_id, status in stale_topics(coordinator.db).items():
-            if status == "regenerate" and coordinator.db.requeue_topic(topic_id, stale=True):
-                log.info("Topic %s is back in the queue: its new version never started.", topic_id)
+        release_unstarted_regenerations(coordinator.db)
     except Exception as e:  # noqa: BLE001 - never stops startup; /queue requeue still restores it
         log.warning("Could not release topics whose new version never started: %s", e)
     try:
@@ -8517,12 +8549,13 @@ def main(argv=None) -> int:
             """Starts a worker; with `queue` (a regeneration, a re-render, a batch's next episode) a busy slot queues
             the run, persisted, and drain_queue starts it when the worker ends (U-26), as the daemon does."""
             nonlocal worker_proc
-            if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
+            busy = run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None)
+            if busy or (queue and queue_wait_reason(db)):   # F8: paused or installing, a queued run waits too
                 if queue:
                     entry = {"content_format": content_format, "extra": extra, "resume": resume}
-                    waiting = queue_manual_run(db, entry)
+                    queue_manual_run(db, entry)
                     run_ref = queued_run_id(entry)
-                    return queued_reply(db, run_ref, waiting) if run_ref else notifications.Outcome(
+                    return queued_reply(db, run_ref) if run_ref else notifications.Outcome(
                         "🎬 Queued: it starts when the current run finishes.", done=True)
                 pid_info = f" (PID {worker_proc.pid})" if worker_proc else ""
                 return notifications.Outcome(f"A production run is already in progress{pid_info}. Watch Telegram "
@@ -8607,13 +8640,22 @@ def main(argv=None) -> int:
                                          "progress updates will stream here.", done=True)
 
         def drain_queue() -> None:
-            """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, and at startup."""
-            if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
+            """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, at startup and every 2
+            minutes. It leaves the queue only once its worker is launched: a launch that fails or finds the slot taken
+            keeps its place at the front (F5); paused or during a release install it waits (F8)."""
+            queued = peek_manual_run(db)
+            if not queued or run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
                 return   # the worker holding the slot starts it when it ends
-            queued = next_manual_run(db)
-            if queued:
-                launch_worker(queued.get("content_format") or "reel", queued.get("extra"), queued.get("resume"),
-                              queue=True)
+            if queue_wait_reason(db):
+                return   # paused, or a release is being installed: the 2-minute sweep tries again
+            try:
+                started = launch_worker(queued.get("content_format") or "reel", queued.get("extra"),
+                                        queued.get("resume"))
+            except Exception as e:  # noqa: BLE001 - kept at the front; the next worker's end or the sweep tries again
+                log.warning("A queued run could not be launched; it keeps its place: %s", e)
+                return
+            if getattr(started, "done", False):
+                remove_manual_run(db, queued)
 
         def rerender_in_bot(run_id: str) -> str:
             return rerender_reply(coordinator, run_id, lambda extra: launch_worker(extra=extra, queue=True) if extra
@@ -8679,6 +8721,7 @@ def main(argv=None) -> int:
                 try:
                     if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
                         resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
+                    drain_queue()   # a queue held by a pause or an install starts once that ends
                 except Exception as e:
                     log.debug("Review sweep failed: %s", e)
         threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
@@ -8765,7 +8808,7 @@ def main(argv=None) -> int:
             if status in ("published", "simulated", "rejected", "scheduled"):
                 coordinator.db.set_setting(PRODUCE_KEY, str(remaining - 1))
                 batch_starting.set()   # the next episode is starting: a /produce meanwhile is refused (QF-174)
-                scheduler.add_job(production_run, kwargs={"manual": True})
+                queue_manual_run(coordinator.db, {"content_format": "reel"})   # behind any version queued first
                 # Queued, which is all that is known here: the run itself says when it starts (a release install
                 # restarted the daemon a minute after this said "starting", and nothing started; 2026-10-28)
                 bot.notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its progress "
@@ -8775,18 +8818,26 @@ def main(argv=None) -> int:
                 bot.notify("⚠️ Batch production stopped: the last episode did not finish cleanly.", group="needs", key="batch-stopped",
                                    buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
+        def daily_due_soon() -> bool:
+            """The daily run starts within the hand-off window: the slot is kept for it (round 2, F2)."""
+            when = getattr(daily, "next_run_time", None)
+            return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
+
         def drain_manual_queue() -> None:
-            """Starts the first manual run waiting behind the one that just ended (or, at startup, behind a restart)."""
+            """Starts the first manual run waiting behind the one that just ended (or, at startup, behind a restart,
+            and in the 10-minute reconcile). It stays at the front until its run takes the lock (F5); it waits while
+            paused or a release is installed (F8) and while the daily run is due within the hand-off window (F2)."""
             try:
-                queued = next_manual_run(coordinator.db)
+                queued = peek_manual_run(coordinator.db)
+                if not queued or run_lock.locked() or queue_wait_reason(coordinator.db) or daily_due_soon():
+                    return
             except Exception as e:  # noqa: BLE001 - the queue is kept; the next run's end tries again
                 log.warning("Could not read the queued manual runs: %s", e)
                 return
-            if queued:
-                scheduler.add_job(production_run, kwargs={"manual": True, **queued})
+            scheduler.add_job(production_run, kwargs={"manual": True, **queued, "queued": True})
 
-        def production_run(manual: bool = False, content_format: str = "reel", extra: Optional[List[str]] = None,
-                           resume: Optional[str] = None):
+        def production_run(manual: bool = False, content_format: str = "reel", extra: list[str] | None = None,
+                           resume: str | None = None, queued: bool = False):
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
@@ -8795,6 +8846,12 @@ def main(argv=None) -> int:
             acquired = run_lock.acquire(blocking=False)
             run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
             batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
+            if acquired and queued and not remove_manual_run(coordinator.db, {"content_format": content_format,
+                                                                              "extra": extra, "resume": resume}):
+                run_lock.release()   # started already by another drain, or cancelled meanwhile
+                return
+            if not acquired and queued:
+                return   # still at the front of the queue; the run holding the lock starts it when it ends
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
                     waiting = queue_manual_run(coordinator.db, {"content_format": content_format, "extra": extra,
@@ -8822,7 +8879,8 @@ def main(argv=None) -> int:
                     handed_off = True
                     ping_healthcheck()
                     follow_review(result["run_id"], resend=False,
-                                  after=lambda decided: continue_batch(decided, resumed=resume is not None, manual=manual))
+                                  after=lambda decided: (continue_batch(decided, resumed=resume is not None,
+                                                                        manual=manual), drain_manual_queue()))
                     label = html.escape(coordinator.db.run_label(result["run_id"]))
                     bot.notify(f"🎬 <b>{label}</b> still waits for your review; the daily run can start meanwhile."
                                + (" The batch's next episode starts after your decision." if manual and int(
@@ -8867,12 +8925,13 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
-                drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         continue_batch(status, resumed=resume is not None, manual=manual)
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)
+                if not handed_off:   # F2: a hand-off freed the slot for the daily run, which drains when it ends
+                    drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
@@ -8969,6 +9028,7 @@ def main(argv=None) -> int:
             if run_lock.locked():
                 return  # this daemon's own run: its worker is checked by its own supervision
             _report_interrupted(coordinator, bot)
+            drain_manual_queue()   # a queue held by a pause, an install or the daily run starts once that ends
 
         scheduler.add_job(reconcile_runs, "interval", minutes=10, max_instances=1, coalesce=True)
 
@@ -9264,10 +9324,12 @@ def main(argv=None) -> int:
             return "🎬 Starting a run now. You'll get the review card when it's rendered; nothing posts without your approval."
 
         def start_or_queue(run_id: str, run: dict[str, Any]) -> str | None:
-            """A regeneration or a re-render starts now, or waits behind the run in progress (U-26), said by the
-            reply it returns; None when it was started."""
-            if run_lock.locked():
-                return queued_reply(coordinator.db, run_id, queue_manual_run(coordinator.db, run))
+            """A regeneration or a re-render starts now, or waits behind the run in progress (U-26), while paused or a
+            release is installed (F8), or for the daily run due within the hand-off window (F2), said by the reply it
+            returns; None when it was started."""
+            if run_lock.locked() or queue_wait_reason(coordinator.db) or daily_due_soon():
+                queue_manual_run(coordinator.db, run)
+                return queued_reply(coordinator.db, run_id)
             scheduler.add_job(production_run, kwargs={"manual": True, **run})
             return None
 

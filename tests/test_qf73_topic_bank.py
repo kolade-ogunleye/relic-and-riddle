@@ -1102,9 +1102,10 @@ def test_the_spacing_notice_is_one_needs_you_item_per_carousel_with_both_actions
     assert len(items) == 1
     item = items[0]
     assert item["section"] == "needs" and item["dedupe_key"] == f"post-failed:{car['id']}" and item["run_id"] == "r0"
-    # its 41-character head is past the list's 40 (notifications.TITLE_LIMIT): clipped there, whole in the body
-    assert item["title"].startswith("Carousel waiting: sensitive-topic")
-    assert "Carousel waiting: sensitive-topic spacing" in item["body"] and "Subject 0" in item["body"]
+    # its 41-character head is past the list's 40 (notifications.TITLE_LIMIT): its first clause is the title, and
+    # the body goes on from there (rc-notehead: no ellipsis, no word lost)
+    assert item["title"] == "Carousel waiting"
+    assert item["body"].startswith("Sensitive-topic spacing") and "Subject 0" in item["body"]
     assert item["actions"] == [{"text": "▶️ Post anyway", "callback_data": f"carspaceask:{car['id']}"},
                                {"text": "⏹ Let it expire", "callback_data": f"carexpire:{car['id']}"}]
     assert all(len(a["text"]) <= 28 and _sentence_case(a["text"]) for a in item["actions"])

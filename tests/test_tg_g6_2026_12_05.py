@@ -457,7 +457,7 @@ def test_r2_f3_a_named_topic_gets_its_pool_made_ready_or_ends_cleanly_and_stays_
         return
     assert result == {"status": "not_ready", "topic_id": "02_topic", "reason": "3 of 9 usable photos"}
     said = notices[0][0]
-    assert "not started" in said and "3 of 9 usable photos" in said and "stays in the queue" in said
+    assert "not started" in said.lower() and "3 of 9 usable photos" in said and "stays in the queue" in said
     assert db.get_topic_by_id("02_topic")["status"] == "queued" and not db.list_recent_runs(limit=5)
     assert "not_ready" in main.RUN_COMPLETED_STATUSES                # a clean end: exit 0, never a crash notice
 

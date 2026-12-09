@@ -559,6 +559,15 @@ def _reading_rate_checks(composition: dict | None) -> list:
     if not isinstance(rate, dict):
         return []
     limit = rate.get("max_cps", 17.0)
+    from .config import CAPTION_SPOKEN_CEILING_CPS as ceiling
+    worst = rate.get("worst") or {}
+    broken = rate.get("broken_timing") or [w for w in [worst] if (w.get("spoken_cps") or 0) > ceiling]
+    if broken:   # no voice speaks this fast: the word timings are wrong, not the narration's pace (rc-wordtiming)
+        b = broken[0]
+        return [{"name": "caption_rate", "status": "fail", "detail":
+                 f"The voiceover's word timings are broken at {_clock(b['at'])}: \"{b['text']}\" is timed as spoken at "
+                 f"{b['spoken_cps']} characters a second (no voice is faster than {ceiling:g}). "
+                 + hold_advice.REVOICE}]
     defects = rate.get("timing_defects") or []
     if defects:
         shown = "; ".join(f"{_clock(d['at'])} \"{d['text']}\" at {d['shown_cps']} cps (spoken at {d['spoken_cps']})"
@@ -566,7 +575,6 @@ def _reading_rate_checks(composition: dict | None) -> list:
         return [{"name": "caption_rate", "status": "fail", "detail":
                  f"Captions shown faster than {limit:g} characters a second and faster than they are spoken: "
                  f"{shown}. " + hold_advice.CAPTION_RATE}]
-    worst = rate.get("worst") or {}
     if rate.get("over_max"):
         return [{"name": "caption_rate", "status": "pass", "minor": True, "note": True, "rate": rate, "detail":
                  f"{rate['over_max']} of {rate['bursts']} caption bursts go by faster than {limit:g} characters a "

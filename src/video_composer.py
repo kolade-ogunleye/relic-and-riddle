@@ -73,6 +73,7 @@ from .config import (
     CAPTION_READ_PER_CHAR,
     CAPTION_READ_BASE,
     CAPTION_CPS_TIMING_SLACK_S,
+    CAPTION_SPOKEN_CEILING_CPS,
     CAPTION_FIRST_FRAME_WHOLE_S,
     CAPTION_CUT_SNAP_FRAMES,
     CAPTION_CUT_MIN_FRAMES,
@@ -3116,6 +3117,9 @@ def reading_rates(phrases: list[list[dict[str, Any]]], timings: list[tuple[float
             "over_20": sum(r["shown_cps"] > 20 for r in rows),
             "worst": {k: worst[k] for k in ("at", "text", "shown_cps", "spoken_cps")} if worst else None,
             "timing_defects": [{k: r[k] for k in ("at", "text", "shown_cps", "spoken_cps")} for r in rows if r["defect"]],
+            # spoken faster than any voice speaks: the word timings are broken (rc-wordtiming)
+            "broken_timing": [{k: r[k] for k in ("at", "text", "shown_cps", "spoken_cps")} for r in rows
+                              if (r["spoken_cps"] or 0) > CAPTION_SPOKEN_CEILING_CPS],
             # rules2 F4: the bursts ending mid-sentence on a never-end word, counted by the breakers' own predicate
             "never_end": never_end_bursts(phrases),
             # lane C cycle 1: and the 9:16 two-line bursts whose line break the repair could not make valid

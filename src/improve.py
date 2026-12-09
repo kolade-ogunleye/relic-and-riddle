@@ -59,7 +59,8 @@ REGENERATE_EFFECT = {**{r: "the script is revised for it" for r in SCRIPT_REASON
                      "pictures": ("the pictures are re-planned for it, and a line no picture shows is reworded "
                                   "(that line only) and voiced again"),
                      "sound": "a different music track is used",
-                     "voice": "it is logged for improvement; the voice itself is not changed automatically",
+                     # U-27 (operator ruling, 2026-12-08): a new take, with new word timings and captions
+                     "voice": "the voiceover is made again (a new take, word timings and captions)",
                      "other": "it is logged for improvement; the new version is made fresh"}
 
 # Problem text -> stable class. First match wins; unknown text falls back to "<area>.other".

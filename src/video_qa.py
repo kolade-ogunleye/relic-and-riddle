@@ -2397,7 +2397,9 @@ def _verdict_unmeasured(v: Optional[Dict[str, Any]], what: str) -> Optional[str]
         return f"no {what} was found to measure"
     samples = v.get("samples") or []
     if len(samples) < n:
-        return f"{n - len(samples)} of {n} {what}s have no frame on the master"
+        # run #54: bursts up for 20 ms fell between two frames (broken word timings); a master cut short raises before
+        return (f"{n - len(samples)} of {n} {what}s are shown for less than one frame (no frame on the master shows "
+                "them; or they start in its last frames)")
     blank = [s for s in samples if s.get("contrast") is None]
     if blank:
         return (f"{len(blank)} of {n} {what}s have no measurable glyphs when fully shown (first at "

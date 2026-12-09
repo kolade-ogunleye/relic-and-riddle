@@ -62,7 +62,7 @@ from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
 from src.improve import REASONS, SCRIPT_REASONS
 from src.operator_jobs import JobCancelled
-from src.audio_engine import NoLicensedVoice
+from src.audio_engine import BrokenTimingsHeld, NoLicensedVoice
 from src import voice_licence
 from src import host_state
 
@@ -730,10 +730,15 @@ class PipelineCoordinator:
                          "Restore it, then Back to the queue: the topic is made again from the start." if any(
                              a.get("text") == "Back to the queue" for a in actions) else
                          "Restore it; this run cannot be made again.")
-                _notice(self, f"🛑 <b>Held: no licensed voice</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                              f"<blockquote expandable>{html.escape(reason[:600])}</blockquote>\n"
-                              "Nothing was voiced by an unlicensed voice, approved or posted: a real run is voiced "
-                              f"only by a commercially licensed voice (ElevenLabs on a paid plan). {again}",
+                head, why = ("no licensed voice", "Nothing was voiced by an unlicensed voice, approved or posted: "
+                             "a real run is voiced only by a commercially licensed voice (ElevenLabs on a paid "
+                             "plan). " + again)
+                if isinstance(error, BrokenTimingsHeld):   # the cause is the timings, not a licence (review F3)
+                    head, why = "broken word timings", "Nothing was approved or posted. " + (
+                        "Re-render makes a new take: the script is kept." if "Re-render" in again else
+                        again.removeprefix("Restore it, then ").removeprefix("Restore it; "))
+                _notice(self, f"🛑 <b>Held: {head}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                              f"<blockquote expandable>{html.escape(reason[:600])}</blockquote>\n{why}",
                         group="needs", section="needs", key=f"fail:{run_id}", run=run_id, replace=True,
                         actions=actions)
             ping_healthcheck("/fail")
@@ -1062,11 +1067,13 @@ class PipelineCoordinator:
         its timing, provider record and checkpoint are copied in, so the voice stage reuses it instead of
         paying for it again (a Regenerate made a new run folder and re-voiced the same words, 2026-10-24).
         Whether a copied voice may be used is still the voice stage's rule (a test voice never goes live);
-        `wanted` is the provider this run would use first, and a voice from another one is not carried."""
+        `wanted` is the provider this run would use first, and a voice from another one is not carried. A review
+        whose reason is the voice is never carried: it is voiced again (U-27, operator ruling 2026-12-08)."""
         from src.script_library import reuses
         previous = self._previous_run_dir()
         from src.audio_engine import rights_file, voiceover_file
-        if previous is None or not reuses("voice") or voiceover_file(run_dir).exists():
+        if (previous is None or not reuses("voice") or voiceover_file(run_dir).exists()
+                or self._feedback().get("reason") == "voice"):
             return
         from src.checkpoints import Checkpoints
         try:
@@ -1369,6 +1376,7 @@ class PipelineCoordinator:
                 else:
                     self._check_cancel(run_id)
                     vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
+                    self.audio_engine.timing_retries = 0   # one timing retry per voice stage (rc-wordtiming F7)
                     with stage_context("voice"):
                         words = self.audio_engine.generate_narration(
                             raw_narration, vo_path, licensed_only=licensed_req, allow_paid=allow_paid
@@ -3191,6 +3199,7 @@ class PipelineCoordinator:
                                    self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
                                    payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
                     return made
+                self.audio_engine.timing_retries = 0   # one timing retry per voice stage, the re-read too (F7)
                 with stage_context("voice"):
                     words = voice_at(speech_speed)
                     # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
@@ -3207,6 +3216,9 @@ class PipelineCoordinator:
                                                   **({} if v_plan is None else {"plan_status": v_plan}),
                                                   "licensed": self.audio_engine.last_licensed,
                                                   "licence_basis": getattr(self.audio_engine, "last_licence_basis", ""),
+                                                  # takes made again for broken word timings (rc-wordtiming F7)
+                                                  **({"timing_retries": self.audio_engine.timing_retries}
+                                                     if getattr(self.audio_engine, "timing_retries", 0) else {}),
                                                   **({"first_take": self.last_take_band}
                                                      if getattr(self, "last_take_band", None) else {})}), encoding="utf-8")
                 from src.audio_provenance import record_voice
@@ -7293,9 +7305,11 @@ def regeneration_plan(fb: Dict[str, Any]) -> str:
                 "voiceover and music bed carry over.")
     redo = {"pictures": " Redoes the <b>pictures</b>: they are re-planned.",
             "sound": " Redoes the <b>music</b>: a different track is used.",
-            "voice": " The voice is noted for improvement; it is not changed automatically.",
             "other": " Your words are noted for improvement; a script, voiceover or caption problem needs "
                      "them to say so (for example \"the narration repeats\")."}.get(reason, "")
+    if reason == "voice":   # U-27 (operator ruling, 2026-12-08)
+        return ("Keeps the <b>script word for word</b> (if it still passes today's checks). Redoes the <b>voiceover</b>: "
+                "a new take, with new word timings and captions.")
     return ("Keeps the <b>script word for word</b> (if it still passes today's checks), so its voiceover"
             + (" carries" if reason == "sound" else " and music bed carry") + " over." + redo)
 
@@ -7385,7 +7399,8 @@ def rerender_started(db, run_id: str) -> str:
     run = db.get_run(run_id) or {}
     if run.get("status") in ("rejected", "regenerate"):
         return (f"🔁 <b>{html.escape(db.run_label(run_id))}</b> is being made again with the reason you gave, keeping "
-                "its voiceover and accepted motion clips. Its progress shows here, and a new review card comes when it's ready.")
+                "its voiceover (unless the reason was the voice) and accepted motion clips. Its progress shows here, "
+                "and a new review card comes when it's ready.")
     kept = kept_phrase(OUTPUT_DIR / run_id, run) or "what it had made"
     return (f"🔁 <b>{html.escape(db.run_label(run_id))}</b> is being re-rendered, keeping {html.escape(kept)} "
             "(a stage whose inputs changed, or a voiceover outside the length limits, is made again). Its progress shows here.")

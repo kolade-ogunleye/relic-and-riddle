@@ -210,6 +210,7 @@ def test_azure_is_asked_for_riff_48k_pcm_and_written_as_wav(monkeypatch, tmp_pat
             for i, word in enumerate(("Deep", "under")):
                 for fn in self.synthesis_word_boundary.handlers:
                     fn(SimpleNamespace(boundary_type="word", text=word, audio_offset=i * 3_000_000,
+                                       text_offset=ssml.index(word), word_length=len(word),   # in the SSML, as Azure
                                        duration=SimpleNamespace(total_seconds=lambda: 0.3)))
             return SimpleNamespace(get=lambda: SimpleNamespace(reason="done", audio_data=riff))
 

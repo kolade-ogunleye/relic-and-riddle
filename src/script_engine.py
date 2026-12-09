@@ -2108,8 +2108,8 @@ _NOMINAL_SENTENCE_PAUSE_S = 0.55
 
 
 def caption_tokens(narration: str) -> List[str]:
-    """The narration's words as the voice says them and the captions draw them (audio_engine.align_words_with_script's
-    tokens: asides stripped, regal numerals spoken)."""
+    """The narration's words as the voice says them and the captions draw them: asides stripped, regal numerals spoken
+    (audio_engine.align_words_with_script's tokens, which also leave out punctuation-only tokens such as a dash)."""
     return audio_engine.strip_ssml_tags(audio_engine.normalize_speech_text(narration or "")).split()
 
 

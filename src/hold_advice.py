@@ -40,6 +40,8 @@ CREDIT_LINES = "Edit the text or Regenerate: either rewrites the credit lines."
 STORY_REDRAW = ": redraw the Stories)"
 # ... and captions shown faster than they are read (QF-88).
 CAPTION_RATE = "Re-render: the caption timing must hold them longer."
+# ... and word timings no voice could speak (rc-wordtiming): a render keeps the voiceover, so it is voiced again (U-27).
+REVOICE = "Regenerate with the reason Voice: the voiceover is made again."
 
 # src/picture_qa.py, src/audio_qa.py and src/release.py: the picture, sound and colour holds whose remedy is a new
 # render (QF-10, QF-11, QF-88; UI-01h round 2). The found facts and the diagnosis before them are kept word for word.
@@ -111,6 +113,11 @@ PHRASES: dict[str, dict[str, str]] = {
         REVIEW: "A new render must hold them longer: Regenerate makes one.",
         BOOKED: "A new render must hold them longer: a new version is one.",
         FAILED: "A new render must hold them longer.",
+    },
+    REVOICE: {
+        REVIEW: REVOICE,
+        BOOKED: "A new version must be voiced again (reason Voice).",
+        FAILED: "It must be voiced again (reason Voice).",
     },
     BLACK: _render_phrases("check the cut or transition there in a new render"),
     FREEZE: _render_phrases("shorten that shot or give it motion in a new render"),

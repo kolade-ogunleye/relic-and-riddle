@@ -1,7 +1,9 @@
 """Structured shot searches anchored to an explicitly selected Wikidata item."""
 
 import json
+import logging
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import requests
@@ -10,6 +12,7 @@ from . import commons
 
 SHOT_TYPES = {"wide", "interior", "detail", "people-scale", "archival"}
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+log = logging.getLogger(__name__)
 
 
 def quoted(value: str) -> str:
@@ -186,12 +189,17 @@ def require_identity(spec: dict, anchor: dict) -> None:
 # Batch 12-09 (L5): a proposed topic's searches were narrow ("Roman dodecahedron Tongeren ...", which missed the
 # subject) and its title keywords generic ("roman", "bronze": any Roman buckle or spur in the Met's open access
 # answered). A keyword admits every file whose title (a museum's: title or description) contains it
-# (commons.candidates, museum_sources.search_all), so it must name the subject, never its kind.
-KEYWORD_RULE = ("a title keyword names the subject: it is words of the subject's own names (its Wikidata English "
-                "label, its English Wikipedia page title, its native and official names) and carries at least one "
-                "word that is not generic (GENERIC_WORDS) and has four letters or more (two or more characters in a "
-                "script written without spaces); a word of its kind, culture, period, material or setting alone "
-                "admits other subjects' files")
+# (commons.candidates, museum_sources.search_all), so it must name the subject, never its kind. Round 2 (review of
+# 2dc561f1, measured on the 23 approved photo sets): a specific proposed keyword stays even when it is no word of
+# the subject's name (icehouse, pozzolana, dromon), a name keeps the words of its own place (Antikythera mechanism),
+# and a keyword is never one common English word (mechanism, steel, concrete).
+KEYWORD_RULE = ("a title keyword names the subject: the cores of the subject's own names (its Wikidata English label, "
+                "its English Wikipedia page title, its native and official names; generic words trimmed from their "
+                "ends, a single-word core also by its stem) and every proposed keyword that is specific; specific: it "
+                "carries a word that is neither generic (GENERIC_WORDS) nor a word of the subject's setting (city, "
+                "region, country), of four letters or more unless the keyword is a phrase (two or more characters in "
+                "a script written without spaces), and it is not one common English word (common_word) unless that "
+                "word is a proper name of the subject (capitalised in its names)")
 # Words that say what kind of thing a subject is, not which one: alone, a title keyword of these admits every file of
 # that kind. Closed and topic-agnostic: articles and prepositions, descriptors, cultures and periods, materials, kinds
 # of object, building, place and person, and photo words.
@@ -214,10 +222,47 @@ warrior soldier soldiers emperor king queen pharaoh empress dynasty empire kingd
 photo photos image images view detail interior exterior overview aerial panorama
 """.split())
 NAMES_MAX = 4   # the subject's names searched first (its label, its page title, its native and official names)
+PARTS_MAX = 8   # the subject's parts whose names are title keywords (the first PARTS_SEARCHED of them also searched)
+PARTS_SEARCHED = 2
+# Suffixes a single-word core is stemmed by, longest first ("dodecahedron" -> "dodecahedr" admits "dodecahedra",
+# "trepanning" -> "trepan" admits "trepanned skull"); a stem keeps STEM_MIN letters and is no common word.
+STEM_SUFFIXES = ("ations", "ation", "ings", "ing", "ons", "on", "ed", "es", "a", "s")
+STEM_MIN = 6
+_WORD = re.compile(r"[^\W_]+")
+
+
+@lru_cache(maxsize=1)
+def common_words() -> frozenset:
+    """Common English words: the lowercase alphabetic strings of the committed English model's string store
+    (data/nlp/en_core_web_sm/vocab/strings.json: the words of its training text, hash-checked against
+    data/nlp/manifest.json). "steel", "mechanism", "lines" are in it; "dodecahedron", "yakhchal", "trepanning" are
+    not. Proper names are in it too, lowercased ("damascus"): a word capitalised in the subject's own names is its
+    name, never a common word (subject_keywords)."""
+    import hashlib
+
+    from . import config
+    directory = Path(config.PAYOFF_NLP_DIR)
+    path = directory / "vocab" / "strings.json"
+    raw = path.read_bytes()
+    manifest = json.loads((directory.parent / "manifest.json").read_text(encoding="utf-8"))
+    expected = manifest["files"]["vocab/strings.json"]
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("English word list hash mismatch")
+    return frozenset(w for w in json.loads(raw.decode("utf-8")) if w.isalpha() and w.islower() and w.isascii())
+
+
+def _norm(text: str) -> str:
+    """A name or keyword as titles are matched: commons.normalize (hyphens and apostrophes kept, so "Mont-Saint-Michel"
+    and "Xi'an" stay as the titles write them), spaces collapsed."""
+    return " ".join(commons.normalize(text or "").split())
+
+
+def _spans(text: str) -> list[tuple[str, int, int]]:
+    return [(m.group(0), m.start(), m.end()) for m in _WORD.finditer(text)]
 
 
 def _words(text: str) -> list[str]:
-    return re.findall(r"[^\W_]+", commons.normalize(text or ""))
+    return [w for w, _a, _b in _spans(_norm(text))]
 
 
 def _unspaced(word: str) -> bool:
@@ -225,69 +270,106 @@ def _unspaced(word: str) -> bool:
     return any(ord(ch) >= 0x2E80 for ch in word)
 
 
-def setting_words(*places: str) -> frozenset:
-    """The words of the places a subject stands in (its city, region, country): generic for that subject, since
-    they name every other file of the place ("Great Wall of China" is not "china")."""
-    return frozenset(w for place in places for w in _words(place))
+def proper_words(names: list[str]) -> frozenset:
+    """The words capitalised in the subject's own names (Antikythera, Damascus): its names, never common words."""
+    return frozenset(_norm(w) for n in names for w in re.findall(r"[^\W\d_]+", n or "") if w[:1].isupper())
 
 
-def specific_keyword(keyword: str, setting: frozenset = frozenset()) -> bool:
-    """Whether `keyword` names one subject (KEYWORD_RULE): it carries a word that is neither generic nor a word of
-    the subject's `setting`, of four letters or more unless the keyword is a phrase ("qin emperor"; "qin" alone is
-    in too many other titles), or two or more characters of a script written without spaces."""
+def common_word(keyword: str, proper: frozenset = frozenset()) -> bool:
+    """Whether `keyword` is one common English word (common_words) that is no proper name of the subject."""
+    words = _words(keyword)
+    return len(words) == 1 and words[0] in common_words() and words[0] not in proper
+
+
+def specific_keyword(keyword: str, setting: frozenset = frozenset(), proper: frozenset = frozenset()) -> bool:
+    """Whether `keyword` names one subject (KEYWORD_RULE)."""
     words, generic = _words(keyword), GENERIC_WORDS | setting
+    if common_word(keyword, proper):
+        return False
     return any((len(w) >= 2) if _unspaced(w) else (w not in generic and (len(w) >= 4 or len(words) > 1))
                for w in words)
 
 
-def keyword_core(name: str, setting: frozenset = frozenset()) -> str:
-    """A name without the generic and setting words at its ends, as far as it still names one subject ("Mausoleum
-    of Qin Shi Huang" -> "qin shi huang", "Mausoleum of the First Qin Emperor" -> "qin emperor"), else the whole name
-    when it names one ("Great Wall of China" in China; "Pompeii" in Pompeii); "" when nothing does."""
-    words, generic = _words(name), GENERIC_WORDS | setting
-    lead = next((i for i, w in enumerate(words) if w not in generic), len(words))
-    tail = next((i for i in range(len(words), 0, -1) if words[i - 1] not in generic), 0)
-    for a, b in ((lead, tail), (lead, len(words)), (0, tail)):
-        core = " ".join(words[a:b])
-        if core and specific_keyword(core, setting):
-            return core
-    return " ".join(words) if specific_keyword(name) else ""
+def keyword_core(name: str, setting: frozenset = frozenset(), proper: frozenset = frozenset()) -> str:
+    """A name without the generic words at its ends, as far as it still names one subject: "Mausoleum of Qin Shi
+    Huang" -> "qin shi huang", "Roman dodecahedron" -> "dodecahedron"; "Roman concrete" stays whole (never one common
+    word), "Antikythera mechanism" stays whole (a word of its own place stays in its name); "Great Wall of China" in
+    China stays whole (never its setting alone); a proper name of generic words, every word capitalised ("Terracotta
+    Army": Wikidata and Wikipedia write a common noun in lower case), stays whole. The core is a slice of the name as
+    titles are matched (_norm), its hyphens and apostrophes kept. "" when no form names one subject."""
+    text = _norm(name)
+    spans = _spans(text)
+    lead = next((i for i, (w, _a, _b) in enumerate(spans) if w not in GENERIC_WORDS), len(spans))
+    tail = next((i for i in range(len(spans), 0, -1) if spans[i - 1][0] not in GENERIC_WORDS), 0)
+    for a, b in ((lead, tail), (lead, len(spans)), (0, tail), (0, len(spans))):
+        if a < b:
+            core = text[spans[a][1]:spans[b - 1][2]]
+            if specific_keyword(core, setting, proper):
+                return core
+    titled = (name or "").split()
+    if len(titled) > 1 and all(w[:1].isupper() for w in titled if w.lower() not in ("of", "the", "and")) \
+            and not all(w in setting for w in _words(name)):
+        return text
+    return ""
 
 
-def _within(phrase: str, text: str) -> bool:
-    a, b = _words(phrase), _words(text)
-    return bool(a) and any(b[i:i + len(a)] == a for i in range(len(b) - len(a) + 1))
+def stem(core: str) -> str:
+    """A single-word core's stem (STEM_SUFFIXES, a doubled last letter undone: "trepanning" -> "trepan"), or ""."""
+    if len(_words(core)) != 1 or _unspaced(core) or not core.isalpha():
+        return ""
+    for suffix in STEM_SUFFIXES:
+        if core.endswith(suffix) and len(core) - len(suffix) >= STEM_MIN:
+            base = core[:-len(suffix)]
+            if len(base) > STEM_MIN and base[-1] == base[-2] and base[-1] not in "aeiou":
+                base = base[:-1]
+            return base if base not in common_words() else ""
+    return ""
 
 
-def subject_keywords(proposed: list[str], names: list[str], setting: frozenset = frozenset()) -> list[str]:
-    """The title keywords of a subject called `names`, standing in `setting` (setting_words), by KEYWORD_RULE: each
-    name's core, and each `proposed` keyword that is words of a name and specific (or a whole name); a keyword that
-    contains another adds nothing (the title test is a substring test) and is dropped. When every name is generic
-    words ("Terracotta Army"): the first name, whole."""
+def subject_keywords(proposed: list[str], names: list[str], setting: frozenset = frozenset(),
+                     queries: list[str] = ()) -> list[str]:
+    """The title keywords of a subject called `names` (its names, then its parts' names), standing in `setting`
+    (setting_words), by KEYWORD_RULE: each name's core (and a single-word core's stem), and each `proposed` keyword
+    that is specific (a word of the setting may be one: "meybod" for the ice houses of Meybod; never a generic or
+    common word alone). A word capitalised in the names or in the proposed `queries` is a proper name, not a common
+    word ("pantheon" where the searches write "Pantheon Rome"). A keyword that contains another adds nothing (the
+    title test is a substring test) and is dropped. When no name has a core: the first name, whole."""
     names = [n for n in names if _words(n)]
-    whole = {" ".join(_words(n)) for n in names}
-    found = [keyword_core(n, setting) for n in names] + [
-        " ".join(_words(k)) for k in proposed or [] if any(_within(k, n) for n in names)
-        and (specific_keyword(k, setting) or " ".join(_words(k)) in whole)]
+    proper = proper_words([*names, *queries])
+    cores = [keyword_core(n, setting, proper) for n in names]
+    found = [k for c in cores for k in (c, stem(c))] + [
+        _norm(k) for k in proposed or [] if specific_keyword(k, frozenset(), proper)]
     found = [k for k in dict.fromkeys(found) if k]
     if not found and names:
-        found = [" ".join(_words(names[0]))]
+        found = [_norm(names[0])]
     return [k for k in found if not any(o != k and o in k for o in found)]
+
+
+def setting_words(*places: str) -> frozenset:
+    """The words of the places a subject stands in (its city, region, country): a keyword of these (and generic
+    words) alone names every other file of the place ("china" for the Great Wall of China). A setting word inside
+    the subject's own name stays in it ("Antikythera mechanism")."""
+    return frozenset(w for place in places for w in _words(place))
 
 
 def subject_names(title: str) -> dict:
     """The subject an English Wikipedia page is about, from Wikidata: {"qid", "label": its English label, "native":
-    [(name, language)] from its native label (P1705) and official name (P1448)}; {} when the page names no one item
-    (missing, a disambiguation page) or Wikidata did not answer. A redirect resolves (entity_request: normalize=1).
-    English aliases are not names here: an alias can be a description ("Ancient computer")."""
+    [(name, language)] from its native label (P1705) and official name (P1448), "parts": the English labels of its
+    parts (P527)}; {} when the page names no one item
+    (missing, a disambiguation page); {"unchecked": reason} when Wikidata did not answer (logged: the topic can be
+    re-specced; a rate limit is waited out first, commons._get honouring HTTP 429 Retry-After up to a minute). A
+    redirect resolves (entity_request: normalize=1). English aliases are not names here: an alias can be a
+    description ("Ancient computer")."""
     params = entity_request({"wikidata_title": title})
     if not params:
         return {}
     try:
-        entity = _one_entity(commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=30)
-                             .json().get("entities", {}))
-    except Exception:   # noqa: BLE001 - a name lookup never blocks adding a topic: its page title still names it
-        return {}
+        entities = commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=60).json().get("entities", {})
+    except Exception as exc:   # noqa: BLE001 - a name lookup never blocks adding a topic: its page title still names it
+        reason = f"Wikidata did not answer for {title!r} ({type(exc).__name__}: {str(exc)[:160]})"
+        log.warning("Photo search names not checked: %s; the page title alone names the subject", reason)
+        return {"unchecked": reason}
+    entity = _one_entity(entities)
     if not entity:
         return {}
     label = (entity.get("labels", {}).get("en") or {}).get("value") or ""
@@ -300,26 +382,50 @@ def subject_names(title: str) -> dict:
             text, language = " ".join(str(value.get("text") or "").split()), str(value.get("language") or "")
             if 1 < len(text) <= 200 and re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]+)?", language):
                 native.append((text, language))
-    return {"qid": entity["id"], "label": label.strip(), "native": list(dict.fromkeys(native))}
+    out = {"qid": entity["id"], "label": label.strip(), "native": list(dict.fromkeys(native)), "parts": []}
+    # The subject's parts (P527 "has part": the Terracotta Army of the First Emperor's mausoleum, the figures of the
+    # Nazca lines) are named in its photos' titles: their English labels, one more request
+    parts = [claim.get("mainsnak", {}).get("datavalue", {}).get("value", {}) for claim in
+             entity.get("claims", {}).get("P527", []) if claim.get("rank") != "deprecated"]
+    ids = [p["id"] for p in parts if isinstance(p, dict) and re.fullmatch(r"Q[1-9][0-9]*", str(p.get("id", "")))]
+    if ids:
+        try:
+            answer = commons._get(WIKIDATA_API, params={
+                "action": "wbgetentities", "format": "json", "props": "labels", "languages": "en",
+                "maxlag": commons.MAXLAG, "ids": "|".join(ids[:PARTS_MAX])}, timeout=30, max_wait=60).json()
+        except Exception as exc:   # noqa: BLE001 - the subject's own names stand without its parts
+            log.warning("Photo search part names not checked for %r (%s: %s)", title, type(exc).__name__,
+                        str(exc)[:160])
+            out["unchecked"] = f"Wikidata did not answer for the parts of {title!r} ({type(exc).__name__})"
+            return out
+        out["parts"] = [v for e in (answer.get("entities") or {}).values()
+                        if (v := " ".join(str((e.get("labels", {}).get("en") or {}).get("value") or "").split()))]
+    return out
 
 
 def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = ()) -> dict:
     """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
     subject's bare name and its native and official names (subject_names), then the searches proposed; its title
     keywords are subject_keywords of those names in its `places` (city, region, country); its languages are the
-    native names' (query_plan then searches the item's label in them too). Then structured_spec: the shot plan,
+    native names' (query_plan then searches the item's label in them too). When Wikidata did not answer, the spec
+    says so ("names_unchecked": the reason), so the topic can be re-specced. Then structured_spec: the shot plan,
     from the bare name, and the page title."""
     page = " ".join(str(wikipedia_title or "").split())[:200]
     found = subject_names(page) if page else {}
     native = found.get("native") or []
     names = list(dict.fromkeys(n for n in [found.get("label", ""), page, *[t for t, _ in native]] if n))[:NAMES_MAX]
+    parts = list(found.get("parts") or [])[:PARTS_MAX]
     queries: dict[str, str] = {}
-    for q in [*names, *spec.get("queries", [])]:
+    for q in [*names, *parts[:PARTS_SEARCHED], *spec.get("queries", [])]:
         q = " ".join(str(q or "").split())
         if q:
             queries.setdefault(q.casefold(), q)
     out = {**spec, "queries": list(queries.values()),
-           "keywords": subject_keywords(spec.get("keywords") or [], names, setting_words(*places))}
+           "keywords": subject_keywords(spec.get("keywords") or [], [*names, *parts], setting_words(*places),
+                                        queries=list(spec.get("queries") or []))}
+    out.pop("names_unchecked", None)
+    if found.get("unchecked"):
+        out["names_unchecked"] = found["unchecked"]
     languages = [lang for lang in dict.fromkeys(lang for _, lang in native) if lang != "en"]
     if languages:
         out["languages"] = list(dict.fromkeys([*spec.get("languages", []), *languages]))[:4]

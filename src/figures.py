@@ -365,7 +365,10 @@ def parse(text: str) -> list[Figure]:
     while i < len(toks):
         tok = toks[i][0]
         date = next((d for d in dates if d[0] <= toks[i][1] < d[1]), None)
-        if date:   # a date in numerals: its year, a bare figure over the whole date, never a span
+        after = next((k for k in range(i, len(toks)) if toks[k][1] >= date[1]), len(toks)) if date else 0
+        if date and _unit_at(toks, after) is None:
+            # a date in numerals: its year, a bare figure over the whole date, never a span (with a unit after it,
+            # "10/12/1500 people", it is no date: review F5)
             out.append(Figure(lo=date[2], start=date[0], end=date[1], gold=[(date[0], date[1])]))
             while i < len(toks) and toks[i][1] < date[1]:
                 i += 1

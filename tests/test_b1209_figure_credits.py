@@ -81,3 +81,9 @@ def test_a_span_with_a_unit_is_never_paired_with_a_unitless_span():
     payload = {"narration_script": "Dust particles measuring an estimated 8 to 13 micrometres settle in the walls.",
                "caption": "Dust particles in the walls, rooms 9-20."}
     assert figure_gate.contradictions(payload) == []
+
+
+@pytest.mark.parametrize("text, drawn", [("10/12/1500 people", "1500 PEOPLE"), ("3/4/1500 km", "1500 KM")])
+def test_a_numeral_string_followed_by_a_unit_is_no_date(text, drawn):
+    # review F5: the date path never swallows a following unit
+    assert figures.parse(text)[-1].drawn() == drawn

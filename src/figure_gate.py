@@ -87,10 +87,15 @@ def is_credit_line(line: str) -> bool:
 
 
 def without_credits(text: str) -> str:
-    """`text` without its credit and licence lines (is_credit_line)."""
-    if "\n" not in text and not is_credit_line(text):
+    """`text` without its credit and licence lines: the pipeline's own (credits.split_attribution, the one filter
+    the copy checks use) and the story and licence lines (CREDIT_LINE)."""
+    from .credits import split_attribution
+    kept, held = split_attribution(text)
+    lines = kept.splitlines()
+    story = [line for line in lines if CREDIT_LINE.match(line.strip())]
+    if not held and not story:
         return text
-    return "\n".join(line for line in text.splitlines() if not is_credit_line(line))
+    return "\n".join(line for line in lines if line not in story)
 
 
 def _strings(value: Any) -> Iterable[str]:

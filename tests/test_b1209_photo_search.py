@@ -6,6 +6,7 @@ Offline: every Wikidata answer is a recorded shape, served by a mocked commons._
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -41,7 +42,8 @@ def wikidata(monkeypatch):
 
     def get(url, params=None, **kwargs):
         calls.append(dict(params or {}))
-        return _Answer(answers.get((params or {}).get("titles"), MISSING_ANSWER))
+        params = params or {}
+        return _Answer(answers.get(params.get("titles") or "ids:" + str(params.get("ids")), MISSING_ANSWER))
 
     monkeypatch.setattr(commons, "_get", get)
     monkeypatch.setattr(pq, "recorded_anchor", lambda spec: None)
@@ -78,41 +80,97 @@ def test_a_missing_or_disambiguation_title_is_still_refused(wikidata, title, ans
 
 # --------------------------------------------------------------------------------- item 3: the keyword rule
 @pytest.mark.parametrize("keyword, specific", [
-    ("roman", False), ("bronze", False), ("mausoleum", False), ("park", False), ("qin", False),
-    ("terracotta", False), ("first qin emperor", True), ("qin shi huang", True), ("dodecahedron", True),
-    ("petra", True), ("秦始皇陵", True), ("roman bronze", False),
+    ("roman", False), ("bronze", False), ("mausoleum", False), ("park", False), ("qin", False), ("site", False),
+    ("terracotta", False), ("mechanism", False), ("steel", False), ("concrete", False), ("lines", False),
+    ("underground", False), ("first qin emperor", True), ("qin shi huang", True), ("dodecahedron", True),
+    ("icehouse", True), ("meybod", True), ("pozzolana", True), ("秦始皇陵", True), ("roman bronze", False),
 ])
 def test_a_keyword_is_specific_only_when_a_word_names_the_subject(keyword, specific):
     assert pq.specific_keyword(keyword) is specific
+
+
+def test_a_common_word_is_specific_only_as_a_proper_name_of_the_subject():
+    assert not pq.specific_keyword("pantheon")
+    assert pq.specific_keyword("pantheon", proper=pq.proper_words(["Pantheon Rome dome interior"]))
+    assert pq.common_word("steel") and not pq.common_word("damascus steel")
 
 
 @pytest.mark.parametrize("name, setting, core", [
     ("Mausoleum of Qin Shi Huang", (), "qin shi huang"),
     ("Mausoleum of the First Qin Emperor", (), "qin emperor"),
     ("Roman dodecahedron", (), "dodecahedron"),
-    ("Great Wall of China", ("China",), "great wall of china"),   # never the country alone
-    ("Pompeii", ("Pompeii", "Campania", "Italy"), "pompeii"),     # a subject that is its own place
-    ("Terracotta Army", (), ""),
+    # review F2: a word of the subject's own place stays in its name; never one common word
+    ("Antikythera mechanism", ("Antikythera", "Aegean Sea", "Greece"), "antikythera mechanism"),
+    ("Nazca lines", ("Nazca", "Ica", "Peru"), "nazca lines"),
+    ("Derinkuyu underground city", ("Derinkuyu", "Nevşehir / Cappadocia", "Turkey"), "derinkuyu underground"),
+    ("Damascus steel", ("Damascus", "", "Syria"), "damascus steel"),
+    ("Roman concrete", ("Rome", "Lazio", "Italy"), "roman concrete"),
+    ("Great Wall of China", ("", "", "China"), "great wall of china"),   # never the country alone
+    ("Pompeii", ("Pompeii", "Campania", "Italy"), ""),   # its place alone: named by a proposed keyword (below)
+    ("Terracotta Army", (), "terracotta army"),                           # a proper name of generic words
+    ("terracotta army", (), ""),                                          # ... which lower case does not write
+    # review F3: hyphens and apostrophes kept as commons.normalize keeps them in the titles
+    ("Mont-Saint-Michel", ("", "Normandy", "France"), "mont-saint-michel"),
+    ("Xi'an City Wall", ("Xi'an", "Shaanxi", "China"), "xi'an city wall"),
 ])
-def test_a_names_core_drops_kind_and_setting_words_at_its_ends(name, setting, core):
-    assert pq.keyword_core(name, pq.setting_words(*setting)) == core
+def test_a_names_core(name, setting, core):
+    words = pq.setting_words(*setting)
+    assert pq.keyword_core(name, words, pq.proper_words([name])) == core
 
 
-def test_generic_proposed_keywords_are_rejected():
-    # dev: the dodecahedron's "roman" and "bronze" admitted the Met's Roman buckles and spurs
-    kept = pq.subject_keywords(["roman", "dodecahedron", "bronze", "tongeren"], ["Roman dodecahedron"],
-                               pq.setting_words("Tongeren", "Limburg", "Belgium"))
-    assert kept == ["dodecahedron"]
-    assert pq.subject_keywords(["roman", "bronze"], ["Roman dodecahedron"]) == ["dodecahedron"]
-    assert pq.subject_keywords(["terracotta"], ["Terracotta Army"]) == ["terracotta army"]   # all generic: whole
+@pytest.mark.parametrize("name, title", [
+    ("Mont-Saint-Michel", "File:Mont-Saint-Michel at dusk.jpg"),
+    ("Xi'an City Wall", "File:Xi'an City Wall south gate.jpg"),
+])
+def test_a_hyphenated_or_apostrophised_name_admits_its_titles(name, title):
+    (keyword,) = pq.subject_keywords([], [name], pq.setting_words("Xi'an", "France"))
+    pages = [{"title": title}]
+    assert [p["title"] for p in pages if commons.normalize(keyword) in commons.normalize(p["title"])] == [title]
+
+
+@pytest.mark.parametrize("core, stem", [("dodecahedron", "dodecahedr"), ("trepanning", "trepan"),
+                                        ("yakhchal", ""), ("qin shi huang", ""), ("petra", "")])
+def test_a_single_word_core_admits_its_inflections_by_its_stem(core, stem):
+    assert pq.stem(core) == stem
+
+
+def test_generic_proposed_keywords_are_dropped_and_specific_ones_kept_off_name():
+    # review F1: off-name but specific proposals stay (icehouse, meybod); generic ones never (roman, bronze, site)
+    kept = pq.subject_keywords(["yakhchal", "meybod", "icehouse", "persian"], ["Yakhchāl"],
+                               pq.setting_words("Meybod", "Yazd", "Iran"))
+    assert kept == ["yakhchal", "meybod", "icehouse"]
+    assert pq.subject_keywords(["roman", "bronze", "artifact", "site"], ["Roman dodecahedron"]) == ["dodecahedr"]
+
+
+@pytest.mark.parametrize("names, places, proposed, queries, title", [
+    # review F1, the real titles it lost: a specific proposal off the cited page's name, or the name's inflection
+    (["Yakhchāl"], ("Meybod", "Yazd", "Iran"), ["yakhchal", "meybod", "icehouse", "persian"], [],
+     "File:20110102 Ice House (exterior) Meybod Iran.jpg"),
+    (["Trepanning"], ("", "", ""), [], [], "File:Trepanned skull, Neolithic.jpg"),
+    (["Trepanning"], ("", "", ""), ["trephin"], [], "File:Trephined skull of a woman.jpg"),
+    (["Roman dodecahedron"], ("Tongeren", "Limburg", "Belgium"), [], [], "File:Roman dodecahedra (Lyon).jpg"),
+    (["Roman concrete"], ("Rome", "Lazio", "Italy"), ["pantheon"], ["Pantheon Rome dome interior"],
+     "File:Dome Interior of the Pantheon, Rome.jpg"),
+    (["Early thermal weapons"], ("", "", ""), ["skylitzes", "dromon"], [],
+     "File:Greek fire, Madrid Skylitzes.jpg"),
+])
+def test_the_review_titles_are_admitted(names, places, proposed, queries, title):
+    keywords = pq.subject_keywords(proposed, names, pq.setting_words(*places), queries=queries)
+    assert any(k in commons.normalize(title) for k in keywords), keywords
+
+
+def test_a_subject_that_is_its_own_place_is_named_by_its_proposal_or_its_name_whole():
+    setting = pq.setting_words("Pompeii", "Campania", "Italy")
+    assert pq.subject_keywords(["pompeii", "italy"], ["Pompeii"], setting) == ["pompeii"]   # "italy": a common word
+    assert pq.subject_keywords([], ["Pompeii"], setting) == ["pompeii"]
 
 
 def test_the_kept_keywords_admit_the_subject_and_not_its_kind():
     keywords = pq.subject_keywords(["roman", "bronze"], ["Roman dodecahedron"])
-    names = [commons.normalize(k) for k in keywords]
     for title, admitted in (("File:Roman dodecahedron, Tongeren.jpg", True),
+                            ("File:Roman dodecahedra (Lyon).jpg", True),
                             ("Roman bronze belt buckle", False), ("Roman bronze spur", False)):
-        assert any(k in commons.normalize(title) for k in names) is admitted
+        assert any(k in commons.normalize(title) for k in keywords) is admitted
 
 
 # ------------------------------------------------------------------------------- item 3: the new topic's spec
@@ -128,17 +186,33 @@ def test_a_new_topics_searches_start_with_its_bare_and_native_names(wikidata):
     assert spec["keywords"] == ["qin shi huang", "qin emperor", "秦始皇陵"]
     assert spec["languages"] == ["zh"] and spec["wikidata_title"] == "Mausoleum of the First Qin Emperor"
     assert spec["shot_queries"][0]["query"] == "Mausoleum of Qin Shi Huang overview"   # the plan of the bare name
-    assert all(pq.specific_keyword(k) for k in spec["keywords"])
+    assert "names_unchecked" not in spec
 
 
-def test_without_wikidata_the_page_title_is_the_bare_name(monkeypatch):
+def test_the_subjects_parts_are_its_names_too(wikidata):
+    calls, answers = wikidata
+    qin = {**QIN, "claims": {**QIN["claims"], "P527": [{"mainsnak": {"datavalue": {"value": {"id": "Q47672"}}}}]}}
+    answers["Mausoleum of the First Qin Emperor"] = {"entities": {"Q910180": qin}}
+    answers["ids:Q47672"] = {"entities": {"Q47672": {"id": "Q47672", "labels": {"en": {"value": "Terracotta Army"}}}}}
+    spec = pq.new_topic_spec({"queries": [], "keywords": []}, wikipedia_title="Mausoleum of the First Qin Emperor")
+    assert calls[1]["ids"] == "Q47672" and "Terracotta Army" in spec["queries"]
+    assert "terracotta army" in spec["keywords"]
+
+
+def test_without_wikidata_the_spec_says_its_names_were_not_checked(monkeypatch, caplog):
+    waits = []
+
     def down(*a, **k):
-        raise RuntimeError("no network")
+        waits.append(k.get("max_wait"))
+        raise RuntimeError("429 Too Many Requests")
     monkeypatch.setattr(commons, "_get", down)
-    spec = pq.new_topic_spec({"queries": ["Roman dodecahedron Tongeren Gallo-Roman Museum"],
-                              "keywords": ["roman", "dodecahedron", "bronze", "tongeren"]},
-                             wikipedia_title="Roman dodecahedron", places=("Tongeren", "Limburg", "Belgium"))
-    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedron"]
+    with caplog.at_level("WARNING", logger="src.photo_queries"):
+        spec = pq.new_topic_spec({"queries": ["Roman dodecahedron Tongeren Gallo-Roman Museum"],
+                                  "keywords": ["roman", "dodecahedron", "bronze", "tongeren"]},
+                                 wikipedia_title="Roman dodecahedron", places=("Tongeren", "Limburg", "Belgium"))
+    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedr", "tongeren"]
+    assert "Roman dodecahedron" in spec["names_unchecked"] and "names not checked" in caplog.text
+    assert waits == [60]   # a rate limit is waited out (commons._get honours HTTP 429 Retry-After) for up to a minute
     assert "languages" not in spec
 
 
@@ -164,3 +238,54 @@ def test_an_approved_proposal_writes_the_subject_spec(db, tmp_path, monkeypatch,
     spec = json.loads(queries.read_text(encoding="utf-8"))["first_emperor_tomb"]
     assert spec["queries"][:3] == ["Mausoleum of Qin Shi Huang", "Mausoleum of the First Qin Emperor", "秦始皇陵"]
     assert spec["keywords"] == ["qin shi huang", "qin emperor", "秦始皇陵"]   # never "mausoleum", "park", "qin"
+
+
+# ------------------------------------------------------------------ item 3: the 23 approved photo sets (review)
+# Every operator-approved photo set on dev (reviewed credits.json), re-specced offline from its topic's proposed
+# searches and keywords, places and recorded Wikidata answers (tests/fixtures/b1209_l5_photo_sets.json), its kept
+# photos admitted as commons.candidates and museum_sources.search_all admit them.
+SETS = json.loads((Path(__file__).parent / "fixtures" / "b1209_l5_photo_sets.json")
+                  .read_text(encoding="utf-8"))["topics"]
+SCENE_MIN = 9
+# The one set under SCENE_MIN: its two other kept photos are the museum building ("Gallo-Roman Museum of Tongres"),
+# which only a generic keyword ("roman") admitted.
+BELOW = {"roman_dodecahedra": 8}
+
+
+def _respec(monkeypatch, topic):
+    def get(url, params=None, **kwargs):
+        key = params.get("titles") or "ids:" + params["ids"]
+        return _Answer(topic["wikidata"][key])
+    monkeypatch.setattr(commons, "_get", get)
+    return pq.new_topic_spec({"queries": topic["queries"], "keywords": topic["keywords"]},
+                             wikipedia_title=topic["wikipedia_title"], places=tuple(topic["places"]))
+
+
+@pytest.fixture(scope="module")
+def respecced():
+    mp = pytest.MonkeyPatch()
+    try:
+        return {slug: _respec(mp, topic) for slug, topic in SETS.items()}
+    finally:
+        mp.undo()
+
+
+def test_the_approved_sets_are_still_admitted(respecced):
+    admitted = {slug: sum(any(commons.normalize(k) in commons.normalize(title) for k in respecced[slug]["keywords"])
+                          for title in topic["kept"]) for slug, topic in SETS.items()}
+    kept = sum(len(t["kept"]) for t in SETS.values())
+    assert (len(SETS), kept) == (23, 304)
+    assert sum(admitted.values()) >= 0.9 * kept
+    for slug, topic in SETS.items():
+        if len(topic["kept"]) >= SCENE_MIN:
+            assert admitted[slug] >= BELOW.get(slug, SCENE_MIN), slug
+
+
+def test_no_keyword_of_the_approved_sets_is_one_common_word(respecced):
+    for slug, topic in SETS.items():
+        names = [topic["wikipedia_title"]] + [e.get("labels", {}).get("en", {}).get("value", "")
+                                              for a in topic["wikidata"].values() for e in a["entities"].values()]
+        proper = pq.proper_words([*names, *topic["queries"]])
+        for keyword in respecced[slug]["keywords"]:
+            assert not pq.common_word(keyword, proper), (slug, keyword)
+            assert keyword not in {"mechanism", "lines", "underground", "steel", "concrete", "roman", "bronze"}

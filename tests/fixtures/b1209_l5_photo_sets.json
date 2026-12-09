@@ -1,0 +1,3041 @@
+{
+ "_about": "Batch 12-09 L5 round 2: the 23 operator-approved photo sets on dev (reviewed credits.json), each topic's proposed searches and keywords, its places, the Wikidata answers its re-spec reads (trimmed), and the kept photos' titles (a museum row: title and description).",
+ "topics": {
+  "amber_room_heist": {
+   "wikipedia_title": "Amber Room",
+   "places": [
+    "Pushkin",
+    "Pushkin",
+    "Russia"
+   ],
+   "queries": [
+    "Amber Room",
+    "Amber Room Catherine Palace",
+    "Bernsteinzimmer"
+   ],
+   "keywords": [
+    "amber room",
+    "bernsteinzimmer"
+   ],
+   "wikidata": {
+    "Amber Room": {
+     "entities": {
+      "Q157012": {
+       "id": "Q157012",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Amber Room"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "754eb798732dacb45187420a8e3c56c8c5202a4e",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 180516,
+             "id": "Q180516"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q157012$9dc314aa-4982-af47-356a-87498758abf8",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "09ad954c4f8eec6e29e22b7e98fa8e3db7bf3ef5",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 838948,
+             "id": "Q838948"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q157012$e9ef76b9-4f59-e606-e4db-5f1fbf323278",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "d5500a50c16d68546ca87591b6ba322259111a24",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 2037332,
+             "id": "Q2037332"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q157012$9e468ab5-4776-3bbd-7224-8b4efad9080f",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "3c6ba3061f45d96952f73b914d6bf5c873d1f4f1",
+           "datavalue": {
+            "value": {
+             "text": "Янтарная комната",
+             "language": "ru"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q157012$3b2d9fa1-4fef-538a-cbdf-e2b2b4aa9d11",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "de185c50ba51e275d20431f16b04383fdfe73733",
+           "datavalue": {
+            "value": {
+             "text": "Bernsteinzimmer",
+             "language": "de"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q157012$56096a11-4c3f-b19f-72f6-8cf30642f7a5",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Reconstructed Amber Room IMG 6163 12.jpg",
+    "File:Russland - St. Petersburg - Das Bernsteinzimmer - Panoramafoto vom 11.Mai 2012 - The Amber Room panoramic photo from May 11, 2012 - Панорамные фото Янтарная комната с 11 мая 2012 го - panoramio.jpg",
+    "File:Reconstructed Amber Room IMG 6163 11.jpg",
+    "File:Catherine Palace interior - Amber Room (2).jpg",
+    "File:Reconstructed Amber Room IMG 6182 01.jpg",
+    "File:Catherine Palace interior - Amber Room (1).jpg",
+    "File:Reconstructed Amber Room IMG 6222 07.jpg",
+    "File:20230518 Reconstructed Amber Room 12.jpg",
+    "File:20230518 Reconstructed Amber Room 14.jpg",
+    "File:20230518 Reconstructed Amber Room 02.jpg",
+    "File:Reconstructed Amber Room IMG 6182 15.jpg",
+    "File:20230518 Reconstructed Amber Room 08.jpg",
+    "File:20230518 Reconstructed Amber Room 24.jpg",
+    "File:Reconstructed Amber Room IMG 6182 20.jpg",
+    "File:Reconstructed Amber Room IMG 6163 15.jpg",
+    "File:20230518 Reconstructed Amber Room 20.jpg",
+    "File:20230518 Reconstructed Amber Room 09.jpg",
+    "File:Mosaik im Bernsteinzimmer - Mosaic in the Amber Room - Мозаика Янтарной комнаты - panoramio.jpg"
+   ]
+  },
+  "ancient_persian_yakhchals": {
+   "wikipedia_title": "Yakhchāl",
+   "places": [
+    "Meybod",
+    "Yazd",
+    "Iran"
+   ],
+   "queries": [
+    "Meybod Yakhchal Iran",
+    "Yakhchal ice house Yazd",
+    "Kerman Yakhchal exterior"
+   ],
+   "keywords": [
+    "yakhchal",
+    "meybod",
+    "icehouse",
+    "persian"
+   ],
+   "wikidata": {
+    "Yakhchāl": {
+     "entities": {
+      "Q952940": {
+       "id": "Q952940",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "yakhchal"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Edificio en Meybod, Irán, 2016-09-20, DD 45.jpg",
+    "File:Yakhchāl of Kashmar2021-04-05 7.jpg",
+    "File:Edificio en Meybod, Irán, 2016-09-20, DD 46.jpg",
+    "File:Meybod 20.jpg",
+    "File:Meybod 16.jpg",
+    "File:20110102 Ice House (exterior) Meybod Iran.jpg",
+    "File:20110102 Ice House (interior) Meybod Iran.jpg",
+    "File:Irnl120-Meybod-Lodówka.jpg",
+    "File:Irnl122-Meybod-Lodówka.jpg",
+    "File:Irnl125-Meybod-Lodówka.jpg",
+    "File:Irnl121-Meybod-Lodówka.jpg",
+    "File:Irnl123-Meybod-Lodówka.jpg",
+    "File:Irnl118-Meybod-Lodówka.jpg",
+    "File:Irnl127-Meybod-Lodówka.jpg",
+    "File:Yakhchal in Meybod.jpg",
+    "File:Meybod ice house.jpg",
+    "File:Yakhchal-kheshti1.jpg"
+   ]
+  },
+  "antikythera_mechanism": {
+   "wikipedia_title": "Antikythera mechanism",
+   "places": [
+    "Antikythera",
+    "Aegean Sea",
+    "Greece"
+   ],
+   "queries": [
+    "Antikythera mechanism"
+   ],
+   "keywords": [
+    "antikythera"
+   ],
+   "wikidata": {
+    "Antikythera mechanism": {
+     "entities": {
+      "Q182324": {
+       "id": "Q182324",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Antikythera mechanism"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "c9c864916c2f756a3e9303f34b7889d583d8d480",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 220659,
+             "id": "Q220659"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q182324$fdcb5e6c-4c77-f80f-f3c1-cb1a1d7bb5ff",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "00d0b832629f7866279ace0d51f54415db73be1a",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 211586,
+             "id": "Q211586"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q182324$a16e9f42-4960-d295-ccf0-5ec6ae243907",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "e96c0c429495ce854dcdaf836a9fe83c10d90f95",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 5275,
+             "id": "Q5275"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q182324$657723e9-4260-cba1-63bf-b42930a88b10",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Mechanism of Antikythera - Kotsanas' version - back side.jpg",
+    "File:The Antikythera Mechanism (3209890679).jpg",
+    "File:The Antikythera Mechanism (3471976134).jpg",
+    "File:The Antikythera Mechanism (3471171927).jpg",
+    "File:The Antikythera Mechanism (3471978200).jpg",
+    "File:The Antikythera Mechanism (3209887483).jpg",
+    "File:The Antikythera Mechanism (3471987204).jpg",
+    "File:Antikythera.JPG",
+    "File:Ancient Greece Marble from the Antikythera Shipwreck (28220690490).jpg",
+    "File:Ancient Greece Marble from the Antikythera Shipwreck (28426247441).jpg",
+    "File:Ancient Greece Marble from the Antikythera Shipwreck (28472230536).jpg",
+    "File:Ancient Greece Marble from the Antikythera Shipwreck (28426282091).jpg",
+    "File:Ancient Greece Marble from the Antikythera Shipwreck (28426143691).jpg"
+   ]
+  },
+  "damascus_steel_nanotubes": {
+   "wikipedia_title": "Damascus steel",
+   "places": [
+    "Damascus",
+    "Levant",
+    "Syria"
+   ],
+   "queries": [
+    "Damascus steel",
+    "wootz steel",
+    "watered steel",
+    "shamshir",
+    "crucible steel blade"
+   ],
+   "keywords": [
+    "damascus steel",
+    "wootz",
+    "damascene",
+    "watered steel",
+    "shamshir",
+    "crucible steel"
+   ],
+   "wikidata": {
+    "Damascus steel": {
+     "entities": {
+      "Q475736": {
+       "id": "Q475736",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Damascus steel"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "6e9db43ec8d93ddceeff192d43a3607095363373",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 119892838,
+             "id": "Q119892838"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q475736$49967BBB-0E36-47AB-8564-2B7159B567EA",
+          "rank": "normal"
+         }
+        ],
+        "P527": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "66e48d9a023dd029fad41c2df5cd75b04c3b9bd3",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 11427,
+             "id": "Q11427"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q475736$00d76952-4a29-181a-55e6-5c12cc483023",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "ids:Q11427": {
+     "entities": {
+      "Q11427": {
+       "id": "Q11427",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "steel"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "Knife with an Ivory Handle and Qur'anic Inscriptions (The Met 444626) early 19th century, Iran, Hilt: walrus ivory\r\nBlade: watered steel; gold inlay, Islamic Art",
+    "Sword (Shamshir) with Scabbard and Belt (The Met 31130) hilt, scabbard, and belt, early 19th century; blade, A.H. 1162/1748–49 CE, hilt, scabbard, and belt, Indian; blade, northern India, Steel, gold, ivory, wood, enamel, velvet, silver, textile, Arms and Armor",
+    "Sword (Shamshir) (The Met 30975) 19th century, Indian, Steel, agate, Arms and Armor",
+    "Sword (Shamshir) (The Met 30903) 19th century, Persian, Steel, leather, Arms and Armor",
+    "Sword (Shamshir) (The Met 31024) A.H. 1125/ 1713 CE, Indian, Steel, iron, gold, Arms and Armor",
+    "Sword (Shamshir) with Scabbard (The Met 30905) 19th century, Persian, Arms and Armor",
+    "Sword (Shamshir) with Scabbard (The Met 30970) 18th–19th century, Persian, Steel, gold, leather, Arms and Armor",
+    "Saber (Shamshir) with Scabbard (The Met 31128) hilt and scabbard, dated 1819; blade, 18th century, probably Indian; hilt and scabbard, Indian, probably Lucknow, Steel, silver, enamel, ivory, gold, glass, Arms and Armor",
+    "Sword (Shamshir) with Scabbard Chape and Sling Straps (The Met 30986) 19th century, Indian, Steel, gold, enamel, Arms and Armor"
+   ]
+  },
+  "derinkuyu_underground_city": {
+   "wikipedia_title": "Derinkuyu underground city",
+   "places": [
+    "Derinkuyu",
+    "Nevşehir / Cappadocia",
+    "Turkey"
+   ],
+   "queries": [
+    "Derinkuyu underground city",
+    "Derinkuyu tunnel",
+    "Derinkuyu rolling stone door",
+    "Derinkuyu ventilation shaft"
+   ],
+   "keywords": [
+    "derinkuyu"
+   ],
+   "wikidata": {
+    "Derinkuyu underground city": {
+     "entities": {
+      "Q1328958": {
+       "id": "Q1328958",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Derinkuyu underground city"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "3ffc4bb70165aa0082dc73eed668f55cf930e8aa",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 1348073,
+             "id": "Q1348073"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1328958$5189bd55-4eb4-bf8a-cc82-71c2b358f0dd",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4441c653c09b7127b7d39c2f526a738ab5fbd6a9",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 839954,
+             "id": "Q839954"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1328958$6A9AC533-4D5C-405D-A1F4-231FEEB8F4EB",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Derinkuyu Underground City, Nevşehir Province, Turkey - panoramio.jpg",
+    "File:Underground City - Derinkuyu, Nevşehir Province, Turkey - October 5, 2025.jpg",
+    "File:Rolling stone door Derinkuyu.jpg",
+    "File:DERINKUYU UNDERGROUND CITY - panoramio.jpg",
+    "File:Derinkuyu Underground City 9843 Nevit Enhancer.jpg",
+    "File:Derinkuyu Underground City 9831 Nevit Enhancer.jpg",
+    "File:Derinkuyu Underground City 9913 Nevit.jpg",
+    "File:Derinkuyu Underground City 9817 Nevit.jpg",
+    "File:Derinkuyu Underground City 9886 Nevit.jpg",
+    "File:Derinkuyu Underground City 9789 Nevit.jpg",
+    "File:Derinkuyu Underground City 9807 Nevit.jpg"
+   ]
+  },
+  "gobekli_tepe_enclosure_d": {
+   "wikipedia_title": "Göbekli Tepe",
+   "places": [
+    "Şanlıurfa",
+    "Southeastern Anatolia",
+    "Turkey"
+   ],
+   "queries": [
+    "Göbekli Tepe"
+   ],
+   "keywords": [
+    "gobekli"
+   ],
+   "wikidata": {
+    "Göbekli Tepe": {
+     "entities": {
+      "Q214944": {
+       "id": "Q214944",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Göbekli Tepe"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "72c48b93773f65e066fd2017ee07c3ebe3e5d446",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 755017,
+             "id": "Q755017"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q214944$C9A7EEC4-5854-4905-A730-6763056D9584",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "782c6a2965b0fdfc8eec90d863d542d68c6e8b18",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 106491339,
+             "id": "Q106491339"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q214944$02C12DEE-42D4-427E-999F-C1D679FCA324",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "a3aadcc21f03f1ea261c5e66c0a9d07fb565dda5",
+           "datavalue": {
+            "value": {
+             "text": "Göbeklitepe",
+             "language": "tr"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q214944$c7618196-427a-202b-4921-39edf3d49715",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Göbekli Tepe (5).jpg",
+    "File:Göbekli Tepe (1).jpg",
+    "File:Göbekli Tepe (2).jpg",
+    "File:Göbekli Tepe (4).jpg",
+    "File:Göbekli Tepe (3).jpg",
+    "File:The archaeological site of Göbekli Tepe - main excavation area.png",
+    "File:Unique engraving of a female on a stone slab from Göbekli Tepe, Urfa Museum.jpg",
+    "File:Göbeklitepe Ören Yeri 2023.jpg",
+    "File:Göbekli Tepe - landscape.jpg"
+   ]
+  },
+  "gol_gumbaz_whispering_gallery": {
+   "wikipedia_title": "Gol Gumbaz",
+   "places": [
+    "Karnataka",
+    "Karnataka",
+    "India"
+   ],
+   "queries": [
+    "Gol Gumbaz"
+   ],
+   "keywords": [
+    "gol gumbaz",
+    "gol gumbad"
+   ],
+   "wikidata": {
+    "Gol Gumbaz": {
+     "entities": {
+      "Q192295": {
+       "id": "Q192295",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Gol Gumbaz"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "50078869a72d3f2e251fc1666639b361b420e617",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 162875,
+             "id": "Q162875"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q192295$7D54923B-4B29-41AC-8F68-CCB02CA02072",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "d4bd87b862b12d99d26e86472d44f26858dee639",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "f30cbd35620c4ea6d0633aaf0210a8916130469b",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 8447,
+                 "id": "Q8447"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 01.jpg",
+    "File:Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 12.jpg",
+    "File:Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 15.jpg",
+    "File:Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 09.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 12.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 14.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 05.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 10.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 04.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 08.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 07.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 16.jpg",
+    "File:Interior of Gol Gumbaz building in Vijaypura, Karnataka 09.jpg",
+    "File:Mosque in the Gol Gumbaz complex 06.jpg",
+    "File:Mosque in the Gol Gumbaz complex 05.jpg",
+    "File:Mosque in the Gol Gumbaz complex 01.jpg"
+   ]
+  },
+  "greek_fire_siphon": {
+   "wikipedia_title": "Early thermal weapons",
+   "places": [
+    "Constantinople / Istanbul",
+    "Marmara",
+    "Turkey"
+   ],
+   "queries": [
+    "Madrid Skylitzes Greek fire",
+    "Skylitzes Matritensis",
+    "Byzantine dromon",
+    "Byzantine navy"
+   ],
+   "keywords": [
+    "skylitzes",
+    "dromon",
+    "byzantine navy",
+    "byzantine ship",
+    "byzantine fleet"
+   ],
+   "wikidata": {
+    "Early thermal weapons": {
+     "entities": {
+      "Q2609860": {
+       "id": "Q2609860",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "early thermal weapons"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "8ba96e28f5d1508fafc51227a51a5d329d0462fe",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 124078422,
+             "id": "Q124078422"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2609860$72A6CB8D-BEA3-4986-820B-9564FEA3127E",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Greekfire-madridskylitzes1.jpg",
+    "File:MadridSkylitzesFol34v.jpg",
+    "File:Model of a Byzantine warship (dromon) at Athens War Museum on 12 April 2019.jpg",
+    "File:DromonEB01.jpg",
+    "File:Haifa-maritime-museum-Byzantine-Dromon-9c-2.jpg",
+    "File:Haifa-maritime-museum-Byzantine-Dromon-9c-3.jpg"
+   ]
+  },
+  "hal_saflieni_hypogeum": {
+   "wikipedia_title": "Ħal Saflieni Hypogeum",
+   "places": [
+    "Paola",
+    "Southern Harbour",
+    "Malta"
+   ],
+   "queries": [
+    "Hal Saflieni Hypogeum",
+    "Hypogeum Paola Malta"
+   ],
+   "keywords": [
+    "hypogeum",
+    "saflieni"
+   ],
+   "wikidata": {
+    "Ħal Saflieni Hypogeum": {
+     "entities": {
+      "Q755514": {
+       "id": "Q755514",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Hypogeum of Ħal Saflieni"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4441c653c09b7127b7d39c2f526a738ab5fbd6a9",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 839954,
+             "id": "Q839954"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q755514$D89FD230-FBA7-4E32-AE3D-6E69ED061D67",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "954fcb589a6afe6a7672b2c7e36949f403fec4bc",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 665247,
+             "id": "Q665247"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q755514$be6a3460-4eb9-276b-dcad-029425839ceb",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "a651723a324576a205ff5547e319f1e13b8967a0",
+           "datavalue": {
+            "value": {
+             "text": "Ipoġew ta’ Ħal Saflieni",
+             "language": "mt"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q755514$7a930120-44b4-e317-796c-2eccff0bacea",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Hal Saflieni Hypogeum – Middle Level – The Holy of Holies.jpg",
+    "File:Hal Saflieni Hypogeum – Oracle Chamber – The Oracle Hole.jpg",
+    "File:Hal Saflieni Hypogeum – Middle Level – The Central Chamber.jpg",
+    "File:Hal Saflieni Hypogeum – Upper Level.jpg",
+    "File:Hal Saflieni Hypogeum – Middle Level – The Decorated Chamber.jpg",
+    "File:Hal Saflieni Hypogeum – Wall paintings in the Oracle Chamber.jpg",
+    "File:Hypogeum enter.JPG",
+    "File:Richard Ellis, Hal Saflieni Hypogeum (one of the painted rooms).jpg",
+    "File:Richard Ellis, Hal Saflieni Hypogeum (large room with painted ceiling).jpg",
+    "File:Plan des Hypogaeums von Hal Saflieni.png",
+    "File:Richard Ellis, Hal Saflieni Hypogeum (passage in lower storey).jpg"
+   ]
+  },
+  "kailasa_temple_monolith": {
+   "wikipedia_title": "Kailasa Temple, Ellora",
+   "places": [
+    "Aurangabad",
+    "Maharashtra",
+    "India"
+   ],
+   "queries": [
+    "Kailasa temple Ellora",
+    "Ellora Cave 16",
+    "Kailasanatha Ellora"
+   ],
+   "keywords": [
+    "kailasa",
+    "kailash",
+    "ellora"
+   ],
+   "wikidata": {
+    "Kailasa Temple, Ellora": {
+     "entities": {
+      "Q1268562": {
+       "id": "Q1268562",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Kailasa Temple, Ellora"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "a3804907951dad609bd31ac4531c3761df99615c",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 842402,
+             "id": "Q842402"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1268562$453f723f-4ae3-7ece-5a58-9eb97d86b7df",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "542ce521ec853497a7b5746bae64ac58337656d0",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 653208,
+             "id": "Q653208"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1268562$bdc1e94a-431d-38f9-4085-f6f4cbbde996",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Small temple in side the Kailasa Temple, Ellora, cave (16).jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 46.jpg",
+    "File:Ellora Caves, India, Kailasanatha Temple 2.jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (4).jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (7).jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 09.jpg",
+    "File:Ellora Caves, India, Kailash Temple, Majestic Interior.jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (5).jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 10.jpg",
+    "File:Ellora Caves, India, Pillars at Kailasa Temple 2.jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (11).jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 11.jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (10).jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 12.jpg",
+    "File:Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio.jpg",
+    "File:Premises of Cave no 16, Ellora, Maharashtra, India 16.jpg"
+   ]
+  },
+  "lycurgus_cup_nanotech": {
+   "wikipedia_title": "Lycurgus Cup",
+   "places": [
+    "London",
+    "London",
+    "UK"
+   ],
+   "queries": [
+    "Lycurgus Cup"
+   ],
+   "keywords": [
+    "lycurgus cup"
+   ],
+   "wikidata": {
+    "Lycurgus Cup": {
+     "entities": {
+      "Q3000066": {
+       "id": "Q3000066",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Lycurgus Cup"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "9c70a4e5987b32835fc866993d0c8a25ea215c0a",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 448190,
+             "id": "Q448190"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q3000066$64892c7d-4a26-97ac-5973-f3ddcaad0a8b",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "09ad954c4f8eec6e29e22b7e98fa8e3db7bf3ef5",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 838948,
+             "id": "Q838948"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q3000066$3c26b0fc-43a9-3ef0-3938-3157a436991a",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Top view of the famed Lycurgus Cup in the British Museum, showing the glass both green and ruby red.jpg",
+    "File:British Museum The Lycurgus Cup 04 15022019 4330.jpg",
+    "File:Front of 4th century CE Roman Lycurgus Cup, British Museum (1958,1202.1).jpg",
+    "File:British Museum The Lycurgus Cup 02 15022019 4362.jpg",
+    "File:British Museum The Lycurgus Cup 06 15022019 4350.jpg",
+    "File:Lycurgus Cup (British Museum).jpg",
+    "File:Dionysus, Lycurgus Cup (British Museum).jpg",
+    "File:Pan, Lycurgus Cup (British Museum).jpg",
+    "File:British Museum The Lycurgus Cup 07 15022019 4359.jpg",
+    "File:The axe, Lycurgus Cup (British Museum).jpg",
+    "File:Lycurgus Cup red BM MME1958.12-2.1.jpg"
+   ]
+  },
+  "nazca_lines_runway_paradox": {
+   "wikipedia_title": "Nazca lines",
+   "places": [
+    "Nazca",
+    "Nazca",
+    "Peru"
+   ],
+   "queries": [
+    "Nazca lines",
+    "Nazca hummingbird",
+    "Nasca lines aerial",
+    "Nazca geoglyph"
+   ],
+   "keywords": [
+    "nazca line",
+    "nasca line",
+    "geoglyph",
+    "nazca hummingbird",
+    "nazca astronaut",
+    "nazca monkey"
+   ],
+   "wikidata": {
+    "Nazca lines": {
+     "entities": {
+      "Q2620036": {
+       "id": "Q2620036",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Lines"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "a0144c7aaecf8f2f63bb5e9660c8d0fca529ce9d",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 45791,
+             "id": "Q45791"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$ff279e72-4ee5-54c3-7557-ae99b7b09a5e",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "fa278ebfc458360e5aed63d5058cca83c46134f1",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "e4f6d9441d0600513c4533c672b5ab472dc73694",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 328,
+                 "id": "Q328"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4441c653c09b7127b7d39c2f526a738ab5fbd6a9",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 839954,
+             "id": "Q839954"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$8C691272-7DFA-44E3-A8D5-6B10A9F31D96",
+          "rank": "normal"
+         }
+        ],
+        "P527": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "578a58e5cd9b59ee8a8cd910342571b3ed1bacea",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33535336,
+             "id": "Q33535336"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$be9f2103-4fa2-c851-33e1-17be3530b80d",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "29defd5bd7eeb1037ac8a99fc7b9c2a9146a3d58",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33540121,
+             "id": "Q33540121"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$5a532029-43c8-388f-0176-133e0ccde564",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "9da57b91c68c102904ab88083b3efdb1332f14ae",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544197,
+             "id": "Q33544197"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$3c5da7ee-44e1-1270-8123-291506a5b443",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "11240e7fc8a4e1219aa03db7780add53a96da7c7",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33865763,
+             "id": "Q33865763"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$d62487c7-42f3-6153-320d-2739c80a86d1",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "928d4d155263d89604318a427dc41be23558a6f0",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544209,
+             "id": "Q33544209"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$c00927f9-42dd-1d71-9267-94a9a5855e75",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "272bf79c0314fc97760a9833d0f8f077936b2dfc",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33543258,
+             "id": "Q33543258"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$dafb0a74-4a19-746b-8bcb-f2903aba231b",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "34c04afee9fbd125a1c1237153ebef6d4f3d105b",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33543271,
+             "id": "Q33543271"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$162d7268-4f05-78cb-fb16-f1717f026699",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "d615395b206300da8260f8fbcb7292993105d0c2",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544385,
+             "id": "Q33544385"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$5b91246b-4ad8-4b44-f103-5ba6a7d6478b",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "dd06ca2fc2400e2f27602c2495f4adee6f94286c",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544374,
+             "id": "Q33544374"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$33f332ca-416b-5d5a-96b4-7759680eeb64",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "4c7500cdd33b2993657ae20b2c796e719db7d3b8",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544285,
+             "id": "Q33544285"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$d0295aa0-4cd5-973d-9232-acc47668a659",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "140f58b5fecb08e634864adbf69dce85f9e281fb",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33861364,
+             "id": "Q33861364"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$302f47c1-4029-ff93-6882-06f434d3073e",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "ecb68176a41b4cec54b5fbda482d524e77fa54a5",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544306,
+             "id": "Q33544306"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$9b754d15-4dd1-211e-9218-8bf8aae2f0d0",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "36bc3b6155da95aeab50cd2acbd4494dfc2a5e6b",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544256,
+             "id": "Q33544256"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$e18a5c9e-4f9f-db5f-cf05-15186ee36a9c",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "ff5894b2ed475d226505802b02fe080ab0bf4cb8",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544316,
+             "id": "Q33544316"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$1bc053b8-4abd-4cf7-70a4-0670b417a07f",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "5610c10fc30c1d1fa364b7150a57b7f6576d49df",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544325,
+             "id": "Q33544325"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$6376b46a-496c-2ea5-1b75-ce5dee70b0d1",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "278ac9820cc6a45321170ecd66b143ee89702d9c",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 33544174,
+             "id": "Q33544174"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$128e88b5-438b-228d-90a8-ad3814d67975",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "ea925bca408c170c100fb4556797618cb8fdefb4",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 100706577,
+             "id": "Q100706577"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q2620036$456673c6-4498-8868-8ba7-26a47c7f9c43",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "ids:Q33535336|Q33540121|Q33544197|Q33865763|Q33544209|Q33543258|Q33543271|Q33544385": {
+     "entities": {
+      "Q33535336": {
+       "id": "Q33535336",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Condor Geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33540121": {
+       "id": "Q33540121",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Dog geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33544197": {
+       "id": "Q33544197",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Hands geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33865763": {
+       "id": "Q33865763",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca cactus geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33544209": {
+       "id": "Q33544209",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Small Spiral geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33543258": {
+       "id": "Q33543258",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Monkey geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33543271": {
+       "id": "Q33543271",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Tree geoglyph"
+        }
+       },
+       "claims": {}
+      },
+      "Q33544385": {
+       "id": "Q33544385",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Nazca Frigate Bird geoglyph"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Nasca - Colibri - kolibřík - panoramio.jpg",
+    "File:Nazca Lines from 3m in height.JPG",
+    "File:Vessel with hummingbirds, Nasca, Peru, ceramic - Meso-American collection - Peabody Museum, Harvard University - DSC05943.jpg",
+    "File:Nazca Lines Hummingbird.jpg",
+    "File:Nasca - Triangulos - panoramio.jpg",
+    "File:Náhorní plošina Nasca - panoramio (1).jpg",
+    "File:Nasca - Astronaut - panoramio.jpg",
+    "File:Nazca Desert & Ancient Geoglyphs, Peru (33785458554).jpg",
+    "File:04-Nazca Lines-nX-24.jpg",
+    "File:04-Nazca Lines-nX-53.jpg",
+    "File:04-Nazca Lines-nX-21.jpg",
+    "File:04-Nazca Lines-nX-25.jpg",
+    "File:Nazca Lines, Peru (11341383263).jpg",
+    "File:04-Nazca Lines-nX-27.jpg",
+    "File:Nazca lines observation tower.jpg",
+    "File:Nazca Lines, Peru (11341480025).jpg"
+   ]
+  },
+  "odessa_catacombs": {
+   "wikipedia_title": "Odesa",
+   "places": [
+    "Odesa Oblast",
+    "Odesa Oblast",
+    "Ukraine"
+   ],
+   "queries": [
+    "Odessa catacombs",
+    "Odesa catacombs"
+   ],
+   "keywords": [
+    "catacomb"
+   ],
+   "wikidata": {
+    "Odesa": {
+     "entities": {
+      "Q1874": {
+       "id": "Q1874",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Odesa"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "0a76e3fbc0b64c7c63894ae9e20f859141105f47",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 2264924,
+             "id": "Q2264924"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1874$00eb4ac3-4530-8f39-7536-e05365244187",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "1af62c39c83b583e317a43f838058583f06f38aa",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 1549591,
+             "id": "Q1549591"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1874$E9C88755-3F77-445F-935A-5496C7419197",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "ed2c9303b250f39103b301c6d079d6a1505086dd",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 12131624,
+             "id": "Q12131624"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1874$c3fb6b52-426a-c6d3-3ce7-2389a69be82d",
+          "rank": "preferred",
+          "references": [
+           {
+            "hash": "60cce5d0acf0cc060796196012001192a048d885",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "390e3b73e7cd926978cab220968d0e3451cfb814",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 199698,
+                 "id": "Q199698"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "b60c7690e7e64388018b5df2d4707ff9b3fce284",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 200250,
+             "id": "Q200250"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q1874$8a823b7b-45ba-856b-9b2e-cc5c9cc96701",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "677eb88c6b484195bf0a74b2ba4a456b49d9032b",
+           "datavalue": {
+            "value": {
+             "text": "Одеса",
+             "language": "uk"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q1874$9513b5d6-45a9-1bcf-fbe9-fd7773ab79c0",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "288ab581e7d2d02995a26dfa8b091d96e78457fc",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "6a164248fc96bfa583bbb495cb63ae6401ec203c",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 206855,
+                 "id": "Q206855"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         }
+        ],
+        "P1448": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1448",
+           "hash": "a2da1e530703ea559f97a2d3bb3e769aefdbcc77",
+           "datavalue": {
+            "value": {
+             "text": "Одеса",
+             "language": "uk"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q1874$b49c195c-4f2e-07c2-6507-52a7c7e09897",
+          "rank": "preferred",
+          "references": [
+           {
+            "hash": "60cce5d0acf0cc060796196012001192a048d885",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "390e3b73e7cd926978cab220968d0e3451cfb814",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 199698,
+                 "id": "Q199698"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1448",
+           "hash": "44f8aff274730fe428fcb66c1311d097e084905e",
+           "datavalue": {
+            "value": {
+             "text": "Одесса",
+             "language": "ru"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q1874$14a5e782-47b9-338f-773c-199525a36e3a",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1448",
+           "hash": "f98b2f7bcac24174ac6c2d385ae8d144b6da15e1",
+           "datavalue": {
+            "value": {
+             "text": "Одэса",
+             "language": "mdf"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q1874$da988bb5-4c68-a58d-8cc6-543333861220",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "Odessa Catacombs Monument ",
+    "Odesa-Catacombs of Moldovanka-inside-5 ",
+    "Odesa-Odesa catacombs natural monument in 2025-02 ",
+    "Odesa-Odesa catacombs natural monument in 2025-04 ",
+    "Odesa-Odesa catacombs natural monument in 2025-06 ",
+    "Odesa-Odesa catacombs natural monument in 2025-01 ",
+    "Odesa-Catacombs of Moldovanka-inside-4 ",
+    "Odesa-Odesa catacombs natural monument in 2025-07 ",
+    "Odesa-Catacombs of Moldovanka-inside-2 ",
+    "Odesa-Odesa catacombs natural monument in 2025-05 ",
+    "Odesa-Catacombs of Moldovanka-inside-8 ",
+    "Odesa-Catacombs of Moldovanka-entrance hallway-1 ",
+    "Odesa-Catacombs of Moldovanka-entrance "
+   ]
+  },
+  "richat_structure_sahara_eye": {
+   "wikipedia_title": "Richat Structure",
+   "places": [
+    "Adrar Plateau",
+    "Adrar Plateau",
+    "Mauritania"
+   ],
+   "queries": [
+    "Richat Structure",
+    "Eye of the Sahara"
+   ],
+   "keywords": [
+    "richat",
+    "eye of the sahara",
+    "guelb"
+   ],
+   "wikidata": {
+    "Richat Structure": {
+     "entities": {
+      "Q744591": {
+       "id": "Q744591",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Richat Structure"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "8a249bb2a6fa8c2d8e2ca853214ce85faca80ee5",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 631305,
+             "id": "Q631305"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q744591$73D828AD-DCFD-4948-805E-04BB81619818",
+          "rank": "normal"
+         }
+        ],
+        "P527": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "9a5488f6ed48df3de46269db75ca6f5a26265590",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 27731911,
+             "id": "Q27731911"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q744591$d8502616-41cd-9700-1e77-153fbec35518",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "350e8c4bd5d547b9e57cc6563ae78227d4f7776c",
+           "datavalue": {
+            "value": {
+             "text": "قَلْب الرِّيشَات",
+             "language": "ar"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "qualifiers": {
+           "P2440": [
+            {
+             "snaktype": "value",
+             "property": "P2440",
+             "hash": "d1a45d1100f56d4299c0084feaf1ae6b6f613625",
+             "datavalue": {
+              "value": "Qalb ar-Rīšāt",
+              "type": "string"
+             },
+             "datatype": "string"
+            }
+           ]
+          },
+          "qualifiers-order": [
+           "P2440"
+          ],
+          "id": "Q744591$c826f641-40b9-1e95-014e-648a0e5da789",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "ids:Q27731911": {
+     "entities": {
+      "Q27731911": {
+       "id": "Q27731911",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Hofrat Ouadane"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Richat Structure, Mauritania.png",
+    "File:Eye of the Sahara (49141999011).png",
+    "File:Richat Structure S2A 432 crop 10 (32159877843).jpg",
+    "File:Richat Structure S2A 1282 crop 10 (32820057612).jpg",
+    "File:Richat Structure, Mauritania - 6 January 2023 (52616008386).jpg",
+    "File:The \"Eye of the Sahara\" in the African nation of Mauritania (iss069e005536).jpg",
+    "File:The \"Eye of the Sahara\" in the African nation of Mauritania (iss069e005471).jpg",
+    "File:The \"Eye of the Sahara\" in the African nation of Mauritania (iss069e005526).jpg",
+    "File:ISS-59 Richat Structure (2).jpg",
+    "File:ISS-59 Eye of Sahara with the Richat Structure in Mauritania.jpg",
+    "File:ISS-61 Richat Structure (1).jpg",
+    "File:ISS-59 Richat Structure (1).jpg",
+    "File:Richat Structure by Landsat 7.jpg",
+    "File:AS09-19-3050 Richat Structure.jpg",
+    "File:ISS-42 Richat Structure, Eye of the Sahara.jpg",
+    "File:ISS-42 Richat Structure.jpg",
+    "File:ISS-66 Richat structure, Mauritania.jpg",
+    "File:Richat Structure ISS030-E-12516.jpg",
+    "File:Richat Structure from Gemini IV.jpg"
+   ]
+  },
+  "roman_dodecahedra": {
+   "wikipedia_title": "Roman dodecahedron",
+   "places": [
+    "Tongeren",
+    "Limburg",
+    "Belgium"
+   ],
+   "queries": [
+    "Roman dodecahedron Tongeren",
+    "Gallo-Roman dodecahedron bronze",
+    "Roman dodecahedron British Museum",
+    "Roman dodecahedron",
+    "Gallo-Roman dodecahedron museum",
+    "Pentagondodekaeder römisch",
+    "dodécaèdre gallo-romain"
+   ],
+   "keywords": [
+    "dodecahedron",
+    "roman",
+    "bronze",
+    "artifact",
+    "dodecaedre",
+    "dodekaeder",
+    "dodécaèdre",
+    "pentagondodekaeder"
+   ],
+   "wikidata": {
+    "Roman dodecahedron": {
+     "entities": {
+      "Q12566": {
+       "id": "Q12566",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Roman dodecahedron"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Gallo-Roman Museum of Tongres (51233603951).jpg",
+    "File:Bronze dodecahedron.jpg",
+    "File:Roman dodecahedra (Lyon, Mus Gall-Rom).jpg",
+    "File:Gallo-Roman Museum of Tongres (51232900392).jpg",
+    "File:Schwarzenacker Pentagondodekaeder.jpg",
+    "File:Dodécaèdre Romain.jpg",
+    "File:Corbridge Roman Town Museum, The dodecahedron whose function still puzzles - geograph.org.uk - 7849831.jpg",
+    "File:Ancient Roman dodecahedron, Gallo-Roman Museum of Tongeren, Belgium (27543850102).jpg",
+    "File:Roman dodecahedron in Musée gallo-romain de Fourvière.jpg",
+    "File:Musée archeo strasbourg dodecaedres en bronze.JPG"
+   ]
+  },
+  "roman_self_healing_concrete": {
+   "wikipedia_title": "Roman concrete",
+   "places": [
+    "Rome",
+    "Lazio",
+    "Italy"
+   ],
+   "queries": [
+    "Roman concrete",
+    "opus caementicium",
+    "Caesarea Maritima harbour",
+    "Pantheon Rome dome interior",
+    "Trajan's Market Rome concrete vaults",
+    "Baths of Caracalla ruins concrete",
+    "Portus Roman harbour",
+    "Baiae Roman ruins underwater",
+    "pozzolana Pozzuoli",
+    "Pantheon Rome exterior portico"
+   ],
+   "keywords": [
+    "roman concrete",
+    "opus caementicium",
+    "caementicium",
+    "caesarea",
+    "pantheon",
+    "pozzolan",
+    "trajan",
+    "caracalla",
+    "portus",
+    "baiae",
+    "pozzuoli",
+    "pozzolana",
+    "baths of"
+   ],
+   "wikidata": {
+    "Roman concrete": {
+     "entities": {
+      "Q610076": {
+       "id": "Q610076",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Roman concrete"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "7d453981fce3d249c57ac0108f6f54898ac0922f",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 4787070,
+             "id": "Q4787070"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "qualifiers": {
+           "P1056": [
+            {
+             "snaktype": "value",
+             "property": "P1056",
+             "hash": "53a571dd8d5925d643adaa9c87601fa6c7bb8a63",
+             "datavalue": {
+              "value": {
+               "entity-type": "item",
+               "numeric-id": 14752696,
+               "id": "Q14752696"
+              },
+              "type": "wikibase-entityid"
+             },
+             "datatype": "wikibase-item"
+            }
+           ]
+          },
+          "qualifiers-order": [
+           "P1056"
+          ],
+          "id": "Q610076$9acb6c5b-4635-be8f-616a-2949753cc008",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "eef0a075088c5cfaa9cb747de7e56e0f12ae7d07",
+           "datavalue": {
+            "value": {
+             "text": "opus caementicium",
+             "language": "la"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q610076$85ad9779-440c-e452-91a4-770e5db9642d",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Ancient Roman concrete vault.jpg",
+    "File:Roman concrete.jpg",
+    "File:02 Pantheon Dome.jpg",
+    "File:Dome Interior of the Pantheon, Rome.jpg",
+    "File:Rome-Pantheon-Interieur1.jpg",
+    "File:Pantheon (Rome) - Dome interior (11640909363).jpg",
+    "File:Roman Pantheon interior dome intrados, 1892.jpg",
+    "The Pantheon with cutaway showing the interior, from the \"Speculum Romanae Magnificentiae\" (The Met 403234) 16th century, Engraving, Drawings and Prints",
+    "Interior of the Baths at Caracalla (The Met 388425) ca. 1780, Switzerland, Etching, with watercolor and gouache, Drawings and Prints",
+    "File:Relief with Portus August Torlonia Collection MT430 n03.jpg",
+    "File:Pantheon, Roma, LZ, IT.jpg",
+    "Pantheon Rome, from a Series of Prints depicting (reconstructed) Buildings from Roman Antiquity (The Met 744124) Plate ca. 1530–1550, Engraving [moved slightly during printing], Drawings and Prints",
+    "File:Pozzuoli concrete statue.JPG",
+    "The Pantheon, broken away to show the interior, from \"Speculum Romanae Magnificentiae\" (The Met 403182) 1553, Engraving, Drawings and Prints",
+    "View of the Baths of Caracalla (?) in Rome (The Met 376765) late 18th–early 19th century, The Netherlands, Graphite, brown wash, Drawings and Prints",
+    "File:Relief with Portus August Torlonia Collection MT430 n04.jpg",
+    "File:Pantheon (31480247997).jpg",
+    "The Pantheon, from \"Speculum Romanae Magnificentiae\" (The Met 403290) 1649, Engraving; second state of two (Robert-Dumesnil), Drawings and Prints",
+    "Reconstruction of the Pantheon in Rome, seen from the side, cut away to reveal the interior (The Met 399993) 1553, Engraving, Drawings and Prints",
+    "View of ruins, possibly the Baths of Caracalla, from \"The Small book of Roman ruins and buildings\" (Operum antiquorum romanorum) (The Met 397456) 1561, Etching and engraving, Drawings and Prints"
+   ]
+  },
+  "singing_colossi_of_memnon": {
+   "wikipedia_title": "Colossi of Memnon",
+   "places": [
+    "Luxor",
+    "Upper Egypt",
+    "Egypt"
+   ],
+   "queries": [
+    "Colossi of Memnon Luxor",
+    "Colossi of Memnon David Roberts lithograph",
+    "Colossi of Memnon graffiti inscriptions"
+   ],
+   "keywords": [
+    "memnon",
+    "colossi",
+    "amenhotep",
+    "luxor"
+   ],
+   "wikidata": {
+    "Colossi of Memnon": {
+     "entities": {
+      "Q750209": {
+       "id": "Q750209",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Colossi of Memnon"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "0cdb71a40d2b73a24cbaab89733ab0c6c9bd96bd",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 1779653,
+             "id": "Q1779653"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q750209$0340082e-42c0-382a-4f67-4532e24c52f4",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4441c653c09b7127b7d39c2f526a738ab5fbd6a9",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 839954,
+             "id": "Q839954"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q750209$5520EE6E-C92E-4CA1-B646-282634C21447",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "8c9dc3b2619cb3d4178c378597ab3cb284e3d3e1",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 179700,
+             "id": "Q179700"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q750209$A186C172-5C27-4B0B-856A-0C2EA6AF2B62",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "c9c864916c2f756a3e9303f34b7889d583d8d480",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 220659,
+             "id": "Q220659"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q750209$347AF687-C0AD-4A96-B7AE-4B7D007D0B91",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Colossi of Memnon R01.jpg",
+    "Gournah (Thèbes), Colosses (Celui de Droite, Dit de Memnon) (The Met 261839) 1851–52, printed 1853–54, Salted paper print from paper negative, Photographs",
+    "File:Colossal statues of Memnon, seen during the flooding of the Wellcome V0049353.jpg",
+    "File:Colossi of Memnon R02.jpg",
+    "File:Colossi of Memnon, Luxor, Egypt.jpg",
+    "File:Theban region, Colossi of Memnon, 19th century pictures, 1870-1888, photo 5 of 5 - Archivio fotografico Museo Egizio, Turin INV26 009.jpg",
+    "Colosse restauré d' Aménophis III, à Thèbes (Statue vocale ou Colosse de Memnon) (The Met 287139) 1849–50, Salted paper print from paper negative, Photographs",
+    "File:Statues of Memnon at Thebes, during the inundation - David Roberts, R.A. LCCN2002718696.jpg",
+    "File:Colossi of Memnon (1876).jpg",
+    "File:Statues of Memnon Thebes Decr 4th 1838 - David Roberts, R.A. LCCN2002717578.jpg",
+    "File:Colossi of Memnon, Egypt 43.jpg",
+    "File:Colossi of Memnon, Egypt 00.jpg",
+    "File:Colossi of Memnon, Egypt 27.jpg",
+    "File:Colossi of Memnon, Egypt 11.jpg",
+    "File:Colossi of Memnon, Egypt 14.jpg",
+    "File:Colossi of Memnon, Egypt 01.jpg"
+   ]
+  },
+  "toxic_rivers_first_emperor": {
+   "wikipedia_title": "Mausoleum of the First Qin Emperor",
+   "places": [
+    "Xi'an",
+    "Shaanxi Province",
+    "China"
+   ],
+   "queries": [
+    "Mausoleum First Qin Emperor Mount Li",
+    "Mount Li tumulus Xian Shaanxi",
+    "Qin Shi Huang tomb mound",
+    "Mausoleum of Qin Shi Huang",
+    "Terracotta Army pit",
+    "Terracotta Army Xi'an",
+    "Qin Shi Huang tumulus Lintong"
+   ],
+   "keywords": [
+    "mausoleum",
+    "tumulus",
+    "shaanxi",
+    "emperor",
+    "terracotta",
+    "qin",
+    "warriors",
+    "lintong"
+   ],
+   "wikidata": {
+    "Mausoleum of the First Qin Emperor": {
+     "entities": {
+      "Q910180": {
+       "id": "Q910180",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Mausoleum of Qin Shi Huang"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "50078869a72d3f2e251fc1666639b361b420e617",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 162875,
+             "id": "Q162875"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q910180$451e62d5-4dc1-514e-5c13-93ce63841cb5",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "d4bd87b862b12d99d26e86472d44f26858dee639",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "f30cbd35620c4ea6d0633aaf0210a8916130469b",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 8447,
+                 "id": "Q8447"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4441c653c09b7127b7d39c2f526a738ab5fbd6a9",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 839954,
+             "id": "Q839954"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q910180$A00F9D5D-1A01-42DB-8BC3-295BC8D70B08",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "3084a1feb39cc214af79087ea85d031b46101e0e",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 6838244,
+             "id": "Q6838244"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q910180$359cb304-4bfa-9ef7-229e-76b546ae0462",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "114b9a729ce914ba57db7172200ce6d72e7a5956",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 10300916,
+             "id": "Q10300916"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q910180$D5A6F88A-3D39-4A3F-A8E4-DD846F53545E",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "0ee3b3ba1c958f4c3dcba7ed8091fe4b57311348",
+            "snaks": {
+             "P143": [
+              {
+               "snaktype": "value",
+               "property": "P143",
+               "hash": "cb49f6fa327b245e4a5aaf48c44b3f503bcd4265",
+               "datavalue": {
+                "value": {
+                 "entity-type": "item",
+                 "numeric-id": 30239,
+                 "id": "Q30239"
+                },
+                "type": "wikibase-entityid"
+               },
+               "datatype": "wikibase-item"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P143"
+            ]
+           }
+          ]
+         }
+        ],
+        "P527": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P527",
+           "hash": "9c28744e3ec8603ed309501c37fdcafd4581b56a",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 47672,
+             "id": "Q47672"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q910180$530446ae-487d-8351-1a47-b8abfef95a8d",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "cc9ad498d6c0208a53a0257820dccace345bb294",
+           "datavalue": {
+            "value": {
+             "text": "秦始皇陵",
+             "language": "zh"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q910180$43813a5a-4782-902d-c8db-8ac7bfad78b1",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "ids:Q47672": {
+     "entities": {
+      "Q47672": {
+       "id": "Q47672",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Terracotta Army"
+        }
+       },
+       "claims": {}
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:A rank of terracotta soldiers.jpg",
+    "File:Terracotta Army - Pit 2 20240806 03.jpg",
+    "File:Terracotta Army - Pit 1 20240806 06.jpg",
+    "File:Terracotta Army - Pit 2 20240806 22.jpg",
+    "File:Horse burial site at the Tomb of the First Emperor Qin Shi Huang Di, Xi'an, China - panoramio.jpg",
+    "File:Terracotta Army - Pit 1 20240806 15.jpg",
+    "File:Terracotta Army - Pit 1 20240806 05.jpg",
+    "File:A burial site at theTomb of the First Emperor Qin Shi Huang Di, Xi'an, China - panoramio.jpg",
+    "File:Terracotta Army - Pit 3 20240806 03.jpg",
+    "File:Terracotta Army - Pit 2 20240806 18.jpg"
+   ]
+  },
+  "trepanation_miracle": {
+   "wikipedia_title": "Trepanning",
+   "places": [
+    "Ica",
+    "Ica",
+    "Peru"
+   ],
+   "queries": [
+    "trepanation skull",
+    "trepanned skull",
+    "trephination skull",
+    "trepanation"
+   ],
+   "keywords": [
+    "trepan",
+    "trephin"
+   ],
+   "wikidata": {
+    "Trepanning": {
+     "entities": {
+      "Q472953": {
+       "id": "Q472953",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "trepanning"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "4ddae9e55b44ff14bfebaeef4df32b89fd475dcf",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 600236,
+             "id": "Q600236"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q472953$66b41166-40ca-535b-a682-094883c80bf2",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "8e77e50646030e44e1d380d6c776ff29ba5fd233",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 31338769,
+             "id": "Q31338769"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q472953$b9d4e549-4b02-f3ad-2c3c-94c57fadc69e",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Trepanned skull, New Britain Wellcome M0005286.jpg",
+    "File:Diorama showing trephination in Neolithic times, England, 19 Wellcome L0058021.jpg",
+    "File:Stone chisel used for trepanning, New Britain Wellcome M0005285.jpg",
+    "File:Trepanned skull, New Britain Wellcome M0005287.jpg",
+    "File:Trepanned skull, New Britain Wellcome M0005288.jpg",
+    "File:Edinburgh Skull, trepanning showing hole in back of skull Wellcome M0009393.jpg",
+    "File:A human skull showing signs of Trepanning. Wellcome L0035690.jpg",
+    "File:Trephined skull, Neolithic period. Wellcome M0014688.jpg",
+    "File:A human skull showing signs of Trepanning. Wellcome L0035689.jpg",
+    "File:Skull showing square trephining opening Wellcome M0003709.jpg",
+    "File:A human skull showing signs of Trepanning. Wellcome L0035688.jpg",
+    "File:Human skull illustrating different methods of trephination o Wellcome L0058796.jpg",
+    "File:Human skull illustrating different methods of trephination o Wellcome L0058798.jpg",
+    "File:Human skull illustrating different methods of trephination o Wellcome L0058797.jpg",
+    "File:Piece of skull used in a trephination experiment with an obs Wellcome L0058784.jpg"
+   ]
+  },
+  "tunguska_event_1908": {
+   "wikipedia_title": "Tunguska event",
+   "places": [
+    "Siberia",
+    "Siberia",
+    "Russia"
+   ],
+   "queries": [
+    "Tunguska event",
+    "Tunguska 1908",
+    "Tunguska Kulik expedition"
+   ],
+   "keywords": [
+    "tunguska"
+   ],
+   "wikidata": {
+    "Tunguska event": {
+     "entities": {
+      "Q125953": {
+       "id": "Q125953",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Tunguska event"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "b10001b7532a1aa36737e4772c1e58542503ff70",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 179057,
+             "id": "Q179057"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q125953$15a3f848-4e3a-c1bf-2de2-bd73f94d92c5",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Tunguska Ereignis-1.jpg",
+    "File:Moscow State University Tunguska event 2014-01 1389528699.JPG",
+    "File:Moscow State University Tunguska event 2014-01 1389528722.JPG",
+    "File:Moscow State University Tunguska event 2014-01 1389528710.JPG",
+    "File:Tunguska event in east siberia map 2.png",
+    "File:Moscow State University Tunguska event 2014-01 1389528719.JPG",
+    "File:Tunguska event effect areas 3.png",
+    "File:Tunguska explosion effect areas 1.png",
+    "File:Tunguska explosion area map 4.png",
+    "File:Srednesibirskoe ploskogorie vid s reki Tunguska 01.jpg"
+   ]
+  },
+  "unfinished_obelisk_aswan": {
+   "wikipedia_title": "Unfinished obelisk",
+   "places": [
+    "Aswan",
+    "Upper Egypt",
+    "Egypt"
+   ],
+   "queries": [
+    "Unfinished obelisk Aswan"
+   ],
+   "keywords": [
+    "unfinished obelisk"
+   ],
+   "wikidata": {
+    "Unfinished obelisk": {
+     "entities": {
+      "Q735438": {
+       "id": "Q735438",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "unfinished obelisk"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "39a225cf97b6eebf5105a48484b6b38ae83d85cc",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 170980,
+             "id": "Q170980"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q735438$089b4ded-42aa-19c2-f81c-3345ac8ae2c4",
+          "rank": "normal"
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "7dd5920e43bdd731a902824dc3f302fa0dd5d229",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 30620203,
+             "id": "Q30620203"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q735438$18f57fbd-4589-67a3-b5f8-3bcfc987ec5f",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:The Unfinished Obelisk, Aswan, AG, EGY (48027111541).jpg",
+    "File:The Unfinished Obelisk, Aswan, AG, EGY (48027107416).jpg",
+    "File:The Unfinished Obelisk, Aswan, AG, EGY (48027219692).jpg",
+    "File:Unfinished Obelisk - Aswan - Egypt (4058821616).jpg",
+    "File:Unfinished Obelisk - Aswan - Egypt (4058823772).jpg",
+    "File:Unfinished Obelisk - Aswan - Egypt (4058822838).jpg",
+    "File:Unfinished Obelisk - Aswan - Egypt (4058081723).jpg",
+    "File:The largest know ancient obelisk - Unfinished Obelisk would have been 32m. high (14284036359).jpg",
+    "File:Unfinished Obelisk - Aswan - Egypt (4058083713).jpg"
+   ]
+  },
+  "voynich_manuscript": {
+   "wikipedia_title": "Voynich manuscript",
+   "places": [
+    "New Haven",
+    "New Haven",
+    "USA"
+   ],
+   "queries": [
+    "Voynich manuscript"
+   ],
+   "keywords": [
+    "voynich"
+   ],
+   "wikidata": {
+    "Voynich manuscript": {
+     "entities": {
+      "Q179492": {
+       "id": "Q179492",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Voynich manuscript"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "79c2189dab73959fdece09c59f53d621c1aef01d",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 48498,
+             "id": "Q48498"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q179492$AFCB0B8E-031E-46E7-89D7-1FE425197246",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Voynich Manuscript (135).jpg",
+    "File:Voynich manuscript (tail).jpg",
+    "File:Voynich manuscript (head).jpg",
+    "File:Voynich Manuscript (146).jpg",
+    "File:Voynich Manuscript (154).jpg",
+    "File:Voynich Manuscript (150).jpg",
+    "File:Voynich Manuscript (152).jpg",
+    "File:Voynich Manuscript (148).jpg",
+    "File:Voynich Manuscript (142).jpg",
+    "File:Voynich Manuscript (140).jpg",
+    "File:Voynich Manuscript (122).jpg",
+    "File:Voynich Manuscript (66).jpg",
+    "File:Voynich Manuscript (82).jpg",
+    "File:Voynich Manuscript (80).jpg",
+    "File:Voynich Manuscript (56).jpg",
+    "File:Voynich Manuscript (58).jpg",
+    "File:Voynich Manuscript (84).jpg",
+    "File:Voynich Manuscript (133).jpg"
+   ]
+  },
+  "wieliczka_salt_mine": {
+   "wikipedia_title": "Wieliczka Salt Mine",
+   "places": [
+    "Lesser Poland",
+    "Lesser Poland",
+    "Poland"
+   ],
+   "queries": [
+    "Wieliczka salt mine chapel",
+    "Wieliczka Salt Mine",
+    "St. Kinga's Chapel Wieliczka"
+   ],
+   "keywords": [
+    "wieliczka"
+   ],
+   "wikidata": {
+    "Wieliczka Salt Mine": {
+     "entities": {
+      "Q454019": {
+       "id": "Q454019",
+       "labels": {
+        "en": {
+         "language": "en",
+         "value": "Wieliczka Salt Mine"
+        }
+       },
+       "claims": {
+        "P31": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "edb25e1e9a1b134596fa13c2916c4220e76c5f66",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 811165,
+             "id": "Q811165"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q454019$3166E9F2-0516-42A1-9E6A-923192FF9EB1",
+          "rank": "normal",
+          "references": [
+           {
+            "hash": "645dfaf46b1a721cfa37f9b8e0633a25b77ea2d7",
+            "snaks": {
+             "P4115": [
+              {
+               "snaktype": "value",
+               "property": "P4115",
+               "hash": "b10ad776b7e82206de15a54b95c48b4ca1824c33",
+               "datavalue": {
+                "value": "PL.1.9.ZIPOZ.NID_N_12_BL.52694",
+                "type": "string"
+               },
+               "datatype": "external-id"
+              }
+             ],
+             "P813": [
+              {
+               "snaktype": "value",
+               "property": "P813",
+               "hash": "d60e9b42e8f5ee0da030c57a77a5d44a9cf09ca4",
+               "datavalue": {
+                "value": {
+                 "time": "+2025-05-14T00:00:00Z",
+                 "timezone": 0,
+                 "before": 0,
+                 "after": 0,
+                 "precision": 11,
+                 "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+               },
+               "datatype": "time"
+              }
+             ]
+            },
+            "snaks-order": [
+             "P4115",
+             "P813"
+            ]
+           }
+          ]
+         },
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P31",
+           "hash": "65e0ae2c2cec9ad8b1c2ab6f09d33db2bc8c2bdb",
+           "datavalue": {
+            "value": {
+             "entity-type": "item",
+             "numeric-id": 820477,
+             "id": "Q820477"
+            },
+            "type": "wikibase-entityid"
+           },
+           "datatype": "wikibase-item"
+          },
+          "type": "statement",
+          "id": "Q454019$1C96F533-4763-4316-989B-77E1732030B3",
+          "rank": "normal"
+         }
+        ],
+        "P1705": [
+         {
+          "mainsnak": {
+           "snaktype": "value",
+           "property": "P1705",
+           "hash": "0b1912632520126b9749114baa2bcf7466caa502",
+           "datavalue": {
+            "value": {
+             "text": "Kopalnia soli Wieliczka",
+             "language": "pl"
+            },
+            "type": "monolingualtext"
+           },
+           "datatype": "monolingualtext"
+          },
+          "type": "statement",
+          "id": "Q454019$3834a006-4b65-8d32-6642-5c3602ca062c",
+          "rank": "normal"
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   "kept": [
+    "File:Salzbergwerk Wieliczka-40-Kirche-2014-gje.jpg",
+    "File:Wieliczka, St Kingas Chapel (6467348331).jpg",
+    "File:Salzbergwerk Wieliczka-38-Kirche-2014-gje.jpg",
+    "File:Wieliczka - kaplica sw. Kingi - The chapel of st. Kunigund przed 1939 (87073520).jpg",
+    "File:Wieliczka - kaplica sw. Antoniego - The Chapel of St. Anthony 1916-1939 (73474639).jpg",
+    "File:Wieliczka - glowny oltarz w Kaplicy sw. Kingi - Great altar in the chapel of st. Cunegond 1922 (73411892).jpg",
+    "File:Wieliczka Salt Mine (35322151183).jpg",
+    "File:Kopalnia soli Wieliczka 003.JPG",
+    "File:Kopalnia soli Wieliczka (3790545944).jpg",
+    "File:Kopalnia soli Wieliczka 001.JPG",
+    "File:Kopalnia soli Wieliczka 002.JPG"
+   ]
+  }
+ }
+}

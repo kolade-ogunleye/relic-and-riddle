@@ -95,7 +95,7 @@ def test_a_timed_out_reviews_heading_names_its_place_and_run_and_its_body_never_
     db.update_run("run_richat_49", "timeout")
     bot.timeout_notice("run_richat_49")
     heading = heading_of(db, "fail:run_richat_49")
-    assert heading == "⏰ Review timed out · Richat Structure"   # "· run N" goes first: 45 units with it
+    assert heading == f"⏰ Review timed out · Richat Structure · run {db.run_key('run_richat_49')}"
     assert fits(heading)
     body = notes.plain(notes.open_item(db, "fail:run_richat_49")["body"])
     assert body.startswith("No decision came within the review window, so nothing was posted.")
@@ -144,7 +144,7 @@ KINDS = [
      lambda db: (f"⚠️ <b>Review not delivered</b> · {_label(db, 'run_nazca_52')}\n\nApproval is unavailable.",
                  {"group": "needs", "key": "undelivered:run_nazca_52", "run": "run_nazca_52",
                   "subject": db.run_label("run_nazca_52")}),
-     "⚠️ Review not delivered · Nazca Lines"),   # "· run N" goes first: 45 units with it
+     "⚠️ Review not delivered · Nazca Lines · run {run_nazca_52}"),
     ("run interrupted",
      lambda db: (f"⚠️ <b>Run interrupted</b> · {_label(db, 'run_nazca_53')}\n\nIts worker ended.",
                  {"group": "needs", "key": "fail:run_nazca_53", "run": "run_nazca_53"}),
@@ -160,11 +160,11 @@ KINDS = [
     ("preparing the review video",
      lambda db: (f"🎞 <b>Preparing the review video</b> · {_label(db, 'run_richat_49')}\n\nThe review card follows.",
                  {"group": "reviews", "key": "review-video:run_richat_49", "run": "run_richat_49"}),
-     "🎞 Preparing the review video · Richat"),   # 48 with "Structure": the run, then a word goes
+     "🎞 Preparing the review video · Richat Structure"),   # 56 with its run: the run goes
     ("review not sent",
      lambda db: (f"⚠️ <b>Review not sent</b> · {_label(db, 'run_richat_49')}\n\nHTTP 500",
                  {"group": "needs", "key": "review-lost:run_richat_49", "run": "run_richat_49"}),
-     "⚠️ Review not sent · Richat Structure"),   # 45 with its run
+     "⚠️ Review not sent · Richat Structure · run {run_richat_49}"),
     ("topics skipped (a long bold title)",
      lambda db: ("🖼 <b>Topics skipped: not enough photos a video can use</b>\n• The Piri Reis Map of 1513",
                  {"group": "info", "key": "photos-skipped"}),
@@ -258,6 +258,27 @@ def test_short_names_come_from_the_topic(db):
     assert short_title("The Piri Reis Map of 1513") == "Piri Reis Map of 1513"
     assert short_title("Ancient Skull Surgery (Trepanation)") == "Ancient Skull Surgery"
     assert short_title("Great Zimbabwe") == "Great Zimbabwe"
+    # round 1c: a leading framing phrase goes too, so the subject begins with the thing itself
+    assert short_title("The Mystery of Roman Self-Healing Concrete") == "Roman Self-Healing Concrete"
+    assert short_title("The Legend of the Lost City") == "Lost City"
+    assert short_title("Secret of Sigiriya") == "Sigiriya"
+    assert short_title("The Dyatlov Pass Mystery") == "Dyatlov Pass Mystery"   # only a leading phrase
+    assert short_title("The Story") == "Story"   # nothing after the phrase: the title stays
+
+
+def test_the_heading_room_keeps_the_run_with_most_events(db):
+    """Round 1c: HEADING_ROOM 48 (with "① " under two phone lines of about 34) keeps "run N" with the review events
+    and a long-titled topic is cut only after its run goes, never to a framing phrase ("Mystery of Roman")."""
+    assert notes.HEADING_ROOM == 48
+    run = "run_richat_49"
+    for title, emoji in (("Review timed out", "⏰"), ("Review not sent", "⚠️"), ("Review waiting", "🎬")):
+        item = {"emoji": emoji, "title": title, "subject": db.run_name(run), "run_id": run}
+        heading = notes.plain(notes._heading(item, lambda r: "49"))
+        assert heading.endswith("Richat Structure · run 49") and fits(heading), heading
+    from src.db import short_title
+    item = {"emoji": "🔁", "title": "Failed after rendering",
+            "subject": short_title("The Mystery of Roman Self-Healing Concrete"), "run_id": run}
+    assert notes.plain(notes._heading(item, lambda r: "47")) == "🔁 Failed after rendering · Roman Self-Healing"
 
 
 def test_the_posting_receipt_is_headed_by_the_short_name_not_the_hook(db, monkeypatch):

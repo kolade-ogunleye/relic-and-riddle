@@ -59,10 +59,12 @@ class QueueEmpty(RuntimeError):
 
 
 def short_title(title: str) -> str:
-    """A topic's title as a notice heading names it: no leading article, subtitle or bracket ("The Richat Structure:
-    The Eye of the Sahara" -> "Richat Structure", "The Piri Reis Map of 1513" -> "Piri Reis Map of 1513")."""
+    """A topic's title as a notice heading names it: no leading article, framing phrase, subtitle or bracket ("The
+    Richat Structure: The Eye of the Sahara" -> "Richat Structure", "The Mystery of Roman Self-Healing Concrete" ->
+    "Roman Self-Healing Concrete"), so it begins with the thing itself."""
     name = re.split(r":| \(", str(title or ""))[0].strip()
-    return re.sub(r"^(the|a|an) ", "", name, flags=re.IGNORECASE) or str(title or "")
+    name = re.sub(r"^(the|a|an) ", "", name, flags=re.IGNORECASE)
+    return re.sub(r"^(mystery|secret|story|legend|riddle|enigma) of (the )?", "", name, flags=re.IGNORECASE) or name
 
 
 def _now() -> str:

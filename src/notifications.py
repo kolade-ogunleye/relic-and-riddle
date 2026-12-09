@@ -38,8 +38,8 @@ TEXT_LIMIT = 4096
 TITLE_LIMIT = 40           # a title shows whole on the list
 # A list heading's room, in Telegram's visible units (tg_len): icon, event, short subject and run, never an ellipsis
 # (rc-notehead). The phone shows about 34 of them a line after the item's number, so a heading takes one or two
-# lines; the longest the design names, "🎬 Review waiting · Nazca Desert · run 53", is 41.
-HEADING_ROOM = 44
+# lines (48 + "① " is under two of them), and "run N" stays with most events (rc-notehead round 1c).
+HEADING_ROOM = 48
 LINES_LIMIT = 140          # the two plain lines under a title on the list
 QUOTE_LIMIT = 1200         # a reason a sender quotes whole in one notice (main, posting_view sizing)
 BODY_ROOM = 2800          # displayed characters of an item's body one item page shows; a longer body is paged

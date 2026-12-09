@@ -476,8 +476,8 @@ def assessment_text(a: dict[str, Any]) -> str:
 def audit_totals(db, run_ids: list[str], since: str) -> dict[str, Any] | None:
     """The card checks over `run_ids` (the window's runs), from the stored records: {"findings" (each run's latest
     stored attempt's list, retired ones left out), "legacy" (card findings filed since `since` before attempts were
-    stored), "checked", "no_cards", "unavailable", "not_recorded"}. None when the records cannot be read (said as
-    unavailable, never as clean)."""
+    stored), "checked", "no_cards", "unavailable", "not_recorded", "not_recorded_runs" (their ids)}. None when the
+    records cannot be read (said as unavailable, never as clean)."""
     try:
         ensure_schema(db)
         assessed = {rid: audit_assessment(db, rid) for rid in run_ids}
@@ -492,7 +492,8 @@ def audit_totals(db, run_ids: list[str], since: str) -> dict[str, Any] | None:
             "checked": sum(1 for s in states.values() if s in (CLEAN, FOUND)),
             "no_cards": sum(1 for s in states.values() if s == "no_cards"),
             "unavailable": sum(1 for s in states.values() if s == "unavailable"),
-            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED)}
+            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED),
+            "not_recorded_runs": [rid for rid, s in states.items() if s == NOT_RECORDED]}
 
 
 def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:

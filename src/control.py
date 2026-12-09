@@ -890,11 +890,13 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         text += f" · median {statistics.median(lengths):.0f} min"
     if unreadable:
         text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
-    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued")]
-    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since))
+    # a run waiting for review has not ended: its checks are recorded once the review is decided (the Reel's
+    # _produce_and_publish includes the wait), so it was counted "not recorded" while it waited (batch 2026-12-09)
+    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued", "pending_approval")]
+    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since), lambda r: f"#{db.run_key(r)}")
 
 
-def card_checks_line(totals: dict[str, Any] | None) -> str:
+def card_checks_line(totals: dict[str, Any] | None, name: Callable[[str], str] | None = None) -> str:
     """QF-208: the window's card checks from their stored records, each state said as itself: findings filed,
     runs checked, runs with no card evidence, checks unavailable, runs ended before checks were recorded. Never
     "clean" for missing or unreadable evidence."""
@@ -914,7 +916,10 @@ def card_checks_line(totals: dict[str, Any] | None) -> str:
     if totals["no_cards"]:
         parts.append(f"{totals['no_cards']} without cards")
     if totals["not_recorded"]:
-        parts.append(f"{totals['not_recorded']} not recorded")
+        # batch 2026-12-09: a bare "3 not recorded" did not say which runs (to open them in Recent runs)
+        runs = totals.get("not_recorded_runs") or []
+        named = ", ".join(name(r) for r in runs[:4]) + (", …" if len(runs) > 4 else "") if name and runs else ""
+        parts.append(f"{totals['not_recorded']} not recorded" + (f" ({named})" if named else ""))
     if totals.get("legacy"):
         parts.append(f"{totals['legacy']} filed before checks were stored")
     if parts == ["card checks"]:

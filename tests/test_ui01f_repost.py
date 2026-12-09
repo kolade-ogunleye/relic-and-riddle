@@ -495,14 +495,21 @@ def test_a_review_delivered_during_a_re_post_shows_on_the_new_copy(db, tmp_path,
     bot, chat = full_layout(db, tmp_path, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "rev2")
     real = bot.layout.repost._swap
+    threads: list[threading.Thread] = []
 
     def swap(plan, sent):
+        # The delivery starts mid-swap and waits on the layout lock the re-post holds; joining it here could only
+        # time out, and the thread then finished after the test, sometimes past its teardown (CI: the real-API guard)
         t = threading.Thread(target=lambda: deliver(bot, db, root, payload, "rev2"), daemon=True)
+        threads.append(t)
         t.start()
-        t.join(10)
+        t.join(0.5)
         return real(plan, sent)
     monkeypatch.setattr(bot.layout.repost, "_swap", swap)
     bot.layout.rebuild()
+    for t in threads:   # the delivery ends inside the test, with its fakes still in place
+        t.join(30)
+        assert not t.is_alive()
     from src.telegram_layout import slot_message
     mid = slot_message(db, "review")
     keyboard = json.loads(chat.messages[mid].get("reply_markup") or "{}").get("inline_keyboard", [])

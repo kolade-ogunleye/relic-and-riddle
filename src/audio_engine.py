@@ -393,20 +393,41 @@ def clip_boundaries(ssml: str, boundaries: list[tuple[str, float, float, int, in
     words. An anchored boundary (_anchored) keeps only the words before the next anchored boundary's offset: one may
     not claim text a later boundary reports (run #54: a boundary whose text ran from "to" in "145,000 to 29,000" to
     the end of the script, 28 words squashed into 0.26 s, and the tail then came again with its real timings). Tags
-    in between are not words. A boundary that is not anchored is left whole: the 1:1 check decides on it."""
+    in between are not words. A boundary that is not anchored (offset -1: Azure reports it for the word before a
+    <break>, with the rest of the script as its text, runs #54 and #57) keeps its words up to where the next
+    boundary's first word begins in its text; when that word is not in it, it is left whole and the 1:1 check
+    decides on it."""
     sure = [_anchored(ssml, text, offset, length) for text, _, _, offset, length in boundaries]
-    if not all(sure):
-        log.warning("%d of %d Azure word boundaries do not point at their word; those are not clipped.",
-                    sure.count(False), len(sure))
     words: Words = []
+    unclipped = 0
     for i, (text, start, dur, offset, _) in enumerate(boundaries):
         later = next((b[3] for b, ok in zip(boundaries[i + 1:], sure[i + 1:], strict=True) if ok and b[3] > offset),
                      None)
         if sure[i] and later is not None:
             room = len(strip_ssml_tags(ssml[offset:later]).split())
             text = " ".join(text.split()[:max(1, room)])
+        elif not sure[i] and len(text.split()) > 1:
+            text, clipped = _clip_to_next(text, boundaries[i + 1][0] if i + 1 < len(boundaries) else "")
+            unclipped += not clipped
         words.extend(split_boundary(text, start, dur))
+    if unclipped:
+        log.warning("%d of %d Azure word boundaries do not point at their word and could not be clipped.",
+                    unclipped, len(boundaries))
     return words
+
+
+def _clip_to_next(text: str, following: str) -> tuple[str, bool]:
+    """An unanchored boundary's words before the first place the next boundary's first word begins (compared
+    without punctuation or case, never at its own first word); (text, False) when that word is not in it."""
+    def bare(s: str) -> str:
+        return re.sub(r"[^\w]", "", s.lower())
+    parts = text.split()
+    first = bare((following.split() or [""])[0])
+    if first:
+        for k in range(1, len(parts)):
+            if bare(parts[k]) == first:
+                return " ".join(parts[:k]), True
+    return text, False
 
 
 class WordTimingError(RuntimeError):
@@ -431,6 +452,7 @@ def align_words_with_script(script_text: str, timed_words: Words) -> Words:
     def bare(s: str) -> str:
         return re.sub(r"[^\w]", "", s.lower())
     said = [bare(t) for t in tokens]
+    timed = _join_compounds(said, timed, bare)
     ops = difflib.SequenceMatcher(None, said, [bare(w.get("word", "")) for w in timed], autojunk=False).get_opcodes()
     off = next((op for op in ops if op[2] - op[1] != op[4] - op[3]), None)
     if off:
@@ -450,6 +472,36 @@ def align_words_with_script(script_text: str, timed_words: Words) -> Words:
             raise WordTimingError(f"the word timings are broken at {_clock(w['start'])}, around "
                                   f"\"{' '.join(x['word'] for x in out[max(0, k - 1):k + 1])}\" (a word with no "
                                   "duration, or out of time order)")
+    return out
+
+
+def _join_compounds(said: list[str], timed: Words, bare) -> Words:
+    """Timed words a voice split out of one script word ("Arab–Byzantine" timed as "Arab" and "Byzantine": Azure and
+    edge-tts both do, run #57) joined back into one, from the first part's start to the last part's end. The walk is
+    in step with the script: a timed word equal to the script word at its place is that word; only a run of timed
+    words that, compared without punctuation, makes up exactly the script word at its place is joined. At the first
+    place neither holds, the words are returned as timed and the 1:1 check names where they part."""
+    heard = [bare(w.get("word", "")) for w in timed]
+    out: Words = []
+    i = j = 0
+    while j < len(timed):
+        if i < len(said) and heard[j] == said[i]:
+            out.append(timed[j])
+            i += 1
+            j += 1
+            continue
+        joined, k = "", j
+        while i < len(said) and k < len(timed) and len(joined) < len(said[i]) and said[i].startswith(joined + heard[k]):
+            joined += heard[k]
+            k += 1
+        if i < len(said) and k - j > 1 and joined == said[i]:
+            first, last = timed[j], timed[k - 1]
+            out.append(dict(first, word=" ".join(w.get("word", "") for w in timed[j:k]),
+                            dur=max(first.get("dur", 0), last["start"] + last.get("dur", 0) - first["start"])))
+            i += 1
+            j = k
+            continue
+        return timed   # out of step here: the 1:1 check names where, on the words as timed
     return out
 
 

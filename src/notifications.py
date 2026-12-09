@@ -224,10 +224,10 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
 
 
 def run_labelled(db, run: str, subject: str) -> bool:
-    """Whether `subject` only names its run: empty, or the run's label ('"<hook>" (<place>) · <date>'), its date in
-    whichever zone it was written in."""
-    label = db.run_label(run)
-    return not subject or subject.startswith(label.rpartition(" · ")[0] or label)
+    """Whether `subject` only names its run: empty, or exactly the run's label ('"<hook>" (<place>) · <date>'), its
+    date in whichever zone it was written in; a suffix ("· TikTok") is the sender's and is kept."""
+    undated = lambda t: re.sub(r" · \d\d [A-Z][a-z]{2} \d\d:\d\d$", "", t)   # noqa: E731
+    return not subject or undated(subject) == undated(db.run_label(run))
 
 
 def auto_key(title: str, subject: str = "", run: str | None = None) -> str:
@@ -936,26 +936,15 @@ def _meta(item: dict[str, Any], now: float) -> str:
 
 def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> str:
     """The item's emoji, bold event, short subject and run ("🎬 Review waiting · Nazca Lines · run 53"), within
-    `room` visible units (rc-notehead; QF-216: an uncapped subject pushed a list page past the transport's cut). Too
-    long: the run goes first; then the run's place when it fits whole (shown_items sets it); then the subject cut
-    at words, never below two content words; then the event's last words. Never an ellipsis, never a word cut."""
+    `room` visible units (rc-notehead; QF-216: an uncapped subject pushed a list page past the transport's cut): the
+    first that fits of subject and run, subject, subject cut at words (two content words at least), the run's place
+    whole (shown_items sets it), then the event alone. Never an ellipsis, never a word cut."""
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
     title, subject, place = item["title"], str(item.get("subject") or ""), str(item.get("place") or "")
     run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
-    fits = lambda event, *tail: tg_len(" · ".join([lead + event, *[t for t in tail if t]])) <= room   # noqa: E731
-    if fits(title, subject, run):
-        tail = [subject, run]
-    elif fits(title, subject) or not subject:
-        tail = [subject]
-    elif place and fits(title, place):
-        tail = [place]
-    else:
-        subject = subject.replace('"', "")   # a quoted name cut at words is never left open
-        cut = words_within(subject, lambda t: fits(title, t), least=2)
-        while not cut and len(title.split()) > 1:
-            title = words_within(title, lambda t: len(t) < len(title))
-            cut = words_within(subject, lambda t: fits(title, t), least=2)
-        tail = [cut]
+    fits = lambda *tail: tg_len(" · ".join([lead + title, *[t for t in tail if t]])) <= room   # noqa: E731
+    tail = next((t for t in ([subject, run], [subject], [words_within(subject, fits, least=2)], [place])
+                 if any(t) and fits(*t)), [])
     return html.escape(lead) + f"<b>{html.escape(title)}</b>" + "".join(f" · {html.escape(t)}" for t in tail if t)
 
 

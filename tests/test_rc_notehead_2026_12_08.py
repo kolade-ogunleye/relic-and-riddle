@@ -349,11 +349,13 @@ def _gate(db, monkeypatch, run):
 
 
 @pytest.mark.parametrize("topic, expected", [
-    ("claw_of_archimedes", "⛔ Blocked at the release gate · Syracuse"),          # 50 with the title: the place
-    ("thonis_heracleion", "⛔ Blocked at the release gate · Abukir Bay"),
-    ("piri_reis_1513_map", "⛔ Blocked at the release gate · Topkapi Palace"),
+    ("claw_of_archimedes", "⛔ Blocked at the release gate · Syracuse"),   # 50 with the title, "Claw" one word
+    ("thonis_heracleion", "⛔ Blocked at the release gate · Sunken City"),
+    ("piri_reis_1513_map", "⛔ Blocked at the release gate · Piri Reis Map"),
 ])
-def test_f2_a_title_that_would_be_cut_gives_way_to_its_place(long_db, monkeypatch, topic, expected):
+def test_r3_the_title_cut_at_words_comes_before_the_place(long_db, monkeypatch, topic, expected):
+    """Round 3 (lander ruling): one list, the first that fits: title and run, title, title cut at words (two content
+    words), the place whole, the event alone."""
     heading = _gate(long_db, monkeypatch, f"run_{topic}")
     assert heading == expected and fits(heading)
 
@@ -366,16 +368,15 @@ def test_f2_the_platform_is_the_events_and_never_cut(long_db):
         db.add_scheduled_post(run, kind, "2026-12-08T12:00:00+00:00", [], status="unknown")
     notice_conditions.sync(db)
     shown = sorted(h for h in headings(db) if "did it post?" in h)
-    assert shown == ["⚠️ Photo card: did it post? · Abukir Bay", "⚠️ TikTok: did it post? · Abukir Bay"]
+    assert shown == ["⚠️ Photo card: did it post? · Sunken City", "⚠️ TikTok: did it post? · Sunken City"]
     assert all(fits(h) for h in shown)
 
 
-def test_f2_a_cut_keeps_two_content_words_then_the_event_gives_way():
-    """Topic-agnostic: no place, a subject whose two first words do not fit after the event: the event's last
-    words go (never to a joining word), never the subject below two content words."""
+def test_r3_no_two_content_words_and_no_place_leave_the_event_whole():
+    """Topic-agnostic: the event is never trimmed ("🎞 Preparing · …" lost its meaning); with no cut of two content
+    words and no place it stands alone."""
     item = {"emoji": "🎞", "title": "Preparing the review video", "subject": "Thonis-Heracleion Sunken Harbour City"}
-    heading = notes.plain(notes._heading(item))
-    assert heading == "🎞 Preparing · Thonis-Heracleion Sunken Harbour" and fits(heading)
+    assert notes.plain(notes._heading(item)) == "🎞 Preparing the review video"
     item = {"emoji": "⛔", "title": "Blocked at the release gate", "subject": "Underground City of Derinkuyu"}
     assert notes.plain(notes._heading(item)) == "⛔ Blocked at the release gate · Underground City"
 
@@ -435,3 +436,30 @@ def test_f4_items_stored_before_read_in_the_new_form_without_a_rewrite(db):
     assert float(item["updated_at"]) == pytest.approx(now) and not item["push_pending"]
     assert "🖼 Photos not ready · Piri Reis Map of 1513" in headings(db)
     assert all("…" not in h and fits(h) for h in headings(db))
+
+
+def test_r3_two_timed_out_reviews_name_no_topic_and_are_not_said_again(long_db, monkeypatch):
+    """R2-2: one timed-out review, then two, through the real sync: the count kept the first run, so it read
+    "2 reviews timed out · Claw of Archimedes" and was posted again on every sync."""
+    db, late = long_db, ["run_claw_of_archimedes"]
+    monkeypatch.setattr(db, "timed_out_reviews", lambda: [{"run_id": r} for r in late])
+    notice_conditions.sync(db)
+    assert heading_of(db, "cond:timed-out") == f"⏰ Review timed out · Claw of Archimedes · run {db.run_key(late[0])}"
+    late.append("run_dyatlov")
+    notice_conditions.sync(db)
+    item = notes.open_item(db, "cond:timed-out")
+    assert heading_of(db, "cond:timed-out") == "⏰ 2 reviews timed out" and not item["run_id"]
+    assert notice_conditions.sync(db, time.time() + 20)["updated"] == 0
+    assert notes.open_item(db, "cond:timed-out")["updated_at"] == item["updated_at"]
+
+
+def test_r3_a_subject_only_names_its_run_when_it_is_exactly_its_label(db):
+    """R2-3: the label matched by its start, so a sender's "<label> · TikTok" lost "TikTok" to the short name."""
+    label = db.run_label("run_nazca_53")
+    undated = label.rpartition(" · ")[0]
+    assert notes.run_labelled(db, "run_nazca_53", label) and notes.run_labelled(db, "run_nazca_53", "")
+    assert notes.run_labelled(db, "run_nazca_53", f"{undated} · 07 Dec 23:15")   # written in another zone
+    assert not notes.run_labelled(db, "run_nazca_53", f"{undated} · TikTok")
+    assert not notes.run_labelled(db, "run_nazca_53", f"{label} · TikTok")
+    notes.post(db, notes.INFO, "", "Posted", subject=f"{undated} · TikTok", run="run_nazca_53")
+    assert [i["subject"] for i in notes.open_items(db)] == [f"{undated} · TikTok"]

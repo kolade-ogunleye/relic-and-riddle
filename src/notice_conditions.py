@@ -120,7 +120,7 @@ def _timed_out(db) -> list[dict[str, Any]]:
                             "Resend for review brings its card back, with its decision buttons.",
                     "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
     elif timed_out:
-        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰",
+        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": "",
                     "title": "Review timed out" if len(timed_out) == 1 else f"{len(timed_out)} reviews timed out",
                     "subject": db.run_name(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
                     "body": "Nothing was posted; the render is kept. Resend it from 🎬 Reviews: its card comes back with "
@@ -392,7 +392,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
             # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
             # without ringing and without moving the item up the list
             notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
-                       actions=c["actions"], run=c.get("run"), replace=True, now=now, ring=False,
+                       actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=False,
                        alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True)
             counts["updated"] += 1
             continue
@@ -401,7 +401,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         rose = bool(last and last["state"] == notes.OPEN and int(c.get("count") or 1) > int(last.get("cond_count") or 0))
         ring = None if not last or last["state"] != notes.OPEN else rose
         notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
-                   actions=c["actions"], run=c.get("run"), replace=True, now=now, ring=ring,
+                   actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=ring,
                    alert=c.get("alert"), cond_count=int(c.get("count") or 1))
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():

@@ -17,16 +17,19 @@ MEASUREMENT_UNITS = (
     r"years?|centuries|millennia|degrees?|celsius|fahrenheit|gears?|teeth|columns?)"
 )
 
-# Measurement pattern: number (with commas or decimals) followed by unit
+# Measurement pattern: number (with commas or decimals) followed by unit. Never a number inside a hyphenated token
+# ("COVID-19 years": a pause there splits one word; rc-wordtiming review F5)
 MEASURE_PATTERN = re.compile(
-    rf"\b(\d+(?:,\d+)*(?:\.\d+)?)\s*({MEASUREMENT_UNITS})\b",
+    rf"(?<![\w-])(\d+(?:,\d+)*(?:\.\d+)?)\s*({MEASUREMENT_UNITS})\b",
     re.IGNORECASE
 )
 
-# The first number and joiner of a range ("145,000 to", "7,000 and", "94-"): the figure after it is the range's
-# second number, so no pause goes between them (run #54: the break inside "145,000 to 29,000" is where Azure's
-# word timings broke, and a pause there splits one figure in two)
-RANGE_START = re.compile(r"\d[\d,.]*\s*(?:to|and|–|-)\s*$", re.IGNORECASE)
+# The first number (and its unit, if it is said twice) and joiner of a range ("145,000 to", "7,000 and", "2 or",
+# "4 inches to", "94-"): the figure after it is the range's second number, so no pause goes between them (run #54:
+# the break inside "145,000 to 29,000" is where Azure's word timings broke, and a pause there splits one figure in
+# two). A sentence's full stop is not part of the number ("2020. And 300 meters" keeps its pause).
+RANGE_START = re.compile(
+    rf"\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:{MEASUREMENT_UNITS}\s+)?(?:to|and|or|–|-)\s*$", re.IGNORECASE)
 
 # Riddle and mystery phrase markers
 MYSTERY_PHRASES = (

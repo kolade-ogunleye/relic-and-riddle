@@ -60,7 +60,7 @@ from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
 from src.improve import REASONS, SCRIPT_REASONS
 from src.operator_jobs import JobCancelled
-from src.audio_engine import NoLicensedVoice
+from src.audio_engine import BrokenTimingsHeld, NoLicensedVoice
 from src import voice_licence
 from src import host_state
 
@@ -728,10 +728,15 @@ class PipelineCoordinator:
                          "Restore it, then Back to the queue: the topic is made again from the start." if any(
                              a.get("text") == "Back to the queue" for a in actions) else
                          "Restore it; this run cannot be made again.")
-                _notice(self, f"🛑 <b>Held: no licensed voice</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                              f"<blockquote expandable>{html.escape(reason[:600])}</blockquote>\n"
-                              "Nothing was voiced by an unlicensed voice, approved or posted: a real run is voiced "
-                              f"only by a commercially licensed voice (ElevenLabs on a paid plan). {again}",
+                head, why = ("no licensed voice", "Nothing was voiced by an unlicensed voice, approved or posted: "
+                             "a real run is voiced only by a commercially licensed voice (ElevenLabs on a paid "
+                             "plan). " + again)
+                if isinstance(error, BrokenTimingsHeld):   # the cause is the timings, not a licence (review F3)
+                    head, why = "broken word timings", "Nothing was approved or posted. " + (
+                        "Re-render makes a new take: the script is kept." if "Re-render" in again else
+                        again.removeprefix("Restore it, then ").removeprefix("Restore it; "))
+                _notice(self, f"🛑 <b>Held: {head}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                              f"<blockquote expandable>{html.escape(reason[:600])}</blockquote>\n{why}",
                         group="needs", section="needs", key=f"fail:{run_id}", run=run_id, replace=True,
                         actions=actions)
             ping_healthcheck("/fail")
@@ -1369,6 +1374,7 @@ class PipelineCoordinator:
                 else:
                     self._check_cancel(run_id)
                     vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
+                    self.audio_engine.timing_retries = 0   # one timing retry per voice stage (rc-wordtiming F7)
                     with stage_context("voice"):
                         words = self.audio_engine.generate_narration(
                             raw_narration, vo_path, licensed_only=licensed_req, allow_paid=allow_paid
@@ -3191,6 +3197,7 @@ class PipelineCoordinator:
                                    self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
                                    payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
                     return made
+                self.audio_engine.timing_retries = 0   # one timing retry per voice stage, the re-read too (F7)
                 with stage_context("voice"):
                     words = voice_at(speech_speed)
                     # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
@@ -3207,6 +3214,9 @@ class PipelineCoordinator:
                                                   **({} if v_plan is None else {"plan_status": v_plan}),
                                                   "licensed": self.audio_engine.last_licensed,
                                                   "licence_basis": getattr(self.audio_engine, "last_licence_basis", ""),
+                                                  # takes made again for broken word timings (rc-wordtiming F7)
+                                                  **({"timing_retries": self.audio_engine.timing_retries}
+                                                     if getattr(self.audio_engine, "timing_retries", 0) else {}),
                                                   **({"first_take": self.last_take_band}
                                                      if getattr(self, "last_take_band", None) else {})}), encoding="utf-8")
                 from src.audio_provenance import record_voice

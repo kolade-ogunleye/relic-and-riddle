@@ -5178,12 +5178,12 @@ class TelegramApprovalBot:
                 if clean_chat():   # a layout row: the reaper deletes it if its run ends without its finisher
                     from .process_state import identity
                     from .telegram_layout import put_slot
-                    put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(),
-                             owner_identity=identity(os.getpid()))   # the process making the run (design §5.6)
-                    try:   # an earlier run's outcome line gives way to this panel (L-4)
-                        self._replace_outcomes(run_id)
+                    try:   # an earlier outcome line gives way to this panel (L-4), this run's own too (a Re-render)
+                        self._replace_outcomes(mid)
                     except Exception as e:  # noqa: BLE001 - a line left over never stops a run
                         log.debug("Earlier outcome lines not replaced: %s", e)
+                    put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(),
+                             owner_identity=identity(os.getpid()))   # the process making the run (design §5.6)
                 self._last_progress_edit[mid] = time.monotonic()
                 self._last_progress_step[mid] = 1
                 if hasattr(self.db, "set_active_progress"):
@@ -5566,14 +5566,16 @@ class TelegramApprovalBot:
         self.delete_message(message_id)
         drop_slot(self.db, name)
 
-    def _replace_outcomes(self, run_id: str) -> None:
-        """The next run's panel replaces the outcome lines of earlier runs (L-4): their messages are deleted and their
-        rows dropped, once the new panel is in the chat."""
+    def _replace_outcomes(self, panel: int) -> None:
+        """The next panel (message `panel`, already in the chat) replaces every outcome line (L-4): their messages are
+        deleted and their rows dropped, before the new panel's row is written. A Re-render or Regenerate keeps its
+        run id, so its own earlier "stopped at step" line goes too (its row would otherwise be overwritten by the new
+        panel's and the line left in the chat for good: batch 2026-12-09)."""
         from .telegram_layout import SLOT_PREFIX, drop_slot
         for card in self.db.list_telegram_cards(topic_id=0, card_kind="layout"):
             name = str(card.get("card_id", "")).removeprefix(SLOT_PREFIX)
-            if (name.startswith("progress:") and name != f"progress:{run_id}"
-                    and (card.get("payload") or {}).get("outcome")):
+            if (name.startswith("progress:") and (card.get("payload") or {}).get("outcome")
+                    and int(card.get("message_id") or 0) != int(panel)):
                 self.delete_message(int(card["message_id"]))
                 drop_slot(self.db, name)
 

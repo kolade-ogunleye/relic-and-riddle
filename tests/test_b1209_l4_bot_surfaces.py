@@ -1,0 +1,107 @@
+"""Post-RC batch 2026-12-09, lane L4: the Telegram bot's surfaces.
+
+Each test renders the screen or message text the operator sees (fake Telegram client, nothing reaches a network).
+"""
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src import config, post_schedule, posting_view
+from src.db import PipelineDatabase
+from src.telegram_state import initialize
+
+
+@pytest.fixture
+def db(tmp_path):
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": "stone_city", "title": "The Stone City"}]}), encoding="utf-8")
+    store = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    initialize(store)
+    return store
+
+
+# ------------------------------------------------------------------ 1. Slots lists every enabled kind
+NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)   # Wed 09 Dec, 10:00 US Eastern
+
+
+@pytest.fixture
+def all_kinds(monkeypatch):
+    monkeypatch.setattr(config, "TIMEZONE", "America/New_York")
+    monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
+    monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "19:00"])
+    monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
+    monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
+    monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:f1", "fri:f2"])
+    monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
+    monkeypatch.setattr(config, "FB_PHOTO_CARDS", True)
+    monkeypatch.setattr(config, "FB_PHOTO_CARD_DAYS", ["sat", "sun"])
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+    monkeypatch.setattr(config, "TIKTOK_OFFSET_MINUTES", 120)
+
+
+def _day(text: str, label: str) -> str:
+    """The lines of one day's block on the Slots screen."""
+    return text.split(f"<b>{label}</b>")[1].split("\n\n")[0]
+
+
+def test_slots_lists_free_text_post_photo_card_and_tiktok_slots(db, all_kinds):
+    text, _ = posting_view.slots_screen(db, now=NOW)
+    friday, monday = _day(text, "Fri 11 Dec"), _day(text, "Mon 14 Dec")
+    assert "📝 Text post 09:00 EST · F2 “Myth vs evidence” · <b>free</b>" in friday
+    assert "📝 Text post 09:00 EST · F1 “The Detail” · <b>free</b>" in monday
+    assert "🏞 Photo card" in _day(text, "Sat 12 Dec") and "🏞 Photo card" in _day(text, "Sun 13 Dec")
+    assert "🏞" not in friday and "📝" not in _day(text, "Sat 12 Dec")
+    assert "🎵 TikTok 21:00 EST · <b>free</b> (follows the Reel)" in friday   # Friday's Reel is at 19:00
+    # in time order: the 09:00 text post before the 12:00 Reel before the 14:00 TikTok
+    assert friday.index("📝") < friday.index("🎬") < friday.index("🎵")
+    # a slot already behind us today
+    assert "📝" not in _day(text, "Wed 09 Dec")   # not a text post day
+
+
+def test_slots_skip_a_kind_whose_flag_is_off(db, all_kinds, monkeypatch):
+    monkeypatch.setattr(config, "FB_TEXT_POSTS", False)
+    monkeypatch.setattr(config, "FB_PHOTO_CARDS", False)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)
+    text, _ = posting_view.slots_screen(db, now=NOW)
+    assert "📝" not in text and "🏞" not in text and "🎵" not in text
+
+
+def test_a_text_post_slot_whose_day_has_another_feed_post_is_not_offered_as_free(db, all_kinds):
+    """One non-Reel Facebook feed post a day: a photo card booked on Friday (Post anyway) takes the day."""
+    db.create_run("run_a", "stone_city")
+    slot = datetime(2026, 12, 11, 19, 0, tzinfo=post_schedule.tz())
+    db.add_scheduled_post("run_a", "fb_photo", slot.astimezone(UTC).isoformat(), [])
+    friday = _day(posting_view.slots_screen(db, now=NOW)[0], "Fri 11 Dec")
+    assert "📝 Text post 09:00 EST · F2 “Myth vs evidence” · not used:" in friday
+    assert "one Facebook feed post a day" in friday and "<b>free</b>" not in friday.split("📝")[1].split("\n")[0]
+
+
+def test_a_drafted_text_post_slot_says_it_waits_for_review(db, all_kinds):
+    db.create_run("run_a", "stone_city")
+    slot = datetime(2026, 12, 14, 9, 0, tzinfo=post_schedule.tz())
+    pid = db.add_scheduled_post("run_a", "fb_text", slot.astimezone(UTC).isoformat(), [], status="draft")
+    db.update_scheduled_post(pid, "draft", detail={"slot": slot.astimezone(UTC).isoformat()})
+    monday = _day(posting_view.slots_screen(db, now=NOW)[0], "Mon 14 Dec")
+    assert "📝 Text post 09:00 EST · F1 “The Detail” · draft waiting for your review" in monday
+
+
+# ------------------------------------------------------------------ 2. a Re-render's old outcome line goes
+def test_a_re_render_of_the_same_run_deletes_its_earlier_outcome_line(db, monkeypatch):
+    from tests.test_ui01c_progress_panel import a_run, make_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    from src import resume_points
+    monkeypatch.setattr(resume_points, "worth_resuming", lambda d, r=None: True)
+    monkeypatch.setattr(resume_points, "kept_phrase", lambda d, r=None: "the script")
+    bot, fake = make_bot(db, monkeypatch)
+    run = a_run(db)
+    first = bot.send_progress_card(run, "Petra")
+    db.update_run(run, "failed", error="RuntimeError: no track long enough")
+    bot.finish_progress_card(first, "Petra", run, success=False, error="RuntimeError: no track long enough")
+    line = db.get_telegram_card(f"layout:progress:{run}")["message_id"]   # a re-post may have moved the line
+    assert "stopped at step" in fake.messages[line]["text"] and line not in fake.deleted
+    db.update_run(run, "producing")   # Re-render: the same run id is made again
+    panel = bot.send_progress_card(run, "Petra")
+    assert line in fake.deleted and panel not in fake.deleted
+    card = db.get_telegram_card(f"layout:progress:{run}")
+    assert card["message_id"] == panel and not card["payload"].get("outcome")

@@ -1259,9 +1259,49 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
              [{"text": "✖ Keep it", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]])
 
 
+def _other_free_slots(db, day, reel_at: datetime, kinds: set, now: datetime) -> list[tuple[datetime, str]]:
+    """The day's TikTok, Facebook text post and photo card slots that hold no booking (each only while its flag is
+    on), as (time, line): free, passed, a draft waiting for review or skipped, or not used because the day already
+    has its one non-Reel Facebook feed post."""
+    from . import config, fb_photo_card
+    from . import fb_text_post as ft
+    rows = []
+    if config.TIKTOK_POSTS and "tiktok" not in kinds:
+        at = post_schedule.tiktok_time(reel_at)
+        state = ("<i>passed</i>" if at < now else "no TikTok with this Reel" if "reel" in kinds
+                 else "<b>free</b> (follows the Reel)")
+        rows.append((at, f"  🎵 TikTok {_clock(at)} · {state}"))
+    lanes = [(ft.KIND, ft.slot_on, "text post")] if config.FB_TEXT_POSTS else []
+    lanes += [(fb_photo_card.KIND, fb_photo_card.slot_on, "photo card")] if fb_photo_card.enabled() else []
+    for kind, slot_on, noun in lanes:
+        at = slot_on(day)
+        if not at or kind in kinds:
+            continue
+        name = f"{KIND_ICON[kind]} {_first_upper(noun)} {_clock(at)}"
+        if kind == ft.KIND:
+            fmt = ft.format_for(at)
+            name += f" · {fmt.code} “{fmt.name}”"
+        made = ft._for_slot(db, at, kind)
+        taken = ft.feed_day_taken(db, day)
+        if made and made["status"] == ft.DRAFT:
+            state = f"draft waiting for your review · {html.escape(db.run_label(made['run_id']))}"
+        elif made and made["status"] == ft.SKIPPED:
+            reason = (made.get("detail") or {}).get("reason")
+            state = "skipped" + (f": {html.escape(reason)}" if reason else "")
+        elif at < now:
+            state = "<i>passed</i>"
+        elif taken:
+            state = f"not used: {html.escape(taken)} (one Facebook feed post a day)"
+        else:
+            state = "<b>free</b>"
+        rows.append((at, f"  {name} · {state}"))
+    return rows
+
+
 def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str, List[List[Dict[str, str]]]]:
-    """🗓 Slots: the coming week, day by day: each Reel, Stories and carousel slot with what is booked in it,
-    or free; a waiting carousel in the slot it will really take."""
+    """🗓 Slots: the coming week, day by day in time order: each Reel, Stories and carousel slot, and each TikTok,
+    Facebook text post and photo card slot whose flag is on, with what is booked in it, or free; a waiting carousel
+    in the slot it will really take."""
     now = now or datetime.now(timezone.utc)
     week = max(0, min(int(week or 0), 3))
     start = now.astimezone(post_schedule.tz()).date() + timedelta(days=7 * week)
@@ -1306,27 +1346,30 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         lines += ["", f"<b>{day.strftime('%a %d %b')}</b>"]
         dated = bookings.get(day, [])
         kinds = {p["kind"] for _, p in dated}
+        rows = []   # (time, line): the day's slots in time order
         if "reel" not in kinds:
             if reel_at < now:
-                lines.append(f"  🎬 Reel {_clock(reel_at)} · <i>passed</i>")
+                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · <i>passed</i>"))
             elif "reel" in undated_kinds:
-                lines.append(f"  🎬 Reel {_clock(reel_at)} · no readable booking")
+                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · no readable booking"))
             else:
                 free += 1
-                lines.append(f"  🎬 Reel {_clock(reel_at)} · <b>free</b>")
+                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · <b>free</b>"))
         for when, booked in dated:
             kind = booked["kind"]
             state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
             label = html.escape(db.run_label(booked["run_id"]))
-            lines.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}")
+            rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
         car = post_schedule.carousel_time(day)
         if car:
             taken = waiting.get(plan.get(day))
             if taken:
-                lines.append(f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}")
+                rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"))
             elif "carousel" not in kinds:
                 availability = "no readable booking" if "carousel" in undated_kinds else "<b>free</b>"
-                lines.append(f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now else availability))
+                rows.append((car, f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now else availability)))
+        rows += _other_free_slots(db, day, reel_at, kinds, now)
+        lines += [line for _, line in sorted(rows, key=lambda r: r[0])]
     summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel slot(s) this week."
     lines.insert(2, summary)
     nav = []

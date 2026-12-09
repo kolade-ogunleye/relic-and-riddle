@@ -298,7 +298,7 @@ def html_free(text):
     return html.unescape(re.sub(r"<[^>]+>", "", str(text)))
 
 
-def _daemon(db, monkeypatch, during, topic, decision="regenerate"):
+def _daemon(db, monkeypatch, during, topic, decision="regenerate", approval=None):
     """main.py daemon as it starts, offline: its jobs, what it said, its run actions and the daily job's handle."""
     import contextlib
 
@@ -333,7 +333,8 @@ def _daemon(db, monkeypatch, during, topic, decision="regenerate"):
     coordinator = SimpleNamespace(telegram_bot=bot, db=db, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None), post_due=lambda: None,
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None,
-                                  request_approval=lambda run_id, **k: {"decision": decision, "topic_id": topic},
+                                  request_approval=approval or (lambda run_id, **k: {"decision": decision,
+                                                                                     "topic_id": topic}),
                                   rerender_refusal=lambda run_id: None,
                                   remake_args=lambda run_id: ["--regenerate-from", run_id, "--topic-id", "t"])
 
@@ -428,3 +429,60 @@ def test_daemon_the_queued_run_starts_before_the_batchs_next_episode(db, tmp_pat
     d.run(**job)
     (job,) = d.started()
     assert job["extra"] is None and job["queued"] is True               # then the batch's next episode
+
+
+def _join_review_waits():
+    for t in [t for t in threading.enumerate() if t.name == "review-wait"]:
+        t.join(10)
+
+
+def test_daemon_a_late_decision_on_a_handed_off_review_never_starts_the_queue_ahead_of_the_daily_run(db, tmp_path,
+                                                                                                     monkeypatch):
+    """The intermittent hand-off failure: the handed-off review's wait drained the queue from its own thread when it
+    ended; decided late (after the daily run had fired, before it took the lock), that drain scheduled the queued run
+    ahead of the daily run and beside the daily run's own drain (two starts scheduled; 2 of 60 loop runs)."""
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_60", topic, status="rejected")
+    main.queue_manual_run(db, {"content_format": "reel", "extra": ["--regenerate-from", "run_60", "--topic-id", topic]})
+    gate, calls = threading.Event(), []
+
+    def during(captured):
+        calls.append(captured)
+        return {"status": "pending_approval", "handed_off": True, "run_id": "run_x"} if len(calls) == 1 else None
+    d = _daemon(db, monkeypatch, during, topic, approval=lambda run_id, **k: gate.wait(10) and {"decision": "rejected",
+                                                                                               "status": "rejected"})
+    d.jobs.clear()
+    d.cron.next_run_time = datetime.now(UTC) + timedelta(minutes=10)
+    d.run(manual=True)                                                  # hands off; its wait blocks on the decision
+    d.cron.next_run_time = datetime.now(UTC) + timedelta(days=1)        # the daily run has fired
+    gate.set()                                                          # decided now, before it takes the lock
+    _join_review_waits()
+    assert d.started() == []                                            # nothing scheduled ahead of the daily run
+    d.run(content_format="dual")
+    (job,) = d.started()                                                # one start, after the daily run
+    assert job["extra"][1] == "run_60"
+
+
+def test_bot_two_drains_at_once_launch_the_queued_run_once(db, tmp_path, monkeypatch):
+    """The drain's 5 s timer and its 2-minute sweep at the same moment, with a slow process start: both saw a free
+    slot and launched the same queued run twice."""
+    import time
+    topic = db.list_all_topics()[0]["id"]
+    _sent_back(db, tmp_path, "run_53", topic)
+    bot = _bot(db, monkeypatch, {"decision": "pending"})
+    bot.trigger()
+    bot.actions["rerender"]("run_53")
+    fake_popen = main.subprocess.Popen
+
+    def slow(cmd, **k):
+        time.sleep(0.3)
+        return fake_popen(cmd, **k)
+    monkeypatch.setattr(main.subprocess, "Popen", slow)
+    bot.procs[0].returncode = 0
+    monitor = next(t for t in bot.threads if t.name == "worker-monitor")
+    monitor.target(*monitor.args)
+    (drain,) = bot.timers
+    both = [threading.Thread(target=drain) for _ in range(2)]
+    [t.start() for t in both]
+    [t.join(10) for t in both]
+    assert len(bot.launched) == 2 and control.queued_run_ids(db) == []   # #54's worker, then run_53's once

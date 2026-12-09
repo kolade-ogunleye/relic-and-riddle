@@ -8508,7 +8508,8 @@ def main(argv=None) -> int:
             return 1
         bot.register_commands()
         run_lock = threading.Lock()
-        worker_proc = None
+        launch_lock = threading.RLock()   # a launch's busy check and its start are one step (two drains at once
+        worker_proc = None                # launched the same queued run twice)
 
         review_waits: set = set()  # runs this process is waiting on (the sweep must not start a second)
 
@@ -8544,8 +8545,12 @@ def main(argv=None) -> int:
             # A named Render's topic and /render's options reach the worker as the daemon passes them (QF-173)
             return launch_worker(content_format, extra)
 
-        def launch_worker(content_format: str = "reel", extra: list[str] | None = None, resume: str | None = None,
-                          queue: bool = False) -> str:
+        def launch_worker(*args, **kwargs) -> str:
+            with launch_lock:   # a Render, a decision, the drain's timer and its sweep never start two workers
+                return start_worker(*args, **kwargs)
+
+        def start_worker(content_format: str = "reel", extra: list[str] | None = None, resume: str | None = None,
+                         queue: bool = False) -> str:
             """Starts a worker; with `queue` (a regeneration, a re-render, a batch's next episode) a busy slot queues
             the run, persisted, and drain_queue starts it when the worker ends (U-26), as the daemon does."""
             nonlocal worker_proc
@@ -8640,6 +8645,10 @@ def main(argv=None) -> int:
                                          "progress updates will stream here.", done=True)
 
         def drain_queue() -> None:
+            with launch_lock:   # its look at the queue, the launch and the removal are one step
+                take_queue_head()
+
+        def take_queue_head() -> None:
             """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, at startup and every 2
             minutes. It leaves the queue only once its worker is launched: a launch that fails or finds the slot taken
             keeps its place at the front (F5); paused or during a release install it waits (F8)."""
@@ -8879,8 +8888,10 @@ def main(argv=None) -> int:
                     handed_off = True
                     ping_healthcheck()
                     follow_review(result["run_id"], resend=False,
-                                  after=lambda decided: (continue_batch(decided, resumed=resume is not None,
-                                                                        manual=manual), drain_manual_queue()))
+                                  # no drain here: the daily run this hand-off is for starts the queue when it
+                                  # ends (a late drain from this wait put a queued run ahead of it)
+                                  after=lambda decided: continue_batch(decided, resumed=resume is not None,
+                                                                       manual=manual))
                     label = html.escape(coordinator.db.run_label(result["run_id"]))
                     bot.notify(f"🎬 <b>{label}</b> still waits for your review; the daily run can start meanwhile."
                                + (" The batch's next episode starts after your decision." if manual and int(

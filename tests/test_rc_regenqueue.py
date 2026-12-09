@@ -184,6 +184,8 @@ def test_no_topic_is_left_in_production_without_a_live_or_queued_run(db, tmp_pat
     handle = make_command_handler(db, lambda: None, lambda **kw: "started")
     text, _ = handle("unqueue", db.run_key("run_53"))
     assert text.startswith("⏹ Not started: the queued new version") and control.queued_run_ids(db) == []
+    again, _ = handle("unqueue", db.run_key("run_53"))                 # N1: a second Cancel on the same item
+    assert again.endswith("is no longer queued; nothing was cancelled.") and "already started" not in again
     assert _topic_status(db, first) == "queued"
     assert [r["run_id"] for r in control.rerenderable_runs(db)] == ["run_53"]
     _sent_back(db, tmp_path, "run_77", second)                          # a Regenerate a restart left unstarted
@@ -261,7 +263,8 @@ def test_paused_or_installing_the_queue_waits_and_its_item_says_why(db, tmp_path
     monkeypatch.undo()
     monkeypatch.setenv("RELIC_RELEASE_RECEIPT", str(receipt))
     (receipt.parent / "Pipeline.hold").unlink()                         # installed: the 3-minute check after it
-    receipt.write_text(json.dumps({"outcome": "deployed", "at": datetime.now(UTC).isoformat()}), encoding="utf-8")
+    slow = (datetime.now(UTC) - timedelta(minutes=6)).isoformat()   # a slow restart: still inside the check
+    receipt.write_text(json.dumps({"outcome": "deployed", "at": slow}), encoding="utf-8")
     bot = _bot(db, monkeypatch, {"decision": "pending"})
     assert bot.launched == [] and control.queue_wait_reason(db) == "an update is being installed"
     earlier = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()

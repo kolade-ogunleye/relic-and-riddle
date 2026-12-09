@@ -787,7 +787,7 @@ def remove_manual_run(db, entry: dict[str, Any]) -> bool:
         return False
 
 
-RELEASE_PROBATION_SECONDS = 4 * 60   # the deployer's 3-minute check that the daemon stays up, and a margin
+RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart
 
 
 def queue_wait_reason(db) -> str | None:
@@ -3371,6 +3371,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             run_id = db.resolve_run(args)
             label = html.escape(db.run_label(run_id))
             if not unqueue_run(db, run_id):
+                started = (db.get_run(run_id) or {}).get("status") == "producing" or db.newer_run(run_id)
+                if not started:   # N1: cancelled already (a second tap), or never queued
+                    return f"⏹ {label} is no longer queued; nothing was cancelled.", [[HOME]]
                 return (f"⏹ {label} has already started; use Cancel run on its progress panel (it asks first).",
                         [[{"text": "⏳ Progress", "callback_data": "cprog:"}], [HOME]])
             run = db.get_run(run_id) or {}

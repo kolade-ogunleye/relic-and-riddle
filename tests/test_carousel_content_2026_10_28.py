@@ -215,6 +215,64 @@ def test_alt_text_says_what_the_photo_shows_and_what_the_slide_says(topic, rotat
     assert slide_alt_text(topic["run"] / "no_record.jpg") == ""
 
 
+# D-09 (2026-12-08): archive descriptions as the Commons records of the Richat, Lycurgus and Colossi runs give them;
+# the alt text says what the picture shows, never the record's processing, credit, link or catalogue wording
+ARCHIVE_DESCRIPTIONS = [
+    ("Richat Structure, Mauritania\nDate: 2020-01-27\nSentinel-2 L2A + True Color Script\n\nAuthor: Monja Šebela\n\n"
+     "Contains modified Copernicus Sentinel data [2019], processed by Sentinel Hub\n\nInspect in EO Browser",
+     "Richat Structure, Mauritania"),
+    ("Contains modified Copernicus Sentinel data [2023], processed by Sentinel Hub/Pierre Markuse\nRichat Structure, "
+     "Mauritania - 6 January 2023\nImage is about 77 kilometers wide\n \n\nTry out the EO Browser!",
+     "Richat Structure, Mauritania - 6 January 2023"),
+    ('iss069e005471 (April 26, 2023) --- The Richat Structure, also known as the "Eye of the Sahara," an eroded '
+     "geological dome in the nation of Mauritania, is pictured from the International Space Station.",
+     'The Richat Structure, also known as the "Eye of the Sahara," an eroded geological dome in the nation of '
+     "Mauritania, is pictured from the International Space Station"),
+    ("Lycurgus Cup, Roman, 4th century AD, British Museum, 1958.1202.1. On loan to the Art Institute of Chicago. "
+     "Photo by Lucas Livingston, 3 July, 2013. www.ancientartpodcast.org/58",
+     "Lycurgus Cup, Roman, 4th century AD, British Museum"),
+    ("PUBLISHED:\nwww.giordanowines.co.uk/blog/the_truth_about_the_truffle\n\n\nThe Colossi of Memnon are two "
+     "massive stone statues of Pharaoh Amenhotep III. For the past 3400 years they have stood in the necropolis.",
+     "The Colossi of Memnon are two massive stone statues of Pharaoh Amenhotep III"),
+    ("The Unfinished Obelisk\n(cc) David Berkowitz www.marketersstudio.com", "The Unfinished Obelisk"),
+    ("Nazca Lines, hummingbird", "Nazca Lines, hummingbird"),            # a plain caption is kept as it is
+]
+# D-09 round 2 (lander rulings 1-2): (description, title, subject) as the Amber Room, Antikythera, Damascus and
+# Unfinished Obelisk records give them: the English line where there is one, and the object the title names
+TITLED_RECORDS = [
+    ("Mosaik im Bernsteinzimmer ---  Mosaic in the Amber Room --- Мозаика  Янтарной комнаты",                # Amber 19
+     "File:Mosaik im Bernsteinzimmer - Mosaic in the Amber Room - Мозаика Янтарной комнаты - panoramio.jpg",
+     "Mosaic in the Amber Room"),
+    ("Russland -  St. Petersburg - Das Bernsteinzimmer - Panoramafoto vom 11.Mai 2012 ---  The Amber Room panoramic "
+     "photo from May 11, 2012 ---  Панорамные фото Янтарная комната с 11 мая 2012 года",                      # Amber 02
+     "File:Russland - St. Petersburg - Das Bernsteinzimmer - Panoramafoto vom 11.Mai 2012 - The Amber Room panoramic "
+     "photo from May 11, 2012 - Панорамные фото Янтарная комната с 11 мая 2012 го - panoramio.jpg",
+     "The Amber Room panoramic photo from May 11, 2012"),
+    ("Янтарная комната в Царском селе.", "File:20230518 Reconstructed Amber Room 12.jpg",                   # Amber 09
+     "Reconstructed Amber Room"),
+    ("National Archaeological Museum, Athens, Greece.\n---\nΟ Μηχανισμός των Αντικυθήρων.\nΕθνικό Αρχαιολογικό "
+     "Μουσείο. Αθήνα.", "File:The Antikythera Mechanism (3209890679).jpg",                                   # Antik. 06
+     "The Antikythera Mechanism, National Archaeological Museum, Athens, Greece"),
+    ("early 19th century, Iran, Hilt: walrus ivory\r\nBlade: watered steel; gold inlay, Islamic Art",   # Damascus 10
+     "Knife with an Ivory Handle and Qur'anic Inscriptions (The Met 444626)",
+     "Knife with an Ivory Handle and Qur'anic Inscriptions, early 19th century, Iran, Hilt: walrus ivory"),
+    ("(cc) David Berkowitz www.marketersstudio.com", "File:Unfinished Obelisk - Aswan - Egypt.jpg",   # Obelisk 12
+     "Unfinished Obelisk - Aswan - Egypt"),
+    ("Skyllitzes Matritensis, fol. 34v", "File:MadridSkylitzesFol34v.jpg",            # a file name never leads
+     "Skyllitzes Matritensis, fol. 34v"),
+]
+
+
+@pytest.mark.parametrize("description,title,subject", [(d, "File:x.jpg", s) for d, s in ARCHIVE_DESCRIPTIONS]
+                         + TITLED_RECORDS)
+def test_alt_text_leaves_the_archive_records_boilerplate_out(monkeypatch, description, title, subject):
+    from src import multi_format
+    monkeypatch.setattr(multi_format, "photo_credit", lambda p: {"description": description, "title": title})
+    assert multi_format._photo_subject(multi_format.Path("x.jpg")) == subject
+    for word in ("Copernicus", "EO Browser", "Author", "iss069e", "1958.1202", "www.", "PUBLISHED", "(cc)"):
+        assert word not in multi_format._photo_subject(multi_format.Path("x.jpg"))
+
+
 def test_upload_post_gets_alt_text_per_photo_for_carousels_and_none_for_stories(topic, rotate, db, monkeypatch):
     db.create_run("r1", "01_topic")
     gen = MultiFormatGenerator()

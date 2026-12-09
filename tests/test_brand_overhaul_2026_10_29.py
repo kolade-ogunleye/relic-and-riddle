@@ -98,15 +98,14 @@ def _story(tmp_path, i, count=3, poll=None, body="Stairways cut through the rock
 
 
 def test_story_frame_layout_contrast_and_safe_box(tmp_path, monkeypatch):
-    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
-    # the hook (its pointer drawn) withholds this body whole; a reveal draws a body that fits the budget
+    # restated 2026-12-08 (U-20): the hook (its pointer drawn) draws this body whole; the band reflows under it
     # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
     im, lay = _story(tmp_path, 0)
     rec = lay.to_dict()
     assert not still_layout.problems(rec)
     names = [e["name"] for e in rec["elements"]]
-    assert names[:3] == ["kicker", "title_1", "title_2"] and "body" not in names and "reel_pointer" in names
-    assert lay.meta["copy_budget"]["body"] == "withheld" and lay.meta["body_drawn"] == ""
+    assert names[:4] == ["kicker", "title_1", "title_2", "body"] and "reel_pointer" in names
+    assert lay.meta["copy_budget"]["body"] == "drawn" and lay.meta["body_drawn"] == lay.meta["body_source"]
     _, rev = _story(tmp_path, 1, body="Stairways lead down to it.")
     rec_rev = rev.to_dict()
     assert not still_layout.problems(rec_rev) and "body" in [e["name"] for e in rec_rev["elements"]]

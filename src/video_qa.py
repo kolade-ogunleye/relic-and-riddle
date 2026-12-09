@@ -1349,10 +1349,6 @@ class QualityAuditor:
                     w, h = entry.get("size") or (1080, 1920)
                     drawn, source = entry.get("body_drawn"), entry.get("body_source")
                     budget = entry.get("copy_budget") or {}
-                    if budget.get("body") == "withheld" and not drawn:
-                        # layout c8 round 6: the body withheld WHOLE by the Story copy budget (never cut) is not a
-                        # shortened text; the budget itself is checked below
-                        source = None
                     if budget.get("over_by"):
                         issues.append({"type": "story_copy_over_budget", "severity": "minor", "card": entry.get("frame"),
                                        "issue": f"Story frame {entry.get('frame')}: its copy's ink foot is "

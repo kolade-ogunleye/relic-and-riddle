@@ -57,7 +57,10 @@ def test_an_untrusted_story_frame_keeps_its_photo_full_bleed_under_an_ink_copy_z
     # photograph full-bleed at the frame's own window; the copy on an ink zone from the frame's edge (copy_top, the
     # better score on the central region), its band edge one of two positions; the reply bar faded to ink
     top = z["construction"] == "copy_top"
-    assert z["band_top"] in (mf.STORY_BAND_TOPS if top else mf.STORY_BAND_BOTTOMS)
+    # restated 2026-12-08 (U-20): the hook's body is drawn, so its copy can take the ruled fallback edge under it
+    fallback = z["fallback"] == "band_below_block"
+    assert z["band_top"] in (mf.STORY_BAND_TOPS if top else mf.STORY_BAND_BOTTOMS) or (
+        top and fallback and z["band_top"] == lay.meta["copy_budget"]["ink_foot"] + mf.STORY_ZONE_GAP)
     assert z["constructions"] and {c["construction"] for c in z["constructions"]} <= {"copy_top", "copy_bottom"}
     best = max(c["subject_px"] for c in z["constructions"])                      # the pick is the better score
     assert next(c for c in z["constructions"] if c["construction"] == z["construction"])["subject_px"] == best

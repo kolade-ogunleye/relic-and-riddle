@@ -714,27 +714,94 @@ def _worth_resuming(run: Dict[str, Any]) -> bool:
     return worth_resuming(config.OUTPUT_DIR / run["run_id"], run)
 
 
-def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
-    """The newest recent run that failed after its video was made and whose topic has not been made again
-    since: the one Re-render on the dashboard offers."""
+def rerenderable_runs(db: PipelineDatabase) -> List[Dict[str, Any]]:
+    """Every recent run, newest first, that failed after its video was made (or was rejected or sent back to
+    Regenerate) and whose topic has not been made again since: one per topic, each offered Re-render or Make again.
+    A run whose new version is queued is not among them; its queued item says so (U-26: only the newest was
+    offered, and an older one sent back to Regenerate was in no list)."""
     from datetime import datetime, timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(hours=RERENDER_HOURS)).isoformat()
+    queued = queued_run_ids(db)
     made_since: set = set()
     tried_since: set = set()  # topics with any later run at all
+    out: List[Dict[str, Any]] = []
     for r in db.list_recent_runs(limit=10):
         if (r.get("updated_at") or r.get("created_at") or "") < since:
             break
-        if r.get("topic_id") not in made_since and (
+        if r.get("topic_id") not in made_since and r.get("run_id") not in queued and (
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)
                 or (r.get("status") == "regenerate" and r.get("master_video_path") and r.get("topic_id") not in tried_since)
                 or (r.get("status") in STOPPED and _worth_resuming(r)
                     and db.not_posted_choice(r["run_id"]) is None)):   # a not-posted run has its own choice
-            return r
+            out.append(r)
+            made_since.add(r.get("topic_id"))
         if r.get("status") in REACHED_REVIEW:
             made_since.add(r.get("topic_id"))
         tried_since.add(r.get("topic_id"))
-    return None
+    return out
+
+
+def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
+    """The newest of rerenderable_runs: the one Re-render on the dashboard offers."""
+    runs = rerenderable_runs(db)
+    return runs[0] if runs else None
+
+
+MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the run slot (persisted)
+_MANUAL_QUEUE_LOCK = threading.Lock()
+
+
+def queue_manual_run(db, run: Dict[str, Any]) -> int:
+    """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
+    progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
+    line, after the operator had been told it was queued). Returns how many wait."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")})
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
+        return len(queued)
+
+
+def next_manual_run(db) -> Optional[Dict[str, Any]]:
+    """The first queued manual run, taken off the queue (None when it is empty)."""
+    with _MANUAL_QUEUE_LOCK:
+        try:
+            queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not queued:
+            return None
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[1:]))
+        return queued[0]
+
+
+def queued_run_id(entry: Dict[str, Any]) -> Optional[str]:
+    """The run a queued manual run makes again (Re-render resumes it, Regenerate or Make again starts from it)."""
+    extra = list(entry.get("extra") or [])
+    if "--regenerate-from" in extra[:-1]:
+        return extra[extra.index("--regenerate-from") + 1]
+    return entry.get("resume") or None
+
+
+def queued_run_ids(db) -> List[str]:
+    """The runs whose new version or re-render waits for the run slot, in the order they start (U-26)."""
+    try:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    except (AttributeError, TypeError, ValueError):
+        return []
+    return [r for r in (queued_run_id(e) for e in queued) if r]
+
+
+def unqueue_run(db, run_id: str) -> bool:
+    """Takes a run's queued new version or re-render off the queue (its item's Cancel); False when none waited."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        kept = [e for e in queued if queued_run_id(e) != run_id]
+        if len(kept) == len(queued):
+            return False
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        return True
 
 
 def health_line(db: PipelineDatabase, days: int = 7) -> str:
@@ -2452,10 +2519,12 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
     marked = [t for t in db.list_all_topics() if t.get("status") == "in_production"]
     if not marked:
         return out
+    queued = set(queued_run_ids(db))   # U-26: a topic whose new version waits for the run slot is held by it
     with db._conn() as conn:
         for t in marked:
-            row = conn.execute("SELECT status FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1", (t["id"],)).fetchone()
-            if row and row["status"] not in LIVE_RUN_STATUSES:
+            row = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1",
+                               (t["id"],)).fetchone()
+            if row and row["status"] not in LIVE_RUN_STATUSES and row["run_id"] not in queued:
                 out[t["id"]] = row["status"]
     return out
 
@@ -3242,7 +3311,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"{html.escape(db.run_label(run_id))}\nAlready incurred provider usage is retained. An in-flight stage may finish. This does not cancel an upload.",
                     [[{"text": "Confirm cancellation", "callback_data": f"runstopok:{db.run_key(run_id)}"}], [HOME]])
         if command == "runstopok":
-            accepted = db.request_run_cancel(db.resolve_run(args))
+            run_id = db.resolve_run(args)
+            if unqueue_run(db, run_id):   # U-26: a queued new version is taken off the queue, its topic released
+                run = db.get_run(run_id) or {}
+                if run.get("topic_id") in stale_topics(db):
+                    db.requeue_topic(run["topic_id"], stale=True)
+                return (f"⏹ Not started: the queued new version of {html.escape(db.run_label(run_id))} was cancelled. "
+                        "Its run keeps Make again.", [[HOME]])
+            accepted = db.request_run_cancel(run_id)
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."
             return text, [[{"text": "Jobs", "callback_data": "jobs:"}], [HOME]]
         if command in ("qrender", "qdoc", "qretry"):

@@ -44,6 +44,7 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
+from src.control import MANUAL_QUEUE_KEY, next_manual_run, queue_manual_run, queued_run_id, queued_run_ids  # noqa: F401
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
@@ -7399,15 +7400,25 @@ def made_again_refusal(db, newer: str) -> str:
     return f"{MADE_AGAIN} ({db.run_label(newer)}); the newer run is the one to follow, and this item is closed."
 
 
+def queued_reply(db, run_id: str, waiting: int) -> "notifications.Outcome":
+    """A Regenerate, Make again or Re-render chosen while another run holds the run slot: it waits, persisted, and
+    starts by itself when that run ends (U-26: it was refused, and the operator's decision was lost)."""
+    ahead = f" ({waiting - 1} ahead of it)" if waiting > 1 else ""
+    return notifications.Outcome(f"🔁 <b>New version queued</b> · {html.escape(db.run_label(run_id))}{ahead}: it starts "
+                                 "when the current run finishes.", done=True)
+
+
 def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
     """Re-render's reply with its outcome (notifications.Outcome): refused, a run already in progress, or started.
     `launch(extra)` starts it and returns an Outcome that is not done when it could not start. The outcome is the
     handler's own, never read from the reply's words (a topic called "Notre-Dame" is not a refusal)."""
+    if run_id in queued_run_ids(coordinator.db):   # U-26: never queued twice
+        return notifications.Outcome("🔁 Already queued: it starts when the current run finishes.", done=True)
     refusal = coordinator.rerender_refusal(run_id)
     if refusal:   # a run whose topic was made again since: its item has nothing left to do, so it closes (M3)
         return notifications.Outcome(f"🔁 {html.escape(refusal)}", done=refusal.startswith(MADE_AGAIN))
     started = launch(coordinator.remake_args(run_id))
-    if getattr(started, "done", True) is False:
+    if getattr(started, "done", True) is False or run_id in queued_run_ids(coordinator.db):   # refused, or it waits
         return started
     return notifications.Outcome(rerender_started(coordinator.db, run_id), done=True)
 
@@ -7639,34 +7650,6 @@ def wait_while_release_held(sleep=time.sleep) -> None:
         sleep(RELEASE_HOLD_POLL_SECONDS)
 
 
-MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the run lock (persisted)
-_MANUAL_QUEUE_LOCK = threading.Lock()
-
-
-def queue_manual_run(db, run: dict[str, Any]) -> int:
-    """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
-    progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
-    line, after the operator had been told it was queued). Returns how many wait."""
-    with _MANUAL_QUEUE_LOCK:
-        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")})
-        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
-        return len(queued)
-
-
-def next_manual_run(db) -> dict[str, Any] | None:
-    """The first queued manual run, taken off the queue (None when it is empty)."""
-    with _MANUAL_QUEUE_LOCK:
-        try:
-            queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        except (AttributeError, TypeError, ValueError):
-            return None
-        if not queued:
-            return None
-        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[1:]))
-        return queued[0]
-
-
 def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Optional[str]:
     """Tells the operator once what the release deployer did, from its receipt. At startup after a release
     was installed or rolled back (the daemon has just restarted on it), the chat is cleared the way /clear
@@ -7884,6 +7867,13 @@ def _report_interrupted(coordinator, bot) -> None:
             log.info("Content ledger: %d item(s) recorded from earlier publications.", rows)
     except Exception as e:   # noqa: BLE001 - never stops startup; the next start tries again (the key is unset)
         log.warning("Could not record the earlier publications in the content ledger: %s", e)
+    try:   # U-26: never "in_production" with no live or queued run; the run keeps Make again
+        from src.control import stale_topics
+        for topic_id, status in stale_topics(coordinator.db).items():
+            if status == "regenerate" and coordinator.db.requeue_topic(topic_id, stale=True):
+                log.info("Topic %s is back in the queue: its new version never started.", topic_id)
+    except Exception as e:  # noqa: BLE001 - never stops startup; /queue requeue still restores it
+        log.warning("Could not release topics whose new version never started: %s", e)
     try:
         stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
     except Exception as e:
@@ -8507,8 +8497,9 @@ def main(argv=None) -> int:
                 if result.get("decision") == "regenerate":
                     run = coordinator.db.get_run(run_id) or {}
                     started = launch_worker(run.get("content_format") or "reel",
-                                            ["--topic-id", result["topic_id"], "--regenerate-from", run_id])
-                    bot.notify(f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback. {started}", group="runs")
+                                            ["--topic-id", result["topic_id"], "--regenerate-from", run_id], queue=True)
+                    bot.notify(started if run_id in queued_run_ids(coordinator.db) else
+                               f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback. {started}", group="runs")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -8519,9 +8510,18 @@ def main(argv=None) -> int:
             # A named Render's topic and /render's options reach the worker as the daemon passes them (QF-173)
             return launch_worker(content_format, extra)
 
-        def launch_worker(content_format: str = "reel", extra: Optional[List[str]] = None, resume: Optional[str] = None) -> str:
+        def launch_worker(content_format: str = "reel", extra: Optional[List[str]] = None, resume: Optional[str] = None,
+                          queue: bool = False) -> str:
+            """Starts a worker; with `queue` (a regeneration, a re-render, a batch's next episode) a busy slot queues
+            the run, persisted, and drain_queue starts it when the worker ends (U-26), as the daemon does."""
             nonlocal worker_proc
             if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
+                if queue:
+                    entry = {"content_format": content_format, "extra": extra, "resume": resume}
+                    waiting = queue_manual_run(db, entry)
+                    run_ref = queued_run_id(entry)
+                    return queued_reply(db, run_ref, waiting) if run_ref else notifications.Outcome(
+                        "🎬 Queued: it starts when the current run finishes.", done=True)
                 pid_info = f" (PID {worker_proc.pid})" if worker_proc else ""
                 return notifications.Outcome(f"A production run is already in progress{pid_info}. Watch Telegram "
                                              "for progress updates.", done=False)
@@ -8571,13 +8571,14 @@ def main(argv=None) -> int:
                         db.set_setting(PRODUCE_KEY, "0")
                     elif remaining > 0 and rc == 0 and not cleared:
                         db.set_setting(PRODUCE_KEY, str(remaining - 1))
-                        threading.Timer(5, launch_worker).start()  # after this lock is released
+                        queue_manual_run(db, {"content_format": "reel"})   # behind any regeneration queued first
                         bot.notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its "
                                    "progress card shows when it starts.", group="runs")
                     elif remaining > 0:
                         db.set_setting(PRODUCE_KEY, "0")
                         bot.notify("⚠️ Batch production stopped: the last episode did not finish cleanly.", group="needs", key="batch-stopped",
                                    buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+                threading.Timer(5, drain_queue).start()  # after this lock is released: the next queued run starts
 
             import uuid
 
@@ -8603,9 +8604,17 @@ def main(argv=None) -> int:
             return notifications.Outcome(f"🎬 Production run launched in isolated worker (PID {worker_proc.pid}). Live "
                                          "progress updates will stream here.", done=True)
 
+        def drain_queue() -> None:
+            """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, and at startup."""
+            if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
+                return   # the worker holding the slot starts it when it ends
+            queued = next_manual_run(db)
+            if queued:
+                launch_worker(queued.get("content_format") or "reel", queued.get("extra"), queued.get("resume"), queue=True)
+
         def rerender_in_bot(run_id: str) -> str:
-            return rerender_reply(coordinator, run_id, lambda extra: launch_worker(extra=extra) if extra
-                                  else launch_worker(resume=run_id))
+            return rerender_reply(coordinator, run_id, lambda extra: launch_worker(extra=extra, queue=True) if extra
+                                  else launch_worker(resume=run_id, queue=True))
 
         PRODUCE_KEY = "produce_remaining"  # episodes still to start in a /produce batch
 
@@ -8656,6 +8665,7 @@ def main(argv=None) -> int:
             record_posting_mode(coordinator)
             start_post_ticker(coordinator, bot)
         bot.background_polling = True  # set before any review wait starts (see below)
+        drain_queue()   # U-26: runs queued before a restart start now, before a resumed decision queues behind them
         resume_reviews(coordinator, follow_review, review_waits)
         handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
 
@@ -9078,11 +9088,10 @@ def main(argv=None) -> int:
                             log.warning("Batch continuation after the review failed: %s", e)
                 if result.get("decision") == "regenerate":
                     run = coordinator.db.get_run(run_id) or {}
-                    scheduler.add_job(production_run, kwargs={
-                        "manual": True, "content_format": run.get("content_format") or "reel",
-                        "extra": ["--topic-id", result["topic_id"], "--regenerate-from", run_id]})
-                    bot.notify(f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your feedback; "
-                               "its progress card follows.", group="runs")
+                    waits = start_or_queue(run_id, {"content_format": run.get("content_format") or "reel",
+                                                    "extra": ["--topic-id", result["topic_id"], "--regenerate-from", run_id]})
+                    bot.notify(waits or f"🔄 <b>Regenerating</b> {html.escape(coordinator.db.run_label(run_id))} with your "
+                               "feedback; its progress card follows.", group="runs")
             threading.Thread(target=work, name="review-wait", daemon=True).start()
 
         def resend_for_review(run_id: str) -> str:
@@ -9250,17 +9259,18 @@ def main(argv=None) -> int:
                         "it's rendered; nothing posts without your approval.")
             return "🎬 Starting a run now. You'll get the review card when it's rendered; nothing posts without your approval."
 
+        def start_or_queue(run_id: str, run: Dict[str, Any]) -> Optional[str]:
+            """A regeneration or a re-render starts now, or waits behind the run in progress (U-26), said by the
+            reply it returns; None when it was started."""
+            if run_lock.locked():
+                return queued_reply(coordinator.db, run_id, queue_manual_run(coordinator.db, run))
+            scheduler.add_job(production_run, kwargs={"manual": True, **run})
+            return None
+
         def rerender_run(run_id: str) -> str:
-            def launch(extra: list[str]):
-                if run_lock.locked():
-                    return notifications.Outcome("🔁 A run is already in progress; Re-render this one when it has "
-                                                 "finished.", done=False)
-                if extra:  # rejected: a regeneration with the recorded reason, reusing what was paid for
-                    scheduler.add_job(production_run, kwargs={"manual": True, "extra": extra})
-                else:
-                    scheduler.add_job(production_run, kwargs={"manual": True, "resume": run_id})
-                return None
-            return rerender_reply(coordinator, run_id, launch)
+            # rejected: a regeneration with the recorded reason, reusing what was paid for; failed: resumed in place
+            return rerender_reply(coordinator, run_id, lambda extra: start_or_queue(
+                run_id, {"content_format": "reel", "extra": extra or None, "resume": None if extra else run_id}))
 
         bot.next_run_func = next_run
         handler = make_command_handler(coordinator.db, next_run, trigger_run, send_photo=bot.send_photo, send_audio=bot.send_audio, send_message=lambda text, buttons=None: bot.notify(text, buttons=buttons, record_alert=False, group="studio"), delete_message=bot.delete_message,

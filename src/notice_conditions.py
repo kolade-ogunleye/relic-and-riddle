@@ -59,7 +59,7 @@ def current(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
-                       (_late, ("late:*",)), (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
+                       (_late, ("late:*",)), (_queued, ("queued:*",)), (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
                        (_candidate, ("candidate:*",)), (_digest, ("digest",))):
         try:
@@ -187,14 +187,15 @@ def _queue(db) -> list[dict[str, Any]]:
 
 
 def _late(db) -> list[dict[str, Any]]:
+    """Every run that can be made again or re-rendered, one item each (U-26: only the newest was offered, so a run
+    sent back to Regenerate earlier was in no list)."""
     from . import control
     e = html.escape
     out: list[dict[str, Any]] = []
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
-    late = control.rerenderable(db) if not active else None
-    if late and notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
-        late = None   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
-    if late:
+    for late in control.rerenderable_runs(db) if not active else []:
+        if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
+            continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
         what = {"rejected": "Rejected, can be made again", "regenerate": "Regenerate did not start",
                 "timed_out": "Stopped at its deadline"}.get(late.get("status"), "")
         what = what or ("Failed after rendering" if late.get("master_video_path") else "Failed after its fact check")
@@ -207,6 +208,20 @@ def _late(db) -> list[dict[str, Any]]:
                     "subject": db.run_label(late["run_id"]), "run": late["run_id"],
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
+                                {"text": "Details", "callback_data": f"chist:{key}"}]})
+    return out
+
+
+def _queued(db) -> list[dict[str, Any]]:
+    """U-26: each new version or re-render waiting for the run slot, in the order they start, with Cancel."""
+    from . import control
+    out: list[dict[str, Any]] = []
+    for place, run_id in enumerate(control.queued_run_ids(db)):
+        key = db.run_key(run_id)
+        out.append({"key": PREFIX + "queued:" + run_id, "section": notes.INFO, "emoji": "🔁", "title": "New version queued",
+                    "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": "Starts when the current run finishes" + (f", after {place} queued before it." if place else "."),
+                    "actions": [{"text": "⏹ Cancel", "callback_data": f"runstopok:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
     return out
 

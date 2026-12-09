@@ -919,14 +919,18 @@ def _story_construction(kind: str, edge: int, full, whole_size, shift: int, boun
             "subject_px": int((sb[2] - sb[0]) * (sb[3] - sb[1])) if sb else 0}
 
 
-STORY_INK_FOOT = STORY_BAND_TOPS[-1] - STORY_ZONE_GAP   # the copy budget: the upper band edge's ink foot
+# U-20 round 2 (lander ruling 4): the photograph's readable floor on the fallback edge. The three real hooks drawn
+# there (Nazca 1796654372/1796698298, Richat 1796358116) keep 574, 574 and 531 px, their subjects whole (review);
+# copy_bottom's 201 px strip did not. 500 sits under the smallest band shown readable.
+STORY_PHOTO_FLOOR = 500
+STORY_INK_FOOT = VIDEO_HEIGHT - STORY_BAR_FOOT - STORY_PHOTO_FLOOR - STORY_ZONE_GAP   # the copy budget (1056)
 
 
 def story_copy_budget(foot: int, has_body: bool, fallback: str | None = None) -> dict[str, Any]:
     """The Story copy budget record: {"budget", "ink_foot", "body", "over_by"}. U-20 (2026-12-08): the body is
     always drawn ("drawn", "none" for a frame with none); the band edge moves to hold the copy (story_zone_plan). On
-    the ruled fallback edge (`fallback`) the photograph shows `over_by` px less than at the upper band edge, which
-    the release check states as a note (video_qa story_copy_over_budget)."""
+    the ruled fallback edge (`fallback`) a copy past STORY_INK_FOOT leaves the photograph under STORY_PHOTO_FLOOR,
+    by `over_by` px, which the release check states as a note (video_qa story_copy_over_budget)."""
     return {"budget": STORY_INK_FOOT, "ink_foot": int(foot), "body": "drawn" if has_body else "none",
             "over_by": max(0, int(foot) - STORY_INK_FOOT) if fallback else 0}
 
@@ -5906,17 +5910,42 @@ _CAMERA_FILE = re.compile(r"\b(?:DSCN?|IMG|DCP)_?\d{3,}\w*\b", re.IGNORECASE)
 _ARCHIVE_LINE = re.compile(
     r"^(?:(?:date|author|source|published|keywords|photographer|camera|licen[cs]e|permission|credit|copyright)\s*:|"
     r"(?:contains|processed by|photo(?:graph)? by|image by|courtesy|credit|copyright|licen[cs]ed|all rights|"
-    r"try out|inspect in|https?://|www\.)\b|©|[a-z]*\d[\w.-]*(?:\s*\([^)]*\))?$)", re.IGNORECASE)
+    r"try out|inspect in|https?://|www\.)\b|©|\(c{1,2}\)|[a-z]*\d[\w.-]*(?:\s*\([^)]*\))?$)", re.IGNORECASE)
 _CATALOGUE_NO = re.compile(r"(?:,\s*)?\b(?:[a-z]+\d[a-z\d]{5,}|\d{4}(?:\.\d+){2,})\b", re.IGNORECASE)
 
 
+# D-09 round 2 (lander rulings 1-2): an English line where the record has one (Amber Room 02/19: "Mosaic in the Amber
+# Room" after the German), and the title's object when the caption names only where it is (Antikythera 06-12: "National
+# Archaeological Museum, Athens, Greece"; Damascus 10: "early 19th century, Iran, ..." for "Knife with ...").
+_ENGLISH = re.compile(r"\b(?:the|of|in|on|at|from|with|and|for|by)\b", re.IGNORECASE)
+_TITLE_NOISE = re.compile(r"^File:|\.(?:jpe?g|png|tiff?|webp)$|\s*\((?:The Met )?[\d.,]+\)|^\d{6,}\s+|\s+\d{1,3}$|"
+                          r"\s+-\s+panoramio$", re.IGNORECASE)
+_FILE_NAME = re.compile(r"[a-z][A-Z]|[^\W\d_]\d")   # "DromonEB01", "Greekfire-madridskylitzes1": a name, not words
+
+
+def _latin(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return bool(letters) and sum(c <= "ɏ" for c in letters) >= 0.8 * len(letters)
+
+
 def _photo_subject(photo: Path) -> str:
-    """What a photo shows, in plain words, from its archive record: the description's caption, else the file
-    title (the record's field, credit and catalogue lines left out, _ARCHIVE_LINE)."""
+    """What a photo shows, in plain words, from its archive record: the description's caption line (the record's
+    field, credit and catalogue lines left out, _ARCHIVE_LINE), an English one first, then any in Latin script, else
+    the file title; led by the title's object when the caption does not name it."""
     entry = photo_credit(photo)
+    title = str(entry.get("title") or "")
+    while (clean := _TITLE_NOISE.sub("", title).strip()) != title:
+        title = clean
     lines = [ln.strip() for ln in re.split(r"\n|\s-{3,}\s", str(entry.get("description") or ""))]
-    text = next((ln for ln in lines if ln.strip(" -") and not _ARCHIVE_LINE.match(ln)), "") or re.sub(
-        r"^File:|\.(jpe?g|png|tiff?|webp)$", "", str(entry.get("title") or ""), flags=re.I)
+    lines = [ln for ln in lines if ln.strip(" -") and not _ARCHIVE_LINE.match(ln)]
+    latin = [ln for ln in lines if _latin(ln)]
+    text = next((ln for ln in latin if _ENGLISH.search(ln)), latin[0] if latin else "")
+    head = {w for w in re.findall(r"[^\W\d_]{3,}", re.split(r"\s(?:with|of|from|in|and|at|on)\s", title)[0].lower())
+            if w not in ("the", "photo", "image", "picture")}   # "File:Photo 1.jpg" names nothing
+    named = set(re.findall(r"[^\W\d_]{3,}", text.lower()))
+    if text and _latin(title) and not _FILE_NAME.search(title) and head and not head & named:
+        text = f"{title}, {text}"   # the caption says where or when; the title says what
+    text = text or (title if _latin(title) else "") or (lines[0] if lines else title)
     text = re.sub(r"<[^>]+>", " ", _CATALOGUE_NO.sub("", _CAMERA_FILE.sub(" ", text))).replace("_", " ")
     text = " ".join(text.split()).strip(" .,-")
     # Its first sentence: uploaders append notes ("Title is mistake. Tree image is taken ...").

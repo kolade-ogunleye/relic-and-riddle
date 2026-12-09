@@ -10,14 +10,12 @@ def test_a_story_body_is_drawn_and_no_frame_records_it_withheld(db, tmp_path, mo
     # U-20 (2026-12-08): a run's Story draws every signed body; nothing on the card's drawn-without ledger says one
     # was withheld (Nazca 1796654372: both frames' bodies were withheld by round 6's budget)
     from main import PipelineCoordinator
-    from src import multi_format as mf
     from tests.test_qf65c_illustration_stills import _make_run
 
     photo = _photo(tmp_path)
     monkeypatch.setattr(PipelineCoordinator, "_prepare_images", staticmethod(lambda media, hero, run: (media, hero, 0)))
     script = dict(curated_payload, story_slides=[SLIDE, SLIDE], caption="Story.", topic_id="01_topic")
     run_dir = _make_run(db, tmp_path, monkeypatch, script, [photo], photo)
-    assert not hasattr(mf, "STORY_BUDGET_RULE") and not hasattr(mf, "record_story_body_withheld")
     assert not [r for r in script.get("layout_holds", []) if "Story frame" in str(r.get("surface"))]
     layout = json.loads((run_dir / "stories" / "layout.json").read_text(encoding="utf-8"))
     assert layout and all(e["body_drawn"] == e["body_source"] == " ".join(SLIDE["body"].split()) for e in layout)

@@ -237,12 +237,37 @@ ARCHIVE_DESCRIPTIONS = [
     ("The Unfinished Obelisk\n(cc) David Berkowitz www.marketersstudio.com", "The Unfinished Obelisk"),
     ("Nazca Lines, hummingbird", "Nazca Lines, hummingbird"),            # a plain caption is kept as it is
 ]
+# D-09 round 2 (lander rulings 1-2): (description, title, subject) as the Amber Room, Antikythera, Damascus and
+# Unfinished Obelisk records give them: the English line where there is one, and the object the title names
+TITLED_RECORDS = [
+    ("Mosaik im Bernsteinzimmer ---  Mosaic in the Amber Room --- Мозаика  Янтарной комнаты",                # Amber 19
+     "File:Mosaik im Bernsteinzimmer - Mosaic in the Amber Room - Мозаика Янтарной комнаты - panoramio.jpg",
+     "Mosaic in the Amber Room"),
+    ("Russland -  St. Petersburg - Das Bernsteinzimmer - Panoramafoto vom 11.Mai 2012 ---  The Amber Room panoramic "
+     "photo from May 11, 2012 ---  Панорамные фото Янтарная комната с 11 мая 2012 года",                      # Amber 02
+     "File:Russland - St. Petersburg - Das Bernsteinzimmer - Panoramafoto vom 11.Mai 2012 - The Amber Room panoramic "
+     "photo from May 11, 2012 - Панорамные фото Янтарная комната с 11 мая 2012 го - panoramio.jpg",
+     "The Amber Room panoramic photo from May 11, 2012"),
+    ("Янтарная комната в Царском селе.", "File:20230518 Reconstructed Amber Room 12.jpg",                   # Amber 09
+     "Reconstructed Amber Room"),
+    ("National Archaeological Museum, Athens, Greece.\n---\nΟ Μηχανισμός των Αντικυθήρων.\nΕθνικό Αρχαιολογικό "
+     "Μουσείο. Αθήνα.", "File:The Antikythera Mechanism (3209890679).jpg",                                   # Antik. 06
+     "The Antikythera Mechanism, National Archaeological Museum, Athens, Greece"),
+    ("early 19th century, Iran, Hilt: walrus ivory\r\nBlade: watered steel; gold inlay, Islamic Art",   # Damascus 10
+     "Knife with an Ivory Handle and Qur'anic Inscriptions (The Met 444626)",
+     "Knife with an Ivory Handle and Qur'anic Inscriptions, early 19th century, Iran, Hilt: walrus ivory"),
+    ("(cc) David Berkowitz www.marketersstudio.com", "File:Unfinished Obelisk - Aswan - Egypt.jpg",   # Obelisk 12
+     "Unfinished Obelisk - Aswan - Egypt"),
+    ("Skyllitzes Matritensis, fol. 34v", "File:MadridSkylitzesFol34v.jpg",            # a file name never leads
+     "Skyllitzes Matritensis, fol. 34v"),
+]
 
 
-@pytest.mark.parametrize("description,subject", ARCHIVE_DESCRIPTIONS)
-def test_alt_text_leaves_the_archive_records_boilerplate_out(monkeypatch, description, subject):
+@pytest.mark.parametrize("description,title,subject", [(d, "File:x.jpg", s) for d, s in ARCHIVE_DESCRIPTIONS]
+                         + TITLED_RECORDS)
+def test_alt_text_leaves_the_archive_records_boilerplate_out(monkeypatch, description, title, subject):
     from src import multi_format
-    monkeypatch.setattr(multi_format, "photo_credit", lambda p: {"description": description, "title": "File:x.jpg"})
+    monkeypatch.setattr(multi_format, "photo_credit", lambda p: {"description": description, "title": title})
     assert multi_format._photo_subject(multi_format.Path("x.jpg")) == subject
     for word in ("Copernicus", "EO Browser", "Author", "iss069e", "1958.1202", "www.", "PUBLISHED", "(cc)"):
         assert word not in multi_format._photo_subject(multi_format.Path("x.jpg"))

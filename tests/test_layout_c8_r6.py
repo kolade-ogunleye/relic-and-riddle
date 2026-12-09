@@ -17,12 +17,15 @@ RICHAT_HOOK = {"kicker": "ORBITAL MYSTERY", "line1": "THE EYE", "line2": "OF THE
 
 def test_the_story_copy_budget_never_withholds_the_body():
     from src import multi_format as mf
-    assert mf.STORY_INK_FOOT == mf.STORY_BAND_TOPS[-1] - mf.STORY_ZONE_GAP
+    # round 2 (lander ruling 4): the budget leaves the photograph its readable floor under the fallback edge
+    assert mf.STORY_INK_FOOT == mf.VIDEO_HEIGHT - mf.STORY_BAR_FOOT - mf.STORY_PHOTO_FLOOR - mf.STORY_ZONE_GAP == 1056
     assert mf.story_copy_budget(1100, True) == {"budget": mf.STORY_INK_FOOT, "ink_foot": 1100, "body": "drawn",
                                                  "over_by": 0}
     assert mf.story_copy_budget(900, False)["body"] == "none"
-    # less photograph only on the ruled fallback edge: the note's px are the copy's foot past the upper band edge
+    # the note only on the ruled fallback edge with the photograph under its floor: never on the real hooks
     assert mf.story_copy_budget(1100, True, "band_below_block")["over_by"] == 1100 - mf.STORY_INK_FOOT
+    for hook_foot in (982, 1025):                     # Nazca 1796654372/1796698298, Richat 1796358116 (531-574 px)
+        assert mf.story_copy_budget(hook_foot, True, "band_below_block")["over_by"] == 0
 
 
 @pytest.mark.parametrize("slide", [SLIDE, NAZCA_HOOK, RICHAT_HOOK], ids=["derinkuyu", "nazca", "richat"])
@@ -38,7 +41,8 @@ def test_a_zoned_story_frame_draws_its_body_whole_and_the_band_reflows_under_it(
     assert z["mode"] == "zoned" and z["band_top"] >= b["ink_foot"] + mf.STORY_ZONE_GAP
     # the photograph keeps the rows under the copy: never the 201 px strip copy_bottom's 470 edge left on Nazca
     assert z["construction"] == "copy_top" and mf.VIDEO_HEIGHT - mf.STORY_BAR_FOOT - z["band_top"] >= 400
-    assert bool(b["over_by"]) == (z["fallback"] == "band_below_block")
+    below = mf.VIDEO_HEIGHT - mf.STORY_BAR_FOOT - z["band_top"] < mf.STORY_PHOTO_FLOOR
+    assert bool(b["over_by"]) == (z["fallback"] == "band_below_block" and below)
 
 
 def test_the_release_check_holds_any_story_body_not_drawn_whole(tmp_path):

@@ -223,3 +223,18 @@ def test_a_second_review_sheet_names_the_pending_sheet_it_replaces(db, tmp_path)
     save_credits(other, {**credits, "reviewed": True})   # an approved set leaves nothing waiting
     h("review", "stone_city")
     assert "Shown in place of" not in sent[-1]
+
+
+# ------------------------------------------------------------------ 7. Queue's Bump/Drop only on topics in line
+def test_queue_bump_and_drop_during_a_render_skip_a_held_topic(db, monkeypatch):
+    from src.control import make_command_handler
+    topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 5)]
+    topics[1]["status"] = "in_production"   # #2 is being made; #1 is held (its review waits), so not in line
+    monkeypatch.setattr(db, "list_all_topics", lambda: topics)
+    monkeypatch.setattr(db, "ranked_topics", lambda: [topics[2], topics[3]])
+    monkeypatch.setattr(db, "get_next_topic", lambda: topics[2])
+    text, rows = make_command_handler(db, lambda: None, lambda: "")("qrefresh", "")
+    labels = [b["text"] for row in rows for b in row]
+    assert "⏳ Rendering #2 · progress" in labels
+    assert "⬆ Bump #4" in labels and "🗑 Drop #3" in labels
+    assert not any(label.endswith("#1") for label in labels)   # before: "⬆ Bump #1" on the held topic

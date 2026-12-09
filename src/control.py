@@ -3027,13 +3027,22 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>{_anniversary(t)}")
                 if len(remaining) > limit:
                     lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
-                # Add bump button for the second item
-                second_t = remaining[0]
-                buttons.append({"text": f"⬆ Bump #{topic_serial.get(second_t['id'], 2)}", "callback_data": f"qbump:{topic_ref(second_t['id'])}"})
-            if next_t["id"] != busy:  # never drop the topic being made
+            # Bump and Drop act on topics production would pick, in its order (batch 2026-12-09: the first queued
+            # topic by number was offered during a render, a topic its review wait or an outage held, and one
+            # already next after the render, where Bump changes nothing)
+            try:
+                rank = {t["id"]: i for i, t in enumerate(db.ranked_topics())}
+            except Exception:
+                rank = {}
+            in_line = sorted((t for t in remaining if t["id"] in rank), key=lambda t: rank[t["id"]])
+            made = next_t["id"] == busy   # the topic being made is "next": the first in line comes after it
+            bump = in_line[1] if made and len(in_line) > 1 else None if made else in_line[0] if in_line else None
+            if bump:
+                buttons.append({"text": f"⬆ Bump #{topic_serial.get(bump['id'], 2)}", "callback_data": f"qbump:{topic_ref(bump['id'])}"})
+            if not made:  # never drop the topic being made
                 buttons.append({"text": f"🗑 Drop #{sn}", "callback_data": f"qdrop:{topic_ref(next_t['id'])}"})
-            elif remaining:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
-                after = remaining[0]
+            elif in_line:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
+                after = in_line[0]
                 buttons.append({"text": f"🗑 Drop #{topic_serial.get(after['id'], 2)}", "callback_data": f"qdrop:{topic_ref(after['id'])}"})
         elif queued:
             for t in queued[page*limit:(page+1)*limit]:

@@ -7668,8 +7668,8 @@ def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
         run = db.get_run(waiting) or {}
         title = (run.get("script_payload") or {}).get("title") or db.run_label(waiting)
         return (f"Nothing new was started: run #{db.run_key(waiting)} “{html.escape(title)}” is waiting for your "
-                "review, and its production run stays open until you decide. Approve, Reject or Regenerate it on its "
-                "review card to free the slot; a production run already in progress holds it until then.")
+                "review, and the production run that made it stays open until you decide: it already holds the one "
+                "production slot. Approve, Reject or Regenerate it on its review card to free the slot.")
     return (f"A production run is already in progress{f' (PID {pid})' if pid else ''}. Watch Telegram for progress "
             "updates.")
 

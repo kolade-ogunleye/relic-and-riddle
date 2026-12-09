@@ -47,8 +47,8 @@ def test_the_instructions_converge_on_the_window_both_paces_allow(measured, cura
     assert _window(first[0])[1] > 105                                    # one pace seen: as before, past B's ceiling
     long = spoken_length_problems(_draft(curated_payload, "B", 106))
     short = spoken_length_problems(_draft(curated_payload, "A", 100))
-    assert _window(long[0]) == _window(short[0]) == (102, 105)           # both now aim inside 102-105
-    for words in range(102, 106):                                        # and a draft there passes at either pace
+    assert _window(long[0]) == _window(short[0]) == (103, 105)           # both now aim inside 103-105 (42.5 s floor)
+    for words in range(103, 106):                                        # and a draft there passes at either pace
         assert spoken_length_problems(_draft(curated_payload, "A", words)) == []
         assert spoken_length_problems(_draft(curated_payload, "B", words)) == []
 

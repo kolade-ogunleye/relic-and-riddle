@@ -246,8 +246,8 @@ A CAPTION finding names a sentence whose on-screen captions must break right aft
 line ("of", "in", "the", "whether", "upon") because the words around it leave no natural break. Rephrase only that
 clause of that sentence ("find" = the whole sentence) so the word stays beside what it introduces, for example by
 reordering the clause or splitting a long run of names and phrases with a comma; keep every fact, figure, name, date
-and hedge, and about the same number of words. Never add or remove a sentence. If the sentence is the first, the
-penultimate or the last, apply the same edit to hook_sentence, payoff_sentence or closing_sentence.
+and hedge, and exactly the same number of words. Never add or remove a sentence or a word. If the sentence is the
+first, the penultimate or the last, apply the same edit to hook_sentence, payoff_sentence or closing_sentence.
 An OPENING finding is about how the narration starts: place the site (its region or country) in one of the first
 sentences, open on the story the title and caption tell, or cut the first sentence to the words the finding gives,
 each with verified facts only and every hedge kept. Never add a sentence for it: name the place inside an existing
@@ -346,8 +346,12 @@ def find_banned_tropes(text: str) -> List[str]:
 
 
 # The run's voice (Azure Speech) may differ slightly from the edge-tts measurement of the same neural
-# voice, so a script must measure a little inside the ceiling.
+# voice, so a script must measure a little inside both limits: under the ceiling, and over the minimum by the same
+# margin (dev, 2026-12-09: a 90-word script planned exactly at the floor read 41.14 s against 42). Take-to-take spread
+# is in the pace window (audio_engine.pace_range); the margin is the rest: dev's 8 Azure takes spread 1% (0.42 s at
+# 42 s) around a pace the window plans at its fastest, and the edge-tts measurement of a text is deterministic.
 _MEASURE_MARGIN_SEC = 0.5
+SHORTEST_PLANNED = TARGET_DURATION_MIN + _MEASURE_MARGIN_SEC   # the floor a script is planned to, at its fastest take
 
 
 def _short_reason(problems: List[str]) -> str:
@@ -391,12 +395,13 @@ def record_word_pace(seconds_per_word: float, text: str = "") -> None:
 
 
 def _pace_window() -> Tuple[float, float]:
-    """(fastest, slowest) pace of the production narrator against the measurement voice."""
-    return audio_engine.pace_range(audio_engine.production_voice_key())
+    """(fastest, slowest) pace of the narrator this run will use (audio_engine.judged_voice_key) against the
+    measurement voice."""
+    return audio_engine.pace_range(audio_engine.judged_voice_key())
 
 
 class LengthWindow(NamedTuple):
-    low: int          # fewest words that reach TARGET_DURATION_MIN at the fastest take judged
+    low: int          # fewest words that reach SHORTEST_PLANNED at the fastest take judged
     high: int         # most words that stay within the ceiling at the slowest take judged
     comfortable: int  # most words within TARGET_DURATION_MAX at the slowest take, held inside low-high
     fast: float       # the pace ratios the window was judged at (both the middle one when takes vary too much)
@@ -412,7 +417,7 @@ def length_window(measured_per_word: float, fast: float, slow: float) -> LengthW
     longest = HARD_DURATION_CEILING - _MEASURE_MARGIN_SEC
 
     def bounds(f: float, s: float) -> Tuple[int, int]:  # a tiny epsilon: 84 words at exactly 0.5 s is 42.0 s
-        return (math.ceil(TARGET_DURATION_MIN / (measured_per_word * f) - 1e-9),
+        return (math.ceil(SHORTEST_PLANNED / (measured_per_word * f) - 1e-9),
                 math.floor(longest / (measured_per_word * s) + 1e-9))
     low, high = bounds(fast, slow)
     if low > high:  # takes vary too much for one window: judged at the middle pace, as the checks always were
@@ -473,7 +478,8 @@ def fit_speed(text: str, seconds: Optional[float] = None) -> Optional[float]:
     can't be read faster (ElevenLabs: the narration is rewritten shorter). Each rewrite
     was a full model call that overshot both ways (production 2026-10-23: 109, 73, 108 words); a few
     percent faster is not noticed. 1.0 when it can't be measured (the post-voiceover check still guards)."""
-    pace = audio_engine.pace_ratio(audio_engine.production_voice_key())  # the real voice's pace
+    voice = audio_engine.judged_voice_key()
+    pace = _pace_window()[1]  # the slowest take of the voice this run uses
     if seconds is None:
         measured = audio_engine.measure_spoken_seconds(text)
         if measured is None:
@@ -482,7 +488,7 @@ def fit_speed(text: str, seconds: Optional[float] = None) -> Optional[float]:
     longest = HARD_DURATION_CEILING - _MEASURE_MARGIN_SEC
     if seconds <= longest:
         return 1.0
-    if not audio_engine.honours_speed(audio_engine.production_voice_key()):
+    if not audio_engine.honours_speed(voice):
         return None  # ElevenLabs can't be read faster and is never stretched: the script is shortened instead
     speed = math.ceil(seconds / longest * 100 + 1) / 100  # one point of margin
     if speed > config.SPEECH_SPEEDUP_MAX:
@@ -541,7 +547,7 @@ def _seen_window(fast: float, slow: float, current: Optional[float] = None) -> O
     if not _history_on() or len(paces) < 2:
         return None
     longest = HARD_DURATION_CEILING - _MEASURE_MARGIN_SEC
-    low = math.ceil(TARGET_DURATION_MIN / (paces[0] * fast) - 1e-9)
+    low = math.ceil(SHORTEST_PLANNED / (paces[0] * fast) - 1e-9)
     high = math.floor(longest / (paces[-1] * slow) + 1e-9)
     if WORD_COUNT_FLOOR <= high:
         low = max(low, WORD_COUNT_FLOOR)
@@ -670,18 +676,38 @@ def spoken_length_problems(pkg: ScriptPackage) -> List[str]:
         return [f"Narration runs {_secs(seconds, longest)}s when spoken (limit {longest:g}s). This draft is {words} "
                 f"words; rewrite the narration in {low}-{target} words{note} (names and numbers such as dates take "
                 f"longer to say), keeping the closing sentence."]
-    if measured * fast < TARGET_DURATION_MIN:
-        # The minimum, for the narrator's fastest take (production 2026-10-25: 93 words read 41.1 s).
+    if measured * fast < SHORTEST_PLANNED - 1e-9:
+        # The minimum plus its margin, for the narrator's fastest take (production 2026-10-25: 93 words read 41.1 s).
         # A window, as for a long draft: "add about 9 words" to a fresh rewrite meant nothing, and three
         # drafts in a row came out shorter (38.8, 37.3, 35.8 s; production, 2026-10-23).
         seconds = measured * fast
-        fast_per_word = seconds / words
-        low = words + math.ceil((TARGET_DURATION_MIN - seconds) / fast_per_word) + 2
+        low = words + math.ceil((SHORTEST_PLANNED - seconds) / (seconds / words)) + 2
         (low, high), note = band(_inside(low, max(low + 4, window.comfortable), window), longer=True)
-        return [f"Narration runs {_secs(seconds, TARGET_DURATION_MIN)}s when spoken (minimum "
-                f"{TARGET_DURATION_MIN:g}s). This draft is {words} words; extend the narration to {low}-{high} "
-                f"words{note} with more verified facts from the research notes, keeping the closing sentence."]
+        return [_extend_problem(seconds, words, low, high, note)]
     return []
+
+
+def _extend_problem(seconds: float, words: int, low: int, high: int, note: str = "", source: str = "") -> str:
+    """The one instruction for a narration too short: its spoken seconds, the minimum and the margin it is planned
+    with, its word count and the window to reach with more verified facts (the length edit and the writer read it)."""
+    return (f"Narration runs {_secs(seconds, SHORTEST_PLANNED)}s when spoken (minimum {TARGET_DURATION_MIN:g}s, "
+            f"planned from {SHORTEST_PLANNED:g}s{source}). This draft is {words} words; extend the narration to "
+            f"{low}-{high} words{note} with more verified facts from the research notes, keeping the closing sentence.")
+
+
+def short_take_problems(narration: str, seconds: float) -> list[str]:
+    """A voiceover take that ran `seconds`, under the minimum: the extension its script needs, worked out at the
+    take's own pace (seconds a word as voiced, the voice's pace exactly, whichever provider read it), in the words
+    spoken_length_problems uses, so the length edit and the fact checks treat it like any short draft. Empty when the
+    take reached the minimum. The take itself is never slowed or stretched (operator, 2026-10-25)."""
+    words = len(narration.split())
+    if seconds >= TARGET_DURATION_MIN or not words:
+        return []
+    window = length_window(seconds / words, 1.0, 1.0)
+    low = max(window.low, words + 1)
+    (low, high) = _inside(low, max(low + 4, window.comfortable), window)
+    low, high = max(low, words + 1), max(high, low)
+    return [_extend_problem(seconds, words, low, high, source="; measured on the voiceover take")]
 
 
 def take_band(seconds: float) -> str:
@@ -2198,25 +2224,39 @@ def caption_break_problems(narration: str, emphasis: Optional[List[str]] = None)
     return [f"{CAPTION_BREAK_PROBLEM}the captions of “{sentence}” must break at "
             + "; ".join(f"“{s}”" for s in dict.fromkeys(shown))
             + ", ending on a word that cannot end a caption, because no natural break exists there. Rephrase that "
-            "clause so a natural break exists (the word kept beside what it introduces, or a shorter clause), keeping "
-            "every fact, figure, name and hedge, and the sentence's length"
+            "clause so a natural break exists (the word kept beside what it introduces, or the clause reordered), "
+            "keeping every fact, figure, name and hedge, and exactly the sentence's number of words"
             for sentence, shown in by_sentence.items()]
 
 
+CAPTION_EDIT_LENGTH_FAULT = "the narration's word count changed"
+CAPTION_EDIT_FIGURE_FAULT = "a figure changed"
+
+
 def _caption_edit_fault(before: str, after: str, named: set[str]) -> str:
-    """Why a caption edit of the narration `before` into `after` is not kept ("" when it is): the sentence count, a
-    sentence it was not asked to change (`named`: the asked sentences as their caption tokens), or a figure (digits and
-    spelled numbers) changed. The guards both caption edits share (QF-150 _fix_caption_breaks, FX-TYPE2
-    _fix_caption_fit)."""
+    """Why a caption edit of the narration `before` into `after` is not kept ("" when it is): the sentence count, the
+    narration's word count (its spoken length), a sentence it was not asked to change (`named`: the asked sentences as
+    their caption tokens), or a figure (digits and spelled numbers) changed. The guards both caption edits share
+    (QF-150 _fix_caption_breaks, FX-TYPE2 _fix_caption_fit), checked before the edited draft is measured."""
     old_s, new_s = _split_sentences(before), _split_sentences(after)
     if len(old_s) != len(new_s):
         return "the sentence count changed"
+    if len(after.split()) != len(before.split()):
+        # A caption edit regroups words; it never changes how long the narration runs (dev, 2026-12-09: an edit took a
+        # 90-word narration to 88, was refused for its length after the spoken measurement, and a second one followed)
+        return f"{CAPTION_EDIT_LENGTH_FAULT} ({len(before.split())} -> {len(after.split())} words)"
     if any(a != b and " ".join(caption_tokens(a)) not in named for a, b in zip(old_s, new_s, strict=True)):
         return "a sentence it was not asked to change changed"
     if (sorted(re.findall(r"\d[\d,.]*\d|\d", after)) != sorted(re.findall(r"\d[\d,.]*\d|\d", before))
             or sorted(spelled_numbers(after)) != sorted(spelled_numbers(before))):
-        return "a figure changed"
+        return CAPTION_EDIT_FIGURE_FAULT
     return ""
+
+
+def _caption_refusal_final(why: str) -> bool:
+    """Whether a caption edit refused for `why` ends caption edits of that narration: a length or figure change (the
+    words or what they claim), which another caption edit of the same narration would only risk again."""
+    return why.startswith((CAPTION_EDIT_LENGTH_FAULT, CAPTION_EDIT_FIGURE_FAULT)) or "when spoken" in why
 
 
 def _caption_break_sentences(problems: List[str]) -> List[str]:
@@ -2293,8 +2333,8 @@ def caption_fit_problems(narration: str, emphasis: list[str] | None = None) -> l
     return [f"{CAPTION_FIT_PROBLEM}the captions of “{sentence}” must break at "
             + "; ".join(dict.fromkeys(shown))
             + ". Rewrite that sentence so its words group into short phrases of two words or more, each name kept "
-            "whole beside the words around it (for example a shorter clause, or the long word next to its noun), "
-            "keeping every fact, figure, name and hedge, and the sentence's length"
+            "whole beside the words around it (for example the clause reordered, or the long word next to its noun), "
+            "keeping every fact, figure, name and hedge, and exactly the sentence's number of words"
             for sentence, shown in by_sentence.items()]
 
 
@@ -3666,6 +3706,16 @@ class ScriptEngine:
                 pkg, problems = fixed, draft_problems(fixed)
         return self._fix_caption_breaks(pkg, problems, sheet)
 
+    def _caption_edits_ended(self, pkg: ScriptPackage) -> bool:
+        """Whether a caption edit of this narration was refused for its length or a figure (_caption_refusal_final):
+        no further caption edit, of either kind, is asked for it (dev, 2026-12-09: two edits, 222 s and 289 s, both
+        refused, the first for a length change)."""
+        return _narration_key(pkg.narration_script) in self.__dict__.get("_captions_ended", set())
+
+    def _caption_edit_refused(self, pkg: ScriptPackage, why: str) -> None:
+        if _caption_refusal_final(why):
+            self.__dict__.setdefault("_captions_ended", set()).add(_narration_key(pkg.narration_script))
+
     def _fix_caption_fit(self, pkg: ScriptPackage, problems: list[str], sheet: dict[str, Any] | None
                          ) -> tuple[ScriptPackage, list[str]]:
         """FX-TYPE2 S1 (lander round 2): a passed draft whose captions set a sentence only with a one-word row or a
@@ -3676,7 +3726,7 @@ class ScriptEngine:
         (last_caption_fit, payload["caption_fit"]). The result is fact-checked in full like any draft."""
         fit = caption_fit_problems(pkg.narration_script, pkg.emphasis_words)
         self.last_caption_fit = {"before": len(fit), "asked": False, "kept": False, "after": len(fit)}
-        if not fit or sheet is None:
+        if not fit or sheet is None or self._caption_edits_ended(pkg):
             return pkg, problems
         self.last_caption_fit["asked"] = True
         try:
@@ -3693,8 +3743,8 @@ class ScriptEngine:
         asked = re.compile(re.escape(CAPTION_FIT_PROBLEM) + r"the captions of “(.+?)” must break at ")
         named = {said(m.group(1)) for p in fit for m in [asked.match(p)] if m}
         old_s, new_s = _split_sentences(pkg.narration_script), _split_sentences(edited.narration_script)
-        after = draft_problems(edited)
         why = _caption_edit_fault(pkg.narration_script, edited.narration_script, named)
+        after = [] if why else draft_problems(edited)   # a refused edit is not measured
         if not why and blocking_problems(after):
             why = "it brought " + " ".join(blocking_problems(after))[:160]
         if not why:
@@ -3708,6 +3758,7 @@ class ScriptEngine:
                 why = "it brought a caption break in " + "; ".join(fresh)[:160]
         if why:
             log.warning("Caption fit edit not kept (%s); the draft goes on as it was.", why)
+            self._caption_edit_refused(pkg, why)
             return pkg, problems
         if edited.sentence_trace:   # the writer's sentence trace follows the reworded sentence
             changed = {a: b for a, b in zip(old_s, new_s, strict=True) if a != b}
@@ -3730,7 +3781,8 @@ class ScriptEngine:
         (payload["caption_lint"]). The result is fact-checked in full like any draft."""
         faults = [p for p in problems if p.startswith(CAPTION_BREAK_PROBLEM)]
         tried = self.__dict__.setdefault("_captions_tried", set())
-        if not faults or sheet is None or blocking_problems(problems) or pkg.narration_script in tried:
+        if (not faults or sheet is None or blocking_problems(problems) or pkg.narration_script in tried
+                or self._caption_edits_ended(pkg)):
             return pkg, problems
         tried.add(pkg.narration_script)
         self.last_caption_edit = {"asked": len(faults), "kept": False}
@@ -3747,7 +3799,7 @@ class ScriptEngine:
         named = {said(s) for s in _caption_break_sentences(faults)}
         old_s, new_s = _split_sentences(pkg.narration_script), _split_sentences(edited.narration_script)
         why = _caption_edit_fault(pkg.narration_script, edited.narration_script, named)
-        after = draft_problems(edited)
+        after = [] if why else draft_problems(edited)   # a refused edit is not measured
         new = [p for p in blocking_problems(after) if p not in blocking_problems(problems)]
         left = [p for p in after if p.startswith(CAPTION_BREAK_PROBLEM)]
         # a sentence flagged now that was neither flagged nor edited: the edit moved a break elsewhere
@@ -3759,6 +3811,7 @@ class ScriptEngine:
             why = "the captions still cannot break there"
         if why:
             log.warning("Caption break edit not kept (%s); the draft goes on as it was.", why)
+            self._caption_edit_refused(pkg, why)
             return pkg, problems
         if edited.sentence_trace:   # the writer's sentence trace follows the reworded sentence (the trace check's hint)
             changed = {a: b for a, b in zip(old_s, new_s) if a != b}

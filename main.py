@@ -92,7 +92,6 @@ RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "re
                           "cancelled", "publish_unknown", "not_ready")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
                       "to make one; see docs/documentary-rebuild.md).")
-TAKE_SPREAD = 1.10  # how far apart two ElevenLabs takes of one script ran (production 2026-10-25: 0.997-1.100)
 MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking, before failing closed
 
 
@@ -3011,8 +3010,19 @@ class PipelineCoordinator:
             return True
         return False
 
+    def _run_voice_key(self, dry_run: bool) -> str | None:
+        """The voice this run will narrate with, as the voice stage picks it (voice_inputs: paid only where allowed,
+        licensed only on a real run; AudioEngine.run_voice_key): its pace judges the script's spoken length. None
+        (production's voice) for a coordinator built without a voice engine."""
+        if getattr(self, "audio_engine", None) is None:
+            return None
+        inputs = self.voice_inputs("", dry_run)
+        key = self.audio_engine.run_voice_key(inputs["allow_paid"], inputs["licensed_only"])
+        return key if isinstance(key, str) else None
+
     def _produce_and_publish(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status) -> Dict[str, Any]:
-        with run_context(run_id):
+        from src.audio_engine import run_voice
+        with run_context(run_id), run_voice(self._run_voice_key(dry_run)):
             self._check_cancel(run_id)
             self.progress_msg_id = None
             feedback = self._feedback()
@@ -3094,38 +3104,10 @@ class PipelineCoordinator:
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete("script", script_inputs, [saved_script])
 
-            from src.fact_evidence import current_fact_review
-            if not current_fact_review(payload):
-                try:
-                    self._verify_final_copy(payload, topic)
-                except ValueError as exc:
-                    payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
-                                                           initial_payload=payload, initial_notes=str(exc))
-                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
-
-            # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
-            # concrete line no photo shows goes back to the writer once, while it is still only words.
-            checked = self._lines_against_pictures(topic, run_id, run_dir, dry_run, payload, scene_media,
-                                                   checkpoints, kept_words)
-            # QF-14 (operator ruling 2026-11-10): an opening that ships without an early signal is flagged on the review
-            # card for the operator to judge; the flag follows the words the run will voice.
-            # QF-15 (operator ruling 2026-11-10): likewise a payoff that names none of the opening's nouns.
-            # QF-16 (ruling 2026-11-11): likewise an opening, payoff or loop that keeps a qualifier.
-            from src import fact_sheet
-            from src.script_engine import hedge_note, hook_signal_note, payoff_note
-            hedge_sheet = (fact_sheet.load(checked.get("topic_id") or topic.get("id") or "", max_age_days=3650)
-                           if checked.get("fact_sheet") else None)
-            for key, flag in (("hook_signal_note", hook_signal_note(checked.get("narration_script") or "")),
-                              ("payoff_note", payoff_note(checked.get("narration_script") or "",
-                                                          checked.get("payoff_sentence") or "")),
-                              ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet))):
-                if flag != (checked.get(key) or ""):
-                    checked = {k: v for k, v in checked.items() if k != key} | ({key: flag} if flag else {})
-            if checked is not payload:
-                payload = checked
-                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                checkpoints.complete("script", script_inputs, [saved_script])
+            def for_voice(script: dict[str, Any], kept: bool) -> dict[str, Any]:
+                return self._script_for_voice(topic, run_id, run_dir, dry_run, script, scene_media, checkpoints, kept,
+                                              saved_script, script_inputs)
+            payload = for_voice(payload, kept_words)
 
             timer.record("script_and_fact_check", time.perf_counter() - t0)
             if getattr(self, "progress_msg_id", None):
@@ -3167,15 +3149,7 @@ class PipelineCoordinator:
             # A real run never reuses an unlicensed (test) voiceover. Older runs without voice.json
             # predate this record, so they are re-voiced too.
             # A narration a little over the limit is spoken slightly faster (the script stage accepted it so).
-            from src.script_engine import fit_speed
-            speech_speed = fit_speed(payload["narration_script"]) or 1.0
-            if (speech_speed != 1.0
-                    and self.audio_engine.preferred_provider(voice_inputs["allow_paid"]) == "elevenlabs"):
-                # Production's ElevenLabs model ignores its speed setting (a take asked to be 5% faster read 1%
-                # slower), so it is never asked (the script stage already plans its narration to fit as written).
-                speech_speed = 1.0
-            if speech_speed != 1.0:  # a voiceover made at another speed is not reused (normal ones keep their inputs)
-                voice_inputs["speed"] = speech_speed
+            speech_speed = self._speech_speed(payload["narration_script"], voice_inputs)
             licensed_req, allow_paid = voice_inputs["licensed_only"], voice_inputs["allow_paid"]
             t0 = time.perf_counter()
             reusable = self.voice_reusable(checkpoints, voice_inputs, saved_voice, dry_run)
@@ -3199,7 +3173,8 @@ class PipelineCoordinator:
                                    self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
                                    payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
                     return made
-                self.audio_engine.timing_retries = 0   # one timing retry per voice stage, the re-read too (F7)
+                self.audio_engine.timing_retries = 0   # one timing retry per voice stage, a recovery take too (F7)
+                self.last_short_take = None
                 with stage_context("voice"):
                     words = voice_at(speech_speed)
                     # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
@@ -3207,6 +3182,18 @@ class PipelineCoordinator:
                     # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
                     # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
                     words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
+                # A take still under the minimum, from any provider: the script is extended with verified facts at the
+                # take's own pace, checked again in full (the script stage's calls), and voiced once more (never
+                # slowed or stretched). voice_at reads the extended payload.
+                extended = self._extend_short_take(topic, run_id, run_dir, dry_run, payload, vo_path, for_voice)
+                if extended is not None:
+                    payload, short_take = extended
+                    voice_inputs = self.voice_inputs(payload["narration_script"], dry_run)
+                    speech_speed = self._speech_speed(payload["narration_script"], voice_inputs)
+                    with stage_context("voice"):
+                        words = voice_at(speech_speed)
+                    short_take["seconds_after"] = round(self.audio_engine.get_duration(vo_path), 2)
+                    self.last_short_take = short_take
                 words_path.write_text(json.dumps(words), encoding="utf-8")
                 v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
                 v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
@@ -3220,7 +3207,10 @@ class PipelineCoordinator:
                                                   **({"timing_retries": self.audio_engine.timing_retries}
                                                      if getattr(self.audio_engine, "timing_retries", 0) else {}),
                                                   **({"first_take": self.last_take_band}
-                                                     if getattr(self, "last_take_band", None) else {})}), encoding="utf-8")
+                                                     if getattr(self, "last_take_band", None) else {}),
+                                                  **({"short_take_recovery": self.last_short_take}
+                                                     if getattr(self, "last_short_take", None) else {})}),
+                                  encoding="utf-8")
                 from src.audio_provenance import record_voice
                 record_voice(vo_path, self.audio_engine.last_provider, self.audio_engine.last_licensed,
                              payload["narration_script"], tier=v_tier, plan_status=v_plan)
@@ -3265,11 +3255,65 @@ class PipelineCoordinator:
                 concurrent.futures.wait([prepared])
                 raise
 
+    def _speech_speed(self, script: str, voice_inputs: dict[str, Any]) -> float:
+        """A narration a little over the limit is spoken slightly faster (the script stage accepted it so); a voiceover
+        made at another speed is not reused (voice_inputs["speed"], set here; normal ones keep their inputs)."""
+        from src.script_engine import fit_speed
+        speed = fit_speed(script) or 1.0
+        if speed != 1.0 and self.audio_engine.preferred_provider(voice_inputs["allow_paid"]) == "elevenlabs":
+            # Production's ElevenLabs model ignores its speed setting (a take asked to be 5% faster read 1%
+            # slower), so it is never asked (the script stage already plans its narration to fit as written).
+            speed = 1.0
+        if speed != 1.0:
+            voice_inputs["speed"] = speed
+        return speed
+
+    def _script_for_voice(self, topic, run_id, run_dir, dry_run, payload, scene_media, checkpoints, kept_words,
+                          saved_script, script_inputs) -> dict[str, Any]:
+        """The checks a passed script goes through before it is voiced, saved as they change it: its final copy's fact
+        verification, each line against the photos, and the review card's opening/payoff/hedge flags. The run's
+        script, and a short take's extension (_extend_short_take), take the same path."""
+        from src.fact_evidence import current_fact_review
+        if not current_fact_review(payload):
+            try:
+                self._verify_final_copy(payload, topic)
+            except ValueError as exc:
+                payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
+                                                       initial_payload=payload, initial_notes=str(exc))
+            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            checkpoints.complete("script", script_inputs, [saved_script])
+
+        # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
+        # concrete line no photo shows goes back to the writer once, while it is still only words.
+        checked = self._lines_against_pictures(topic, run_id, run_dir, dry_run, payload, scene_media,
+                                               checkpoints, kept_words)
+        # QF-14 (operator ruling 2026-11-10): an opening that ships without an early signal is flagged on the review
+        # card for the operator to judge; the flag follows the words the run will voice.
+        # QF-15 (operator ruling 2026-11-10): likewise a payoff that names none of the opening's nouns.
+        # QF-16 (ruling 2026-11-11): likewise an opening, payoff or loop that keeps a qualifier.
+        from src import fact_sheet
+        from src.script_engine import hedge_note, hook_signal_note, payoff_note
+        hedge_sheet = (fact_sheet.load(checked.get("topic_id") or topic.get("id") or "", max_age_days=3650)
+                       if checked.get("fact_sheet") else None)
+        for key, flag in (("hook_signal_note", hook_signal_note(checked.get("narration_script") or "")),
+                          ("payoff_note", payoff_note(checked.get("narration_script") or "",
+                                                      checked.get("payoff_sentence") or "")),
+                          ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet))):
+            if flag != (checked.get(key) or ""):
+                checked = {k: v for k, v in checked.items() if k != key} | ({key: flag} if flag else {})
+        if checked is not payload:
+            payload = checked
+            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            checkpoints.complete("script", script_inputs, [saved_script])
+        return payload
+
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
         """One more take when the first ran over the ceiling, never a time-stretch (the operator heard a 4%
         stretch as awkward, 2026-10-25). A voice that honours its rate (Azure, Edge) is read at the rate the
-        overrun needs, within SPEECH_SPEEDUP_MAX; ElevenLabs, which ignores its speed setting, is simply read
-        again (its takes vary by about 5%). A take still over is left for the length check, which stops the
+        overrun needs, within SPEECH_SPEEDUP_MAX. ElevenLabs ignores its speed setting and, with its fixed seed
+        (QF-08, ELEVENLABS_SEED), reads the same text to the same length (dev 2026-12-09,
+        run_toxic_rivers_first_emperor_1796853806: 39.44 s, read again 39.44 s), so it is never read again as it
+        is: a short take goes to _extend_short_take, one still over is left for the length check, which stops the
         run; its re-render then shortens the script for the pace just measured. Returns (words, speed)."""
         from src.audio_engine import honours_speed
         from src.script_engine import TARGET_DURATION_MIN, refit_speed, take_band
@@ -3283,29 +3327,55 @@ class PipelineCoordinator:
         if band != "inside":
             from src import improve
             improve.note("voice.take_band", f"first take {seconds:.1f}s: {band}", source="voice")
-        if seconds < TARGET_DURATION_MIN:
-            # A take a little under the minimum: ElevenLabs' takes vary (production 2026-10-25: 93 words read
-            # 41.1 s), so it is read once more. A voice that reads at its set rate would only repeat itself.
-            if not honours_speed(self.audio_engine.last_provider) and seconds * TAKE_SPREAD >= TARGET_DURATION_MIN:
-                log.info("Voiceover ran %.1fs, under the minimum; reading it once more (takes vary).", seconds)
-                return voice_at(speech_speed), speech_speed
+        # A take under the minimum, from any voice, is not read again as it is (the same text reads the same
+        # length): its script is extended (_extend_short_take). One within VOICE_DURATION_CEILING is kept.
+        if seconds <= config.VOICE_DURATION_CEILING:
             return words, speech_speed
-        if seconds <= config.VOICE_DURATION_CEILING:  # a take past the planning ceiling is kept up to this
+        if not honours_speed(self.audio_engine.last_provider):
+            log.warning("Voiceover ran %.1fs; the same text would read the same length, so it is not read again.",
+                        seconds)
             return words, speech_speed
-        if honours_speed(self.audio_engine.last_provider):
-            faster = refit_speed(seconds, speech_speed)
-            if not faster:
-                log.warning("Voiceover ran %.1fs; fitting it would need more than %.0f%% faster, so it is not "
-                            "made again.", seconds, (config.SPEECH_SPEEDUP_MAX - 1) * 100)
-                return words, speech_speed
-            log.info("Voiceover ran %.1fs; making it once more %.0f%% faster to fit.", seconds, (faster - 1) * 100)
-            voice_inputs["speed"] = faster
-            return voice_at(faster), faster
-        if seconds > config.VOICE_DURATION_CEILING * config.SPEECH_SPEEDUP_MAX:
-            log.warning("Voiceover ran %.1fs; another take would not fit, so it is not made.", seconds)
+        faster = refit_speed(seconds, speech_speed)
+        if not faster:
+            log.warning("Voiceover ran %.1fs; fitting it would need more than %.0f%% faster, so it is not "
+                        "made again.", seconds, (config.SPEECH_SPEEDUP_MAX - 1) * 100)
             return words, speech_speed
-        log.info("Voiceover ran %.1fs; reading it once more (takes vary), at its natural speed.", seconds)
-        return voice_at(speech_speed), speech_speed
+        log.info("Voiceover ran %.1fs; making it once more %.0f%% faster to fit.", seconds, (faster - 1) * 100)
+        voice_inputs["speed"] = faster
+        return voice_at(faster), faster
+
+    def _extend_short_take(self, topic, run_id, run_dir, dry_run, payload, vo_path, for_voice
+                           ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """A take under TARGET_DURATION_MIN after _fit_take (any provider; dev 2026-12-09: Azure read a 90-word script
+        in 41.14 s and the run failed with nothing tried): the script goes back through the length edit with
+        script_engine.short_take_problems' "extend to N words with more verified facts", worked out at the take's
+        own pace, then both fact checks and every pre-voice check again (for_voice). Returns (the extended script,
+        the record for voice.json) to voice once more, or None when the take reached the minimum. Raises with the
+        take's length and why when the script could not be extended; the take is never slowed or stretched."""
+        from src.script_engine import duration_problem, short_take_problems
+        seconds = self.audio_engine.get_duration(vo_path)
+        notes = short_take_problems(payload["narration_script"], seconds)
+        if not notes:
+            return None
+        before = len(payload["narration_script"].split())
+        log.info("Voiceover ran %.1fs, under the minimum; extending the script with verified facts: %s", seconds,
+                 notes[0][:200])
+        self._check_cancel(run_id)
+        self._progress_note(run_id, topic.get("title", run_id), 2,
+                            f"Voiceover ran {seconds:.1f} s, under the minimum; extending the script")
+        try:
+            extended = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=payload,
+                                                    initial_notes=" ".join(notes))
+            extended = for_voice(extended, False)
+        except (RuntimeError, ValueError) as e:
+            raise RuntimeError(f"{duration_problem(seconds)} Extending the script with verified facts failed: "
+                               f"{str(e)[:300]}") from e
+        after = len(extended["narration_script"].split())
+        if after <= before:
+            raise RuntimeError(f"{duration_problem(seconds)} The extended script is not longer ({before} -> {after} "
+                               "words), so it is not voiced again.")
+        log.info("Script extended from %d to %d words after a %.1fs take; voicing it once more.", before, after, seconds)
+        return extended, {"seconds": round(seconds, 2), "words_before": before, "words_after": after}
 
     def _spoken_length_now(self, saved: Dict[str, Any]) -> str:
         """Why a saved script would run too long or short when spoken at the voice's current measured pace,

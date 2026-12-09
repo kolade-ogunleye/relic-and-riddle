@@ -15,6 +15,8 @@ Final mixing, ducking and loudness mastering happen in src/video_composer.py.
 
 import asyncio
 import base64
+import contextlib
+import contextvars
 import difflib
 import html
 import logging
@@ -243,6 +245,36 @@ def production_voice_key() -> str:
     return voice_key("azure", NARRATOR_VOICE)
 
 
+def provider_order() -> tuple[str, str]:
+    """The paid/licensed providers in the order a narration tries them (VOICE_PREFER); edge-tts comes last, in test
+    runs only. One order for the voice stage (generate_narration) and the pace the script is judged at
+    (AudioEngine.run_voice_key)."""
+    return ("azure", "elevenlabs") if VOICE_PREFER == "azure" else ("elevenlabs", "azure")
+
+
+# The voice this run will narrate with (AudioEngine.run_voice_key), set for the run's duration (main, run_voice): the
+# script's spoken length is judged at that voice's pace. Dev, 2026-12-09 (run_roman_dodecahedra_1796846242): judged at
+# production's ElevenLabs pace (one take, 1.0291) while the dry run voiced on Azure (0.99-1.00), a 90-word script was
+# passed at 42.38 s and read 41.14 s, under the 42 s minimum.
+_run_voice: contextvars.ContextVar[str | None] = contextvars.ContextVar("run_voice", default=None)
+
+
+@contextlib.contextmanager
+def run_voice(key: str | None):
+    """Judges every spoken length inside the block at `key`'s pace (None: production_voice_key)."""
+    token = _run_voice.set(key)
+    try:
+        yield key
+    finally:
+        _run_voice.reset(token)
+
+
+def judged_voice_key() -> str:
+    """The voice whose pace a script's spoken length is judged at: this run's (run_voice), else production's (a check
+    made outside a run, such as a review sweep)."""
+    return _run_voice.get() or production_voice_key()
+
+
 def honours_speed(provider_or_key: str) -> bool:
     """Whether a voice reads at the rate it is asked for. Azure and Edge do, natively. Production's ElevenLabs
     model ignores its speed setting (a take asked to be 5% faster read 1% slower, 2026-10-25), and a finished
@@ -308,26 +340,48 @@ def _with_prior(own: List[float], others: List[float]) -> List[float]:
     return own if len(own) >= PACE_OWN_SAMPLES else own + others
 
 
+# A provider's pace window is trusted from PACE_TRUSTED_SAMPLES takes (own and borrowed, _with_prior); with fewer it is
+# widened around their median by the spread that provider's takes have shown (dev, 2026-12-09: production_voice_key's
+# ElevenLabs voice had ONE take, 1.0291, so its window had no width and a 90-word script passed at the floor):
+# - ElevenLabs: +-6%, two standard deviations of production's takes: its 24 distinct takes (2026-10-24 to 11-06, the
+#   read-only production export) against the measurement of their own scripts ran 0.949-1.057, mean 0.9956, median
+#   0.9964, sd 0.0285 (2 sd = 5.7%); takes of one script ran 0.997-1.100 (2026-10-25), 4.9% either side of their
+#   middle. Dev's two ElevenLabs takes: 1.0248 (104 words, 47.20 s) and 0.930 (94 words, 39.44 s,
+#   run_toxic_rivers_first_emperor_1796853806, after one recorded take of 1.0291): a voice can sit outside any window
+#   built on one take, which is why a short take is extended (main._extend_short_take) and its pace recorded.
+# - Azure: +-1%. Dev's 8 Azure takes ran 0.99-1.00, a 1% spread; one take may sit at either end of it.
+# - edge-tts is the measurement voice itself (deterministic): no width. Another provider gets the widest known.
+PACE_TRUSTED_SAMPLES = 3
+PACE_UNTRUSTED_SPREAD = {"elevenlabs": 0.06, "azure": 0.01, "edge-tts": 0.0}
+
+
 def pace_range(key: str) -> Tuple[float, float]:
-    """(fastest, slowest) real/measured ratio for planning both ends of the length window. A voice that honours
-    its speed setting has one pace (pace_ratio at both ends). ElevenLabs' takes of one script vary by about 10%
-    (production 2026-10-25: 0.997-1.100), so a script is checked against its slowest take for the ceiling and
-    its fastest for the minimum: planning only for the slowest let a 93-word script read 41.1 s against 42."""
-    if honours_speed(key):
-        ratio = pace_ratio(key)
-        return ratio, ratio
+    """(fastest, slowest) real/measured ratio for planning both ends of the length window. ElevenLabs' takes of one
+    script vary by about 10% (production 2026-10-25: 0.997-1.100), so a script is checked against its slowest take
+    for the ceiling and its fastest for the minimum: planning only for the slowest let a 93-word script read 41.1 s
+    against 42. A voice that honours its speed setting (Azure) is planned at pace_ratio for the ceiling (a long take
+    is read faster) and at its fastest take for the minimum (dev 2026-12-09: Azure's takes ran 0.99-1.00, and a script
+    judged at a single pace read 41.14 s). Fewer than PACE_TRUSTED_SAMPLES takes: widened (PACE_UNTRUSTED_SPREAD)."""
+    import statistics
     ratios = _with_prior(*_ratios(key))
-    if not ratios:
-        return 1.0, 1.0
+    if len(ratios) < PACE_TRUSTED_SAMPLES:
+        spread = PACE_UNTRUSTED_SPREAD.get(key.split(":", 1)[0], max(PACE_UNTRUSTED_SPREAD.values()))
+        middle = statistics.median(ratios) if ratios else 1.0
+        fast, slow = min(ratios + [middle * (1 - spread)]), max(ratios + [middle * (1 + spread)])
+        return round(fast, 4), round(slow, 4)
     if len(ratios) >= PACE_BAND_SAMPLES:
         # The takes between PACE_BAND_PERCENTILES (operator, rc72; review: the middle half made a low-edge script
         # read short on about a quarter of takes, each a paid re-read): planned for the fastest and slowest take
         # ever recorded, the window was narrow enough to cost rewrites. Expected: a script at the window's low edge
         # reads short on at most ~15% of takes (read again once); one at the high edge runs past the plan on at most
         # ~15%, kept up to VOICE_DURATION_CEILING, and the release gate checks the master (RELEASE_DURATION_MAX).
-        lo, hi = (float(np.percentile(ratios, q)) for q in PACE_BAND_PERCENTILES)
-        return round(lo, 4), round(hi, 4)
-    return min(ratios), max(ratios)
+        fast, slow = (round(float(np.percentile(ratios, q)), 4) for q in PACE_BAND_PERCENTILES)
+    else:
+        fast, slow = min(ratios), max(ratios)
+    if honours_speed(key):   # the ceiling at the pace the voice stage plans a faster read with
+        slow = pace_ratio(key)
+        fast = min(fast, slow)
+    return fast, slow
 
 
 def pace_ratio(key: str) -> float:
@@ -711,10 +765,24 @@ class AudioEngine:
         if allow_paid and VOICE_PREFER == "elevenlabs" and is_configured(ELEVENLABS_API_KEY):
             return "elevenlabs"
         return "azure"
+
+    def run_voice_key(self, allow_paid: bool, licensed_only: bool = False) -> str:
+        """The voice key (as calibrate_pace records it) of the provider generate_narration will try first with these
+        settings: the providers in provider_order, ElevenLabs only when configured and allowed to spend, Azure only
+        when configured (and licensed, when licensed_only), else edge-tts (the measurement voice itself). Only what is
+        known without a network call: an ElevenLabs plan read at the take (licence, balance) can still route the take
+        to Azure, and the take's own length then decides (main: short-take recovery)."""
+        for provider in provider_order():
+            if provider == "elevenlabs" and allow_paid and is_configured(self.eleven_key):
+                return voice_key("elevenlabs", self.eleven_voice, ELEVENLABS_MODEL)
+            if (provider == "azure" and is_configured(self.azure_key) and is_configured(self.azure_region)
+                    and (not licensed_only or self.azure_licensed())):
+                return voice_key("azure", self.voice)
+        return voice_key("edge-tts", self.voice)
     last_licensed: bool = False
     fallback_reason: str = ""
     # Takes made again for broken word timings in this voice stage: the caller sets 0 when the stage begins, so the
-    # short-take re-read (main._fit_take) cannot buy a second one (review F7). Recorded in voice.json.
+    # short-take recovery take (main._extend_short_take) cannot buy a second one (review F7). Recorded in voice.json.
     timing_retries: int = 0
 
     def azure_licensed(self) -> bool:
@@ -843,8 +911,8 @@ class AudioEngine:
                 return None
 
         # Order providers by VOICE_PREFER ("azure" first vs "elevenlabs" first); a real run skips an unlicensed one
-        providers_order = [_try_azure, _try_elevenlabs] if VOICE_PREFER == "azure" else [_try_elevenlabs, _try_azure]
-        for provider_fn in providers_order:
+        tries = {"azure": _try_azure, "elevenlabs": _try_elevenlabs}
+        for provider_fn in (tries[p] for p in provider_order()):
             res = provider_fn()
             if res is not None:
                 return res

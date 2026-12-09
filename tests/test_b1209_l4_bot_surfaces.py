@@ -105,3 +105,47 @@ def test_a_re_render_of_the_same_run_deletes_its_earlier_outcome_line(db, monkey
     assert line in fake.deleted and panel not in fake.deleted
     card = db.get_telegram_card(f"layout:progress:{run}")
     assert card["message_id"] == panel and not card["payload"].get("outcome")
+
+
+# ------------------------------------------------------------------ 3. the progress card names the real sub-step
+def test_the_progress_card_follows_the_fact_check_rounds(db, tmp_path):
+    import main
+    from types import SimpleNamespace
+    said = []
+    payload = {"narration_script": "One. Two.", "hook_sentence": "One.", "origin": "gemini-free"}
+
+    class FakeEngine:
+        progress = None
+
+        def generate_script(self, topic, revision_notes="", previous=None):
+            if not revision_notes:
+                self.progress("Writing draft 1 of 3")
+            return dict(payload)
+
+        def verify_claims(self, p, topic=None, allow_unreviewed_curated=False):
+            rounds = sum(s.startswith("Fact check") for s in said)
+            if rounds == 1:
+                return False, p, "REJECTED by fact checker: 5 untraceable claim(s): a; b; c; d; e"
+            return True, p, "PASSED"
+
+        def _load_curated(self, topic_id):
+            return None
+    db.create_run("run_x", "stone_city")
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db, c.script_engine, c.progress_msg_id = db, FakeEngine(), 7
+    c._check_cancel = lambda run_id: None
+    c.telegram_bot = SimpleNamespace(update_progress_card=lambda mid, step, total, title, run, text: said.append(text))
+    c._write_and_check_script({"id": "stone_city", "title": "T"}, "run_x", tmp_path, dry_run=True)
+    assert said[:4] == ["Writing draft 1 of 3", "Fact check of draft 1", "Revising draft 1 (5 claims)",
+                        "Fact check of draft 2"]
+    assert main.findings_count("REJECTED: 2 untraceable claim(s): x | 2nd: 1 blocking claim(s): y") == 3
+
+
+def test_a_sub_step_inside_the_edit_limit_is_kept_for_the_next_redraw(db, monkeypatch):
+    from tests.test_ui01c_progress_panel import a_run, make_bot
+    bot, fake = make_bot(db, monkeypatch)
+    run = a_run(db)
+    mid = bot.send_progress_card(run, "Petra")
+    bot.update_progress_card(mid, 1, 5, "Petra", run, "Writing draft 1 of 3")
+    bot.update_progress_card(mid, 1, 5, "Petra", run, "Fact check of draft 1")   # within 1.2 s: not drawn now
+    assert db.get_active_progress()["details"] == "Fact check of draft 1"         # the ticker draws it next

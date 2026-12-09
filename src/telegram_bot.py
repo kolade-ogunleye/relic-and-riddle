@@ -5256,6 +5256,11 @@ class TelegramApprovalBot:
         last_step = self._last_progress_step.get(message_id, 0)
         # Token-bucket rate limiter: ensure ≥1.2s between Telegram edits unless milestone step advances or step completes
         if (now - last_edit < 1.2) and (step == last_step) and (step < total_steps):
+            if active and details != active.get("details") and hasattr(self.db, "set_active_progress"):
+                # a new sub-step inside the limit is kept for the ticker's next redraw, never dropped (the card
+                # otherwise named the sub-step before it for the rest of the step: batch 2026-12-09)
+                self.db.set_active_progress(run_id=run_id, topic_title=topic_title, step=step,
+                                            total_steps=total_steps, details=details, message_id=message_id)
             return True
 
         milestones = PROGRESS_STEPS

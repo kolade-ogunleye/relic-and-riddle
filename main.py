@@ -3096,6 +3096,7 @@ class PipelineCoordinator:
 
             from src.fact_evidence import current_fact_review
             if not current_fact_review(payload):
+                self._script_progress(topic, run_id, "Final fact check")
                 try:
                     self._verify_final_copy(payload, topic)
                 except ValueError as exc:
@@ -3442,23 +3443,29 @@ class PipelineCoordinator:
         asks, asks_why = engagement_learning.for_run(self.db, run_id)   # share line and caption question forms
         topic = {**topic, "hook_form": hook_form, "engagement_forms": asks}
 
-        def show(text: str) -> None:  # step 1 is long; the card says which draft it is on
-            if getattr(self, "progress_msg_id", None):
-                self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, text)
+        revision, claims = 0, findings_count(revision_notes)   # claims: those the latest rejection names
+
+        def show(text: str) -> None:  # step 1 is long; the card names the sub-step it is on (batch 2026-12-09)
+            self._script_progress(topic, run_id, f"Revision {revision}: {text[:1].lower()}{text[1:]}"
+                                  if revision and text.startswith(("Writing draft", "Draft ")) else text)
         self.script_engine.progress = show
         self.script_engine.length_run = run_id  # its drafts' length window is this run's (script_engine)
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
         drafts, structural = 0, []  # every draft written, the engine's own structural rejections included
         for revision in range(MAX_FACT_REVISIONS + 1):
             self._check_cancel(run_id)
+            if revision_notes and payload:
+                show(f"Revising {f'draft {revision}' if revision else 'the script'}"
+                     + (f" ({claims} claim{'s' * (claims != 1)})" if claims else ""))
             payload = self.script_engine.generate_script(topic, revision_notes=revision_notes, previous=payload)
             drafts += getattr(self.script_engine, "last_drafts", 0) or 1
             structural += list(getattr(self.script_engine, "last_draft_problems", None) or [])
+            show(f"Fact check of draft {revision + 1}")
             passed, payload, notes = self.script_engine.verify_claims(payload, topic=topic, allow_unreviewed_curated=dry_run)
             log.info("Guardrail (draft %d): %s", revision + 1, notes)
             if passed or payload.get("origin") not in ("claude", "gemini-free"):
                 break
-            revision_notes = with_earlier_rejections(notes, earlier)
+            revision_notes, claims = with_earlier_rejections(notes, earlier), findings_count(notes)
             earlier.append(notes)
         if not passed and payload.get("origin") in ("claude", "gemini-free"):
             # The last draft failed on a sentence or two the checker quoted: those are taken out (never
@@ -3469,6 +3476,8 @@ class PipelineCoordinator:
                 log.info("Last draft blocked on %d sentence(s); checking it without them: %s",
                          len(trimmed["trimmed_sentences"]), " | ".join(trimmed["trimmed_sentences"])[:300])
                 self._check_cancel(run_id)
+                show(f"Fact check of draft {revision + 1} without its {len(trimmed['trimmed_sentences'])} "
+                     "blocked sentence(s)")
                 t_passed, t_payload, t_notes = self.script_engine.verify_claims(
                     trimmed, topic=topic, allow_unreviewed_curated=dry_run)
                 log.info("Guardrail (draft %d without the blocked sentences): %s", revision + 1, t_notes)
@@ -3501,6 +3510,7 @@ class PipelineCoordinator:
         if (passed and hook_form and written and written != hook_form
                 and payload.get("origin") in ("claude", "gemini-free")):
             revised = False
+            show("Revising the opening line to the asked hook form")
             try:
                 retry = self.script_engine.generate_script(
                     topic, revision_notes=hook_learning.revision_note(hook_form, payload.get("hook_sentence", "")),
@@ -3568,6 +3578,14 @@ class PipelineCoordinator:
         if not passed:
             raise RuntimeError(f"Script rejected by guardrail: {notes}")
         return payload
+
+    def _script_progress(self, topic, run_id: str, text: str) -> None:
+        """Step 1's sub-step on the run's progress card ("Revising draft 1 (5 claims)", "Final fact check")."""
+        if getattr(self, "progress_msg_id", None):
+            try:
+                self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, text)
+            except Exception as e:  # noqa: BLE001 - the card is a courtesy: it never stops the run
+                log.debug("Progress card not updated: %s", e)
 
     def _verify_final_copy(self, payload, topic):
         from src.fact_evidence import current_fact_review
@@ -6814,6 +6832,15 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
         return line + ("; carousel not drawn: it is drawn at its posting slot, and this run reached none"
                        + (f" (status: {res['status']})" if res.get("status") else ""))
     return line + ", carousel slides: 0"
+
+
+_FINDINGS = re.compile(r"(\d+) (?:untraceable|blocking) claim\(s\)")
+
+
+def findings_count(notes: str) -> int:
+    """How many claims a rejection names (the fact checkers' "N untraceable/blocking claim(s)"), for the progress
+    card; 0 when it names none (a structural rejection)."""
+    return sum(int(n) for n in _FINDINGS.findall(notes or ""))
 
 
 def with_earlier_rejections(notes: str, earlier: List[str]) -> str:

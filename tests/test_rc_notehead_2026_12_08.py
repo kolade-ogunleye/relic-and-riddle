@@ -126,10 +126,13 @@ def test_a_subject_too_long_drops_the_run_first_then_words_never_mid_word(db):
     item = {"emoji": "⚠️", "title": "Review not delivered", "subject": db.run_name("run_kailasa_9"),
             "run_id": "run_kailasa_9"}
     heading = notes.plain(notes._heading(item, db.run_key))
-    assert heading == "⚠️ Review not delivered · Kailasa Temple"
+    assert heading == "⚠️ Review not delivered · Kailasa Temple Monolith"   # its run would make 57
     assert fits(heading)
     item["title"] = "Did it post?"
-    assert notes.plain(notes._heading(item, db.run_key)) == "⚠️ Did it post? · Kailasa Temple Monolith"
+    assert notes.plain(notes._heading(item, db.run_key)) == (
+        f"⚠️ Did it post? · Kailasa Temple Monolith · run {db.run_key('run_kailasa_9')}")
+    item.update(emoji="🎞", title="Preparing the review video")   # 55 units whole: cut at a word
+    assert notes.plain(notes._heading(item, db.run_key)) == "🎞 Preparing the review video · Kailasa Temple"
     # a cut never ends on a joining word ("Piri Reis Map of")
     assert notes.words_within("Piri Reis Map of 1513", lambda t: len(t) <= 17) == "Piri Reis Map"
 
@@ -249,8 +252,9 @@ def test_short_names_come_from_the_topic(db):
     db.create_run("run_piri", "piri_reis_1513_map")
     assert db.run_name("run_piri") == "Piri Reis Map of 1513"
     pending_piri = {"emoji": "🎬", "title": "Review waiting", "subject": db.run_name("run_piri"), "run_id": "run_piri"}
-    # 49 units with its run: the run goes, the name stays whole
-    assert notes.plain(notes._heading(pending_piri, db.run_key)) == "🎬 Review waiting · Piri Reis Map of 1513"
+    # 49 units with its run: within the room of 50 (round 3), the name and run stay whole
+    assert notes.plain(notes._heading(pending_piri, db.run_key)) == (
+        f"🎬 Review waiting · Piri Reis Map of 1513 · run {db.run_key('run_piri')}")
     with db._conn() as conn:   # the place only when the topic has no usable title
         conn.execute("UPDATE topics SET title = '' WHERE id = 'piri_reis_1513_map'")
     assert db.run_name("run_piri") == "Topkapi Palace"
@@ -268,9 +272,9 @@ def test_short_names_come_from_the_topic(db):
 
 
 def test_the_heading_room_keeps_the_run_with_most_events(db):
-    """Round 1c: HEADING_ROOM 48 (with "① " under two phone lines of about 34) keeps "run N" with the review events
+    """Round 1c: HEADING_ROOM 50 (round 3; 48 in round 1c) (with "① " under two phone lines of about 34) keeps "run N" with the review events
     and a long-titled topic is cut only after its run goes, never to a framing phrase ("Mystery of Roman")."""
-    assert notes.HEADING_ROOM == 48
+    assert notes.HEADING_ROOM == 50
     run = "run_richat_49"
     for title, emoji in (("Review timed out", "⏰"), ("Review not sent", "⚠️"), ("Review waiting", "🎬")):
         item = {"emoji": emoji, "title": title, "subject": db.run_name(run), "run_id": run}
@@ -336,7 +340,7 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
     assert not shown.endswith(" run") and fits(shown)
     assert notes.open_item(db, "cond:reviews")["alert"] == f"Review waiting · {name} · run {key}"
     if topic == "piri_reis_1513_map":
-        assert shown == "🎬 Review waiting · Piri Reis Map of 1513"   # 49 units with its run
+        assert shown == f"🎬 Review waiting · Piri Reis Map of 1513 · run {key}"   # 49 or 50 units: it fits
 
 
 def _gate(db, monkeypatch, run):
@@ -349,7 +353,7 @@ def _gate(db, monkeypatch, run):
 
 
 @pytest.mark.parametrize("topic, expected", [
-    ("claw_of_archimedes", "⛔ Blocked at the release gate · Syracuse"),   # 50 with the title, "Claw" one word
+    ("claw_of_archimedes", "⛔ Blocked at the release gate · Claw of Archimedes"),   # 50: fits whole
     ("thonis_heracleion", "⛔ Blocked at the release gate · Sunken City"),
     ("piri_reis_1513_map", "⛔ Blocked at the release gate · Piri Reis Map"),
 ])

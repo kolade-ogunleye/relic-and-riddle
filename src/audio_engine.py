@@ -407,7 +407,8 @@ def clip_boundaries(ssml: str, boundaries: list[tuple[str, float, float, int, in
             room = len(strip_ssml_tags(ssml[offset:later]).split())
             text = " ".join(text.split()[:max(1, room)])
         elif not sure[i] and len(text.split()) > 1:
-            text, clipped = _clip_to_next(text, boundaries[i + 1][0] if i + 1 < len(boundaries) else "")
+            following = next((b[0] for b in boundaries[i + 1:] if re.search(r"\w", b[0])), "")
+            text, clipped = _clip_to_next(text, following)
             unclipped += not clipped
         words.extend(split_boundary(text, start, dur))
     if unclipped:
@@ -477,31 +478,34 @@ def align_words_with_script(script_text: str, timed_words: Words) -> Words:
 
 def _join_compounds(said: list[str], timed: Words, bare) -> Words:
     """Timed words a voice split out of one script word ("Arab–Byzantine" timed as "Arab" and "Byzantine": Azure and
-    edge-tts both do, run #57) joined back into one, from the first part's start to the last part's end. The walk is
-    in step with the script: a timed word equal to the script word at its place is that word; only a run of timed
-    words that, compared without punctuation, makes up exactly the script word at its place is joined. At the first
-    place neither holds, the words are returned as timed and the 1:1 check names where they part."""
+    edge-tts both do, run #57) joined back into one, from the first part's start to the last part's end. Only inside
+    a stretch where the script and the timed words differ in count (difflib): there, a run of timed words that,
+    compared without punctuation, makes up exactly the script word at its place is joined, and any other word pairs
+    1:1 as a word the voice says in another form. A stretch that does not come out even is left as timed, so the 1:1
+    check names where they part (review of cc5d6faa: findings 1 and 2)."""
     heard = [bare(w.get("word", "")) for w in timed]
     out: Words = []
-    i = j = 0
-    while j < len(timed):
-        if i < len(said) and heard[j] == said[i]:
-            out.append(timed[j])
-            i += 1
-            j += 1
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, said, heard, autojunk=False).get_opcodes():
+        if i2 - i1 == j2 - j1 or tag == "delete":
+            out.extend(timed[j1:j2])
             continue
-        joined, k = "", j
-        while i < len(said) and k < len(timed) and len(joined) < len(said[i]) and said[i].startswith(joined + heard[k]):
-            joined += heard[k]
-            k += 1
-        if i < len(said) and k - j > 1 and joined == said[i]:
-            first, last = timed[j], timed[k - 1]
-            out.append(dict(first, word=" ".join(w.get("word", "") for w in timed[j:k]),
-                            dur=max(first.get("dur", 0), last["start"] + last.get("dur", 0) - first["start"])))
+        block: Words = []
+        i, j = i1, j1
+        while i < i2 and j < j2:
+            joined, k = "", j
+            while k < j2 and len(joined) < len(said[i]) and said[i].startswith(joined + heard[k]):
+                joined += heard[k]
+                k += 1
+            if k - j > 1 and joined == said[i]:
+                first, last = timed[j], timed[k - 1]
+                block.append(dict(first, word=" ".join(w.get("word", "") for w in timed[j:k]),
+                                  dur=max(first.get("dur", 0), last["start"] + last.get("dur", 0) - first["start"])))
+                j = k
+            else:
+                block.append(timed[j])
+                j += 1
             i += 1
-            j = k
-            continue
-        return timed   # out of step here: the 1:1 check names where, on the words as timed
+        out.extend(block if (i, j) == (i2, j2) else timed[j1:j2])
     return out
 
 

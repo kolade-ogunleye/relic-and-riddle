@@ -62,3 +62,39 @@ def test_a_word_timed_twice_still_fails():
     timed = [{"word": w, "start": i * 0.4, "dur": 0.3} for i, w in enumerate(["the", "wars", "wars", "ended"])]
     with pytest.raises(WordTimingError):
         align_words_with_script("the wars ended", timed)
+
+
+def _timed(words):
+    return [{"word": w, "start": i * 0.4, "dur": 0.3} for i, w in enumerate(words)]
+
+
+@pytest.mark.parametrize("script,words", [
+    ("the Arab–Byzantine okay wars", ["the", "Arab", "Byzantine", "OK", "wars"]),
+    ("Saint Arab–Byzantine wars", ["St", "Arab", "Byzantine", "wars"]),
+])
+def test_a_compound_and_a_word_said_another_way_in_one_take(script, words):
+    """Review of cc5d6faa, finding 1: one take with both used to be refused."""
+    out = align_words_with_script(script, _timed(words))
+    assert [w["word"] for w in out] == script.split()
+
+
+def test_a_word_timed_twice_after_a_compound_is_named_where_it_is():
+    """Review finding 2: the error named the compound, not the doubled word."""
+    with pytest.raises(WordTimingError, match="ended"):
+        align_words_with_script("the Arab–Byzantine wars ended in peace",
+                                _timed(["the", "Arab", "Byzantine", "wars", "ended", "ended", "in", "peace"]))
+
+
+def test_a_punctuation_boundary_next_does_not_stop_the_clip():
+    """Review finding 4: the clip reads the next boundary that has a word."""
+    words = clip_boundaries("<speak>x</speak>", [("approximately 280 feet", 1.0, 0.5, -1, 99), ("—", 1.5, 0.1, -1, 0),
+                                                 ("280", 1.8, 0.4, -1, 0), ("feet", 2.3, 0.3, -1, 0)])
+    assert [w["word"] for w in words if w["word"] != "—"] == ["approximately", "280", "feet"]
+
+
+def test_an_unanchored_boundary_is_clipped_before_an_anchored_one():
+    ssml = "<speak>approximately <break time='300ms'/> 280 feet</speak>"
+    at = ssml.index("280")
+    words = clip_boundaries(ssml, [("approximately 280 feet", 1.0, 0.5, -1, 99), ("280", 1.8, 0.4, at, 3),
+                                   ("feet", 2.3, 0.3, ssml.index("feet"), 4)])
+    assert [w["word"] for w in words] == ["approximately", "280", "feet"]

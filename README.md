@@ -207,7 +207,7 @@ When the daemon or the bot is running, approvers can work from Telegram:
 
 ## Tests
 
-<!-- test-count -->15,515<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI enforces it on the integration and baseline refs, and the lander updates it at each integration merge with
+<!-- test-count -->15,529<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI enforces it on the integration and baseline refs, and the lander updates it at each integration merge with
 `python scripts/test_count.py --write <shard-1 collected.txt>`), all network-blocked (a test that opens a real connection fails):
 
 ```bash

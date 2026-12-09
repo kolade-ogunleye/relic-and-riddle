@@ -465,18 +465,21 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
 
 # ------------------------------------------------------------------------------------------------ U-05
 @pytest.mark.parametrize("tab", ["pst", "scr", "chk", "pic"])
-def test_u05_the_open_tab_is_marked_with_a_tick(db, tmp_path, monkeypatch, tab):
-    """Operator: "• Posts" was unclear. Opening a tab (a real tap through poll_once) marks it "✓ Posts"; its callback
-    is unchanged and the label fits 28 characters."""
+def test_u05_the_open_tab_is_named_in_the_head_and_the_way_back_is_explicit(db, tmp_path, monkeypatch, tab):
+    """Operator: "• Posts" was unclear. Opening a tab (a real tap through poll_once) names it in the head line; the
+    keyboard has no button for the open tab (batch 2026-12-09: "✓ Pictures" re-opened the same tab and read as
+    broken) and offers "← Summary" on a row of its own."""
     from src.review_panel import TABS
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "run_tabs")
     mid = deliver(bot, db, root, payload, "run_tabs")
     key = db.run_key("run_tabs")
     press(bot, f"rvt:{key}:{tab}", mid, lambda c, a: "", 80)
-    marked = [b for row in rows(fake, mid) for b in row if b["callback_data"] == f"rvt:{key}:{tab}"]
-    assert [b["text"] for b in marked] == [f"✓ {TABS[tab]}"] and len(marked[0]["text"]) <= 28
-    assert not any(b["text"].startswith("•") for row in rows(fake, mid) for b in row)
+    head = (fake.messages[mid].get("caption") or "").split("\n", 1)[0]
+    assert f"· {TABS[tab]}" in head
+    assert not [b for row in rows(fake, mid) for b in row if b.get("callback_data") == f"rvt:{key}:{tab}"]
+    assert [{"text": "← Summary", "callback_data": f"rvt:{key}:sum"}] in rows(fake, mid)
+    assert not any(b["text"].startswith(("•", "✓")) for row in rows(fake, mid) for b in row)
 
 
 # ------------------------------------------------------------------------------------------------ D-10

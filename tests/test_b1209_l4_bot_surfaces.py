@@ -298,3 +298,39 @@ def test_the_first_review_tap_after_a_restart_draws_although_the_old_process_hel
     # a live holder (this very process, another bot's owner) still keeps it
     telegram_layout.release(store, bot.layout.owner)
     assert telegram_layout.acquire(store, "the-daemon") and not telegram_layout.acquire(store, "another")
+
+
+# ------------------------------------------------------------------ 11 and 12. review-card tabs and Covers
+@pytest.fixture
+def review_bot(tmp_path, monkeypatch):
+    from PIL import Image
+    from src.db import PipelineDatabase as Store
+    from tests import test_ui01e_review_panel as ui
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bank = tmp_path / "bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": "01_topic", "title": "Topic 1", "hook": "h",
+                                            "location": {"name": "X", "country": "Y"}}]}), encoding="utf-8")
+    store = Store(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    bot, fake = ui.make_bot(store, monkeypatch)
+    root, payload = ui.a_review(store, tmp_path, monkeypatch, "cv")
+    Image.new("RGB", (20, 20), "green").save(root / "thumbnail_profile_grid.jpg")
+    mid = ui.deliver(bot, store, root, payload, "cv")
+    return ui, store, bot, fake, mid
+
+
+def test_covers_open_in_the_review_panel_and_the_open_tab_has_no_dead_button(review_bot):
+    ui, store, bot, fake, mid = review_bot
+    key = store.run_key("cv")
+    assert ui.callback_for(fake, mid, "🎨 Covers") == f"rvt:{key}:cov"   # before: ccov, drawn in the dashboard above
+    fake.calls.clear()
+    ui.tap(bot, f"rvt:{key}:cov", mid)
+    assert [m for m, _ in fake.calls if m == "editMessageMedia"]                # drawn in the review panel itself
+    assert not [m for m, _ in fake.calls if m == "sendMessage"]
+    shown = fake.messages[mid]["caption"]
+    assert shown.startswith("<b>🎬 Review 1 of 1 · Covers 1 of 2</b>") and "Final cover" in shown
+    assert ui.labels(fake, mid)[-1] == ["← Summary"]                             # the way back, its own row
+    assert not any(label.startswith("✓") for row in ui.labels(fake, mid) for label in row)
+    ui.tap(bot, f"rvi:{key}:2", mid)
+    assert "Profile-grid tile" in fake.messages[mid]["caption"]
+    ui.tap(bot, f"rvt:{key}:sum", mid)
+    assert "🎨 Covers" in [label for row in ui.labels(fake, mid) for label in row]

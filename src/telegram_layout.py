@@ -60,6 +60,7 @@ NOTIFICATIONS = "notifications"
 DASHBOARD = "dashboard"
 SLOT_PREFIX = "layout:"
 PROCESS_IDENTITY = f"{os.getpid()}-{int(time.time())}"
+_PROCESS = None   # this process's creation identity (process_state.identity), read once at the first lease
 NOTE_ACTIONS = {"n", "np", "nall", "nundo"}   # the notifications panel's own callbacks (telegram_ui.PANEL_KINDS)
 PROGRESS_ACTIONS = {"pstop", "pkeep", "pstopok"}   # the progress panel's Cancel run and its confirmation
 REAP_SECONDS = 60.0         # the reaper's round (design §7.4)
@@ -111,21 +112,39 @@ def _lease(db) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _holder_gone(lease: dict[str, Any]) -> bool:
+    """Whether the process that holds the lease has ended (its pid dead, or reused by another process): a bot that
+    was stopped without releasing it (a restart that kills it) held it for up to LEASE_SECONDS, and the new bot's
+    first review-card tap drew nothing meanwhile (batch 2026-12-09). Unknown is alive: the lease is kept."""
+    from .process_state import identity
+    if not lease.get("pid") or not lease.get("identity"):
+        return False   # an older lease that recorded no process identity: its time decides, as before
+    observed = identity(lease["pid"])
+    return observed is None or observed not in (lease["identity"], "unknown")
+
+
 def holder(db, now: float | None = None) -> str | None:
-    """The identity of the live lease's holder, or None when nobody holds it."""
+    """The identity of the live lease's holder, or None when nobody holds it (expired, or its process ended)."""
     lease = _lease(db)
     now = time.time() if now is None else now
-    return lease.get("owner") if lease.get("owner") and float(lease.get("until", 0)) > now else None
+    live = lease.get("owner") and float(lease.get("until", 0)) > now and not _holder_gone(lease)
+    return lease.get("owner") if live else None
 
 
 def acquire(db, owner: str = PROCESS_IDENTITY, seconds: float = LEASE_SECONDS, now: float | None = None) -> bool:
-    """Takes or renews the lease when it is free, expired or already ours (compare and set on the stored value)."""
+    """Takes or renews the lease when it is free, expired, held by a process that has ended, or already ours
+    (compare and set on the stored value)."""
+    global _PROCESS
+    if _PROCESS is None:
+        from .process_state import identity
+        _PROCESS = identity(os.getpid()) or "unknown"
     now = time.time() if now is None else now
     raw = db.get_setting(LEASE_KEY)
     current = _lease(db)
-    if current.get("owner") not in (None, owner) and float(current.get("until", 0)) > now:
+    if (current.get("owner") not in (None, owner) and float(current.get("until", 0)) > now
+            and not _holder_gone(current)):
         return False
-    new = json.dumps({"owner": owner, "pid": os.getpid(), "until": now + seconds})
+    new = json.dumps({"owner": owner, "pid": os.getpid(), "identity": _PROCESS, "until": now + seconds})
     with db._conn() as conn:
         if raw is None:
             cur = conn.execute("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))",

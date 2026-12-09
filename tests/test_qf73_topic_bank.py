@@ -936,7 +936,7 @@ def test_the_proposal_card_shows_the_hook_check_the_concrete_fact_and_the_sensit
     text = topic_proposer.proposal_text(_proposal())
     assert "Hook passes" in text and "carries a number" in text and "Sensitive topic · Warfare and deaths" in text
     weak = topic_proposer.proposal_text(_proposal(hook="A hook.", key_facts=["a", "b", "c"], sensitivity=[]))
-    assert "Hook fails" in weak and "No concrete fact" in weak and "Sensitive" not in weak
+    assert "Suggested hook not used" in weak and "No concrete fact" in weak and "Sensitive" not in weak
 
 
 def test_an_unassessed_proposal_counts_as_sensitive():

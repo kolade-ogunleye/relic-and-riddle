@@ -3,6 +3,7 @@
 Each test renders the screen or message text the operator sees (fake Telegram client, nothing reaches a network).
 """
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -238,3 +239,62 @@ def test_queue_bump_and_drop_during_a_render_skip_a_held_topic(db, monkeypatch):
     assert "⏳ Rendering #2 · progress" in labels
     assert "⬆ Bump #4" in labels and "🗑 Drop #3" in labels
     assert not any(label.endswith("#1") for label in labels)   # before: "⬆ Bump #1" on the held topic
+
+
+# ------------------------------------------------------------------ 8. proposal cards: checks run, or why not
+def test_the_research_call_must_assess_each_proposal_and_the_card_says_why_a_check_is_skipped(monkeypatch):
+    from src import topic_proposer
+    from tests.test_qf73_topic_bank import _proposal
+    schema = topic_proposer.AssessedProposals.model_json_schema()
+    item = schema["$defs"]["AssessedProposal"]
+    assert {"sensitivity", "region_group"} <= set(item["required"])   # the model cannot leave them out
+    text = topic_proposer.proposal_text(_proposal(
+        hook="The Stone City was built by an unknown people long ago in the hills.",
+        sensitivity=["Editorial sensitivity assessment pending"]))
+    assert "⚠️ Sensitivity not assessed by the research step: it counts as sensitive" in text
+    assert "assessment pending" not in text
+    assert ("ℹ️ Suggested hook not used (the first sentence is a 14-word sentence): the writer writes the opening "
+            "from the verified facts") in text
+    assert "Hook fails the opening rule" not in text
+
+
+# ------------------------------------------------------------------ 9. dashboard card checks: accurate and named
+def test_card_checks_leave_out_a_run_waiting_for_review_and_name_the_runs_not_recorded(db, tmp_path, monkeypatch):
+    from src import control
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    for run_id, status in (("run_wait", "pending_approval"), ("run_gone", "interrupted")):
+        db.create_run(run_id, "stone_city")
+        db.update_run(run_id, status)
+    line = control.health_line(db)
+    # the review wait records its checks once decided: before, this said "2 not recorded"
+    assert line.endswith(f"card checks: 1 not recorded (#{db.run_key('run_gone')})")
+
+
+# ------------------------------------------------------------------ 10. the first review tap after a restart
+def test_the_first_review_tap_after_a_restart_draws_although_the_old_process_held_the_lease(tmp_path, monkeypatch):
+    """A bot stopped without releasing the renderer lease (a restart that kills it) left it held for up to 90 s;
+    the new bot's review panel asked that dead renderer to draw, so the first tap changed nothing."""
+    from src import process_state, telegram_layout
+    from src.db import PipelineDatabase as Store
+    from tests import test_ui01e_review_panel as ui
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bank = tmp_path / "bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": f"0{i}_topic", "title": f"Topic {i}", "hook": "h",
+                                            "location": {"name": "X", "country": "Y"}} for i in range(1, 4)]}),
+                    encoding="utf-8")
+    store = Store(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    bot, fake = ui.make_bot(store, monkeypatch)
+    root, payload = ui.a_review(store, tmp_path, monkeypatch, "rs")
+    mid = ui.deliver(bot, store, root, payload, "rs")
+    # the restart: the old bot's lease is still in the database, its process gone (pid 424242, ended)
+    store.set_setting(telegram_layout.LEASE_KEY, json.dumps(
+        {"owner": "424242-1", "pid": 424242, "identity": "1", "until": time.time() + 80}))
+    real = process_state.identity
+    monkeypatch.setattr(process_state, "identity", lambda pid: None if int(pid) == 424242 else real(pid))
+    fake.calls.clear()
+    ui.tap(bot, f"rvt:{store.run_key('rs')}:scr", mid)
+    assert [m for m, _ in fake.calls if m == "editMessageCaption"], "the Script tab was not drawn"
+    assert telegram_layout.holder(store) == bot.layout.owner
+    # a live holder (this very process, another bot's owner) still keeps it
+    telegram_layout.release(store, bot.layout.owner)
+    assert telegram_layout.acquire(store, "the-daemon") and not telegram_layout.acquire(store, "another")

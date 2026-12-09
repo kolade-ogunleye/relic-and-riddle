@@ -626,6 +626,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
+               "unqueue": "Cancel a queued version",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
                "cideas": "Topic ideas", "cdisc": "UNESCO marvels", "cprop": "Waiting ideas", "cpropose": "Research ideas",
                "cimages": "Images", "cmusic": "Music", "cstat": "Full status", "jobs": "Jobs", "jobcancel": "Cancel job",
@@ -714,27 +715,150 @@ def _worth_resuming(run: Dict[str, Any]) -> bool:
     return worth_resuming(config.OUTPUT_DIR / run["run_id"], run)
 
 
-def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
-    """The newest recent run that failed after its video was made and whose topic has not been made again
-    since: the one Re-render on the dashboard offers."""
+def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
+    """Every recent run, newest first, that failed after its video was made (or was rejected or sent back to
+    Regenerate) and whose topic has not been made again since: one per topic, each offered Re-render or Make again.
+    A run whose new version is queued is not among them; its queued item says so (U-26: only the newest was
+    offered, and an older one sent back to Regenerate was in no list)."""
     from datetime import datetime, timedelta, timezone
     since = (datetime.now(timezone.utc) - timedelta(hours=RERENDER_HOURS)).isoformat()
+    queued = queued_run_ids(db)
     made_since: set = set()
     tried_since: set = set()  # topics with any later run at all
+    out: list[dict[str, Any]] = []
     for r in db.list_recent_runs(limit=10):
         if (r.get("updated_at") or r.get("created_at") or "") < since:
             break
-        if r.get("topic_id") not in made_since and (
+        if r.get("topic_id") not in made_since and r.get("run_id") not in queued and (
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)
                 or (r.get("status") == "regenerate" and r.get("master_video_path") and r.get("topic_id") not in tried_since)
                 or (r.get("status") in STOPPED and _worth_resuming(r)
                     and db.not_posted_choice(r["run_id"]) is None)):   # a not-posted run has its own choice
-            return r
+            out.append(r)
+            made_since.add(r.get("topic_id"))
         if r.get("status") in REACHED_REVIEW:
             made_since.add(r.get("topic_id"))
         tried_since.add(r.get("topic_id"))
+    return out
+
+
+def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
+    """The newest of rerenderable_runs: the one Re-render on the dashboard offers."""
+    runs = rerenderable_runs(db)
+    return runs[0] if runs else None
+
+
+MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the run slot (persisted)
+_MANUAL_QUEUE_LOCK = threading.Lock()
+
+
+def queue_manual_run(db, run: dict[str, Any]) -> int:
+    """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
+    progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
+    line, after the operator had been told it was queued). Returns how many wait."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")})
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
+        return len(queued)
+
+
+def peek_manual_run(db) -> dict[str, Any] | None:
+    """The first queued manual run, left on the queue: it is taken off only once it has started (remove_manual_run),
+    so a launch that fails or loses the slot keeps its place at the front (U-26 round 2, F5)."""
+    try:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return queued[0] if queued else None
+
+
+def remove_manual_run(db, entry: dict[str, Any]) -> bool:
+    """Takes this queued run off the queue once it has started; False when it is no longer there (a second start of
+    the same entry, or a Cancel that came first)."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
+        for i, e in enumerate(queued):
+            if {k: e.get(k) for k in wanted} == wanted:
+                db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
+                return True
+        return False
+
+
+RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart
+
+
+def queue_wait_reason(db) -> str | None:
+    """Why the queue does not start its next run although the slot is free (U-26 round 2, F8): paused, or a release
+    is being installed (the launcher's control/Pipeline.hold, which the deployer writes while it installs and tests a
+    release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json)."""
+    if is_paused(db):
+        return "paused (/resume starts it)"
+    import os
+    receipt = os.environ.get("RELIC_RELEASE_RECEIPT")
+    if not receipt:
+        return None
+    path = Path(receipt)
+    if (path.parent / "Pipeline.hold").exists():
+        return "an update is being installed"
+    try:
+        done = json.loads(path.read_text(encoding="utf-8-sig"))
+        at = datetime.fromisoformat(str(done.get("at")))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if done.get("outcome") == "deployed" and (datetime.now(UTC) - at).total_seconds() < RELEASE_PROBATION_SECONDS:
+        return "an update is being installed"
     return None
+
+
+def queued_wait_text(db, run_id: str) -> str:
+    """When a queued version starts, said one way in its reply and its item (F4): after the current run (or that
+    run's review, when its worker waits on one) and the versions queued before it; and why it waits, if it does."""
+    ids = queued_run_ids(db)
+    ahead = ids.index(run_id) if run_id in ids else len(ids)
+    current = "the current run"
+    if not (db.get_active_progress() if hasattr(db, "get_active_progress") else None):
+        try:   # a worker that holds the slot while it waits on its review (its owner record is set)
+            for p in db.list_pending_approvals():
+                if db.get_setting("run_owner:" + p["run_id"]):
+                    current = f"the review of {db.run_label(p['run_id'])}"
+                    break
+        except (AttributeError, TypeError, KeyError):
+            pass
+    text = f"Starts after {current}" + (f" and {ahead} queued" if ahead else "") + "."
+    reason = queue_wait_reason(db)
+    return text + (f" Waiting: {reason}." if reason else "")
+
+
+def queued_run_id(entry: dict[str, Any]) -> str | None:
+    """The run a queued manual run makes again (Re-render resumes it, Regenerate or Make again starts from it)."""
+    extra = list(entry.get("extra") or [])
+    if "--regenerate-from" in extra[:-1]:
+        return extra[extra.index("--regenerate-from") + 1]
+    return entry.get("resume") or None
+
+
+def queued_run_ids(db) -> list[str]:
+    """The runs whose new version or re-render waits for the run slot, in the order they start (U-26)."""
+    try:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+    except (AttributeError, TypeError, ValueError):
+        return []
+    return [r for r in (queued_run_id(e) for e in queued) if r]
+
+
+def unqueue_run(db, run_id: str) -> bool:
+    """Takes a run's queued new version or re-render off the queue (its item's Cancel); False when none waited."""
+    with _MANUAL_QUEUE_LOCK:
+        queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
+        kept = [e for e in queued if queued_run_id(e) != run_id]
+        if len(kept) == len(queued):
+            return False
+        db.set_setting(MANUAL_QUEUE_KEY, json.dumps(kept))
+        return True
 
 
 def health_line(db: PipelineDatabase, days: int = 7) -> str:
@@ -2452,10 +2576,12 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
     marked = [t for t in db.list_all_topics() if t.get("status") == "in_production"]
     if not marked:
         return out
+    queued = set(queued_run_ids(db))   # U-26: a topic whose new version waits for the run slot is held by it
     with db._conn() as conn:
         for t in marked:
-            row = conn.execute("SELECT status FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1", (t["id"],)).fetchone()
-            if row and row["status"] not in LIVE_RUN_STATUSES:
+            row = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1",
+                               (t["id"],)).fetchone()
+            if row and row["status"] not in LIVE_RUN_STATUSES and row["run_id"] not in queued:
                 out[t["id"]] = row["status"]
     return out
 
@@ -3241,6 +3367,20 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
                     f"{html.escape(db.run_label(run_id))}\nAlready incurred provider usage is retained. An in-flight stage may finish. This does not cancel an upload.",
                     [[{"text": "Confirm cancellation", "callback_data": f"runstopok:{db.run_key(run_id)}"}], [HOME]])
+        if command == "unqueue":   # U-26: a queued new version's Cancel; never a running run's (that one asks first)
+            run_id = db.resolve_run(args)
+            label = html.escape(db.run_label(run_id))
+            if not unqueue_run(db, run_id):
+                started = (db.get_run(run_id) or {}).get("status") == "producing" or db.newer_run(run_id)
+                if not started:   # N1: cancelled already (a second tap), or never queued
+                    return f"⏹ {label} is no longer queued; nothing was cancelled.", [[HOME]]
+                return (f"⏹ {label} has already started; use Cancel run on its progress panel (it asks first).",
+                        [[{"text": "⏳ Progress", "callback_data": "cprog:"}], [HOME]])
+            run = db.get_run(run_id) or {}
+            if run.get("topic_id") in stale_topics(db):   # nothing else holds its topic now
+                db.requeue_topic(run["topic_id"], stale=True)
+            return (f"⏹ Not started: the queued new version of {label} was cancelled. Its run keeps Make again.",
+                    [[HOME]])
         if command == "runstopok":
             accepted = db.request_run_cancel(db.resolve_run(args))
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."

@@ -59,7 +59,17 @@ COUNT_UNITS = ("people", "persons", "levels", "level", "storeys", "storey", "sto
                "millimetres", "millimetre", "millimeters", "millimeter", "mm", "centimetre", "centimeter", "ounces",
                "acres", "hectares", "grams", "kilograms", "litres", "liters", "volt", "watt", "knot", "dynasty",
                "dynasties", "weeks", "months", "decades", "millennia", "minutes", "seconds", "megaton", "kiloton",
-               "ounce", "acre", "hectare", "volts", "watts", "nanometres", "nanometers")
+               "ounce", "acre", "hectare", "volts", "watts", "nanometres", "nanometers",
+               # batch 12-09 (L5, dev run #60: "an estimated 8 to 13 micrometres" was read as a bare '8–13' and paired
+               # with a credit's date): the micrometre in every spelling, the micro sign (U+00B5) and the Greek mu
+               "micrometres", "micrometre", "micrometers", "micrometer", "microns", "micron", "µm", "μm")
+# A unit written with a symbol the drawn capitals would misread: "µm" in capitals is "ΜM" (a Greek capital mu that
+# reads as MM, millimetres). Drawn spelled; a spelled unit is drawn as written.
+UNIT_SPELLED = {"µm": "MICROMETRES", "μm": "MICROMETRES"}
+# One quantity's unit whatever its spelling, for the critic (_canon): a signed "8–13 µm" is the narration's "8 to 13
+# micrometres", and "microns" is the same unit.
+UNIT_SAME = {"MICROMETRE": "MICROMETRES", "MICROMETER": "MICROMETRES", "MICROMETERS": "MICROMETRES",
+             "MICRON": "MICROMETRES", "MICRONS": "MICROMETRES"}
 # Units that are also everyday words or letters: read as a figure's unit only as a measurement, never before a number
 # ("66 in 1969"; freeze cycle 7 round 3, review F3). Every unit of two letters or fewer is one too.
 UNIT_ABBREVIATIONS = frozenset(("in", "ft", "mi", "yd", "am", "pm", "lb", "lbs", "oz", "km", "cm", "mm", "kg", "mph",
@@ -120,7 +130,25 @@ def _phrase(p: str) -> tuple[str, ...]:
     return tuple(t.lower() for t, _a, _b in _tokens(p))
 
 
-_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|[A-Za-z]+|²|[–—-]|[()~+%/]|[^\s\w]")
+# A word may start with the micro sign or the Greek mu ("µm"): without them the sign was dropped and "8–13 µm" read as
+# 8–13 metres.
+_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|[µμ]?[A-Za-z]+|²|[–—-]|[()~+%/]|[^\s\w]")
+# A calendar date written in numerals ("2016-09-20", "2016/09/20", "20.09.2016", "20/9/2016"): one date, read as its
+# year alone, never a span "09–20" or two numbers (batch 12-09, L5: a photo credit's "2016-09-20" was paired with a
+# narrated "8 to 13 micrometres" as one quantity stated two ways).
+NUMERIC_DATE = re.compile(r"(?<![\w.,/-])(?:(?P<y1>\d{4})(?P<s1>[-/.])(?P<m1>\d{1,2})(?P=s1)(?P<d1>\d{1,2})"
+                          r"|(?P<d2>\d{1,2})(?P<s2>[-/.])(?P<m2>\d{1,2})(?P=s2)(?P<y2>\d{4}))(?![\w]|[.,/-]\d)")
+
+
+def numeric_dates(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, year) of each calendar date written in numerals in `text` (NUMERIC_DATE), its month and day in
+    range (either order for day/month/year: 9/20/2016 is a date too)."""
+    out = []
+    for m in NUMERIC_DATE.finditer(text or ""):
+        a, b = (int(m.group("m1")), int(m.group("d1"))) if m.group("y1") else (int(m.group("m2")), int(m.group("d2")))
+        if (1 <= a <= 12 and 1 <= b <= 31) or (1 <= b <= 12 and 1 <= a <= 31):
+            out.append((m.start(), m.end(), m.group("y1") or m.group("y2")))
+    return out
 
 
 @dataclass
@@ -221,7 +249,7 @@ def _unit_drawn(token: str) -> tuple[str, bool]:
     info = _measure_units().get(low)
     if info:
         return info[3].upper(), True
-    return low.upper(), False
+    return UNIT_SPELLED.get(low, low.upper()), False
 
 
 def _tokens(text: str) -> list[tuple[str, int, int]]:
@@ -332,9 +360,16 @@ def parse(text: str) -> list[Figure]:
     text = text or ""
     toks = _tokens(text)
     out: list[Figure] = []
+    dates = numeric_dates(text)
     i = 0
     while i < len(toks):
         tok = toks[i][0]
+        date = next((d for d in dates if d[0] <= toks[i][1] < d[1]), None)
+        if date:   # a date in numerals: its year, a bare figure over the whole date, never a span
+            out.append(Figure(lo=date[2], start=date[0], end=date[1], gold=[(date[0], date[1])]))
+            while i < len(toks) and toks[i][1] < date[1]:
+                i += 1
+            continue
         # "between [hedge] X ... and Y" / a number / a number word that opens a span or carries a unit
         num = _number_at(toks, i, words_ok=True)
         if num is None:
@@ -685,7 +720,7 @@ def _canon(unit: str) -> str:
     singular = {"PEOPLE": "PEOPLE", "PERSONS": "PEOPLE", "LEVEL": "LEVELS", "STOREY": "STOREYS", "STORIES": "STOREYS",
                 "TON": "TONS", "TONNE": "TONNES", "SHORT TON": "TONS", "SHORT TONS": "TONS",
                 "LONG TON": "LONG TONS", "METRIC TON": "TONNES", "METRIC TONS": "TONNES", "HOUR": "HOURS", "DAY": "DAYS", "YEAR": "YEARS",
-                "CENTURY": "CENTURIES"}
+                "CENTURY": "CENTURIES", **UNIT_SAME}
     if u in singular:
         return singular[u]
     plural = _COUNT_PLURAL.get(u, u)

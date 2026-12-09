@@ -46,7 +46,8 @@ def test_add_appends_to_bank_queries_and_db(wired, monkeypatch):
     topic_id = tp.add(db, "roman_dodecahedron")
     assert topic_id == "roman_dodecahedron"
     assert db.get_topic_by_id(topic_id)["status"] == "queued"
-    assert json.loads(queries.read_text(encoding="utf-8"))[topic_id]["keywords"] == ["site"]
+    # batch 12-09 (L5): the proposed "site" is no word of the subject's name, so the name's own core admits files
+    assert json.loads(queries.read_text(encoding="utf-8"))[topic_id]["keywords"] == ["dodecahedron"]
     assert tp.pending(db) == {}
     assert tp.add(db, "roman_dodecahedron") == "roman_dodecahedron"          # a repeated tap: same topic...
     bank = json.loads(tp.BANK.read_text(encoding="utf-8"))

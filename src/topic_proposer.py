@@ -122,8 +122,11 @@ def propose(db: PipelineDatabase, n: int = 3) -> List[TopicProposal]:
         f"contrast or question within the first {config.HOOK_SIGNAL_WITHIN}. region_group: the broad geographic "
         "region. sensitivity: the reasons the subject needs care (deaths, human remains, war, living religious "
         "practice, animal harm), or an empty list after assessing none. "
-        "image_queries: 2-4 Wikimedia Commons searches. image_keywords: 2-6 lowercase words, at least one of which "
-        f"must appear in a relevant image file title. {sources_instruction}"
+        "image_queries: 2-4 Wikimedia Commons searches, the first the subject's bare name (no place or extra words), "
+        "then its name in the local language or its official name where the research gives one. image_keywords: "
+        "2-6 lowercase words or short phrases from the subject's own name, at least one of which must appear in a "
+        "relevant image file title; never a word of its kind, culture, period, material or setting alone (temple, "
+        f"roman, bronze, park): those admit other subjects' photos. {sources_instruction}"
     )
     checkpoint()
     proposals = None
@@ -250,8 +253,9 @@ def add(db: PipelineDatabase, slug: str) -> str:
             "keywords": decomp["keywords"],
             "archetypes": decomp.get("archetypes", {}),
         }
-    from .photo_queries import structured_spec
-    queries[topic_id] = structured_spec(queries[topic_id], wikipedia_title=_wikipedia_title(p))
+    from .photo_queries import new_topic_spec
+    queries[topic_id] = new_topic_spec(queries[topic_id], wikipedia_title=_wikipedia_title(p),
+                                       places=(p.location.city, p.location.region, p.location.country))
     from .topic_store import commit
     commit(BANK, QUERIES, bank, queries)
     db.set_setting(PENDING_KEY, json.dumps(store))

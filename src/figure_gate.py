@@ -69,9 +69,33 @@ _FT_PER = figures.LENGTH_PER_FT
 _LB_PER = figures.MASS_PER_LB
 
 
+# A licence or credit line in the run's copy (batch 12-09, L5): "Photo: <title> by <author> · CC BY-SA 4.0 ...", "This
+# frame: CC BY-SA 4.0 · ...", "Licence: CC0". The pipeline's own credit lines (📷 / 🎥 / 🎵 and their shapes without
+# the emoji) are credits.is_attribution_line's.
+CREDIT_LINE = re.compile(r"^\s*(?:photos?|images?|pictures?|footage|music|credits?|this frame|licen[cs]e[sd]?)\s*:"
+                         r".*?(?:public domain|\bpd\b|\bpd-|\bcc0\b|\bcc[ -]by|\bgfdl\b|creativecommons\.org)",
+                         re.IGNORECASE)
+
+
+def is_credit_line(line: str) -> bool:
+    """A credit or licence line: never signed figure text. Its numbers are a photo's title, date and licence version
+    (dev run #60: the credit "📷 Edificio en Meybod, Irán, 2016-09-20, DD 46 | ..." was read as a signed span
+    '09–20' and held the run as contradicting the narration's 8 to 13 micrometres)."""
+    from .credits import is_attribution_line
+    line = line.strip()
+    return bool(line) and (is_attribution_line(line) or bool(CREDIT_LINE.match(line)))
+
+
+def without_credits(text: str) -> str:
+    """`text` without its credit and licence lines (is_credit_line)."""
+    if "\n" not in text and not is_credit_line(text):
+        return text
+    return "\n".join(line for line in text.splitlines() if not is_credit_line(line))
+
+
 def _strings(value: Any) -> Iterable[str]:
     if isinstance(value, str):
-        yield value
+        yield without_credits(value)
     elif isinstance(value, Mapping):
         for v in value.values():
             yield from _strings(v)
@@ -978,6 +1002,7 @@ def signed_items(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
 
     def walk(v: Any, path: str) -> None:
         if isinstance(v, str):
+            v = without_credits(v)
             if v.strip():
                 out.append((path, v))
         elif isinstance(v, Mapping):

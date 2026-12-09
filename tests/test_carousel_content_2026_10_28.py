@@ -215,6 +215,39 @@ def test_alt_text_says_what_the_photo_shows_and_what_the_slide_says(topic, rotat
     assert slide_alt_text(topic["run"] / "no_record.jpg") == ""
 
 
+# D-09 (2026-12-08): archive descriptions as the Commons records of the Richat, Lycurgus and Colossi runs give them;
+# the alt text says what the picture shows, never the record's processing, credit, link or catalogue wording
+ARCHIVE_DESCRIPTIONS = [
+    ("Richat Structure, Mauritania\nDate: 2020-01-27\nSentinel-2 L2A + True Color Script\n\nAuthor: Monja Šebela\n\n"
+     "Contains modified Copernicus Sentinel data [2019], processed by Sentinel Hub\n\nInspect in EO Browser",
+     "Richat Structure, Mauritania"),
+    ("Contains modified Copernicus Sentinel data [2023], processed by Sentinel Hub/Pierre Markuse\nRichat Structure, "
+     "Mauritania - 6 January 2023\nImage is about 77 kilometers wide\n \n\nTry out the EO Browser!",
+     "Richat Structure, Mauritania - 6 January 2023"),
+    ('iss069e005471 (April 26, 2023) --- The Richat Structure, also known as the "Eye of the Sahara," an eroded '
+     "geological dome in the nation of Mauritania, is pictured from the International Space Station.",
+     'The Richat Structure, also known as the "Eye of the Sahara," an eroded geological dome in the nation of '
+     "Mauritania, is pictured from the International Space Station"),
+    ("Lycurgus Cup, Roman, 4th century AD, British Museum, 1958.1202.1. On loan to the Art Institute of Chicago. "
+     "Photo by Lucas Livingston, 3 July, 2013. www.ancientartpodcast.org/58",
+     "Lycurgus Cup, Roman, 4th century AD, British Museum"),
+    ("PUBLISHED:\nwww.giordanowines.co.uk/blog/the_truth_about_the_truffle\n\n\nThe Colossi of Memnon are two "
+     "massive stone statues of Pharaoh Amenhotep III. For the past 3400 years they have stood in the necropolis.",
+     "The Colossi of Memnon are two massive stone statues of Pharaoh Amenhotep III"),
+    ("The Unfinished Obelisk\n(cc) David Berkowitz www.marketersstudio.com", "The Unfinished Obelisk"),
+    ("Nazca Lines, hummingbird", "Nazca Lines, hummingbird"),            # a plain caption is kept as it is
+]
+
+
+@pytest.mark.parametrize("description,subject", ARCHIVE_DESCRIPTIONS)
+def test_alt_text_leaves_the_archive_records_boilerplate_out(monkeypatch, description, subject):
+    from src import multi_format
+    monkeypatch.setattr(multi_format, "photo_credit", lambda p: {"description": description, "title": "File:x.jpg"})
+    assert multi_format._photo_subject(multi_format.Path("x.jpg")) == subject
+    for word in ("Copernicus", "EO Browser", "Author", "iss069e", "1958.1202", "www.", "PUBLISHED", "(cc)"):
+        assert word not in multi_format._photo_subject(multi_format.Path("x.jpg"))
+
+
 def test_upload_post_gets_alt_text_per_photo_for_carousels_and_none_for_stories(topic, rotate, db, monkeypatch):
     db.create_run("r1", "01_topic")
     gen = MultiFormatGenerator()

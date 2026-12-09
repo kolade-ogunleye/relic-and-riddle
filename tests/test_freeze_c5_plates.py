@@ -425,12 +425,11 @@ def test_the_hook_frame_draws_its_pointer_where_the_design_laid_it(tmp_path, mon
     hook frame draws the line (it names the profile, which the Story's account header opens), records it as shown,
     and no frame keeps a withheld-by-rule pointer or a ghost row."""
     assert not hasattr(multi_format, "STORY_TAP_TARGET") and not hasattr(multi_format, "story_tap_target")
-    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
-    # the hook's body is withheld whole, so the pointer stands under the title
+    # restated 2026-12-08 (U-20): the hook's body is drawn whole, and the pointer stands under it
     im, lay = _story_frame(tmp_path)
     names = [e["name"] for e in lay.elements]
-    assert "body" not in names and lay.meta["copy_budget"]["body"] == "withheld"
-    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("title_2")
+    assert "body" in names and lay.meta["copy_budget"]["body"] == "drawn"
+    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("body") > names.index("title_2")
     assert lay.meta["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
     assert not lay.problems()
     ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")

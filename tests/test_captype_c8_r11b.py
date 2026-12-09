@@ -86,13 +86,13 @@ def test_r10_the_pointer_room_is_built_from_its_drawn_token(tmp_path):
     assert round(multi_format.STORY_POINTER_ROOM * 30) == 92
 
 
-def test_r10_a_withheld_body_keeps_the_pointer_on_its_token(tmp_path):
-    """int6 merge (2026-12-02, r3 merge resolution 4): the body over the copy budget (ink foot 820 of 788 px) is
-    withheld whole and recorded; the pointer is still drawn at its 30 px token, with no body plate."""
+def test_r10_a_longer_body_keeps_the_pointer_on_its_token(tmp_path):
+    """U-20 (2026-12-08): the body round 6's copy budget withheld (ink foot 820 of 788 px) is drawn whole; the
+    pointer keeps its 30 px token and its lead under the body's last line."""
     lay = _story(tmp_path, "A colossal concentric formation marks the vast Mauritanian desert.")
-    assert lay.meta["copy_budget"]["body"] == "withheld"
-    assert "body" not in lay.plates
-    assert lay.plates["reel_pointer"][0].font.size == 30
+    assert lay.meta["copy_budget"]["body"] == "drawn" and lay.meta["body_drawn"] == lay.meta["body_source"]
+    ptr = lay.plates["reel_pointer"][0]
+    assert ptr.font.size == 30 and ptr.xy[1] - lay.plates["body"][-1].xy[1] == 80
 
 
 # ------------------------------------------------------------------------------------------------ int6 merge

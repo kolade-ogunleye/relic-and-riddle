@@ -1532,9 +1532,6 @@
    "E501": 1,
    "F401": 1
   },
-  "tests/test_layout_c8_r6.py": {
-   "E501": 1
-  },
   "tests/test_layout_c8_r7.py": {
    "B007": 1
   },

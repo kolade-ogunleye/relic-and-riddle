@@ -1,70 +1,26 @@
 """Layout post-merge fix row LF1 (lander ruling on the early read, 2026-12-02): the deck's band tops, the photo
-window's top edge, and the Story body the copy budget withholds, recorded."""
+window's top edge (the Story body the copy budget withheld is drawn since U-20)."""
+import json
+
 from tests.test_layout_c8_r3 import SLIDE, _photo
 from src import subject_region as sr
 
 
-def test_a_story_body_the_budget_withholds_is_on_the_open_omissions_ledger_once(tmp_path):
-    from src import refusal
-    from src.multi_format import STORY_BUDGET_RULE, MultiFormatGenerator
-    sr.clear_cache()
-    p = _photo(tmp_path)
-    gen = MultiFormatGenerator()
-    with refusal.collecting() as rows:
-        _im, lay = gen._render_story_frame(p, SLIDE, 1, 3, {})
-        gen._render_story_frame(p, SLIDE, 1, 3, {})          # drawn again in the same round: no second row
-    assert lay.meta["copy_budget"]["body"] == "withheld"
-    mine = [r for r in rows if r["rule"] == STORY_BUDGET_RULE]
-    assert len(mine) == 1
-    assert mine[0]["surface"] == "Story frame 2" and mine[0]["omitted"] == lay.meta["body_source"]
-    assert mine[0]["drawn"] is True and "copy budget" in mine[0]["reason"]
-
-
-def test_a_drawn_body_records_nothing_and_no_open_ledger_never_refuses_the_frame(tmp_path):
-    from src import refusal
-    from src.multi_format import STORY_BUDGET_RULE, MultiFormatGenerator, record_story_body_withheld
-    sr.clear_cache()
-    p = _photo(tmp_path, credited=False)
-    with refusal.collecting() as rows:
-        _im, lay = MultiFormatGenerator()._render_story_frame(p, dict(SLIDE, body="Stone doors."), 1, 3, {})
-    assert lay.meta["copy_budget"]["body"] == "drawn"
-    assert not [r for r in rows if r["rule"] == STORY_BUDGET_RULE]
-    (tmp_path / "c").mkdir()
-    _im, lay2 = MultiFormatGenerator()._render_story_frame(_photo(tmp_path / "c"), SLIDE, 1, 3, {})  # no ledger
-    payload: dict = {}
-    row = record_story_body_withheld(payload, 2, lay2.meta)
-    record_story_body_withheld(payload, 2, lay2.meta)
-    assert row is not None and payload["layout_holds"] == [row]          # the run's ledger: once, for the card
-
-
-def test_the_review_card_keeps_story_omissions_when_packaging_reuses_frames(db, tmp_path, monkeypatch, curated_payload):
-    from copy import deepcopy
-
+def test_a_story_body_is_drawn_and_no_frame_records_it_withheld(db, tmp_path, monkeypatch, curated_payload):
+    # U-20 (2026-12-08): a run's Story draws every signed body; nothing on the card's drawn-without ledger says one
+    # was withheld (Nazca 1796654372: both frames' bodies were withheld by round 6's budget)
     from main import PipelineCoordinator
     from src import multi_format as mf
-    from src.telegram_bot import layout_hold_lines
     from tests.test_qf65c_illustration_stills import _make_run
 
     photo = _photo(tmp_path)
     monkeypatch.setattr(PipelineCoordinator, "_prepare_images", staticmethod(lambda media, hero, run: (media, hero, 0)))
     script = dict(curated_payload, story_slides=[SLIDE, SLIDE], caption="Story.", topic_id="01_topic")
-    first = deepcopy(script)
-    _make_run(db, tmp_path, monkeypatch, first, [photo], photo)
-    expected = [row for row in first["layout_holds"] if row.get("rule") == mf.STORY_BUDGET_RULE]
-    assert [row["slide"] for row in expected] == [1, 2]
-    assert all(row["omitted"] == SLIDE["body"] for row in expected)
-
-    # Resume the same run. Its stored JPEGs must be reused and its card must still say what was withheld and why.
-    monkeypatch.setattr(db, "create_run", lambda *args: None)
-    def unexpected_draw(*args, **kwargs):
-        raise AssertionError("the Story should be read from the packaging cache")
-    monkeypatch.setattr(mf.MultiFormatGenerator, "generate_story_sequence", unexpected_draw)
-    resumed = deepcopy(script)
-    _make_run(db, tmp_path, monkeypatch, resumed, [photo], photo)
-    actual = [row for row in resumed.get("layout_holds", []) if row.get("rule") == mf.STORY_BUDGET_RULE]
-    assert actual == expected
-    for row, line in zip(expected, layout_hold_lines(actual), strict=True):
-        assert row["omitted"] in line and row["reason"] in line
+    run_dir = _make_run(db, tmp_path, monkeypatch, script, [photo], photo)
+    assert not hasattr(mf, "STORY_BUDGET_RULE") and not hasattr(mf, "record_story_body_withheld")
+    assert not [r for r in script.get("layout_holds", []) if "Story frame" in str(r.get("surface"))]
+    layout = json.loads((run_dir / "stories" / "layout.json").read_text(encoding="utf-8"))
+    assert layout and all(e["body_drawn"] == e["body_source"] == " ".join(SLIDE["body"].split()) for e in layout)
 
 
 # ---------------------------------------------------------------- item 1: two band tops per ratio, by construction

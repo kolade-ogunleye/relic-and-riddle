@@ -919,26 +919,16 @@ def _story_construction(kind: str, edge: int, full, whole_size, shift: int, boun
             "subject_px": int((sb[2] - sb[0]) * (sb[3] - sb[1])) if sb else 0}
 
 
-STORY_INK_FOOT = STORY_BAND_TOPS[0] - STORY_ZONE_GAP   # the copy budget: the zoned frame's ink foot (round 6)
-STORY_INK_FOOT_RULED = 540     # the lander's mark (round-5 rulings); measured unreachable at the type tokens (r6)
+STORY_INK_FOOT = STORY_BAND_TOPS[-1] - STORY_ZONE_GAP   # the copy budget: the upper band edge's ink foot
 
 
-def story_copy_budget(foot: int, foot_without_body: int | None, zoned: bool = True) -> dict[str, Any]:
-    """The Story copy budget (layout c8 round 6): {"budget", "ink_foot", "ink_foot_with_body", "body", "over_by"}.
-    The body ("drawn" | "withheld" | "none") is drawn whole when the frame's ink foot with it stays within
-    STORY_INK_FOOT (the lower quantised band edge less STORY_ZONE_GAP), else withheld whole. `foot_without_body` is
-    None for a frame with no body; a frame that is not zoned (zones off, the poll frame) keeps its body."""
-    rec: dict[str, Any] = {"budget": STORY_INK_FOOT, "ruled": STORY_INK_FOOT_RULED, "ink_foot_with_body": int(foot)}
-    if foot_without_body is None:
-        body, final = "none", foot
-    elif not zoned or foot <= STORY_INK_FOOT:
-        body, final = "drawn", foot
-    else:
-        body, final = "withheld", foot_without_body
-    # over the budget only past the upper band edge (the ruled fallback): a hook's pointer and credit hold its foot
-    # under the upper edge by construction
-    rec.update(body=body, ink_foot=int(final), over_by=max(0, int(final) - (STORY_BAND_TOPS[-1] - STORY_ZONE_GAP)))
-    return rec
+def story_copy_budget(foot: int, has_body: bool, fallback: str | None = None) -> dict[str, Any]:
+    """The Story copy budget record: {"budget", "ink_foot", "body", "over_by"}. U-20 (2026-12-08): the body is
+    always drawn ("drawn", "none" for a frame with none); the band edge moves to hold the copy (story_zone_plan). On
+    the ruled fallback edge (`fallback`) the photograph shows `over_by` px less than at the upper band edge, which
+    the release check states as a note (video_qa story_copy_over_budget)."""
+    return {"budget": STORY_INK_FOOT, "ink_foot": int(foot), "body": "drawn" if has_body else "none",
+            "over_by": max(0, int(foot) - STORY_INK_FOOT) if fallback else 0}
 
 
 def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit_h: int, foot_top: int | None,
@@ -983,11 +973,11 @@ def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit
     if bot_edge is not None:
         cands.append(_story_construction("copy_bottom", bot_edge, full, whole_size,
                                          int(bot_edge + STORY_ZONE_GAP - text_top), bounds=fit_bounds))
-    if not cands:
-        cands.append(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0,
-                                         bounds=fit_bounds))
-        out["fallback"] = "band_below_block"
+    if top_edge is None:   # U-20: scored against copy_bottom, whose 470 edge left a hook's photo a 201 px strip
+        cands.append(dict(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0,
+                                              bounds=fit_bounds), fallback="band_below_block"))
     pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
+    out["fallback"] = pick.get("fallback")
     shift = pick["text_shift"]
     out["subject"] = pick["subject"]
     out.update(mode="zoned", construction=pick["construction"], band_top=pick["edge"], text_shift=shift,
@@ -1858,7 +1848,6 @@ class MultiFormatGenerator:
                 hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
                 if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
                     lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
-                record_story_body_withheld(script_payload, i + 1, lay.meta)
             layout.append({**lay.meta, "frame": name})
             base.save(path, quality=95)
             _delivered_contrast(lay, path)
@@ -2268,16 +2257,6 @@ class MultiFormatGenerator:
             """The copy's ink foot on the zoned frame: the text block, then the credit under it at its gap."""
             return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if has_credit else 8))
         rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
-        # Layout c8 round 6 (lander ruling on round 5, the Story copy budget): the zoned frame's copy has a budget,
-        # its ink foot at most STORY_INK_FOOT, so the photograph keeps the rows under it (story_copy_budget). The
-        # body is the copy that gives way, WHOLE (never cut at a word or a sentence, never set under its token):
-        # over the budget it is withheld from the frame and recorded (copy_budget); its text stays the slide's,
-        # fact-checked with it as before. The title, the kicker, the pointer and the credit are never cut.
-        budget = story_copy_budget(ink_foot(block, top), ink_foot(*lay_rows([])[3:]) if body_lines else None,
-                                   zoned=not asks_poll)
-        if budget["body"] == "withheld":
-            body_lines = []
-            rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
         shade_rows, shade_block = rows, block
         # Layout c8 round 3 (lander ruling L2, the zoned Story): the frame is drawn in SEPARATED ZONES by construction,
         # an INK zone from the frame's top holding the text block and the credit (inside the Story safe box, at the
@@ -2289,6 +2268,10 @@ class MultiFormatGenerator:
                                (len(c_drawn) * c_lead) if has_credit else 0,
                                (sy1 - 10 - len(c_drawn) * c_lead) if has_credit else None,
                                top + block + STORY_CREDIT_GAP)
+        # U-20 (2026-12-08): the body is always drawn whole. Round 6's budget withheld it past the LOWER band edge
+        # (788 px), which dropped the signed sentence on 5 of 6 real frames; the photo band reflows under the copy
+        # instead (story_zone_plan), recorded (copy_budget).
+        budget = story_copy_budget(ink_foot(block, top), bool(body_lines), zone.get("fallback"))
         if zone["mode"] == "zoned":
             base = story_zone_ground(photo, zone, window)
             d = ImageDraw.Draw(base)
@@ -2434,7 +2417,6 @@ class MultiFormatGenerator:
                                                           photo)
         except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
             lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
-        record_story_body_withheld(None, i + 1, lay.meta)   # the board's open omissions ledger
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -5100,47 +5082,6 @@ def record_drawn_without(script_payload: dict[str, Any] | None, name: str, omitt
     return row
 
 
-# LF1 (2026-12-02, lander ruling on the early read): a Story body the copy budget withholds is a drawn-without row,
-# like every other part a rule leaves off (truth: no unrecorded withholding; the frame's copy_budget says why)
-STORY_BUDGET_RULE = "a Story body over the zoned frame's copy budget is withheld whole (multi_format.story_copy_budget)"
-
-
-def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, meta: dict) -> dict[str, Any] | None:
-    """A Story frame (`frame`, 1-based) drawn without its signed body because story_copy_budget withheld it, on the
-    ledgers (record_drawn_without). Returns the row, None when the body was drawn or the frame has none."""
-    b = meta.get("copy_budget") or {}
-    if b.get("body") != "withheld":
-        return None
-    why = (f"its ink foot with the body ({b.get('ink_foot_with_body')} px) passes the copy budget "
-           f"({b.get('budget')} px), so the photograph keeps the rows under it")
-    return record_drawn_without(script_payload, f"Story frame {frame}", str(meta.get("body_source") or "the body"),
-                                STORY_BUDGET_RULE, why, slide=frame)
-
-
-def _story_layout(folder: Path) -> dict[str, dict]:
-    try:
-        return {e["frame"]: e for e in json.loads((folder / "layout.json").read_text(encoding="utf-8"))
-                if isinstance(e, dict) and e.get("frame")}
-    except (OSError, ValueError, TypeError):
-        return {}
-
-
-def restore_story_body_omissions(payload: dict[str, Any], frames: list[Path]) -> None:
-    """Restore the final frames' omissions for review after a cache hit or a tighter QA redraw."""
-    if not frames:
-        return
-    layout = _story_layout(Path(frames[0]).parent)
-    for part, path in story_posting_frames(frames):
-        meta = layout.get(Path(path).name)
-        if not meta:
-            continue
-        # A redraw may now fit the body, or withhold it at a different measured foot.
-        holds = payload.get("layout_holds", [])
-        holds[:] = [h for h in holds if not (isinstance(h, dict) and h.get("rule") == STORY_BUDGET_RULE
-                                              and h.get("slide") == part)]
-        record_story_body_withheld(payload, part, meta)
-
-
 REDRAWN_DIR = "graphics_redrawn"   # <run>/graphics_redrawn/<brand+code key>/graphic_<kind>.jpg (cycle 0 round 8)
 # The signed field each diagram kind draws (graphics.make_all), and its renderer's name.
 _DIAGRAM_FIELDS = {"scale": ("scale_fact", "render_scale"), "section": ("cross_section", "render_cross_section"),
@@ -5958,12 +5899,25 @@ ALT_TEXT_MAX = 1000  # Instagram's and Upload-Post's limit per photo
 _CAMERA_FILE = re.compile(r"\b(?:DSCN?|IMG|DCP)_?\d{3,}\w*\b", re.IGNORECASE)
 
 
+# D-09: an archive description's lines after its caption (or after a "---") are the record's fields and notes: date,
+# author, processing, credit and licence wording, links, a catalogue number. Measured on the Richat and Lycurgus
+# records ("Contains modified Copernicus Sentinel data ...", "Inspect in EO Browser", "iss069e005471 (April 26, 2023)
+# ---", "British Museum, 1958.1202.1"): none says what the picture shows, so the alt text keeps the caption alone.
+_ARCHIVE_LINE = re.compile(
+    r"^(?:(?:date|author|source|published|keywords|photographer|camera|licen[cs]e|permission|credit|copyright)\s*:|"
+    r"(?:contains|processed by|photo(?:graph)? by|image by|courtesy|credit|copyright|licen[cs]ed|all rights|"
+    r"try out|inspect in|https?://|www\.)\b|©|[a-z]*\d[\w.-]*(?:\s*\([^)]*\))?$)", re.IGNORECASE)
+_CATALOGUE_NO = re.compile(r"(?:,\s*)?\b(?:[a-z]+\d[a-z\d]{5,}|\d{4}(?:\.\d+){2,})\b", re.IGNORECASE)
+
+
 def _photo_subject(photo: Path) -> str:
-    """What a photo shows, in plain words, from its archive record: the description, else the file title."""
+    """What a photo shows, in plain words, from its archive record: the description's caption, else the file
+    title (the record's field, credit and catalogue lines left out, _ARCHIVE_LINE)."""
     entry = photo_credit(photo)
-    text = str(entry.get("description") or "").strip() or re.sub(
+    lines = [ln.strip() for ln in re.split(r"\n|\s-{3,}\s", str(entry.get("description") or ""))]
+    text = next((ln for ln in lines if ln.strip(" -") and not _ARCHIVE_LINE.match(ln)), "") or re.sub(
         r"^File:|\.(jpe?g|png|tiff?|webp)$", "", str(entry.get("title") or ""), flags=re.I)
-    text = re.sub(r"<[^>]+>", " ", _CAMERA_FILE.sub(" ", text)).replace("_", " ")
+    text = re.sub(r"<[^>]+>", " ", _CATALOGUE_NO.sub("", _CAMERA_FILE.sub(" ", text))).replace("_", " ")
     text = " ".join(text.split()).strip(" .,-")
     # Its first sentence: uploaders append notes ("Title is mistake. Tree image is taken ...").
     parts = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)

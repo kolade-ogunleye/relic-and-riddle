@@ -4673,8 +4673,6 @@ class PipelineCoordinator:
         (run_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2) if qa else "null", encoding="utf-8")
         log.info("%s", re.sub(r"<[^>]+>", "", payload["qa_summary"]).replace("\n", " | "))
         self._verify_final_copy(payload, topic)
-        from src.multi_format import restore_story_body_omissions
-        restore_story_body_omissions(payload, story_slides)
         # Persist the final payload: publishing reads it back (caption incl. music/image credits). The run stays
         # "producing" until its progress panel is finished below (D-18): every progress consumer reads any other
         # status as "ended" (the reaper deleted the panel 30 s later, Progress said nothing was being made), and

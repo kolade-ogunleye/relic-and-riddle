@@ -978,6 +978,11 @@ CAPTION_PLATE_SLACK = 96   # px: bursts within this of a run's plate width share
 CAPTION_READ_PER_CHAR = 0.045
 CAPTION_READ_BASE = 0.25
 CAPTION_MAX_CPS = 17.0    # brand_system GATES["motion.caption_cps"] is the source the composer reads (held equal)
+# No voice says a burst's words faster than this (characters a second, spaces included): fast speech is about 300 words
+# a minute, 5 words of about 6 characters a second, and the fastest-shown burst of each of the 68 other dev and
+# production runs is spoken at 20.2 or less. A burst over it has broken word timings (run #54: 363.8, 28 words squashed
+# into 0.26 s), never the narration's pace.
+CAPTION_SPOKEN_CEILING_CPS = 30.0
 # QF-88 (operator decision, decisions QF-88-question, option B): the render fails when the caption timing shows a burst
 # faster than CAPTION_MAX_CPS and for less time than its own words take to say, by more than CAPTION_CPS_TIMING_SLACK_S
 # (a timing defect; the slack is the two-frame lead every burst shows with, which the programme's start clamps, plus

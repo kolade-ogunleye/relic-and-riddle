@@ -426,7 +426,8 @@ def test_all_usage_paths_write_run_id_stage_and_tts_characters_offline(tmp_path,
     monkeypatch.setattr(
         engine,
         "_generate_elevenlabs",
-        lambda t, p: [{"word": "Ancient", "start": 0.0, "dur": 0.4}],
+        lambda t, p: [{"word": w, "start": i * 0.4, "dur": 0.4}   # one timed word per word said
+                      for i, w in enumerate("Ancient gears tracked the lunar cycle.".split())],
     )
     vo_out = tmp_path / "voice.wav"
 

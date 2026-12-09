@@ -1060,11 +1060,13 @@ class PipelineCoordinator:
         its timing, provider record and checkpoint are copied in, so the voice stage reuses it instead of
         paying for it again (a Regenerate made a new run folder and re-voiced the same words, 2026-10-24).
         Whether a copied voice may be used is still the voice stage's rule (a test voice never goes live);
-        `wanted` is the provider this run would use first, and a voice from another one is not carried."""
+        `wanted` is the provider this run would use first, and a voice from another one is not carried. A review
+        whose reason is the voice is never carried: it is voiced again (U-27, operator ruling 2026-12-08)."""
         from src.script_library import reuses
         previous = self._previous_run_dir()
         from src.audio_engine import rights_file, voiceover_file
-        if previous is None or not reuses("voice") or voiceover_file(run_dir).exists():
+        if (previous is None or not reuses("voice") or voiceover_file(run_dir).exists()
+                or self._feedback().get("reason") == "voice"):
             return
         from src.checkpoints import Checkpoints
         try:
@@ -7293,9 +7295,11 @@ def regeneration_plan(fb: Dict[str, Any]) -> str:
                 "voiceover and music bed carry over.")
     redo = {"pictures": " Redoes the <b>pictures</b>: they are re-planned.",
             "sound": " Redoes the <b>music</b>: a different track is used.",
-            "voice": " The voice is noted for improvement; it is not changed automatically.",
             "other": " Your words are noted for improvement; a script, voiceover or caption problem needs "
                      "them to say so (for example \"the narration repeats\")."}.get(reason, "")
+    if reason == "voice":   # U-27 (operator ruling, 2026-12-08)
+        return ("Keeps the <b>script word for word</b> (if it still passes today's checks). Redoes the <b>voiceover</b>: "
+                "a new take, with new word timings and captions.")
     return ("Keeps the <b>script word for word</b> (if it still passes today's checks), so its voiceover"
             + (" carries" if reason == "sound" else " and music bed carry") + " over." + redo)
 
@@ -7385,7 +7389,8 @@ def rerender_started(db, run_id: str) -> str:
     run = db.get_run(run_id) or {}
     if run.get("status") in ("rejected", "regenerate"):
         return (f"🔁 <b>{html.escape(db.run_label(run_id))}</b> is being made again with the reason you gave, keeping "
-                "its voiceover and accepted motion clips. Its progress shows here, and a new review card comes when it's ready.")
+                "its voiceover (unless the reason was the voice) and accepted motion clips. Its progress shows here, "
+                "and a new review card comes when it's ready.")
     kept = kept_phrase(OUTPUT_DIR / run_id, run) or "what it had made"
     return (f"🔁 <b>{html.escape(db.run_label(run_id))}</b> is being re-rendered, keeping {html.escape(kept)} "
             "(a stage whose inputs changed, or a voiceover outside the length limits, is made again). Its progress shows here.")

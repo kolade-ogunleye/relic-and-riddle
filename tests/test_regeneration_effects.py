@@ -21,7 +21,7 @@ def _coordinator(db):
 def test_every_reason_says_what_its_regeneration_does():
     assert set(improve.REGENERATE_EFFECT) == set(improve.REASONS)
     assert "different music track" in improve.REGENERATE_EFFECT["sound"]
-    assert "not changed automatically" in improve.REGENERATE_EFFECT["voice"]   # no false promise
+    assert "voiceover is made again" in improve.REGENERATE_EFFECT["voice"]   # U-27: the Voice reason re-voices
 
 
 def test_a_sound_regeneration_avoids_the_previous_tracks(db, tmp_path, monkeypatch):

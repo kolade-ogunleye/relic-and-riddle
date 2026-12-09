@@ -23,6 +23,11 @@ MEASURE_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# The first number and joiner of a range ("145,000 to", "7,000 and", "94-"): the figure after it is the range's
+# second number, so no pause goes between them (run #54: the break inside "145,000 to 29,000" is where Azure's
+# word timings broke, and a pause there splits one figure in two)
+RANGE_START = re.compile(r"\d[\d,.]*\s*(?:to|and|–|-)\s*$", re.IGNORECASE)
+
 # Riddle and mystery phrase markers
 MYSTERY_PHRASES = (
     "could it be",
@@ -54,7 +59,8 @@ class VoiceProsody:
         def _measure_sub(match: re.Match) -> str:
             start = match.start()
             prefix = out[max(0, start - 35):start]
-            if re.search(r'<break\s+time=["\'][^"\']+["\']\s*/>\s*$', prefix) or prefix.rstrip().endswith("..."):
+            if (re.search(r'<break\s+time=["\'][^"\']+["\']\s*/>\s*$', prefix) or prefix.rstrip().endswith("...")
+                    or RANGE_START.search(prefix)):
                 return match.group(0)
             val, unit = match.group(1), match.group(2)
             return f'<break time="200ms"/> {val} {unit}'
@@ -96,7 +102,8 @@ class VoiceProsody:
         def _measure_sub(match: re.Match) -> str:
             start = match.start()
             prefix = out[max(0, start - 35):start]
-            if prefix.rstrip().endswith("...") or re.search(r'<break\s+time=["\'][^"\']+["\']\s*/>\s*$', prefix):
+            if (prefix.rstrip().endswith("...") or re.search(r'<break\s+time=["\'][^"\']+["\']\s*/>\s*$', prefix)
+                    or RANGE_START.search(prefix)):
                 return match.group(0)
             val, unit = match.group(1), match.group(2)
             return f"... {val} {unit}"

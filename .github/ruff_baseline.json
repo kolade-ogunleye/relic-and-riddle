@@ -213,8 +213,7 @@
    "UP045": 12
   },
   "src/audio_engine.py": {
-   "B905": 1,
-   "E501": 17,
+   "E501": 15,
    "UP006": 25,
    "UP035": 3,
    "UP045": 19
@@ -2409,9 +2408,6 @@
   "tests/test_visual_gate_2026_10_28.py": {
    "E501": 15,
    "F401": 1
-  },
-  "tests/test_voice_chain.py": {
-   "E501": 2
   },
   "tests/test_voice_config.py": {
    "E501": 1

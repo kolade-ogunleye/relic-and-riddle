@@ -377,36 +377,54 @@ def escape_ssml_preserving_tags(text: str) -> str:
     return "".join(out)
 
 
+def clip_boundaries(ssml: str, boundaries: list[tuple[str, float, float, int]]) -> Words:
+    """Azure's word boundaries (text, start s, duration s, text offset in the SSML), split into words. A boundary
+    keeps only the words that come before the next boundary's text offset: one may not claim text a later boundary
+    reports (run #54: a boundary whose text ran from "to" in "145,000 to 29,000" to the end of the script, 28 words
+    squashed into 0.26 s, and the tail then came again with its real timings). The offset counts the SSML's characters
+    (Azure: "the character position in the input text or SSML"), so tags in between are not words."""
+    words: Words = []
+    for i, (text, start, dur, offset) in enumerate(boundaries):
+        later = next((b[3] for b in boundaries[i + 1:] if b[3] > offset), None)
+        if later is not None:
+            room = len(strip_ssml_tags(ssml[offset:later]).split())
+            text = " ".join(text.split()[:max(1, room)])
+        words.extend(split_boundary(text, start, dur))
+    return words
+
+
+class WordTimingError(RuntimeError):
+    """The voice's word timings do not fit the script: they are never written as words.json."""
+
+
+MIN_WORD_S = 0.02   # a word starts at least this long after the one before (closest in 73 sound real takes: 0.038 s)
+
+
 def align_words_with_script(script_text: str, timed_words: Words) -> Words:
-    """Restores full grammatical punctuation and casing from the script to timed TTS words."""
-    if not timed_words or not script_text:
-        return timed_words
-    norm_text = strip_ssml_tags(normalize_speech_text(script_text))
-    tokens = norm_text.split()
-    clean_tokens = [re.sub(r"[^\w]", "", t.lower()) for t in tokens]
-    clean_words = [re.sub(r"[^\w]", "", w.get("word", "").lower()) for w in timed_words]
-    matcher = difflib.SequenceMatcher(None, clean_tokens, clean_words)
-    punctuated: Words = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            for idx_t, idx_w in zip(range(i1, i2), range(j1, j2)):
-                item = dict(timed_words[idx_w])
-                item["word"] = tokens[idx_t]
-                punctuated.append(item)
-        elif tag == "replace":
-            for idx_w in range(j1, j2):
-                item = dict(timed_words[idx_w])
-                if idx_w == j2 - 1 and i2 > i1:
-                    m = re.search(r"[^\w\s]+$", tokens[i2 - 1])
-                    if m:
-                        punct = m.group(0)
-                        if not item["word"].endswith(punct):
-                            item["word"] += punct
-                punctuated.append(item)
-        elif tag == "insert":
-            for idx_w in range(j1, j2):
-                punctuated.append(dict(timed_words[idx_w]))
-    return punctuated if len(punctuated) == len(timed_words) else timed_words
+    """The script's spoken tokens, each with the timing of the voice's word in its place (so punctuation and casing
+    are the script's). The timed words must map 1:1 onto the tokens (a word the voice reports in another form keeps
+    its place), in time order, each with a real duration. Anything else (a word timed twice, a word
+    never timed, words squashed together) raises WordTimingError: a corrupt timeline is never captioned (run #54: 119
+    timed words for 93 script words drew the last two sentences twice, first as sub-frame flashes)."""
+    timed = spoken_only(timed_words)
+    if not script_text:
+        return timed
+    tokens = [t for t in strip_ssml_tags(normalize_speech_text(script_text)).split() if re.search(r"\w", t)]
+
+    def bare(s: str) -> str:
+        return re.sub(r"[^\w]", "", s.lower())
+    ops = difflib.SequenceMatcher(None, [bare(t) for t in tokens], [bare(w.get("word", "")) for w in timed],
+                                  autojunk=False).get_opcodes()
+    off = next(((i1, j1) for tag, i1, i2, j1, j2 in ops if i2 - i1 != j2 - j1), None)
+    if off:
+        raise WordTimingError(f"{len(timed)} words timed for {len(tokens)} script words (they part at script word "
+                              f"{off[0] + 1}, \"{' '.join(tokens[off[0]:off[0] + 3])}\", timed word {off[1] + 1})")
+    out = [dict(w, word=t) for t, w in zip(tokens, timed, strict=True)]
+    for k, w in enumerate(out):
+        if not w.get("dur", 0) > 0 or (k and w["start"] - out[k - 1]["start"] < MIN_WORD_S):
+            raise WordTimingError(f"the word timings are broken at {w['start']:.2f} s (\"{w['word']}\" has no real "
+                                  "duration or comes out of order)")
+    return out
 
 
 class NoLicensedVoice(RuntimeError):
@@ -566,11 +584,12 @@ class AudioEngine:
         cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff48Khz16BitMonoPcm)  # QF-08: PCM
         cfg.set_property(speechsdk.PropertyId.SpeechServiceResponse_RequestWordBoundary, "true")
         synth = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
-        words: Words = []
+        boundaries: list[tuple[str, float, float, int]] = []
 
         def on_boundary(evt):
             if evt.boundary_type == speechsdk.SpeechSynthesisBoundaryType.Word:
-                words.extend(split_boundary(evt.text, evt.audio_offset / 10_000_000.0, max(0.05, evt.duration.total_seconds())))
+                boundaries.append((evt.text, evt.audio_offset / 10_000_000.0, max(0.05, evt.duration.total_seconds()),
+                                   evt.text_offset))
 
         synth.synthesis_word_boundary.connect(on_boundary)
         escaped_text = escape_ssml_preserving_tags(text)
@@ -582,6 +601,7 @@ class AudioEngine:
             details = getattr(result, "cancellation_details", None)
             raise RuntimeError(f"Azure Speech failed: {result.reason} {getattr(details, 'error_details', '')}")
         write_voice_wav(output_path, bytes(result.audio_data), "pcm_48000")  # a RIFF file already: written as it is
+        words = clip_boundaries(ssml, boundaries)
         words.sort(key=lambda w: w["start"])
         return words
 
@@ -645,6 +665,15 @@ class AudioEngine:
         self.fallback_reason = ""
         reasons: List[str] = []
 
+        def timed(take) -> Words:
+            """A take's words on the script (align_words_with_script). A take whose timings do not fit the script is
+            made once more; a second one fails, so no corrupt words.json is written."""
+            try:
+                return align_words_with_script(orig_text, take())
+            except WordTimingError as e:
+                log.warning("The voiceover's word timings do not fit the script (%s); voicing it once more.", e)
+            return align_words_with_script(orig_text, take())
+
         def _try_elevenlabs():
             if not is_configured(self.eleven_key):
                 return None
@@ -669,13 +698,18 @@ class AudioEngine:
             try:
                 log.info("Synthesizing voiceover via ElevenLabs (%s)...", self.eleven_voice)
                 eleven_text = VoiceProsody.apply_prosody_elevenlabs(text)
-                words = self._generate_elevenlabs(eleven_text, output_path)
+
+                def take():
+                    made = self._generate_elevenlabs(eleven_text, output_path)
+                    self._record_voice_usage("elevenlabs", self.eleven_tier, len(eleven_text), output_path)
+                    return made
+                words = timed(take)
                 self._voiced_by("elevenlabs", self.eleven_tier, plan_status)
-                self._record_voice_usage("elevenlabs", self.eleven_tier, len(eleven_text), output_path)
-                return spoken_only(align_words_with_script(orig_text, words))
+                return words
             except Exception as e:
                 status = getattr(getattr(e, "response", None), "status_code", None)
-                reasons.append(f"ElevenLabs failed (HTTP {status})" if status else f"ElevenLabs failed ({type(e).__name__})")
+                reasons.append(f"ElevenLabs failed (HTTP {status})" if status else
+                               f"ElevenLabs failed ({e if isinstance(e, WordTimingError) else type(e).__name__})")
                 log.warning("ElevenLabs failed (%s); trying the next voice.", e)
                 return None
 
@@ -688,13 +722,17 @@ class AudioEngine:
             try:
                 log.info("Synthesizing voiceover via Azure Speech (%s)...", self.voice)
                 azure_text = VoiceProsody.apply_prosody_azure(text)
-                words = self._generate_azure(azure_text, output_path)
-                if not words:
-                    raise RuntimeError("Azure Speech returned no word boundaries")
+
+                def take():
+                    made = self._generate_azure(azure_text, output_path)
+                    if not made:
+                        raise RuntimeError("Azure Speech returned no word boundaries")
+                    self._record_voice_usage("azure", self.azure_tier, len(strip_ssml_tags(text)), output_path)
+                    return made
+                words = timed(take)
                 self._voiced_by("azure", self.azure_tier)
-                self._record_voice_usage("azure", self.azure_tier, len(strip_ssml_tags(text)), output_path)
                 self.fallback_reason = "; ".join(reasons)
-                return spoken_only(align_words_with_script(orig_text, words))
+                return words
             except Exception as e:
                 reasons.append(f"Azure Speech failed ({e})"[:200])
                 log.warning("Azure Speech failed (%s); trying the next voice.", e)
@@ -714,12 +752,16 @@ class AudioEngine:
 
         log.info("Synthesizing voiceover via edge-tts (%s; test runs only)...", self.voice)
         edge_text = VoiceProsody.prepare_speech_text(text, "edge-tts")
-        words = asyncio.run(self._generate_edge_tts(edge_text, output_path))
-        if not words:
-            raise RuntimeError("edge-tts returned no word boundaries; captions cannot be timed.")
+
+        def edge_take():
+            made = asyncio.run(self._generate_edge_tts(edge_text, output_path))
+            if not made:
+                raise RuntimeError("edge-tts returned no word boundaries; captions cannot be timed.")
+            self._record_voice_usage("edge-tts", "", len(strip_ssml_tags(edge_text)), output_path)
+            return made
+        words = timed(edge_take)
         self._voiced_by("edge-tts", "")
-        self._record_voice_usage("edge-tts", "", len(strip_ssml_tags(edge_text)), output_path)
-        return spoken_only(align_words_with_script(orig_text, words))
+        return words
 
     def voice_quota(self) -> Optional[Dict[str, Any]]:
         """ElevenLabs character quota for this billing period, or None if unavailable."""

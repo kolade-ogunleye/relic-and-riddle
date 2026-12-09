@@ -1,0 +1,601 @@
+{
+ "source": "dev run #54 (Richat), Azure F0: words.json and the narration as written; nothing else",
+ "narration": "How did a desert landmark form with no impact crater? On Mauritania's Adrar Plateau, observers near Ouadane initially considered the formation an extraterrestrial crater. That impact theory collapsed in 1969 when suspected shock mineral coesite was identified as mislabeled barite. Dating shows local carbonatite rocks cooled between 94 and 104 million years ago during deep hydrothermal activity. Early humans left stone tools dating from roughly 145,000 to 29,000 years ago across the area. Subsurface magma pushed the overlying sedimentary rock upward to create the landmark. Its concentric rings still prompt viewers to ask.",
+ "words": [
+  {
+   "word": "How",
+   "start": 0.439291,
+   "dur": 0.153062
+  },
+  {
+   "word": "did",
+   "start": 0.605104,
+   "dur": 0.153062
+  },
+  {
+   "word": "a",
+   "start": 0.770916,
+   "dur": 0.102041
+  },
+  {
+   "word": "desert",
+   "start": 0.885708,
+   "dur": 0.420916
+  },
+  {
+   "word": "landmark",
+   "start": 1.319395,
+   "dur": 0.510208
+  },
+  {
+   "word": "form",
+   "start": 1.842354,
+   "dur": 0.420916
+  },
+  {
+   "word": "with",
+   "start": 2.27602,
+   "dur": 0.191333
+  },
+  {
+   "word": "no",
+   "start": 2.480104,
+   "dur": 0.242354
+  },
+  {
+   "word": "impact",
+   "start": 2.735208,
+   "dur": 0.471937
+  },
+  {
+   "word": "crater?",
+   "start": 3.219895,
+   "dur": 0.4846869999999999
+  },
+  {
+   "word": "On",
+   "start": 4.11275,
+   "dur": 0.140312
+  },
+  {
+   "word": "Mauritania's",
+   "start": 4.265812,
+   "dur": 0.70152
+  },
+  {
+   "word": "Adrar",
+   "start": 4.980104,
+   "dur": 0.382645
+  },
+  {
+   "word": "Plateau,",
+   "start": 5.3755,
+   "dur": 0.6122500000000001
+  },
+  {
+   "word": "observers",
+   "start": 6.485208,
+   "dur": 0.61225
+  },
+  {
+   "word": "near",
+   "start": 7.110208,
+   "dur": 0.293375
+  },
+  {
+   "word": "Ouadane",
+   "start": 7.416333,
+   "dur": 0.484687
+  },
+  {
+   "word": "initially",
+   "start": 7.92652,
+   "dur": 0.522958
+  },
+  {
+   "word": "considered",
+   "start": 8.46225,
+   "dur": 0.49745800000000007
+  },
+  {
+   "word": "the",
+   "start": 8.972458,
+   "dur": 0.07652
+  },
+  {
+   "word": "formation",
+   "start": 9.061729,
+   "dur": 0.67602
+  },
+  {
+   "word": "an",
+   "start": 9.76327,
+   "dur": 0.165812
+  },
+  {
+   "word": "extraterrestrial",
+   "start": 9.941833,
+   "dur": 0.880104
+  },
+  {
+   "word": "crater.",
+   "start": 10.834687,
+   "dur": 0.471937
+  },
+  {
+   "word": "That",
+   "start": 11.714791,
+   "dur": 0.216833
+  },
+  {
+   "word": "impact",
+   "start": 11.957145,
+   "dur": 0.4846869999999999
+  },
+  {
+   "word": "theory",
+   "start": 12.454583,
+   "dur": 0.344395
+  },
+  {
+   "word": "collapsed",
+   "start": 12.811729,
+   "dur": 0.548479
+  },
+  {
+   "word": "in",
+   "start": 13.372958,
+   "dur": 0.4251663333333333
+  },
+  {
+   "word": "1969",
+   "start": 13.798124333333334,
+   "dur": 0.8503326666666666
+  },
+  {
+   "word": "when",
+   "start": 14.673979,
+   "dur": 0.191333
+  },
+  {
+   "word": "suspected",
+   "start": 14.878062,
+   "dur": 0.522958
+  },
+  {
+   "word": "shock",
+   "start": 15.41377,
+   "dur": 0.382645
+  },
+  {
+   "word": "mineral",
+   "start": 15.809187,
+   "dur": 0.30612500000000004
+  },
+  {
+   "word": "coesite",
+   "start": 16.128062,
+   "dur": 0.561229
+  },
+  {
+   "word": "was",
+   "start": 16.702041,
+   "dur": 0.178562
+  },
+  {
+   "word": "identified",
+   "start": 16.893375,
+   "dur": 0.727041
+  },
+  {
+   "word": "as",
+   "start": 17.633166,
+   "dur": 0.178562
+  },
+  {
+   "word": "mislabeled",
+   "start": 17.824479,
+   "dur": 0.573979
+  },
+  {
+   "word": "barite.",
+   "start": 18.411229,
+   "dur": 0.510208
+  },
+  {
+   "word": "Dating",
+   "start": 19.329583,
+   "dur": 0.331625
+  },
+  {
+   "word": "shows",
+   "start": 19.673979,
+   "dur": 0.42091599999999996
+  },
+  {
+   "word": "local",
+   "start": 20.107645,
+   "dur": 0.382645
+  },
+  {
+   "word": "carbonatite",
+   "start": 20.503062,
+   "dur": 0.739791
+  },
+  {
+   "word": "rocks",
+   "start": 21.255604,
+   "dur": 0.318875
+  },
+  {
+   "word": "cooled",
+   "start": 21.58725,
+   "dur": 0.420916
+  },
+  {
+   "word": "between",
+   "start": 22.020916,
+   "dur": 0.331625
+  },
+  {
+   "word": "94",
+   "start": 22.365312,
+   "dur": 0.765312
+  },
+  {
+   "word": "and",
+   "start": 23.156125,
+   "dur": 0.127541
+  },
+  {
+   "word": "104",
+   "start": 23.296437,
+   "dur": 0.27295840000000005
+  },
+  {
+   "word": "million",
+   "start": 23.5693954,
+   "dur": 0.6369029333333334
+  },
+  {
+   "word": "years",
+   "start": 24.206298333333336,
+   "dur": 0.45493066666666665
+  },
+  {
+   "word": "ago",
+   "start": 24.673979,
+   "dur": 0.344395
+  },
+  {
+   "word": "during",
+   "start": 25.031125,
+   "dur": 0.344395
+  },
+  {
+   "word": "deep",
+   "start": 25.38827,
+   "dur": 0.255104
+  },
+  {
+   "word": "hydrothermal",
+   "start": 25.656125,
+   "dur": 0.66327
+  },
+  {
+   "word": "activity.",
+   "start": 26.332145,
+   "dur": 0.573979
+  },
+  {
+   "word": "Early",
+   "start": 27.327041,
+   "dur": 0.293375
+  },
+  {
+   "word": "humans",
+   "start": 27.633166,
+   "dur": 0.510208
+  },
+  {
+   "word": "left",
+   "start": 28.156125,
+   "dur": 0.306125
+  },
+  {
+   "word": "stone",
+   "start": 28.475,
+   "dur": 0.357145
+  },
+  {
+   "word": "tools",
+   "start": 28.844895,
+   "dur": 0.446437
+  },
+  {
+   "word": "dating",
+   "start": 29.304083,
+   "dur": 0.408166
+  },
+  {
+   "word": "from",
+   "start": 29.725,
+   "dur": 0.306125
+  },
+  {
+   "word": "roughly",
+   "start": 30.043875,
+   "dur": 0.395416
+  },
+  {
+   "word": "145,000",
+   "start": 30.452041,
+   "dur": 1.403062
+  },
+  {
+   "word": "to",
+   "start": 31.867854,
+   "dur": 0.05
+  },
+  {
+   "word": "29,000",
+   "start": 31.871348575342466,
+   "dur": 0.05
+  },
+  {
+   "word": "years",
+   "start": 31.881832301369865,
+   "dur": 0.05
+  },
+  {
+   "word": "ago",
+   "start": 31.890568739726028,
+   "dur": 0.05
+  },
+  {
+   "word": "across",
+   "start": 31.895810602739726,
+   "dur": 0.05
+  },
+  {
+   "word": "the",
+   "start": 31.906294328767125,
+   "dur": 0.05
+  },
+  {
+   "word": "area.",
+   "start": 31.911536191780822,
+   "dur": 0.05
+  },
+  {
+   "word": "Subsurface",
+   "start": 31.920272630136985,
+   "dur": 0.05
+  },
+  {
+   "word": "magma",
+   "start": 31.937745506849314,
+   "dur": 0.05
+  },
+  {
+   "word": "pushed",
+   "start": 31.946481945205477,
+   "dur": 0.05
+  },
+  {
+   "word": "the",
+   "start": 31.956965671232876,
+   "dur": 0.05
+  },
+  {
+   "word": "overlying",
+   "start": 31.962207534246573,
+   "dur": 0.05
+  },
+  {
+   "word": "sedimentary",
+   "start": 31.97793312328767,
+   "dur": 0.05
+  },
+  {
+   "word": "rock",
+   "start": 31.99715328767123,
+   "dur": 0.05
+  },
+  {
+   "word": "upward",
+   "start": 32.00414243835616,
+   "dur": 0.05
+  },
+  {
+   "word": "to",
+   "start": 32.01462616438356,
+   "dur": 0.05
+  },
+  {
+   "word": "create",
+   "start": 32.01812073972602,
+   "dur": 0.05
+  },
+  {
+   "word": "the",
+   "start": 32.02860446575342,
+   "dur": 0.05
+  },
+  {
+   "word": "landmark.",
+   "start": 32.03384632876712,
+   "dur": 0.05
+  },
+  {
+   "word": "Its",
+   "start": 32.049571917808215,
+   "dur": 0.05
+  },
+  {
+   "word": "concentric",
+   "start": 32.05481378082192,
+   "dur": 0.05
+  },
+  {
+   "word": "rings",
+   "start": 32.07228665753424,
+   "dur": 0.05
+  },
+  {
+   "word": "still",
+   "start": 32.08102309589041,
+   "dur": 0.05
+  },
+  {
+   "word": "prompt",
+   "start": 32.089759534246575,
+   "dur": 0.05
+  },
+  {
+   "word": "viewers",
+   "start": 32.10024326027397,
+   "dur": 0.05
+  },
+  {
+   "word": "to",
+   "start": 32.1124742739726,
+   "dur": 0.05
+  },
+  {
+   "word": "ask.",
+   "start": 32.11596884931507,
+   "dur": 0.05
+  },
+  {
+   "word": "29,000",
+   "start": 32.361229,
+   "dur": 0.6539885454545454
+  },
+  {
+   "word": "years",
+   "start": 33.01521754545455,
+   "dur": 0.5449904545454545
+  },
+  {
+   "word": "ago",
+   "start": 33.572958,
+   "dur": 0.38264499999999996
+  },
+  {
+   "word": "across",
+   "start": 33.968375,
+   "dur": 0.446437
+  },
+  {
+   "word": "the",
+   "start": 34.427541,
+   "dur": 0.06377
+  },
+  {
+   "word": "area",
+   "start": 34.504083,
+   "dur": 0.573979
+  },
+  {
+   "word": "Subsurface",
+   "start": 35.486229,
+   "dur": 0.625
+  },
+  {
+   "word": "magma",
+   "start": 36.123979,
+   "dur": 0.484687
+  },
+  {
+   "word": "pushed",
+   "start": 36.621437,
+   "dur": 0.408166
+  },
+  {
+   "word": "the",
+   "start": 37.042354,
+   "dur": 0.089291
+  },
+  {
+   "word": "overlying",
+   "start": 37.1443949,
+   "dur": 0.66327
+  },
+  {
+   "word": "sedimentary",
+   "start": 37.820416,
+   "dur": 0.66327
+  },
+  {
+   "word": "rock",
+   "start": 38.496437,
+   "dur": 0.357145
+  },
+  {
+   "word": "upward",
+   "start": 38.879083,
+   "dur": 0.459187
+  },
+  {
+   "word": "to",
+   "start": 39.3510199,
+   "dur": 0.102041
+  },
+  {
+   "word": "create",
+   "start": 39.465812,
+   "dur": 0.357145
+  },
+  {
+   "word": "the",
+   "start": 39.835708,
+   "dur": 0.089291
+  },
+  {
+   "word": "landmark",
+   "start": 39.93775,
+   "dur": 0.714291
+  },
+  {
+   "word": "Its",
+   "start": 41.020916,
+   "dur": 0.140312
+  },
+  {
+   "word": "concentric",
+   "start": 41.173979,
+   "dur": 0.61225
+  },
+  {
+   "word": "rings",
+   "start": 41.798979,
+   "dur": 0.382645
+  },
+  {
+   "word": "still",
+   "start": 42.1943949,
+   "dur": 0.318875
+  },
+  {
+   "word": "prompt",
+   "start": 42.5260199,
+   "dur": 0.357145
+  },
+  {
+   "word": "viewers",
+   "start": 42.895916,
+   "dur": 0.446437
+  },
+  {
+   "word": "to",
+   "start": 43.355104,
+   "dur": 0.102041
+  },
+  {
+   "word": "ask",
+   "start": 43.4698949,
+   "dur": 0.548479
+  }
+ ]
+}

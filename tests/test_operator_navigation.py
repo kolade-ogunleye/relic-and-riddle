@@ -339,7 +339,7 @@ def test_jobs_screen_is_plain(db):
     bot.start_operator_job("Researching topic ideas", lambda: done.wait(5) and None, resource="topic-research")
     text, buttons = bot.jobs_view()
     assert "<b>Running now</b>" in text and "⏳ Researching topic ideas" in text
-    assert buttons[0][0]["text"].startswith("✖ Cancel Researching")
+    assert buttons[0][0]["text"] == "🔄 Refresh" and buttons[1][0]["text"].startswith("✖ Cancel Researching")  # U-09
     done.set()
     bot.drain()
     text, _ = bot.jobs_view()

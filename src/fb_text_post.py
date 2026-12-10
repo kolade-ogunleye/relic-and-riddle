@@ -902,7 +902,7 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     fmt = format_for(slot)
     if sheet is None:
         from . import fact_sheet
-        sheet = fact_sheet.load(run.get("topic_id") or "", max_age_days=10 ** 6) or {}
+        sheet = fact_sheet.used_sheet(run.get("topic_id") or "") or {}   # its on-subject facts (L2)
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": fmt.code,
                               "run_id": run_id, "topic_id": run.get("topic_id") or "", "revision": 1,
                               "made_at": datetime.now(UTC).isoformat()}
@@ -1342,7 +1342,7 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
     sel = _selection(d)
     run = db.get_run(post["run_id"]) or {}
     from . import fact_sheet
-    sheet = fact_sheet.load(d.get("topic_id") or "", max_age_days=10 ** 6) or {}
+    sheet = fact_sheet.used_sheet(d.get("topic_id") or "") or {}   # its on-subject facts (L2)
     text = full_text(body, d.get("sources") or sel.sources(sheet))
     problems = copy_problems(body, None, sel, sheet, run.get("script_payload") or {}) or \
         posted_text_problems(text) or ledger_problems(db, sel, text, f"fbtext:{post['id']}")

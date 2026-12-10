@@ -3743,7 +3743,7 @@ class PipelineCoordinator:
 
     def _verify_final_copy(self, payload, topic):
         from src.fact_evidence import current_fact_review
-        from src import trace_check
+        from src import fact_sheet, trace_check
         if current_fact_review(payload):
             return
         # production with no FACT_RECORD_KEY stops before a checker call: nothing could be signed (decision A)
@@ -3752,7 +3752,9 @@ class PipelineCoordinator:
         sheet_path = fact_sheet_path(topic["id"])   # this host's sheet (QF-111), the one the script was written on
         if not sheet_path.is_file():
             raise ValueError("Final package verification requires a fact sheet")
-        sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+        # checked against the on-subject facts the writer was given (L2 round 3: a left-out fact supports nothing);
+        # the signed review still binds the file's digest, a superset of the facts checked
+        sheet = fact_sheet.used_sheet(topic["id"], topic, json.loads(sheet_path.read_text(encoding="utf-8")))
         # the models that ANSWERED go on the gate record, not the configured ones
         from src.llm import watch_served
         with watch_served() as t_served:

@@ -443,7 +443,7 @@ def unused_facts(db: Any, topic_id: str, platform: str, sheet: dict[str, Any] | 
     fact is left out unless `include_disputed` (it is then stated only with its hedge)."""
     if sheet is None:
         from . import fact_sheet
-        sheet = fact_sheet.load(topic_id, max_age_days=10 ** 6) or {}
+        sheet = fact_sheet.used_sheet(topic_id) or {}   # its on-subject facts (L2)
     since = _since(_cfg("CONTENT_FACT_REUSE_DAYS", 0), now or _now())
     used = {r["item_hash"] for r in _live_rows(db, "fact", since=since, topic_id=topic_id) if r["platform"] == platform}
     out = []
@@ -554,7 +554,7 @@ def run_plans(run: dict[str, Any], platforms: list[str], sheet: dict[str, Any] |
     if sheet is None and topic_id:
         try:
             from . import fact_sheet
-            sheet = fact_sheet.load(topic_id, max_age_days=10 ** 6)
+            sheet = fact_sheet.used_sheet(topic_id)   # its on-subject facts (L2)
         except Exception:   # noqa: BLE001 - an unreadable sheet: the plans carry no facts, never a guess
             sheet = None
     facts = run_facts(payload, sheet, run.get("created_at"))

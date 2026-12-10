@@ -162,9 +162,19 @@ def head_terms(topic: dict[str, Any]) -> list[str]:
 
 def subject_query(topic: dict[str, Any]) -> str:
     """The title as a search for the subject: its head before a colon ("The Roman Dodecahedra" of "The Roman
-    Dodecahedra: The Imperial Gadget Nobody Can Explain"), the whole title when it has none."""
+    Dodecahedra: The Imperial Gadget Nobody Can Explain"), the whole title when it has none. When the head names no
+    word of the topic's location and the rest does, the head is a hook and the rest names the subject ("The Great
+    Wall of Gorgan" of "The Red Snake: The Great Wall of Gorgan")."""
     title = str(topic.get("title") or "").strip()
-    head = re.split(r"\s*[:|–—]\s+", title, maxsplit=1)[0].strip()
+    parts = re.split(r"\s*[:|–—]\s+", title, maxsplit=1)
+    head = parts[0].strip()
+    if len(parts) == 2 and _content(parts[1]):
+        places = place_words(topic)
+
+        def placed(text: str) -> bool:
+            return any(matches(w, p) for w in _content(text) for p in places)
+        if not placed(head) and placed(parts[1]):
+            return parts[1].strip()
     return head if len(_content(head)) else title
 
 
@@ -269,11 +279,21 @@ def trimmed(sheet: dict[str, Any], topic: dict[str, Any], min_facts: int) -> dic
     keeps none. A topic whose title has no subject words is never judged (off_subject): its sheet is kept whole."""
     if not subject_terms(topic):
         return sheet
-    r = sheet_relevance(sheet, topic)
-    if r["off_subject"]:
-        sheet = dict(sheet, facts=r["kept"], dropped=list(sheet.get("dropped") or [])
-                     + [{"id": i, "reason": OFF_SUBJECT_REASON} for i in r["off_subject"]])
+    sheet = left_in(sheet, topic)
     return None if off_subject(sheet, topic, min_facts) else sheet
+
+
+def left_in(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any]:
+    """The sheet with its facts resting only on pages about something else left out (recorded under "dropped"),
+    never judged further: what the writer, both fact checkers and every other reader of a topic's facts use
+    (fact_sheet.used_sheet). The sheet itself when nothing is left out or its topic has no subject words."""
+    if not sheet or not subject_terms(topic or {}):
+        return sheet
+    r = sheet_relevance(sheet, topic)
+    if not r["off_subject"]:
+        return sheet
+    return dict(sheet, facts=r["kept"], dropped=list(sheet.get("dropped") or [])
+                + [{"id": i, "reason": OFF_SUBJECT_REASON} for i in r["off_subject"]])
 
 
 def _foreign_place_words(topic: dict[str, Any]) -> set[str]:

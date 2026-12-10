@@ -608,3 +608,114 @@ def test_g_an_ordinary_word_of_the_place_name_is_no_sign():
     was cut: the material is the subject's too. #62's "Tongeren" and "Gallo-Roman" still count (test above)."""
     run = _json(FIX / "run_obelisk_dev.json")
     assert topic_subject.script_subject_note(run, _topic("unfinished_obelisk_aswan")) == ""
+
+
+# ---------------------------------------------------------------- round 3: one on-subject sheet for every reader
+
+# Two nameless claims (E cannot catch them): one traces only to fact_9, which the gate leaves out (a Soviet directive
+# in general, not the catacombs), one to fact_5, which stays. The stand-in checkers trace a claim to its fact when
+# that fact is on the sheet they are given, as the real ones would: what is under test is which sheet that is.
+OFF_CLAIM = "That summer, official directives ordered partisan detachments formed in occupied territory."
+KEPT_CLAIM = "Its tunnels sheltered resistance fighters through the war."
+TRACES = {OFF_CLAIM: "fact_9", KEPT_CLAIM: "fact_5"}
+
+
+def _untraced(payload, sheet):
+    ids = {f["id"] for f in sheet["facts"]}
+    return [c for c, fid in TRACES.items() if c in payload["caption"] and fid not in ids]
+
+
+@pytest.fixture
+def checkers(monkeypatch):
+    from src import trace_check
+    seen = []
+
+    def check(payload, sheet):
+        seen.append(("trace", len(sheet["facts"])))
+        missing = _untraced(payload, sheet)
+        return not missing, 0.9, [], ("untraceable: " + "; ".join(missing)) if missing else "all traced"
+
+    def evidence_check(payload, sheet):
+        seen.append(("evidence", len(sheet["facts"])))
+        missing = _untraced(payload, sheet)
+        return ("fail" if missing else "pass"), 0.9, [], ("no quote: " + "; ".join(missing)) if missing else "ok"
+    monkeypatch.setattr(trace_check, "check", check)
+    monkeypatch.setattr(trace_check, "evidence_check", evidence_check)
+    monkeypatch.setattr(trace_check, "gemini_checker_available", lambda: True)
+    monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("odessa_catacombs"))
+    return seen
+
+
+def _odessa_with(claim):
+    saved = _json(REPO / "data" / "script_library" / "odessa_catacombs" / "verified_script.json")
+    return dict(saved, caption=saved["caption"].split("\n\n")[0] + " " + claim + "\n\n#Odesa")
+
+
+@pytest.mark.parametrize("claim, passes", [(OFF_CLAIM, False), (KEPT_CLAIM, True)], ids=["left-out", "kept"])
+def test_r3_both_checks_verify_against_the_sheet_the_writer_was_given(monkeypatch, checkers, claim, passes):
+    """Review round 2, must-fix: a claim tracing only to a left-out fact is rejected; one on a kept fact passes."""
+    for rule in ("spoken_length_problems", "hook_problems", "payoff_problems"):   # the 2026-11 library script
+        monkeypatch.setattr(script_engine, rule, lambda *a, **k: [])          # predates them; not under test
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: False)
+    ok, payload, notes = script_engine.ScriptEngine().verify_claims(_odessa_with(claim),
+                                                                    topic=_topic("odessa_catacombs"))
+    assert ok is passes, notes
+    assert checkers[0] == ("trace", 7)
+    if passes:
+        assert checkers[1] == ("evidence", 7)
+        assert "7 facts" in payload["fact_sheet_note"]                       # should-fix 3: the card's count
+    else:
+        assert "untraceable" in notes and OFF_CLAIM in notes
+
+
+def test_r3_the_second_check_alone_rejects_a_claim_on_a_left_out_fact(monkeypatch, checkers):
+    from src import trace_check
+    for rule in ("spoken_length_problems", "hook_problems", "payoff_problems"):   # the 2026-11 library script
+        monkeypatch.setattr(script_engine, rule, lambda *a, **k: [])          # predates them; not under test
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(trace_check, "check", lambda payload, sheet: (True, 0.9, [], "all traced"))
+    ok, _, notes = script_engine.ScriptEngine().verify_claims(_odessa_with(OFF_CLAIM),
+                                                              topic=_topic("odessa_catacombs"))
+    assert not ok and notes.startswith("REJECTED by second fact checker") and checkers == [("evidence", 7)]
+
+
+@pytest.mark.parametrize("claim, passes", [(OFF_CLAIM, False), (KEPT_CLAIM, True)], ids=["left-out", "kept"])
+def test_r3_the_final_copy_check_reads_the_same_sheet(monkeypatch, tmp_path, checkers, claim, passes):
+    from src import fact_evidence, record_signing
+    path = tmp_path / "odessa_catacombs.json"
+    path.write_text(json.dumps(_sheet("odessa_catacombs")), encoding="utf-8")
+    monkeypatch.setattr(main, "fact_sheet_path", lambda tid: path)
+    monkeypatch.setattr(fact_evidence, "current_fact_review", lambda payload: None)
+    monkeypatch.setattr(fact_evidence, "require_signing_key", lambda: None)
+    monkeypatch.setattr(record_signing, "key_problem", lambda: "no key in this test")
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    payload = _odessa_with(claim)
+    if passes:
+        c._verify_final_copy(payload, _topic("odessa_catacombs"))
+        assert payload["guardrail_passed"] and checkers == [("trace", 7), ("evidence", 7)]
+    else:
+        with pytest.raises(ValueError, match="failed fact verification"):
+            c._verify_final_copy(payload, _topic("odessa_catacombs"))
+        assert checkers == [("trace", 7)]
+
+
+def test_r3_the_facebook_posts_and_the_ledger_read_the_on_subject_sheet(monkeypatch):
+    """Should-fix 1: the Facebook text post, its photo card and the content ledger state no left-out fact."""
+    import inspect
+
+    from src import content_ledger, fb_photo_card, fb_text_post
+    for module in (fb_text_post, fb_photo_card, content_ledger):
+        source = inspect.getsource(module)
+        assert "fact_sheet.load(" not in source and "fact_sheet.used_sheet(" in source
+    monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("odessa_catacombs"))
+    assert [f["id"] for f in fact_sheet.used_sheet("odessa_catacombs")["facts"]] == [
+        f"fact_{i}" for i in range(1, 8)]
+    assert fact_sheet.used_sheet("no_such_topic_anywhere") == _sheet("odessa_catacombs")   # no topic: kept whole
+
+
+def test_r3_a_hook_before_the_colon_does_not_name_the_subject():
+    """Should-fix 2: "The Red Snake: The Great Wall of Gorgan" is researched and judged as the wall."""
+    gorgan = _topic("great_wall_of_gorgan")
+    assert topic_subject.subject_query(gorgan) == "The Great Wall of Gorgan"
+    assert topic_subject.head_terms(gorgan) == ["wall", "gorgan"]
+    assert topic_subject.subject_query(DODECA) == "The Roman Dodecahedra"      # a head that names the subject stays

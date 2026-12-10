@@ -580,6 +580,36 @@ def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] |
     return out
 
 
+def topic_record(topic_id: str) -> dict[str, Any] | None:
+    """The topic bank's record of `topic_id` on this host (the shipped bank and this host's own topics), or None."""
+    from .config import TOPICS_DIR
+    from .topic_store import read_bank
+    try:
+        topics = [t for t in read_bank(TOPICS_DIR / "topic_bank.json").get("topics") or [] if isinstance(t, dict)]
+    except (OSError, ValueError, TypeError):
+        return None
+    for tid in dict.fromkeys((topic_id, re.sub(r"^\d+_", "", topic_id or ""))):
+        for t in topics:
+            if t.get("id") == tid:
+                return t
+    return None
+
+
+def used_sheet(topic_id: str, topic: dict[str, Any] | None = None, sheet: dict[str, Any] | None = None,
+               max_age_days: int = 10 ** 6) -> dict[str, Any] | None:
+    """The on-subject sheet of a topic (L2): its sheet (`sheet`, or this host's file) with the facts resting only on
+    pages about something else left out (topic_subject.left_in), as the writer was given it by ensure. The writer,
+    both fact checkers, the card's fact count, the Facebook text post and photo card and the content ledger all read
+    this, so a left-out fact can support nothing anywhere. `topic` is the topic's record (the bank's when not given).
+    None when there is no sheet. The file is never changed: its signed records keep binding its digest."""
+    if sheet is None:
+        sheet = load(topic_id, max_age_days=max_age_days)
+    if not sheet:
+        return sheet
+    topic = topic or topic_record(topic_id)
+    return topic_subject.left_in(sheet, topic) if topic else sheet
+
+
 def _rebuild_refused_path(topic_id: str) -> Path:
     return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}.rebuild_refused.json"
 

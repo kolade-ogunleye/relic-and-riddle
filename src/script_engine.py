@@ -4284,7 +4284,9 @@ class ScriptEngine:
             script_payload.update(normalized)
         pkg = ScriptPackage.model_validate(script_payload)
 
-        sheet = fact_sheet.load(script_payload.get("topic_id", ""), max_age_days=3650) if script_payload.get("fact_sheet") else None
+        # L2 round 3: the on-subject sheet the writer was given, both checks and the card's count alike
+        sheet = (fact_sheet.used_sheet(script_payload.get("topic_id", ""), topic, max_age_days=3650)
+                 if script_payload.get("fact_sheet") else None)
         problems = (validate_structure(pkg) or spoken_length_problems(pkg)
                     or blocking_problems(hook_problems(pkg.narration_script)
                                          + payoff_problems(pkg.narration_script, pkg.payoff_sentence)

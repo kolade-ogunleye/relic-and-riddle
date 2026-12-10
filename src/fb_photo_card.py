@@ -621,7 +621,7 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     run = db.get_run(run_id) or {}
     if sheet is None:
         from . import fact_sheet
-        sheet = fact_sheet.load(run.get("topic_id") or "", max_age_days=10 ** 6) or {}
+        sheet = fact_sheet.used_sheet(run.get("topic_id") or "") or {}   # its on-subject facts (L2)
     detail: dict[str, Any] = {"slot": slot.astimezone(UTC).isoformat(), "format": FORMAT.code, "run_id": run_id,
                               "topic_id": run.get("topic_id") or "", "revision": 1,
                               "made_at": datetime.now(UTC).isoformat()}

@@ -1096,7 +1096,7 @@ def _fact_sheet_for(topic: dict[str, Any] | None, payload: dict[str, Any]) -> di
         return None
     try:
         from . import fact_sheet
-        return fact_sheet.load(str(tid), max_age_days=3650)
+        return fact_sheet.used_sheet(str(tid), topic or None, max_age_days=3650)   # its on-subject facts (L2)
     except (OSError, ValueError, KeyError, TypeError) as e:
         log.info("Illustration: no fact sheet for %s (%s).", tid, e)
         return None

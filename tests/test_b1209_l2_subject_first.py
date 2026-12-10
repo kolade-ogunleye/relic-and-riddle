@@ -719,3 +719,62 @@ def test_r3_a_hook_before_the_colon_does_not_name_the_subject():
     assert topic_subject.subject_query(gorgan) == "The Great Wall of Gorgan"
     assert topic_subject.head_terms(gorgan) == ["wall", "gorgan"]
     assert topic_subject.subject_query(DODECA) == "The Roman Dodecahedra"      # a head that names the subject stays
+
+
+# ---------------------------------------------------------------- round 4: the cover, illustrations, design cards
+
+def _odessa_1942():
+    """The shipped Odessa sheet with fact_11 (left out: the Partisan Movement's headquarters, not the catacombs)
+    worded as a year event, the reviewer's case: its id and sources unchanged."""
+    sheet = _sheet("odessa_catacombs")
+    for f in sheet["facts"]:
+        if f["id"] == "fact_11":
+            f["statement"] = ("The Central Headquarters of the Partisan Movement was established in 1942 under "
+                              "Stavka to coordinate guerrilla warfare operations.")
+    return sheet
+
+
+@pytest.mark.parametrize("branch", ["fact_review", "topic_sheet"])
+def test_r4_a_year_cover_takes_no_event_word_from_a_left_out_fact(monkeypatch, tmp_path, branch):
+    """Review round 3, must-fix: the cover's figure check reads the on-subject sheet in both branches."""
+    from src import cover_design, visual_engine
+    sheet = _odessa_1942()
+    assert cover_design.year_event("1942", sheet) == ("ESTABLISHED", "fact_11")     # the whole file would give it
+    if branch == "fact_review":
+        path = tmp_path / "odessa_catacombs.json"
+        path.write_text(json.dumps(sheet), encoding="utf-8")
+        payload = {"topic_id": "odessa_catacombs", "fact_review": {"sheet_path": str(path)}}
+    else:
+        monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: sheet)
+        payload = {"topic_id": "odessa_catacombs", "fact_sheet": True}
+    used = visual_engine.fact_sheet_for(payload)
+    assert len(used["facts"]) == 7 and cover_design.year_event("1942", used) == ("", "")
+
+
+def test_r4_illustrations_read_the_on_subject_sheet(monkeypatch):
+    monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("odessa_catacombs"))
+    used = scene_planner._fact_sheet_for(_topic("odessa_catacombs"), {})
+    assert [f["id"] for f in used["facts"]] == [f"fact_{i}" for i in range(1, 8)]
+
+
+def test_r4_a_card_on_a_left_out_fact_is_not_offered_and_a_kept_one_still_verifies():
+    """Should-fix 2: a sheet from before the gate can hold card fields on facts it now leaves out. Those are not
+    offered; the kept card's signed check still verifies, on the file's own facts it binds."""
+    import inspect
+
+    from src import card_composition, card_fields
+    from tests.test_signed_records_2026_11_03 import statement
+    sheet = _sheet("odessa_catacombs")
+    statement(sheet, "Soviet resistance partisans hid in the catacombs during World War II", "fact_5", sid="S5")
+    statement(sheet, "Soviet directives ordered partisan detachments formed in 1941", "fact_9", sid="S9")
+    for sid in ("S5", "S9"):                                             # both verify on the whole file
+        assert card_fields.verify_field(sheet, "statements", sid)
+    offered = fact_sheet.offered_cards("odessa_catacombs", sheet)
+    assert offered["facts"] == sheet["facts"] and [c["id"] for c in offered["cards"]["statements"]] == ["S5"]
+    assert card_fields.verify_field(offered, "statements", "S5")["fact_id"] == "fact_5"
+    with pytest.raises(card_fields.FieldRefused) as refused:
+        card_fields.verify_field(offered, "statements", "S9")
+    assert refused.value.code == "no_field"
+    used = fact_sheet.used_sheet("odessa_catacombs", sheet=sheet)
+    assert [c["id"] for c in used["cards"]["statements"]] == ["S5"] and len(sheet["cards"]["statements"]) == 2
+    assert "fact_sheet.offered_cards(" in inspect.getsource(card_composition)

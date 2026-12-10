@@ -866,18 +866,21 @@ def fact_sheet_for(script_payload: dict[str, Any]) -> dict[str, Any] | None:
     another machine) falls back to the topic's sheet; it no longer ends the lookup, which left the figure check
     off and let a disputed figure stand as one bare number."""
     import json
+
+    from . import fact_sheet
+    topic_id = str(script_payload.get("topic_id") or "")
     path = str(((script_payload.get("fact_review") or {}).get("sheet_path")) or "")
     if path:
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                return data
+                # L2 round 4: the on-subject facts the script was checked against, never a left-out fact's words
+                return fact_sheet.used_sheet(topic_id, None, data) if topic_id else data
         except (OSError, ValueError) as e:
             log.info("Fact review sheet %s unreadable here (%s); trying the topic's sheet.", path, e)
-    if (path or script_payload.get("fact_sheet")) and script_payload.get("topic_id"):
+    if (path or script_payload.get("fact_sheet")) and topic_id:
         try:
-            from . import fact_sheet
-            return fact_sheet.load(str(script_payload["topic_id"]), max_age_days=3650)
+            return fact_sheet.used_sheet(topic_id, max_age_days=3650)
         except (OSError, ValueError, KeyError) as e:
             log.warning("Fact sheet unreadable for the cover's figure check (%s).", e)
     return None

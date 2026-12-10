@@ -599,15 +599,49 @@ def used_sheet(topic_id: str, topic: dict[str, Any] | None = None, sheet: dict[s
                max_age_days: int = 10 ** 6) -> dict[str, Any] | None:
     """The on-subject sheet of a topic (L2): its sheet (`sheet`, or this host's file) with the facts resting only on
     pages about something else left out (topic_subject.left_in), as the writer was given it by ensure. The writer,
-    both fact checkers, the card's fact count, the Facebook text post and photo card and the content ledger all read
-    this, so a left-out fact can support nothing anywhere. `topic` is the topic's record (the bank's when not given).
+    both fact checkers, the card's fact count, the Facebook text post and photo card, the content ledger, the cover's
+    figure check and the illustrations all read this, so a left-out fact can support nothing anywhere; its card
+    fields resting on a left-out fact are left out too (design cards are offered from offered_cards). `topic` is the
+    topic's record (the bank's when not given).
     None when there is no sheet. The file is never changed: its signed records keep binding its digest."""
     if sheet is None:
         sheet = load(topic_id, max_age_days=max_age_days)
     if not sheet:
         return sheet
     topic = topic or topic_record(topic_id)
-    return topic_subject.left_in(sheet, topic) if topic else sheet
+    used = topic_subject.left_in(sheet, topic) if topic else sheet
+    return _without_cards_on(used, _left_out_ids(sheet, used))
+
+
+def offered_cards(topic_id: str, sheet: dict[str, Any], topic: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The sheet a design card is offered from (L2 round 4): the file's own facts, whole, since each card field's
+    signed check binds their hash (card_fields.verify_field), less the card fields resting on a fact used_sheet
+    leaves out (a sheet built before the gate can hold them): such a card is never offered."""
+    used = used_sheet(topic_id, topic, sheet)
+    return _without_cards_on(sheet, _left_out_ids(sheet, used)) if used is not None else sheet
+
+
+def _left_out_ids(sheet: dict[str, Any], used: dict[str, Any]) -> set[str]:
+    kept = {f.get("id") for f in used.get("facts") or []}
+    return {f.get("id") for f in sheet.get("facts") or [] if f.get("id") not in kept}
+
+
+def _without_cards_on(sheet: dict[str, Any], left_out: set[str]) -> dict[str, Any]:
+    """`sheet` with its card fields whose fact (a myth's refuting fact) is in `left_out` removed; the sheet itself
+    when none is."""
+    cards = sheet.get("cards") if isinstance(sheet.get("cards"), dict) else None
+    if not left_out or not cards:
+        return sheet
+
+    def on(field: Any) -> bool:
+        return isinstance(field, dict) and bool({field.get("fact_id"), field.get("refuting_fact_id")} & left_out)
+    kept = {kind: [f for f in v if not on(f)] if isinstance(v, list) else v for kind, v in cards.items()}
+    if kept == cards:
+        return sheet
+    gone = sum(len(v) for v in cards.values() if isinstance(v, list)) - sum(
+        len(v) for v in kept.values() if isinstance(v, list))
+    log.info("Fact sheet %s: %d card field(s) on left-out facts not offered.", sheet.get("topic_id"), gone)
+    return dict(sheet, cards=kept)
 
 
 def _rebuild_refused_path(topic_id: str) -> Path:

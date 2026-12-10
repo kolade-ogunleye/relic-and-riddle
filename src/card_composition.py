@@ -384,6 +384,9 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
         sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    if payload.get("topic_id"):   # L2: a card resting on a fact the subject gate leaves out is not offered
+        from . import fact_sheet
+        sheet = fact_sheet.offered_cards(str(payload["topic_id"]), sheet)
     fields = sheet.get("cards") or {}
     requests = []
     chapters = payload.get("chapters") or []

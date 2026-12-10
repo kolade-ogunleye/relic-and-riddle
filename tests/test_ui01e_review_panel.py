@@ -789,14 +789,22 @@ def test_a_carousel_drawn_at_its_slot_is_previewed_from_posts_inside_the_panel(d
 
 
 def test_a_screen_asked_for_from_the_review_panel_opens_in_the_dashboard_and_the_panel_is_left(db, tmp_path, monkeypatch):
-    """🎨 Covers on Summary is a dashboard screen (ccov: telegram_bot.PANEL_ACTIONS): it is drawn in the dashboard, and
-    the review panel's video, caption and keyboard stay as they were. (The Preview carousel test asserted this until
-    UI-01g moved the preview into the panel; Covers is the screen that still takes this path.)"""
+    """A dashboard screen asked for from the review panel (telegram_bot.PANEL_ACTIONS) is drawn in the dashboard, and
+    the review panel's video, caption and keyboard stay as they were. Since batch 2026-12-09 🎨 Covers opens in the
+    panel itself (rvt:<key>:cov); a review delivered before then recorded no covers and keeps the ccov route, which is
+    what this test exercises."""
+    from src.review_panel import STATE
+    from src.telegram_state import get, put
     bot, fake = make_bot(db, monkeypatch)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
     root, payload = a_review(db, tmp_path, monkeypatch, "cov")
     mid = deliver(bot, db, root, payload, "cov")
     key = db.run_key("cov")
+    assert [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"] == [f"rvt:{key}:cov"]
+    record = get(db, STATE, "cov")
+    record.pop("covers")                                              # a review recorded before this build
+    put(db, STATE, "cov", record)
+    tap(bot, f"rvt:{key}:sum", mid)
     covers = [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"]
     assert covers == [f"ccov:{key}"]
     asked = []

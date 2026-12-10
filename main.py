@@ -3444,10 +3444,18 @@ class PipelineCoordinator:
         topic = {**topic, "hook_form": hook_form, "engagement_forms": asks}
 
         revision, claims = 0, findings_count(revision_notes)   # claims: those the latest rejection names
+        revising = bool(revision_notes and payload)   # a script asked to be revised (its notes given)
+
+        def stage() -> str:   # the draft being made, numbered as the fact checks number it
+            named = f"Revising draft {revision}" if revision else "Revising the script" if revising else "Writing draft 1"
+            return named + (f" ({claims} claim{'s' * (claims != 1)})" if claims and (revision or revising) else "")
 
         def show(text: str) -> None:  # step 1 is long; the card names the sub-step it is on (batch 2026-12-09)
-            self._script_progress(topic, run_id, f"Revision {revision}: {text[:1].lower()}{text[1:]}"
-                                  if revision and text.startswith(("Writing draft", "Draft ")) else text)
+            # The engine counts its own attempts at each draft ("Writing draft 2 of 3" is attempt 2 of draft 1):
+            # they are shown as attempts of the draft the fact checks number, the claims count kept beside them
+            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*)?$", text)
+            self._script_progress(topic, run_id, f"{stage()} · attempt {attempt[1]}{attempt[2] or ''}"
+                                  if attempt else text)
         self.script_engine.progress = show
         self.script_engine.length_run = run_id  # its drafts' length window is this run's (script_engine)
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
@@ -3455,8 +3463,7 @@ class PipelineCoordinator:
         for revision in range(MAX_FACT_REVISIONS + 1):
             self._check_cancel(run_id)
             if revision_notes and payload:
-                show(f"Revising {f'draft {revision}' if revision else 'the script'}"
-                     + (f" ({claims} claim{'s' * (claims != 1)})" if claims else ""))
+                show(stage())
             payload = self.script_engine.generate_script(topic, revision_notes=revision_notes, previous=payload)
             drafts += getattr(self.script_engine, "last_drafts", 0) or 1
             structural += list(getattr(self.script_engine, "last_draft_problems", None) or [])
@@ -7640,8 +7647,10 @@ def daily_hand_off_at(db: PipelineDatabase, now: datetime | None = None) -> floa
 
 def review_holding_slot(db: PipelineDatabase) -> str | None:
     """The run whose review a production worker is waiting on while nothing is being made (that worker keeps the
-    one production slot until the decision): the daemon lease's review, else the newest run waiting for review with
-    an undecided approval. None while a run is being made."""
+    one production slot until the decision): the daemon lease's review, else the newest run (a queued one aside) when
+    it waits for review with an undecided approval. None while a run is being made, and when the newest run is
+    anything else: an older undecided review holds nothing (the slot is held after Approve while publishing, or at
+    a worker's start), and naming it would send the operator to decide a review that frees nothing."""
     progress = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     if progress and progress.get("run_id"):
         return None
@@ -7651,11 +7660,10 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
         lease = {}
     if isinstance(lease, dict) and lease.get("review"):
         return lease["review"]
-    for run in db.list_recent_runs(limit=40):
-        if run["status"] == "producing":
-            return None
-        if run["status"] == "pending_approval" and (db.get_approval(run["run_id"]) or {}).get("decision") == "pending":
-            return run["run_id"]
+    newest = next((run for run in db.list_recent_runs(limit=40) if run["status"] != "queued"), None)
+    if (newest and newest["status"] == "pending_approval"
+            and (db.get_approval(newest["run_id"]) or {}).get("decision") == "pending"):
+        return newest["run_id"]
     return None
 
 

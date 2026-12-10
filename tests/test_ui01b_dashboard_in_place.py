@@ -261,7 +261,7 @@ def test_a_job_that_ends_after_the_operator_moved_on_is_an_info_item(db, monkeyp
     class Jobs:
         active: dict = {}  # noqa: RUF012 - a stand-in, read only
 
-        def submit(self, pool, title, work, complete, resource, announce):
+        def submit(self, pool, title, work, complete, resource, announce, waiting=None):
             job = {"id": "j1", "state": "completed"}
             announce(job)
             bot._panel_revisions[dash] = bot._panel_revisions.get(dash, 0) + 5   # the operator tapped elsewhere

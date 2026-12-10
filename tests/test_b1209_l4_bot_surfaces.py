@@ -109,25 +109,30 @@ def test_a_re_render_of_the_same_run_deletes_its_earlier_outcome_line(db, monkey
 
 
 # ------------------------------------------------------------------ 3. the progress card names the real sub-step
-def test_the_progress_card_follows_the_fact_check_rounds(db, tmp_path):
+def _replay_step_one(db, tmp_path, calls, verdicts):
+    """Step 1 through _write_and_check_script with an engine that reports as generate_script does: on every call,
+    "Writing draft k of 3" per attempt and "Draft k of 3 rejected (…)" per structural rejection (`calls`: each
+    call's attempts, True for a rejected one); `verdicts`: each fact check's notes, PASSED at the end."""
     import main
     from types import SimpleNamespace
     said = []
     payload = {"narration_script": "One. Two.", "hook_sentence": "One.", "origin": "gemini-free"}
+    calls, verdicts = iter(calls), iter(verdicts)
 
     class FakeEngine:
         progress = None
 
         def generate_script(self, topic, revision_notes="", previous=None):
-            if not revision_notes:
-                self.progress("Writing draft 1 of 3")
+            attempts = next(calls)
+            for k, rejected in enumerate(attempts, 1):
+                self.progress(f"Writing draft {k} of 3")
+                if rejected:
+                    self.progress(f"Draft {k} of 3 rejected (hook opens on a label)")
             return dict(payload)
 
         def verify_claims(self, p, topic=None, allow_unreviewed_curated=False):
-            rounds = sum(s.startswith("Fact check") for s in said)
-            if rounds == 1:
-                return False, p, "REJECTED by fact checker: 5 untraceable claim(s): a; b; c; d; e"
-            return True, p, "PASSED"
+            notes = next(verdicts)
+            return notes == "PASSED", p, notes
 
         def _load_curated(self, topic_id):
             return None
@@ -137,9 +142,40 @@ def test_the_progress_card_follows_the_fact_check_rounds(db, tmp_path):
     c._check_cancel = lambda run_id: None
     c.telegram_bot = SimpleNamespace(update_progress_card=lambda mid, step, total, title, run, text: said.append(text))
     c._write_and_check_script({"id": "stone_city", "title": "T"}, "run_x", tmp_path, dry_run=True)
-    assert said[:4] == ["Writing draft 1 of 3", "Fact check of draft 1", "Revising draft 1 (5 claims)",
-                        "Fact check of draft 2"]
+    return said
+
+
+def test_the_progress_card_follows_the_fact_check_rounds(db, tmp_path):
+    import main
+    said = _replay_step_one(db, tmp_path, [[False], [False]],
+                            ["REJECTED by fact checker: 5 untraceable claim(s): a; b; c; d; e", "PASSED"])
+    assert said == ["Writing draft 1 · attempt 1 of 3", "Fact check of draft 1", "Revising draft 1 (5 claims)",
+                    "Revising draft 1 (5 claims) · attempt 1 of 3", "Fact check of draft 2"]
     assert main.findings_count("REJECTED: 2 untraceable claim(s): x | 2nd: 1 blocking claim(s): y") == 3
+
+
+def test_the_card_numbers_drafts_one_way_through_the_real_toxic_rivers_sequence(db, tmp_path):
+    """Dev run toxic_rivers (2026-12-09): attempt 1 failed the hook check, draft 1 had 18 untraceable claims, draft 2
+    4 blocking claims from the second checker (its own attempt 1 failed the hook check too), draft 3 passed. The card
+    read "Writing draft 2 of 3" then "Fact check of draft 1", and "Revising draft 1 (18 claims)" was overwritten at
+    once by "Revision 1: writing draft 1 of 3" for the ten-minute revision."""
+    said = _replay_step_one(db, tmp_path, [[True, False], [False], [True, False]], [
+        "REJECTED by fact checker: 18 untraceable claim(s): " + "; ".join("c" * 18),
+        "PASSED first check | second checker: 4 blocking claim(s): w; x; y; z",
+        "PASSED"])
+    assert said == [
+        "Writing draft 1 · attempt 1 of 3",
+        "Writing draft 1 · attempt 1 of 3 rejected (hook opens on a label)",
+        "Writing draft 1 · attempt 2 of 3",
+        "Fact check of draft 1",
+        "Revising draft 1 (18 claims)",
+        "Revising draft 1 (18 claims) · attempt 1 of 3",
+        "Fact check of draft 2",
+        "Revising draft 2 (4 claims)",
+        "Revising draft 2 (4 claims) · attempt 1 of 3",
+        "Revising draft 2 (4 claims) · attempt 1 of 3 rejected (hook opens on a label)",
+        "Revising draft 2 (4 claims) · attempt 2 of 3",
+        "Fact check of draft 3"]
 
 
 def test_a_sub_step_inside_the_edit_limit_is_kept_for_the_next_redraw(db, monkeypatch):
@@ -166,6 +202,27 @@ def test_produce_refused_by_a_review_wait_names_the_review_and_how_to_free_it(db
     db.update_approval_decision("run_w", "approved")   # decided: no review holds the slot any more
     assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
                                          "progress updates.")
+
+
+def test_an_older_undecided_review_behind_a_newer_run_is_not_named(db):
+    """Dev DB (2026-12-09): #52 Nazca never got a decision and six runs came after it. With the slot held after
+    Approve (the newer run publishing) or at a worker's start, /produce named #52, which frees nothing."""
+    import main
+    db.create_run("run_old", "stone_city")
+    db.update_run("run_old", "pending_approval", script_payload={"title": "The Desert Lines"})
+    db.record_approval("run_old", "stone_city", None)
+    with db._conn() as conn:   # made a day before the newer run
+        conn.execute("UPDATE runs SET created_at=datetime('now', '-1 day') WHERE run_id='run_old'")
+    db.create_run("run_new", "stone_city")
+    db.update_run("run_new", "approved")   # approved: the worker publishes it, holding the slot
+    assert main.review_holding_slot(db) is None
+    assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
+                                         "progress updates.")
+    db.create_run("run_q", "stone_city")   # a queued run is not the newest run made
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET status='queued' WHERE run_id='run_q'")
+        conn.execute("UPDATE runs SET created_at=datetime('now', '-2 day') WHERE run_id='run_new'")
+    assert main.review_holding_slot(db) == "run_old"   # now the newest made run: it does hold the slot
 
 
 def test_a_run_being_made_is_not_called_a_review_wait(db):
@@ -298,6 +355,17 @@ def test_the_first_review_tap_after_a_restart_draws_although_the_old_process_hel
     # a live holder (this very process, another bot's owner) still keeps it
     telegram_layout.release(store, bot.layout.owner)
     assert telegram_layout.acquire(store, "the-daemon") and not telegram_layout.acquire(store, "another")
+
+
+def test_a_lease_whose_holder_could_not_read_its_own_identity_is_kept_until_it_expires(db, monkeypatch):
+    """A holder that stored "unknown" (it could not read its own creation time) is alive to a process that can
+    read it: any observed identity differs from "unknown", so the lease was taken from a live process."""
+    from src import process_state, telegram_layout
+    db.set_setting(telegram_layout.LEASE_KEY, json.dumps(
+        {"owner": "777-1", "pid": 777, "identity": "unknown", "until": time.time() + 80}))
+    monkeypatch.setattr(process_state, "identity", lambda pid: "133000000000000000")   # readable from here
+    assert telegram_layout.holder(db) == "777-1" and not telegram_layout.acquire(db, "another")
+    assert telegram_layout.acquire(db, "another", now=time.time() + 81)   # its time still decides
 
 
 # ------------------------------------------------------------------ 11 and 12. review-card tabs and Covers

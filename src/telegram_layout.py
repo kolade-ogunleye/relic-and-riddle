@@ -117,8 +117,10 @@ def _holder_gone(lease: dict[str, Any]) -> bool:
     was stopped without releasing it (a restart that kills it) held it for up to LEASE_SECONDS, and the new bot's
     first review-card tap drew nothing meanwhile (batch 2026-12-09). Unknown is alive: the lease is kept."""
     from .process_state import identity
-    if not lease.get("pid") or not lease.get("identity"):
-        return False   # an older lease that recorded no process identity: its time decides, as before
+    if not lease.get("pid") or lease.get("identity") in (None, "", "unknown"):
+        # an older lease that recorded no process identity, or a holder that could not read its own: its time
+        # decides, as before (any identity observed now would differ from "unknown" while the holder is alive)
+        return False
     observed = identity(lease["pid"])
     return observed is None or observed not in (lease["identity"], "unknown")
 

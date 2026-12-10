@@ -61,7 +61,7 @@ def _bot(db, monkeypatch, decision):
         return proc
 
     def handler(db_, schedule_text, trigger_run, **kwargs):
-        captured.update(trigger=trigger_run, actions=kwargs.get("run_actions"))
+        captured.update(trigger=trigger_run, actions=kwargs.get("run_actions"), produce=kwargs.get("produce_batch"))
         return _stand_in_handler()
 
     def stop(handler):
@@ -131,15 +131,13 @@ def test_a_regenerate_decided_while_another_worker_holds_the_slot_is_queued_show
 def test_make_again_while_busy_is_queued_once_and_a_batch_episode_waits_behind_it(db, tmp_path, monkeypatch):
     topic = db.list_all_topics()[0]["id"]
     bot = _bot(db, monkeypatch, {"decision": "pending"})
-    bot.trigger()
+    bot.produce(2)                                                      # a /produce batch's episode is being made
     _sent_back(db, tmp_path, "run_53", topic)
     reply = bot.actions["rerender"]("run_53")
     assert reply.done is True and "New version queued" in reply and "Not done" not in reply
     again = bot.actions["rerender"]("run_53")                           # a second tap never queues it twice
     assert "Already queued" in again and control.queued_run_ids(db) == ["run_53"]
-    db.set_setting("produce_remaining", "1")                            # a /produce batch's episode ends cleanly
-    db.set_setting("produce_started_at", datetime.now(UTC).isoformat())
-    _end_worker(bot, bot.procs[0])
+    _end_worker(bot, bot.procs[0])                                      # the batch's episode ends cleanly
     assert "--regenerate-from" in bot.launched[1]                       # the queued version first
     _end_worker(bot, bot.procs[1])
     assert "--regenerate-from" not in bot.launched[2] and len(bot.launched) == 3   # then the batch's next episode
@@ -251,9 +249,11 @@ def test_paused_or_installing_the_queue_waits_and_its_item_says_why(db, tmp_path
     main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", topic, "--regenerate-from", "run_53"]})
     db.set_setting(control.PAUSED_KEY, "true")
     bot = _bot(db, monkeypatch, {"decision": "pending"})
-    assert bot.launched == [] and control.queued_run_ids(db) == ["run_53"]
-    assert notice_conditions._queued(db)[0]["body"].endswith("Waiting: paused (/resume starts it).")
+    # Item 6 (2026-12-09): the operator's own new version starts while paused, as /render does; pause holds a
+    # batch's next episode (test_b1209_l3_batch_slot)
+    assert len(bot.launched) == 1 and control.queued_run_ids(db) == []
     db.set_setting(control.PAUSED_KEY, "false")
+    main.queue_manual_run(db, {"content_format": "reel", "extra": ["--topic-id", topic, "--regenerate-from", "run_53"]})
     receipt = tmp_path / "control" / "release.json"
     receipt.parent.mkdir()
     receipt.write_text("{}", encoding="utf-8")
@@ -422,13 +422,13 @@ def test_daemon_the_queued_run_starts_before_the_batchs_next_episode(db, tmp_pat
     db.set_setting("produce_started_at", datetime.now(UTC).isoformat())
     d = _daemon(db, monkeypatch, None, topic)
     d.jobs.clear()
-    d.run(manual=True)                                                  # a batch episode ends cleanly
+    d.run(manual=True, batch=True)                                      # a batch episode ends cleanly
     (job,) = d.started()
     assert job["extra"][1] == "run_60"                                  # one start: the queued version
     d.jobs.clear()
     d.run(**job)
     (job,) = d.started()
-    assert job["extra"] is None and job["queued"] is True               # then the batch's next episode
+    assert job["extra"] is None and job["queued"] is True and job["batch"] is True   # then the batch's next one
 
 
 def _join_review_waits():

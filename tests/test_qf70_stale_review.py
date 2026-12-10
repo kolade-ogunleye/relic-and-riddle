@@ -277,6 +277,12 @@ def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
 
 
 def test_the_daemon_takes_on_a_handed_over_review_and_says_so(monkeypatch):
+    from test_daemon_wiring import FakeScheduler
+
+    def add_job(self, func, trigger=None, **kwargs):   # the daily run is due within the hand-off window
+        self.jobs.append((func, trigger, kwargs))
+        return SimpleNamespace(next_run_time=datetime.now(UTC) + timedelta(minutes=10))
+    monkeypatch.setattr(FakeScheduler, "add_job", add_job)
     daily, notes, followed = _daily(monkeypatch, {"status": "pending_approval", "handed_off": True, "run_id": "r1"})
     daily(content_format="dual")
     for _ in range(100):   # the daemon's wait runs in its own thread
@@ -353,7 +359,7 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
     daily, _notes, followed = _daily(monkeypatch, {}, worker=worker, decided=decided, settings=settings)
     cron = next(h for t, h in handles if t not in ("interval", None) and t is not None)
     cron.next_run_time = datetime.now(UTC) + timedelta(minutes=10)   # the hand-off comes 15 minutes before it
-    daily(manual=True)                              # the batch episode, handed over
+    daily(manual=True, batch=True)                  # the batch episode, handed over
     assert _wait_for(lambda: followed)              # the daemon followed the review and it was decided
     assert _wait_for(lambda: settings.get(control.MANUAL_QUEUE_KEY, "[]") != "[]")   # it waits, persisted
     assert _jobs() == []                            # nothing takes the slot kept for the daily run
@@ -365,7 +371,7 @@ def test_work_a_handed_over_review_starts_while_the_daily_run_holds_the_lock_wai
     assert calls[-1] == expected                    # it ran: the episode / the regeneration was not dropped
     # taken off once it started (F5); a batch episode that ended cleanly queues the batch's last one
     left = json.loads(settings[control.MANUAL_QUEUE_KEY])
-    assert left == ([] if expected else [{"content_format": "reel", "extra": None, "resume": None}])
+    assert left == ([] if expected else [{"content_format": "reel", "extra": None, "resume": None, "batch": True}])
 
 
 def test_queued_manual_runs_survive_a_restart(monkeypatch):

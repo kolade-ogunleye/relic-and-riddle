@@ -131,9 +131,13 @@ def test_no_needs_you_call_site_is_sent_silent():
 def test_a_batch_that_stopped_on_its_own_and_a_late_approvals_missed_slot_are_needs_you():
     """A /produce batch that stopped because its episode did not finish cleanly is production the operator started
     and expects to go on: Needs you. The missed-slot notice of a late approval goes where _reschedule's does."""
-    text = main.Path(main.__file__).read_text(encoding="utf-8")
-    assert text.count("\"⚠️ Batch production stopped: the last episode did not finish cleanly.\", group=\"needs\", key=\"batch-stopped\",") == 2
     from datetime import UTC, datetime
+    settings = {"produce_remaining": "2", main.BATCH_STARTED_KEY: datetime.now(UTC).isoformat()}
+    stopped = []
+    main.batch_step(SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__), "crashed",
+                    lambda text, **k: stopped.append(k), launched=True)   # both launchers' one batch step
+    assert stopped == [{"group": "needs", "key": "batch-stopped",
+                        "buttons": [{"text": "📊 Status", "callback_data": "cstat:"}]}]
 
     from src import worker_deadline
     said = []

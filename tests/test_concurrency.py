@@ -119,10 +119,6 @@ def test_calibrated_gain_reused_only_for_identical_audio(monkeypatch, tmp_path):
 def test_parallax_clips_reused_only_while_inputs_match(monkeypatch, tmp_path):
     from src.lineage import record_derived
     monkeypatch.setattr(parallax, "available", lambda: True)
-    monkeypatch.setattr(parallax, "_session", lambda: None)
-    model = tmp_path / "model.onnx"
-    model.write_bytes(b"model")
-    monkeypatch.setattr(parallax, "MODEL_PATH", model)
     still = tmp_path / "still.jpg"
     still.write_bytes(b"still")
     renders = []

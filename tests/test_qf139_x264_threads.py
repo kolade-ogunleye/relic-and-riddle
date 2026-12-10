@@ -74,10 +74,8 @@ def test_graphic_and_then_now_clips_pass_the_fixed_count(machine_with_32_cores, 
 
 
 def test_parallax_clip_passes_the_fixed_count(machine_with_32_cores, monkeypatch, tmp_path):
-    import numpy as np
     image = tmp_path / "photo.png"
     Image.new("RGB", (120, 200), "grey").save(image)
-    monkeypatch.setattr(parallax, "depth_map", lambda rgb: np.zeros(rgb.shape[:2], np.float32))
     monkeypatch.setattr(parallax.subprocess, "Popen", _Process)
     monkeypatch.setattr("src.lineage.record_derived", lambda *a, **k: None)
     parallax.render_clip(image, tmp_path / "clip.mp4", 0.1, size=(64, 96))

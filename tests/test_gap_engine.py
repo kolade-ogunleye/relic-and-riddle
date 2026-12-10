@@ -259,7 +259,6 @@ def test_parallax_bypass_for_gap_art_and_macro_drift(tmp_path):
     exempt_indices = [2]  # Index 2 is a held macro drift
     
     with patch("src.parallax.available", return_value=True), \
-         patch("src.parallax._session"), \
          patch("src.checkpoints.file_inputs", return_value={"dummy": "dummy_hash"}), \
          patch("src.checkpoints.Checkpoints.reusable", return_value=False), \
          patch("src.checkpoints.Checkpoints.complete"), \

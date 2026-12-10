@@ -66,7 +66,6 @@ def test_a_graphic_clip_is_bt709_red_and_tagged(tmp_path):
 def test_a_parallax_clip_is_bt709_red_and_tagged(tmp_path, monkeypatch):
     still = tmp_path / "red.png"
     Image.new("RGB", (120, 160), RED).save(still)
-    monkeypatch.setattr(parallax, "depth_map", lambda rgb: np.zeros(rgb.shape[:2], np.float32))  # model gitignored
     clip = parallax.render_clip(still, tmp_path / "parallax_01.mp4", 0.2, size=(96, 128))
     _assert_bt709(clip)
 

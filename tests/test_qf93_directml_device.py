@@ -98,9 +98,10 @@ def test_auto_excludes_software_and_recognises_intel_discrete():
     assert module.choose_adapter(adapters).index == 1
 
 
-def test_both_image_models_use_the_shared_helper(monkeypatch):
+def test_the_image_model_uses_the_shared_helper(monkeypatch):
+    # the depth model (parallax) was decommissioned (rc-decom1); the upscaler is the image model left on the helper
     module = _module()
-    from src import parallax, upscale
+    from src import upscale
     calls = []
     sentinel = SimpleNamespace(get_providers=lambda: ["DmlExecutionProvider"])
 
@@ -110,10 +111,5 @@ def test_both_image_models_use_the_shared_helper(monkeypatch):
 
     monkeypatch.setattr(module, "create_session", create)
     monkeypatch.setattr(upscale, "_session", None)
-    parallax._session.cache_clear()
-    try:
-        assert upscale._onnx_session() is sentinel
-        assert parallax._session() is sentinel
-        assert calls == [upscale.ONNX_MODEL, parallax.MODEL_PATH]
-    finally:
-        parallax._session.cache_clear()
+    assert upscale._onnx_session() is sentinel
+    assert calls == [upscale.ONNX_MODEL]

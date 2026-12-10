@@ -282,10 +282,6 @@ def test_the_hook_move_starts_at_frame_zero_and_the_others_are_unchanged():
 def test_only_the_opening_still_gets_the_hook_move(monkeypatch, tmp_path):
     from src.lineage import record_derived
     monkeypatch.setattr(parallax, "available", lambda: True)
-    monkeypatch.setattr(parallax, "_session", lambda: None)
-    model = tmp_path / "model.onnx"
-    model.write_bytes(b"model")
-    monkeypatch.setattr(parallax, "MODEL_PATH", model)
     a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
     a.write_bytes(b"a")
     b.write_bytes(b"b")

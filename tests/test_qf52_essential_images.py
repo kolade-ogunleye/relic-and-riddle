@@ -94,7 +94,6 @@ def test_crops_and_animation_do_not_replace_essential_photo(monkeypatch, tmp_pat
                                         locate=lambda *a: pytest.fail("locator called")) is None
     assert not scene_planner.strong_shot(path)
     monkeypatch.setattr(parallax, "available", lambda: True)
-    monkeypatch.setattr(parallax, "_session", lambda: None)
     monkeypatch.setattr(parallax, "render_clip", lambda *a, **k: pytest.fail("parallax called"))
     assert parallax.render_scenes([path], [2.0], tmp_path / "clips", 0) == [path]
     assert video_composer.loop_motion([path], [2.0], 2.0, set()) == {

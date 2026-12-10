@@ -35,6 +35,8 @@ OUT_OF_SCOPE = {
 }
 OUT_OF_SCOPE_FUNCS = {
     ("credits", "write_contact_sheet"): "operator contact sheet of the run's photos (no published surface)",
+    ("parallax", "chosen_box"): "Q-01's lettered crop windows shown to the vision model (and kept beside the clip for "
+                                "the run's audit), never published",
     ("typography", "get_font"): "the loader itself",
     ("font_engine", "_instance"): "the fallback face's axis probe at _PROBE_PX, never drawn",
     ("font_engine", "_plain_face"): "plain_face: the caller's own (tagged) font re-made for libass measures and the "

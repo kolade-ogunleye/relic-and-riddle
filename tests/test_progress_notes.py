@@ -21,7 +21,7 @@ def test_a_progress_note_updates_the_card_and_never_fails_the_run():
 
 def test_the_render_stage_sends_its_notes_in_order():
     source = open(main.__file__, encoding="utf-8").read()
-    render = source[source.index("# 2.5D parallax clips for the stills"):source.index('timer.record(f"master_render_attempt')]
+    render = source[source.index("# Ken Burns clips for the stills"):source.index('timer.record(f"master_render_attempt')]
     notes = [line.strip() for line in render.splitlines() if "_progress_note(" in line]
     assert [n.split('"')[-2] for n in notes] == ["Synthesizing graphics, stills & motion · animating the stills",
                                                  "Synthesizing graphics, stills & motion · rendering the master video"]

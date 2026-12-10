@@ -455,13 +455,15 @@ def test_the_word_window_is_planned_on_p15_p85_of_the_takes(monkeypatch, tmp_pat
     assert len(json.loads(pace.read_text(encoding="utf-8"))["elevenlabs:v:m"]) == audio_engine.PACE_KEPT
 
 
-def test_a_take_outside_the_band_is_still_read_again_or_kept_and_the_metric_recorded(tmp_path, monkeypatch):
+def test_a_take_outside_the_band_is_kept_for_the_next_step_and_the_metric_recorded(tmp_path, monkeypatch):
+    # B1209-L1: a short take is no longer read again as it is (ElevenLabs is seeded: same text, same length); the
+    # voice stage extends its script (main._extend_short_take, tests/test_b1209_short_take_2026_12_09.py)
     import main
     from src import config, improve
     found = []
     monkeypatch.setattr(improve, "note", lambda klass, detail, source="pipeline": found.append((klass, detail)))
     assert [script_engine.take_band(s) for s in (40.0, 47.0, 53.0, 56.0)] == ["short", "inside", "long", "over"]
-    for seconds, retakes_expected, band in ((41.1, 1, "short"), (47.0, 0, "inside"), (54.0, 0, "long")):
+    for seconds, retakes_expected, band in ((41.1, 0, "short"), (47.0, 0, "inside"), (54.0, 0, "long")):
         c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
         c.audio_engine = type("A", (), {"last_provider": "elevenlabs", "get_duration": staticmethod(lambda p: seconds)})()
         retakes = []

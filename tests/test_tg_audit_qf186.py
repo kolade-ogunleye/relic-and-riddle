@@ -137,7 +137,7 @@ def test_a_review_settled_after_collection_is_filed_once_under_its_run(coord, mo
 
     db.record_approval("run_doc", coord.tid)
 
-    def settle(self, run_id, dry_run, resend):
+    def settle(self, run_id, dry_run, resend, on_decided=None):
         db.update_approval_decision(run_id, "approved", "operator")                   # the decision, recorded
         card_ledger.record(run_id, "decision", "✅ <b>Approved</b> (by -)")          # the late receipt
         improve.note("publishing.retry", "YouTube answered 503 once", source="publish")

@@ -622,6 +622,11 @@ class PipelineDatabase:
                 (restored if back else changed).append(t["id"])
         return {"description": row["description"], "restored": restored, "changed": changed}
 
+    def clear_bump(self, topic_id: str) -> None:
+        """A queued topic's Bump is spent: back to the normal priority (0, as every topic is added and requeued)."""
+        with self._conn() as conn:
+            conn.execute("UPDATE topics SET priority = 0 WHERE id = ? AND status = 'queued'", (topic_id,))
+
     def requeue_topic(self, topic_id: str, stale: bool = False) -> bool:
         """Returns a topic to the queue (an explicit operator decision; published topics included) without
         touching its publish count. Refused while the topic is being made or already queued; `stale` lets a

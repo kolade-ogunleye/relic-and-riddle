@@ -318,7 +318,7 @@ def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, t
         return root / "master.mp4"
     monkeypatch.setattr(telegram_state, "review_video", remade)
     # the wait after the delivery is not this test's: another wait owns it
-    coordinator = SimpleNamespace(db=db, telegram_bot=bot, _decide_review=lambda run_id, act: (None, None))
+    coordinator = SimpleNamespace(db=db, telegram_bot=bot, _decide_review=lambda run_id, act, **k: (None, None))
     monkeypatch.setattr(main.PipelineCoordinator, "_recredited", lambda self, run: run)
     main.PipelineCoordinator._request_approval(coordinator, "run_remade", True, True)
     assert db.get_approval("run_remade")["decision"] == "pending"           # reopened

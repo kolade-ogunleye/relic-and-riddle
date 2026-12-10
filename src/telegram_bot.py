@@ -1609,7 +1609,7 @@ def illustration_review_items(payload: dict[str, Any], run_dir: Path) -> list[li
                 f"({e(str(r.get('licence') or '?'))}" + (f", {e(str(r['url'])[:300])}" if r.get("url") else "") + ")")})
     return [items[i:i + 10] for i in range(0, len(items), 10)]
 
-# QF-70: the production worker's wait on a review handed to the daemon before the daily run (wait_for_decision)
+# QF-70, b1209 L3: a worker's wait on a review handed to its launcher, which frees the run slot (wait_for_decision)
 HANDED_OFF = "handed_off"
 
 
@@ -7904,7 +7904,7 @@ class TelegramApprovalBot:
                     log.warning("The review of %s was not delivered; not waiting on it.", run_id)
                     return UNDELIVERED
                 if hand_off_at is not None and time.time() >= hand_off_at:
-                    log.info("The wait on %s's review goes to the daemon before the daily run.", run_id)
+                    log.info("The wait on %s's review goes to the launcher, which frees the run slot.", run_id)
                     return HANDED_OFF
 
                 if not self.is_configured() or self.background_polling:

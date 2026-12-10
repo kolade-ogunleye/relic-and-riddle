@@ -756,22 +756,25 @@ _MANUAL_QUEUE_LOCK = threading.Lock()
 def queue_manual_run(db, run: dict[str, Any]) -> int:
     """Puts a manual production run (a /produce batch's next episode, a regeneration, a re-render) behind the run in
     progress, persisted so a restart keeps it (QF-70 review 2: it found the run lock held and was dropped with a log
-    line, after the operator had been told it was queued). Returns how many wait."""
+    line, after the operator had been told it was queued). Returns how many wait. A /produce batch's episode is
+    marked "batch": its outcome moves the batch on (main.batch_step)."""
     with _MANUAL_QUEUE_LOCK:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")})
+        queued.append({k: run.get(k) for k in ("content_format", "extra", "resume")}
+                      | ({"batch": True} if run.get("batch") else {}))
         db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued))
         return len(queued)
 
 
-def peek_manual_run(db) -> dict[str, Any] | None:
-    """The first queued manual run, left on the queue: it is taken off only once it has started (remove_manual_run),
-    so a launch that fails or loses the slot keeps its place at the front (U-26 round 2, F5)."""
+def startable_manual_run(db) -> dict[str, Any] | None:
+    """The first queued manual run nothing holds (queue_wait_reason), left on the queue: it is taken off only once it
+    has started (remove_manual_run), so a launch that fails or loses the slot keeps its place (U-26 round 2, F5). A
+    batch's next episode held by the pause never blocks a version queued behind it (b1209 L3 review F3)."""
     try:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
-    return queued[0] if queued else None
+    return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:
@@ -779,9 +782,9 @@ def remove_manual_run(db, entry: dict[str, Any]) -> bool:
     the same entry, or a Cancel that came first)."""
     with _MANUAL_QUEUE_LOCK:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
-        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")}
+        wanted = {k: entry.get(k) for k in ("content_format", "extra", "resume")} | {"batch": bool(entry.get("batch"))}
         for i, e in enumerate(queued):
-            if {k: e.get(k) for k in wanted} == wanted:
+            if {k: e.get(k) for k in wanted} | {"batch": bool(e.get("batch"))} == wanted:
                 db.set_setting(MANUAL_QUEUE_KEY, json.dumps(queued[:i] + queued[i + 1:]))
                 return True
         return False
@@ -790,11 +793,13 @@ def remove_manual_run(db, entry: dict[str, Any]) -> bool:
 RELEASE_PROBATION_SECONDS = 7 * 60   # the deployer's 3-minute check that the daemon stays up, and a slow restart
 
 
-def queue_wait_reason(db) -> str | None:
-    """Why the queue does not start its next run although the slot is free (U-26 round 2, F8): paused, or a release
-    is being installed (the launcher's control/Pipeline.hold, which the deployer writes while it installs and tests a
-    release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json)."""
-    if is_paused(db):
+def queue_wait_reason(db, entry: dict[str, Any] | None = None) -> str | None:
+    """Why the queue does not start its next run (`entry`) although the slot is free (U-26 round 2, F8): a release is
+    being installed (the launcher's control/Pipeline.hold, which the deployer writes while it installs and tests a
+    release, or the deployer's 3-minute check after it restarted the daemon on it, from control/release.json), or,
+    for a /produce batch's next episode, paused. A Regenerate, a Re-render or a Render is the operator's own run and
+    starts while paused, as /render does (item 6, 2026-12-09: run #57's Regenerate sat queued with the slot free)."""
+    if (entry or {}).get("batch") and is_paused(db):
         return "paused (/resume starts it)"
     import os
     receipt = os.environ.get("RELIC_RELEASE_RECEIPT")

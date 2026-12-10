@@ -59,7 +59,8 @@ def test_a_decision_whose_acting_raises_is_finalized_and_its_unsafe_approval_rai
     coord._collect_findings("run_47", d, db.get_run("run_47")["topic_id"], outcome="finished")   # the worker's end
     db.record_approval("run_47", db.get_run("run_47")["topic_id"])
 
-    def wait_and_act(self, run_id, dry_run, resend, on_decided=None):   # the daemon's wait: Approve on the blocked card, acting fails
+    # The daemon's wait: Approve on the blocked card, acting fails.
+    def wait_and_act(self, run_id, dry_run, resend, on_decided=None):
         card_ledger.record(run_id, "review", "🎬 review", [[{"text": "Approve", "callback_data": "approve:1"}]], 6)
         db.update_approval_decision(run_id, "approved", "operator")
         card_ledger.record(run_id, "decision", PLACEHOLDER)

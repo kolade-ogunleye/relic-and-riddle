@@ -4,7 +4,7 @@ Each test renders the screen or message text the operator sees (fake Telegram cl
 """
 import json
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 

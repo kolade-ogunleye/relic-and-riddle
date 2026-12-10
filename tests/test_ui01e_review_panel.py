@@ -800,7 +800,8 @@ def test_a_screen_asked_for_from_the_review_panel_opens_in_the_dashboard_and_the
     root, payload = a_review(db, tmp_path, monkeypatch, "cov")
     mid = deliver(bot, db, root, payload, "cov")
     key = db.run_key("cov")
-    assert [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"] == [f"rvt:{key}:cov"]
+    covers = [b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "🎨 Covers"]
+    assert covers == [f"rvt:{key}:cov"]
     record = get(db, STATE, "cov")
     record.pop("covers")                                              # a review recorded before this build
     put(db, STATE, "cov", record)

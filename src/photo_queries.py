@@ -65,7 +65,7 @@ def entity_request(spec: dict) -> dict:
         raise ValueError("Invalid photo subject QID")
     return {"action": "wbgetentities", "format": "json", "props": "labels|aliases|claims",
             "languages": "|".join(_languages(spec)), "maxlag": commons.MAXLAG,
-            **({"ids": qid} if qid else {"sites": "enwiki", "titles": title, "normalize": "1"})}
+            **({"ids": qid} if qid else dict(sites="enwiki", titles=title, normalize="1"))}
 
 
 DISAMBIGUATION = "Q4167410"

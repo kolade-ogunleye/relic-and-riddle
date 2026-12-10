@@ -10,7 +10,7 @@
   },
   "main.py": {
    "B905": 6,
-   "E501": 248,
+   "E501": 247,
    "E702": 2,
    "E731": 2,
    "F401": 2,
@@ -743,7 +743,7 @@
    "E501": 3
   },
   "src/review_panel.py": {
-   "E501": 18
+   "E501": 17
   },
   "src/safe_zones.py": {
    "E501": 2,
@@ -836,7 +836,7 @@
    "B905": 4,
    "E401": 1,
    "E402": 3,
-   "E501": 162,
+   "E501": 161,
    "E731": 1,
    "F401": 1,
    "UP006": 72,
@@ -1821,9 +1821,6 @@
   "tests/test_qf14_hook_enforcement.py": {
    "E501": 5
   },
-  "tests/test_qf150_caption_break_lint.py": {
-   "E501": 1
-  },
   "tests/test_qf15_narrative_payoff.py": {
    "E501": 3,
    "F401": 1,
@@ -1963,7 +1960,7 @@
    "E501": 1
   },
   "tests/test_qf71_quiet_notifications.py": {
-   "E501": 3
+   "E501": 2
   },
   "tests/test_qf72_backup_freshness.py": {
    "E501": 3

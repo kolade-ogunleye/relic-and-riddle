@@ -56,6 +56,7 @@ class SecretMasker:
         "FLICKR_API_KEY",
         "GEMINI_FREE_API_KEY_SPARE",  # were missing: an error carrying either was shown unmasked
         "GROQ_API_KEY",
+        "OPENAI_API_KEY",  # the last model tier (src/openai_llm.py, rc-openai)
         "YOUTUBE_ANALYTICS_CLIENT_ID",  # the three YouTube Analytics credentials (src/youtube_analytics.py)
         "YOUTUBE_ANALYTICS_CLIENT_SECRET",
         "YOUTUBE_ANALYTICS_REFRESH_TOKEN",

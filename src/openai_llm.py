@@ -1,0 +1,370 @@
+"""
+src/openai_llm.py
+=================
+OpenAI, the last model tier (rc-openai, operator 2026-12-08): free Gemini, billed Gemini and Claude are tried first
+(src/free_llm.call), and a call they all failed on a timeout, an outage or a reached cap comes here, so one
+provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
+OPENAI_MONTHLY_BUDGET_USD is above zero and not yet spent this month (ready()).
+
+The official SDK (`openai`, pinned in requirements.txt) and its Responses API: one request per call
+(max_retries=0: the tier answers or the call fails at once, as rc-failover moves every tier on after its first
+timeout or unavailability), the answer held to the caller's Pydantic class by a strict JSON-schema text format
+(developers.openai.com/api/docs/guides/structured-outputs, read 2026-12-08) and validated here. The schema is the
+SDK's own strict conversion (openai.lib._pydantic.to_strict_json_schema, what responses.parse sends) without
+"default" keywords: strict mode makes every field required anyway, and the supported-schema list does not include
+"default". Images (llm.image_block's base64 blocks) go as input_image data URLs.
+
+Every call is a line in the run's llm_calls.jsonl (src/ops.record_llm_call: task, model, seconds, tokens, outcome)
+and, when OpenAI billed it, a row in llm_usage with its estimated cost (task "openai-fallback:<light|heavy>"), which
+counts against OPENAI_MONTHLY_BUDGET_USD only (db.claude_cap_spend leaves it out of Claude's cap). The key is
+never logged: it is in src/ops.SecretMasker's list, and a rejected key's error is not chained into the traceback.
+Web-search research stays on Gemini and Claude: its evidence is each citation's quoted source passage, which the
+Responses web-search tool's url_citation annotations (an index into the answer) do not carry.
+"""
+
+import logging
+import time
+from datetime import UTC, datetime
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from . import config
+from .llm import CreditExhausted, LLMError, ProviderUnavailable, current_task, note_served
+
+log = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+
+TASK_PREFIX = "openai-fallback"   # llm_usage task "openai-fallback:light" / ":heavy"
+# Standard-tier prices, USD per million tokens: (input, cached input, output, 30-minute cache write, 12-hour cache
+# write), short context (at most LONG_CONTEXT_TOKENS input tokens) and long context. From
+# developers.openai.com/api/docs/pricing, the "Standard pricing data" table, read 2026-12-08. Reasoning tokens are
+# billed as output tokens (developers.openai.com/api/docs/guides/reasoning). A model not listed is priced as the
+# dearest one listed, so an estimate never runs under the cap's real spend.
+PRICES = {
+    "gpt-6.2-astra": ((8.00, 0.40, 40.00, 10.00, 20.00), (16.00, 0.80, 60.00, 20.00, 40.00)),
+    "gpt-6.2-sol": ((2.00, 0.10, 10.00, 2.50, 5.00), (4.00, 0.20, 15.00, 5.00, 10.00)),
+    "gpt-6.1-terra": ((1.00, 0.05, 5.00, 1.25, 2.50), (2.00, 0.10, 7.50, 2.50, 5.00)),
+    "gpt-6-luna": ((0.10, 0.01, 0.50, 0.125, 0.25), (0.20, 0.02, 0.75, 0.25, 0.50)),
+}
+# The names the model list gives them (developers.openai.com/api/docs/models, 2026-12-08), for the approval card
+DISPLAY_NAMES = {"gpt-6.2-astra": "GPT-6.2 Astra", "gpt-6.2-sol": "GPT-6.2 Sol", "gpt-6.1-terra": "GPT-6.1 Terra",
+                 "gpt-6-luna": "GPT-6 Luna"}
+# The billing, spend and quota codes of a 429 (developers.openai.com/api/docs/guides/error-codes, read 2026-12-08:
+# "For billing-related errors, inspect error.code ... The broader error.type can still be insufficient_quota", and
+# "Retrying billing, spend, or quota errors won't restore API access"). Not an outage: a cap the operator lifts.
+CREDIT_CODES = frozenset({"insufficient_quota", "credit_balance_exhausted"})
+LIMIT_CODES = frozenset({"organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+                         "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded"})
+# A timed-out request is recorded against the cap as its input at the input rate (lander ruling, rc-openai round 2):
+# no official page says whether one is billed. The input is estimated at CHARS_PER_TOKEN characters a token (fewer
+# than the usual ~4, so the estimate is high) and IMAGE_TOKENS for each image.
+CHARS_PER_TOKEN = 3
+IMAGE_TOKENS = 1_500
+LONG_CONTEXT_TOKENS = 272_000
+# max_output_tokens counts reasoning tokens too; the reasoning guide asks to reserve at least 25,000 for reasoning
+# and output, so a caller's max_tokens (sized for Claude's visible answer) gets this much on top. Only tokens used
+# are billed.
+REASONING_RESERVE_TOKENS = 25_000
+REQUEST_TIMEOUT_SECONDS = 300.0   # as a Gemini request's own default (gemini._post)
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")   # "none" is refused by GPT-6.2 Astra
+
+
+class OpenAIUnavailable(ProviderUnavailable):
+    """OpenAI rate-limited the call (429), was overloaded or failing on its side (5xx), timed out or unreachable."""
+
+    def __init__(self, *args, providers=("OpenAI",)):
+        super().__init__(*args, providers=providers)
+
+
+class OpenAICreditExhausted(CreditExhausted):
+    """The OpenAI account's credit is used up, or a spend or usage limit set in its dashboard is reached (a billing 429,
+    CREDIT_CODES and LIMIT_CODES): a cap, not an outage."""
+
+
+def available() -> bool:
+    return config.is_configured(config.OPENAI_API_KEY)
+
+
+def _month() -> str:
+    return datetime.now(UTC).strftime("%Y-%m")
+
+
+def _db():
+    from .db import PipelineDatabase
+    return PipelineDatabase()
+
+
+def month_spend(month: str | None = None) -> float:
+    """This month's (or `month`'s, "YYYY-MM") estimated OpenAI spend in USD, from llm_usage."""
+    with _db()._conn() as conn:
+        row = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_usage WHERE task LIKE ? "
+                           "AND substr(created_at, 1, 7) = ?", (f"{TASK_PREFIX}:%", month or _month())).fetchone()
+    return float(row[0])
+
+
+def ready() -> bool:
+    """OpenAI may take a call: OPENAI_FALLBACK on, a key, a model, a monthly cap above zero and this month's spend
+    under it. A spent cap is said on the dashboard (provider_status) until next month. Never raises."""
+    cap = config.OPENAI_MONTHLY_BUDGET_USD
+    if not (config.OPENAI_FALLBACK and cap > 0 and config.OPENAI_MODEL and available()):
+        return False
+    import importlib.util
+    if importlib.util.find_spec("openai") is None:   # a host that has not installed requirements.lock yet
+        log.warning("OPENAI_FALLBACK is on but the openai package is not installed; the OpenAI tier stays off.")
+        return False
+    try:
+        spent = month_spend()
+    except Exception as e:  # noqa: BLE001 - an unreadable ledger keeps the paid tier shut
+        log.warning("OpenAI spend could not be read (%s); the OpenAI tier stays off.", type(e).__name__)
+        return False
+    if spent >= cap:
+        from . import provider_status
+        provider_status.note_capped("openai", f"the ${cap:.2f} monthly cap is spent (${spent:.2f})",
+                                    until=provider_status.next_month())
+        return False
+    return True
+
+
+def is_openai_model(model) -> bool:
+    """`model` (a served-model name, llm.note_served) is an OpenAI model this tier uses."""
+    return str(model) in DISPLAY_NAMES or (bool(config.OPENAI_MODEL) and str(model) == config.OPENAI_MODEL)
+
+
+def label(model) -> str:
+    """How the approval card names an OpenAI model: "OpenAI (GPT-6.2 Astra)", or "OpenAI (<model id>)"."""
+    return f"OpenAI ({DISPLAY_NAMES.get(str(model), str(model))})"
+
+
+def _prices(model: str, tokens_in: int) -> tuple:
+    tiers = PRICES.get(model) or max(PRICES.values(), key=lambda t: t[0][2])
+    return tiers[1] if tokens_in > LONG_CONTEXT_TOKENS else tiers[0]
+
+
+def call_cost(model: str, usage) -> float:
+    """The estimated USD cost of one response's `usage` on `model` (PRICES). Cache writes the reply splits by
+    retention are priced at their own rate; any it does not split, at the dearer 12-hour rate."""
+    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
+    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+    details = getattr(usage, "input_tokens_details", None)
+    cached = int(getattr(details, "cached_tokens", 0) or 0)
+    written = int(getattr(details, "cache_write_tokens", 0) or 0)
+    split = getattr(details, "cache_write_tokens_details", None)
+    written_30m = int(getattr(split, "ttl_30m_tokens", 0) or 0)
+    written_12h = max(0, written - written_30m)
+    price_in, price_cached, price_out, price_30m, price_12h = _prices(model, tokens_in)
+    plain = max(0, tokens_in - cached - written)
+    return (plain * price_in + cached * price_cached + written_30m * price_30m + written_12h * price_12h
+            + tokens_out * price_out) / 1e6
+
+
+def estimated_input_tokens(system: str, prompt) -> int:
+    """A high estimate of a request's input tokens, for a request that returned no usage (a timeout)."""
+    blocks = [prompt] if isinstance(prompt, str) else list(prompt or [])
+    chars, images = len(system or ""), 0
+    for block in blocks:
+        if isinstance(block, str):
+            chars += len(block)
+        elif isinstance(block, dict) and block.get("type") == "image":
+            images += 1
+        elif isinstance(block, dict):
+            chars += len(str(block.get("text", "")))
+    return -(-chars // CHARS_PER_TOKEN) + images * IMAGE_TOKENS
+
+
+def _client():
+    """The SDK client: no SDK retries (the tier moves on after its first failure) and the key from config only."""
+    import openai
+    return openai.OpenAI(api_key=config.OPENAI_API_KEY, max_retries=0, timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _strip_defaults(node):
+    """`node` (a JSON schema) without "default" keywords; a property that happens to be named "default" stays."""
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            if key == "default":
+                continue
+            if key in ("properties", "$defs", "definitions") and isinstance(value, dict):
+                out[key] = {name: _strip_defaults(sub) for name, sub in value.items()}
+            else:
+                out[key] = _strip_defaults(value)
+        return out
+    if isinstance(node, list):
+        return [_strip_defaults(x) for x in node]
+    return node
+
+
+def text_format(schema: type[BaseModel]) -> dict:
+    """The Responses API text format holding the answer to `schema` (strict JSON schema)."""
+    from openai.lib._pydantic import to_strict_json_schema
+    return {"format": {"type": "json_schema", "name": schema.__name__[:64], "strict": True,
+                       "schema": _strip_defaults(to_strict_json_schema(schema))}}
+
+
+def _content(prompt) -> list:
+    """`prompt` (a string, or content blocks as for llm.structured_call) as Responses input content."""
+    if isinstance(prompt, str):
+        return [{"type": "input_text", "text": prompt}]
+    out = []
+    for block in prompt:
+        if isinstance(block, str):
+            out.append({"type": "input_text", "text": block})
+        elif isinstance(block, dict) and block.get("type") == "text":
+            out.append({"type": "input_text", "text": block.get("text", "")})
+        elif (isinstance(block, dict) and block.get("type") == "image"
+              and (block.get("source") or {}).get("type") == "base64"):
+            src = block["source"]
+            out.append({"type": "input_image", "detail": "auto",
+                        "image_url": f"data:{src.get('media_type', 'image/jpeg')};base64,{src.get('data', '')}"})
+        else:
+            kind = block.get("type") if isinstance(block, dict) else type(block).__name__
+            raise LLMError(f"OpenAI cannot be sent a {kind!r} content block.")
+    return out
+
+
+def _billing(e: Exception) -> str:
+    """The billing refusal the SDK error `e` is: "credit" (a 429 for spent credit) or "limit" (a reached spend or
+    usage limit), by its error.code or an error.type of insufficient_quota; "" for any other error."""
+    import openai
+    if not isinstance(e, openai.RateLimitError):
+        return ""
+    code, kind = str(getattr(e, "code", None) or ""), str(getattr(e, "type", None) or "")
+    if code in LIMIT_CODES or code.endswith(("_spend_limit_exceeded", "_usage_limit_exceeded")):
+        return "limit"
+    if code in CREDIT_CODES or kind == "insufficient_quota":
+        return "credit"
+    return ""
+
+
+def _status(e: Exception) -> str:
+    """A failed request's status as llm_calls.jsonl records it (free_llm._status's words); a billing 429 is
+    "429-billing", told from a rate limit's "429"."""
+    import openai
+    if isinstance(e, openai.APITimeoutError):
+        return "timeout"
+    if isinstance(e, openai.APIConnectionError):
+        return "dropped"
+    if _billing(e):
+        return "429-billing"
+    code = getattr(e, "status_code", None)
+    return str(code) if code else type(e).__name__
+
+
+def _translate(e: Exception, model: str) -> Exception:
+    """The SDK's error as this pipeline's: an outage (OpenAIUnavailable), spent credit (OpenAICreditExhausted) or a
+    plain LLMError (a rejected key, an unknown model, a refused request: settings or content, never an outage)."""
+    import openai
+    if isinstance(e, openai.APITimeoutError):
+        return OpenAIUnavailable(f"OpenAI ({model}) did not answer in time.")
+    if isinstance(e, openai.APIConnectionError):
+        return OpenAIUnavailable(f"OpenAI ({model}) could not be reached: {type(e).__name__}.")
+    if isinstance(e, openai.RateLimitError):
+        billing = _billing(e)
+        if billing:
+            from . import provider_status
+            code = getattr(e, "code", None) or getattr(e, "type", None)
+            notice = ("the account's credit is used up; add credit in the OpenAI dashboard (Billing)"
+                      if billing == "credit" else
+                      "a spend or usage limit set in the OpenAI dashboard is reached; raise it (Limits) or wait")
+            provider_status.note_capped("openai", notice)
+            return OpenAICreditExhausted(f"OpenAI refused the call: {notice} (HTTP 429 {code}).")
+        return OpenAIUnavailable(f"OpenAI ({model}) refused the call for now (HTTP 429): {e}")
+    if isinstance(e, (openai.AuthenticationError, openai.PermissionDeniedError)):
+        return LLMError(f"OPENAI_API_KEY was rejected (HTTP {getattr(e, 'status_code', '?')}).")
+    if isinstance(e, openai.InternalServerError) or (isinstance(e, openai.APIStatusError) and e.status_code >= 500):
+        return OpenAIUnavailable(f"OpenAI ({model}) is overloaded or failing (HTTP {e.status_code}): {e}")
+    if isinstance(e, openai.NotFoundError):
+        return LLMError(f"OpenAI has no model {model!r} for this key (OPENAI_MODEL): {e}")
+    if isinstance(e, openai.APIStatusError):
+        return LLMError(f"OpenAI rejected the request (HTTP {e.status_code}): {e}")
+    return LLMError(f"OpenAI call failed: {type(e).__name__}: {e}")
+
+
+def _answer(response, schema: type[T]) -> T:
+    """The response's answer validated against `schema`, or an LLMError saying why there is none."""
+    if getattr(response, "error", None):
+        raise LLMError(f"OpenAI returned an error: {response.error}")
+    if getattr(response, "status", None) == "incomplete":
+        reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+        raise LLMError(f"OpenAI's answer was cut off ({reason}).")
+    for item in getattr(response, "output", None) or []:
+        for part in getattr(item, "content", None) or []:
+            if getattr(part, "type", None) == "refusal":
+                raise LLMError(f"OpenAI declined the request: {getattr(part, 'refusal', '')}")
+    text = (getattr(response, "output_text", "") or "").strip()
+    if not text:
+        raise LLMError("OpenAI returned no answer.")
+    try:
+        return schema.model_validate_json(text)
+    except ValidationError as e:
+        raise LLMError(f"OpenAI's structured answer did not validate: {str(e)[:200]}") from e
+
+
+def _record_spend(model: str, usage, task_class: str) -> None:
+    if usage is None:
+        return
+    try:
+        _db().record_llm_usage(f"{model} (OpenAI fallback)", int(getattr(usage, "input_tokens", 0) or 0),
+                               int(getattr(usage, "output_tokens", 0) or 0), 0, round(call_cost(model, usage), 6),
+                               task=f"{TASK_PREFIX}:{task_class}")
+    except Exception as e:  # noqa: BLE001 - accounting never breaks a run
+        log.warning("Could not record OpenAI usage: %s", type(e).__name__)
+
+
+def _record_estimate(model: str, tokens_in: int, task_class: str) -> None:
+    """A timed-out request's input at the input rate, recorded against the cap as a conservative estimate."""
+    try:
+        cost = tokens_in * _prices(model, tokens_in)[0] / 1e6
+        _db().record_llm_usage(f"{model} (OpenAI fallback, timed out: estimate)", tokens_in, 0, 0, round(cost, 6),
+                               task=f"{TASK_PREFIX}:{task_class}")
+    except Exception as e:  # noqa: BLE001 - accounting never breaks a run
+        log.warning("Could not record OpenAI usage: %s", type(e).__name__)
+
+
+def structured(system: str, prompt, schema: type[T], *, role: str = "writer", task_class: str = "heavy",
+               effort: str | None = "high", max_tokens: int = 16000, request_timeout: float | None = None) -> T:
+    """One request on OPENAI_MODEL whose answer must validate against `schema`. Raises OpenAIUnavailable (an
+    outage: 429, 5xx, timeout, unreachable), OpenAICreditExhausted, or LLMError. The caller checks ready() first."""
+    from .ops import record_llm_call
+    model = config.OPENAI_MODEL
+    kwargs = {"model": model, "instructions": system, "input": [{"role": "user", "content": _content(prompt)}],
+              "text": text_format(schema), "max_output_tokens": int(max_tokens) + REASONING_RESERVE_TOKENS,
+              "timeout": request_timeout or REQUEST_TIMEOUT_SECONDS,
+              "store": False}   # not kept on OpenAI's side (the default keeps a response at least 30 days)
+    if effort in EFFORTS:
+        kwargs["reasoning"] = {"effort": effort}
+    started = time.perf_counter()
+    response, status = None, "ok"
+    try:
+        try:
+            response = _client().responses.create(**kwargs)
+        except Exception as e:  # noqa: BLE001 - the SDK's errors become the pipeline's (_translate)
+            status = _status(e)
+            if status == "timeout":   # possibly billed: its input counted against the cap (lander ruling)
+                _record_estimate(model, estimated_input_tokens(system, prompt), task_class)
+            translated = _translate(e, model)
+            if isinstance(translated, ProviderUnavailable | CreditExhausted):
+                raise translated from e
+            raise translated from None   # a rejected key's message is not chained into the traceback
+        usage = getattr(response, "usage", None)
+        _record_spend(model, usage, task_class)
+        result = _answer(response, schema)
+    except Exception as e:
+        status = status if status != "ok" else type(e).__name__
+        usage = getattr(response, "usage", None)
+        record_llm_call(current_task(), model, time.perf_counter() - started, outcome=type(e).__name__, role=role,
+                        tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
+                        tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
+                        attempts=[{"key": "openai", "status": status,
+                                   "seconds": round(time.perf_counter() - started, 2)}])
+        raise
+    usage = getattr(response, "usage", None)
+    record_llm_call(current_task(), model, time.perf_counter() - started, role=role,
+                    tokens_in=int(getattr(usage, "input_tokens", 0) or 0),
+                    tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
+                    attempts=[{"key": "openai", "status": "ok", "seconds": round(time.perf_counter() - started, 2)}])
+    from . import provider_status
+    provider_status.clear("openai")
+    note_served(model)
+    return result

@@ -17,9 +17,9 @@ from . import config
 
 log = logging.getLogger(__name__)
 
-NAMES = {"claude": "Claude", "gemini-billed": "the billed Gemini key", "kling": "Kling"}
+NAMES = {"claude": "Claude", "gemini-billed": "the billed Gemini key", "kling": "Kling", "openai": "OpenAI"}
 FALLBACKS = {"claude": "tasks fall back to Gemini", "gemini-billed": "heavy tasks wait for the free quota",
-             "kling": "AI motion falls back to parallax"}
+             "kling": "AI motion falls back to parallax", "openai": "no tier stands behind Gemini and Claude"}
 
 
 def _file():

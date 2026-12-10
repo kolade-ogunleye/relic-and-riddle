@@ -165,7 +165,14 @@ signals that one. Stage beforehand in `<operator-home>\relic-stage`: the release
 bundle (fetched into `refs/remotes/stage/release`, which does not touch the running tree), the
 model and the wheels the release adds or changes (on the workstation: `pip download --require-hashes --no-deps
 --only-binary=:all: --platform win_amd64 --python-version 3.11 -d wheels -r requirements.lock`), so the stopped
-window is short. Production data files
+window is short. Wheels a release adds, named here so its staging list carries them (a missing one stops the update
+and rolls it back):
+
+| Added by | Wheel | Notes |
+| --- | --- | --- |
+| rc-openai (the OpenAI model tier) | `openai-3.58.0-py3-none-any.whl` | pure Python; its dependencies were already locked. The tier stays off until `OPENAI_FALLBACK`, `OPENAI_API_KEY` and `OPENAI_MONTHLY_BUDGET_USD` are set in that host's own `.env` |
+
+Production data files
 the release does not change (fact sheets, credits, music usage) keep their local changes. Since
 QF-111 the application never writes a tracked file: a host's own photo reviews, music approvals, fact sheets,
 geocoding lookups and added topics go to `data/host/` (gitignored, the same relative paths; `src/host_state.py`),

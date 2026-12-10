@@ -129,6 +129,19 @@ def photo_load_memo_bytes() -> int:
 # ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
 CLAUDE_BUDGET_MODEL = (os.getenv("CLAUDE_BUDGET_MODEL") or "").strip()
+# OpenAI, the last model tier (rc-openai, operator 2026-12-08; src/openai_llm.py): it takes a structured call when
+# the tiers before it (free Gemini, billed Gemini, the Claude fallback) failed on a timeout, an outage or a reached
+# cap, so one provider's outage never stops a run. Off unless OPENAI_FALLBACK is true, OPENAI_API_KEY is set and
+# OPENAI_MONTHLY_BUDGET_USD is above zero: 0 means never call it (unlike Claude's cap, never "no cap"), and every
+# call's estimated cost (src/openai_llm.PRICES) counts against that cap only, never against Claude's. The key is read
+# from the environment (.env) only, never logged (src/ops.SecretMasker).
+# OPENAI_MODEL: GPT-6.2 Astra, the flagship the official model list names for complex reasoning (where to start
+# "if you're not sure"; structured outputs, text and image input; developers.openai.com/api/docs/models and
+# /api/docs/models/gpt-6.2-astra, read 2026-12-08). An empty value leaves the tier off.
+OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
+OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6.2-astra").strip()
+OPENAI_FALLBACK = os.getenv("OPENAI_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
+OPENAI_MONTHLY_BUDGET_USD = float(os.getenv("OPENAI_MONTHLY_BUDGET_USD") or 0)
 
 # Second, independent fact check (runs after the first passes). Claude models in order of
 # ability; Gemini (free tier with a key from aistudio.google.com) is the last fallback.

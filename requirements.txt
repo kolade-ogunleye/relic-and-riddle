@@ -1,6 +1,7 @@
 # Direct pins, kept in agreement with the hashed uv.lock (pyproject.toml; CI: scripts/check_lock.py). Production installs
 # requirements.lock, uv's hashed export of uv.lock, with --require-hashes --no-deps (QF-76).
 anthropic==1.13.0
+openai==3.58.0  # the last model tier (src/openai_llm.py, rc-openai); off unless OPENAI_FALLBACK
 pydantic==2.14.3
 APScheduler==3.11.3
 edge-tts==7.3.1  # test runs only (no commercial licence); 7.2.8 is now refused (HTTP 403)

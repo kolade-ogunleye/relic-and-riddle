@@ -178,16 +178,24 @@ def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str
 
 
 def models_note(models: dict[str, Any]) -> str:
-    """The card's note naming the models when Claude stood in for Gemini on the free engine (L-2: who wrote, who
-    checked), e.g. "🧠 Models: written by claude-sonnet-5-5; second check by claude-fable-5-1"; "" otherwise."""
+    """The card's note naming the models when Claude or OpenAI stood in for Gemini on the free engine (L-2: who
+    wrote, who checked), e.g. "🧠 Models: written by claude-sonnet-5-5; second check by claude-fable-5-1"; an OpenAI
+    model by its name, "OpenAI (GPT-6.2 Astra)" (rc-openai); "" otherwise."""
+    from . import openai_llm
     writer = [str(m) for m in (models or {}).get("writer") or []]
     checker = [str(m) for m in (models or {}).get("second_check") or []]
-    if not free_llm.enabled() or not any(m.startswith("claude") for m in writer + checker):
+    stood_in = [name for name, here in (("Claude", any(m.startswith("claude") for m in writer + checker)),
+                                        ("OpenAI", any(openai_llm.is_openai_model(m) for m in writer + checker)))
+                if here]
+    if not free_llm.enabled() or not stood_in:
         return ""
-    said = "written by " + ", ".join(writer) if writer else ""
+
+    def named(ms: list[str]) -> str:
+        return ", ".join(openai_llm.label(m) if openai_llm.is_openai_model(m) else m for m in ms)
+    said = "written by " + named(writer) if writer else ""
     if checker:
-        said += ("; " if said else "") + "second check by " + ", ".join(checker)
-    return f"🧠 Models: {said} (Claude stood in while Gemini was unavailable)"
+        said += ("; " if said else "") + "second check by " + named(checker)
+    return f"🧠 Models: {said} ({' and '.join(stood_in)} stood in while Gemini was unavailable)"
 
 
 def _ready() -> bool:

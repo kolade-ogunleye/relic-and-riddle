@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import unicodedata
-from typing import Dict, List, Optional
+from typing import Optional
 
 from . import config
 from .config import TOPICS_DIR
@@ -31,11 +31,11 @@ class AssessedProposal(TopicProposal):
     every proposal comes assessed (an optional field with a default was left out, and every card said "assessment
     pending": batch 2026-12-09). A stored proposal without them still counts as unassessed (TopicProposal)."""
     region_group: str
-    sensitivity: List[str]
+    sensitivity: list[str]
 
 
 class AssessedProposals(TopicProposals):
-    topics: List[AssessedProposal]
+    topics: list[AssessedProposal]
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def _key_words(title: str) -> set:
     return {w for w in words if w not in _STOP and not w.isdigit() and len(w) > 2}
 
 
-def near_duplicate(title: str, existing: List[str]) -> Optional[str]:
+def near_duplicate(title: str, existing: list[str]) -> Optional[str]:
     """Returns the existing title this one duplicates (shared key words or very similar wording), if any."""
     new = _key_words(title)
     for other in existing:
@@ -80,7 +80,7 @@ def _bank() -> dict:
         return read_bank(BANK)   # the shipped bank with this host's own topics (QF-111)
 
 
-def pending(db: PipelineDatabase) -> Dict[str, dict]:
+def pending(db: PipelineDatabase) -> dict[str, dict]:
     return json.loads(db.get_setting(PENDING_KEY, "{}"))
 
 
@@ -91,7 +91,7 @@ def _normalize_id(tid: str) -> str:
 
 @serialized
 @llm_task("topic_proposals")
-def propose(db: PipelineDatabase, n: int = 3) -> List[TopicProposal]:
+def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
     from .operator_jobs import checkpoint
     checkpoint()
     from . import gemini
@@ -193,13 +193,13 @@ def propose(db: PipelineDatabase, n: int = 3) -> List[TopicProposal]:
     return fresh
 
 
-def added_record(by: str, via: str) -> Dict[str, str]:
+def added_record(by: str, via: str) -> dict[str, str]:
     """Where a topic came from, kept with it in the bank (shown on its review card)."""
     from datetime import datetime, timezone
     return {"by": by, "via": via, "at": datetime.now(timezone.utc).strftime("%Y-%m-%d")}
 
 
-def origin_note(topic: Dict) -> str:
+def origin_note(topic: dict) -> str:
     """The review card's line on where the topic came from, with the sensitivity chip under it for a sensitive
     topic (QF-73; both review cards show this note)."""
     added = topic.get("added") or {}

@@ -1949,7 +1949,7 @@ class PipelineCoordinator:
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True,
-                         on_decided: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+                         on_decided: Callable[[str], Any] | None = None) -> Dict[str, Any]:
         """Re-sends the review card for a rendered run (resend=False: the card is already in the chat, as
         after a restart), then acts on the decision. A Regenerate is returned with the run's topic: the
         caller starts the regeneration run in its own worker (start_regeneration).
@@ -1966,7 +1966,7 @@ class PipelineCoordinator:
             _finalize_after_review(self, run_id)
 
     def _request_approval(self, run_id: str, dry_run: bool, resend: bool,
-                          on_decided: Optional[Callable[[str], Any]] = None) -> dict[str, Any]:
+                          on_decided: Callable[[str], Any] | None = None) -> dict[str, Any]:
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
             raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")
@@ -2048,8 +2048,8 @@ class PipelineCoordinator:
 
     REVIEW_ACTED_PREFIX = "review-acted:"
 
-    def _decide_review(self, run_id: str, act, decided: Optional[str] = None, hand_off: bool = False,
-                       on_decided: Optional[Callable[[str], Any]] = None) -> Tuple[Optional[str], Any]:
+    def _decide_review(self, run_id: str, act, decided: str | None = None, hand_off: bool = False,
+                       on_decided: Callable[[str], Any] | None = None) -> Tuple[str | None, Any]:
         """The one wait on a review's decision, and acting on it, across every process: a Resend (the Reviews
         list, the reminder's "Bring the card down") while the first wait ran started a second wait, and one
         Approve was acted on twice: two Reel bookings, the Stories and the carousel posted twice (reviews of
@@ -7607,7 +7607,7 @@ def batch_owns(db, run_id: str | None) -> bool:
         started, made = (datetime.fromisoformat(str(v)) for v in (db.get_setting(BATCH_STARTED_KEY), run["created_at"]))
     except (AttributeError, TypeError, ValueError, sqlite3.Error):
         return False
-    made, started = (t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in (made, started))
+    made, started = (t if t.tzinfo else t.replace(tzinfo=UTC) for t in (made, started))
     return newest["run_id"] == run_id and made >= started
 
 
@@ -7650,7 +7650,7 @@ def run_made_since(db, since: float) -> str | None:
     """The newest run created at or after `since` (epoch seconds): the run a worker started then made (a failed
     worker's result names none)."""
     try:
-        when = datetime.fromtimestamp(since, timezone.utc).isoformat()
+        when = datetime.fromtimestamp(since, UTC).isoformat()
         with db._conn() as conn:
             row = conn.execute("SELECT run_id FROM runs WHERE created_at >= ? ORDER BY rowid DESC LIMIT 1",
                                (when,)).fetchone()
@@ -8962,7 +8962,7 @@ def main(argv=None) -> int:
             """Waits on a review and acts on its decision; a Regenerate starts its run in a worker. The batch's own
             episode (a review its worker handed over, or one resumed after a restart: item 2) moves its /produce batch
             on at the decision, before its Undo window (item 4), and at the wait's end otherwise (once)."""
-            def batch_outcome(status: Optional[str]) -> None:
+            def batch_outcome(status: str | None) -> None:
                 try:
                     if batch_step(db, status, bot.notify, run_id=run_id):
                         drain_queue()   # the slot is free while the review is open: the next episode starts now
@@ -9255,8 +9255,8 @@ def main(argv=None) -> int:
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
         batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet
 
-        def continue_batch(status: Optional[str], run_id: Optional[str] = None, batch: bool = False,
-                           error: Optional[str] = None, drain: bool = False) -> None:
+        def continue_batch(status: str | None, run_id: str | None = None, batch: bool = False,
+                           error: str | None = None, drain: bool = False) -> None:
             """/produce N in the daemon (operator, 2026-10-25: "bot says I don't know /produce"; production runs the
             daemon, where the batch was never wired): the batch's own episode moves it on (batch_step: `batch`, its
             launch; else the run must be the batch's, never the daily run's or a forgotten batch's). `drain`: the
@@ -9587,7 +9587,7 @@ def main(argv=None) -> int:
             (a review the worker handed over, or one resumed after a restart: item 2) moves its /produce batch on at
             the decision, before its Undo window (item 4), and at the wait's end otherwise (continue_batch: once).
             `drain`: the batch's next episode starts at once (not from the daily hand-off's wait: F2)."""
-            def batch_outcome(status: Optional[str]) -> None:
+            def batch_outcome(status: str | None) -> None:
                 try:
                     continue_batch(status, run_id=run_id, drain=drain)
                 except Exception as e:  # noqa: BLE001 - the batch says what happened; the wait goes on
@@ -9775,13 +9775,13 @@ def main(argv=None) -> int:
                                        group="needs", key="updates",
                                        actions=[{"text": "Details", "callback_data": "cstat:"}])
                 except RuntimeError as e:   # a decision began to be acted on between the reply and this start
-                    bot.notify(f"🧰 Updates not applied: {html.escape(str(e))}", group="needs", key="updates",
-                               actions=[{"text": "🧰 Apply updates", "callback_data": "upd:apply"}])
+                    bot.notify(f"⚠️ Updates not applied: {html.escape(str(e))}", group="needs", key="updates",
+                               actions=maintenance.retry_buttons())
 
             return apply_updates_reply(run_lock.locked() or (ACTING.busy() and UPDATES_ACTING),
                                        threading.Thread(target=work, name="apply-updates", daemon=True).start)
 
-        def trigger_run(content_format: str = "reel", extra: Optional[List[str]] = None, batch: bool = False) -> str:
+        def trigger_run(content_format: str = "reel", extra: List[str] | None = None, batch: bool = False) -> str:
             if run_lock.locked():
                 return "A run is already in progress."
             scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format, "extra": extra,

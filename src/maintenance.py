@@ -97,6 +97,11 @@ def apply_buttons(plan: "UpdatePlan") -> "list[dict] | None":
     return None
 
 
+def retry_buttons() -> "list[dict] | None":
+    """An update refused while a review decision was acted on: Apply updates again, outside production only."""
+    return [{"text": "🧰 Apply updates", "callback_data": "upd:apply"}] if apply_allowed() else None
+
+
 def _latest_versions() -> Dict[str, str]:
     res = _run([sys.executable, "-m", "pip", "list", "--outdated", "--format=json"], timeout=300)
     if res.returncode != 0:

@@ -512,7 +512,7 @@ def test_r2_f5_a_systemic_fault_naming_each_topic_stops_the_batch(db):
     _batch(db, 10)
     said = Said()
     names = (("Petra", "req_ab12cd34ef"), ("Nazca Lines", "req_9fe0d1c2b3"), ("Göbekli Tepe", "req_77aa00ffcd"))
-    for i, (topic, (title, request)) in enumerate(zip(_topics(db), names)):
+    for i, (topic, (title, request)) in enumerate(zip(_topics(db), names, strict=True)):
         with db._conn() as conn:
             conn.execute("UPDATE topics SET title = ? WHERE id = ?", (title, topic))
         _run(db, f"run_{i}", topic, "failed", error=f"ProviderError: Gemini failed (request {request}) on "
@@ -524,7 +524,7 @@ def test_r2_f5_a_systemic_fault_naming_each_topic_stops_the_batch(db):
 def test_r2_f5_different_http_statuses_are_different_failures(db):
     _batch(db, 10)
     said = Said()
-    for i, (topic, code) in enumerate(zip(_topics(db), (429, 500, 429))):
+    for i, (topic, code) in enumerate(zip(_topics(db), (429, 500, 429), strict=True)):
         _run(db, f"run_{i}", topic, "failed", error=f"ProviderError: HTTP {code} from the voice provider")
         assert main.batch_step(db, "failed", said, run_id=f"run_{i}", launched=True) is True
     assert db.get_setting("produce_remaining") == "7"

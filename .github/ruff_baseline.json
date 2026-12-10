@@ -17,7 +17,7 @@
    "UP006": 104,
    "UP017": 24,
    "UP035": 3,
-   "UP045": 44
+   "UP045": 40
   },
   "scripts/archive_validation_runs.py": {
    "B007": 1,
@@ -882,9 +882,7 @@
   },
   "src/topic_proposer.py": {
    "E501": 3,
-   "UP006": 5,
    "UP017": 1,
-   "UP035": 2,
    "UP045": 1
   },
   "src/trace_check.py": {

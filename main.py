@@ -4815,8 +4815,12 @@ class PipelineCoordinator:
                                                        "review video, final copy check and release report")
             except Exception:
                 pass
-        review_mp4 = self.video_composer.make_review_proxy(master_mp4, run_dir / "review_proxy.mp4")
-        timer.record("review_proxy", time.perf_counter() - t0)
+        def review_proxy(started):   # the review copy: ffmpeg on the finished master, no model call
+            made = self.video_composer.make_review_proxy(master_mp4, run_dir / "review_proxy.mp4")
+            timer.record("review_proxy", time.perf_counter() - started)
+            return made
+        # F-05: a dry run makes it while its carousel is drawn for review (below); production makes it here, as before
+        review_mp4 = None if dry_run else review_proxy(t0)
         payload["qa_summary"] = qa_summary_html(qa, render_beats)   # the look's times, on the master's clock
         # The look's findings in the record, so the release gate reads them (src/release.py): a major picture
         # finding was shown on the card beside "all checks pass" (Nazca, 2026-10-25).
@@ -4869,11 +4873,19 @@ class PipelineCoordinator:
         carousel_review = None
         if dry_run:
             self._progress_note(run_id, topic.get("title", tid), 5, "drawing the carousel for review")
-            carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)
-        # A stage boundary: a cancel asked while the panel was still up is honoured here, never left to cancel the
-        # approved run at its upload (_publish_run_locked); then production ends, the review is awaited.
-        self._check_cancel(run_id)
+            # F-05: the review copy is made beside the drawing (77 s of the drawing's 7.4 min in run #53); the drawing
+            # stays on this thread, where its inputs are final and its model calls the only ones (the free tier stays
+            # serial). Both are done before the review.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as proxy_pool:
+                fut_proxy = submit_with_context(proxy_pool, review_proxy, time.perf_counter())
+                carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload)
+                review_mp4 = fut_proxy.result()
+        # Production ends, then the last stage boundary: from the flip request_run_cancel refuses (the run is no longer
+        # being made), so a cancel asked before it is honoured here and none is left to cancel the approved run at its
+        # upload (_publish_run_locked); the deadline no longer applies (_stop_at_deadline acts only on a run being
+        # made): a run that made its master and passed its checks goes to review.
         self.db.update_run(run_id, "pending_approval")
+        self._check_cancel(run_id)
         # 8-9. Human approval (never implicit). The production card is finished either way.
         self._finish_progress(topic.get("title", tid), run_id, success=True)
         decision = None

@@ -236,6 +236,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |
 | `src/topic_proposer.py` | Keeps the topic queue full. |
 | `src/topic_store.py` | Serialize topic-bank mutations and recover interrupted metadata commits. |
+| `src/topic_subject.py` | What a topic is about, as words, and whether research and scripts stay on it: the sheet-relevance gate and the review card's off-subject warning. |
 | `src/trace_check.py` | The first fact check when a topic has a verified fact sheet (src/fact_sheet.py): every claim in everything that gets published must trace to a fact on the... |
 | `src/trusted_image.py` | Decoding our own large rasters (the Natural Earth relief, a 4x upscale) past Pillow's decompression-bomb limit without touching ``Image.MAX_IMAGE_PIXELS``. |
 | `src/typography.py` | Shared font loading and text fitting for every still-image renderer. |

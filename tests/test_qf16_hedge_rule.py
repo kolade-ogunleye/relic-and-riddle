@@ -218,6 +218,7 @@ def _writer(monkeypatch, first, edited):
     monkeypatch.setattr(engine, "_ready", lambda: True)
     monkeypatch.setattr(engine, "spoken_length_problems", lambda pkg: [])
     monkeypatch.setattr(engine, "headline_problems", lambda pkg: [])      # this sheet holds only the hedged figure
+    monkeypatch.setattr(engine, "off_sheet_problems", lambda pkg, *a, **k: [])   # ... and none of the draft's names
     monkeypatch.setattr(engine, "cover_problems", lambda pkg, sheet=None: [])
     monkeypatch.setattr(writer, "_sheet", lambda topic: SHEET_T1)
     monkeypatch.setattr(writer, "_finalize", lambda pkg, topic, **k: {"narration_script": pkg.narration_script})

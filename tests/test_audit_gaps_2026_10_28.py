@@ -217,6 +217,9 @@ def _coordinator(db, payload, trimmed_passes):
                 return False, p, NOTES
             return trimmed_passes, p, "PASSED" if trimmed_passes else "REJECTED: the caption's first line repeats the hook."
 
+        def repair_blocked(self, topic, p, notes):   # L2: the one final edit, here not made cleanly
+            return None
+
         def _load_curated(self, topic_id):
             return None
     db.create_run("run_x", db.list_all_topics()[0]["id"])

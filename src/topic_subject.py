@@ -196,8 +196,10 @@ def off_subject(sheet: dict[str, Any], topic: dict[str, Any], min_facts: int) ->
     """Why `sheet` is not about the topic's subject, in plain words, or "" when it is: every fact rests on a source
     about the subject (or places it), at least `min_facts` remain, and at least MIN_NAMING_FACTS of them name it."""
     r = sheet_relevance(sheet, topic)
+    if not r["terms"]:   # a title of no subject words ("T") gives nothing to judge by: never a false failure
+        return ""
     total = len(sheet.get("facts") or [])
-    subject = " / ".join(r["terms"][:4]) or "(no subject words in the title)"
+    subject = " / ".join(r["terms"][:4])
     if r["off_subject"]:
         hosts = sorted({(wikipedia_title(u) or urlparse(u).hostname or u) for u in r["place"] + r["unrelated"]})
         return (f"{len(r['off_subject'])} of {total} facts come from pages about something else "

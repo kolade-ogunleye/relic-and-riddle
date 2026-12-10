@@ -327,20 +327,23 @@ def stem(core: str) -> str:
 
 
 def subject_keywords(proposed: list[str], names: list[str], setting: frozenset = frozenset(),
-                     queries: list[str] = ()) -> list[str]:
+                     queries: list[str] = (), town: frozenset = frozenset()) -> list[str]:
     """The title keywords of a subject called `names` (its names, then its parts' names), standing in `setting`
     (setting_words), by KEYWORD_RULE: each name's core (and a single-word core's stem), and each `proposed` keyword
     that is specific: never generic, setting or common words alone (lander ruling, round 2: "shaanxi", "xi an"
     admit every file of their region; a place word of the subject's own name names it, "antikythera" for
-    the Antikythera mechanism). A word capitalised in the names or in the proposed `queries` is a proper name, not a
-    common word ("pantheon" where the searches write "Pantheon Rome"). A keyword that contains another adds nothing (the
-    title test is a substring test) and is dropped. When no name has a core: the first name, whole."""
+    the Antikythera mechanism). The words of the subject's own town (`town`, town_words) are allowed (lander ruling,
+    round 3: "meybod" for the Meybod yakhchal, whose photos are titled by the town alone): a town bounds the files
+    it admits, and the vision review screens them. A word capitalised in the names or in the proposed `queries` is
+    a proper name, not a common word ("pantheon" where the searches write "Pantheon Rome"). A keyword that contains
+    another adds nothing (the title test is a substring test) and is dropped. When no name has a core: the first
+    name, whole."""
     names = [n for n in names if _words(n)]
     proper = proper_words([*names, *queries])
     named = frozenset(w for n in names for w in _words(n))   # a place word of its own name names it
     cores = [keyword_core(n, setting, proper) for n in names]
     found = [k for c in cores for k in (c, stem(c))] + [
-        _norm(k) for k in proposed or [] if specific_keyword(k, setting - named, proper)]
+        _norm(k) for k in proposed or [] if specific_keyword(k, setting - named - town, proper)]
     found = [k for k in dict.fromkeys(found) if k]
     if not found and names:
         found = [_norm(names[0])]
@@ -352,6 +355,16 @@ def setting_words(*places: str) -> frozenset:
     words) alone names every other file of the place ("china" for the Great Wall of China). A setting word inside
     the subject's own name stays in it ("Antikythera mechanism")."""
     return frozenset(w for place in places for w in _words(place))
+
+
+def town_words(city: str, places: tuple = ()) -> frozenset:
+    """The words of a subject's own town (its location's city) that name no wider place of it: never a region's or
+    a country's word, nor a "city" that is its region too ("Karnataka", "Karnataka"). `places` are all its places,
+    the city among them."""
+    others = list(places)
+    if city in others:
+        others.remove(city)
+    return setting_words(city) - setting_words(*others)
 
 
 def subject_names(title: str) -> dict:
@@ -405,13 +418,13 @@ def subject_names(title: str) -> dict:
     return out
 
 
-def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = ()) -> dict:
+def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), city: str = "") -> dict:
     """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
     subject's bare name and its native and official names (subject_names), then the searches proposed; its title
-    keywords are subject_keywords of those names in its `places` (city, region, country); its languages are the
-    native names' (query_plan then searches the item's label in them too). When Wikidata did not answer, the spec
-    says so ("names_unchecked": the reason), so the topic can be re-specced. Then structured_spec: the shot plan,
-    from the bare name, and the page title."""
+    keywords are subject_keywords of those names in its `places` (city, region, country), its own town `city`
+    allowed (town_words); its languages are the native names' (query_plan then searches the item's label in them
+    too). When Wikidata did not answer, the spec says so ("names_unchecked": the reason), so the topic can be
+    re-specced. Then structured_spec: the shot plan, from the bare name, and the page title."""
     page = " ".join(str(wikipedia_title or "").split())[:200]
     found = subject_names(page) if page else {}
     native = found.get("native") or []
@@ -424,7 +437,7 @@ def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = ()) ->
             queries.setdefault(q.casefold(), q)
     out = {**spec, "queries": list(queries.values()),
            "keywords": subject_keywords(spec.get("keywords") or [], [*names, *parts], setting_words(*places),
-                                        queries=list(spec.get("queries") or []))}
+                                        queries=list(spec.get("queries") or []), town=town_words(city, places))}
     out.pop("names_unchecked", None)
     if found.get("unchecked"):
         out["names_unchecked"] = found["unchecked"]

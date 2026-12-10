@@ -136,9 +136,12 @@ def test_a_single_word_core_admits_its_inflections_by_its_stem(core, stem):
 
 def test_generic_proposed_keywords_are_dropped_and_specific_ones_kept_off_name():
     # review F1: off-name but specific proposals stay (icehouse); generic ones never (roman, bronze, site)
+    places = ("Meybod", "Yazd", "Iran")
     kept = pq.subject_keywords(["yakhchal", "meybod", "icehouse", "persian"], ["Yakhchāl"],
-                               pq.setting_words("Meybod", "Yazd", "Iran"))
-    assert kept == ["yakhchal", "icehouse"]
+                               pq.setting_words(*places))
+    assert kept == ["yakhchal", "icehouse"]   # "meybod": a place word, unless the topic's own town (below)
+    assert pq.subject_keywords(["yakhchal", "meybod", "icehouse", "persian"], ["Yakhchāl"], pq.setting_words(*places),
+                               town=pq.town_words("Meybod", places)) == ["yakhchal", "meybod", "icehouse"]
     assert pq.subject_keywords(["roman", "bronze", "artifact", "site"], ["Roman dodecahedron"]) == ["dodecahedr"]
 
 
@@ -150,6 +153,34 @@ def test_a_proposal_of_setting_words_alone_is_dropped_unless_the_subjects_own_na
     # ... but a place word of the subject's own name names it (Antikythera mechanism, found off Antikythera)
     assert pq.subject_keywords(["antikythera"], ["Antikythera mechanism"],
                                pq.setting_words("Antikythera", "Aegean Sea", "Greece")) == ["antikythera"]
+
+
+@pytest.mark.parametrize("city, places, town", [
+    ("Meybod", ("Meybod", "Yazd", "Iran"), {"meybod"}),
+    ("Xi'an", ("Xi'an", "Shaanxi Province", "China"), {"xi", "an"}),
+    ("Pushkin", ("Pushkin", "Pushkin", "Russia"), set()),          # a "city" that is its region too
+    ("Karnataka", ("Karnataka", "Karnataka", "India"), set()),
+    ("Mexico City", ("Mexico City", "", "Mexico"), {"city"}),      # never its country's word ("city" is generic)
+    ("", ("", "Shaanxi", "China"), set()),
+])
+def test_the_topics_own_town_is_its_city_alone(city, places, town):
+    assert pq.town_words(city, places) == town
+
+
+def test_a_proposal_of_the_topics_own_town_is_kept_but_never_its_region_or_another_town():
+    # lander ruling (round 3): a town bounds what it admits (the vision review screens it); a region or country never
+    places = ("Xi'an", "Shaanxi Province", "China")
+    town = pq.town_words("Xi'an", places)
+    assert pq.subject_keywords(["shaanxi", "xi an", "china", "lintong"], ["Mausoleum of Qin Shi Huang"],
+                               pq.setting_words(*places), town=town) == ["qin shi huang", "xi an", "lintong"]
+    places = ("Lintong", "Shaanxi", "China")    # the town is Lintong: "xi an" is another town's name, never admitted
+    assert pq.subject_keywords(["shaanxi", "china", "lintong"], ["Mausoleum of Qin Shi Huang"],
+                               pq.setting_words(*places),
+                               town=pq.town_words("Lintong", places)) == ["qin shi huang", "lintong"]
+    places = ("Tongeren", "Limburg", "Belgium")
+    assert pq.subject_keywords(["dodecahedron", "tongeren", "limburg", "belgium"], ["Roman dodecahedron"],
+                               pq.setting_words(*places),
+                               town=pq.town_words("Tongeren", places)) == ["dodecahedr", "tongeren"]
 
 
 
@@ -221,8 +252,9 @@ def test_without_wikidata_the_spec_says_its_names_were_not_checked(monkeypatch, 
     with caplog.at_level("WARNING", logger="src.photo_queries"):
         spec = pq.new_topic_spec({"queries": ["Roman dodecahedron Tongeren Gallo-Roman Museum"],
                                   "keywords": ["roman", "dodecahedron", "bronze", "tongeren"]},
-                                 wikipedia_title="Roman dodecahedron", places=("Tongeren", "Limburg", "Belgium"))
-    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedr"]   # "tongeren": its city
+                                 wikipedia_title="Roman dodecahedron", places=("Tongeren", "Limburg", "Belgium"),
+                                 city="Tongeren")
+    assert spec["queries"][0] == "Roman dodecahedron" and spec["keywords"] == ["dodecahedr", "tongeren"]   # its town
     assert "Roman dodecahedron" in spec["names_unchecked"] and "names not checked" in caplog.text
     assert waits == [60]   # a rate limit is waited out (commons._get honours HTTP 429 Retry-After) for up to a minute
     assert "languages" not in spec
@@ -261,9 +293,7 @@ SETS = json.loads((Path(__file__).parent / "fixtures" / "b1209_l5_photo_sets.jso
 SCENE_MIN = 9
 # Sets under SCENE_MIN. roman_dodecahedra (lander ruling, round 2: accepted): its two other kept photos show the museum
 # building ("Gallo-Roman Museum of Tongres"), Context-class shots only a generic keyword ("roman") admitted.
-# ancient_persian_yakhchals (AWAITING LANDER RULING): its other 14 kept photos are titled by their town alone
-# ("Meybod 20.jpg", "Irnl120-Meybod-Lodówka.jpg"), which the round 2 setting-word ruling refuses ("meybod").
-BELOW = {"roman_dodecahedra": 8, "ancient_persian_yakhchals": 3}
+BELOW = {"roman_dodecahedra": 8}
 
 
 def _respec(monkeypatch, topic):
@@ -272,7 +302,8 @@ def _respec(monkeypatch, topic):
         return _Answer(topic["wikidata"][key])
     monkeypatch.setattr(commons, "_get", get)
     return pq.new_topic_spec({"queries": topic["queries"], "keywords": topic["keywords"]},
-                             wikipedia_title=topic["wikipedia_title"], places=tuple(topic["places"]))
+                             wikipedia_title=topic["wikipedia_title"], places=tuple(topic["places"]),
+                             city=topic["places"][0])
 
 
 @pytest.fixture(scope="module")

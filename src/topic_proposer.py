@@ -255,7 +255,8 @@ def add(db: PipelineDatabase, slug: str) -> str:
         }
     from .photo_queries import new_topic_spec
     queries[topic_id] = new_topic_spec(queries[topic_id], wikipedia_title=_wikipedia_title(p),
-                                       places=(p.location.city, p.location.region, p.location.country))
+                                       places=(p.location.city, p.location.region, p.location.country),
+                                       city=p.location.city)
     from .topic_store import commit
     commit(BANK, QUERIES, bank, queries)
     db.set_setting(PENDING_KEY, json.dumps(store))

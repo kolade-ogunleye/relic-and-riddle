@@ -266,7 +266,9 @@ def trimmed(sheet: dict[str, Any], topic: dict[str, Any], min_facts: int) -> dic
     """A cached sheet judged as fact_sheet.build judges a new one: its facts resting only on pages about something
     else dropped (recorded under "dropped"), None when what remains is not about the subject (too few facts, or too
     few naming it). Odessa's shipped sheet keeps 7 facts on the catacombs and loses 4 general partisan ones; #62's
-    keeps none."""
+    keeps none. A topic whose title has no subject words is never judged (off_subject): its sheet is kept whole."""
+    if not subject_terms(topic):
+        return sheet
     r = sheet_relevance(sheet, topic)
     if r["off_subject"]:
         sheet = dict(sheet, facts=r["kept"], dropped=list(sheet.get("dropped") or [])

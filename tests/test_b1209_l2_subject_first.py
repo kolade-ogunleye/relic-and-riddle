@@ -152,6 +152,12 @@ def test_b_no_false_failures_on_the_shipped_and_approved_sheets():
     assert failed == [] and left_out == {"odessa_catacombs": ["fact_8", "fact_9", "fact_10", "fact_11"]}
 
 
+def test_b_a_topic_with_no_subject_words_keeps_its_sheet_whole():
+    """As off_subject never judges it: a title like "T" leaves nothing to drop by (its card fields stay bound)."""
+    sheet = _sheet("odessa_catacombs")
+    assert topic_subject.trimmed(sheet, {"id": "t", "title": "T"}, fact_sheet.MIN_VERIFIED_FACTS) is sheet
+
+
 def test_b_facts_must_name_the_subject_itself_not_a_generic_title_word():
     """Should-fix 1: seven "Roman Empire" sentences name the title's "Roman", never the dodecahedra: not about them."""
     roman = {"sources": [{"title": "Wikipedia: Roman Empire", "url": "https://en.wikipedia.org/wiki/Roman_Empire"}],

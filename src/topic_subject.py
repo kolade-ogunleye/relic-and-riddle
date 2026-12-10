@@ -296,8 +296,11 @@ def script_subject_note(payload: dict[str, Any], topic: dict[str, Any] | None) -
     if not terms:
         return ""
     narration = str(payload.get("narration_script") or "")
+    from .photo_queries import common_words
     from .unesco import GENERIC_WORDS   # "desert" of "Nazca Desert" is no other place than the subject's
-    own_name = _foreign_place_words(topic) - GENERIC_WORDS
+    # an ordinary word of the place's name is the subject's material or setting too ("granite" of "Aswan Granite
+    # Quarries" for the obelisk cut there): only the place's own names count
+    own_name = _foreign_place_words(topic) - GENERIC_WORDS - common_words()
     place, subject = _count(narration, own_name), _count(narration, terms)
     if not (place >= 2 and place > subject):
         return ""

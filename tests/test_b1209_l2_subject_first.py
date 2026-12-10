@@ -595,3 +595,10 @@ def test_g_the_accepted_dev_runs_are_not_flagged(path):
 
 def test_g_a_spelling_of_the_title_word_stays_the_subjects():
     assert "odesa" in topic_subject.subject_terms(_topic("odessa_catacombs"))
+
+
+def test_g_an_ordinary_word_of_the_place_name_is_no_sign():
+    """Should-fix 7: dev obelisk run 1792993374 says "granite quarry" of "Aswan Granite Quarries", where the obelisk
+    was cut: the material is the subject's too. #62's "Tongeren" and "Gallo-Roman" still count (test above)."""
+    run = _json(FIX / "run_obelisk_dev.json")
+    assert topic_subject.script_subject_note(run, _topic("unfinished_obelisk_aswan")) == ""

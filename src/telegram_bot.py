@@ -2256,9 +2256,13 @@ class TelegramApprovalBot:
         origin = self._panel_origin.get(self._current_panel(destination[0][0])) if destination[0] else None
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
-        def announce(job):
+        def announce(job, behind=0):
             buttons = [[{"text": "Cancel job", "callback_data": f"jobcancel:{job['id']}"}], [{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
-            text = f"⏳ <b>{html.escape(title)}</b>\n\nYou can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight request may finish."
+            text = (f"⏳ <b>{html.escape(title)}</b>\n\n"
+                    + (f"Waiting behind {behind} job{'s' * (behind != 1)}: it starts when a worker is free (Jobs lists "
+                       "them). " if behind else "")
+                    + "You can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight "
+                      "request may finish.")
             if destination[0]:
                 self.update_navigation_target(destination[0], text, buttons)
             else:
@@ -2292,7 +2296,8 @@ class TelegramApprovalBot:
                 # (a second message would leave two cards in the chat).
                 delivered = type(self.show_dashboard(text, navigation_buttons(buttons), fresh=True)) is int
             return delivered
-        return self.jobs.submit(self._background(), title, work, complete, resource, announce)
+        return self.jobs.submit(self._background(), title, work, complete, resource, announce,
+                                waiting=lambda job, behind: announce(job, behind))
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
@@ -2303,7 +2308,9 @@ class TelegramApprovalBot:
             runs = conn.execute("SELECT run_id FROM runs WHERE status='producing' ORDER BY created_at DESC LIMIT 3").fetchall()
         lines, buttons = ["🧰 <b>Jobs</b>", "", "<b>Running now</b>"], []
         for job in running:
-            lines.append(f"⏳ {e(job['title'])} · since {show_time(job['updated_at'], '%H:%M')}")
+            behind = self.jobs.ahead(job["id"]) if job["state"] == "queued" else 0
+            lines.append(f"⏳ {e(job['title'])} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
+                                                      else f"since {show_time(job['updated_at'], '%H:%M')}"))
             from .telegram_ui import label
             buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:
@@ -5178,12 +5185,12 @@ class TelegramApprovalBot:
                 if clean_chat():   # a layout row: the reaper deletes it if its run ends without its finisher
                     from .process_state import identity
                     from .telegram_layout import put_slot
-                    put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(),
-                             owner_identity=identity(os.getpid()))   # the process making the run (design §5.6)
-                    try:   # an earlier run's outcome line gives way to this panel (L-4)
-                        self._replace_outcomes(run_id)
+                    try:   # an earlier outcome line gives way to this panel (L-4), this run's own too (a Re-render)
+                        self._replace_outcomes(mid)
                     except Exception as e:  # noqa: BLE001 - a line left over never stops a run
                         log.debug("Earlier outcome lines not replaced: %s", e)
+                    put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(),
+                             owner_identity=identity(os.getpid()))   # the process making the run (design §5.6)
                 self._last_progress_edit[mid] = time.monotonic()
                 self._last_progress_step[mid] = 1
                 if hasattr(self.db, "set_active_progress"):
@@ -5256,6 +5263,11 @@ class TelegramApprovalBot:
         last_step = self._last_progress_step.get(message_id, 0)
         # Token-bucket rate limiter: ensure ≥1.2s between Telegram edits unless milestone step advances or step completes
         if (now - last_edit < 1.2) and (step == last_step) and (step < total_steps):
+            if active and details != active.get("details") and hasattr(self.db, "set_active_progress"):
+                # a new sub-step inside the limit is kept for the ticker's next redraw, never dropped (the card
+                # otherwise named the sub-step before it for the rest of the step: batch 2026-12-09)
+                self.db.set_active_progress(run_id=run_id, topic_title=topic_title, step=step,
+                                            total_steps=total_steps, details=details, message_id=message_id)
             return True
 
         milestones = PROGRESS_STEPS
@@ -5566,14 +5578,16 @@ class TelegramApprovalBot:
         self.delete_message(message_id)
         drop_slot(self.db, name)
 
-    def _replace_outcomes(self, run_id: str) -> None:
-        """The next run's panel replaces the outcome lines of earlier runs (L-4): their messages are deleted and their
-        rows dropped, once the new panel is in the chat."""
+    def _replace_outcomes(self, panel: int) -> None:
+        """The next panel (message `panel`, already in the chat) replaces every outcome line (L-4): their messages are
+        deleted and their rows dropped, before the new panel's row is written. A Re-render or Regenerate keeps its
+        run id, so its own earlier "stopped at step" line goes too (its row would otherwise be overwritten by the new
+        panel's and the line left in the chat for good: batch 2026-12-09)."""
         from .telegram_layout import SLOT_PREFIX, drop_slot
         for card in self.db.list_telegram_cards(topic_id=0, card_kind="layout"):
             name = str(card.get("card_id", "")).removeprefix(SLOT_PREFIX)
-            if (name.startswith("progress:") and name != f"progress:{run_id}"
-                    and (card.get("payload") or {}).get("outcome")):
+            if (name.startswith("progress:") and (card.get("payload") or {}).get("outcome")
+                    and int(card.get("message_id") or 0) != int(panel)):
                 self.delete_message(int(card["message_id"]))
                 drop_slot(self.db, name)
 

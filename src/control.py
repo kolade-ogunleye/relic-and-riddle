@@ -895,11 +895,13 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         text += f" · median {statistics.median(lengths):.0f} min"
     if unreadable:
         text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
-    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued")]
-    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since))
+    # a run waiting for review has not ended: its checks are recorded once the review is decided (the Reel's
+    # _produce_and_publish includes the wait), so it was counted "not recorded" while it waited (batch 2026-12-09)
+    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued", "pending_approval")]
+    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since), lambda r: f"#{db.run_key(r)}")
 
 
-def card_checks_line(totals: dict[str, Any] | None) -> str:
+def card_checks_line(totals: dict[str, Any] | None, name: Callable[[str], str] | None = None) -> str:
     """QF-208: the window's card checks from their stored records, each state said as itself: findings filed,
     runs checked, runs with no card evidence, checks unavailable, runs ended before checks were recorded. Never
     "clean" for missing or unreadable evidence."""
@@ -919,7 +921,10 @@ def card_checks_line(totals: dict[str, Any] | None) -> str:
     if totals["no_cards"]:
         parts.append(f"{totals['no_cards']} without cards")
     if totals["not_recorded"]:
-        parts.append(f"{totals['not_recorded']} not recorded")
+        # batch 2026-12-09: a bare "3 not recorded" did not say which runs (to open them in Recent runs)
+        runs = totals.get("not_recorded_runs") or []
+        named = ", ".join(name(r) for r in runs[:4]) + (", …" if len(runs) > 4 else "") if name and runs else ""
+        parts.append(f"{totals['not_recorded']} not recorded" + (f" ({named})" if named else ""))
     if totals.get("legacy"):
         parts.append(f"{totals['legacy']} filed before checks were stored")
     if parts == ["card checks"]:
@@ -1989,6 +1994,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     return "\n".join(lines), [[HOME]]
 
 
+SHEET_SHOWN_KEY = "photo_sheet_shown"   # the topic folder whose review sheet the navigator showed last
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
@@ -3031,13 +3037,22 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>{_anniversary(t)}")
                 if len(remaining) > limit:
                     lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
-                # Add bump button for the second item
-                second_t = remaining[0]
-                buttons.append({"text": f"⬆ Bump #{topic_serial.get(second_t['id'], 2)}", "callback_data": f"qbump:{topic_ref(second_t['id'])}"})
-            if next_t["id"] != busy:  # never drop the topic being made
+            # Bump and Drop act on topics production would pick, in its order (batch 2026-12-09: the first queued
+            # topic by number was offered during a render, a topic its review wait or an outage held, and one
+            # already next after the render, where Bump changes nothing)
+            try:
+                rank = {t["id"]: i for i, t in enumerate(db.ranked_topics())}
+            except Exception:
+                rank = {}
+            in_line = sorted((t for t in remaining if t["id"] in rank), key=lambda t: rank[t["id"]])
+            made = next_t["id"] == busy   # the topic being made is "next": the first in line comes after it
+            bump = in_line[1] if made and len(in_line) > 1 else None if made else in_line[0] if in_line else None
+            if bump:
+                buttons.append({"text": f"⬆ Bump #{topic_serial.get(bump['id'], 2)}", "callback_data": f"qbump:{topic_ref(bump['id'])}"})
+            if not made:  # never drop the topic being made
                 buttons.append({"text": f"🗑 Drop #{sn}", "callback_data": f"qdrop:{topic_ref(next_t['id'])}"})
-            elif remaining:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
-                after = remaining[0]
+            elif in_line:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
+                after = in_line[0]
                 buttons.append({"text": f"🗑 Drop #{topic_serial.get(after['id'], 2)}", "callback_data": f"qdrop:{topic_ref(after['id'])}"})
         elif queued:
             for t in queued[page*limit:(page+1)*limit]:
@@ -3288,7 +3303,31 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         undos = available_photo_drops(topic_dir)
         if undos:
             buttons.append([photo_undo_button(ref, undos[0])])   # the newest Drop first
-        return send_photo(topic_dir / CONTACT_SHEET, caption, [*buttons, [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}], [HOME]])
+        caption += replaced_sheet_line(topic_dir)
+        sent = send_photo(topic_dir / CONTACT_SHEET, caption, [*buttons, [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}], [HOME]])
+        if sent:
+            db.set_setting(SHEET_SHOWN_KEY, topic_dir.name)
+        return sent
+
+    def replaced_sheet_line(topic_dir: Path) -> str:
+        """One review sheet is shown at a time (the navigator is one card: telegram-two-card-2026-10-29), so a
+        second sheet takes the first one's place. When that one's set still waits for review, the new sheet says
+        so, naming it, instead of dropping it silently (batch 2026-12-09)."""
+        before = db.get_setting(SHEET_SHOWN_KEY) or ""
+        if not before or before == topic_dir.name:
+            return ""
+        try:
+            other = _topic_asset_dir(assets_dir, before)
+            status = _photo_set_status(other)
+        except ValueError:
+            return ""
+        if not status or not status[0]:
+            return ""
+        count, reviewed, readiness = status
+        if readiness["ready"] or readiness["pending"] or reviewed or count < MIN_SCENE_IMAGES:
+            return ""   # approved, or past review: nothing of it is left waiting
+        return (f"\n↪ Shown in place of {html.escape(set_title(other))}, whose sheet still waits for your review: "
+                "🖼 Other topics opens it again.")
 
     def match_topic(topics, ref):
         """A topic by its /queue number or id (the single-topic commands' own rule)."""

@@ -49,6 +49,7 @@ class Jobs:
         self.db = db
         self.active = {}
         self.lock = threading.RLock()
+        self.slots = 2   # the executor's workers (telegram_bot._background), read again at each submit
 
     def _save(self, job):
         job["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -59,8 +60,22 @@ class Jobs:
                 AND json_valid(value) AND json_extract(value,'$.state') IN ('completed','cancelled','failed')
                 ORDER BY updated_at DESC LIMIT -1 OFFSET 200)""")
 
-    def submit(self, executor, title, work, complete, resource="", announce=None):
+    def ahead(self, job_id):
+        """How many jobs this one waits behind: those submitted before it that have not ended (running or queued)
+        while they fill every worker slot; 0 when it can start now. `self.active` keeps submission order."""
+        with self.lock:
+            earlier = []
+            for key in self.active:
+                if key == job_id:
+                    break
+                earlier.append(key)
+            return len(earlier) if len(earlier) >= self.slots else 0
+
+    def submit(self, executor, title, work, complete, resource="", announce=None, waiting=None):
+        """`announce(job)` draws its screen when it starts; `waiting(job, n)`, when every worker is busy, says it
+        waits behind n job(s) until then (the screen said only "Working…": batch 2026-12-09)."""
         from .process_state import identity
+        self.slots = getattr(executor, "_max_workers", self.slots)
         with self.lock:
             if len(self.active) >= 12:
                 raise ValueError("The job queue is full; wait for a job or cancel one in /jobs")
@@ -71,16 +86,18 @@ class Jobs:
             event = threading.Event()
             self.active[job["id"]] = (job, event)
             self._save(job)
+        drawn = threading.Lock()   # the waiting line never lands over the screen its start drew
 
         def run():
             result = None
             try:
                 with cancellable(event):
-                    if announce:
-                        announce(job)
-                    with self.lock:
-                        job["state"] = "running"
-                        self._save(job)
+                    with drawn:
+                        with self.lock:
+                            job["state"] = "running"
+                            self._save(job)
+                        if announce:
+                            announce(job)
                     result = work()
                 state = "completed"
             except JobCancelled:
@@ -112,6 +129,11 @@ class Jobs:
                 job["state"] = "failed"
                 self._save(job)
             raise
+        if waiting:
+            with drawn:
+                behind = self.ahead(job["id"]) if job["state"] == "queued" else 0
+                if behind:
+                    waiting(job, behind)
         return job["id"]
 
     def cancel(self, key):

@@ -298,6 +298,7 @@ def test_queue_buttons_pair_render_with_refresh_and_keep_pages_together(db, monk
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 30)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[4])
+    monkeypatch.setattr(db, "ranked_topics", lambda: [topics[4], *topics[:4], *topics[5:]])
     text, rows = make_command_handler(db, lambda: None, lambda: "")("qpage", "2")
     data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
     assert data[0] == ["qrender", "qrefresh"] and data[1] == ["qdoc"] and data[2] == ["qbump", "qdrop"]
@@ -517,13 +518,15 @@ def test_a_started_render_shows_progress_not_render_again(db, monkeypatch):
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 4)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[1])
+    monkeypatch.setattr(db, "ranked_topics", lambda: [topics[1], topics[2], topics[0]])
     h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: "🎬 Starting a run now.")
     text, rows = h("qrender", "#2")
     data = [b["callback_data"] for row in rows for b in row]
     assert "cprog:" in data and not any(d.startswith("qrender:") for d in data)
     assert "qdrop:t2" not in data                     # never the topic being made
-    bump = next(d for d in data if d.startswith("qbump:"))
-    assert "qdrop:" + bump.partition(":")[2] in data  # Drop pairs with Bump on the topic after it
+    # Drop on the topic production makes after it; Bump on the one after that (bumping the next one changes
+    # nothing: batch 2026-12-09, which replaced "Drop pairs with Bump on the topic after it")
+    assert "qdrop:t3" in data and "qbump:t1" in data
     assert "🔄 In production" in text and "⏳ Rendering #2 · progress" in [b["text"] for row in rows for b in row]
 
 

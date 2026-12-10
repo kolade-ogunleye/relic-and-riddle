@@ -62,7 +62,8 @@ def test_missing_unavailable_clean_and_found_are_four_answers_on_history_and_the
                    "card checks: not recorded"):
         assert answer in listing, answer
     assert control.health_line(db).endswith(
-        "card checks: 1 finding filed · 2 runs checked · unavailable in 1 · 1 without cards · 1 not recorded")
+        "card checks: 1 finding filed · 2 runs checked · unavailable in 1 · 1 without cards · 1 not recorded "
+        f"(#{db.run_key('run_old')})")   # the run named (batch 2026-12-09)
     stored = improve.audit_assessment(db, "run_found")
     assert (stored["attempt"], stored["rule_version"], stored["rules"]["placeholder_name"]) == (
         1, card_ledger.RULES_VERSION, "checked")

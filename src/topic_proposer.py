@@ -23,7 +23,19 @@ from .topic_store import serialized
 from .db import PipelineDatabase
 from .llm import claude_available, format_sources, research, structured_call, task as llm_task
 from .models import TopicProposal, TopicProposals
-from .topic_policy import VIRAL_TAG, intake_problems, readiness, sensitivity_note
+from .topic_policy import UNASSESSED, VIRAL_TAG, intake_problems, readiness, sensitivity_note
+
+
+class AssessedProposal(TopicProposal):
+    """The proposal the research model returns: its region and sensitivity are required in the call's schema, so
+    every proposal comes assessed (an optional field with a default was left out, and every card said "assessment
+    pending": batch 2026-12-09). A stored proposal without them still counts as unassessed (TopicProposal)."""
+    region_group: str
+    sensitivity: List[str]
+
+
+class AssessedProposals(TopicProposals):
+    topics: List[AssessedProposal]
 
 log = logging.getLogger(__name__)
 
@@ -132,14 +144,14 @@ def propose(db: PipelineDatabase, n: int = 3) -> List[TopicProposal]:
     proposals = None
     if use_claude:
         try:
-            proposals = structured_call(STRUCTURE_SYSTEM, struct_prompt, TopicProposals, effort="medium")
+            proposals = structured_call(STRUCTURE_SYSTEM, struct_prompt, AssessedProposals, effort="medium")
         except Exception as e:
             log.warning("Claude structured call failed (%s); trying Gemini fallback.", e)
             if not gemini.available():
                 raise
     checkpoint()
     if proposals is None:
-        proposals = gemini.structured(STRUCTURE_SYSTEM, struct_prompt, TopicProposals,
+        proposals = gemini.structured(STRUCTURE_SYSTEM, struct_prompt, AssessedProposals,
                                       thinking="medium")   # the effort the Claude path asks for (QF-99)
     def _norm_url(u: str) -> str:
         return (u or "").strip().rstrip("/").lower().replace("http://", "https://")
@@ -279,9 +291,15 @@ def proposal_text(p: TopicProposal) -> str:
     # QF-73: before Add, the card says whether the hook passes the opening rule, whether a concrete fact exists,
     # and why the subject needs care
     ready = readiness({"hook": p.hook, "key_facts": p.key_facts})
-    chip = sensitivity_note(p.model_dump())
+    chip = ("Sensitivity not assessed by the research step: it counts as sensitive (a clear day from other "
+            "sensitive topics) until its sensitivity is set in the topic bank" if UNASSESSED in p.sensitivity
+            else sensitivity_note(p.model_dump()))
+    from .script_engine import HOOK_PROBLEM, hook_problems
+    why = ((hook_problems(p.hook) or [""])[0].removeprefix(HOOK_PROBLEM).split(";")[0].rstrip(".")
+           if p.hook.strip() else "none given")
     checks = ("✅ Hook passes the opening rule" if ready["hook_passes"]
-              else "⚠️ Hook fails the opening rule: it is not passed to the writer") + "\n" + (
+              else f"ℹ️ Suggested hook not used ({why[:120]}): the writer writes the opening from the verified "
+                   "facts and checks it against the rule") + "\n" + (
         "✅ A key fact carries a number, a scale or a contrast" if ready["concrete_fact"]
         else "⚠️ No concrete fact (a number, a scale or a contrast): its first run relies on research to find one")
     return (f"<b>{e(p.title)}</b>\n📍 {e(loc)} · {e(p.sub_theme)}\n"

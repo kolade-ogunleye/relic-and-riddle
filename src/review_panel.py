@@ -58,9 +58,12 @@ REASON_SECONDS = 300                # the reason step restores itself after this
 REJECT_NOTE_SECONDS = 120           # a note after a Reject's reason can be typed this long
 INPUT_SECONDS = 600                 # Edit text and In my words wait this long (as today's /ask, 600 s)
 INPUT = "rvin"                      # the review panel's name in the bot's one armed input (awaiting_reply)
-TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures"}
+TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures", "cov": "Covers"}
+PICTURE_TABS = {"pic": "pictures", "cov": "covers"}   # the tabs drawn as photos: their record's list
 FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent (D-10)
-CURRENT_TAB = "✓ "   # the open tab's button (U-05: "• Posts" read unclear to the operator)
+# A tab's way back (batch 2026-12-09): the open tab is named in the head line (U-05's intent); a "✓ <tab>" button
+# beside Summary re-opened the same tab, so its tap changed nothing and read as broken
+BACK_TO_SUMMARY = "← Summary"
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx", "rvf"}
@@ -260,6 +263,18 @@ def side_by_side(images: list[Path], out: Path, height: int = 720) -> Path | Non
     except Exception as e:  # noqa: BLE001 - the illustration and its reference are then shown one after the other
         log.warning("Could not put the illustration beside its reference (%s): %s", out.name, e)
         return None
+
+
+def covers_of(payload: dict[str, Any], run_dir: Path, cover: Path) -> list[dict[str, Any]]:
+    """The Covers tab: the Reel's final cover and its profile-grid tile, the covers Approve posts (a documentary
+    posts its 16:9 thumbnail, which its video shows: none). The dashboard's Covers screen shows the same two."""
+    if payload.get("delivery_profile") == "deep_dive_16x9" or not cover.is_file():
+        return []
+    out = [{"path": str(cover), "caption": "Final cover · the Reel's cover"}]
+    grid = run_dir / "thumbnail_profile_grid.jpg"
+    if grid.is_file():
+        out.append({"path": str(grid), "caption": "Profile-grid tile · how the Reel shows in the profile grid"})
+    return out
 
 
 def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
@@ -471,9 +486,11 @@ class ReviewPanel:
             posted = {"error": f"{type(e).__name__}: {e}"}
         old = self.record(run_id) or {}
         same_video = video_hash == old.get("video_hash")
-        known = {p.get("sha256"): p.get("id") for p in old.get("pictures") or [] if p.get("sha256")}
+        known = {p.get("sha256"): p.get("id") for p in (old.get("pictures") or []) + (old.get("covers") or [])
+                 if p.get("sha256")}
         pictures = pictures_of(payload, root)
-        for picture in pictures:
+        covers = covers_of(payload, root, thumbnail_path)
+        for picture in pictures + covers:
             path = Path(picture["path"])
             relative = path.resolve().relative_to(root).as_posix() if path.resolve().is_relative_to(root) else None
             digest = assets.get(relative) or sha256_file(path)
@@ -484,7 +501,8 @@ class ReviewPanel:
             "video_id": old.get("video_id") if same_video else None,
             "cover": str(thumbnail_path), "cover_hash": cover_hash,
             "cover_id": old.get("cover_id") if same_video and cover_hash == old.get("cover_hash") else None,
-            "pictures": pictures, "fingerprint": delivery.fingerprint, "width_height": _dims(video_path)}
+            "pictures": pictures, "covers": covers, "fingerprint": delivery.fingerprint,
+            "width_height": _dims(video_path)}
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             pending = conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
@@ -634,22 +652,21 @@ class ReviewPanel:
         if face in ("carwait", "car"):
             return self._carousel_face(view, index, total, key, title, record, notice)
         pager_row = self._review_pager(index, total, pager)
-        if tab == "pic":
-            pictures = record.get("pictures") or []
+        if tab in PICTURE_TABS:
+            pictures = record.get(PICTURE_TABS[tab]) or []
             if not pictures:
                 tab = "sum"
             else:
                 n = max(1, min(int(view.get("sub") or 1), len(pictures)))
                 pic = pictures[n - 1]
-                head = self._head(index, total, "pic", f" {n} of {len(pictures)}")
+                head = self._head(index, total, tab, f" {n} of {len(pictures)}")
                 head += f"\nRun #{key} · "
                 caption = f"{head}{pic.get('caption') or ''}{notice}"
                 if visible_len(caption) > CAPTION_LIMIT:
                     caption = f"{head}{_e(_split_words(re.sub('<[^>]+>', '', pic.get('caption') or ''), ROOM - 80)[0])}…"
                 from .notifications import pager_row as arrows
                 rows = [arrows(n, len(pictures), lambda p: f"rvi:{key}:{p}")]
-                rows.append([{"text": CURRENT_TAB + TABS["pic"], "callback_data": f"rvt:{key}:pic"},
-                             {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
+                rows.append([{"text": BACK_TO_SUMMARY, "callback_data": f"rvt:{key}:sum"}])
                 return caption, [r for r in rows if r], {**pic, "n": n}
         if tab == "sum":
             return self._summary(view, index, total, key, title, payload, evidence, record, pager_row, notice)
@@ -659,8 +676,7 @@ class ReviewPanel:
         caption = f"{head}\n{title}\n\n{pages[n - 1]}{notice}"
         from .notifications import pager_row as arrows
         rows = [arrows(n, len(pages), lambda p: f"rvi:{key}:{p}")] if len(pages) > 1 else []
-        rows.append([{"text": CURRENT_TAB + TABS[tab], "callback_data": f"rvt:{key}:{tab}"},
-                     {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
+        rows.append([{"text": BACK_TO_SUMMARY, "callback_data": f"rvt:{key}:sum"}])
         if tab == "pst" and posted.get("error"):
             rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
         if tab == "chk" and evidence.blockers and evidence.report is not None and not posted.get("error"):
@@ -860,7 +876,12 @@ class ReviewPanel:
             rows.append([{"text": "Approve & post", "style": "success", "callback_data": f"rva:{key}"}])
         rows.append([{"text": "Edit text", "callback_data": f"rve:{key}"},
                      {"text": "Regenerate", "callback_data": f"rvg:{key}"}])
-        covers = [] if payload.get("delivery_profile") == "deep_dive_16x9" else [{"text": "🎨 Covers", "callback_data": f"ccov:{key}"}]
+        # 🎨 Covers opens in this panel, where the operator is looking (batch 2026-12-09: drawn in the dashboard
+        # above, nothing changed in view and the tap read as dead); a review delivered before the panel recorded
+        # its covers still opens the dashboard's Covers screen
+        covers = ([] if payload.get("delivery_profile") == "deep_dive_16x9"
+                  else [{"text": "🎨 Covers", "callback_data": f"rvt:{key}:cov"}] if record.get("covers")
+                  else [{"text": "🎨 Covers", "callback_data": f"ccov:{key}"}])
         rows.append(covers + [{"text": "Reject", "style": "danger", "callback_data": f"rvr:{key}"}])
         rows.append([{"text": "Script", "callback_data": f"rvt:{key}:scr"}]
                     + ([] if posted.get("error") else [{"text": "Posts", "callback_data": f"rvt:{key}:pst"}]))
@@ -1089,7 +1110,8 @@ class ReviewPanel:
         if picture is not None:
             sizes = result.get("photo") or []
             if sizes and "photo" in sent:
-                for p in (record.get("pictures") or []) + ((record.get("carousel") or {}).get("pages") or []):
+                for p in ((record.get("pictures") or []) + (record.get("covers") or [])
+                          + ((record.get("carousel") or {}).get("pages") or [])):
                     if p.get("sha256") == picture["sha256"]:
                         p["id"] = sizes[-1].get("file_id")
                 handles = (sizes[-1].get("file_id"), sizes[-1].get("file_unique_id"))
@@ -1841,7 +1863,7 @@ class ReviewPanel:
                 self.draw(view=view)
             elif action == "rvi":
                 view.update(sub=int(arg) if arg.isdigit() else 1, opened=self.clock(), notice=None)
-                self.draw(view=view, media=view.get("tab") == "pic")
+                self.draw(view=view, media=view.get("tab") in PICTURE_TABS)
             elif action == "rvx":
                 if arg.isdigit() and view.get("face") == "car" and view.get("run") == run_id:
                     view.update(sub=int(arg), opened=self.clock(), notice=None)   # a page of the preview shown
@@ -1955,7 +1977,7 @@ class ReviewPanel:
                 view.update(face=None, input=None, notice=None, edit_from=None)
                 if came:   # D-10: Edit text's Cancel goes back to the tab it was tapped on (Summary)
                     view.update(tab=came[0], sub=came[1])
-                self.draw(view=view, media=view.get("tab") == "pic")
+                self.draw(view=view, media=view.get("tab") in PICTURE_TABS)
                 self._drop_full_caption()
                 answer = "Cancelled"
         except self._ApprovalHeld as held:

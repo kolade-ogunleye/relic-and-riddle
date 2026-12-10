@@ -3315,6 +3315,7 @@ class PipelineCoordinator:
         script, and a short take's extension (_extend_short_take), take the same path."""
         from src.fact_evidence import current_fact_review
         if not current_fact_review(payload):
+            self._script_progress(topic, run_id, "Final fact check")
             try:
                 self._verify_final_copy(payload, topic)
             except ValueError as exc:
@@ -3555,23 +3556,36 @@ class PipelineCoordinator:
         asks, asks_why = engagement_learning.for_run(self.db, run_id)   # share line and caption question forms
         topic = {**topic, "hook_form": hook_form, "engagement_forms": asks}
 
-        def show(text: str) -> None:  # step 1 is long; the card says which draft it is on
-            if getattr(self, "progress_msg_id", None):
-                self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, text)
+        revision, claims = 0, findings_count(revision_notes)   # claims: those the latest rejection names
+        revising = bool(revision_notes and payload)   # a script asked to be revised (its notes given)
+
+        def stage() -> str:   # the draft being made, numbered as the fact checks number it
+            named = f"Revising draft {revision}" if revision else "Revising the script" if revising else "Writing draft 1"
+            return named + (f" ({claims} claim{'s' * (claims != 1)})" if claims and (revision or revising) else "")
+
+        def show(text: str) -> None:  # step 1 is long; the card names the sub-step it is on (batch 2026-12-09)
+            # The engine counts its own attempts at each draft ("Writing draft 2 of 3" is attempt 2 of draft 1):
+            # they are shown as attempts of the draft the fact checks number, the claims count kept beside them
+            attempt = re.match(r"(?:Writing draft|Draft) (\d+ of \d+)( rejected .*)?$", text)
+            self._script_progress(topic, run_id, f"{stage()} · attempt {attempt[1]}{attempt[2] or ''}"
+                                  if attempt else text)
         self.script_engine.progress = show
         self.script_engine.length_run = run_id  # its drafts' length window is this run's (script_engine)
         earlier: List[str] = []  # every draft's rejection, so a later draft can't restate one in new words
         drafts, structural = 0, []  # every draft written, the engine's own structural rejections included
         for revision in range(MAX_FACT_REVISIONS + 1):
             self._check_cancel(run_id)
+            if revision_notes and payload:
+                show(stage())
             payload = self.script_engine.generate_script(topic, revision_notes=revision_notes, previous=payload)
             drafts += getattr(self.script_engine, "last_drafts", 0) or 1
             structural += list(getattr(self.script_engine, "last_draft_problems", None) or [])
+            show(f"Fact check of draft {revision + 1}")
             passed, payload, notes = self.script_engine.verify_claims(payload, topic=topic, allow_unreviewed_curated=dry_run)
             log.info("Guardrail (draft %d): %s", revision + 1, notes)
             if passed or payload.get("origin") not in ("claude", "gemini-free"):
                 break
-            revision_notes = with_earlier_rejections(notes, earlier)
+            revision_notes, claims = with_earlier_rejections(notes, earlier), findings_count(notes)
             earlier.append(notes)
         if not passed and payload.get("origin") in ("claude", "gemini-free"):
             # The last draft failed on a sentence or two the checker quoted: those are taken out (never
@@ -3582,6 +3596,8 @@ class PipelineCoordinator:
                 log.info("Last draft blocked on %d sentence(s); checking it without them: %s",
                          len(trimmed["trimmed_sentences"]), " | ".join(trimmed["trimmed_sentences"])[:300])
                 self._check_cancel(run_id)
+                show(f"Fact check of draft {revision + 1} without its {len(trimmed['trimmed_sentences'])} "
+                     "blocked sentence(s)")
                 t_passed, t_payload, t_notes = self.script_engine.verify_claims(
                     trimmed, topic=topic, allow_unreviewed_curated=dry_run)
                 log.info("Guardrail (draft %d without the blocked sentences): %s", revision + 1, t_notes)
@@ -3614,6 +3630,7 @@ class PipelineCoordinator:
         if (passed and hook_form and written and written != hook_form
                 and payload.get("origin") in ("claude", "gemini-free")):
             revised = False
+            show("Revising the opening line to the asked hook form")
             try:
                 retry = self.script_engine.generate_script(
                     topic, revision_notes=hook_learning.revision_note(hook_form, payload.get("hook_sentence", "")),
@@ -3681,6 +3698,14 @@ class PipelineCoordinator:
         if not passed:
             raise RuntimeError(f"Script rejected by guardrail: {notes}")
         return payload
+
+    def _script_progress(self, topic, run_id: str, text: str) -> None:
+        """Step 1's sub-step on the run's progress card ("Revising draft 1 (5 claims)", "Final fact check")."""
+        if getattr(self, "progress_msg_id", None):
+            try:
+                self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, text)
+            except Exception as e:  # noqa: BLE001 - the card is a courtesy: it never stops the run
+                log.debug("Progress card not updated: %s", e)
 
     def _verify_final_copy(self, payload, topic):
         from src.fact_evidence import current_fact_review
@@ -6933,6 +6958,15 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
     return line + ", carousel slides: 0"
 
 
+_FINDINGS = re.compile(r"(\d+) (?:untraceable|blocking) claim\(s\)")
+
+
+def findings_count(notes: str) -> int:
+    """How many claims a rejection names (the fact checkers' "N untraceable/blocking claim(s)"), for the progress
+    card; 0 when it names none (a structural rejection)."""
+    return sum(int(n) for n in _FINDINGS.findall(notes or ""))
+
+
 def with_earlier_rejections(notes: str, earlier: List[str]) -> str:
     """This draft's findings, plus every earlier draft's, as claims never to restate. Each revision saw
     only the latest findings, and the same unsupported premise came back reworded in each draft until
@@ -7979,6 +8013,36 @@ def review_hand_off_at(db: PipelineDatabase, hand_off: bool) -> float | None:
     return daily_hand_off_at(db)
 
 
+def review_holding_slot(db: PipelineDatabase) -> str | None:
+    """The review the production lease names (review_wait_lease: its worker waits on that decision), None while a
+    run is being made or when the lease names none. Never read from the runs: an undecided review the lease does not
+    name holds nothing (the slot is held after Approve while publishing, at a worker's start, or by the next worker
+    once the wait hands off), and naming it sent the operator to decide a review that frees nothing."""
+    progress = db.get_active_progress() if hasattr(db, "get_active_progress") else None
+    if progress and progress.get("run_id"):
+        return None
+    try:
+        lease = json.loads(db.get_setting("busy:" + PRODUCTION_LEASE) or "{}")
+    except (TypeError, ValueError):
+        lease = {}
+    return (lease.get("review") or None) if isinstance(lease, dict) else None
+
+
+def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:
+    """/produce (or Render) refused because the production slot is taken (batch 2026-12-09): a worker waiting on a
+    review holds it as a run being made does, and the bare "already in progress" sent the operator looking for a
+    run that was not there. Names the review and how to free the slot. run_lock itself is unchanged."""
+    waiting = review_holding_slot(db)
+    if waiting:
+        run = db.get_run(waiting) or {}
+        title = (run.get("script_payload") or {}).get("title") or db.run_label(waiting)
+        return (f"Nothing new was started: run #{db.run_key(waiting)} “{html.escape(title)}” is waiting for your "
+                "review, and the production run that made it stays open until you decide: it already holds the one "
+                "production slot. Decide it on its review card; the slot frees once that run finishes.")
+    return (f"A production run is already in progress{f' (PID {pid})' if pid else ''}. Watch Telegram for progress "
+            "updates.")
+
+
 @contextlib.contextmanager
 def review_wait_lease(db: PipelineDatabase, run_id: str):
     """While the daemon's production worker only waits on a human review, its lease names that review, so the release
@@ -8957,9 +9021,7 @@ def main(argv=None) -> int:
                     run_ref = queued_run_id(entry)
                     return queued_reply(db, run_ref) if run_ref else notifications.Outcome(
                         "🎬 Queued: it starts when the current run finishes.", done=True)
-                pid_info = f" (PID {worker_proc.pid})" if worker_proc else ""
-                return notifications.Outcome(f"A production run is already in progress{pid_info}. Watch Telegram "
-                                             "for progress updates.", done=False)
+                return notifications.Outcome(busy_reply(db, worker_proc.pid if worker_proc else None), done=False)
 
             def monitor_worker(proc, attempt, limits, result_path, started_at):
                 deadline, hard_stop = limits  # seconds: the worker's deadline, and that plus its grace
@@ -9078,7 +9140,7 @@ def main(argv=None) -> int:
             cleanly, i.e. after your decision."""
             def busy() -> str | None:
                 if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
-                    return "A production run is already in progress. Watch Telegram for progress updates."
+                    return busy_reply(db, worker_proc.pid if worker_proc else None)
                 return None
             return reserve_batch(db, n, lambda: launch_worker(batch=True), busy)
 
@@ -9326,7 +9388,9 @@ def main(argv=None) -> int:
 
         def produce_batch(n: int) -> str:
             def busy() -> str | None:
-                return "A run is already in progress." if run_lock.locked() or batch_starting.is_set() else None
+                if run_lock.locked():
+                    return busy_reply(coordinator.db)
+                return "A run is already in progress." if batch_starting.is_set() else None
 
             def launch() -> str:
                 # Set before the run is scheduled (the scheduler may start it at once, and its clear must come after

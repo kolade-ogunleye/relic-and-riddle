@@ -20,7 +20,7 @@ import requests
 from PIL import Image, ImageOps
 
 from . import config  # every setting is read once, in config (COMMONS_CONTACT came out empty when read here first)
-from .credits import license_allowed, normalize, sanitise_credit_text
+from .credits import license_allowed, names_any, normalize, sanitise_credit_text
 
 log = logging.getLogger(__name__)
 
@@ -679,7 +679,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
     Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview."""
     keywords = [normalize(k) for k in keywords]
     for page in pages:
-        if keywords and not any(k in normalize(page["title"]) for k in keywords):
+        if keywords and not names_any(normalize(page["title"]), keywords):
             continue
         info = (page.get("imageinfo") or [{}])[0]
         meta = info.get("extmetadata", {})

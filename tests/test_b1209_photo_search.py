@@ -12,6 +12,7 @@ import pytest
 
 from src import commons
 from src import photo_queries as pq
+from src.credits import names_any
 
 QIN = {"id": "Q910180", "labels": {"en": {"value": "Mausoleum of Qin Shi Huang"}, "zh": {"value": "秦始皇陵"}},
        "aliases": {"en": [{"value": "Qinshihuang Ling"}, {"value": "Mausoleum of the First Qin Emperor"}]},
@@ -112,6 +113,8 @@ def test_a_common_word_is_specific_only_as_a_proper_name_of_the_subject():
     # review F3: hyphens and apostrophes kept as commons.normalize keeps them in the titles
     ("Mont-Saint-Michel", ("", "Normandy", "France"), "mont-saint-michel"),
     ("Xi'an City Wall", ("Xi'an", "Shaanxi", "China"), "xi'an city wall"),
+    # review R2-5: an apostrophe inside a word keeps it one word, never "fortifications of xi" (+ "an", an article)
+    ("Fortifications of Xi'an", ("Xi'an", "Shaanxi", "China"), "fortifications of xi'an"),
 ])
 def test_a_names_core(name, setting, core):
     words = pq.setting_words(*setting)
@@ -157,7 +160,7 @@ def test_a_proposal_of_setting_words_alone_is_dropped_unless_the_subjects_own_na
 
 @pytest.mark.parametrize("city, places, town", [
     ("Meybod", ("Meybod", "Yazd", "Iran"), {"meybod"}),
-    ("Xi'an", ("Xi'an", "Shaanxi Province", "China"), {"xi", "an"}),
+    ("Xi'an", ("Xi'an", "Shaanxi Province", "China"), {"xi'an", "xian", "xi", "an"}),   # one word, and its folds
     ("Pushkin", ("Pushkin", "Pushkin", "Russia"), set()),          # a "city" that is its region too
     ("Karnataka", ("Karnataka", "Karnataka", "India"), set()),
     ("Mexico City", ("Mexico City", "", "Mexico"), {"city"}),      # never its country's word ("city" is generic)
@@ -316,8 +319,9 @@ def respecced():
 
 
 def test_the_approved_sets_are_still_admitted(respecced):
-    admitted = {slug: sum(any(commons.normalize(k) in commons.normalize(title) for k in respecced[slug]["keywords"])
-                          for title in topic["kept"]) for slug, topic in SETS.items()}
+    keywords = {slug: [commons.normalize(k) for k in spec["keywords"]] for slug, spec in respecced.items()}
+    admitted = {slug: sum(names_any(commons.normalize(title), keywords[slug]) for title in topic["kept"])
+                for slug, topic in SETS.items()}
     kept = sum(len(t["kept"]) for t in SETS.values())
     assert (len(SETS), kept) == (23, 304)
     assert sum(admitted.values()) >= 0.9 * kept
@@ -330,7 +334,72 @@ def test_no_keyword_of_the_approved_sets_is_one_common_word(respecced):
     for slug, topic in SETS.items():
         names = [topic["wikipedia_title"]] + [e.get("labels", {}).get("en", {}).get("value", "")
                                               for a in topic["wikidata"].values() for e in a["entities"].values()]
-        proper = pq.proper_words([*names, *topic["queries"]])
+        proper = pq.proper_words(names, topic["queries"])
         for keyword in respecced[slug]["keywords"]:
             assert not pq.common_word(keyword, proper), (slug, keyword)
             assert keyword not in {"mechanism", "lines", "underground", "steel", "concrete", "roman", "bronze"}
+
+
+# ------------------------------------------------------------------ L5b: the round 2 review's follow-ups
+def test_a_searchs_first_word_is_no_proper_name_unless_a_name_follows_it():
+    # review R2-1: "Steel blade Damascus pattern" capitalises "Steel" as every sentence does
+    setting = pq.setting_words("Damascus", "Levant", "Syria")
+    assert pq.subject_keywords(["damascus steel", "steel", "mechanism"], ["Damascus steel"], setting,
+                               queries=["Steel blade Damascus pattern", "Mechanism fragment"]) == ["damascus steel"]
+    assert pq.proper_words([], ["Steel blade Damascus pattern"]) == {"damascus"}
+    # ... while a run of names keeps its first word a name (the Roman concrete set's Pantheon, 20/20 below)
+    assert pq.subject_keywords(["pantheon", "caesarea", "portus"], ["Roman concrete"],
+                               pq.setting_words("Rome", "Lazio", "Italy"),
+                               queries=["Pantheon Rome dome interior", "Caesarea Maritima harbour",
+                                        "Portus Roman harbour"]) == ["roman concrete", "pantheon", "caesarea", "portus"]
+    assert pq.proper_words([], ["Pantheon Rome dome interior", "dome of the Pantheon"]) >= {"pantheon", "rome"}
+
+
+@pytest.mark.parametrize("part, names", [
+    ("steel", False), ("wrought iron", False), ("gold leaf", False), ("monkey", False),   # materials, common things
+    ("Terracotta Army", True), ("Nazca hummingbird", True), ("Hofrat Ouadane", True), ("hummingbird", True),
+])
+def test_a_part_names_one_thing_of_its_own(part, names):
+    # review R2-4: a part is searched and keyed only when it names one thing (never a material, single or not)
+    assert pq.naming_part(part) is names
+
+
+def test_a_material_part_is_neither_searched_nor_a_keyword(wikidata):
+    calls, answers = wikidata
+    steel = {"id": "Q1033855", "labels": {"en": {"value": "Damascus steel"}}, "claims": {
+        "P527": [{"mainsnak": {"datavalue": {"value": {"id": i}}}} for i in ("Q11427", "Q1366389")]}}
+    answers["Damascus steel"] = {"entities": {"Q1033855": steel}}
+    answers["ids:Q11427|Q1366389"] = {"entities": {
+        "Q11427": {"id": "Q11427", "labels": {"en": {"value": "steel"}}},
+        "Q1366389": {"id": "Q1366389", "labels": {"en": {"value": "wrought iron"}}}}}
+    spec = pq.new_topic_spec({"queries": ["Damascus steel blade"], "keywords": []}, wikipedia_title="Damascus steel",
+                             places=("Damascus", "Levant", "Syria"), city="Damascus")
+    assert calls[1]["ids"] == "Q11427|Q1366389"
+    assert not {"steel", "wrought iron"} & {q.casefold() for q in spec["queries"]}
+    assert spec["keywords"] == ["damascus steel"]
+
+
+@pytest.mark.parametrize("keyword, title, admitted", [
+    ("xi an", "File:Xi'an City Wall south gate.jpg", True),             # review R2-2: folded alike on both sides
+    ("xi an", "File:Xi\u2019an bell tower.jpg", True),
+    ("xi'an city wall", "File:Xian city wall at night.jpg", True),
+    ("xi'an city wall", "File:Xi an city wall.jpg", True),
+    ("mont-saint-michel", "File:Mont Saint Michel from the bay.jpg", True),
+    ("xi an", "File:Xianyang museum.jpg", False),                      # never another word
+    ("xi'an", "File:Xianyang museum.jpg", True),                       # ... as the plain test already admitted
+    ("antikythera", "File:Antikythera fragment A.jpg", True),
+    ("dromon", "File:Galley at sea.jpg", False),
+])
+def test_a_keyword_matches_a_title_with_hyphens_and_apostrophes_folded(keyword, title, admitted):
+    assert names_any(commons.normalize(title), [keyword]) is admitted
+
+
+def test_the_candidates_and_the_museums_fold_alike():
+    from src import museum_sources
+    page = {"title": "File:Xi'an City Wall south gate.jpg", "imageinfo": [{
+        "width": 3000, "height": 2500, "size": 2_000_000, "mime": "image/jpeg",
+        "url": "https://upload.wikimedia.org/fixture.jpg", "extmetadata": {"LicenseShortName": {"value": "CC0"}}}]}
+    assert [c["title"] for c in commons.candidates([page], ["xi an"])] == [page["title"]]
+    assert museum_sources._names_subject({"title": "Model of the Xian city wall", "description": ""},
+                                         ["xi'an city wall"])
+    assert not museum_sources._names_subject({"title": "Xianyang bronze", "description": ""}, ["xi an"])

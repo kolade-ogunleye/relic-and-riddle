@@ -228,7 +228,7 @@ PARTS_SEARCHED = 2
 # "trepanning" -> "trepan" admits "trepanned skull"); a stem keeps STEM_MIN letters and is no common word.
 STEM_SUFFIXES = ("ations", "ation", "ings", "ing", "ons", "on", "ed", "es", "a", "s")
 STEM_MIN = 6
-_WORD = re.compile(r"[^\W_]+")
+_WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)*")   # "xi'an" one word (review R2-5): never "xi" + "an"
 
 
 @lru_cache(maxsize=1)
@@ -270,9 +270,20 @@ def _unspaced(word: str) -> bool:
     return any(ord(ch) >= 0x2E80 for ch in word)
 
 
-def proper_words(names: list[str]) -> frozenset:
-    """The words capitalised in the subject's own names (Antikythera, Damascus): its names, never common words."""
-    return frozenset(_norm(w) for n in names for w in re.findall(r"[^\W\d_]+", n or "") if w[:1].isupper())
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*")
+
+
+def proper_words(names: list[str], queries: list[str] = ()) -> frozenset:
+    """The words capitalised in the subject's own names (Antikythera, Damascus) and in its proposed `queries`: its
+    names, never common words. A query's first word is capitalised as every sentence's is (review R2-1: "Steel blade
+    Damascus pattern" names no "steel"): it counts only when the word after it is capitalised too, a run of names
+    ("Pantheon Rome dome interior", "Caesarea Maritima harbour"), or when it is capitalised elsewhere."""
+    words = [w for n in names for w in _NAME_WORD.findall(n or "") if w[:1].isupper()]
+    for query in queries:
+        found = _NAME_WORD.findall(query or "")
+        words += [w for i, w in enumerate(found) if w[:1].isupper()
+                  and (i > 0 or (len(found) > 1 and found[1][:1].isupper()))]
+    return frozenset(_norm(w) for w in words)
 
 
 def common_word(keyword: str, proper: frozenset = frozenset()) -> bool:
@@ -339,7 +350,7 @@ def subject_keywords(proposed: list[str], names: list[str], setting: frozenset =
     another adds nothing (the title test is a substring test) and is dropped. When no name has a core: the first
     name, whole."""
     names = [n for n in names if _words(n)]
-    proper = proper_words([*names, *queries])
+    proper = proper_words(names, queries)
     named = frozenset(w for n in names for w in _words(n))   # a place word of its own name names it
     cores = [keyword_core(n, setting, proper) for n in names]
     found = [k for c in cores for k in (c, stem(c))] + [
@@ -354,7 +365,9 @@ def setting_words(*places: str) -> frozenset:
     """The words of the places a subject stands in (its city, region, country): a keyword of these (and generic
     words) alone names every other file of the place ("china" for the Great Wall of China). A setting word inside
     the subject's own name stays in it ("Antikythera mechanism")."""
-    return frozenset(w for place in places for w in _words(place))
+    words = [w for place in places for w in _words(place)]
+    return frozenset([*words, *(f for w in words if "'" in w or "\u2019" in w
+                                for f in (re.sub("['\u2019]", "", w), *re.split("['\u2019]", w)))])
 
 
 def town_words(city: str, places: tuple = ()) -> frozenset:
@@ -418,6 +431,15 @@ def subject_names(title: str) -> dict:
     return out
 
 
+def naming_part(part: str, setting: frozenset = frozenset()) -> bool:
+    """Whether a part of the subject (Wikidata P527) names one thing of its own (review R2-4): its core is specific
+    and is not made of common words alone unless they are a name ("Terracotta Army", "Nazca hummingbird" yes;
+    "steel", "wrought iron", "gold leaf": materials, never)."""
+    proper = proper_words([part])
+    core = keyword_core(part, setting, proper)
+    return bool(core) and not all(w in common_words() and w not in proper for w in _words(core))
+
+
 def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), city: str = "") -> dict:
     """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
     subject's bare name and its native and official names (subject_names), then the searches proposed; its title
@@ -429,7 +451,7 @@ def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), ci
     found = subject_names(page) if page else {}
     native = found.get("native") or []
     names = list(dict.fromkeys(n for n in [found.get("label", ""), page, *[t for t, _ in native]] if n))[:NAMES_MAX]
-    parts = list(found.get("parts") or [])[:PARTS_MAX]
+    parts = [p for p in found.get("parts") or [] if naming_part(p, setting_words(*places))][:PARTS_MAX]
     queries: dict[str, str] = {}
     for q in [*names, *parts[:PARTS_SEARCHED], *spec.get("queries", [])]:
         q = " ".join(str(q or "").split())

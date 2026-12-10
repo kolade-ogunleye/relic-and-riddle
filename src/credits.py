@@ -1539,6 +1539,22 @@ def normalize(text: str) -> str:
     return "".join(ch for ch in text if not unicodedata.combining(ch)).replace("_", " ").lower()
 
 
+_JOINERS = re.compile(r"[-'’]")   # hyphens and apostrophes: "Xi'an", "Xi’an", "Xi an", "Xian" one name
+
+
+def _folds(text: str) -> tuple[str, str, str]:
+    """`text` as written, with its hyphens and apostrophes as spaces, and without them (spaces collapsed)."""
+    return text, " ".join(_JOINERS.sub(" ", text).split()), " ".join(_JOINERS.sub("", text).split())
+
+
+def names_any(text: str, keywords: list[str]) -> bool:
+    """Whether `text` contains a keyword, both normalized: as written, or with hyphens and apostrophes folded the
+    same way on both sides (review R2-2: a keyword "xi an" names "Xi'an City Wall", a keyword "xi'an city wall"
+    names "Xian city wall"). Folding only ever adds a match of the same words."""
+    title = _folds(text)
+    return any(k in title[0] or ((f := _folds(k))[2] and (f[1] in title[1] or f[2] in title[2])) for k in keywords)
+
+
 def _present_images(topic_dir, images):
     return [row for row in images if row.get("file") and (topic_dir / row["file"]).is_file()]
 

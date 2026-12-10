@@ -50,7 +50,7 @@ import requests
 
 from . import config
 from .commons import PLAIN_HEADERS as HEADERS   # no contact: these services do not ask for one
-from .credits import normalize
+from .credits import names_any, normalize
 from .image_rights import basis, public_domain, recorded_basis_ok
 from .source_policy import blocked_source
 
@@ -488,7 +488,7 @@ def extra_sources() -> tuple:
 
 def _names_subject(cand: Dict, kws: List[str]) -> bool:
     text = normalize(f"{cand.get('title', '')} {cand.get('description', '')} {' '.join(cand.get('categories') or [])}")
-    return not kws or any(k in text for k in kws)
+    return not kws or names_any(text, kws)   # hyphens and apostrophes folded alike on both sides (review R2-2)
 
 
 # ------------------------------------------------------------------ resting a failed source, one summary per fetch

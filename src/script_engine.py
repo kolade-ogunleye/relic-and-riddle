@@ -1645,8 +1645,8 @@ def sheet_place_names(topic: dict[str, Any] | None, sheet: dict[str, Any] | None
     names = place_names(topic)
     if sheet is None:
         return names
-    said = _folded(" ".join(f"{f.get('statement') or ''} {f.get('hedge') or ''}" for f in sheet.get("facts") or []))
-    return [n for n in names if _folded(n) in said]
+    said = SheetWords(sheet)   # the same words and matching as the name check (off_sheet_names): D and E agree
+    return [n for n in names if said.says(n)]
 
 
 def _resolved_sheet(sheet: Any) -> dict[str, Any] | None:
@@ -1723,25 +1723,48 @@ def _draft_names(text: str) -> list[str]:
     return out
 
 
+class SheetWords:
+    """What a verified sheet says, as words: every fact's statement and hedge and every evidence quote, plus `extra`
+    texts. A name is said when the sheet says it as written, or says every word of it in some form: a long word by
+    its stem ("Belgium's first museum" of "the first Belgian museum"), a plural ("World Wars" of "World War I and
+    World War II"), a people or language of a place ("Greece" of "the Greek island", "Iran" of "Iranian"). "Xi'an" is
+    not said by a sheet that says "an" and "Xianyan": "xi" is in no form a word of it."""
+
+    def __init__(self, sheet: dict[str, Any], extra: list[str] | tuple[str, ...] = ()):
+        said = list(extra)
+        for f in sheet.get("facts") or []:
+            said += [f.get("statement") or "", f.get("hedge") or ""]
+            said += [e.get("quote") or "" for e in f.get("evidence") or []]
+        self.corpus = _folded(" ".join(said))
+        self.known = set(self.corpus.split())
+
+    def says(self, name: str) -> bool:
+        from .topic_subject import same_word
+        folded = _folded(name)
+        return folded in self.corpus or all(w in self.known or any(same_word(w, k) for k in self.known)
+                                            for w in folded.split())
+
+
+# Common nouns English capitalises that name no place, person or thing a fact must state ("formations on Earth"),
+# and the calendar's names (a date is the fact checkers' to trace, never a name).
+_COMMON_CAPITALISED = {"earth", "sun", "moon", "sky", "heaven", "heavens", "hell", "god", "gods", "nature", "universe",
+                       "mother nature", "january", "february", "march", "april", "may", "june", "july", "august",
+                       "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday",
+                       "friday", "saturday", "sunday"}
+
+
 def off_sheet_names(text: str, sheet: dict[str, Any] | None, topic: dict[str, Any] | None) -> list[str]:
-    """The names `text` says that the verified sheet does not: in no fact's statement or hedge, no evidence quote and
-    not the topic's title (the topic's location record is not a fact)."""
+    """The names `text` says that the verified sheet does not (SheetWords): in no fact's statement or hedge, no
+    evidence quote, not the topic's title, and not the country or region of its location (where the site is, which
+    the fact checkers accept; the site's own name and its town are not: #43's "Mount Li" and "Xi'an"). A lone common
+    noun English capitalises (_COMMON_CAPITALISED) is no name."""
     if not (sheet or {}).get("facts"):
         return []
-    said = [(topic or {}).get("title") or ""]
-    for f in sheet["facts"]:
-        said += [f.get("statement") or "", f.get("hedge") or ""]
-        said += [e.get("quote") or "" for e in f.get("evidence") or []]
-    from .topic_subject import matches
-    corpus = _folded(" ".join(said))
-    known = set(corpus.split())
-
-    def on_sheet(name: str) -> bool:
-        # the name as written, or every word of it, a long one by its stem ("Belgium's first museum" of "the first
-        # Belgian museum"); "Xi'an" is not, though "an" is a word of it
-        return _folded(name) in corpus or all(w in known or any(matches(w, k) for k in known)
-                                              for w in _folded(name).split())
-    return list(dict.fromkeys(n for n in _draft_names(text) if not on_sheet(n)))
+    loc = (topic or {}).get("location") or {}
+    said = SheetWords(sheet, [(topic or {}).get("title") or "", str(loc.get("country") or ""),
+                              str(loc.get("region") or "")])
+    return list(dict.fromkeys(n for n in _draft_names(text)
+                              if _folded(n).strip() not in _COMMON_CAPITALISED and not said.says(n)))
 
 
 def off_sheet_problems(pkg: ScriptPackage, sheet: Any = _UNSET_SHEET, topic: dict[str, Any] | None = None
@@ -3259,8 +3282,10 @@ def _length_edit_fixes(problem: str) -> bool:
     """A fault the length edit path fixes without a rewrite: the spoken length, a repeated phrase (the same edit
     rewords it), the hook or the payoff (the opening edit after it, _fit_length_by_editing). Before QF-14 the hook was
     advisory here; counted as blocking without this, a long draft with a long first sentence cost a full rewrite, and
-    so would a long draft with a payoff fault (QF-15)."""
-    return "when spoken" in problem or problem.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM))
+    so would a long draft with a payoff fault (QF-15). A name off the verified sheet (L2) gets its own short edit
+    after the length edit, on the fitted words (_fit_length_by_editing -> _narrow_edits): never a rewrite."""
+    return "when spoken" in problem or problem.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
+                                                           OFF_SHEET_PROBLEM))
 
 
 def _note_kept_hook(problems: List[str]) -> None:
@@ -3338,15 +3363,21 @@ class ScriptEngine:
             _draft_topic.reset(told)
             _draft_sheet.reset(figures)
 
-    def repair_blocked(self, topic: dict[str, Any], payload: dict[str, Any], notes: str) -> dict[str, Any] | None:
+    def repair_blocked(self, topic: dict[str, Any], payload: dict[str, Any], notes: str,
+                       earlier: list[str] | tuple[str, ...] = ()) -> dict[str, Any] | None:
         """The final targeted repair (batch 2026-12-09 L2): the last allowed draft, failed on one or two blocking
         claims that cannot be taken out as they stand (the closing sentence carries one: #43's "Over the emperor's
         grave, terracotta warriors still stand watch."), with only those sentences removed or rewritten from the
         verified facts by one surgical edit. None when the edit cannot be made cleanly or the result fails the draft
         checks (_settled: structure, and the spoken length edited to its window as any revision is, never a
-        time-stretch). The caller runs both fact checks
-        again; a draft that fails them fails the run as before."""
+        time-stretch). The caller runs both fact checks again; a draft that fails them fails the run as before. The
+        edit is given this draft's findings as its edits, and `earlier` drafts' rejections only as claims never to
+        restate (their sentences are not in this draft)."""
         self._report("Repairing the blocked sentence(s) of the last draft (one short edit)")
+        if earlier:
+            notes += ("\n\nNOT EDITS: claims rejected in earlier drafts of this script, which this draft does not say. "
+                      "Never restate them, or their idea, in the new wording:\n"
+                      + "\n".join(f"- {n[:600]}" for n in earlier))
         return self.generate_script(topic, revision_notes=notes, previous=payload, repair_only=True)
 
     def _repaired(self, topic: dict[str, Any], notes: str, previous: dict[str, Any]) -> dict[str, Any] | None:
@@ -3392,6 +3423,11 @@ class ScriptEngine:
         last_problems: List[str] = []
         writer_error = ""
         writer_exc: BaseException | None = None   # the writer's own error, so an outage stays one (L-3)
+        if _ready() and self._sheet(topic) is None and isinstance(self._starved.get(topic["id"]),
+                                                                  fact_sheet.OffSubjectSheetError):
+            # L2: research about something else is never written from, nor replaced by research notes on the paid
+            # path: a curated script, else the run stops with the gate's plain reason (below)
+            max_attempts = 0
         if _ready():
             sheet = self._sheet(topic) if previous is not None and previous.get("fact_sheet") else None
             if revision_notes and previous and sheet:
@@ -3533,6 +3569,8 @@ class ScriptEngine:
             except fact_sheet.FactStarvedTopicError as e:
                 log.warning("Fact sheet for %s is too thin (%s).", topic["id"], e)
                 self._starved[topic["id"]] = e
+                if isinstance(e, fact_sheet.OffSubjectSheetError):   # L2: not researched again each night for it
+                    fact_sheet.note_rebuild_refused(topic["id"], str(e))
                 self._sheets[topic["id"]] = None
             except (LLMError, ValueError) as e:
                 log.warning("No fact sheet for %s (%s); writing from research notes.", topic["id"], e)
@@ -3685,9 +3723,11 @@ class ScriptEngine:
         if sheet is None:
             return None
         try:
-            # the hook and the payoff are left to the opening edit below, on the fitted words (_narrow_edits)
+            # the hook and the payoff are left to the opening edit below, on the fitted words (_narrow_edits), and so
+            # is a name off the verified sheet (L2: its own short edit, never a reason to rewrite)
             length = [p for p in problems
-                      if not p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM))]
+                      if not p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
+                                           OFF_SHEET_PROBLEM))]
             repeats = [p for p in problems if p.startswith(REPEAT_PROBLEM)]
             fitted = self._revise_surgically(pkg.model_dump(), "LENGTH: " + " ".join(length)
                                              + (" REPEAT: " + " ".join(repeats) if repeats else ""), sheet)

@@ -559,14 +559,50 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None) -
     from .script_library import reuses
     cached = load(topic["id"]) if reuses("facts") else None
     if cached and len(cached.get("facts", [])) >= MIN_VERIFIED_FACTS:
-        why = topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS)
-        if not why:
-            return _rechecked_cards(topic["id"]) or cached
+        kept = on_subject(cached, topic)
+        if kept is not None:
+            return on_subject(_rechecked_cards(topic["id"]) or cached, topic) or kept
         log.warning("Fact sheet %s is not about its subject (%s); researching it again, subject first.",
-                    topic["id"], why)
+                    topic["id"], topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS))
         if report:
             report("Researching the facts again, subject first (the saved sheet is about something else)")
     return build(topic)
+
+
+def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] | None:
+    """A cached sheet as build would keep it (topic_subject.trimmed): the facts resting only on pages about something
+    else left out for this run, the file unchanged (its library script and fact records stay bound to it); None when
+    what remains is not about the subject, and the topic is researched again."""
+    out = topic_subject.trimmed(sheet, topic, MIN_VERIFIED_FACTS)
+    if out is not None and len(out["facts"]) < len(sheet.get("facts") or []):
+        log.info("Fact sheet %s: %d facts left out for this run (%s).", topic.get("id"),
+                 len(sheet["facts"]) - len(out["facts"]), topic_subject.OFF_SUBJECT_REASON)
+    return out
+
+
+def _rebuild_refused_path(topic_id: str) -> Path:
+    return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}.rebuild_refused.json"
+
+
+def note_rebuild_refused(topic_id: str, why: str) -> None:
+    """A research done again that was still not about its subject (OffSubjectSheetError): recorded on this host, so
+    the nightly prebuild does not pay for it again every night (rebuild_refused_recently)."""
+    from . import host_state
+    host_state.write_json(_rebuild_refused_path(topic_id), {
+        "at": datetime.now(UTC).isoformat(), "rules_version": RULES_VERSION, "why": why[:500]}, indent=1)
+
+
+def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> bool:
+    """Whether a rebuild of this topic's sheet was refused as off its subject within `max_age_days` under today's
+    rules: the nightly prebuild leaves it to the operator (a run, a retitle or a new source) until then."""
+    from . import host_state
+    p = host_state.current(_rebuild_refused_path(topic_id))
+    try:
+        mark = json.loads(p.read_text(encoding="utf-8"))
+        at = datetime.fromisoformat(mark["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return mark.get("rules_version") == RULES_VERSION and datetime.now(UTC) - at <= timedelta(days=max_age_days)
 
 
 def _rechecked_cards(topic_id: str) -> Optional[Dict[str, Any]]:

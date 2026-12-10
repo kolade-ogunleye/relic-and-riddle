@@ -999,9 +999,10 @@ class PipelineCoordinator:
             problems = [f"it no longer reads as a script package ({type(e).__name__})"]
         from src import fact_sheet
         sheet = fact_sheet.load(topic["id"], max_age_days=3650)
-        off = fact_sheet.topic_subject.off_subject(sheet, topic, fact_sheet.MIN_VERIFIED_FACTS) if sheet else ""
-        if off:   # L2: its sheet is about something else; the writer's path researches it again, subject first
-            problems = [f"its fact sheet is not about the topic's subject ({off})"]
+        judged = fact_sheet.on_subject(sheet, topic) if sheet else None
+        if sheet and judged is None:   # L2: its sheet is about something else; the writer's path researches it again
+            problems = [f"its fact sheet is not about the topic's subject "
+                        f"({fact_sheet.topic_subject.off_subject(sheet, topic, fact_sheet.MIN_VERIFIED_FACTS)})"]
         if problems:
             log.info("Library script for %s not used: it fails today's checks (%s).", topic["id"], problems[0][:160])
             return None
@@ -1023,6 +1024,9 @@ class PipelineCoordinator:
                 + payoff_problems(saved.get("narration_script") or "", saved.get("payoff_sentence") or "")
                 + hedge_problems(saved.get("narration_script") or "", sheet))
         saved["_weak_hook_here"] = opening_edit_findings(hook) if hook else ""
+        # L2: a claim traced to a fact left out for this run (about something else than the subject) is replaced
+        # from the facts that remain, in the same one revision, fact-checked again (never a new script)
+        saved["_off_subject_here"] = library_off_subject_findings(saved, sheet, judged) if judged else ""
         return saved
 
     def _library_payload(self, topic, run_id, run_dir, dry_run, library: Dict[str, Any]) -> Dict[str, Any]:
@@ -1031,11 +1035,13 @@ class PipelineCoordinator:
         is (never thrown away for a new one)."""
         too_long = library.pop("_too_long_here", "")
         weak_hook = library.pop("_weak_hook_here", "")
+        off_subject = library.pop("_off_subject_here", "")
         source = (library.get("from_library") or {}).get("run_id", "another environment")
-        if too_long or weak_hook:
-            notes = " ".join(n for n in (too_long, weak_hook) if n)
-            log.info("Library script (from %s) is edited before use (too long for this voice: %s; hook fault: %s): %s",
-                     source, bool(too_long), bool(weak_hook), notes[:160])
+        if too_long or weak_hook or off_subject:
+            notes = " ".join(n for n in (too_long, weak_hook, off_subject) if n)
+            log.info("Library script (from %s) is edited before use (too long for this voice: %s; hook fault: %s; "
+                     "claims on facts left out: %s): %s", source, bool(too_long), bool(weak_hook), bool(off_subject),
+                     notes[:160])
             return self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=library, initial_notes=notes)
         log.info("Script taken from the script library (checked against this same fact sheet, from %s).", source)
         return library
@@ -3621,7 +3627,8 @@ class PipelineCoordinator:
                 # edit cannot fix, or that fails a check after it, fails the run as before
                 self._check_cancel(run_id)
                 blocked = blocked_claims(notes)
-                repaired = self.script_engine.repair_blocked(topic, payload, with_earlier_rejections(notes, earlier))
+                # this draft's findings to edit; the earlier drafts' only as claims never to restate (should-fix 4)
+                repaired = self.script_engine.repair_blocked(topic, payload, notes, earlier[:-1])
                 if repaired is not None:
                     drafts += 1
                     show(f"Fact check of draft {revision + 1} after its repair")
@@ -7035,6 +7042,20 @@ def blocked_claims(notes: str) -> list[str]:
     return list(dict.fromkeys(_BLOCKED_CLAIM.findall(notes or "")))
 
 
+def library_off_subject_findings(saved: dict[str, Any], sheet: dict[str, Any], judged: dict[str, Any]) -> str:
+    """A library script's claims its fact check traced to facts the sheet gate leaves out for this run (L2,
+    fact_sheet.on_subject), as revision findings: each is replaced from the facts that remain or removed, and the
+    revision is fact-checked again. "" when none rests on them alone."""
+    left_out = {f["id"] for f in sheet.get("facts") or []} - {f["id"] for f in judged.get("facts") or []}
+    claims = [a for a in saved.get("fact_audits") or []   # only those no remaining fact also supports
+              if isinstance(a, dict) and a.get("fact_ids") and set(a["fact_ids"]) <= left_out]
+    if not claims:
+        return ""
+    quoted = "; ".join(f"'{a.get('claim')}' ([{a.get('where') or 'narration'}])" for a in claims)
+    return (f"OFF SUBJECT: {len(claims)} claim(s) rest on facts that are not about the topic's subject and are no "
+            f"longer verified facts for it: {quoted}. Replace each with a verified fact, or remove it.")
+
+
 def with_earlier_rejections(notes: str, earlier: List[str]) -> str:
     """This draft's findings, plus every earlier draft's, as claims never to restate. Each revision saw
     only the latest findings, and the same unsupported premise came back reworded in each draft until
@@ -8991,10 +9012,14 @@ def main(argv=None) -> int:
             if t is None:
                 print("Unknown topic"); return 1
             cached = fact_sheet.load(t["id"])
-            if cached and not args.force and not fact_sheet.topic_subject.off_subject(
-                    cached, t, fact_sheet.MIN_VERIFIED_FACTS):   # L2: a sheet about something else is built again
+            if cached and not args.force and fact_sheet.on_subject(cached, t):   # L2: else built again, subject first
                 print(f"{t['id']}: fresh fact sheet exists"); continue
-            sheet = fact_sheet.build(t)
+            try:
+                sheet = fact_sheet.build(t)
+            except fact_sheet.OffSubjectSheetError as e:
+                fact_sheet.note_rebuild_refused(t["id"], str(e))
+                print(f"{t['id']}: {e}")
+                continue
             print(f"{t['id']}: {len(sheet['facts'])} facts ({sum(f['disputed'] for f in sheet['facts'])} disputed), "
                   f"{len(sheet['dropped'])} dropped")
         return 0
@@ -9732,10 +9757,14 @@ def main(argv=None) -> int:
             for t in prebuild_candidates(coordinator.db, 3):
                 try:
                     cached = fact_sheet.load(t["id"])
-                    if not cached or fact_sheet.topic_subject.off_subject(cached, t, fact_sheet.MIN_VERIFIED_FACTS):
+                    if cached and not fact_sheet.on_subject(cached, t) and fact_sheet.rebuild_refused_recently(t["id"]):
+                        continue   # L2: researched again lately and still off its subject: the operator's call now
+                    if not cached or not fact_sheet.on_subject(cached, t):
                         fact_sheet.build(t)   # missing, stale, or about something else (L2)
                     notifications.resolve(coordinator.db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
                 except Exception as e:
+                    if isinstance(e, fact_sheet.OffSubjectSheetError):   # recorded: not paid for again each night
+                        fact_sheet.note_rebuild_refused(t["id"], str(e))
                     log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
                     bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: {html.escape(str(e)[:200])}", group="needs",
                                key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])

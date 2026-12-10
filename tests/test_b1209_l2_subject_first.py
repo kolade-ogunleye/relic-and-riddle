@@ -4,7 +4,8 @@ Dev run #62 (Roman dodecahedra) researched its location, the museum that holds o
 the museum and the script was titled after its award. Dev run #43 (the First Emperor's tomb) wrote "Mount Li" and
 "Xi'an" from the location record into draft 1, and failed on draft 3 on one closing sentence the trim could not take
 out. The fixtures are those runs' own records (tests/fixtures/b1209_l2: the host's cached sheets, #43's last draft,
-#62's script, the five last approved dev runs' scripts); the article bodies the mocked Wikipedia serves are the
+#62's script, the 11 approved dev runs' scripts and a
+Kailasa dev script); the article bodies the mocked Wikipedia serves are the
 sheets' own quotes, with a few stand-in sentences of the subject's article where no cached quote exists. No model,
 network or repository write.
 """
@@ -112,28 +113,54 @@ def test_a_the_sheet_built_from_it_is_on_its_subject(wiki, monkeypatch, tmp_path
 
 # ---------------------------------------------------------------- B: the sheet-relevance gate
 
-def test_b_the_62_and_43_stale_sheets_fail_the_gate():
+def _topic_of(sheet: dict, stem: str):
+    import re
+    for tid in (sheet.get("topic_id") or stem, re.sub(r"^\d+_", "", sheet.get("topic_id") or stem)):
+        try:
+            return _topic(tid)
+        except KeyError:
+            pass
+    return None
+
+
+def test_b_a_cached_sheet_is_judged_as_a_new_one_is():
+    """Its facts resting only on pages about something else are left out; the sheet fails only when what remains is
+    not about the subject (fact_sheet.build's rule): #62 keeps none, #43 loses f8 ("A tumulus is a mound of earth")."""
+    assert topic_subject.trimmed(_sheet("roman_dodecahedra"), DODECA, fact_sheet.MIN_VERIFIED_FACTS) is None
     why = topic_subject.off_subject(_sheet("roman_dodecahedra"), DODECA, fact_sheet.MIN_VERIFIED_FACTS)
     assert why.startswith("12 of 12 facts come from pages about something else") and "tongeren" in why
-    rel = topic_subject.sheet_relevance(_sheet("toxic_rivers_first_emperor"), TOMB)
-    assert rel["off_subject"] == ["f8"]          # "A tumulus is a mound of earth ...": the Tumulus article's
-    assert topic_subject.off_subject(_sheet("toxic_rivers_first_emperor"), TOMB, fact_sheet.MIN_VERIFIED_FACTS)
+    tomb = topic_subject.trimmed(_sheet("toxic_rivers_first_emperor"), TOMB, fact_sheet.MIN_VERIFIED_FACTS)
+    assert [f["id"] for f in _sheet("toxic_rivers_first_emperor")["facts"] if f not in tomb["facts"]] == ["f8"]
+    assert tomb["dropped"][-1] == {"id": "f8", "reason": topic_subject.OFF_SUBJECT_REASON}
 
 
 def test_b_no_false_failures_on_the_shipped_and_approved_sheets():
-    """Every shipped sheet with a topic and the host's approved ones pass, but Odessa's: four facts about Soviet
-    partisan directives in general (a true drift: none names the catacombs or the city)."""
-    failed = {}
+    """Every shipped sheet and the host's approved ones pass. Odessa's loses its four general partisan facts (none
+    names the catacombs or the city) and keeps seven about the catacombs."""
+    failed, left_out = [], {}
     host = [FIX / "sheets" / "ancient_persian_yakhchals.json", FIX / "sheets" / "derinkuyu_underground_city.json"]
     for p in sorted((REPO / "data" / "fact_sheets").glob("*.json")) + host:
         sheet = _json(p)
-        try:
-            topic = _topic(sheet.get("topic_id") or p.stem)
-        except KeyError:
+        topic = _topic_of(sheet, p.stem)
+        if topic is None:
             continue
-        if topic_subject.off_subject(sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
-            failed[p.stem] = topic_subject.sheet_relevance(sheet, topic)["off_subject"]
-    assert failed == {"odessa_catacombs": ["fact_8", "fact_9", "fact_10", "fact_11"]}
+        kept = topic_subject.trimmed(sheet, topic, fact_sheet.MIN_VERIFIED_FACTS)
+        if kept is None:
+            failed.append(p.stem)
+        elif len(kept["facts"]) < len(sheet["facts"]):
+            left_out[p.stem] = [f["id"] for f in sheet["facts"] if f not in kept["facts"]]
+    assert failed == [] and left_out == {"odessa_catacombs": ["fact_8", "fact_9", "fact_10", "fact_11"]}
+
+
+def test_b_facts_must_name_the_subject_itself_not_a_generic_title_word():
+    """Should-fix 1: seven "Roman Empire" sentences name the title's "Roman", never the dodecahedra: not about them."""
+    roman = {"sources": [{"title": "Wikipedia: Roman Empire", "url": "https://en.wikipedia.org/wiki/Roman_Empire"}],
+             "facts": [{"id": f"r{i}", "statement": f"The Roman Empire built road number {i}.", "hedge": "",
+                        "evidence": [{"url": "https://en.wikipedia.org/wiki/Roman_Empire",
+                                      "quote": f"The Roman Empire built road number {i}."}]} for i in range(7)]}
+    assert topic_subject.head_terms(DODECA)[:1] == ["dodecahedra"]
+    assert topic_subject.trimmed(roman, DODECA, fact_sheet.MIN_VERIFIED_FACTS) is None
+    assert "name the subject" in topic_subject.off_subject(roman, DODECA, fact_sheet.MIN_VERIFIED_FACTS)
 
 
 # ---------------------------------------------------------------- C: stale sheets are researched again
@@ -155,6 +182,17 @@ def test_c_a_sheet_off_its_subject_is_researched_again_and_the_card_says_so(rebu
         "Researching the facts again, subject first (the saved sheet is about something else)"]
 
 
+def test_c_a_sheet_that_passes_once_trimmed_is_kept_trimmed_not_researched(rebuilt, monkeypatch):
+    """Must-fix 3: Odessa's shipped sheet is used without its four partisan facts; nothing is paid for again."""
+    _, built = rebuilt
+    odessa = _sheet("odessa_catacombs")
+    monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: odessa)
+    monkeypatch.setattr(fact_sheet, "_rechecked_cards", lambda tid: None)
+    said = []
+    out = fact_sheet.ensure(_topic("odessa_catacombs"), report=said.append)
+    assert built == [] and said == [] and len(out["facts"]) == 7 and len(odessa["facts"]) == 11
+
+
 def test_c_a_sheet_of_older_rules_is_researched_again(rebuilt):
     tmp_path, built = rebuilt
     old = dict(_sheet("ancient_persian_yakhchals"), rules_version=fact_sheet.RULES_VERSION - 1)
@@ -170,15 +208,13 @@ def test_c_a_good_sheet_is_kept(rebuilt, monkeypatch):
     assert fact_sheet.ensure(_topic("ancient_persian_yakhchals"))["facts"] and built == []
 
 
-@pytest.mark.parametrize("fresh_from", [None, "script"], ids=["regenerate", "fresh-script"])
-def test_c_regenerate_and_fresh_script_research_a_stale_sheet_again(rebuilt, monkeypatch, fresh_from):
-    """Regenerate is a new run (regenerate_from -> run_cycle) and "fresh script" starts afresh from the script: both
-    write through ScriptEngine._sheet, which reports the research on the run's progress card."""
+def test_c_fresh_script_researches_a_stale_sheet_again(rebuilt, monkeypatch):
+    """"Fresh script" (--fresh-from script) still reuses the research, so the gate judges it: researched again."""
     from src import script_library
     _, built = rebuilt
     monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("roman_dodecahedra"))
     monkeypatch.setattr(script_engine, "_ready", lambda: True)
-    script_library.set_fresh_from(fresh_from)
+    script_library.set_fresh_from("script")
     try:
         engine = script_engine.ScriptEngine()
         shown = []
@@ -189,6 +225,65 @@ def test_c_regenerate_and_fresh_script_research_a_stale_sheet_again(rebuilt, mon
     assert built == ["roman_dodecahedra"] and shown and "subject first" in shown[0]
 
 
+def test_c_regenerate_researches_a_stale_sheet_and_stops_on_research_still_off_its_subject(db, monkeypatch,
+                                                                                          tmp_path):
+    """Regenerate's own path (regenerate_from -> run_cycle -> the script stage): the stale sheet is researched
+    again, reported on the progress card; research still about something else stops the run with the gate's plain
+    reason, set aside as fact-starved, never written from research notes instead (should-fix 2, the paid path)."""
+    from src import script_library
+    topic = dict(DODECA, id="01_topic", times_published=0)
+    monkeypatch.setattr(fact_sheet, "SHEETS_DIR", tmp_path / "sheets")
+    monkeypatch.setattr(fact_sheet, "load", lambda tid, max_age_days=0: _sheet("roman_dodecahedra"))
+
+    def build(t):
+        raise fact_sheet.OffSubjectSheetError("The research for 'X' is not about its subject: 12 of 12 facts ...")
+    monkeypatch.setattr(fact_sheet, "build", build)
+    monkeypatch.setattr(script_engine, "_ready", lambda: True)
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(script_library, "FRESH_FROM", None)
+    engine = script_engine.ScriptEngine()
+    monkeypatch.setattr(engine, "_load_curated", lambda tid: None)
+    written, shown, notices, statuses = [], [], [], []
+    monkeypatch.setattr(engine, "_generate_with_claude", lambda t, feedback: written.append(t) or None)
+    engine.progress = shown.append
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db, coord.script_engine, coord._alert = db, engine, notices.append
+    db.create_run("r_old", "01_topic")
+    db.update_run("r_old", "rejected")
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main.config, "effective_format", lambda f: f)
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes", "say_voice_fallback"):
+        monkeypatch.setattr(main, name, lambda *a, **k: None)
+    coord.health_checker = SimpleNamespace(run_all=lambda **k: {"all_passed": True, "details": {}})
+    coord.lifecycle_manager = SimpleNamespace(purge_intermediate_assets=lambda: None)
+
+    def next_topic():
+        raise main.QueueEmpty("none")
+    coord.topic_engine = SimpleNamespace(get_topic_by_id=lambda t: dict(topic), get_next_topic=next_topic,
+                                         record_status=lambda tid, status, **k: statuses.append(status))
+    monkeypatch.setattr(coord, "_await_reason", lambda run_id, **k: {"reason": "words", "text": "Off topic."})
+    monkeypatch.setattr(coord, "_produce_and_publish",
+                        lambda t, run_id, run_dir, auto, dry, previous: coord.script_engine.generate_script(t))
+    monkeypatch.setattr(coord, "_finish_progress", lambda *a, **k: None)
+    monkeypatch.setattr(coord, "_collect_findings", lambda *a, **k: None)
+    out = coord.regenerate_from("r_old", dry_run=True)
+    assert out == {"status": "skipped", "reason": "fact_starved", "topic_id": "01_topic"}
+    assert written == [] and statuses[-1] == "fact_starved"                # nothing written, from notes or else
+    assert any("subject first" in s for s in shown)
+    assert any("Research off its subject" in str(n) for n in notices)
+    assert fact_sheet.rebuild_refused_recently("01_topic")                 # the nightly prebuild leaves it be
+
+
+def test_c_the_nightly_prebuild_retries_a_still_failing_topic_once_per_age(monkeypatch, tmp_path):
+    """Should-fix 3: a rebuild refused as off its subject is recorded; until FACT_SHEET_MAX_AGE_DAYS pass it is the
+    operator's call, not a paid research every night."""
+    monkeypatch.setattr(fact_sheet, "SHEETS_DIR", tmp_path)
+    assert not fact_sheet.rebuild_refused_recently("roman_dodecahedra")
+    fact_sheet.note_rebuild_refused("roman_dodecahedra", "12 of 12 facts ...")
+    assert fact_sheet.rebuild_refused_recently("roman_dodecahedra")
+    assert not fact_sheet.rebuild_refused_recently("roman_dodecahedra", max_age_days=-1)
+
+
 def test_c_a_library_script_on_a_stale_sheet_is_not_used(monkeypatch):
     from src import script_library
     monkeypatch.setattr(script_library, "kept_script", lambda tid, path: _json(FIX / "run62_script.json"))
@@ -197,35 +292,71 @@ def test_c_a_library_script_on_a_stale_sheet_is_not_used(monkeypatch):
     assert c._script_from_library(DODECA) is None
 
 
+def test_c_odessa_library_script_is_kept_its_claims_on_left_out_facts_edited():
+    """Must-fix 3: the shipped Odessa library script is kept. The three claims its fact check traced only to the
+    facts left out (two caption sentences and the carousel caption's, all on the partisan directives) go to the
+    library script's one revision, fact-checked again; the narration rests on facts that remain."""
+    saved = _json(REPO / "data" / "script_library" / "odessa_catacombs" / "verified_script.json")
+    sheet = _sheet("odessa_catacombs")
+    judged = fact_sheet.on_subject(sheet, _topic("odessa_catacombs"))
+    notes = main.library_off_subject_findings(saved, sheet, judged)
+    assert notes.startswith("OFF SUBJECT: 3 claim(s)") and "[narration]" not in notes
+    assert "July 29, 1941" in notes and "May 30, 1942" in notes and "July 3, 1941" in notes
+    assert main.library_off_subject_findings(saved, sheet, sheet) == ""
+
+
 # ---------------------------------------------------------------- D: the place only from a sourced fact
 
 def test_d_the_writer_is_asked_to_place_the_site_only_with_names_the_sheet_states():
-    # #43: its facts state none of Mount Li, Xi'an or Shaanxi (China is the title's own): the writer names no other
+    # #43: its facts and quotes state none of Mount Li, Xi'an or Shaanxi (China is the title's own)
     fields = script_engine.verified_place_fields(TOMB, _sheet("toxic_rivers_first_emperor"))
     assert fields["location"] == "not stated by any verified fact" and "name no other place" in fields["place_rule"]
     assert "Xi'an" not in json.dumps(fields) and "Shaanxi" not in json.dumps(fields)
     assert fields["hook_place"] == "" and fields["caption_place"] == ""
     assert script_engine.place_problems("Qin died in 210 BC. His tomb is vast.", TOMB,
                                         _sheet("toxic_rivers_first_emperor")) == []
-    # a sheet that states the place: the writer places the site with exactly those names
     placed = {"facts": [{"statement": "The mausoleum lies near Xi'an in Shaanxi Province.", "hedge": ""}]}
     fields = script_engine.verified_place_fields(TOMB, placed)
     assert fields["location"] == "Shaanxi Province, Xi'an" and "within the first" in fields["place_rule"]
     assert script_engine.place_problems("Qin died in 210 BC. His tomb is vast.", TOMB, placed)
 
 
-def test_d_downstream_the_map_follows_the_narration(tmp_path):
-    """The locator map goes on the beat that names its place; with no place named (no sourced place fact) it is
-    not placed (scene_planner.map_beat: None), never forced onto an unrelated line."""
+def test_d_places_its_quotes_or_a_people_name_state_are_kept():
+    """Must-fix 4: the place rule reads the facts and their quotes as the name check does (SheetWords): Kailasa's
+    quotes state Maharashtra, Aurangabad and India; the yakhchal sheet says "Iranian"."""
+    assert script_engine.sheet_place_names(_topic("kailasa_temple_monolith"), _sheet("kailasa_temple_monolith")) == [
+        "Maharashtra", "Aurangabad", "India"]
+    assert "Iran" in script_engine.sheet_place_names(_topic("ancient_persian_yakhchals"),
+                                                     _sheet("ancient_persian_yakhchals"))
+
+
+def _map(tmp_path, place: dict) -> Path:
     from PIL import Image
 
     from src.lineage import record_graphic
-    code, g = tmp_path / "draw.py", tmp_path / "graphic_map.mp4"
+    code, g = tmp_path / "draw.py", tmp_path / f"graphic_map_{len(list(tmp_path.glob('*.mp4')))}.mp4"
     code.write_bytes(b"drawing code")
     g.write_bytes(b"graphic")
     Image.new("RGB", (32, 32), (0, 0, 120)).save(g.with_suffix(".jpg"))
-    record_graphic(g, code, {"builder": "map", "payload": {}, "place": {
-        "label": "Mount Li Tumulus", "country": "China", "region": "Shaanxi Province"}})
+    record_graphic(g, code, {"builder": "map", "payload": {}, "place": place})
+    return g
+
+
+@pytest.mark.parametrize("run, place", [
+    (FIX / "approved" / "run_ancient_persian_yakhchals_1796847696.json",
+     {"label": "Meybod Yakhchal", "country": "Iran", "region": "Yazd"}),
+    (FIX / "run_kailasa_dev.json", {"label": "Kailasa Temple, Ellora Caves", "country": "India",
+                                    "region": "Maharashtra"}),
+], ids=["yakhchals", "kailasa"])
+def test_d_downstream_the_map_keeps_its_beat(tmp_path, run, place):
+    beats = [{"text": s} for s in script_engine._split_sentences(_json(run)["narration_script"])]
+    assert scene_planner.map_beat(beats, _map(tmp_path, place)) is not None
+
+
+def test_d_downstream_the_map_follows_the_narration(tmp_path):
+    """The locator map goes on the beat that names its place; with no place named (no sourced place fact) it is
+    not placed (scene_planner.map_beat: None), never forced onto an unrelated line."""
+    g = _map(tmp_path, {"label": "Mount Li Tumulus", "country": "China", "region": "Shaanxi Province"})
     draft3 = _json(FIX / "run43_draft3.json")["narration_script"]
     beats = [{"text": s} for s in script_engine._split_sentences(draft3)]
     assert scene_planner.map_beat(beats, g) == 1                 # "The first unifier of China ..." is the hook
@@ -250,13 +381,31 @@ def test_e_the_43_draft_1_names_are_caught_before_the_checkers():
     assert "NAMES STAY ON THE SHEET" in script_engine.FACTS_ONLY_RULES and "OFF SHEET" in script_engine.REVISE_SYSTEM
 
 
+def test_e_a_country_a_people_a_plural_and_a_common_noun_are_no_finding():
+    """Must-fix 2's cases, on a sheet that says them only in another form, or not at all where English capitalises a
+    common noun: the location's country, "Greek" for Greece, "World War I and World War II" for "World Wars",
+    "Earth", a month."""
+    sheet = {"facts": [{"statement": "Sponge divers found it off the Greek island in World War I and World War II "
+                                     "times.", "hedge": "", "evidence": []}]}
+    topic = {"title": "The Mechanism", "location": {"name": "Wreck", "country": "Italy"}}
+    text = "Divers off Greece found it. Italy studied it after the World Wars. It sat on Earth in May."
+    assert script_engine.off_sheet_names(text, sheet, topic) == []
+    assert script_engine.off_sheet_names("It came from Antioch.", sheet, topic) == ["Antioch"]
+
+
 @pytest.mark.parametrize("path", APPROVED, ids=lambda p: p.stem)
-def test_e_no_name_finding_on_the_approved_runs(path):
+def test_e_no_name_finding_on_the_accepted_dev_runs(path):
+    """The 11 approved dev scripts against their whole sheets: no finding. Odessa's two name the partisan
+    directives' "Central Headquarters" and "Stavka" from the facts the gate leaves out, which is the library
+    script's one edit (test_c_odessa_library_script_...), never a rewrite."""
     from src.credits import hold_attribution
     run, _ = hold_attribution(_json(path))   # as the drafts are checked: the photo credits come after
     topic = _topic(run["topic_id"])
     pkg = SimpleNamespace(narration_script=run["narration_script"], caption=run["caption"])
-    assert script_engine.off_sheet_problems(pkg, _sheet(run["topic_id"]), topic) == []
+    sheet = _sheet(run["topic_id"])
+    assert script_engine.off_sheet_problems(pkg, sheet, topic) == []
+    trimmed = script_engine.off_sheet_problems(pkg, fact_sheet.on_subject(sheet, topic), topic)
+    assert trimmed == [] or (run["topic_id"] == "odessa_catacombs" and "Stavka" in trimmed[0])
 
 
 # ---------------------------------------------------------------- F: the final targeted repair
@@ -265,7 +414,7 @@ BLOCKED = "Over the emperor's grave, terracotta warriors still stand watch."
 NOTES_43 = ("REJECTED by second fact checker: [evidence re-check (gemini-3.7-flash)] 1 blocking claim(s): "
             f"'{BLOCKED}' ([narration]; unsupported: Quote 1 says the emperor is surrounded by terracotta warriors at "
             "the centre of a complex, but does not state they stand watch directly over his grave.)")
-REPAIRED = "Around the emperor's burial, terracotta warriors still surround him."
+REPAIRED = "Today, his terracotta army still stands around that tomb."
 
 
 def _coordinator(db, repaired_passes, repair=True):
@@ -278,8 +427,8 @@ def _coordinator(db, repaired_passes, repair=True):
         def generate_script(self, topic, revision_notes="", previous=None):
             return dict(draft3)
 
-        def repair_blocked(self, topic, payload, notes):
-            asked.append(notes)
+        def repair_blocked(self, topic, payload, notes, earlier=()):
+            asked.append((notes, list(earlier)))
             if not repair:
                 return None
             return dict(payload, narration_script=payload["narration_script"].replace(BLOCKED, REPAIRED),
@@ -308,7 +457,9 @@ def test_f_the_43_draft_3_rejection_passes_after_one_repair(db, tmp_path):
     c, seen, asked = _coordinator(db, True)
     payload = c._write_and_check_script(TOMB, "run_x", tmp_path, dry_run=True)
     assert payload["guardrail_passed"] and BLOCKED not in payload["narration_script"]
-    assert payload["repaired_claims"] == [BLOCKED] and len(asked) == 1 and BLOCKED in asked[0]
+    assert payload["repaired_claims"] == [BLOCKED] and len(asked) == 1
+    notes, earlier = asked[0]
+    assert notes == NOTES_43 and len(earlier) == main.MAX_FACT_REVISIONS   # this draft's edits; the rest apart
     assert len(seen) == main.MAX_FACT_REVISIONS + 2                   # three drafts and the repaired one, checked again
 
 
@@ -320,45 +471,114 @@ def test_f_a_repair_that_fails_still_fails_the_run(db, tmp_path, repair):
     assert len(asked) == 1 and len(seen) == main.MAX_FACT_REVISIONS + 1 + repair
 
 
-def test_f_the_repair_is_one_surgical_edit_held_to_the_draft_checks(monkeypatch):
+@pytest.fixture
+def repairer(monkeypatch):
+    """A writer whose surgical reviser is stubbed; every draft check is the real one, on #43's own sheet."""
     engine = script_engine.ScriptEngine()
-    sheet = _sheet("toxic_rivers_first_emperor")
-    engine._sheets[TOMB["id"]] = sheet
+    engine._sheets[TOMB["id"]] = _sheet("toxic_rivers_first_emperor")
     shown, edits = [], []
     engine.progress = shown.append
-    draft3 = _json(FIX / "run43_draft3.json")
     monkeypatch.setattr(script_engine, "_ready", lambda: True)
-    fixed = ScriptPackage.model_validate({k: draft3[k] for k in ScriptPackage.model_fields if k in draft3}
-                                         | {"narration_script": draft3["narration_script"].replace(BLOCKED, REPAIRED),
-                                            "closing_sentence": REPAIRED})
-
-    def revise(previous, findings, sheet_):
-        edits.append(findings)
-        return fixed
-    monkeypatch.setattr(engine, "_revise_surgically", revise)
+    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])   # the voice is not measured here
     monkeypatch.setattr(engine, "_finalize", lambda pkg, topic, origin, fact_sheet_used=False: pkg.model_dump())
-    monkeypatch.setattr(script_engine, "draft_problems", lambda pkg: [])
-    out = engine.repair_blocked(TOMB, draft3, NOTES_43)
+    draft3 = _json(FIX / "run43_draft3.json")
+
+    def revise_to(sentence):
+        def revise(previous, findings, sheet_):
+            edits.append(findings)
+            return ScriptPackage.model_validate(
+                {k: draft3[k] for k in ScriptPackage.model_fields if k in draft3}
+                | {"narration_script": draft3["narration_script"].replace(BLOCKED, sentence),
+                   "closing_sentence": sentence})
+        monkeypatch.setattr(engine, "_revise_surgically", revise)
+    return engine, draft3, shown, edits, revise_to
+
+
+def test_f_the_repair_is_one_surgical_edit_held_to_the_real_draft_checks(repairer):
+    engine, draft3, shown, edits, revise_to = repairer
+    revise_to(REPAIRED)
+    out = engine.repair_blocked(TOMB, draft3, NOTES_43, ["REJECTED: 'An earlier claim' (narration)"])
     assert out["closing_sentence"] == REPAIRED and len(edits) == 1 and edits[0].startswith("FINAL REPAIR")
+    assert edits[0].index(BLOCKED) < edits[0].index("NOT EDITS") < edits[0].index("An earlier claim")
     assert shown == ["Repairing the blocked sentence(s) of the last draft (one short edit)"]
-    # a repair that fails the draft checks (here its length) is no repair: the rejection stands
-    monkeypatch.setattr(script_engine, "draft_problems", lambda pkg: ["Structure: the narration has no hook."])
-    assert engine.repair_blocked(TOMB, draft3, NOTES_43) is None and len(edits) == 2
+
+
+def test_f_a_repair_that_fails_the_draft_checks_is_no_repair(repairer):
+    engine, draft3, _, edits, revise_to = repairer
+    revise_to("Near Mount Li, terracotta warriors still surround him.")   # a name no verified fact states
+    assert engine.repair_blocked(TOMB, draft3, NOTES_43) is None
+    assert edits[0].startswith("FINAL REPAIR") and any(e.startswith("OFF SHEET") for e in edits[1:])
 
 
 def test_f_the_review_card_says_what_was_rewritten():
     from src.telegram_bot import TelegramApprovalBot
     card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "repaired_claims": [BLOCKED]}, "run_x")
-    assert "Rewritten after the fact check blocked them" in card and BLOCKED.replace("'", "&#x27;") in card \
-        or BLOCKED in card
+    assert "Rewritten after the fact check blocked them" in card
+
+
+# ---------------------------------------------------------------- MF1: a name off the sheet keeps the length edit
+
+def test_a_long_draft_with_a_name_off_the_sheet_gets_the_length_edit_and_the_name_edit(monkeypatch, curated_payload):
+    """Must-fix 1, with the real routing (_generate_script, _narrow_edits, _fit_length_by_editing; only the model
+    calls stubbed): a draft too long that names one word no fact states is written once, edited to its length once
+    and its name taken out once, never rewritten."""
+    from tests.test_copy_edit_2026_10_29 import LENGTH, _draft
+    long_ = _draft(curated_payload, 120)
+    fitted, clean = _draft(curated_payload, 108), _draft(curated_payload, 108)
+
+    def with_name(pkg):
+        return pkg.model_copy(update={"narration_script": pkg.narration_script.replace("Workers built",
+                                                                                       "Workers in Italy built")})
+    sheet = {"topic_id": "t1", "sources": [], "facts": [{"id": "f1", "statement": clean.narration_script + " "
+                                                         + clean.caption, "hedge": "", "disputed": False,
+                                                         "evidence": []}]}
+    engine = script_engine.ScriptEngine()
+    engine._sheets["t1"] = sheet
+    monkeypatch.setattr(script_engine, "_ready", lambda: True)
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(engine, "_sheet_context", lambda s: ("notes", []))
+    monkeypatch.setattr(engine, "_with_graphics", lambda core, notes, retrieved, feedback: core)
+    monkeypatch.setattr(engine, "_finalize", lambda pkg, topic, **k: dict(pkg.model_dump(), **k))
+    monkeypatch.setattr(script_engine, "hook_problems", lambda narration: [])
+    monkeypatch.setattr(script_engine.improve, "note_problems", lambda problems, source: None)
+    monkeypatch.setattr(script_engine.improve, "note", lambda *a, **k: None)
+    for copy_check in ("cover_problems", "drawn_figure_problems"):   # the copy edit's, not under test here
+        monkeypatch.setattr(script_engine, copy_check, lambda pkg, *a, **k: [])
+    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [] if 105 <= len(
+        pkg.narration_script.split()) <= 110 else [LENGTH.format(n=len(pkg.narration_script.split()))])
+    calls = {"write": 0, "length": 0, "names": 0}
+
+    def write(topic, feedback):
+        calls["write"] += 1
+        return with_name(long_)
+
+    def revise(previous, findings, s):
+        if findings.startswith("LENGTH:"):
+            calls["length"] += 1
+            assert "Off the sheet" not in findings and "OFF SHEET" not in findings
+            return with_name(fitted)
+        assert "OFF SHEET" in findings and "'Italy'" in findings
+        calls["names"] += 1
+        return clean
+    monkeypatch.setattr(engine, "_generate_with_claude", write)
+    monkeypatch.setattr(engine, "_revise_surgically", revise)
+    token = script_engine._draft_sheet.set(sheet)
+    try:
+        problems = script_engine.blocking_problems(script_engine.draft_problems(with_name(long_)))
+    finally:
+        script_engine._draft_sheet.reset(token)
+    assert {p.split(":")[0] for p in problems} >= {"Off the sheet"} and any("when spoken" in p for p in problems)
+    out = engine.generate_script({"id": "t1", "title": "T"})
+    assert calls == {"write": 1, "length": 1, "names": 1}
+    assert "Italy" not in out["narration_script"] and len(out["narration_script"].split()) == 108
 
 
 # ---------------------------------------------------------------- G: the review card's subject warning
 
 def test_g_the_62_script_is_flagged_on_the_card():
     note = topic_subject.script_subject_note(_json(FIX / "run62_script.json"), DODECA)
-    assert note.startswith("⚠️ Off subject")
+    assert note.startswith("⚠️ Off subject: its narration names the place")
     from src.telegram_bot import TelegramApprovalBot
     card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "x", "caption": "c",
                                                  "subject_note": note}, "run_x")
@@ -366,6 +586,12 @@ def test_g_the_62_script_is_flagged_on_the_card():
 
 
 @pytest.mark.parametrize("path", APPROVED, ids=lambda p: p.stem)
-def test_g_the_last_five_approved_runs_are_not_flagged(path):
+def test_g_the_accepted_dev_runs_are_not_flagged(path):
+    """Must-fix 5: a title is no sign ("The Secret Labyrinth Beneath Odesa"; the topic's own source spells it
+    "Odesa", and its location's "Odesa Oblast" no longer takes that spelling from the subject)."""
     run = _json(path)
     assert topic_subject.script_subject_note(run, _topic(run["topic_id"])) == ""
+
+
+def test_g_a_spelling_of_the_title_word_stays_the_subjects():
+    assert "odesa" in topic_subject.subject_terms(_topic("odessa_catacombs"))

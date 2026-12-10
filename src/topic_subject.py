@@ -8,15 +8,18 @@ that holds one, so the fact sheet held twelve facts about the museum and the scr
 #43 (the First Emperor's tomb) cited "Tumulus" and "Jiajing Emperor". The subject is named by the topic's title and
 the titles of the topic's own sources; the location is where the subject is, never what it is.
 
-- subject_terms: the subject's own words. A word of the location that the title does not say (the museum, the town,
-  the mound) is never one: it names the place, not the subject.
-- sheet_relevance / off_subject: a fact sheet tested against the subject before anything is written from it. A
-  source is about the subject when its title or its quotes on the sheet say a subject word; a source whose title
-  names more of the place's own words than subject words (the place's article) is the place's. A fact stands when a
-  source of it is about the subject or its own statement names the subject; other facts are dropped. A sheet that
-  drops any, is left with too few facts, or names its subject in fewer than MIN_NAMING_FACTS facts is off its subject.
-- script_subject_note: the review card's warning when a script's title names no subject word, or its narration names
-  the place's own words more often than the subject's.
+- subject_terms: the subject's own words. A word of the location that the title does not say, in any spelling (the
+  museum, the town, the mound; "Odesa" is the title's "Odessa"), is never one: it names the place, not the subject.
+  head_terms are those the subject's own sources name, less an ordinary word the site shares ("Roman" of a
+  "Gallo-Roman Museum"): a fact names its subject only with one of them, never with a generic title word alone.
+- sheet_relevance / off_subject / trimmed: a fact sheet tested against the subject before anything is written from
+  it, cached or new alike. A source is about the subject when its title or its quotes on the sheet say a subject word;
+  a source whose title names more of the place's own words than subject words (the place's article) is the place's.
+  A fact stands when a source of it is about the subject or its own statement names the subject; trimmed leaves the
+  others out, and the sheet fails only when what remains is too few facts, or names its head terms in fewer than
+  MIN_NAMING_FACTS of them.
+- script_subject_note: the review card's warning when a script's narration names the place's own words at least
+  twice and more often than the subject's. A title is no sign on its own (a hook title may name only the city).
 Topic-agnostic: every word comes from the topic record and the sheet, none is named here.
 """
 
@@ -36,7 +39,7 @@ _STOP = {
     "enigmatic", "riddle", "puzzle", "paradox", "strange", "legendary", "legend", "miracle", "marvel", "wonder",
     "ancient", "unknown", "forgotten", "great", "world", "worlds", "powered", "made", "built", "wikipedia", "unesco",
     "heritage", "centre", "center", "list", "site", "official", "research", "reference", "topic", "britannica",
-    "encyclopedia", "journal", "article", "peer", "reviewed", "scholarly", "work",
+    "encyclopedia", "journal", "article", "peer", "reviewed", "scholarly", "work", "record", "records",
 }
 _MIN_TERM = 3          # letters: "qin" names a subject; "of" never does
 _STEM_FROM = 5         # letters: longer words match on a shared stem ("dodecahedra" ~ "dodecahedron")
@@ -67,6 +70,30 @@ def matches(token: str, term: str) -> bool:
         return len(short) >= 4 and long_.startswith(short) and len(long_) - len(short) <= 3
     n = max(_STEM_FROM, shorter - 2)
     return token[:n] == term[:n]
+
+
+def same_word(a: str, b: str) -> bool:
+    """`matches`, or the same name in another form: a plural ("wars"/"war"), a people or language of a place
+    ("greek"/"greece", "italian"/"italy": a shared stem of 4+ letters, each ending at most 3 letters)."""
+    if matches(a, b):
+        return True
+    short, long_ = sorted((a, b), key=len)
+    if len(short) >= 3 and long_ in (short + "s", short + "es"):
+        return True
+    n = 0
+    while n < len(short) and short[n] == long_[n]:
+        n += 1
+    return n >= 4 and len(short) - n <= 3 and len(long_) - n <= 3
+
+
+def _spelled_like(a: str, b: str) -> bool:
+    """Two spellings of one name ("odesa"/"odessa"): 5+ letters, one letter added, dropped or changed."""
+    if min(len(a), len(b)) < _STEM_FROM or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) <= 1
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
 
 
 def mentioned(text: str, terms: Iterable[str]) -> set[str]:
@@ -101,9 +128,14 @@ def subject_terms(topic: dict[str, Any]) -> list[str]:
     """The subject's own words: the title's, then those of the topic's own source titles, less any word of the
     location the title does not say (the host museum, the town, the mound name the place, never the subject)."""
     title = title_terms(topic)
-    foreign = {w for w in place_words(topic) if not any(matches(w, t) for t in title)}
+    foreign = {w for w in place_words(topic) if not _says(title, w)}
     terms = title + [w for s in _own_source_titles(topic) for w in _content(s)]
     return [t for t in dict.fromkeys(terms) if not any(matches(t, p) for p in foreign)]
+
+
+def _says(title: list[str], word: str) -> bool:
+    """Whether the title says `word`, in any spelling (the title's "Odessa" is the location's "Odesa")."""
+    return any(matches(word, t) or _spelled_like(word, t) for t in title)
 
 
 def distinctive_terms(topic: dict[str, Any]) -> list[str]:
@@ -111,6 +143,21 @@ def distinctive_terms(topic: dict[str, Any]) -> list[str]:
     about the subject ("dodecahedra", not the "Roman" of "Gallo-Roman Museum")."""
     places = place_words(topic)
     return [t for t in subject_terms(topic) if not any(matches(t, p) for p in places)]
+
+
+def head_terms(topic: dict[str, Any]) -> list[str]:
+    """The distinctive words that name the subject itself: those of the title's head (subject_query) or of the
+    topic's own source titles, never the hook's ("The Roman Dodecahedra: The Imperial Gadget ..." gives
+    "dodecahedra", not "imperial"). A sheet's facts must name these to be about the subject (MIN_NAMING_FACTS)."""
+    from .photo_queries import common_words
+    named = set(_content(subject_query(topic))) | {w for s in _own_source_titles(topic) for w in _content(s)}
+    terms = [t for t in subject_terms(topic) if t in named]
+    site = _content(str((topic.get("location") or {}).get("name") or ""))
+    common = common_words()
+    # an ordinary word the site's name shares is the site's, not the subject's ("Roman" of "Gallo-Roman Museum");
+    # a name of the subject's own is kept even when the site is named after it ("Tunguska", "Göbekli Tepe")
+    return ([t for t in terms if not (t in common and any(matches(t, w) for w in site))]
+            or terms or subject_terms(topic))
 
 
 def subject_query(topic: dict[str, Any]) -> str:
@@ -168,7 +215,7 @@ def sheet_relevance(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, A
             kinds[url] = "unrelated"
     loc = topic.get("location") or {}
     land = {w for k in ("region", "country") for w in _content(str(loc.get(k) or ""))}
-    own = distinctive_terms(topic)
+    own, head = distinctive_terms(topic), head_terms(topic)
     kept, off, naming = [], [], []
     for f in sheet.get("facts") or []:
         sources = {kinds.get(_key(e.get("url", "")), "unrelated") for e in f.get("evidence") or []}
@@ -182,7 +229,7 @@ def sheet_relevance(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, A
         if ("related" in sources or mentioned(statement, own)
                 or ("place" not in sources and (names or mentioned(statement, land)))):
             kept.append(f)
-            if names:
+            if mentioned(statement, head):   # the subject itself, not a generic title word ("Roman", "empire")
                 naming.append(f["id"])
         else:
             off.append(f["id"])
@@ -212,11 +259,25 @@ def off_subject(sheet: dict[str, Any], topic: dict[str, Any], min_facts: int) ->
     return ""
 
 
+OFF_SUBJECT_REASON = "rests only on pages about something else than the subject"
+
+
+def trimmed(sheet: dict[str, Any], topic: dict[str, Any], min_facts: int) -> dict[str, Any] | None:
+    """A cached sheet judged as fact_sheet.build judges a new one: its facts resting only on pages about something
+    else dropped (recorded under "dropped"), None when what remains is not about the subject (too few facts, or too
+    few naming it). Odessa's shipped sheet keeps 7 facts on the catacombs and loses 4 general partisan ones; #62's
+    keeps none."""
+    r = sheet_relevance(sheet, topic)
+    if r["off_subject"]:
+        sheet = dict(sheet, facts=r["kept"], dropped=list(sheet.get("dropped") or [])
+                     + [{"id": i, "reason": OFF_SUBJECT_REASON} for i in r["off_subject"]])
+    return None if off_subject(sheet, topic, min_facts) else sheet
+
+
 def _foreign_place_words(topic: dict[str, Any]) -> set[str]:
     """The location name's words the title does not say: the place's own name ("tongeren", "museum")."""
     tt = title_terms(topic)
-    return {w for w in _content(str((topic.get("location") or {}).get("name") or ""))
-            if not any(matches(w, t) for t in tt)}
+    return {w for w in _content(str((topic.get("location") or {}).get("name") or "")) if not _says(tt, w)}
 
 
 def _count(text: str, terms: Iterable[str]) -> int:
@@ -225,25 +286,21 @@ def _count(text: str, terms: Iterable[str]) -> int:
 
 
 def script_subject_note(payload: dict[str, Any], topic: dict[str, Any] | None) -> str:
-    """The review card's warning when the script is not about the topic's subject, or "": its title names none of the
-    subject words, or its narration names the place's own words (the location's name, less the title's) at least twice
-    and more often than the subject's (dev #62: titled "How Tongeren Won the European Museum of the Year Award" for
-    the Roman dodecahedra; its narration says the museum's town and name eight times, "Roman" twice)."""
+    """The review card's warning when the script is not about the topic's subject, or "": its narration names the
+    place's own words (the location's name, less the title's) at least twice and more often than the subject's (dev
+    #62: titled "How Tongeren Won the European Museum of the Year Award" for the Roman dodecahedra; its narration says
+    the museum's town and name six times, "Roman" twice). A title alone is no sign: the writer is asked for an
+    intriguing title, not a label ("Carving a Mountain From Top to Bottom" for the Kailasa temple)."""
     topic = topic or {}
     terms = subject_terms(topic)
     if not terms:
         return ""
-    why = []
-    if not mentioned(str(payload.get("title") or ""), terms):
-        why.append("its title names none of the topic's subject words")
     narration = str(payload.get("narration_script") or "")
     from .unesco import GENERIC_WORDS   # "desert" of "Nazca Desert" is no other place than the subject's
     own_name = _foreign_place_words(topic) - GENERIC_WORDS
     place, subject = _count(narration, own_name), _count(narration, terms)
-    if place >= 2 and place > subject:
-        why.append(f"its narration names the place ({(topic.get('location') or {}).get('name')}) {place} times and "
-                   f"the subject {subject}")
-    if not why:
+    if not (place >= 2 and place > subject):
         return ""
-    return (f"⚠️ Off subject: {'; '.join(why)} (the subject: {', '.join(terms[:4])}). Check the script tells the "
-            "topic, not its place.")
+    return (f"⚠️ Off subject: its narration names the place ({(topic.get('location') or {}).get('name')}) {place} "
+            f"times and the subject {subject} (the subject: {', '.join(terms[:4])}). Check the script tells the topic, "
+            "not its place.")

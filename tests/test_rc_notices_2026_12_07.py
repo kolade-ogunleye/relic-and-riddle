@@ -327,8 +327,9 @@ def test_p03_a_topics_not_started_item_reads_as_sentences_and_closes_when_the_to
     result = RUN_CYCLE(co, topic_id="02_topic", named=True, dry_run=True)
     assert result["status"] == "not_ready"
     item = open_item(db, "not-ready:02_topic")
-    assert (item["title"], item["subject"]) == ("Topic not started", "Topic 2")
-    assert item["body"].startswith("Its photo set is not ready (not approved: 3 of 9 usable photos). Nothing was made")
+    assert (item["title"], item["subject"]) == ("Photos not ready", "Topic 2")   # rc-notehead
+    assert item["body"].startswith("Not started: its photo set is not ready (not approved: 3 of 9 usable photos). "
+                                   "Nothing was made")
     assert "started not approved" not in notifications.plain(item["title"] + " " + item["body"])
     ready["now"] = True
     with pytest.raises(_Started):

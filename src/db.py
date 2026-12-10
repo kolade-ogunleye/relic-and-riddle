@@ -58,6 +58,15 @@ class QueueEmpty(RuntimeError):
     """Every topic is published, rejected or in production; nothing new to make."""
 
 
+def short_title(title: str) -> str:
+    """A topic's title as a notice heading names it: no leading article, framing phrase, subtitle or bracket ("The
+    Richat Structure: The Eye of the Sahara" -> "Richat Structure", "The Mystery of Roman Self-Healing Concrete" ->
+    "Roman Self-Healing Concrete"), so it begins with the thing itself."""
+    name = re.split(r":| \(", str(title or ""))[0].strip()
+    name = re.sub(r"^(the|a|an) ", "", name, flags=re.IGNORECASE)
+    return re.sub(r"^(mystery|secret|story|legend|riddle|enigma) of (the )?", "", name, flags=re.IGNORECASE) or name
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -1029,6 +1038,21 @@ class PipelineDatabase:
         if place and place.lower() not in title.lower():
             label += f" ({place})"
         return label + (f" · {when}" if when else "")
+
+    def run_names(self, run_id: str) -> tuple[str, str] | None:
+        """A run's (short title, place) for a notice heading (rc-notehead), or None for a run not on record. The
+        heading says the short title ("Nazca Lines", "Piri Reis Map of 1513"; the place alone was imprecise for an
+        object: lander ruling 2026-12-08) and the place only when the title would be cut."""
+        run = self.get_run(run_id)
+        if not run:
+            return None
+        topic = self.get_topic_by_id(run["topic_id"]) or {}
+        return short_title(topic.get("title") or ""), str((topic.get("location") or {}).get("name") or "")
+
+    def run_name(self, run_id: str) -> str:
+        """A run's short name: its short title, else its place, else its topic (run_names)."""
+        names = self.run_names(run_id)
+        return (names[0] or names[1] or self.get_run(run_id)["topic_id"]) if names else run_id
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._conn() as conn:

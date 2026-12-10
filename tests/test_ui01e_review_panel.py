@@ -507,7 +507,7 @@ def test_a_timeout_is_said_through_the_senders_path_and_replaces_the_runs_failur
     bot.timeout_notice("tr")
     assert said and said[-1]["key"] == "fail:tr" and said[-1]["replace"] is True and said[-1]["group"] == "needs"
     mine = items(db, "fail:tr")
-    assert len(mine) == 1 and mine[0]["title"] == "Review timed out" and mine[0]["subject"] == db.run_label("tr")
+    assert len(mine) == 1 and mine[0]["title"] == "Review timed out" and mine[0]["subject"] == db.run_name("tr")
     # only its push alert (one line that rings, deleted after 8 s) is sent: no message of its own
     assert [d.get("text", "")[:1] for m, d in fake.calls if m.startswith("send")] == ["🔔"]
 

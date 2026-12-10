@@ -253,7 +253,8 @@ def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
                           show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
                           send_photo=None, send_audio=None, delete_message=None, chat_id="1")
     db = SimpleNamespace(get_setting=lambda k, d=None: settings.get(k, d), set_setting=settings.__setitem__,
-                         run_label=lambda run_id: "Petra", get_run=lambda run_id: {"content_format": "reel"})
+                         run_label=lambda run_id: "Petra", run_name=lambda run_id: "Petra",
+                         get_run=lambda run_id: {"content_format": "reel"})
     coordinator = SimpleNamespace(telegram_bot=bot, db=db, topic_engine=None,
                                   audio_engine=SimpleNamespace(voice_quota=lambda: None), post_due=lambda: None,
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None,

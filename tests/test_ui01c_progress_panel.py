@@ -133,7 +133,7 @@ def test_a_failure_ends_the_panel_in_its_outcome_and_becomes_a_needs_you_item(db
     assert mid not in fake.deleted   # L-4: the panel stays, edited into its one-line outcome
     assert fake.messages[mid]["text"].startswith("❌ <b>Petra</b> stopped at step 1/5: no track long enough")
     [item] = items(db, "fail:")
-    assert item["section"] == "needs" and item["emoji"] == "❌" and item["subject"] == db.run_label(run)
+    assert item["section"] == "needs" and item["emoji"] == "❌" and item["subject"] == db.run_name(run)   # rc-notehead
     assert [a["text"] for a in item["actions"]] == ["Re-render", "Details"]
     assert item["actions"][0]["callback_data"] == f"rerender:{db.run_key(run)}"
     assert item["actions"][1]["callback_data"] == f"chist:{db.run_key(run)}"

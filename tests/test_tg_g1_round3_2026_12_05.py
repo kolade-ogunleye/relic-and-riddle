@@ -465,7 +465,7 @@ def test_f6_an_edit_whose_video_cannot_be_prepared_says_so_with_resend(db, tmp_p
     _edit_coordinator(db, sent, notes).edit_copy("review", {"title": "New title"})
     _join_review_video_threads()
     assert sent == []
-    failure = [(text, kw) for text, kw in notes if "Couldn't send the review" in text]
+    failure = [(text, kw) for text, kw in notes if "Review not sent" in text]
     assert failure and "over Telegram's 50 MB" in failure[0][0] and "ffmpeg exited" in failure[0][0]
     assert any(str(b.get("callback_data", "")).startswith("resend:") for b in failure[0][1].get("buttons") or [])
 

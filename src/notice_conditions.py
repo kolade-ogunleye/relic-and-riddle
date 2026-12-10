@@ -90,11 +90,13 @@ def _reviews(db) -> list[dict[str, Any]]:
                     else f"{names[0]} is waiting.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
-        newest = db.run_label(pending[0]["run_id"])
+        one = len(pending) == 1   # rc-notehead F1: one review is its run's item ("" clears a stored run)
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
-                    "title": "Review waiting" if len(pending) == 1 else "Reviews waiting",
-                    "subject": str(len(pending)) if len(pending) > 1 else db.run_label(first["run_id"]),
-                    "body": body, "count": len(pending), "alert": f"Review waiting · {newest}",
+                    "title": "Review waiting" if one else "Reviews waiting",
+                    "subject": db.run_name(first["run_id"]) if one else str(len(pending)),
+                    "run": first["run_id"] if one else "", "body": body, "count": len(pending),
+                    "alert": "Review waiting · " + f"{db.run_name(pending[0]['run_id'])} · run "
+                             + db.run_key(pending[0]["run_id"]),
                     "actions": [_reviews_action(db)]})
     return out
 
@@ -114,14 +116,14 @@ def _timed_out(db) -> list[dict[str, Any]]:
         # The clean chat's review panel (UI-01e, mock-up 3): the one review that timed out, with Resend for review
         run_id = timed_out[0]["run_id"]
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "title": "Review timed out",
-                    "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "No decision came within the review window, so nothing was posted. The render is kept: "
                             "Resend for review brings its card back, with its decision buttons.",
                     "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
     elif timed_out:
-        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰",
+        out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": "",
                     "title": "Review timed out" if len(timed_out) == 1 else f"{len(timed_out)} reviews timed out",
-                    "subject": db.run_label(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
+                    "subject": db.run_name(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
                     "body": "Nothing was posted; the render is kept. Resend it from 🎬 Reviews: its card comes back with "
                             "its decision buttons."
                             + ("\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3]) if len(timed_out) > 1 else ""),
@@ -206,7 +208,7 @@ def _late(db) -> list[dict[str, Any]]:
         reason = control.short_reason(for_surface(late.get("error") or "", FAILED), limit=1000)
         key = db.run_key(late["run_id"])
         out.append({"key": PREFIX + "late:" + late["run_id"], "section": notes.NEEDS, "emoji": "🔁", "title": what,
-                    "subject": db.run_label(late["run_id"]), "run": late["run_id"],
+                    "subject": db.run_name(late["run_id"]), "run": late["run_id"],
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
@@ -235,7 +237,7 @@ def _candidate(db) -> list[dict[str, Any]]:
     if candidates:
         run_id = candidates[0]["run_id"]
         out.append({"key": PREFIX + "candidate:" + run_id, "section": notes.NEEDS, "emoji": "🚀", "title": "Post candidate",
-                    "subject": db.run_label(run_id), "run": run_id,
+                    "subject": db.run_name(run_id), "run": run_id,
                     "body": "A finished dry run that can be posted for real (you are asked to confirm first).", "count": 1,
                     "actions": [{"text": "Post for real", "callback_data": f"postreal:{db.run_key(run_id)}"}]})
     return out
@@ -279,7 +281,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
             continue
         key = db.run_key(run_id)
         out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
-                    "title": "Did it post?", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "title": "Did it post?", "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
                             "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
                             "or It didn't post.",
@@ -314,7 +316,7 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
         title = "Did the retry post?" if "rpok" in verbs else "Not posted: choose"
         actions = choices + details
         out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
-                    "title": title, "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "title": title, "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": body, "actions": actions})
     return out
 
@@ -341,8 +343,9 @@ def unanswered_bookings(db) -> list[dict[str, Any]]:
         if kind == "tiktok":
             actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
         name = POST_NAME.get(kind, kind)
+        what = name.removeprefix("Facebook ")   # rc-notehead F2: the platform is the event's, never cut
         out.append({"key": PREFIX + UNKNOWN_BOOKING + str(pid), "section": notes.NEEDS, "emoji": "⚠️",
-                    "title": "Did it post?", "subject": f"{db.run_label(post['run_id'])} · {name}",
+                    "title": f"{what[:1].upper()}{what[1:]}: did it post?", "subject": db.run_name(post["run_id"]),
                     "run": post["run_id"], "count": 1,
                     "body": f"Its {html.escape(name)} upload started and no confirmation came, so it may be live. It "
                             f"is not sent again until you answer. Check {where}, then tap It posted or It didn't post.",
@@ -399,12 +402,13 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         if c.get("keep"):
             continue   # not known yet: neither posted nor resolved
         last = rows.get(c["key"])
-        same = last and (last["title"], last["subject"], last["body"]) == (c["title"], c["subject"], c["body"])
+        same = last and (last["title"], last["subject"], last["body"], last["run_id"] or "") == (
+            c["title"], c["subject"], c["body"], c.get("run") or "")
         if last and same and last["state"] == notes.OPEN and _actions(last) != _actions(c):
             # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
             # without ringing and without moving the item up the list
             notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
-                       actions=c["actions"], run=c.get("run"), replace=True, now=now, ring=False,
+                       actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=False,
                        alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True)
             counts["updated"] += 1
             continue
@@ -413,7 +417,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         rose = bool(last and last["state"] == notes.OPEN and int(c.get("count") or 1) > int(last.get("cond_count") or 0))
         ring = None if not last or last["state"] != notes.OPEN else rose
         notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
-                   actions=c["actions"], run=c.get("run"), replace=True, now=now, ring=ring,
+                   actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=ring,
                    alert=c.get("alert"), cond_count=int(c.get("count") or 1))
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():
@@ -474,6 +478,14 @@ def resolve_events(db) -> int:
         kind, _, ref = key.partition(":")
         if kind == "not-ready":
             done = ready([ref])
+            item = notes.open_item(db, key)
+            if not done and ref in topics and item and item["title"] != NOT_READY_TITLE:
+                # rc-notehead F4: an item stored before the new wording ("The Piri Reis Map of 1513 was not…") is
+                # said again in it, once, in place: its time kept, no ring
+                from .asset_pipeline import not_ready_reason
+                emoji, title, subject, body = notes.parse(not_ready_text(topics[ref], not_ready_reason(ref)))
+                notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
+                           actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
         elif key == "photos-not-ready":
             try:
                 done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
@@ -508,6 +520,19 @@ def resolve_events(db) -> int:
         if done:
             gone.append(key)
     return sum(notes.close_key(db, key, notes.RESOLVED) for key in gone)
+
+
+NOT_READY_TITLE = "Photos not ready"
+NOT_READY_ACTIONS = [{"text": "🖼 Pictures", "callback_data": "cimages:"}]
+
+
+def not_ready_text(topic: dict[str, Any], reason: str) -> str:
+    """A named topic's "not started" notice (P-03, rc-notehead): its short title is the subject, the reason a
+    sentence of its own."""
+    from .db import short_title
+    return (f"🖼 <b>{NOT_READY_TITLE}</b> · {html.escape(short_title(topic.get('title') or topic['id']))}\n\n"
+            f"Not started: its photo set is not ready ({html.escape(reason)}). Nothing was made or spent; it stays in "
+            "the queue. Pictures has its photo set.")
 
 
 def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:

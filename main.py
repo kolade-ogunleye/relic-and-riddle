@@ -331,6 +331,11 @@ def warn_shipped_changes(owner=None) -> List[str]:
 CARD_RECORD_GONE = "the record of the review card you approved is gone, so what posts cannot be checked against it"
 
 
+class ReviewSettled(ValueError):
+    """A review that has no approval to (re-)send: its run is no longer waiting for one (acted on, or never sent).
+    A ValueError, as before; the launchers tell it apart from a wait that failed while acting (b1209 L3 R2-1)."""
+
+
 class CarouselCreditHold(ValueError):
     """A carousel that cannot carry the photo credits its licences ask for as it is drawn (QF-126): not posted, and
     held (PipelineCoordinator._hold_carousel) with the hold alert's Redraw when a redraw can be made, and as a
@@ -1965,7 +1970,7 @@ class PipelineCoordinator:
                           on_decided: Optional[Callable[[str], Any]] = None) -> dict[str, Any]:
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
-            raise ValueError(f"Run status '{run and run['status']}' has no approval to re-send.")
+            raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")
         dry_run = dry_run or self.db.get_setting("run_mode:" + run_id) == "dry_run"
         appr = self.db.get_approval(run_id)
         if resend and appr and appr["decision"] == "approved":  # never a fresh card with Approve on an approved run
@@ -7517,12 +7522,14 @@ def failure_signature(error: str, own: tuple = ()) -> str:
     return re.sub(r"\d+(?:\.\d+)?", number, text).lower()
 
 
-def acted_meanwhile(db, run_id: str, resend: bool) -> str | None:
-    """The run's status when a launcher's wait on a handed-over review (not a Resend) found it acted on already: the
-    decided-review sweep can act between the worker's hand-off and the launcher's wait (review minor). That is the
-    review's end, said by its own outcome, not a "Couldn't resume the review" item."""
+def acted_meanwhile(db, run_id: str, resend: bool, error: Exception) -> str | None:
+    """The run's status when a launcher's wait on a handed-over review (not a Resend) found it settled before the wait
+    began (ReviewSettled): the decided-review sweep can act between the worker's hand-off and the launcher's wait
+    (review minor). That is the review's end, said by its own outcome, not a "Couldn't resume the review" item. Any
+    other error is the wait's own (a release gate refusing the Approve, a publish that failed after "approved"): it
+    is said (b1209 L3 R2-1)."""
     status = (db.get_run(run_id) or {}).get("status")
-    if resend or status in (None, "timeout", "pending_approval"):
+    if resend or not isinstance(error, ReviewSettled) or status in (None, "timeout", "pending_approval"):
         return None
     log.info("The review of %s was acted on before its wait began (%s).", run_id, status)
     return status
@@ -8828,7 +8835,7 @@ def main(argv=None) -> int:
                 try:
                     result = coordinator.request_approval(run_id, resend=resend, on_decided=batch_outcome)
                 except Exception as e:
-                    if (acted := acted_meanwhile(coordinator.db, run_id, resend)) is not None:
+                    if (acted := acted_meanwhile(coordinator.db, run_id, resend, e)) is not None:
                         result = {"status": acted}   # the batch still moves on by it
                         return
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
@@ -9453,7 +9460,7 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, dry_run=args.dry_run, resend=resend,
                                                           on_decided=batch_outcome)
                 except Exception as e:
-                    if (acted := acted_meanwhile(coordinator.db, run_id, resend)) is not None:
+                    if (acted := acted_meanwhile(coordinator.db, run_id, resend, e)) is not None:
                         result = {"status": acted}   # the batch still moves on by it
                         return
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",

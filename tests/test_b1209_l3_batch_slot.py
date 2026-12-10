@@ -546,12 +546,45 @@ def test_r2_a_review_the_sweep_acted_on_before_the_wait_still_moves_the_batch_qu
     _batch(db, 2)
     _run(db, "run_h", t1)
     main.note_batch_episode(db, "run_h")                                # the worker handed its review over
+    request = main.PipelineCoordinator._request_approval                # the real precondition (ReviewSettled)
 
     def approval(run_id, **k):                                          # meanwhile the sweep acted on the Approve
         db.update_run(run_id, "simulated")
-        raise ValueError("Run status 'simulated' has no approval to re-send.")
+        return request(SimpleNamespace(db=db), run_id, False, False)
     bot = _bot(db, monkeypatch, approval)
     bot.follow("run_h", resend=False)
     _waits(bot)[-1].target()
     assert not any("Couldn't resume" in s for s in bot.said)
     assert len(bot.launched) == 1 and db.get_setting("produce_remaining") == "1"
+
+
+# =============================================================================== round 3 (re-review R2-1)
+@pytest.mark.parametrize("status, error", [
+    ("failed", RuntimeError("Release blocked: the credit lines check failed")),   # the gate refused the Approve
+    ("approved", ValueError("Topic 01_topic is not ready to publish")),          # publish_run raised after approved
+    ("publish_unknown", RuntimeError("Instagram did not say whether it posted")),
+])
+@pytest.mark.parametrize("launcher", ["bot", "daemon"])
+def test_r3_a_wait_that_fails_while_acting_is_still_said(db, tmp_path, monkeypatch, launcher, status, error):
+    """The operator approves, nothing posts: the wait's own failure is never taken for "settled elsewhere", although
+    the run's status has moved on."""
+    t1 = _topics(db)[0]
+    _run(db, "run_h", t1)
+
+    def approval(run_id, **k):
+        db.update_run(run_id, status)
+        raise error
+    if launcher == "bot":
+        bot = _bot(db, monkeypatch, approval)
+        bot.follow("run_h", resend=False)
+        _waits(bot)[-1].target()
+        said = bot.said
+    else:
+        def during(captured):                                           # the review wait, run where the test says
+            captured["follow"]("run_h", resend=False)
+            captured["threads"][-1].target()
+        d = _daemon(db, monkeypatch, during, t1, approval=approval)
+        d.jobs.clear()
+        d.run(manual=True)
+        said = d.said
+    assert any("Couldn't resume the review" in s and html.escape(str(error)) in s for s in said)

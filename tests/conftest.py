@@ -118,6 +118,8 @@ def default_licences(monkeypatch):
     monkeypatch.setattr(config, "SPEECH_SPEEDUP_MAX", 1.08)
     from src import improve
     improve._buffer.clear()  # audit notes buffered by one test are not another test's findings
+    from src import still_vision
+    still_vision._SEEN.clear()  # a still's kept verdict is one test's scripted answer, not another's
 
 
 @pytest.fixture(autouse=True)

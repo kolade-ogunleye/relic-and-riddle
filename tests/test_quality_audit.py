@@ -163,9 +163,10 @@ def test_auditor_semantic_cross_correlation_fail(tmp_path):
     report = auditor.audit_rendered_timeline(video_path=Path("non_existent.mp4"), timeline=timeline, words=words)
     desync_issues = [i for i in report["issues"] if i["type"] == "semantic_desync"]
     assert len(desync_issues) == 1
-    assert "missing narration keywords" in desync_issues[0]["issue"]
-    assert report["score"] < 100
-    assert report["certified"] is False
+    said = desync_issues[0]["issue"]
+    assert said.startswith("Beat 1: ") and "without the words it shows nearby" in said
+    # a note on the card, never a block or a re-render (decommission 2026-12-08)
+    assert desync_issues[0]["severity"] == "info"
 
 
 def test_auditor_loudness_gate():
@@ -410,7 +411,9 @@ def test_backup_summary_reports_only_what_was_measured(tmp_path):
 def test_repairable_scene_defects_become_planner_feedback():
     from src.video_qa import audit_scene_feedback
     audit = {"issues": [
-        {"type": "semantic_desync", "scene_index": 2, "asset": "x/graphic_map.mp4"},
+        {"type": "motion_loop", "scene_index": 2, "asset": "x/graphic_map.mp4"},
+        {"type": "semantic_desync", "scene_index": 3, "asset": "x/graphic_map.mp4"},   # info: never re-planned
+        {"type": "temporal_desync", "scene_index": 3, "asset": "x/graphic_map.mp4"},
         {"type": "loudness", "scene_index": -1},                      # not fixable by re-planning
         {"type": "caption_collision", "scene_index": 4, "asset": "x/graphic_numbers.mp4"},
     ]}

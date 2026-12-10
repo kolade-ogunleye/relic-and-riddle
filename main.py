@@ -3875,56 +3875,49 @@ class PipelineCoordinator:
                 why_left = "the kept script states a disputed fact in its opening, payoff or loop; a rewording would be refused"
                 log.info("Line-picture check: the kept script stands (%s).", why_left)
         if missing:
-            log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer (at most %d "
-                     "round(s)): %s", len(missing), pl.rounds(), " | ".join(v["sentence"] for v in missing)[:300])
+            log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer once: %s",
+                     len(missing), " | ".join(v["sentence"] for v in missing)[:300])
             import copy
+            # One rewording, through the writer and both fact checks; only a rewording that leaves no such line is
+            # voiced. Decommission 2026-12-08: one round reworded 4 of 17 times; the second round (added
+            # 2026-11-02) never ran in a recorded run, so its value is unmeasured, while each try costs that whole
+            # pass (once 898 s).
+            draft = copy.deepcopy(payload)
+            # The writer revises the copy as it wrote it: the image credit block is added again after its checks,
+            # never twice (production Derinkuyu, 2026-10-29).
+            draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
             revised = None
-            # Up to pl.rounds() rewordings (2026-11-02): each from the last one that passed its checks, for the lines
-            # it still left unshown; a further round only while the previous one left fewer such lines. Every round
-            # goes through the writer and both fact checks; only a rewording that leaves no such line is voiced.
-            current, asked = payload, missing
-            for round_no in range(1, pl.rounds() + 1):
-                revised = None
-                draft = copy.deepcopy(current)
-                # The writer revises the copy as it wrote it: the image credit block is added again after its checks,
-                # never twice (production Derinkuyu, 2026-10-29).
-                draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
-                try:
-                    revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
-                                                           initial_notes=pl.revision_note(asked, photos, minimal=for_pictures))
-                    from src.fact_evidence import current_fact_review
-                    if not current_fact_review(revised):
-                        self._verify_final_copy(revised, topic)
-                except JobCancelled:
-                    raise
-                except Exception as e:  # never lose a verified script: the rewording is a saving, not a new way to fail
-                    revised, why_left = None, f"the rewording did not pass its checks: {pl.clip(str(e), 120)}"
-                if revised is not None and revised.get("origin") != payload.get("origin"):
-                    # The revision fell back to another script (the curated one): not a rewording of these lines, so
-                    # the card would name sentences it never changed (review, 2026-10-28)
-                    revised, why_left = None, "the rewording fell back to another script"
-                if revised is not None and for_pictures:
-                    changed = pl.other_lines_changed(payload["narration_script"], revised["narration_script"],
-                                                     [v["sentence"] for v in missing])
-                    if changed:   # a pictures regeneration keeps every other line word for word, or nothing changes
-                        revised, why_left = None, f"the rewording changed other lines too (“{pl.clip(changed[0], 60)}”)"
-                if revised is not None:
-                    lost = pl.protected_rewrite_problem(payload["narration_script"], revised["narration_script"], protected)
-                    if lost:  # a protected line keeps its numbers and names, or the rewording is refused
-                        revised, why_left = None, lost
-                if revised is None:
-                    break
+            try:
+                revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
+                                                       initial_notes=pl.revision_note(missing, photos, minimal=for_pictures))
+                from src.fact_evidence import current_fact_review
+                if not current_fact_review(revised):
+                    self._verify_final_copy(revised, topic)
+            except JobCancelled:
+                raise
+            except Exception as e:  # never lose a verified script: the rewording is a saving, not a new way to fail
+                revised, why_left = None, f"the rewording did not pass its checks: {pl.clip(str(e), 120)}"
+            if revised is not None and revised.get("origin") != payload.get("origin"):
+                # The revision fell back to another script (the curated one): not a rewording of these lines, so
+                # the card would name sentences it never changed (review, 2026-10-28)
+                revised, why_left = None, "the rewording fell back to another script"
+            if revised is not None and for_pictures:
+                changed = pl.other_lines_changed(payload["narration_script"], revised["narration_script"],
+                                                 [v["sentence"] for v in missing])
+                if changed:   # a pictures regeneration keeps every other line word for word, or nothing changes
+                    revised, why_left = None, f"the rewording changed other lines too (“{pl.clip(changed[0], 60)}”)"
+            if revised is not None:
+                lost = pl.protected_rewrite_problem(payload["narration_script"], revised["narration_script"], protected)
+                if lost:  # a protected line keeps its numbers and names, or the rewording is refused
+                    revised, why_left = None, lost
+            if revised is not None:
                 again = pl.judge(revised["narration_script"], photos, title)
                 now = pl.sentences(revised["narration_script"])
-                still = pl.needs_rewrite(again, revised) if again is not None else [v for v in asked if v["sentence"] in now]
-                if not still:
+                still = pl.needs_rewrite(again, revised) if again is not None else [v for v in missing if v["sentence"] in now]
+                if still:
+                    revised, why_left = None, "the rewording still names something no photo shows"
+                else:
                     final, final_verdicts, rewritten = revised, again or [], missing
-                    break
-                closer, why_left, revised = revised, "the rewording still names something no photo shows", None
-                if round_no >= pl.rounds() or len(still) >= len(asked) or again is None:
-                    break
-                log.info("Before the voice, round %d left %d line(s) no photo shows; asking once more.", round_no, len(still))
-                current, asked = closer, still
             if revised is None:
                 left = missing
                 log.info("Line-picture check: the verified script stands (%s).", why_left)
@@ -4054,19 +4047,16 @@ class PipelineCoordinator:
                  f"{len(still)} line(s) still go to the writer")
         return still, final_verdicts, pool_out, report
 
-    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, where=None,
-                      file_findings=True):
+    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
-        files them after the hold) and said on the card. `where` (original beat -> beat of `beats`, 0-based) when
-        `beats` are a held video's: the found photos' lines are in the narration's numbering. Never raises, except
-        a cancel: the plan stays as it was when the check fails."""
+        files them after the hold) and said on the card. Never raises, except a cancel: the plan stays as it was when
+        the check fails."""
         from src import improve
         title = topic.get("title", run_id)
         self._progress_note(run_id, title, 3, "Synthesizing graphics, stills & motion · checking each picture against its line")
-        to_beat = (lambda b: where[b - 1] + 1 if isinstance(b, int) and 0 < b <= len(where) else b) if where else (lambda b: b)
-        line_beat = {Path(c["upscaled"]): to_beat(c.get("beat")) for c in beat_credits or [] if c.get("upscaled")}
+        line_beat = {Path(c["upscaled"]): c.get("beat") for c in beat_credits or [] if c.get("upscaled")}
         try:
             from src.config import OUTPUT_DIR
             run_dir = OUTPUT_DIR / run_id
@@ -4416,9 +4406,8 @@ class PipelineCoordinator:
         from src.typography import is_video
         plan_beats, where = beats, list(range(len(beats)))
         short_noted, self._held_looks = False, None   # the held shots' look budget is the run's
-        planned: List[Path] = []   # the first plan's picks, so a placement-only repair can move one
+        planned: List[Path] = []   # the plan the repair pass judges
         durations: List[float] = []
-        late_graphics: List[Dict[str, Any]] = []
         pinned_beats: Dict[int, Path] = {}
         # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
         # change any flagged span stops before rendering it again, and the review shows the last render)
@@ -4428,37 +4417,28 @@ class PipelineCoordinator:
         shown_scenes: list[Path] = []
         self._check_cancel(run_id)
         for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
-            from src.scene_planner import repair_placement
-            repaired = repair_placement(planned, durations, late_graphics) if attempt >= 2 and late_graphics and planned else None
             from src.scene_planner import picture_id
             available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
-            if repaired is not None:   # the video's own beats (the move is within the plan it judged)
-                scenes, plan_notes = repaired, "placement repaired in place: " + "; ".join(i.get("issue", "") for i in late_graphics)
-                from src.scene_planner import footage_trace_of
-                plan_trace = footage_trace_of(scenes, candidates, plan_notes)   # this attempt's plan, not the last
-                log.info("Scene placement repaired without a second plan: %s", plan_notes[:160])
-            else:
-                beats = plan_beats
-                plan_kwargs = dict(reserve_arg)
-                if attempt >= 2 and pinned_beats:
-                    import inspect
-                    try:
-                        sig = inspect.signature(plan_scenes)
-                        if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                            plan_kwargs["pinned"] = pinned_beats
-                    except (ValueError, TypeError):
+            beats = plan_beats
+            plan_kwargs = dict(reserve_arg)
+            if attempt >= 2 and pinned_beats:
+                import inspect
+                try:
+                    sig = inspect.signature(plan_scenes)
+                    if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
                         plan_kwargs["pinned"] = pinned_beats
-                scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
-                from src.scene_planner import last_footage_trace
-                plan_trace = last_footage_trace()
-                log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
+                except (ValueError, TypeError):
+                    plan_kwargs["pinned"] = pinned_beats
+            scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
+            from src.scene_planner import last_footage_trace
+            plan_trace = last_footage_trace()
+            log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
             # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
             scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, beat_credits,
-                                                    where=where if repaired is not None else None, file_findings=False)
+                                                    file_findings=False)
             from src.scene_planner import STORYBOARD_NOTES
-            beats, scenes, durations, fit_report, held, step = self._hold_short_pool(
+            beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                 run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
-            where = [step[w] for w in where] if repaired is not None else step
             same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
             if repair_spans and len(same) == len(repair_spans) and not repair_others:
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
@@ -4595,7 +4575,7 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.debug("Motion fallback note not made: %s", e)
             self._check_cancel(run_id)
-            # 2.5D parallax clips for the stills (local GPU); falls back to flat camera moves.
+            # Ken Burns clips for the stills (src/parallax.py, rigid pan and zoom); falls back to flat camera moves.
             self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · animating the stills")
             t0 = time.perf_counter()
             try:
@@ -4734,8 +4714,6 @@ class PipelineCoordinator:
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:
                 break
-            from src.scene_planner import placement_only
-            late_graphics = placement_only((payload.get("self_healing") or {}).get("issues"), beat_images.picture_issues(qa))
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on

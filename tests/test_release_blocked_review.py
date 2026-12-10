@@ -1,7 +1,8 @@
 """A version the release gate blocks says why on its review card and is not offered for approval; the
 timing finding that blocked one is repaired by re-planning before review; decision and failure texts
 name what happened in full (production, 2026-10-24: Approve led to "Release blocked (visual_checks)",
-the stamp read "(by -)" and the proposal's examples were cut mid-word)."""
+the stamp read "(by -)" and the proposal's examples were cut mid-word). The timing finding itself is a note since
+2026-12-08 (decommission): never re-planned."""
 
 import json
 
@@ -81,11 +82,9 @@ def test_passing_version_keeps_approve(db, tmp_path, monkeypatch):
     assert any(b.startswith("approve:") for b in buttons) and "✅ all checks pass" in text
 
 
-def test_timing_finding_is_repaired_by_replanning():
+def test_timing_finding_is_not_sent_back_to_the_planner():
     from src.video_qa import audit_scene_feedback
-    line = audit_scene_feedback({"issues": [DESYNC]})
-    assert line.startswith("Beat 2:") and "graphic_map.mp4" in line
-    assert "beat where those words are spoken" in line
+    assert audit_scene_feedback({"issues": [DESYNC]}) == ""
 
 
 def test_decision_stamp_is_sentence_case_and_never_a_placeholder_name(db, tmp_path, monkeypatch):

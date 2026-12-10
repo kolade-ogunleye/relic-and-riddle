@@ -442,14 +442,9 @@ def test_a_sentence_names_a_clip_only_by_its_id_title_or_exact_image_number():
     assert not footage.names_clip("The video opens on the dome; no clip fits.", "X", "Y", 4)
 
 
-def test_a_repaired_plan_reads_its_own_trace(tmp_path):
-    from src import scene_planner
-    clip = tmp_path / "footage_01.mp4"
-    t = scene_planner.footage_trace_of([tmp_path / "a.jpg", clip], [tmp_path / "a.jpg", clip], "placement repaired")
-    assert t["offered"] == [str(clip)] and t["picked"] == {str(clip): [2]} and t["repaired_in_place"]
+def test_each_plan_reads_its_own_trace():
     src = inspect.getsource(__import__("main").PipelineCoordinator)
     assert "footage.unused_records(footage_credits, scenes, beats, plan_trace, attempt)" in src
-    assert "plan_trace = footage_trace_of(scenes, candidates, plan_notes)" in src
 
 
 def test_a_curated_clip_is_of_the_site_only_when_its_record_says_so(tmp_path, monkeypatch):

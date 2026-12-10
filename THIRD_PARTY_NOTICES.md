@@ -130,7 +130,6 @@ platform markers.
 | File | Licence | Source | Made by |
 | --- | --- | --- | --- |
 | `tools/yunet.onnx` | MIT | opencv_zoo models/face_detection_yunet/face_detection_yunet_2023mar.onnx (https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | none: the published ONNX file, unchanged |
-| `tools/models/depth_anything_v2_small.onnx` | Apache-2.0 | Depth Anything V2, Small checkpoint (https://github.com/DepthAnything/Depth-Anything-V2) | not recorded: the ONNX export predates this manifest (open item: re-export with a committed script, as scripts/convert_realesrgan_onnx.py does) |
 | `tools/models/realesrgan_x4plus.onnx` | BSD-3-Clause | Real-ESRGAN release v0.1.0, asset RealESRGAN_x4plus.pth, sha256 4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1 (https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.1.0) | scripts/convert_realesrgan_onnx.py (docs/upscaler.md) |
 | `tools/realesrgan/realesrgan-ncnn-vulkan.exe` | MIT (Real-ESRGAN-ncnn-vulkan); BSD-3-Clause (the Real-ESRGAN models) | the portable Windows build of Real-ESRGAN-ncnn-vulkan from the Real-ESRGAN releases (https://github.com/xinntao/Real-ESRGAN/releases), with its models/ folder and the Visual C++ OpenMP runtime (vcomp140.dll) | none: the published build, unchanged |
 | `tools/realesrgan/models/realesrgan-x4plus.bin` | BSD-3-Clause | the same portable build's models/ folder | none |

@@ -82,8 +82,7 @@ def test_the_manifest_records_every_model_the_code_loads():
             if rel.endswith((".onnx", ".exe")):
                 loaded.add(rel)
     loaded |= {f"tools/models/subject/{name}" for _, name, *_ in photo_subject.MODELS}
-    assert {"tools/yunet.onnx", "tools/models/depth_anything_v2_small.onnx",
-            "tools/models/realesrgan_x4plus.onnx"} <= loaded
+    assert {"tools/yunet.onnx", "tools/models/realesrgan_x4plus.onnx"} <= loaded
     for rel in sorted(loaded):
         assert rel in files, rel
     for f in files.values():

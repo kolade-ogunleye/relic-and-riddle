@@ -66,8 +66,11 @@ def test_one_minor_audit_finding_follows_the_setting_and_a_major_always_blocks(t
     words = [{"word": "107", "start": 6.5, "dur": 0.3}, {"word": "courtyard", "start": 10.0, "dur": 0.3}]
     audit = QualityAuditor().audit_rendered_timeline(master, timeline, words, out_dir=tmp_path / "audit",
                                                      caption_path=captions)
-    assert [i["severity"] for i in audit["issues"]] == ["minor"] and audit["issues"][0]["type"] == "temporal_desync"
-    assert audit["score"] == 95 and audit["certified"] is False      # the flag the gate used to require
+    # the timing finding is a note since 2026-12-08 (decommission): the audit stays certified
+    assert [i["severity"] for i in audit["issues"]] == ["info"] and audit["issues"][0]["type"] == "temporal_desync"
+    assert audit["score"] == 100 and audit["certified"] is True
+    # a minor finding (any other kind) scores 95, which is not "certified", and the gate blocked on that
+    audit = dict(audit, issues=[dict(audit["issues"][0], severity="minor")], score=95, certified=False)
     clean_look = {"run": True, "issues": []}
 
     monkeypatch.setattr(config, "MINOR_FINDINGS_BLOCK_RELEASE", False)

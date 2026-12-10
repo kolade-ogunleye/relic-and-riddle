@@ -16,7 +16,7 @@ Features:
 3. Dual-Layer Anti-Hallucination Gate:
    - Evaluates generated video using mathematical homography keypoint tracking (src/video_qa.py).
    - If non-rigid warping, melting architecture, or phantom objects are detected, the clip is
-     rejected and automatically falls back to 100% authentic 2.5D depth parallax (src/parallax.py).
+     rejected and automatically falls back to the rigid Ken Burns pan and zoom (src/parallax.py).
 """
 
 import base64
@@ -541,7 +541,7 @@ def animate(
     fact_sheet: Optional[Dict[str, Any]] = None
 ) -> Optional[Tuple[Path, str]]:
     """(clip, provider) from the first provider that is configured, within budget and succeeds;
-    None means the still stays a still (and gets the free 2.5D parallax treatment)."""
+    None means the still stays a still (and gets the free Ken Burns move, src/parallax.py)."""
     archetype = classify_archetype(topic, fact_sheet)
     anchor_img = pre_condition_anchor_frame(image, out.with_name(f"{out.stem}_anchor.png"), archetype=archetype)
 

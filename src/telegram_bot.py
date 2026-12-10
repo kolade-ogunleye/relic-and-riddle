@@ -233,9 +233,9 @@ class V2CardUnavailable(ValueError):
 
 
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
-V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
-                "picture_lines_note", "voice_note", "models_note", "music_note", "motion_note", "graphics_note",
-                "reconstruction_note", "footage_note", "beat_image_note", "source_note")
+V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "subject_note", "hook_signal_note",
+                "payoff_note", "picture_lines_note", "voice_note", "models_note", "music_note", "motion_note",
+                "graphics_note", "reconstruction_note", "footage_note", "beat_image_note", "source_note")
 V2_SCRIPT_ROOM = 1500   # characters of narration the V2 card shows; the rest is named (Edit text has it whole)
 
 
@@ -3005,6 +3005,8 @@ class TelegramApprovalBot:
             text += "\n" + _format_note(script_payload["topic_origin_note"])
         if script_payload.get("fact_sheet_note"):
             text += "\n" + _format_note(script_payload["fact_sheet_note"])
+        if script_payload.get("subject_note"):  # the script tells the topic's place, not its subject (L2): judge it
+            text += "\n" + _format_note(script_payload["subject_note"])
         if script_payload.get("hook_signal_note"):  # an opening shipped without an early signal (QF-14): judge it
             text += "\n" + _format_note(script_payload["hook_signal_note"])
         if script_payload.get("payoff_note"):  # a payoff shipped naming no opening noun (QF-15): judge it
@@ -3017,6 +3019,9 @@ class TelegramApprovalBot:
             text += "\n" + _format_note("✂️ Removed after the fact check blocked them: " + " ".join(
                 f"“{x}”" + (f" ({w})" if w and w != "narration" else "")
                 for x, w in zip(script_payload["trimmed_sentences"], where)))
+        if script_payload.get("repaired_claims"):  # the last draft's blocked claims, edited once and checked again (L2)
+            text += "\n" + _format_note("🩹 Rewritten after the fact check blocked them: " + " ".join(
+                f"“{x}”" for x in script_payload["repaired_claims"]))
         if script_payload.get("picture_lines_note"):  # lines checked against the photos before the voice (2026-10-28)
             text += "\n" + _format_note(script_payload["picture_lines_note"])
         voice_flag = voice_overclaim_flag(run_id)   # QF-127: a saved "licensed" the licence table denies

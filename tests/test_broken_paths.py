@@ -9,7 +9,7 @@ import pytest
 
 def _starving(monkeypatch):
     from src import fact_sheet, script_engine
-    def starve(topic):
+    def starve(topic, report=None):
         raise fact_sheet.FactStarvedTopicError(f"Topic '{topic['id']}' yielded only 2 verified facts")
     monkeypatch.setattr(script_engine.fact_sheet, "ensure", starve)
     monkeypatch.setattr(script_engine, "_ready", lambda: True)

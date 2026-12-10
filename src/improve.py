@@ -142,7 +142,7 @@ RUN_FAILURE_PATTERNS: List[Tuple[str, str]] = [
     (r"approved photos|images .* are not reviewed|strong enough for the video|MissingAssetsError", "missing_photos"),
     (r"no script source", "no_script_source"),
     (r"ScriptUnavailableError|script writer .* attempts", "script_unavailable"),
-    (r"FactStarvedTopicError|too few verified facts", "fact_starved"),
+    (r"FactStarvedTopicError|OffSubjectSheetError|too few verified facts", "fact_starved"),
     (r"FreeQuotaUnavailable|quota (exceeded|is used up)|prepaid credit", "provider_quota"),
     (r"upload lock|publication is in progress", "publication_locked"),
     (r"loudness|peak (correction|limit)", "audio_master"),

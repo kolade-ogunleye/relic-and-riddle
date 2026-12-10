@@ -1,0 +1,739 @@
+{
+ "topic_id": "toxic_rivers_first_emperor",
+ "built_at": "2026-12-09T22:17:16.949096+00:00",
+ "facts": [
+  {
+   "id": "f1",
+   "statement": "The first unifier of China, Emperor Qin, is buried at the centre of an imperial complex.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f2",
+   "statement": "The archaeological site containing the emperor's burial complex was not discovered until 1974.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f3",
+   "statement": "Thousands of statues still remain to be unearthed at the imperial mausoleum site.",
+   "kind": "number",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f4",
+   "statement": "The emperor died in 210 B.C.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f5",
+   "statement": "The imperial complex was designed to mirror the urban plan of the capital, Xianyan.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f6",
+   "statement": "The burial is surrounded by terracotta warriors accompanied by horses, chariots, and weapons.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f7",
+   "statement": "The terracotta figures surrounding the tomb are individually distinct masterpieces of realism.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://whc.unesco.org/en/list/441",
+     "tier": 1,
+     "quote": "UNESCO World Heritage Site #441 (Mausoleum of the First Qin Emperor): No doubt thousands of statues still remain to be unearthed at this archaeological site, which was not discovered until 1974. Qin (d. 210 B.C.), the first unifier of China, is buried, surrounded by the famous terracotta warriors, at the centre of a complex designed to mirror the urban plan of the capital, Xianyan. The small figures are all different; with their horses, chariots and weapons, they are masterpieces of realism and also of great historical interest.",
+     "host": "whc.unesco.org",
+     "fetch": "unesco_registry"
+    }
+   ]
+  },
+  {
+   "id": "f8",
+   "statement": "A tumulus is an engineered mound of earth and stones raised over a grave.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Tumulus",
+     "tier": 2,
+     "quote": "A tumulus (pl.: tumuli) is a mound of earth and stones raised over a grave or graves.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f9",
+   "statement": "Mercury exists naturally in the environment and as a man-made contaminant.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.3961/jpmph.2014.47.2.74",
+     "tier": 1,
+     "quote": "Mercury exists naturally and as a man-made contaminant.",
+     "host": "doi.org",
+     "fetch": "openalex"
+    }
+   ]
+  },
+  {
+   "id": "f10",
+   "statement": "The release of processed mercury enters environmental distribution cycles where it can remain in circulation for years.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.3961/jpmph.2014.47.2.74",
+     "tier": 1,
+     "quote": "The release of processed mercury can lead to a progressive increase in the amount of atmospheric mercury, which enters the atmospheric-soil-water distribution cycles where it can remain in circulation for years.",
+     "host": "doi.org",
+     "fetch": "openalex"
+    }
+   ]
+  },
+  {
+   "id": "f11",
+   "statement": "The release of processed mercury can lead to a progressive increase in atmospheric mercury.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.3961/jpmph.2014.47.2.74",
+     "tier": 1,
+     "quote": "The release of processed mercury can lead to a progressive increase in the amount of atmospheric mercury, which enters the atmospheric-soil-water distribution cycles where it can remain in circulation for years.",
+     "host": "doi.org",
+     "fetch": "openalex"
+    }
+   ]
+  },
+  {
+   "id": "f12",
+   "statement": "Exposure to mercury or mercury compounds results in toxic poisoning with effects depending on chemical form and exposure route.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.3961/jpmph.2014.47.2.74",
+     "tier": 1,
+     "quote": "Mercury poisoning is the result of exposure to mercury or mercury compounds resulting in various toxic effects depend on its chemical form and route of exposure.",
+     "host": "doi.org",
+     "fetch": "openalex"
+    }
+   ]
+  }
+ ],
+ "dropped": [],
+ "sources": [
+  {
+   "title": "UNESCO World Heritage Centre - Mausoleum of the First Qin Emperor",
+   "url": "https://whc.unesco.org/en/list/441",
+   "tier": 1
+  },
+  {
+   "title": "Scholarly work: The New Emperor's Old, Old, Clothes",
+   "url": "https://doi.org/10.64346/plop2024p50",
+   "tier": 3
+  },
+  {
+   "title": "Peer-reviewed journal article (Journal of Preventive Medicine and Public Health): Environmental Mercury and Its Toxic Effects",
+   "url": "https://doi.org/10.3961/jpmph.2014.47.2.74",
+   "tier": 3
+  },
+  {
+   "title": "Wikipedia: Jiajing Emperor",
+   "url": "https://en.wikipedia.org/wiki/Jiajing_Emperor",
+   "tier": 2
+  },
+  {
+   "title": "Wikipedia: Tumulus",
+   "url": "https://en.wikipedia.org/wiki/Tumulus",
+   "tier": 2
+  },
+  {
+   "title": "aleph.nkp.cz",
+   "url": "https://aleph.nkp.cz/F/?func=find-c&local_base=aut&ccl_term=ica=jx20060718009&CON_LNG=ENG",
+   "tier": 3
+  },
+  {
+   "title": "doi.org",
+   "url": "https://doi.org/10.1017%2Fjch.2022.45",
+   "tier": 3
+  },
+  {
+   "title": "www.persee.fr",
+   "url": "https://www.persee.fr/doc/anatv_1013-9559_1993_act_3_1_886",
+   "tier": 3
+  },
+  {
+   "title": "www.zooniverse.org",
+   "url": "https://www.zooniverse.org/projects/evakap/heritage-quest/about/research",
+   "tier": 3
+  },
+  {
+   "title": "www.theguardian.com",
+   "url": "https://www.theguardian.com/artanddesign/2019/mar/18/tomb-with-a-view-return-of-burial-mound-sacred-stones-long-barrow",
+   "tier": 2
+  },
+  {
+   "title": "www.bbc.co.uk",
+   "url": "https://www.bbc.co.uk/programmes/m00049qw",
+   "tier": 2
+  }
+ ],
+ "cards": {
+  "statements": [
+   {
+    "id": "s1",
+    "text": "Emperor Qin is buried in China at the centre of an imperial complex.",
+    "fact_id": "f1",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Emperor Qin is buried in China at the centre of an imperial complex.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Emperor Qin is buried in China at the centre of an imperial complex.",
+         "where": "graphic",
+         "fact_ids": [
+          "f1"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly supported by fact f1, which confirms Emperor Qin, the first unifier of China, is buried at the centre of an imperial complex."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "635fafe498d67aabcc573148a9f517d687f4a4139c209b3b8d653999cda94c48"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Emperor Qin is buried in China at the centre of an imperial complex.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Emperor Qin is buried in China at the centre of an imperial complex.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 directly states that Qin, the first unifier of China, is buried at the centre of a complex designed to mirror the capital's urban plan."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "c9d5a5007a5f5bd49459db9d4c9d3e4158b16d8ac66c199bb59b771d467614dd"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:18:22.501594+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "2d4ce7e9050f8db0102685ff3e30b7ab10e5204793ddd9268e5091abaecc722c",
+     "sha256": "b9e5374ffcb26b55d9812a5f993b7c4d995ed36c75f781e7a6829b300e3b4b0d",
+     "signature": "4e820c69d6162c50f9c30e98f576096287f4c4812b3e0d021b390446f6dab553"
+    }
+   },
+   {
+    "id": "s2",
+    "text": "The First Qin Emperor's tomb complex was not discovered until 1974.",
+    "fact_id": "f2",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The First Qin Emperor's tomb complex was not discovered until 1974.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The First Qin Emperor's tomb complex was not discovered until 1974.",
+         "where": "graphic",
+         "fact_ids": [
+          "f1",
+          "f2"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly matches f1 and f2, which state Emperor Qin's burial complex was not discovered until 1974."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "6d8d867ee05c5d9c07ef7d2c0aef62bcc8de1f63fbcc9ea83eb51d236b060459"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The First Qin Emperor's tomb complex was not discovered until 1974.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The First Qin Emperor's tomb complex was not discovered until 1974.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 states that the archaeological site of the Mausoleum of the First Qin Emperor was not discovered until 1974."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "89b3b9806285927cf0c60477a8f062f0824c41416ed5ec05a10667f903267860"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:18:49.468765+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "52802b55032ce8384c45293b58b20355a31c6ba816ab487689030f7eb9935ae4",
+     "sha256": "8bf5a4af7cf624f273e4e763007833eeb3d64edde128512be8820d30b436a50b",
+     "signature": "2f902f0eb83257bcc77e1e7f6240df975fc412dcec9d3c58aac1f07171945cc5"
+    }
+   },
+   {
+    "id": "s3",
+    "text": "Thousands of statues still remain to be unearthed at the imperial tomb site.",
+    "fact_id": "f3",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Thousands of statues still remain to be unearthed at the imperial tomb site.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Thousands of statues still remain to be unearthed at the imperial tomb site.",
+         "where": "graphic",
+         "fact_ids": [
+          "f3"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact f3, which states that thousands of statues still remain to be unearthed at the imperial mausoleum site."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "9eab68f376df9e23361e76ce759f4ed9ebbcf473d84a22b450c39e7171c208e0"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Thousands of statues still remain to be unearthed at the imperial tomb site.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Thousands of statues still remain to be unearthed at the imperial tomb site.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Supported by Q1, which notes that thousands of statues still remain to be unearthed at the Mausoleum of the First Qin Emperor site."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "d2dd14b41fb5507e24a5ad6a34ab1640fb156b773fd493cd370c121b7100e557"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:20:04.189655+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "ccb4d3f56f5cded28f5bd36b3e002b77625980d8afa08054a1b3a92d87a17ebf",
+     "sha256": "eb19835c7f1ac46f908ff9c5770adff169a0787a5ac527b93acc13dfef62b717",
+     "signature": "68f44d3c655a131747bb7ce2c275307bb85e94bea2e379eb4eed606b2809d8b3"
+    }
+   },
+   {
+    "id": "s4",
+    "text": "The emperor died in 210 B.C.",
+    "fact_id": "f4",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The emperor died in 210 B.C.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The emperor died in 210 B.C.",
+         "where": "graphic",
+         "fact_ids": [
+          "f4"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches f4 directly."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "444c098c8105dd818db9bb86c7248f46df1bcee688d87ab7c9dc3e8a29d07d3e"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The emperor died in 210 B.C.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The emperor died in 210 B.C.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 states that Qin died in 210 B.C. ('Qin (d. 210 B.C.), the first unifier of China...')."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "a8c01ea3597a9c59cd907ab9595ab722cdc43f89b2b2fffe6a26d44ca9742b92"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:20:33.527742+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "78695b7955bc13d7528bb6c40b8f1f513ca83b647967132fd304987b2252dccc",
+     "sha256": "ebf40683ed9738173710b079a4d442bbb37c67d54aaa835dd85267a75e0f1a74",
+     "signature": "71e5da4e8972ea8366e0b899bcc77e782d60edffa2181525e5afb4f1efc91845"
+    }
+   },
+   {
+    "id": "s5",
+    "text": "The tomb complex was engineered to replicate the urban layout of Xianyan.",
+    "fact_id": "f5",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The tomb complex was engineered to replicate the urban layout of Xianyan.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The tomb complex was engineered to replicate the urban layout of Xianyan.",
+         "where": "graphic",
+         "fact_ids": [
+          "f5"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact f5, which states that the imperial complex was designed to mirror the urban plan of the capital, Xianyan."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "c5f349fcb4229c1b92f7d7d9a1477162b7226ff025c0d55ae044458ac87d581f"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The tomb complex was engineered to replicate the urban layout of Xianyan.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The tomb complex was engineered to replicate the urban layout of Xianyan.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 states that Qin is buried at the centre of a complex designed to mirror the urban plan of the capital, Xianyan."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "f01cb6b6f3d2f49739564838e652d8046786ce47803c5b84cab159c96972a51e"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:20:57.203574+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "5bdbbc73d121a3544bc1931914c9ab52b95e6fcf3312d383e0a17100442c818a",
+     "sha256": "97c084aa4ff56f748d5520cbf1e00e0462c1b7d76faad07d3401fdcc86339b2f",
+     "signature": "a9991df60f5661f89abf40d9538a25263e59b0b6c5e2e668174b54abd9ff96a0"
+    }
+   },
+   {
+    "id": "s6",
+    "text": "The burial is surrounded by distinct terracotta figures, horses, and chariots.",
+    "fact_id": "f6",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The burial is surrounded by distinct terracotta figures, horses, and chariots.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The burial is surrounded by distinct terracotta figures, horses, and chariots.",
+         "where": "graphic",
+         "fact_ids": [
+          "f6",
+          "f7"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Supported by f6, which states that the burial is surrounded by terracotta warriors accompanied by horses and chariots, and f7, which notes the terracotta figures are individually distinct."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "bb645508888611938b4afa7b8397f4036200e67dcf52f04f58e1a7ef0203f447"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The burial is surrounded by distinct terracotta figures, horses, and chariots.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The burial is surrounded by distinct terracotta figures, horses, and chariots.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 states that Qin is buried surrounded by terracotta warriors, whose figures are all different, together with horses and chariots."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "617f877e448314528fe9887c8a5ea4118f1aa47eaf2312ec67f690c04a16c36f"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:21:21.299126+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "d70811c3b0dca2937f32cec7ca1d88e00f87b03c41e240550ae4f22c57dc213c",
+     "sha256": "7b44ee799c77a98fb317e7aa6b55ce667a7a0f67e7e0a028c526545526c65669",
+     "signature": "ffa882a8967adac4c6b2268d6d2890024119a69ac720d2617e68ad43867545fa"
+    }
+   },
+   {
+    "id": "s7",
+    "text": "Released mercury enters environmental cycles and can persist for years.",
+    "fact_id": "f10",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Released mercury enters environmental cycles and can persist for years.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Released mercury enters environmental cycles and can persist for years.",
+         "where": "graphic",
+         "fact_ids": [
+          "f10"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact f10, which states that the release of processed mercury enters environmental distribution cycles where it can remain in circulation for years."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "12c8373ac35d90af143985230ca768e4212ada5c80abebf7335dfa607f20b190"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Released mercury enters environmental cycles and can persist for years.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Released mercury enters environmental cycles and can persist for years.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          4
+         ],
+         "note": "Quote 4 explicitly states that released mercury enters atmospheric-soil-water distribution cycles and can remain in circulation for years."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "162facf5e6942994c4ca2fcb38c45cb84f8c4c0693193ab18af45e2356ed5f1e"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:21:37.693530+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "7b5579f2b490177f91115c5c0dc37edc52e6e81d613b86e563e830b4c3eb4172",
+     "sha256": "6296031a04c942ddd3b6e8adeb4dc726f77ebcc69e6448de2ab138b9f59ba475",
+     "signature": "170189aab809ba45d5949ff1d25d4f4d7533709a89109710ed6faa10b89ce259"
+    }
+   },
+   {
+    "id": "s8",
+    "text": "Exposure to mercury compounds causes toxic poisoning with varying health effects.",
+    "fact_id": "f12",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Exposure to mercury compounds causes toxic poisoning with varying health effects.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Exposure to mercury compounds causes toxic poisoning with varying health effects",
+         "where": "graphic",
+         "fact_ids": [
+          "f12"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly supported by f12, which states exposure to mercury or mercury compounds results in toxic poisoning with effects depending on the chemical form and exposure route."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "1a263c373e62cc7eaaabdd8b8a065588584d8dbef44c6a2fa30afc4415a78453"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Exposure to mercury compounds causes toxic poisoning with varying health effects.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Exposure to mercury compounds causes toxic poisoning with varying health effects.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          5
+         ],
+         "note": "Supported by Quote 5, which notes that mercury poisoning results from exposure to mercury or mercury compounds and leads to various toxic effects."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "ef42f58b8f7e9ea1d4924ca151bb42e66fa060ca35deb5eb4541a73dcfb138e4"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T22:21:56.311516+00:00",
+     "facts_sha256": "f85a3423cc1a529d8e1e5aa177c8658ec8a7a87abc63e818b88a90a747f062e4",
+     "field_sha256": "57ecf1445bfd1f787b69d0002c8f026f0be6dc316c0b74d60642db3275952b9f",
+     "sha256": "15830bdeb6cec4a9c910103526deec340f6d051306715c1082b1eb0a1d8638cd",
+     "signature": "bdda72f9ba022bb2763104d2034c8b4abd68c8f4a0c0c8b0164aab047c857388"
+    }
+   }
+  ],
+  "myths": [],
+  "quotes": [],
+  "dropped": []
+ },
+ "rules_version": 2,
+ "fact_schema": 3
+}

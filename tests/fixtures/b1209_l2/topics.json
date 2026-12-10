@@ -1,0 +1,142 @@
+{
+ "topics": [
+  {
+   "id": "roman_dodecahedra",
+   "title": "The Roman Dodecahedra: The Imperial Gadget Nobody Can Explain",
+   "sub_theme": "Ancient Roman Archaeology & Mysteries",
+   "hook": "",
+   "location": {
+    "name": "Gallo-Roman Museum of Tongeren",
+    "city": "Tongeren",
+    "region": "Limburg",
+    "country": "Belgium"
+   },
+   "key_facts": [
+    "Over 100 hollow, 12-sided dodecahedra made of cast bronze or stone have been discovered across Europe.",
+    "Dating from the 2nd to 4th centuries AD, each artifact features circular holes of varying diameters on every face and knobs at each vertex.",
+    "They are found almost exclusively in northern Gallo-Roman provinces such as Britain, Gaul, and Germany, with none identified in Rome or the Mediterranean basin.",
+    "Surviving Roman literature, letters, and artistic records make no mention of these objects or their purpose.",
+    "Proposed functions include surveying tools, glove-knitting spools, astronomical calendars, or religious talismans, but no consensus exists."
+   ],
+   "meta_categories": [
+    "History & Philosophy",
+    "Travel & Culture"
+   ],
+   "hashtags": [
+    "#archaeology",
+    "#ancientrome",
+    "#historymysteries",
+    "#romanfinds",
+    "#ancienthistory",
+    "#artifact",
+    "#archeology"
+   ],
+   "sources": [
+    {
+     "title": "Roman Dodecahedron - Wikipedia",
+     "url": "https://en.wikipedia.org/wiki/Roman_dodecahedron"
+    },
+    {
+     "title": "Gallo-Roman Museum Tongeren",
+     "url": "https://www.galloromeinsmuseum.be"
+    }
+   ],
+   "region_group": "unclassified",
+   "sensitivity": [
+    "Editorial sensitivity assessment pending"
+   ]
+  },
+  {
+   "id": "ancient_persian_yakhchals",
+   "title": "Ancient Persian Yakhchāls: Desert Refrigerators Powered by the Night Sky",
+   "sub_theme": "Ancient Engineering & Thermodynamics",
+   "hook": "",
+   "location": {
+    "name": "Meybod Yakhchal",
+    "city": "Meybod",
+    "region": "Yazd",
+    "country": "Iran"
+   },
+   "key_facts": [
+    "Developed in ancient Persia as early as 400 BC, yakhchāls were engineered to create and preserve ice in arid desert climates.",
+    "These conical subterranean structures can reach up to 18 meters (60 feet) in height.",
+    "They were built from sarooj, a thermal and water-resistant mortar made of clay, sand, egg whites, lime, and goat hair.",
+    "Water in shallow north-facing canals froze via nocturnal radiative cooling, shedding heat into the night sky even when ambient air was slightly above 0°C.",
+    "Windcatchers (badgirs) and underground aqueducts (qanats) circulated cool subterranean air to maintain near-freezing temperatures into summer."
+   ],
+   "meta_categories": [
+    "History & Philosophy",
+    "Travel & Culture"
+   ],
+   "hashtags": [
+    "#ancientpersia",
+    "#yakhchal",
+    "#ancientengineering",
+    "#historicaltech",
+    "#architecture",
+    "#iranianarchitecture",
+    "#thermodynamics"
+   ],
+   "sources": [
+    {
+     "title": "Yakhchāl - Wikipedia",
+     "url": "https://en.wikipedia.org/wiki/Yakhch%C4%81l"
+    },
+    {
+     "title": "The Persian Qanat - UNESCO World Heritage Centre",
+     "url": "https://whc.unesco.org/en/list/1508/"
+    }
+   ],
+   "region_group": "unclassified",
+   "sensitivity": [
+    "Editorial sensitivity assessment pending"
+   ]
+  },
+  {
+   "id": "toxic_rivers_first_emperor",
+   "title": "The Toxic Rivers of China’s First Emperor",
+   "sub_theme": "Ancient Imperial Archaeology & Geophysics",
+   "hook": "",
+   "location": {
+    "name": "Mount Li Tumulus",
+    "city": "Xi'an",
+    "region": "Shaanxi Province",
+    "country": "China"
+   },
+   "key_facts": [
+    "According to Sima Qian's Shiji, Qin Shi Huang's unopened tomb contained 100 mechanically flowing rivers of mercury beneath a celestial ceiling.",
+    "Core samples extracted from the 50-meter-tall tumulus in the 1980s and subsequent geophysical surveys confirmed a major mercury anomaly.",
+    "Mercury concentrations in the tumulus soil were measured at up to 100 times higher than natural regional baseline levels.",
+    "The pattern of high mercury concentrations aligns with historical descriptions of the underground imperial layout.",
+    "The central chamber remains unexcavated, attributed by researchers to hazardous toxic fumes and structural preservation constraints."
+   ],
+   "meta_categories": [
+    "History & Philosophy",
+    "Travel & Culture"
+   ],
+   "hashtags": [
+    "#qinshihuang",
+    "#ancientchina",
+    "#archaeology",
+    "#terracottaarmy",
+    "#historymystery",
+    "#geophysics",
+    "#ancienthistory"
+   ],
+   "sources": [
+    {
+     "title": "Mausoleum of the First Qin Emperor - UNESCO",
+     "url": "https://whc.unesco.org/en/list/441/"
+    },
+    {
+     "title": "Mausoleum of the First Qin Emperor - Wikipedia",
+     "url": "https://en.wikipedia.org/wiki/Mausoleum_of_the_First_Qin_Emperor"
+    }
+   ],
+   "region_group": "unclassified",
+   "sensitivity": [
+    "Editorial sensitivity assessment pending"
+   ]
+  }
+ ]
+}

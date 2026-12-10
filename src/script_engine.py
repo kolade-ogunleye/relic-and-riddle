@@ -137,11 +137,11 @@ Sub-theme: {sub_theme}
 Location: {location}
 
 Requirements:
-- narration: open on the verified facts' most surprising discovery, central anomaly, or human-stakes tension (the mystery first: viewers decide in under two seconds), never on a list of measurements; the first sentence at most 12 words. Build the opening hook strictly from verified facts or genuine open debates; never invent unverified framing. Place the site for the viewer ({location}: its region or country, not only its own name) within the first 3 sentences. Never put a unit conversion or an aside in brackets: the voice does not say it. The title, the caption and the narration tell the same story: a figure, year or discovery the title or caption leads with is told in the narration too. Word budget by role: the hook (at most 12 words) carries the discovery or mystery and, ideally, the place; the place is named inside an existing sentence ("Beneath a house in <place>, <country>, ..."), never as a sentence added for it; then the stake and 2-3 concrete reveals; then the payoff (payoff_sentence) answering the hook with one of its nouns; then the closing loop sentence; the total inside the Length range below. The discovery-first opening replaces measurement sentences, it is not added to them; one hedge may cover two related figures.
+- narration: open on the verified facts' most surprising discovery, central anomaly, or human-stakes tension (the mystery first: viewers decide in under two seconds), never on a list of measurements; the first sentence at most 12 words. Build the opening hook strictly from verified facts or genuine open debates; never invent unverified framing. {place_rule} Never put a unit conversion or an aside in brackets: the voice does not say it. The title, the caption and the narration tell the same story: a figure, year or discovery the title or caption leads with is told in the narration too. Word budget by role: the hook (at most 12 words) carries the discovery or mystery{hook_place}; then the stake and 2-3 concrete reveals; then the payoff (payoff_sentence) answering the hook with one of its nouns; then the closing loop sentence; the total inside the Length range below. The discovery-first opening replaces measurement sentences, it is not added to them; one hedge may cover two related figures.
 - sentence_trace: For every single sentence in the narration_script, provide an entry in sentence_trace: the exact sentence text, the supporting fact_ids from <verified_facts> (e.g. ["F1"], ["F3"]), and trace_type ("domain_fact", "open_historical_debate", "epistemic_negation", or "rhetorical_framing"). If a sentence expresses an open debate or rhetorical question without a specific fact, set fact_ids=[] and set trace_type accordingly.
 - thumbnail: the cover's words, shared by every cover style, the carousel and the YouTube thumbnail: eyebrow (a short kicker), line1 and line2 (the headline) and tagline (the deck under it), each at most 22 characters. A figure in them follows the headline rule. A figure in a title or a cover line is a signed statement drawn whole: the hedge the facts give it ("about", "over", "nearly", "an estimated", "roughly"), both ends of a span, in the copy's unit (in metric copy a ton is a tonne, in US customary copy a short ton; name the ton when it matters). A floor ("1,000+", "over 1,000") only where the fact itself is a floor, with the same kind of hedge. Never one number taken from a range, never a rounded or derived figure the facts do not state; titles and covers are not exempt from hedges. A headline that cannot carry the figure whole leaves the figure out. When a figure is left out, rebuild the line around another verified detail (what happened, a name, a place or a time), never the bare noun the figure described left on its own. A size says what it measures, in the facts' own word ("144 FT ACROSS" for a diameter, "280 FT DEEP"), never a bare "144-FOOT". A line that shortens a fact keeps every word that limits it: "NO IRON CLAMPS" where the fact says "without the use of iron clamps", never "BUILT WITHOUT CLAMPS"; a superlative keeps its place and time ("ONCE THE REGION'S LARGEST"). A year says what happened in it, in the facts' word for that year ("FOUND 1963" where the facts say "rediscovered in 1963"), never bare beside a place (a city's name and a bare year read as its founding date). The deck poses the open question or the stake from a verified fact, never gives away the answer the video builds to ("CARVED BY NATURE" ends the riddle before it starts); leave the tagline empty rather than restate the headline.
 - title: the Facebook Reel title shown under the video: at most 60 characters, specific and intriguing (a name, a number or a tension, not a label like "The History of X"); at most one relevant emoji. A figure in it follows the headline rule (see thumbnail).
-- caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name), with the place worked naturally into the prose. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
+- caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name){caption_place}. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
 - No direction cues in any text (captions, title, first comment, share line, slides, stories): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
 - No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
@@ -212,6 +212,7 @@ on-screen text, slides, stories and first comment must come from a listed fact; 
 hedging (e.g. 'physicists calculate that...', 'models suggest roughly...', 'ranging between X and Y').
 CRITICAL BAN ON ROBOTIC PREFIXES: NEVER start sentences with 'Estimated,' or 'Approximately,'. Integrate hedges seamlessly into verbs or clauses.
 Do not add details, names, causes, numbers or dates that are not in a fact, and do not derive new figures (no subtracting dates, no unit-free rounding).
+NAMES STAY ON THE SHEET: name no place, landmark, person, people or object that no verified fact or evidence quote names. The topic's title, location and notes are not facts: a city, region or site name taken from them is rejected before the fact check.
 State verified physical, chemical, and historical facts directly and authoritatively. Do not use dictionary etymologies (no "monos meaning single and lithos meaning stone", no Latin/Greek roots). Do not quote individual researcher names or study publication dates (e.g. do not say 'Geologist X has said' or 'A July 2017 study reported') unless hedging a scientific hypothesis (e.g. 'Researchers propose that...').
 NARRATIVE TENSION & HOOK GROUNDING:
 All dramatic curiosity, narrative hooks, and opening tension must arise strictly from the contrast between two verified facts (e.g. 'structures standing 2,000 years vs modern concrete crumbling') or from an explicit open debate/question in <verified_facts>.
@@ -250,6 +251,8 @@ A REPEAT finding names a phrase the narration says twice: reword the later sente
 the phrase is said once, keeping its facts and its hedge (one hedge can cover two related figures). Never let an edit
 say again a phrase the narration already says (the REPEATS list), and keep every disputed figure's hedge wherever the
 figure is stated (MANDATORY HEDGES).
+An OFF SHEET finding names words (a place, a person, a thing) that no verified fact states: take those words out of
+the sentence, or replace the sentence with a verified fact, wherever they appear; never keep or respell them.
 A CAPTION finding names a sentence whose on-screen captions must break right after a word that cannot end a caption
 line ("of", "in", "the", "whether", "upon") because the words around it leave no natural break. Rephrase only that
 clause of that sentence ("find" = the whole sentence) so the word stays beside what it introduces, for example by
@@ -1602,6 +1605,7 @@ STORY_PROBLEM = "Story: "      # every story problem starts so; the writer loop 
 PLACE_WITHIN = 3               # sentences: the site is placed (region or country) this early, where the map can go
 import contextvars as _contextvars
 _draft_topic: _contextvars.ContextVar = _contextvars.ContextVar("script_draft_topic", default=None)
+_UNSET_SHEET = object()   # a check given no sheet reads the run's (_draft_sheet); None means writing without one
 # A bracketed aside in the narration: a unit conversion ("(85 m)") or any other. The voice never says it
 # (audio_engine.normalize_speech_text), so the narration does not carry it either: its words are what is said,
 # captioned and measured. The captions and graphics keep their own figures.
@@ -1634,9 +1638,48 @@ def place_names(topic: Optional[Dict[str, Any]]) -> List[str]:
     return names
 
 
-def place_problems(narration: str, topic: Optional[Dict[str, Any]]) -> List[str]:
-    """The site is never placed in the narration's first PLACE_WITHIN sentences."""
+def sheet_place_names(topic: dict[str, Any] | None, sheet: dict[str, Any] | None) -> list[str]:
+    """The place names (place_names) a verified fact of `sheet` states: the only ones narration may place the site
+    with (batch 2026-12-09 L2: #43's sheet held no fact placing the tomb, and the rule to name "Shaanxi Province" or
+    "Xi'an" could only be met off the sheet). Without a sheet (writing from research notes), all of them."""
     names = place_names(topic)
+    if sheet is None:
+        return names
+    said = _folded(" ".join(f"{f.get('statement') or ''} {f.get('hedge') or ''}" for f in sheet.get("facts") or []))
+    return [n for n in names if _folded(n) in said]
+
+
+def _resolved_sheet(sheet: Any) -> dict[str, Any] | None:
+    if sheet is _UNSET_SHEET:
+        sheet = _draft_sheet.get()
+    return sheet() if callable(sheet) else sheet
+
+
+def verified_place_fields(topic: dict[str, Any] | None, sheet: dict[str, Any]) -> dict[str, str]:
+    """The writer's place rule from the verified sheet (VERIFIED_USER_PROMPT_TEMPLATE): place the site within the
+    first sentences with the names a fact states, or, when no fact says where it is, name no place at all (#43: the
+    location "Mount Li Tumulus, Xi'an" was written into draft 1 and rejected as untraced)."""
+    names = sheet_place_names(topic, sheet)
+    if names:
+        listed = ", ".join(names)
+        return {"location": listed,
+                "place_rule": (f"Place the site for the viewer ({listed}: its region or country, as the verified facts "
+                               f"state it, not only its own name) within the first {PLACE_WITHIN} sentences; name it "
+                               "inside an existing sentence (\"Beneath a house in <place>, <country>, ...\"), never as "
+                               "a sentence added for it."),
+                "hook_place": " and, ideally, the place",
+                "caption_place": ", with the place worked naturally into the prose"}
+    return {"location": "not stated by any verified fact",
+            "place_rule": ("No verified fact says where the site is beyond the topic's title: name no other place for "
+                           "it (no region, city, country or landmark) in any text; a place the facts do not state is "
+                           "rejected."),
+            "hook_place": "", "caption_place": ""}
+
+
+def place_problems(narration: str, topic: dict[str, Any] | None, sheet: Any = _UNSET_SHEET) -> list[str]:
+    """The site is never placed in the narration's first PLACE_WITHIN sentences, when the run's verified sheet states
+    where it is (sheet_place_names); a sheet that does not asks for no place."""
+    names = sheet_place_names(topic, _resolved_sheet(sheet))
     if not names:
         return []
     opening = _folded(" ".join(_split_sentences(narration)[:PLACE_WITHIN]))
@@ -1645,6 +1688,77 @@ def place_problems(narration: str, topic: Optional[Dict[str, Any]]) -> List[str]
     return [f"{STORY_PROBLEM}the narration never places the site in its first {PLACE_WITHIN} sentences: name "
             f"{' or '.join(repr(n) for n in names)} in one of them (the map is shown on that line), keeping it a "
             "verified fact."]
+
+
+# ---------------------------------------------------------------- names off the sheet (batch 2026-12-09, L2)
+# #43's first draft opened "At the Mount Li tumulus in Xi'an, China, ..." from the topic's location record: no verified
+# fact named Mount Li or Xi'an, and the fact checkers rejected nine claims after two paid calls. A name the draft says
+# that no fact, hedge, evidence quote or the topic's title says is caught here, before the checkers run, and gets one
+# short edit (_narrow_edits) like a repeat. A capitalised run of words is a name; a sentence's first word is read as
+# one only when the run goes on ("Mount Li"), since every sentence starts with a capital. Era markers are no names.
+OFF_SHEET_PROBLEM = "Off the sheet: "
+_NAME_RUN = re.compile(r"[A-Z][\w'’.\-]*(?:[ \t]+[A-Z][\w'’.\-]*)*")
+_NOT_NAMES = {"i", "bc", "bce", "ad", "ce", "b c", "a d", "b c e", "c e"}
+
+
+def _draft_names(text: str) -> list[str]:
+    out: list[str] = []
+    text = re.sub(r"#\w+", " ", text or "")   # hashtags are tags, not claims
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        lead = re.match(r"^\W*", sentence).end()   # the sentence's own first word (after a quote mark or an emoji)
+        for m in _NAME_RUN.finditer(sentence):
+            words = m.group().split()
+            if m.start() == lead:
+                words = words[1:]
+            names: list[list[str]] = [[]]
+            for w in words:   # a possessive ends a name ("Mauritania's Adrar Plateau" is two); a full stop is no part
+                bare = re.sub(r"(?:['’]s|[.'’])$", "", w)
+                names[-1].append(bare)
+                if bare != w.rstrip("."):
+                    names.append([])
+            for parts in names:
+                name = " ".join(w for w in parts if w)
+                if name and _folded(name).strip() not in _NOT_NAMES and len(_folded(name).strip()) > 1:
+                    out.append(name)
+    return out
+
+
+def off_sheet_names(text: str, sheet: dict[str, Any] | None, topic: dict[str, Any] | None) -> list[str]:
+    """The names `text` says that the verified sheet does not: in no fact's statement or hedge, no evidence quote and
+    not the topic's title (the topic's location record is not a fact)."""
+    if not (sheet or {}).get("facts"):
+        return []
+    said = [(topic or {}).get("title") or ""]
+    for f in sheet["facts"]:
+        said += [f.get("statement") or "", f.get("hedge") or ""]
+        said += [e.get("quote") or "" for e in f.get("evidence") or []]
+    from .topic_subject import matches
+    corpus = _folded(" ".join(said))
+    known = set(corpus.split())
+
+    def on_sheet(name: str) -> bool:
+        # the name as written, or every word of it, a long one by its stem ("Belgium's first museum" of "the first
+        # Belgian museum"); "Xi'an" is not, though "an" is a word of it
+        return _folded(name) in corpus or all(w in known or any(matches(w, k) for k in known)
+                                              for w in _folded(name).split())
+    return list(dict.fromkeys(n for n in _draft_names(text) if not on_sheet(n)))
+
+
+def off_sheet_problems(pkg: ScriptPackage, sheet: Any = _UNSET_SHEET, topic: dict[str, Any] | None = None
+                       ) -> list[str]:
+    """The narration and the caption held to the run's verified sheet by name (off_sheet_names). The other copy is
+    left to the fact checkers: a capitalised word there ("Earth") is more often a flourish than a claim."""
+    sheet = _resolved_sheet(sheet)
+    topic = topic if topic is not None else _draft_topic.get()
+    out = []
+    for where, text in (("narration", pkg.narration_script), ("caption", pkg.caption)):
+        text = "\n".join(ln for ln in (text or "").splitlines() if not ln.lstrip().startswith("#"))
+        names = off_sheet_names(text, sheet, topic)
+        if names:
+            out.append(f"{OFF_SHEET_PROBLEM}the {where} names {', '.join(repr(n) for n in names)}, which no verified "
+                       "fact states: remove the name, or replace that sentence with a verified fact. Never name a "
+                       "place, person or thing the facts do not name.")
+    return out
 
 
 _UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
@@ -2063,7 +2177,6 @@ HEDGE_PROBLEM = "Hedge: "   # every hedge-placement problem starts so (QF-16)
 # qualifier there gets that edit and then ships flagged on the review card (hedge_note). A question is exempt. Body
 # qualifiers are the writer's: neither blocked nor flagged. Its flag-only finding starts so.
 HEDGE_WORDING_PROBLEM = HEDGE_PROBLEM + "qualified: "
-_UNSET_SHEET = object()
 
 
 def _close_sentences(narration: str) -> list[tuple[str, str]]:
@@ -3021,7 +3134,8 @@ def draft_problems(pkg: ScriptPackage) -> List[str]:
     attempt too (production, Hal Saflieni 2026-10-27)."""
     return (validate_structure(pkg) + spoken_length_problems(pkg) + hook_problems(pkg.narration_script)
             + payoff_problems(pkg.narration_script, pkg.payoff_sentence) + hedge_problems(pkg.narration_script)
-            + story_problems(pkg) + headline_problems(pkg) + cover_problems(pkg) + cover_fit_problems(pkg)
+            + story_problems(pkg) + off_sheet_problems(pkg)   # L2: a name no verified fact states, before the checkers
+            + headline_problems(pkg) + cover_problems(pkg) + cover_fit_problems(pkg)
             + drawn_figure_problems(pkg)   # lane C cycle 4: the copy edit, never blocking
             + scale_fit_problems(pkg)   # FX-MOTION round 3: the copy edit, never blocking
             + caption_break_problems(pkg.narration_script, pkg.emphasis_words))   # QF-150: advice, never blocking
@@ -3178,9 +3292,10 @@ class ScriptEngine:
 
     @llm_task("script_writing")
     def generate_script(self, topic: Dict[str, Any], max_attempts: int = 3, revision_notes: str = "",
-                        previous: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                        previous: dict[str, Any] | None = None, repair_only: bool = False) -> dict[str, Any] | None:
         """The run's script (see _generate_script), with the length window kept over its drafts: started afresh
-        by a run's first call, carried on by its revisions (`previous`)."""
+        by a run's first call, carried on by its revisions (`previous`). `repair_only` (repair_blocked): the one
+        surgical edit of `previous` or None, never a rewrite."""
         # production with no usable FACT_RECORD_KEY stops before the writer's call is spent: no fact review could be
         # signed, so nothing would publish (operator decision A; review 2026-11-03, round 4)
         from .fact_evidence import require_signing_key
@@ -3205,7 +3320,10 @@ class ScriptEngine:
             from .llm import watch_served, writer_models
             from .llm import note_served
             with watch_served() as wrote:   # every model that answered a writer call of this draft (L-2)
-                written = self._generate_script(topic, max_attempts, revision_notes, previous)
+                written = (self._repaired(topic, revision_notes, previous) if repair_only
+                           else self._generate_script(topic, max_attempts, revision_notes, previous))
+                if written is None:
+                    return None
                 payload = restore_attribution(written, held)
             for model in wrote:
                 note_served(model)   # an outer watch still sees them
@@ -3219,6 +3337,51 @@ class ScriptEngine:
             _length_history["on"] = False
             _draft_topic.reset(told)
             _draft_sheet.reset(figures)
+
+    def repair_blocked(self, topic: dict[str, Any], payload: dict[str, Any], notes: str) -> dict[str, Any] | None:
+        """The final targeted repair (batch 2026-12-09 L2): the last allowed draft, failed on one or two blocking
+        claims that cannot be taken out as they stand (the closing sentence carries one: #43's "Over the emperor's
+        grave, terracotta warriors still stand watch."), with only those sentences removed or rewritten from the
+        verified facts by one surgical edit. None when the edit cannot be made cleanly or the result fails the draft
+        checks (_settled: structure, and the spoken length edited to its window as any revision is, never a
+        time-stretch). The caller runs both fact checks
+        again; a draft that fails them fails the run as before."""
+        self._report("Repairing the blocked sentence(s) of the last draft (one short edit)")
+        return self.generate_script(topic, revision_notes=notes, previous=payload, repair_only=True)
+
+    def _repaired(self, topic: dict[str, Any], notes: str, previous: dict[str, Any]) -> dict[str, Any] | None:
+        sheet = self._sheet(topic) if previous.get("fact_sheet") else None
+        if sheet is None or not _ready():
+            return None
+        try:
+            pkg = self._revise_surgically(previous, "FINAL REPAIR: change only the sentences these findings quote.\n"
+                                          + notes, sheet)
+        except LLMError as e:
+            log.warning("Final repair failed (%s); the rejection stands.", e)
+            return None
+        settled = self._settled(pkg, topic, sheet) if pkg is not None else None
+        log.info("Final repair: %s", "only the blocked sentences changed." if settled is not None
+                 else "it could not be made cleanly; the rejection stands.")
+        return settled
+
+    def _settled(self, pkg: ScriptPackage, topic: dict[str, Any], sheet: dict[str, Any]) -> dict[str, Any] | None:
+        """A surgical revision held to the draft checks, or None when it fails them. A Story body that runs long, a
+        copy fault or a repeat is edited, not the whole draft rewritten, which must pass both fact checks again
+        (production 2026-10-28: "Story slide 3's body takes 4 lines"; 2026-10-29: a caption line and a poll); a
+        revision that changed the length is edited to the window (production, Derinkuyu 2026-10-29: 112 words,
+        53.8 s). A lone repeated phrase, a hedge the revision added twice (development 2026-10-28), is reworded."""
+        pkg = prune_graphics(pkg)
+        pkg, problems = self._narrow_edits(pkg, draft_problems(pkg), sheet)
+        problems = blocking_problems(problems)
+        if problems and any("when spoken" in p for p in problems) and all(map(_length_edit_fixes, problems)):
+            fitted = self._fit_length_by_editing(pkg, problems, topic, "")
+            if fitted is not None:
+                return self._finalize(fitted, topic, origin=writer_origin(), fact_sheet_used=True)
+        if problems:
+            log.warning("Surgical revision fails the draft checks (%s).", _short_reason(problems))
+            return None
+        _note_kept_hook(draft_problems(pkg))
+        return self._finalize(pkg, topic, origin=writer_origin(), fact_sheet_used=True)
 
     def _generate_script(self, topic: Dict[str, Any], max_attempts: int = 3, revision_notes: str = "",
                          previous: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -3250,26 +3413,12 @@ class ScriptEngine:
                 except LLMError as e:
                     log.warning("Surgical revision failed (%s); rewriting the draft.", e)
                     pkg = None
+                settled = self._settled(pkg, topic, sheet) if pkg is not None else None
+                if settled is not None:
+                    log.info("Revised surgically: only the rejected sentences changed.")
+                    return settled
                 if pkg is not None:
-                    pkg = prune_graphics(pkg)
-                    # A Story body that runs long, a copy fault or a repeat: edited, not the whole draft rewritten,
-                    # which must pass both fact checks again (production 2026-10-28: "Story slide 3's body takes 4
-                    # lines"; 2026-10-29: a caption line and a poll).
-                    pkg, problems = self._narrow_edits(pkg, draft_problems(pkg), sheet)
-                    problems = blocking_problems(problems)
-                    if problems and any("when spoken" in p for p in problems) and all(map(_length_edit_fixes, problems)):
-                        # The revision changed the length (production, Derinkuyu 2026-10-29: 112 words, 53.8 s):
-                        # edited to the window, not the whole fact-checked draft rewritten.
-                        fitted = self._fit_length_by_editing(pkg, problems, topic, "")
-                        if fitted is not None:
-                            return self._finalize(fitted, topic, origin=writer_origin(), fact_sheet_used=True)
-                    # (A lone repeated phrase, a hedge the revision added twice (development 2026-10-28), was
-                    # reworded by _narrow_edits above.)
-                    if not problems:
-                        _note_kept_hook(draft_problems(pkg))
-                        log.info("Revised surgically: only the rejected sentences changed.")
-                        return self._finalize(pkg, topic, origin=writer_origin(), fact_sheet_used=True)
-                    log.warning("Surgical revision failed structural checks (%s); rewriting.", problems)
+                    log.warning("Surgical revision failed structural checks; rewriting.")
             base_feedback = ""
             if revision_notes and previous:
                 draft = {k: previous.get(k) for k in ScriptPackage.model_fields}
@@ -3380,7 +3529,7 @@ class ScriptEngine:
         """The topic's verified fact sheet (cached on disk; built if missing), or None if it can't be built."""
         if topic["id"] not in self._sheets:
             try:
-                self._sheets[topic["id"]] = fact_sheet.ensure(topic) if _ready() else None
+                self._sheets[topic["id"]] = fact_sheet.ensure(topic, report=self._report) if _ready() else None
             except fact_sheet.FactStarvedTopicError as e:
                 log.warning("Fact sheet for %s is too thin (%s).", topic["id"], e)
                 self._starved[topic["id"]] = e
@@ -3591,21 +3740,25 @@ class ScriptEngine:
         improve.note("script.length_near_miss", f"kept at {seconds:.1f}s after one trim attempt", "repair")
         return pkg
 
-    def _fix_repeats(self, pkg: ScriptPackage, problems: List[str], sheet: Dict[str, Any]) -> Optional[ScriptPackage]:
-        """A draft whose narration says a phrase twice, with the later sentence reworded by one short edit (the
-        surgical reviser, told the phrases already said and the mandatory hedges), or None when the edit fails: the
-        caller rewrites as before. The result is checked again in full by the caller, both fact checks included."""
+    def _fix_by_edit(self, pkg: ScriptPackage, problems: list[str], sheet: dict[str, Any]) -> ScriptPackage | None:
+        """A draft whose narration says a phrase twice, or whose text names what no verified fact names (L2), with
+        those sentences alone reworded by one short edit (the surgical reviser, told the phrases already said and the
+        mandatory hedges), or None when the edit fails: the caller rewrites as before. The result is checked again
+        in full by the caller, both fact checks included."""
         repeats = [p for p in problems if p.startswith(REPEAT_PROBLEM)]
-        if not repeats:
+        off_sheet = [p for p in problems if p.startswith(OFF_SHEET_PROBLEM)]
+        if not repeats and not off_sheet:
             return None
+        findings = "\n".join(([f"REPEAT: {' '.join(repeats)}"] if repeats else [])
+                             + [f"OFF SHEET: {p[len(OFF_SHEET_PROBLEM):]}" for p in off_sheet])
         try:
-            fixed = self._revise_surgically(pkg.model_dump(), "REPEAT: " + " ".join(repeats), sheet)
+            fixed = self._revise_surgically(pkg.model_dump(), findings, sheet)
         except LLMError as e:
-            log.warning("Repeat edit failed (%s); rewriting the draft.", e)
+            log.warning("Short edit of %s failed (%s); rewriting the draft.", "a repeat" if repeats else "names", e)
             return None
         if fixed is None:
             return None
-        log.info("Repeated phrase reworded by a short edit: %s", " ".join(repeats)[:200])
+        log.info("Fixed by a short edit: %s", findings.replace("\n", " ")[:200])
         return prune_graphics(fixed)
 
     def _edit_copy(self, pkg: ScriptPackage, problems: List[str], sheet: Dict[str, Any]) -> Optional[ScriptPackage]:
@@ -3673,7 +3826,8 @@ class ScriptEngine:
             return blocking_problems(problems)
 
         def narrow(p: str) -> bool:
-            return ("when spoken" in p or p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM))
+            return ("when spoken" in p or p.startswith((REPEAT_PROBLEM, HOOK_PROBLEM, PAYOFF_PROBLEM, HEDGE_PROBLEM,
+                                                        OFF_SHEET_PROBLEM))
                     or copy_problem_fields(p, pkg) is not None)
 
         if (sheet is not None and _opening_faults(problems) and all(narrow(p) for p in blocking())
@@ -3708,8 +3862,11 @@ class ScriptEngine:
             edited = self._edit_copy(pkg, copy, sheet)
             if edited is not None:
                 pkg, problems = edited, draft_problems(edited)
-        if blocking() and all(p.startswith(REPEAT_PROBLEM) for p in blocking()) and sheet is not None:
-            fixed = self._fix_repeats(pkg, blocking(), sheet)
+        if (blocking() and all(p.startswith((REPEAT_PROBLEM, OFF_SHEET_PROBLEM)) for p in blocking())
+                and sheet is not None):
+            self._report("Taking names the verified facts do not state out of the draft"
+                         if any(p.startswith(OFF_SHEET_PROBLEM) for p in blocking()) else "Rewording a repeated phrase")
+            fixed = self._fix_by_edit(pkg, blocking(), sheet)
             if fixed is not None:
                 pkg, problems = fixed, draft_problems(fixed)
         return self._fix_caption_breaks(pkg, problems, sheet)
@@ -3974,6 +4131,7 @@ class ScriptEngine:
         if sheet is not None:
             # Verify first, then write: the writer may use only the verified facts, with their hedges.
             notes, retrieved = self._sheet_context(sheet)
+            fields.update(verified_place_fields(topic, sheet))   # L2: the place only as the sheet states it
 
             # Extract distinct raw evidence quotes so the writer sees the exact academic/encyclopedic text
             evidence_listing = []

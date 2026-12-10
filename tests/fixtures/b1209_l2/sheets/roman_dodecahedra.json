@@ -1,0 +1,611 @@
+{
+ "topic_id": "roman_dodecahedra",
+ "built_at": "2026-12-09T20:01:57.204821+00:00",
+ "facts": [
+  {
+   "id": "f1",
+   "statement": "The Gallo-Roman Museum is located in Tongeren within South East Flanders.",
+   "kind": "name",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The Gallo-Roman Museum (Dutch: Gallo-Romeins Museum, French: Musée Gallo-romain, German: Gallo-Römisches Museum) is an archeological museum in Tongeren.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "It is dedicated to the prehistorical times and Roman age of the region in South East Flanders.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f2",
+   "statement": "The Royal History and Antiquarian Society of Tongeren gathered a regional archaeological collection during the 19th century.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In the 19th century the Royal History and Antiquarian Society of Tongeren had amassed a collection of archaeological discoveries from the area.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f3",
+   "statement": "Archaeological discoveries from the Tongeren collection were first displayed in the city in 1854.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "Some of this collection was then displayed in the city from 1854.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f4",
+   "statement": "The Provincial Museum opened in Hasselt in 1937 to exhibit key pieces of the Tongeren archaeological collection.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 1937 the Provincial Museum opened in Hasselt where the most important pieces of the Tongeren collection were exhibited.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f5",
+   "statement": "The Provincial Gallo-Roman Museum was established in Tongeren in 1954.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The museum was established in 1954 and received its modern building in 1994.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 1954 the Provincial Gallo-Roman Museum was opened in Tongeren.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f6",
+   "statement": "The museum expanded its collection through excavations carried out with the National Department for Excavations.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The collection was expanded through donations and digs carried out by the museum itself and the Nationale Dienst voor Opgravingen (National Department for Excavations).",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f7",
+   "statement": "A new museum facility designed by architect Alfredo de Gregorio opened in 1994.",
+   "kind": "name",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The museum was established in 1954 and received its modern building in 1994.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "After public pressure for a new home for the collection, a new building by architect Alfredo de Gregorio was opened in 1994.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f8",
+   "statement": "The museum site underwent further expansion in 2006.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The site was further expanded in 2006.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f9",
+   "statement": "The third floor of the museum is dedicated to the Gallo-Roman culture of Tongeren.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The third floor is dedicated to the Gallo-Roman culture located in Tongeren.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f10",
+   "statement": "In 2011, the institution became the first Belgian museum to receive the European Museum of the Year Award.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 2011, it was awarded as the European Museum of the Year.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 2011, the museum was awarded the European Museum of the Year Award and was the first Belgian museum to receive this award.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f12",
+   "statement": "The 2014 Museum Prize jury recognized the museum for remaining true to the discipline of archaeology in all its forms.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 2014 the museum was awarded the Museum Prize worth 5,000 euros.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "The jury praised the way in which \"the Gallo-Roman Museum has been true to the discipline of archaeology in all its forms for many years\".",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "f13",
+   "statement": "In 2016, the museum won the Romulus Prize for its efforts to map Rome and ancient times.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+     "tier": 2,
+     "quote": "In 2016, the museum won the Romulus Prize \"for the massive efforts the museum provides to map Rome, Romans and ancient times in our country\".",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "id": "f11",
+   "reason": "a number with one weak source and no hedge (the automatic hedge takes only a date or a measured quantity)"
+  },
+  {
+   "id": "f14",
+   "reason": "numbers not in its evidence: [2.6]"
+  },
+  {
+   "id": "f15",
+   "reason": "numbers not in its evidence: [115000.0]"
+  }
+ ],
+ "sources": [
+  {
+   "title": "Wikipedia: Gallo-Roman Museum, Tongeren",
+   "url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+   "tier": 2
+  },
+  {
+   "title": "www.demorgen.be",
+   "url": "https://www.demorgen.be/nieuws/gallo-romeins-museum-tongeren-wint-romulusprijs-2016~b4833aae/",
+   "tier": 3
+  }
+ ],
+ "cards": {
+  "statements": [
+   {
+    "id": "cs1",
+    "text": "The Gallo-Roman Museum is located in Tongeren within South East Flanders.",
+    "fact_id": "f1",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {
+      "text": "unsupported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The Gallo-Roman Museum is located in Tongeren within South East Flanders.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The Gallo-Roman Museum is located in Tongeren within South East Flanders.",
+         "where": "graphic",
+         "fact_ids": [
+          "f1"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches f1 directly."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "0d006dbd977a3a71b1eeaf37d8ecd2030793b41e8cb1e406edfc9096dae45713"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The Gallo-Roman Museum is located in Tongeren within South East Flanders.",
+       "model": "gemini-3.7-flash",
+       "passed": false,
+       "audits": [
+        {
+         "claim": "The Gallo-Roman Museum is located in Tongeren",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Q1 confirms that the Gallo-Roman Museum is an archaeological museum located in Tongeren."
+        },
+        {
+         "claim": "Tongeren is located within South East Flanders",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "unsupported",
+         "quote_ids": [],
+         "note": "Q2 states that the museum is dedicated to the prehistorical times and Roman age of the region in South East Flanders, but no quote states that Tongeren itself is located within South East Flanders."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] 1 blocking claim(s): 'Tongeren is located within South East Flanders' ([graphic]; unsupported: Q2 states that the museum is dedicated to the prehistorical times and Roman age of the region in South East Flanders, but no quote states that Tongeren itself is located within South East Flanders.)",
+       "signature": "bfd34bd871ee7b9ebffbf073374a26801efa93c6e3aa820cced38b2007603cb2"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:02:26.247503+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "8d6bdc14493c4210518a4aa900f1ea8cc4aa89dc7225fd61fd663830d7fb67a9",
+     "sha256": "e69849291e3b31e7d365bbf74d68779bd1f0de96b786c55f3f9579a1a6dc918a",
+     "signature": "18742bc5e741dd702ca91124994b8c3fb5b7de5b4de9c69ee0a3ca6b0d452095"
+    }
+   },
+   {
+    "id": "cs2",
+    "text": "Tongeren archaeological finds were first exhibited in the city in 1854.",
+    "fact_id": "f3",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Tongeren archaeological finds were first exhibited in the city in 1854.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Archaeological finds from the Tongeren collection were first exhibited in the city in 1854.",
+         "where": "graphic",
+         "fact_ids": [
+          "f3"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly confirmed by fact f3."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "897eff1037dddb061f49c9edd0a55a550a036e3e61b9a3306d065c32bec9704c"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Tongeren archaeological finds were first exhibited in the city in 1854.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Tongeren archaeological finds were first exhibited in the city in 1854.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          3,
+          4
+         ],
+         "note": "In the 19th century, the Royal History and Antiquarian Society of Tongeren amassed a collection of archaeological discoveries from the area, and some of this collection was displayed in the city from 1854."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "430272344aeac6a96789155ec9e695bb3ae9aa1bd7568cd97bc1d665c0e80c9c"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:02:44.011335+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "edf894dc27ed92d28f2b146d5d1daeffdfa492b11eccb814cfe598b138dd16d3",
+     "sha256": "1165eddea9cc7c7dea4c4e37eedb7002d199fa44e25fe2670517c34aef054159",
+     "signature": "4a7e2f1cd45d65bef6c3192525b91acb3ff9dfc114486b5e385b7c5de810f279"
+    }
+   },
+   {
+    "id": "cs3",
+    "text": "The Provincial Gallo-Roman Museum opened in Tongeren in 1954.",
+    "fact_id": "f5",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The Provincial Gallo-Roman Museum opened in Tongeren in 1954.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The Provincial Gallo-Roman Museum opened in Tongeren in 1954",
+         "where": "graphic",
+         "fact_ids": [
+          "f5"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Fact f5 confirms that the Provincial Gallo-Roman Museum was established in Tongeren in 1954."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "206b06a8e527044f78f045748131b2932890968a84e94ac5764dde8ebc9c5efd"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The Provincial Gallo-Roman Museum opened in Tongeren in 1954.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The Provincial Gallo-Roman Museum opened in Tongeren in 1954.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          6,
+          7
+         ],
+         "note": "Quote 7 explicitly states that in 1954 the Provincial Gallo-Roman Museum was opened in Tongeren."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "c858bdfdbf1aa426fce0b238acf87a4777a9bcedd44148a72b787e041e910528"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:02:57.582674+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "c9d18c899a454f4f3bdd17cc02c67804e2b98aefa538e9a762ed40e0a86319bb",
+     "sha256": "57ad47892dbabf4f04baf8add70c2cd64812ba53f99445cba16c10b671a366d6",
+     "signature": "e7e7687fda26683828432c909e07061227338385a451c50649a38a53f56d4346"
+    }
+   },
+   {
+    "id": "cs4",
+    "text": "Architect Alfredo de Gregorio designed a new building that opened in 1994.",
+    "fact_id": "f7",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Architect Alfredo de Gregorio designed a new building that opened in 1994.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Architect Alfredo de Gregorio designed a new museum facility/building that opened in 1994.",
+         "where": "graphic",
+         "fact_ids": [
+          "f7"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches fact f7, which states that a new museum facility designed by architect Alfredo de Gregorio opened in 1994."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "0ce3bd987fcaceb2037844790379115af8dc67bde13f6a453daa623b00ce2f1a"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Architect Alfredo de Gregorio designed a new building that opened in 1994.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Architect Alfredo de Gregorio designed a new building that opened in 1994.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          9
+         ],
+         "note": "Quote 9 confirms that a new building by architect Alfredo de Gregorio opened in 1994."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "71d6415bf7c35724fefab7547a59541c57f0a66e71f19b3feafd940f68e28c03"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:03:12.773946+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "af52d4f902f3a006d98353a61a510301c9705eac3cd321c10c90a7bd34afaa7b",
+     "sha256": "ec0acb3dd32530cd602b41c127303891818e8231af85f9cddabe3b5d8023ae5a",
+     "signature": "a9856099e02efafbbdb99689c42d2711845c421ad2aadfe5174c6c21429c8f81"
+    }
+   },
+   {
+    "id": "cs5",
+    "text": "In 2011, it became the first Belgian museum to win European Museum of the Year.",
+    "fact_id": "f10",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "In 2011, it became the first Belgian museum to win European Museum of the Year.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "In 2011, it became the first Belgian museum to win European Museum of the Year.",
+         "where": "graphic",
+         "fact_ids": [
+          "f10"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact f10, which notes that in 2011 the institution became the first Belgian museum to receive the European Museum of the Year Award."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "47330f6cae35e5dc381f73b01bbdfcbdad574c64438e9f84045ed0dcd62f7e66"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "In 2011, it became the first Belgian museum to win European Museum of the Year.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "In 2011, it became the first Belgian museum to win European Museum of the Year.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          12,
+          13
+         ],
+         "note": "Quote 13 explicitly states that in 2011 the museum was awarded the European Museum of the Year Award and was the first Belgian museum to receive it."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "476fe3dc2860806f6e0271e9d7ca060fad1434de7bf2b703bd1f7cc139dae7b9"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:03:27.872832+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "229d7d6fb2005b5efea4304284f512516624f83f3db7562187f80a5e08d71488",
+     "sha256": "e7610090a93520e4a16b1ece867e2ef5612732dfe493094378c47bb1c01407c5",
+     "signature": "59695696d145f77e0934527862a640dbf4795d71c2c80210ff44871f0402bf79"
+    }
+   }
+  ],
+  "myths": [],
+  "quotes": [
+   {
+    "id": "cq1",
+    "quotation": "the Gallo-Roman Museum has been true to the discipline of archaeology in all its forms for many years",
+    "speaker": {
+     "name": "The jury",
+     "role": ""
+    },
+    "work": "",
+    "date": "2014",
+    "source_url": "https://en.wikipedia.org/wiki/Gallo-Roman_Museum,_Tongeren",
+    "evidence": "The jury praised the way in which \"the Gallo-Roman Museum has been true to the discipline of archaeology in all its forms for many years\".",
+    "fact_id": "f12",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a quotation needs a tier 1-2 source besides Wikipedia and the pages it cites",
+      "speaker 'The jury': the evidence names no speaker next to the quotation"
+     ],
+     "checked_at": "2026-12-09T20:03:27.874834+00:00",
+     "facts_sha256": "254b09cd5cf793f23c52516295a4d5b37d1541c56f8222425724f3079f3a87ca",
+     "field_sha256": "1371f56e9d86b508a9263796c184540fa6b989bb37ec3ee97fea3b524c11c3e1",
+     "sha256": "18830e38c2fc5776be7c4014822933afb418eaa2dd1ad4c5ac59a43bab9e43de",
+     "signature": ""
+    }
+   }
+  ],
+  "dropped": [
+   {
+    "id": "cs6",
+    "reason": "statement on a dropped fact 'f11'"
+   },
+   {
+    "id": "cs7",
+    "reason": "statement on a dropped fact 'f15'"
+   }
+  ]
+ },
+ "rules_version": 2,
+ "fact_schema": 3
+}

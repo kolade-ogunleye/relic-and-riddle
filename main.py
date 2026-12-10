@@ -558,14 +558,16 @@ class PipelineCoordinator:
             self._collect_findings(run_id, run_dir, tid, outcome="cancelled")
             return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
         except FactStarvedTopicError as e:
-            self._collect_findings(run_id, run_dir, tid, error=f"FactStarvedTopicError: {e}", outcome="fact_starved")
+            # its words name the cause: too few sources, or research about something else (OffSubjectSheetError)
+            self._collect_findings(run_id, run_dir, tid, error=f"{type(e).__name__}: {e}", outcome="fact_starved")
             if getattr(self, "progress_msg_id", None):
                 try:
-                    self.telegram_bot.finish_progress_card(self.progress_msg_id, topic["title"], run_id, success=False, error="Fact-starved (insufficient evidence)")
+                    self.telegram_bot.finish_progress_card(self.progress_msg_id, topic["title"], run_id, success=False,
+                                                           error=e.card)
                 except Exception:
                     pass
                 self.progress_msg_id = None
-            self.db.update_run(run_id, "failed", error=f"FactStarvedTopicError: {e}")
+            self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
             try:   # the next topic is named only once it is selected (QF-194)
@@ -574,8 +576,9 @@ class PipelineCoordinator:
                 next_t = None
             then = (f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
-            _notice(self, f"⚠️ <b>Too few sources</b> · {html.escape(short_title(topic.get('title') or tid))}\n\n"
-                          f"Set aside for lack of sources: <code>{html.escape(tid)}</code>\n\n"
+            _notice(self, f"⚠️ <b>{html.escape(e.headline)}</b> · "
+                          f"{html.escape(short_title(topic.get('title') or tid))}\n\n"
+                          f"{html.escape(e.aside)}: <code>{html.escape(tid)}</code>\n\n"
                           f"{html.escape(str(e))}\n\n{then}", section="info",
                     key=f"fact-starved:{run_id}", run=run_id)   # QF-185: one record per topic's run
             if next_t and next_t["id"] != tid:
@@ -994,6 +997,11 @@ class PipelineCoordinator:
             problems = validate_structure(ScriptPackage.model_validate(saved))
         except Exception as e:
             problems = [f"it no longer reads as a script package ({type(e).__name__})"]
+        from src import fact_sheet
+        sheet = fact_sheet.load(topic["id"], max_age_days=3650)
+        off = fact_sheet.topic_subject.off_subject(sheet, topic, fact_sheet.MIN_VERIFIED_FACTS) if sheet else ""
+        if off:   # L2: its sheet is about something else; the writer's path researches it again, subject first
+            problems = [f"its fact sheet is not about the topic's subject ({off})"]
         if problems:
             log.info("Library script for %s not used: it fails today's checks (%s).", topic["id"], problems[0][:160])
             return None
@@ -1005,7 +1013,6 @@ class PipelineCoordinator:
         # again as any revision is, the same way (all four shipped entries open on 17-26 words, 2026-11-10).
         # QF-15: so does a payoff fault, in the same one edit (no shipped entry has a payoff_sentence).
         # QF-16: and a hedge in the opening, payoff or loop, read against the topic's own sheet.
-        from src import fact_sheet
         from src.script_engine import (
             hedge_problems,
             hook_problems,
@@ -1014,7 +1021,7 @@ class PipelineCoordinator:
         )
         hook = (hook_problems(saved.get("narration_script") or "")
                 + payoff_problems(saved.get("narration_script") or "", saved.get("payoff_sentence") or "")
-                + hedge_problems(saved.get("narration_script") or "", fact_sheet.load(topic["id"], max_age_days=3650)))
+                + hedge_problems(saved.get("narration_script") or "", sheet))
         saved["_weak_hook_here"] = opening_edit_findings(hook) if hook else ""
         return saved
 
@@ -3339,7 +3346,9 @@ class PipelineCoordinator:
         for key, flag in (("hook_signal_note", hook_signal_note(checked.get("narration_script") or "")),
                           ("payoff_note", payoff_note(checked.get("narration_script") or "",
                                                       checked.get("payoff_sentence") or "")),
-                          ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet))):
+                          ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet)),
+                          # L2: a script about the topic's place, not its subject (dev #62), said on the card
+                          ("subject_note", fact_sheet.topic_subject.script_subject_note(checked, topic))):
             if flag != (checked.get(key) or ""):
                 checked = {k: v for k, v in checked.items() if k != key} | ({key: flag} if flag else {})
         if checked is not payload:
@@ -3590,7 +3599,7 @@ class PipelineCoordinator:
         if not passed and payload.get("origin") in ("claude", "gemini-free"):
             # The last draft failed on a sentence or two the checker quoted: those are taken out (never
             # rewritten) and the draft is checked again in full, before the run fails closed.
-            from src.script_engine import without_blocked_sentences
+            from src.script_engine import MAX_TRIMMED_SENTENCES, without_blocked_sentences
             trimmed = without_blocked_sentences(payload, notes)
             if trimmed is not None:
                 log.info("Last draft blocked on %d sentence(s); checking it without them: %s",
@@ -3606,6 +3615,24 @@ class PipelineCoordinator:
                 else:
                     earlier.append(notes)
                     notes = t_notes
+            elif 1 <= findings_count(notes) <= MAX_TRIMMED_SENTENCES:
+                # L2: blocked on a claim or two that cannot be taken out as they stand (the closing sentence carries
+                # one: #43 draft 3): one surgical edit of only those sentences, then every check again; a draft the
+                # edit cannot fix, or that fails a check after it, fails the run as before
+                self._check_cancel(run_id)
+                blocked = blocked_claims(notes)
+                repaired = self.script_engine.repair_blocked(topic, payload, with_earlier_rejections(notes, earlier))
+                if repaired is not None:
+                    drafts += 1
+                    show(f"Fact check of draft {revision + 1} after its repair")
+                    r_passed, r_payload, r_notes = self.script_engine.verify_claims(
+                        repaired, topic=topic, allow_unreviewed_curated=dry_run)
+                    log.info("Guardrail (draft %d after its repair): %s", revision + 1, r_notes)
+                    if r_passed:
+                        passed, payload, notes = r_passed, dict(r_payload, repaired_claims=blocked), r_notes
+                    else:
+                        earlier.append(notes)
+                        notes = r_notes
         if not passed:
             curated = self.script_engine._load_curated(tid)
             if curated:
@@ -6999,6 +7026,15 @@ def findings_count(notes: str) -> int:
     return sum(int(n) for n in _FINDINGS.findall(notes or ""))
 
 
+_BLOCKED_CLAIM = re.compile(r"(?:^|[:;]\s)'(.{8,}?)' \(", re.MULTILINE)
+
+
+def blocked_claims(notes: str) -> list[str]:
+    """The claims a rejection quotes ("'<claim>' ([narration]; unsupported: ...)"), in order, for the review card's
+    record of a repaired draft (L2)."""
+    return list(dict.fromkeys(_BLOCKED_CLAIM.findall(notes or "")))
+
+
 def with_earlier_rejections(notes: str, earlier: List[str]) -> str:
     """This draft's findings, plus every earlier draft's, as claims never to restate. Each revision saw
     only the latest findings, and the same unsupported premise came back reworded in each draft until
@@ -8954,7 +8990,9 @@ def main(argv=None) -> int:
         for t in topics:
             if t is None:
                 print("Unknown topic"); return 1
-            if fact_sheet.load(t["id"]) and not args.force:
+            cached = fact_sheet.load(t["id"])
+            if cached and not args.force and not fact_sheet.topic_subject.off_subject(
+                    cached, t, fact_sheet.MIN_VERIFIED_FACTS):   # L2: a sheet about something else is built again
                 print(f"{t['id']}: fresh fact sheet exists"); continue
             sheet = fact_sheet.build(t)
             print(f"{t['id']}: {len(sheet['facts'])} facts ({sum(f['disputed'] for f in sheet['facts'])} disputed), "
@@ -9693,8 +9731,9 @@ def main(argv=None) -> int:
                 log.warning("Nightly photo pool preparation failed: %s", e)
             for t in prebuild_candidates(coordinator.db, 3):
                 try:
-                    if not fact_sheet.load(t["id"]):
-                        fact_sheet.build(t)
+                    cached = fact_sheet.load(t["id"])
+                    if not cached or fact_sheet.topic_subject.off_subject(cached, t, fact_sheet.MIN_VERIFIED_FACTS):
+                        fact_sheet.build(t)   # missing, stale, or about something else (L2)
                     notifications.resolve(coordinator.db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
                 except Exception as e:
                     log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)

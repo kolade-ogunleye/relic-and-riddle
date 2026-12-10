@@ -1,0 +1,191 @@
+{
+ "timeline": [
+  {
+   "year": -210,
+   "approximate": false,
+   "label": "Emperor Qin dies"
+  },
+  {
+   "year": 1974,
+   "approximate": false,
+   "label": "Burial complex discovered"
+  }
+ ],
+ "scale_fact": null,
+ "stat_cards": null,
+ "cross_section": null,
+ "route": null,
+ "photo_labels": null,
+ "emphasis_words": [
+  "Emperor Qin",
+  "Xianyan",
+  "1974"
+ ],
+ "title": "Inside the Imperial Burial of Emperor Qin 🏛️",
+ "hook_sentence": "The first unifier of China is buried inside an imperial burial complex.",
+ "narration_script": "The first unifier of China is buried inside an imperial burial complex. Emperor Qin died in 210 B.C. This imperial complex was designed to mirror the urban plan of the capital, Xianyan. The archaeological site containing the emperor's burial complex was not discovered until 1974. Accompanied by horses, chariots, and weapons, terracotta warriors surround the imperial burial. These terracotta figures surrounding the tomb are individually distinct masterpieces of realism. In atmospheric mercury, the release of processed mercury can lead to a progressive increase. Thousands of statues still remain to be unearthed at the imperial complex. Over the emperor's grave, terracotta warriors still stand watch.",
+ "closing_sentence": "Over the emperor's grave, terracotta warriors still stand watch.",
+ "payoff_sentence": "Thousands of statues still remain to be unearthed at the imperial complex.",
+ "caption": "An ancient imperial complex in China was built to mirror an entire capital city. 🏛️\n\nWhen Emperor Qin died in 210 B.C., he was laid to rest surrounded by distinct terracotta figures accompanied by chariots and weapons. Hidden until its discovery in 1974, the vast archaeological site still holds thousands of statues waiting to be unearthed.\n\nWould you choose to excavate the entire burial, or should ancient tombs remain protected forever? 🏺\n\n#AncientChina #TerracottaWarriors #Archaeology #ChineseHistory #AncientMarvels",
+ "first_comment": "If thousands of realistic statues still lie buried at the site, should archaeology uncover them or preserve the imperial complex undisturbed?",
+ "hashtags": [
+  "#AncientChina",
+  "#TerracottaWarriors",
+  "#Archaeology",
+  "#ChineseHistory",
+  "#AncientMarvels"
+ ],
+ "thumbnail": {
+  "eyebrow": "ANCIENT MARVELS",
+  "line1": "DISCOVERED 1974",
+  "line2": "AN IMPERIAL TOMB",
+  "tagline": "WHAT REMAINS HIDDEN?"
+ },
+ "story_slides": [
+  {
+   "kicker": "ANCIENT CHINA",
+   "line1": "DIED IN 210 B.C.",
+   "line2": "EMPEROR QIN",
+   "body": "China's first unifier was buried in a vast imperial complex."
+  },
+  {
+   "kicker": "DISCOVERED 1974",
+   "line1": "TERRACOTTA ARMY",
+   "line2": "REALISTIC FIGURES",
+   "body": "Individually distinct masterpieces guard a complex mirroring ancient Xianyan."
+  },
+  {
+   "kicker": "THE UNTOUCHED TOMB",
+   "line1": "SEALED BURIAL",
+   "line2": "ANCIENT SOVEREIGN",
+   "body": "Thousands of statues still remain to be unearthed at the site."
+  }
+ ],
+ "poll": {
+  "question": "Unearth remaining statues?",
+  "options": [
+   "Excavate them all",
+   "Leave them sealed"
+  ]
+ },
+ "carousel_slides": [
+  {
+   "heading": "The First Unifier",
+   "body": "Emperor Qin was buried at the centre of an imperial complex in China."
+  },
+  {
+   "heading": "Capital in Miniature",
+   "body": "The imperial complex was designed to mirror the urban plan of the capital, Xianyan."
+  },
+  {
+   "heading": "Discovered in 1974",
+   "body": "The archaeological site holding the emperor's burial was not discovered until 1974."
+  },
+  {
+   "heading": "The Silent Army",
+   "body": "Terracotta warriors accompanied by horses, chariots, and weapons surround the tomb."
+  },
+  {
+   "heading": "Distinct Masterpieces",
+   "body": "The terracotta figures surrounding the tomb are individually distinct masterpieces."
+  },
+  {
+   "heading": "Thousands Unearthed?",
+   "body": "Thousands of statues still remain to be unearthed at the imperial mausoleum site."
+  },
+  {
+   "heading": "Preserve or Uncover?",
+   "body": "Does humanity honor ancient rulers by excavating their tombs, or leaving them sealed?"
+  }
+ ],
+ "sources": [
+  {
+   "title": "UNESCO World Heritage Centre - Mausoleum of the First Qin Emperor",
+   "url": "https://whc.unesco.org/en/list/441"
+  },
+  {
+   "title": "Journal of Preventive Medicine and Public Health - Environmental Mercury and Its Toxic Effects",
+   "url": "https://doi.org/10.3961/jpmph.2014.47.2.74"
+  }
+ ],
+ "carousel_caption": "Explore the imperial complex of China's first unifier. 🏛️ Guarded by individually distinct terracotta warriors and built to mirror the capital of Xianyan, the site was only discovered in 1974. With thousands of statues still left to uncover, should modern archaeologists excavate the rest of the tomb, or leave it undisturbed? 🏺\n\n#AncientChina #TerracottaWarriors #Archaeology #ChineseHistory #AncientMarvels",
+ "share_line": null,
+ "sentence_trace": [
+  {
+   "sentence": "The first unifier of China is buried inside an imperial burial complex.",
+   "fact_ids": [
+    "f1",
+    "f2"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "Emperor Qin died in 210 B.C.",
+   "fact_ids": [
+    "f4"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "This imperial complex was designed to mirror the urban plan of the capital, Xianyan.",
+   "fact_ids": [
+    "f5"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "The archaeological site containing the emperor's burial complex was not discovered until 1974.",
+   "fact_ids": [
+    "f2"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "Accompanied by horses, chariots, and weapons, terracotta warriors surround the imperial burial.",
+   "fact_ids": [
+    "f1",
+    "f6"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "These terracotta figures surrounding the tomb are individually distinct masterpieces of realism.",
+   "fact_ids": [
+    "f7"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "In atmospheric mercury, the release of processed mercury can lead to a progressive increase.",
+   "fact_ids": [
+    "f11"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "Thousands of statues still remain to be unearthed at the imperial complex.",
+   "fact_ids": [
+    "f1",
+    "f3"
+   ],
+   "trace_type": "domain_fact"
+  },
+  {
+   "sentence": "Over the emperor's grave, terracotta warriors still stand watch.",
+   "fact_ids": [
+    "f1",
+    "f6"
+   ],
+   "trace_type": "domain_fact"
+  }
+ ],
+ "fact_sheet": true,
+ "topic_id": "toxic_rivers_first_emperor",
+ "origin": "gemini-free",
+ "location": {
+  "name": "Mount Li Tumulus",
+  "city": "Xi'an",
+  "region": "Shaanxi Province",
+  "country": "China"
+ }
+}

@@ -1,0 +1,584 @@
+{
+ "topic_id": "derinkuyu_underground_city",
+ "built_at": "2026-12-09T11:11:22.859252+00:00",
+ "facts": [
+  {
+   "id": "fact_1",
+   "statement": "Derinkuyu is an ancient multi-level underground city located in Nevşehir Province, Turkey.",
+   "kind": "name",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "Derinkuyu (Turkish pronunciation: [deˈɾinkuju]), also known as Malakopi, is an ancient multi-level underground city near the modern town of Derinkuyu in Nevşehir Province, Turkey, extending to a depth of approximately 85 metres (280 ft).",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_2",
+   "statement": "The subterranean city extends to a depth of approximately 85 metres below the surface.",
+   "kind": "number",
+   "disputed": true,
+   "hedge": "by one estimate, the subterranean city extends to a depth of approximately 85 metres below the surface.",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "Derinkuyu (Turkish pronunciation: [deˈɾinkuju]), also known as Malakopi, is an ancient multi-level underground city near the modern town of Derinkuyu in Nevşehir Province, Turkey, extending to a depth of approximately 85 metres (280 ft).",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://www.bbc.com/travel/article/20220810-derinkuyu-turkeys-underground-city-of-20000-people",
+     "tier": 3,
+     "quote": "The ancient city of Elengubu, known today as Derinkuyu, burrows more than 85m below the Earth's surface, encompassing 18 levels of tunnels.",
+     "host": "bbc.com",
+     "fetch": "wikipedia_cited"
+    }
+   ],
+   "quantities": {
+    "version": 1,
+    "fact_id": "fact_2",
+    "binds": "a30f7f94bca6a8e6812ac64431c35ee1fb16677701d7dfa75990d79170e56033",
+    "counts": [],
+    "measures": [
+     {
+      "element": "depth",
+      "measure": "approximately 85 metres",
+      "qualifier": "approximate"
+     }
+    ],
+    "signature": "51acebffe8c543284914f653ab12cd00f01288b8146d774cfd30efa944391c06"
+   }
+  },
+  {
+   "id": "fact_5",
+   "statement": "Derinkuyu was excavated primarily from tuff, a rock formed from compacted volcanic ash.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The underground city at Derinkuyu was carved mostly into tuff, a rock formed from compacted volcanic ash which is widespread in the region.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://www.nationalgeographic.com/adventure/article/150325-underground-city-cappadocia-turkey-archaeology",
+     "tier": 3,
+     "quote": "By Jennifer Pinkowski Published March 26, 2015 • 5 min read When the invaders came, Cappadocians knew where to hide: underground, in one of the 250 subterranean safe havens they had carved from pliable volcanic ash rock called tuff.",
+     "host": "nationalgeographic.com",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_6",
+   "statement": "The main central shaft measures roughly 3 metres by 2.8 metres and connects across multiple levels without overlapping openings to maximise airflow.",
+   "kind": "number",
+   "disputed": true,
+   "hedge": "by one estimate, the main central shaft measures roughly 3 metres by 2.8 metres and connects across multiple levels without overlapping openings to maximise airflow.",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The main central shaft which measures roughly 3 m by 2.8 m and connects to several levels, never has the openings of two different levels overlapping one another, in a layout that appears deliberately engineered to maximise airflow.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_7",
+   "statement": "A 55-metre vertical shaft served as a well providing water to inhabitants above and below ground.",
+   "kind": "number",
+   "disputed": true,
+   "hedge": "by one estimate, a 55-metre vertical shaft served as a well providing water to inhabitants above and below ground.",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The name Derinkuyu means \"deep well\", after the deep shafts that once supplied the settlement and the town above it with water.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "A 55-metre (180 ft) shaft appears to have been used as a well, providing water to both the villagers above and, if the outside world was not accessible, to those in hiding.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_8",
+   "statement": "The earliest subterranean tunnels and rooms may have been cut by the Phrygians around the eighth to seventh century BC.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "Tunnels and rooms might initially have been cut into the soft volcanic rock of the Cappadocia region by the Phrygians, in the 8th-7th century BC.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://www.history.com/articles/derinkuyu-turkey-underground-city",
+     "tier": 3,
+     "quote": "Derinkuyu’s origins may date back to around the eighth century B.C., with successive civilizations expanding it through at least the Byzantine era .",
+     "host": "history.com",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_9",
+   "statement": "The underground complex reached its fully formed state during the Byzantine era and underwent major expansion during the Arab–Byzantine wars between roughly 780 and 1180.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The city at Derinkuyu was fully formed in the Byzantine era.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The city was significantly enlarged during the Arab–Byzantine wars from roughly 780 to 1180, when it sheltered the local Christians from Umayyad and later Abbasid raider armies.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_10",
+   "statement": "A subterranean passage between 8 and 9 kilometres long connected Derinkuyu with the underground city of Kaymakli.",
+   "kind": "number",
+   "disputed": true,
+   "hedge": "by one estimate, a subterranean passage between 8 and 9 kilometres long connected Derinkuyu with the underground city of Kaymakli.",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The city was connected with another underground city, Kaymakli, through 8–9 km (5.0–5.6 mi) of tunnels.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_11",
+   "statement": "The complex included defensive infrastructure allowing the isolation of individual sections and the mounting of organised counterattacks.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The site's defensive underground design permitted not only concealment but the isolation of individual sections, internal movement of inhabitants, and even organised counterattacks if part of the city was breached.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_12",
+   "statement": "Christian populations continued using the underground city for refuge during Seljuk and Timurid incursions through the fourteenth century.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "The underground cities of Cappadocia continued to be used by Christians for protection from the Seljuk invasions of the area in the 11th century and the Mongolian incursions of Timur in the 14th century.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_13",
+   "statement": "Derinkuyu was permanently abandoned in 1923 following the population exchange between Greece and Turkey.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "In 1923, the Christian inhabitants of the region were expelled from Turkey and moved to Greece in the population exchange between Greece and Turkey, whereupon the underground city was abandoned.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://www.bbc.com/travel/article/20220810-derinkuyu-turkeys-underground-city-of-20000-people",
+     "tier": 3,
+     "quote": "It was finally abandoned in the 1920s by the Cappadocian Greeks when they faced defeat during the Greco-Turkish war and fled abruptly en masse to Greece.",
+     "host": "bbc.com",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_14",
+   "statement": "Modern rediscovery occurred in 1963 after a local homeowner opened a wall during house renovations and revealed a hidden room.",
+   "kind": "event",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "Knowledge of the city faded until 1963, when it was rediscovered after a resident of the area, while renovating his home, knocked through a basement wall and found a mysterious room behind it.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://dustyoldthing.com/derinkuyu/",
+     "tier": 3,
+     "quote": "Photo: Flickr / kmg1635 The subterranean suburb was rediscovered in 1963 as construction crews were renovating a house.",
+     "host": "dustyoldthing.com",
+     "fetch": "wikipedia_cited"
+    },
+    {
+     "url": "https://www.history.com/articles/derinkuyu-turkey-underground-city",
+     "tier": 3,
+     "quote": "María de los Ángeles Orfila Getty Images/iStockphoto Published: May 12, 2026 Last Updated: May 15, 2026 In 1963, a Turkish resident who simply wanted to expand his house ended up making an unexpected and monumental discovery.",
+     "host": "history.com",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_16",
+   "statement": "Unique to the Derinkuyu complex is a spacious room with a barrel-vaulted ceiling located on the second floor.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+     "tier": 2,
+     "quote": "Unique to the Derinkuyu complex is a spacious room with a barrel-vaulted ceiling located on the second floor.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_17",
+   "statement": "Researcher Roberto Bixio described the vast subterranean complex as a stone iceberg extending deep beneath the ground.",
+   "kind": "name",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://www.history.com/articles/derinkuyu-turkey-underground-city",
+     "tier": 3,
+     "quote": "What appeared was “a stone iceberg.” That’s how Roberto Bixio , founder of the Genoa-based Centro Studi Sotterranei , describes the largest underground city of the ancient world. “The part that extends below ground level is, on average, between six and 10 times deeper than the height of the above-ground buildings of ancient Malakopea [in the same area],\" he explains.",
+     "host": "history.com",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  }
+ ],
+ "dropped": [
+  {
+   "id": "fact_3",
+   "reason": "a number with one weak source and no hedge (the automatic hedge takes only a date or a measured quantity)"
+  },
+  {
+   "id": "fact_4",
+   "reason": "a number with one weak source and no hedge (the automatic hedge takes only a date or a measured quantity)"
+  },
+  {
+   "id": "fact_15",
+   "reason": "a number with one weak source and no hedge (the automatic hedge takes only a date or a measured quantity)"
+  }
+ ],
+ "sources": [
+  {
+   "title": "Peer-reviewed journal article (Journal of Turkish Studies): Space Syntax Study for Underground City Example: Derinkuyu",
+   "url": "https://doi.org/10.7827/turkishstudies.75098",
+   "tier": 3
+  },
+  {
+   "title": "Scholarly work: Resilient depths, the architecture of defence : to what extent can the defensive strategies of the ancient underground city of Derinkuyu inform the planning of Helsinki’s underground city for sustainable disaster resilience?",
+   "url": "https://doi.org/10.24384/hznm-ap02",
+   "tier": 3
+  },
+  {
+   "title": "Wikipedia: Derinkuyu underground city",
+   "url": "https://en.wikipedia.org/wiki/Derinkuyu_underground_city",
+   "tier": 2
+  },
+  {
+   "title": "www.nationalgeographic.com",
+   "url": "https://www.nationalgeographic.com/adventure/article/150325-underground-city-cappadocia-turkey-archaeology",
+   "tier": 1
+  },
+  {
+   "title": "dustyoldthing.com",
+   "url": "https://dustyoldthing.com/derinkuyu/",
+   "tier": 3
+  },
+  {
+   "title": "www.bbc.com",
+   "url": "https://www.bbc.com/travel/article/20220810-derinkuyu-turkeys-underground-city-of-20000-people",
+   "tier": 2
+  },
+  {
+   "title": "www.history.com",
+   "url": "https://www.history.com/news/8-mysterious-underground-cities",
+   "tier": 2
+  },
+  {
+   "title": "kulturenvanteri.com",
+   "url": "https://kulturenvanteri.com/yer/?p=3335",
+   "tier": 3
+  },
+  {
+   "title": "www.history.com",
+   "url": "https://www.history.com/articles/derinkuyu-turkey-underground-city",
+   "tier": 2
+  }
+ ],
+ "cards": {
+  "statements": [
+   {
+    "id": "statement_1",
+    "text": "Derinkuyu is an ancient underground city in Nevşehir Province, Turkey.",
+    "fact_id": "fact_1",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Derinkuyu is an ancient underground city in Nevşehir Province, Turkey.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Derinkuyu is an ancient underground city located in Nevşehir Province, Turkey.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_1"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches fact_1 directly."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "149265ff261fdd507233baff41be23d995ec10ad96328e0cc5bea463950dd442"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Derinkuyu is an ancient underground city in Nevşehir Province, Turkey.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Derinkuyu is an ancient underground city in Nevşehir Province, Turkey.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Q1 explicitly confirms that Derinkuyu is an ancient multi-level underground city located in Nevşehir Province, Turkey."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "ccc6a5f2951fddef01e32ede62c7b56aafaef3d502251a75292d8394059575cb"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T11:11:33.565154+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "33b5ff0d329bf376ee7b52ebff1926d70cedd492db770e9bf212010899a87b03",
+     "sha256": "022aecc3dad74532db92d958ec2f5b7c7c7f30cdb598a9cfe36d6c69d1366075",
+     "signature": "1086b23ecd65cd764404452e712dd2676b0f4feccd7fb49d9c0e989c79d454c0"
+    }
+   },
+   {
+    "id": "statement_2",
+    "text": "Derinkuyu plunges to a depth of approximately 85 metres.",
+    "fact_id": "fact_2",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a number needs a tier 1-2 source besides Wikipedia and the pages it cites"
+     ],
+     "checked_at": "2026-12-09T11:11:33.565154+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "642280c207c4810291b1416d94f1426ea8cca9f078d7e60628d3787ef7d19328",
+     "sha256": "a2d9a87b9b6670c2728bb479377f48bc7d46602b0862fb390e03e7b29cef0c0f",
+     "signature": ""
+    }
+   },
+   {
+    "id": "statement_5",
+    "text": "The city was carved mostly into tuff formed from compacted volcanic ash.",
+    "fact_id": "fact_5",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The city was carved mostly into tuff formed from compacted volcanic ash.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The city was carved mostly into tuff formed from compacted volcanic ash.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_5"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact_5, which states Derinkuyu was excavated primarily from tuff, a rock formed from compacted volcanic ash."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "98bd56ee75abe4b518ffa879c9de9f1623f25e44246264e911477addfa744c19"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The city was carved mostly into tuff formed from compacted volcanic ash.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The city was carved mostly into tuff formed from compacted volcanic ash.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          3
+         ],
+         "note": "Quote 3 directly confirms that the underground city at Derinkuyu was carved mostly into tuff, which is rock formed from compacted volcanic ash."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "cb8319597b533f23f4d5f887d605795f11404c51841096222baa3244bef8c13b"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T11:11:44.157331+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "8e65e6dcdc13936384540c903c18100b1010e521bae5c6097126a39c68cda00f",
+     "sha256": "bb951aba5e2495bdcade5d616172f13a4ab8d4b782e229de4cb0c5a597d86cf1",
+     "signature": "0da123dd7f0ffd02eee357aceba31aaf3f7a5f4ce1c4fa42edf7053efd21b705"
+    }
+   },
+   {
+    "id": "statement_6",
+    "text": "A 55-metre shaft served as a well supplying water to the underground city.",
+    "fact_id": "fact_7",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a number needs a tier 1-2 source besides Wikipedia and the pages it cites"
+     ],
+     "checked_at": "2026-12-09T11:11:44.160653+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "6d45be2d3af6d060b5eac49f0ae3c9297b9d16b56aad95b79bb30e20017e4d4f",
+     "sha256": "4c60b994ace01bb1ef70900a621a6669b237a1afe503edec250e41ccbb415d0b",
+     "signature": ""
+    }
+   },
+   {
+    "id": "statement_7",
+    "text": "Tunnels connected Derinkuyu to Kaymakli across 8 to 9 kilometres.",
+    "fact_id": "fact_10",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a number needs a tier 1-2 source besides Wikipedia and the pages it cites"
+     ],
+     "checked_at": "2026-12-09T11:11:44.160653+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "d7f6eb428f9735e4cae844623275d827e8e7d7f64b9ab02c3c01b3c4fa8ebcf7",
+     "sha256": "c9fb267ffa160758f3798b8dbb0b9c0a21eaa0dcb01942e0ab1aedf5ab961a12",
+     "signature": ""
+    }
+   }
+  ],
+  "myths": [],
+  "quotes": [
+   {
+    "id": "quote_1",
+    "quotation": "a stone iceberg",
+    "speaker": {
+     "name": "Roberto Bixio",
+     "role": "founder of the Centro Studi Sotterranei"
+    },
+    "work": "",
+    "date": null,
+    "source_url": "https://www.history.com/articles/derinkuyu-turkey-underground-city",
+    "evidence": "What appeared was “a stone iceberg.” That’s how Roberto Bixio , founder of the Genoa-based Centro Studi Sotterranei , describes the largest underground city of the ancient world. “The part that extends below ground level is, on average, between six and 10 times deeper than the height of the above-ground buildings of ancient Malakopea [in the same area],\" he explains.",
+    "fact_id": "fact_17",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a quotation needs a tier 1-2 source besides Wikipedia and the pages it cites",
+      "the quotation's evidence is not tier 1-2",
+      "the quotation is not the whole text between one pair of the evidence's quotation marks"
+     ],
+     "checked_at": "2026-12-09T11:11:44.162656+00:00",
+     "facts_sha256": "9a673e875b11ed6efc79ba8df27677a285a551aa695814ed00e4099f4f9e74bb",
+     "field_sha256": "1b009d6c1265fa8ee293f3a38d0305f651424eff83df384b174bce46a38d3220",
+     "sha256": "7b450d4f494949f015bab88e761e35782aa6c526e6c182e73595288b09331735",
+     "signature": ""
+    }
+   }
+  ],
+  "dropped": [
+   {
+    "id": "statement_3",
+    "reason": "statement on a dropped fact 'fact_3'"
+   },
+   {
+    "id": "statement_4",
+    "reason": "statement on a dropped fact 'fact_4'"
+   },
+   {
+    "id": "statement_8",
+    "reason": "statement on a dropped fact 'fact_15'"
+   }
+  ]
+ },
+ "rules_version": 2,
+ "fact_schema": 3
+}

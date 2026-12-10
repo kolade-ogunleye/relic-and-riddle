@@ -589,6 +589,8 @@ def test_a_headline_figure_miss_goes_to_the_copy_edit_not_a_rewrite(monkeypatch,
     monkeypatch.setattr(script_engine, "validate_structure", lambda pkg: [])
     monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])
     monkeypatch.setattr(script_engine, "hook_problems", lambda n: [])
+    # the toy sheet holds the headline's figures only, not the curated Derinkuyu narration's names (L2's own check)
+    monkeypatch.setattr(script_engine, "off_sheet_problems", lambda pkg, *a, **k: [])
     noted = []
     monkeypatch.setattr(script_engine.improve, "note", lambda klass, detail, source="": noted.append(klass))
     pkg = _headline(curated_payload, "The 1,200-ton obelisk", line1="1,200-TON")

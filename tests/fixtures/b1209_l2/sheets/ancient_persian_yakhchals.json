@@ -1,0 +1,755 @@
+{
+ "topic_id": "ancient_persian_yakhchals",
+ "built_at": "2026-12-09T20:29:31.314332+00:00",
+ "facts": [
+  {
+   "id": "fact_1",
+   "statement": "Yakhchāls were built in ancient Persia and are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "They are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts, whose climates range from cold (BWk) to hot (BWh) desert regions.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "These structures were built and used since ancient times in Persia.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_2",
+   "statement": "The Persian word yakhchāl literally translates to ice pit, combining yakh for ice and chāl for pit.",
+   "kind": "name",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "A yakhchāl (Persian: یخچال, lit.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "'Ice pit'; yakh meaning 'ice' and chāl meaning 'pit') is an ancient type of ice house, which produced ice and desserts associated with it, like faloodeh, or sorbets.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_3",
+   "statement": "Historical records indicate Persian engineers constructed yakhchāls as early as 400 BCE to store ice in desert environments.",
+   "kind": "date",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "These structures were built and used since ancient times in Persia.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "Records indicate that these structures were built as far back as 400 BCE, and many that were built hundreds of years ago remain standing, where Persian engineers built yakhchāls in the desert to store ice, usually made nearby.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_4",
+   "statement": "Yakhchāl engineering is designed to leverage evaporative and radiative cooling within arid desert climates having low humidity.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "A yakhchāl's engineering is optimized to take advantage of the physics of evaporative cooling and radiative cooling, and the fact that the arid, desert climate is low in relative and absolute humidity.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_5",
+   "statement": "Ice pools achieved a negative energy budget at night by combining desert night cold and radiative cooling to freeze water.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "By night time, the ice pools would often have a negative energy budget:\n\nHeat conduction into the pool would be minimal due to the construction of the shade walls throughout the day and / or straw covering over the pool bed during the day.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "This meant that ice pools could use the cold of the desert nights and/or radiative cooling to freeze water which would later be transported to storage as ice.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_6",
+   "statement": "Conduction of daytime heat into the ice pools was minimized by building shade walls and covering pool beds with straw.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "By night time, the ice pools would often have a negative energy budget:\n\nHeat conduction into the pool would be minimal due to the construction of the shade walls throughout the day and / or straw covering over the pool bed during the day.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_7",
+   "statement": "Radiative cooling enables passive refrigeration below ambient temperatures by radiating heat to outer space through an atmospheric transparency window between 8 and 13 micrometres.",
+   "kind": "number",
+   "disputed": true,
+   "hedge": "by one estimate, radiative cooling enables passive refrigeration below ambient temperatures by radiating heat to outer space through an atmospheric transparency window between 8 and 13 micrometres.",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.1038%2Fnature13883",
+     "tier": 3,
+     "quote": "At night, passive cooling below ambient air temperature has been demonstrated using a technique known as radiative cooling, in which a device exposed to the sky is used to radiate heat to outer space through a transparency window in the atmosphere between 8 and 13 micrometres 2 , 3 , 4 , 5 , 6 , 7 , 8 , 9 , 10 , 11 .",
+     "host": "doi.org",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_8",
+   "statement": "Ice stored in desert yakhchāls was preserved through hot summer days to chill food and create traditional desserts like faloodeh and sorbets.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "'Ice pit'; yakh meaning 'ice' and chāl meaning 'pit') is an ancient type of ice house, which produced ice and desserts associated with it, like faloodeh, or sorbets.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "The ice created nearby and stored in yakhchāls is used throughout the year especially during hot summer days, for various purposes, including preservation of food, to chill treats, or making traditional Persian desserts like faloodeh and sorbets.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_9",
+   "statement": "Traditional Iranian passive cooling systems operated without energy sources other than the sun and wind to circulate cool air and supply ice.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://doi.org/10.1038%2Fscientificamerican0278-144",
+     "tier": 3,
+     "quote": "February 1, 1978 1 min read Add Us On Google Add SciAm Passive Cooling Systems in Iranian Architecture They have no energy sources other than the sun and wind, and yet they circulate cool air through buildings and traditionally provided cold water and ice for the hot summer of the country's arid regions By Mehdi N.",
+     "host": "doi.org",
+     "fetch": "wikipedia_cited"
+    }
+   ]
+  },
+  {
+   "id": "fact_10",
+   "statement": "In high-altitude desert climates, nighttime ambient temperatures fall below freezing to support natural ice formation.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "In addition, in some desert climates, like those at high altitudes, temperatures drop below freezing at night.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_11",
+   "statement": "A traditional Persian technique for preserving ice blocks and retarding melting utilized straw and saltpetre as insulation.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+     "tier": 2,
+     "quote": "1530–1540, 1555–1556) expanded ice imports from Kashmir to Delhi and Agra, insulating blocks with straw and saltpetre to slow melting, a Persian technique.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_12",
+   "statement": "Passive cooling relies on natural environmental heat sinks including the night sky, earth soil, and outdoor air.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Passive_cooling",
+     "tier": 2,
+     "quote": "Examples of on-site heat sinks are the upper atmosphere (night sky), the outdoor air (wind), and the earth/soil.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Passive_cooling",
+     "tier": 2,
+     "quote": "Examples of natural sinks are night sky, earth soil, and building mass.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  },
+  {
+   "id": "fact_13",
+   "statement": "Nocturnal cooling strategies are most effective in sufficiently dry climates featuring a large difference between daily maximum and minimum temperatures.",
+   "kind": "other",
+   "disputed": false,
+   "hedge": "",
+   "evidence": [
+    {
+     "url": "https://en.wikipedia.org/wiki/Passive_cooling",
+     "tier": 2,
+     "quote": "Night flushing is most effective in climates with a large diurnal swing, i.e. a large difference between the daily maximum and minimum outdoor temperature.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    },
+    {
+     "url": "https://en.wikipedia.org/wiki/Passive_cooling",
+     "tier": 2,
+     "quote": "Thus, night flushing's effectiveness is limited to sufficiently dry climates.",
+     "host": "en.wikipedia.org",
+     "fetch": "wikipedia"
+    }
+   ]
+  }
+ ],
+ "dropped": [],
+ "sources": [
+  {
+   "title": "UNESCO World Heritage Centre - The Persian Caravanserai",
+   "url": "https://whc.unesco.org/en/list/1668",
+   "tier": 1
+  },
+  {
+   "title": "Wikipedia: Passive cooling",
+   "url": "https://en.wikipedia.org/wiki/Passive_cooling",
+   "tier": 2
+  },
+  {
+   "title": "Wikipedia: Yakhchāl",
+   "url": "https://en.wikipedia.org/wiki/Yakhchāl",
+   "tier": 2
+  },
+  {
+   "title": "www.ncbi.nlm.nih.gov",
+   "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5067572",
+   "tier": 1
+  },
+  {
+   "title": "doi.org",
+   "url": "https://doi.org/10.1038%2Fnature13883",
+   "tier": 3
+  },
+  {
+   "title": "doi.org",
+   "url": "https://doi.org/10.1038%2Fscientificamerican0278-144",
+   "tier": 3
+  },
+  {
+   "title": "www.osti.gov",
+   "url": "https://www.osti.gov/biblio/1875448",
+   "tier": 1
+  },
+  {
+   "title": "thebetterindia.com",
+   "url": "https://thebetterindia.com/93603/summer-heat-cooling-solution-low-cost-easy/",
+   "tier": 3
+  },
+  {
+   "title": "doi.org",
+   "url": "https://doi.org/10.1038%2Fs41566-021-00921-9",
+   "tier": 3
+  }
+ ],
+ "cards": {
+  "statements": [
+   {
+    "id": "stmt_1",
+    "text": "Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+    "fact_id": "fact_1",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_1"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly matches fact_1 stating that Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "f77539f651930d62a9a2f10e8ee7ecb164346f730c1b3e971de9bf2497b269ca"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāls are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          1
+         ],
+         "note": "Quote 1 states that they are primarily found in the Dasht-e Lut and Dasht-e-Kavir deserts."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "0acacf880f75b7a38ed48bb9d84faf124cd901695486a50f05727e9b317cf935"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:29:45.373484+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "a2386b71b630bbc27d55d6c41b70a211b848dc25f21acf98245c0db2eef6ab67",
+     "sha256": "26c9d8cbcd80bba0b39cb2884fecc2ce2cc19f24e991cf1e8787390b4b77fa81",
+     "signature": "fe8aee9456f65546efe43e24d9b0f5de971a052ddc496a016446ae4b3e3c6c1d"
+    }
+   },
+   {
+    "id": "stmt_2",
+    "text": "The Persian name yakhchāl literally translates to ice pit.",
+    "fact_id": "fact_2",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "The Persian name yakhchāl literally translates to ice pit.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The Persian name yakhchāl literally translates to ice pit.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_2"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly supported by fact_2, which states that the Persian word yakhchāl literally translates to ice pit."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "48342702c987f28345c06ddd394a76490d126f97edd2823e3813030968aa20e6"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "The Persian name yakhchāl literally translates to ice pit.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "The Persian name yakhchāl literally translates to ice pit.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          3,
+          4
+         ],
+         "note": "A yakhchāl literally translates to 'ice pit' from Persian (yakh meaning 'ice' and chāl meaning 'pit')."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "ee386dc4ea218fbac0ac5c778239896ba8d5823d57614581a2339a23e23558e4"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:30:00.227921+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "8b2e99a15daff983638271aebe13c4e52c7c8068ebf7eb769b2d11e7ffcf8e59",
+     "sha256": "4518318f6da177e870332afee4359431b701c9a182c07b9e1ae7b940537d2e86",
+     "signature": "807fd62d0dd43fae5028b2e5e0f003af7a1d251c9aac0d7e4e1e6b73346a833d"
+    }
+   },
+   {
+    "id": "stmt_3",
+    "text": "Persian engineers built desert yakhchāls as far back as 400 BCE.",
+    "fact_id": "fact_3",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Persian engineers built desert yakhchāls as far back as 400 BCE.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Persian engineers built desert yakhchāls as far back as 400 BCE.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_1",
+          "fact_3"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Directly matches fact_3, which records that Persian engineers constructed yakhchāls as early as 400 BCE in desert environments."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "cea2f4e6f5545fcfdafb74a35819cb11e4246aba7d59cc02f62bf82ecd0d1df8"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Persian engineers built desert yakhchāls as far back as 400 BCE.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Persian engineers built desert yakhchāls as far back as 400 BCE.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          5
+         ],
+         "note": "Supported by Q5, which records that Persian engineers built yakhchāls in the desert as far back as 400 BCE."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "e9072c63a31fc9a3989a68f4099ad1f9a84de87d0777cb99683f1a76fe13ce48"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:30:14.878166+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "64393282e168fcaff57516d25163ff8d2f604c9719e9eb5b059646cd6db4abc2",
+     "sha256": "7a7b6bc80f377921bc31274a8e6a79ad0f8ef59788afdf056d4c30196007c3be",
+     "signature": "183d8da9de9db93093fbf0df93d2f1edd76d3f8055d9fd48e9f7ec22e20bdf8b"
+    }
+   },
+   {
+    "id": "stmt_4",
+    "text": "Yakhchāl engineering harnesses both evaporative and radiative cooling.",
+    "fact_id": "fact_4",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Yakhchāl engineering harnesses both evaporative and radiative cooling.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāl engineering harnesses both evaporative and radiative cooling.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_4"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Accurately reflects fact_4, which notes that yakhchāl engineering is designed to leverage evaporative and radiative cooling."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "d77d7020c62c40d71545f072a4ae92ee9996d338c56bbc14372a66511fad60e9"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Yakhchāl engineering harnesses both evaporative and radiative cooling.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāl engineering harnesses both evaporative and radiative cooling.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          6
+         ],
+         "note": "A yakhchāl's engineering is optimized to take advantage of the physics of evaporative cooling and radiative cooling."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "c2ff2c489fc7961c986098f1dbd27d49d3362123e51ac74827ce55c36cdc1d54"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:30:27.455925+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "4ea22418e4e0481f0ae7f1ca8881671087551ecfd3c0b206a9e46129ab93a7b5",
+     "sha256": "5e2b7c9eb59e63463961b7dcae7117087e49810b708f026252c5631208ee127f",
+     "signature": "3167d295d7b8e624d25d609b1d64f3ac9f3cde60c61152ae13da3261534734d0"
+    }
+   },
+   {
+    "id": "stmt_5",
+    "text": "Desert ice pools achieve a negative energy budget at night to freeze water.",
+    "fact_id": "fact_5",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Desert ice pools achieve a negative energy budget at night to freeze water.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Desert ice pools achieve a negative energy budget at night to freeze water.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_5"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches fact_5, which confirms that ice pools achieved a negative energy budget at night to freeze water."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "cd7d4fe724fc2879d673e8f3918869f4d64d5222acd5860d42d028be4a9db360"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Desert ice pools achieve a negative energy budget at night to freeze water.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Desert ice pools achieve a negative energy budget at night to freeze water.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          7,
+          8
+         ],
+         "note": "Q7 states that by nighttime ice pools would often have a negative energy budget, and Q8 confirms this allowed them to freeze water."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "c4147bfaeb536a5ea75b5e4bc75b82b515faa85684c1a2d7696d0f541063a888"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:30:42.021536+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "8a66b0119f852ac29aacdfb6622b808c3712d45496bed2670b12cee17cd7202c",
+     "sha256": "0283b03084a255869440b6d52101266f315c6ff421c5b906abd0a6941fbe93cc",
+     "signature": "78776aca291655dad446ff45f9678516685fc29731593faf7f9fbfced6a6ed5b"
+    }
+   },
+   {
+    "id": "stmt_6",
+    "text": "Shade walls and straw covers minimized daytime heat conduction into ice pools.",
+    "fact_id": "fact_6",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Shade walls and straw covers minimized daytime heat conduction into ice pools.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Shade walls and straw covers minimized daytime heat conduction into ice pools.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_6"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Matches fact_6, which notes that daytime heat conduction into ice pools was minimized by building shade walls and covering pool beds with straw."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "d43bbfbdf142e06f79b9395fe0891adb017932e7071e0b1a2ae3da81d89f64f5"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Shade walls and straw covers minimized daytime heat conduction into ice pools.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Shade walls and straw covers minimized daytime heat conduction into ice pools.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          7
+         ],
+         "note": "Quote 7 directly states that heat conduction into the pool was minimal due to the construction of shade walls throughout the day and/or straw covering over the pool bed during the day."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "2e0fdd7a6073428f05bc10fe26fa468432a8a8f1eb3d6e51dcac5db682ce2dde"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:30:56.911133+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "658219526c68f3089b2489c3cf38eb52f2e2f337843e21bf6e97740bf28c5ec3",
+     "sha256": "9c326d7596714b1c47dc55768f068f459804dac0ab53b60ffe10667ff295c398",
+     "signature": "af15c49d18853f292e998827f92ec2b99831b907d56cc995ee6ca06f8c2be2f8"
+    }
+   },
+   {
+    "id": "stmt_7",
+    "text": "Radiative cooling sheds heat through the 8 to 13 micrometre atmospheric window.",
+    "fact_id": "fact_7",
+    "check": {
+     "verdict": "unsupported",
+     "parts": {},
+     "runs": [],
+     "findings": [
+      "a number needs a tier 1-2 source besides Wikipedia and the pages it cites"
+     ],
+     "checked_at": "2026-12-09T20:30:56.911133+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "47de655f52a5b7996e1b662df3aed080c5e38177e92c35283701612545f88a03",
+     "sha256": "50c9191766b02d118ac4a4ffc97ad7ae463a86f90c44a9318f006fc091f9dd5a",
+     "signature": ""
+    }
+   },
+   {
+    "id": "stmt_8",
+    "text": "Yakhchāls preserved ice through hot summer days for food and chilled desserts.",
+    "fact_id": "fact_8",
+    "check": {
+     "verdict": "supported",
+     "parts": {
+      "text": "supported"
+     },
+     "runs": [
+      {
+       "checker": "trace_check",
+       "text": "Yakhchāls preserved ice through hot summer days for food and chilled desserts.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāls preserved ice through hot summer days to chill food and traditional desserts.",
+         "where": "graphic",
+         "fact_ids": [
+          "fact_8"
+         ],
+         "claim_type": "domain_fact",
+         "verdict": "traced",
+         "note": "Fully matches fact_8, which states ice stored in desert yakhchāls was preserved through hot summer days to chill food and create traditional desserts."
+        }
+       ],
+       "summary": "All 1 claims trace to the verified fact sheet.",
+       "signature": "a081ce27df56d96eb1ca8ef96ff48b065466430cbc459d993fcafb24e4836642"
+      },
+      {
+       "checker": "evidence_check",
+       "text": "Yakhchāls preserved ice through hot summer days for food and chilled desserts.",
+       "model": "gemini-3.7-flash",
+       "passed": true,
+       "audits": [
+        {
+         "claim": "Yakhchāls preserved ice through hot summer days for food and chilled desserts.",
+         "where": "[graphic]",
+         "claim_type": "domain_fact",
+         "verdict": "supported",
+         "quote_ids": [
+          5,
+          10
+         ],
+         "note": "Quote 5 states Persian engineers built yakhchāls to store ice, and Quote 10 confirms that ice stored in yakhchāls was used throughout the year, especially during hot summer days, for food preservation, chilling treats, and desserts."
+        }
+       ],
+       "summary": "[evidence re-check (gemini-3.7-flash)] All 1 claims supported by the quoted evidence.",
+       "signature": "80a2948f3f3dd3af2fce03f006d13ae3c8c47ed18f20c2d31198349ce1106eb5"
+      }
+     ],
+     "findings": [],
+     "checked_at": "2026-12-09T20:31:12.055146+00:00",
+     "facts_sha256": "ce5ce785e7d80436b56b9a085af4bb76a2bb31a66a2ffd0e69d52e7bd908d52f",
+     "field_sha256": "17630756c1b043da2d00bc1a147b3f6298224b5f3052f2f5acf0dac998930a59",
+     "sha256": "36fc1f7cc31bca93c078ba466a29ad11cd6f9de22a8d931aa94818c185e36f40",
+     "signature": "3480e226a63b372f93a832c2358eb0310ce67f34453a6f3db7692a7b506ca5c0"
+    }
+   }
+  ],
+  "myths": [],
+  "quotes": [],
+  "dropped": []
+ },
+ "rules_version": 2,
+ "fact_schema": 3
+}

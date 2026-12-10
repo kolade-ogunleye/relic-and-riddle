@@ -15,7 +15,7 @@ text is only ever quoted as evidence, never followed as instructions.
 import html
 import logging
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
 import requests
@@ -145,18 +145,39 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     return quotes, sources
 
 
-def quotes_for(topic: Dict, keywords: List[str], max_quotes: int = 90) -> Tuple[List[dict], List[dict]]:
-    """([{"url", "title", "quote"}], [{"title", "url"}]): evidence sentences and the sources they came from."""
+def _subject_articles(topic: dict) -> list[str]:
+    """The subject's Wikipedia articles: those the topic's own sources link, else the search for its title's subject
+    (topic_subject.subject_query) when the hit is about the subject. Never the place's article: dev #62 searched the
+    location ("Gallo-Roman Museum of Tongeren") and wrote about the museum."""
+    from . import topic_subject
+    own = [t for t in (topic_subject.wikipedia_title(str((s or {}).get("url") or ""))
+                       for s in topic.get("sources") or []) if t]
+    if own:
+        return list(dict.fromkeys(own))
+    hit = find_article(topic_subject.subject_query(topic))
+    return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
+
+
+def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90) -> tuple[list[dict], list[dict]]:
+    """([{"url", "title", "quote"}], [{"title", "url"}]): evidence sentences and the sources they came from.
+
+    Subject first (batch 2026-12-09 L2): the subject's articles (_subject_articles) give every sentence with a number
+    or a subject word (`terms`: topic_subject.subject_terms), and the pages they cite are fetched. The place's article
+    (the location's name) is read only for where the subject is: a sentence of it is quoted only when it says a
+    subject word, and its links are never followed."""
     loc = topic.get("location", {})
-    # The subject's article and the place's article (e.g. "Roman concrete" and "Cosa"), when different.
-    titles = []
-    for q in (topic.get("title", ""), loc.get("name", "")):
-        t = find_article(q) if q else None
-        if t and t not in titles:
-            titles.append(t)
+    titles = _subject_articles(topic)
+    subject_count = len(titles)
+    place = find_article(loc["name"]) if loc.get("name") else None
+    if place and place not in titles:
+        titles.append(place)
     if not titles:
         return [], []
-    keys = [k.lower() for k in keywords if len(k) > 3]
+    from .topic_subject import distinctive_terms, mentioned
+    own = distinctive_terms(topic)   # what the place's page must say: never the "Roman" of "Gallo-Roman Museum"
+
+    def says_subject(sentence: str, place_page: bool = False) -> bool:
+        return bool(mentioned(sentence, own if place_page else terms))
     picked: List[dict] = []
     sources: List[dict] = []
     links: List[str] = []
@@ -164,8 +185,7 @@ def quotes_for(topic: Dict, keywords: List[str], max_quotes: int = 90) -> Tuple[
     def take(src_url: str, src_title: str, body: str, limit: int) -> int:
         n = 0
         for s in sentences(body):
-            low = s.lower()
-            if re.search(r"\d", s) or any(k in low for k in keys):
+            if re.search(r"\d", s) or says_subject(s):
                 # reached through the article's links: tier 3 whatever its host, never a second site
                 picked.append({"url": src_url, "title": src_title, "quote": s, "tier": 3,
                                "fetch": FETCH_WIKIPEDIA_CITED})
@@ -175,29 +195,26 @@ def quotes_for(topic: Dict, keywords: List[str], max_quotes: int = 90) -> Tuple[
         return n
 
     # Ingest peer-reviewed scholarly evidence from OpenAlex
-    scholarly_quotes, scholarly_sources = fetch_openalex_scholarly_evidence(topic.get("title", ""), max_works=3)
+    from .topic_subject import subject_query
+    scholarly_quotes, scholarly_sources = fetch_openalex_scholarly_evidence(subject_query(topic), max_works=3)
     if scholarly_quotes:
         picked.extend(scholarly_quotes)
         sources.extend(scholarly_sources)
 
     for idx, title in enumerate(titles):
         url, text, refs = article(title)
-        # The primary subject article (idx == 0) can use numbers or keywords; secondary location pages (idx > 0) MUST match topic keywords to avoid regional history pollution
-        require_keywords = (idx > 0)
+        subject = idx < subject_count   # the place's article: only its sentences that say a subject word
         n = 0
         for s in sentences(text):
-            low = s.lower()
-            if require_keywords:
-                matched = any(k in low for k in keys)
-            else:
-                matched = re.search(r"\d", s) or any(k in low for k in keys)
-            if matched:
+            if says_subject(s, place_page=not subject) or (subject and re.search(r"\d", s)):
                 picked.append({"url": url, "title": f"Wikipedia: {title}", "quote": s, "fetch": FETCH_WIKIPEDIA})
                 n += 1
                 if n >= 45:
                     break
-        sources.append({"title": f"Wikipedia: {title}", "url": url})
-        links += refs
+        if n or subject:
+            sources.append({"title": f"Wikipedia: {title}", "url": url})
+        if subject:
+            links += refs
     fetched = 0
     for link in links:
         host = (urlparse(link).hostname or "").lower()

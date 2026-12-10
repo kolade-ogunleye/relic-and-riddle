@@ -27,13 +27,14 @@ Sheets are cached in data/fact_sheets/<topic_id>.json and rebuilt when older tha
 import json
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from .config import DATA_DIR
-from . import fact_descriptions, fact_quantities, free_llm, prompt_fence
+from . import fact_descriptions, fact_quantities, free_llm, prompt_fence, topic_subject
 from .llm import research_with_evidence, structured_call, task as llm_task
 from .models import FactSheetDraft, Source
 
@@ -54,8 +55,19 @@ FACT_SCHEMA_VERSION = 3
 
 
 class FactStarvedTopicError(ValueError):
-    """Raised when research produces fewer than MIN_VERIFIED_FACTS reliable facts to sustain a documentary."""
-    pass
+    """Raised when research produces fewer than MIN_VERIFIED_FACTS reliable facts to sustain a documentary. The run
+    stops and the topic is set aside (main.run_cycle), said with these words."""
+    headline = "Too few sources"
+    aside = "Set aside for lack of sources"
+    card = "Fact-starved (insufficient evidence)"
+
+
+class OffSubjectSheetError(FactStarvedTopicError):
+    """Raised when research, done subject first, is still not about the topic's subject (src/topic_subject.py;
+    dev #62: twelve facts about the museum that holds the Roman dodecahedra). Nothing is written from it."""
+    headline = "Research off its subject"
+    aside = "Set aside: its research is about something else"
+    card = "Research off its subject"
 
 # Source tiers. 1: scholarly, official and heritage bodies, major reference works. 2: established
 # press and encyclopedic sites. 3: everything else (travel blogs, listicles, aggregators).
@@ -252,18 +264,20 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
     """Research the topic, extract evidence-cited facts, apply the deterministic rules, save and return."""
     loc = topic.get("location", {})
     if free_llm.enabled():
-        # Zero cost: Wikipedia (subject and place) plus the pages it cites, quoted sentence by sentence.
+        # Zero cost: Wikipedia (the subject's articles first; the place's only for where the subject is) plus the pages
+        # the subject's articles cite, quoted sentence by sentence (batch 2026-12-09 L2: subject first).
         from . import free_evidence
-        keywords = (topic.get("title", "") + " " + (loc.get("name") or "")).split()
-        quotes, src = free_evidence.quotes_for(topic, keywords)
+        quotes, src = free_evidence.quotes_for(topic, topic_subject.subject_terms(topic))
         notes = ""
         sources = [Source(title=x["title"], url=x["url"]) for x in src]
     else:
-        prompt = (f"Topic: {topic.get('title', '')}\nPlace: {loc.get('name', '')}, {loc.get('country', '')}\n"
+        prompt = (f"Subject: {topic.get('title', '')}\n"
+                  f"Where it is (only to place the subject; research the subject itself, not this place): "
+                  f"{loc.get('name', '')}, {loc.get('country', '')}\n"
                   f"Claims to check (may be wrong): {'; '.join(topic.get('key_facts', []))}\n\n"
-                  "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) say: "
-                  "key numbers, dates, names and events, where they disagree, and which popular claims are myths. "
-                  "Quote the sources' exact wording for every figure.")
+                  "Find what reliable sources (heritage bodies, scholarship, museums, encyclopedias, quality press) say "
+                  "about the subject: key numbers, dates, names and events, where they disagree, and which popular "
+                  "claims are myths. Quote the sources' exact wording for every figure.")
         notes, sources, quotes = research_with_evidence(
             "You are a meticulous researcher for a history documentary. Prefer primary and authoritative sources.",
             prompt, web_search_uses=web_search_uses, effort="high")
@@ -320,15 +334,27 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
         facts += recovered
         dropped = [d for d in dropped if d[0] not in {f["id"] for f in recovered}]
         log.info("Fact sheet: shore-up search recovered %d of %d weakly sourced facts.", len(recovered), len(weak))
+    # The sheet-relevance gate (L2): a fact resting only on pages about something else than the subject is dropped,
+    # and a sheet left without enough facts on its subject, or naming it too rarely, is never written from.
+    sources = [{"title": s.title, "url": s.url, "tier": tier(s.url)} for s in sources]
+    relevance = topic_subject.sheet_relevance({"facts": facts, "sources": sources}, topic)
+    dropped += [(fid, "rests only on pages about something else than the subject") for fid in relevance["off_subject"]]
+    facts = relevance["kept"]
     for fid, why in dropped:
         log.info("Fact sheet: dropped %s (%s).", fid, why)
+    why = topic_subject.off_subject({"facts": facts, "sources": sources}, topic, MIN_VERIFIED_FACTS)
+    if why and (relevance["off_subject"] or len(facts) >= MIN_VERIFIED_FACTS):
+        raise OffSubjectSheetError(
+            f"The research for '{topic.get('title') or topic['id']}' is not about its subject: {why}"
+            + (f" ({len(relevance['off_subject'])} facts from pages about something else were dropped)"
+               if relevance["off_subject"] else "")
+            + ". Nothing was written from it. Give the topic a source about its subject, or retitle it.")
     if len(facts) < MIN_VERIFIED_FACTS:
         raise FactStarvedTopicError(
             f"Topic '{topic['id']}' yielded only {len(facts)} verified facts ({MIN_VERIFIED_FACTS} required to sustain a zero-hallucination documentary)."
         )
     sheet = {"topic_id": topic["id"], "built_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
-             "dropped": [{"id": i, "reason": r} for i, r in dropped],
-             "sources": [{"title": s.title, "url": s.url, "tier": tier(s.url)} for s in sources]}
+             "dropped": [{"id": i, "reason": r} for i, r in dropped], "sources": sources}
     # Card fields: the writer's proposals on the kept facts, each text then checked by the same fact checker as the
     # narration and the cover copy (card_fields.check_cards); only a "supported" verdict is ever drawn.
     from . import card_fields
@@ -524,13 +550,22 @@ def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> Optional
     return sheet
 
 
-def ensure(topic: Dict[str, Any]) -> Dict[str, Any]:
-    """The cached sheet if fresh and fact-dense, else builds a new one (always, for a run started afresh
-    from its research: --fresh-from facts)."""
+def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """The cached sheet if fresh, fact-dense and about the topic's subject (topic_subject.off_subject), else a new one
+    built subject first (always, for a run started afresh from its research: --fresh-from facts). A sheet built under
+    older evidence rules is never loaded (load), so it is built again too, by "fresh script" and Regenerate as by any
+    run. A new sheet still not about its subject stops the run (build: OffSubjectSheetError): one rebuild, never a
+    loop. `report` tells the run's progress card that the research is being done again."""
     from .script_library import reuses
     cached = load(topic["id"]) if reuses("facts") else None
     if cached and len(cached.get("facts", [])) >= MIN_VERIFIED_FACTS:
-        return _rechecked_cards(topic["id"]) or cached
+        why = topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS)
+        if not why:
+            return _rechecked_cards(topic["id"]) or cached
+        log.warning("Fact sheet %s is not about its subject (%s); researching it again, subject first.",
+                    topic["id"], why)
+        if report:
+            report("Researching the facts again, subject first (the saved sheet is about something else)")
     return build(topic)
 
 

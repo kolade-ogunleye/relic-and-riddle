@@ -18,13 +18,13 @@ RANGE = re.compile(r"(?:in|to) (\d+)-(\d+) words")
 def _judged(m, fast, slow):
     """The paces the window is judged at, worked out independently: the middle one when the fastest take's
     minimum and the slowest take's ceiling leave no word count that fits both."""
-    if math.ceil(config.TARGET_DURATION_MIN / (m * fast) - 1e-9) > math.floor(LONGEST / (m * slow) + 1e-9):
+    if math.ceil(script_engine.SHORTEST_PLANNED / (m * fast) - 1e-9) > math.floor(LONGEST / (m * slow) + 1e-9):
         fast = slow = (fast + slow) / 2
     return fast, slow
 
 
 def _fits(n, m, fast, slow):
-    return n * m * fast >= config.TARGET_DURATION_MIN - 1e-6 and n * m * slow <= LONGEST + 1e-6
+    return n * m * fast >= script_engine.SHORTEST_PLANNED - 1e-6 and n * m * slow <= LONGEST + 1e-6
 
 
 def _draft(curated_payload, words):
@@ -100,5 +100,5 @@ def test_the_word_floor_never_lifts_the_range_past_the_ceiling():
     window = script_engine.length_window(0.65, 1.0, 1.0)
     assert window.high * 0.65 <= LONGEST and window.low <= window.high < config.WORD_COUNT_FLOOR
     # Otherwise the floor still holds.
-    assert script_engine.length_window(0.4, 1.0, 1.0).low == 105  # 42 s at 0.4 s a word
+    assert script_engine.length_window(0.4, 1.0, 1.0).low == 107  # 42.5 s (minimum + margin) at 0.4 s a word
     assert script_engine.length_window(0.5, 1.0, 1.0).low == config.WORD_COUNT_FLOOR      # 84 lifted to 85

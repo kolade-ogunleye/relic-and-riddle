@@ -312,6 +312,9 @@ def test_a_short_draft_is_extended_not_rewritten_from_scratch(curated_payload, m
     from src import audio_engine, script_engine
     monkeypatch.setattr(script_engine, "_ready", lambda: True)
     monkeypatch.setattr(audio_engine, "pace_ratio", lambda key: 1.0)
+    # one measured pace (B1209-L1: an unmeasured voice's window is widened, and this writer adds its closing sentence
+    # on top of the asked count, which then ran past the 130-word sanity bound)
+    monkeypatch.setattr(script_engine, "_pace_window", lambda: (1.0, 1.0))
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: len(text.split()) * 0.4 / speed)
     engine = ScriptEngine()
     monkeypatch.setattr(engine, "_load_curated", lambda topic_id: None)

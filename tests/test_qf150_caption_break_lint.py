@@ -26,8 +26,8 @@ from src.script_engine import (
 )
 
 FLAGGED = "Dedicated in AD 128 in Italy, it holds the world's largest unreinforced concrete dome."
-FIXED = "In Italy, the temple was dedicated in AD 128, and it holds the world's largest unreinforced concrete dome."
-FIGURE_CHANGED = "In Italy, the temple was dedicated in AD 125, and it holds the world's largest unreinforced concrete dome."
+FIXED = "In Italy, dedicated in AD 128, it holds the world's largest unreinforced concrete dome."   # same 14 words
+FIGURE_CHANGED = "In Italy, dedicated in AD 125, it holds the world's largest unreinforced concrete dome."
 BASE = ("The old dome still stands after nearly two thousand years. Builders mixed hot lime into the wet mortar. "
         "Rain seeps into the cracks and the lime seals them again.")
 CLEAN = BASE + " The dome still holds."

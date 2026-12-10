@@ -41,9 +41,10 @@ def _coordinator_with_take(tmp_path, provider, seconds_seq):
     return c, take
 
 
-def test_an_elevenlabs_take_over_the_ceiling_is_read_again_never_stretched(tmp_path):
+def test_an_elevenlabs_take_over_the_ceiling_is_not_read_again_and_never_stretched(tmp_path):
     # Operator, 2026-10-25: of the raw 53.8 s take and the same take stretched 4%, only the stretched one
-    # sounded awkward. ElevenLabs ignores its speed setting, so an overrun gets one more natural take.
+    # sounded awkward. ElevenLabs ignores its speed setting and, seeded (QF-08), reads the same text to the same
+    # length (dev 2026-12-09: 39.44 s, read again 39.44 s): no second take of the same words is paid for.
     c, take = _coordinator_with_take(tmp_path, "elevenlabs", [55.4])  # past the 54.5 s voice ceiling
     words = [{"word": "a", "start": 10.0, "dur": 1.0}]
     retakes = []
@@ -52,10 +53,9 @@ def test_an_elevenlabs_take_over_the_ceiling_is_read_again_never_stretched(tmp_p
         retakes.append(speed)
         return [{"word": "a", "start": 9.0, "dur": 1.0}]
     out, speed = c._fit_take(take, words, 1.0, voice_at, {})
-    assert retakes == [1.0] and speed == 1.0                                          # read again, as it is
+    assert retakes == [] and speed == 1.0 and out is words                           # not read again
     from src.audio_engine import AudioEngine
     assert abs(AudioEngine.get_duration(take) - 55.4) < 0.15                          # the file was not altered
-    assert out[0]["start"] == 9.0
     assert not hasattr(AudioEngine, "stretch_to_fit")
 
 
@@ -105,7 +105,7 @@ def test_a_script_whose_take_ran_long_is_shortened_when_kept_or_resumed(monkeypa
     c._previous_run_dir = lambda: previous
     assert main.PipelineCoordinator._script_from_previous(c, {"reason": "pictures", "from_run": "run_prev"}) is None
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    assert "runs 60.0s when spoken" in coordinator._spoken_length_now(curated_payload)
+    assert "runs 61.2s when spoken" in coordinator._spoken_length_now(curated_payload)   # unmeasured voice: +2%
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 46.0)
     assert coordinator._spoken_length_now(curated_payload) == ""
     assert coordinator._spoken_length_now({"narration_script": 5}) == ""           # unreadable: not a failure
@@ -140,7 +140,7 @@ def test_both_ends_of_the_window_are_judged_for_the_takes_that_reach_them(monkey
     from src.models import ScriptPackage
     _eleven_pace(monkeypatch, tmp_path)
     assert audio_engine.pace_range("elevenlabs:v:m") == (0.9967, 1.0998)
-    assert audio_engine.pace_range("azure:v") == (1.0, 1.0)
+    assert audio_engine.pace_range("azure:v") == (0.98, 1.02)   # no Azure take yet: widened (PACE_UNTRUSTED_SPREAD)
     pkg = ScriptPackage.model_validate(curated_payload)
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 41.2)
     short = " ".join(script_engine.spoken_length_problems(pkg))
@@ -162,8 +162,10 @@ def test_the_word_target_fits_the_fastest_and_the_slowest_take(monkeypatch, tmp_
     assert low * 0.4436 * 0.9967 >= 42 and high * 0.4436 * 1.0998 <= 48.5 and low <= high
 
 
-def test_a_take_a_little_under_the_minimum_is_read_once_more(tmp_path):
-    for provider, seconds, expected in (("elevenlabs", 41.1, [1.0]), ("azure", 41.1, []), ("elevenlabs", 35.0, [])):
+def test_a_take_under_the_minimum_is_never_read_again_as_it_is(tmp_path):
+    # The same text reads the same length on every provider (dev 2026-12-09, ElevenLabs 39.44 s twice): the
+    # script is extended instead (main._extend_short_take, tests/test_b1209_short_take_2026_12_09.py).
+    for provider, seconds, expected in (("elevenlabs", 41.1, []), ("azure", 41.1, []), ("elevenlabs", 35.0, [])):
         c, take = _coordinator_with_take(tmp_path, provider, [seconds])
         retakes = []
         c._fit_take(take, [], 1.0, lambda s: retakes.append(s) or [], {})
@@ -176,10 +178,10 @@ def test_a_new_voice_starts_at_the_slowest_pace_its_provider_has_shown(monkeypat
     of its provider's other voices (never another provider's), then its own takes decide."""
     pace = tmp_path / "voice_pace.json"
     monkeypatch.setattr(audio_engine, "PACE_FILE", pace)
-    pace.write_text(json.dumps({"elevenlabs:old:m": [0.9967, 1.0998], "azure:v": [1.0]}), encoding="utf-8")
+    pace.write_text(json.dumps({"elevenlabs:old:m": [0.9967, 1.05, 1.0998], "azure:v": [1.0]}), encoding="utf-8")
     assert audio_engine.pace_range("elevenlabs:new:m") == (0.9967, 1.0998)          # borrowed, cautious
     assert audio_engine.pace_ratio("elevenlabs:new:m") == 1.0998
-    pace.write_text(json.dumps({"elevenlabs:old:m": [0.9967, 1.0998], "elevenlabs:new:m": [0.95, 0.96, 0.97]}),
+    pace.write_text(json.dumps({"elevenlabs:old:m": [0.9967, 1.05, 1.0998], "elevenlabs:new:m": [0.95, 0.96, 0.97]}),
                     encoding="utf-8")
     assert audio_engine.pace_range("elevenlabs:new:m") == (0.95, 0.97)              # its own, once it has 3
     assert audio_engine.pace_ratio("azure:other") == 1.0                            # not ElevenLabs' slowness

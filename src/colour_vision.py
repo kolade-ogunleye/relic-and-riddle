@@ -232,7 +232,8 @@ def run_check(run_dir: Path, accent=None) -> list:
     not read again (the key is its sha256)."""
     from .credits import sha256_file
     out = []
-    for p in sorted(Path(run_dir).glob("graphics/graphic_*.jpg")):
+    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is in no post, so it blocks nothing
+    for p in shown(run_dir, sorted(Path(run_dir).glob("graphics/graphic_*.jpg"))):
         key = (sha256_file(p), tuple(accent) if accent is not None else None)
         if key not in _CACHE:
             _CACHE[key] = check(p, accent)

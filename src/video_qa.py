@@ -1788,7 +1788,8 @@ def graphic_contrast_problems(folder: Path, target: Optional[float] = None) -> L
     from .brand import TEXT_CONTRAST
     target = TEXT_CONTRAST if target is None else target
     out = []
-    for record in sorted(Path(folder).glob("*.contrast.json")):
+    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is judged nowhere (folder: its graphics)
+    for record in shown(Path(folder).parent, sorted(Path(folder).glob("*.contrast.json"))):
         try:
             data = json.loads(record.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:

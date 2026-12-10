@@ -4930,7 +4930,8 @@ def diagram_poster(output_dir: Path, graphics: list[Path] | None = None) -> tupl
     (MAP_KIND), else None."""
     if graphics is None:
         folder = Path(output_dir) / "graphics"
-        graphics = sorted(folder.glob("graphic_*.jpg")) if folder.is_dir() else []
+        from .graphic_repair import shown   # D-16b: never a drawing the run withdrew
+        graphics = shown(output_dir, sorted(folder.glob("graphic_*.jpg"))) if folder.is_dir() else []
     posters = {}
     for g in graphics or []:
         poster = Path(g).with_suffix(".jpg")
@@ -4969,8 +4970,10 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
             kept = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
         except (OSError, ValueError):
             kept = {}
+        from .graphic_repair import shown   # D-16b: a kept choice of a drawing the run withdrew is decided again
+        poster = Path(kept["poster"]) if kept.get("poster") else None
         if (kept.get("key") == key and kept.get("rule") == DIAGRAM_RULE
-                and (not kept.get("poster") or Path(kept["poster"]).is_file())):
+                and (poster is None or (poster.is_file() and shown(poster.parent.parent, [poster])))):
             return (int(kept["index"]), Path(kept["poster"])) if kept.get("poster") else None
         found = diagram_poster(output_dir, graphics)
         slots = [i for i in DIAGRAM_SLIDES if 0 < i < len(cards) - 1]

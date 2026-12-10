@@ -6,20 +6,27 @@ three repair passes (about 40 minutes) re-rendered the same span and the run end
 
 Once the next plan is made, each flagged span is compared with what that plan puts there (same source file, same
 bytes); where none changed and nothing else is being repaired, the loop stops and the review card says which finding
-the repair could not change. A finding on one of our graphics goes to the re-plan like a photo's, and the graphic is
-never dropped whole (lander ruling on review F5, 2026-12-08).
+the repair could not change. A finding on one of our graphics goes to the re-plan like a photo's.
+
+D-16b (lander ruling, 2026-12-08): an optional graphic never blocks a release on its own. When that stop would keep a
+major finding about one of our graphics (about_graphic: the finding names the graphic, its kind or what it draws), the
+graphic is withdrawn from the run (withdrawable, without) and the same pass is planned again, so the beat shows its
+own photo or footage; that plan is the pass's render, never an extra pass. The plan is taken only when a real picture
+covers the span (replaced) and the Reel's photo coverage gate passes on it (passes_gate); else nothing is withdrawn
+and the loop stops as before. The withdrawal is the run folder's record (WITHDRAWALS_FILE), by the clip's bytes: a
+resume keeps it (without_withdrawn), the card says it (withdrawal_note), and the run's other surfaces and checks leave
+that drawing out (shown: the carousel's diagram slide, the colour-blind, text-contrast and figure checks). A drawing
+made again with other bytes is offered again; a Regenerate is a new run with its own folder, so it starts afresh.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .graphics import GRAPHIC_STEMS
-
-_NAME_OF_STEM = {stem: name for name, stem in GRAPHIC_STEMS.items()}
 
 
 def is_own_graphic(path: Path | str) -> bool:
@@ -29,15 +36,16 @@ def is_own_graphic(path: Path | str) -> bool:
 
 def graphic_name(path: Path | str) -> str | None:
     """make_all's name for a graphic clip ("map" for graphic_map.mp4 and graphic_map.x1.82.mp4), or None."""
+    from .graphics import GRAPHIC_STEMS   # here, so the release, carousel and audit readers below stay light
     stem = Path(path).stem.removeprefix("graphic_").split(".")[0]
-    return _NAME_OF_STEM.get(stem)
+    return {s: name for name, s in GRAPHIC_STEMS.items()}.get(stem)
 
 
 @dataclass
 class Flag:
     """A video-check finding on one beat of the rendered video: the beat (1-based), what it showed (the plan's
-    source file), the finding, for one of our graphics its make_all name, its span on the video's clock and its
-    bytes' digest."""
+    source file), the finding, for one of our graphics its make_all name, its span on the video's clock, its
+    bytes' digest and the finding's severity."""
     beat: int
     source: Path
     finding: str
@@ -45,6 +53,7 @@ class Flag:
     start: float = 0.0
     end: float = 0.0
     digest: str = ""
+    severity: str = ""
 
 
 def digest(path: Path | str) -> str:
@@ -74,7 +83,7 @@ def flags(findings: Iterable[Any], scenes: Sequence[Path], durations: Sequence[f
         end = start + (float(durations[beat - 1]) if beat - 1 < len(durations) else 0.0)
         text = str(getattr(f, "issue", "") or "")
         out.append(Flag(beat, src, text, graphic_name(src) if is_own_graphic(src) else None, start, end,
-                        digest(src)))
+                        digest(src), str(getattr(f, "severity", "") or "").lower()))
     return out
 
 
@@ -111,3 +120,204 @@ def record(found: Sequence[Flag]) -> list[dict[str, Any]]:
     return [{"beat": fl.beat, "source": fl.source.name, "graphic": fl.graphic,
              "span": [round(fl.start, 2), round(fl.end, 2)], "finding": fl.finding} for fl in found]
 
+
+
+# D-16b: withdrawing an optional graphic whose major finding a re-plan cannot change ------------------------------
+
+WITHDRAWALS_FILE = "graphic_withdrawals.json"   # in the run folder: this run's withdrawn graphics
+MAJOR = ("major", "critical")
+# The review card's name and mark for each of our graphics (by its clip's stem); any other is "Graphic", unmarked
+LABELS = {"map": ("Map", "🗺"), "route": ("Route map", "🧭"), "timeline": ("Timeline", "📅"),
+          "numbers": ("Number card", "🔢"), "scale": ("Size comparison", "📏"), "section": ("Cross-section", ""),
+          "labels": ("Photo labels", "🏷"), "thennow": ("Then-and-now", "")}
+FINDING_ROOM = 140   # the quoted finding on the card, cut at a word (the card's Summary has ROOM for every note)
+# Words that name a drawn graphic, any kind, or one kind of it: a finding about the graphic says one of them
+GRAPHIC_WORDS = ("graphic", "graphics", "animation", "animated", "diagram", "chart", "infographic", "overlay",
+                 "legend", "drawing", "illustration")
+KIND_WORDS = {"map": ("map", "maps", "locator", "globe", "inset", "pin", "marker", "scale", "border", "borders",
+                      "coastline"),
+              "route": ("route", "map", "stops"),
+              "timeline": ("timeline", "dates", "date", "chronology"),
+              "numbers": ("number", "numbers", "stat", "stats", "statistic", "statistics", "figure", "figures",
+                          "card", "counter"),
+              "scale": ("comparison", "compares", "scale", "silhouette", "silhouettes", "landmark"),
+              "section": ("cross-section", "section", "cutaway", "levels", "layers"),
+              "labels": ("label", "labels", "callout", "callouts"),
+              "thennow": ("then-and-now",)}
+PHOTO_WORDS = ("photo", "photos", "photograph", "photographs", "photographic", "footage")
+
+
+def _key(path: Path | str) -> str:
+    """A graphic's clip whatever its draw speed: "graphic_map" for graphic_map.mp4 and graphic_map.x1.82.mp4."""
+    return Path(path).stem.split(".")[0]
+
+
+def _words(text: str) -> set[str]:
+    import re
+    return set(re.findall(r"[a-z][a-z-]*", str(text or "").lower()))
+
+
+def about_graphic(fl: Flag) -> bool:
+    """True when the finding is about the graphic: it names no photo or footage (PHOTO_WORDS), and it names a graphic
+    or this one's kind (KIND_WORDS) or what the graphic draws (graphic_match: its declared figures and names). A
+    finding that names a photograph is about the photograph, whatever beat it is on and whatever else it says ("The
+    photograph does not convey the scale of the lines", review R1): it never withdraws a graphic."""
+    words = _words(fl.finding)
+    if words & set(PHOTO_WORDS):
+        return False
+    kind = _key(fl.source).removeprefix("graphic_")
+    if words & set(GRAPHIC_WORDS) or words & set(KIND_WORDS.get(kind, ())):
+        return True
+    from . import graphic_match
+    return graphic_match.score(fl.source, fl.finding) >= graphic_match.THRESHOLD
+
+
+def real_picture(path: Path | str) -> bool:
+    """A photo or a footage clip: anything but one of our own drawn graphics or design cards."""
+    return not is_own_graphic(path)
+
+
+def withdrawable(same: Sequence[Flag], candidates: Sequence[Path]) -> list[Flag]:
+    """The unchanged flagged spans to withdraw: one of our own graphics (a design card is bound, never withdrawn) with
+    a major or critical finding about it (about_graphic), while a real picture is still offered. [] when none may go."""
+    from .card_composition import is_card
+    if not any(real_picture(c) for c in candidates):
+        return []
+    return [fl for fl in same if is_own_graphic(fl.source) and not is_card(fl.source) and fl.severity in MAJOR
+            and fl.digest and about_graphic(fl)]
+
+
+def without(media: Sequence[Path], gone: Iterable[Flag | dict[str, Any]]) -> list[Path]:
+    """`media` without the withdrawn graphics (each Flag, or a row of the run's record): the clips with those bytes.
+    A drawing made again with other bytes stays."""
+    digests = {g.digest if isinstance(g, Flag) else str(g.get("digest") or "") for g in gone} - {""}
+    if not digests:
+        return list(media)
+    return [m for m in media if not (is_own_graphic(m) and digest(m) in digests)]
+
+
+def replaced(gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float]) -> bool:
+    """True when the new plan shows a real picture over every withdrawn graphic's span."""
+    starts = [sum(durations[:i]) for i in range(len(durations))]
+    for fl in gone:
+        over = [Path(scenes[i]) for i, s in enumerate(starts)
+                if i < len(scenes) and s < fl.end - 1e-6 and s + float(durations[i]) > fl.start + 1e-6]
+        if not over or not all(real_picture(p) for p in over):
+            return False
+    return True
+
+
+def passes_gate(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
+                words: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Reel photo coverage gate (scene_planner.reel_photo_coverage: distinct photos, none repeated, every hold
+    within REEL_PHOTO_HOLD_MAX) on the withdrawal's plan as the render loop will judge it: after the graphics' and
+    the holds' cut moves. {"ok", "problems"}; a landscape master has no such gate."""
+    from . import config, scene_planner
+    beats, durations, _moves = scene_planner.fit_graphic_beats(beats, scenes, durations, words)
+    if config.VIDEO_HEIGHT <= config.VIDEO_WIDTH:
+        return {"ok": True, "problems": []}
+    _beats, durations, _moves = scene_planner.fit_holds(beats, scenes, durations, words)
+    return scene_planner.reel_photo_coverage(scenes, durations)
+
+
+def _label(clip: str) -> tuple[str, str]:
+    return LABELS.get(clip.removeprefix("graphic_"), ("Graphic", ""))
+
+
+def replan_note(gone: Sequence[Flag]) -> str:
+    """The re-plan's feedback: the withdrawn graphics are no longer offered."""
+    names = ", ".join(sorted({_label(_key(fl.source))[0].lower() for fl in gone}))
+    return f"The {names} graphic(s) flagged above are withdrawn: show a photo or footage there instead."
+
+
+def withdrawn(run_dir: Path | str) -> list[dict[str, Any]]:
+    """The run's withdrawn graphics (rows of WITHDRAWALS_FILE with the clip's digest); [] when there are none or the
+    record is unreadable."""
+    try:
+        rows = json.loads((Path(run_dir) / WITHDRAWALS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return ([r for r in rows if isinstance(r, dict) and r.get("clip") and r.get("digest")]
+            if isinstance(rows, list) else [])
+
+
+def withdrawal_rows(gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float],
+                    attempt: int) -> list[dict[str, Any]]:
+    """The record's rows for the withdrawn graphics on the plan that replaced them:
+    {clip, digest, beat, span, finding, severity, attempt, shown: "photo" | "footage"}."""
+    starts = [sum(durations[:i]) for i in range(len(durations))]
+    rows = []
+    for fl in gone:
+        over = next((Path(scenes[i]) for i, s in enumerate(starts) if i < len(scenes)
+                     and s < fl.end - 1e-6 and s + float(durations[i]) > fl.start + 1e-6), None)
+        rows.append({"clip": _key(fl.source), "digest": fl.digest, "beat": fl.beat,
+                     "span": [round(fl.start, 2), round(fl.end, 2)], "finding": fl.finding.strip(),
+                     "severity": fl.severity, "attempt": attempt,
+                     "shown": "footage" if over is not None and over.stem.startswith("footage_") else "photo"})
+    return rows
+
+
+def write_withdrawals(run_dir: Path | str, rows: Sequence[dict[str, Any]]) -> None:
+    """Records the rows in the run folder, kept with any earlier ones: the loop writes them just before the render,
+    once the plan has passed the caption re-plan and the Reel's coverage gate (review R2)."""
+    path = Path(run_dir) / WITHDRAWALS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(withdrawn(run_dir) + list(rows), indent=1, ensure_ascii=False), encoding="utf-8",
+                    newline="\n")
+
+
+def without_withdrawn(run_dir: Path | str, media: Sequence[Path]) -> list[Path]:
+    """`media` without the graphics this run withdrew (a resume plans without them)."""
+    return without(media, withdrawn(run_dir))
+
+
+def _clip_of(path: Path) -> Path:
+    """The drawn clip a graphics file belongs to: its poster (graphic_map.jpg), a record beside it
+    (graphic_map.mp4.contrast.json) or a faster draw of it (retimed/graphic_map.x1.82.mp4): graphics/graphic_map.mp4."""
+    folder = path.parent.parent if path.parent.name == "retimed" else path.parent
+    return folder / f"{_key(path)}.mp4"
+
+
+def shown(run_dir: Path | str, paths: Iterable[Path]) -> list[Path]:
+    """`paths` (the run's graphics files: clips, posters, their records) without those of a drawing this run withdrew
+    (its clip still has the withdrawn bytes): a withdrawn graphic is in no post and blocks no check. Unchanged, and
+    nothing read, when the run withdrew none."""
+    paths = [Path(p) for p in paths]
+    digests = {r["digest"] for r in withdrawn(run_dir)}
+    if not digests:
+        return paths
+    memo: dict[Path, str] = {}
+
+    def gone(p: Path) -> bool:
+        clip = _clip_of(p)
+        if clip not in memo:
+            memo[clip] = digest(clip)
+        return memo[clip] in digests
+    return [p for p in paths if not (is_own_graphic(p) and gone(p))]
+
+
+def _quoted(finding: str) -> str:
+    """The finding as the card quotes it: cut at a word within FINDING_ROOM, and a closing full stop only when the
+    finding has none of its own."""
+    text = " ".join(str(finding or "").split())
+    if len(text) > FINDING_ROOM:
+        text = text[:FINDING_ROOM].rsplit(" ", 1)[0]
+        if text.count("(") > text.count(")"):   # never an aside left open: cut before it
+            text = text[:text.rindex("(")]
+        text = text.rstrip(" ,;:") + "…"
+    return f"“{text}”" + ("" if text.endswith((".", "!", "?", "…")) else ".")
+
+
+def withdrawal_note(run_dir: Path | str) -> str:
+    """The review card's lines for the run's withdrawn graphics whose drawing is still the one withdrawn (its clip in
+    the run's graphics has the recorded bytes; one drawn again differently is back in the plan: review R3); "" when
+    none."""
+    lines = []
+    for r in withdrawn(run_dir):
+        if digest(Path(run_dir) / "graphics" / f"{r['clip']}.mp4") != r["digest"]:
+            continue
+        name, mark = _label(r["clip"])
+        lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: the video check "
+                     f"found {_quoted(r.get('finding') or '')} The beat shows its {r.get('shown') or 'photo'} "
+                     f"instead; a Regenerate offers the {name.lower()} again.")
+    return "\n".join(lines)

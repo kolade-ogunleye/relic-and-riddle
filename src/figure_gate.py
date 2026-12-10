@@ -412,7 +412,8 @@ def _elements(run_dir: Path) -> Iterable[tuple[str, str, dict[str, Any]]]:
             continue
         if isinstance(card, dict) and card.get("text"):
             yield "end_card", "end_card", {"name": "end_card", "text": str(card["text"])}
-    for rec_file in sorted(run_dir.rglob("*.contrast.json")):
+    from .graphic_repair import shown   # D-16b: a drawing the run withdrew is shown nowhere, so it is judged nowhere
+    for rec_file in shown(run_dir, sorted(run_dir.rglob("*.contrast.json"))):
         if any(p in SKIP_DIRS for p in rec_file.relative_to(run_dir).parts):
             continue
         try:
@@ -492,8 +493,10 @@ DRAWN_SURFACES = ("carousel/carousel_slide_*.jpg", "carousel_fb/carousel_slide_*
 
 def drawn_surfaces(run_dir: Path) -> list[str]:
     """The run's drawn surface files (DRAWN_SURFACES), relative to the run."""
+    from .graphic_repair import shown   # D-16b: never a drawing the run withdrew
     run_dir = Path(run_dir)
-    return sorted({f.relative_to(run_dir).as_posix() for pat in DRAWN_SURFACES for f in run_dir.glob(pat)})
+    return sorted({f.relative_to(run_dir).as_posix() for pat in DRAWN_SURFACES
+                   for f in shown(run_dir, run_dir.glob(pat))})
 
 
 TEXT_NAMES = re.compile(r"^(heading|body|kicker|stat|title|eyebrow|line|tagline|badge|share|figure|label|unit|"

@@ -4,6 +4,8 @@ The video check flagged the map on beat 2 three times. Each repair re-planned th
 replaced the map, but our graphics are locked to the beat that names them (lock_narrative_graphics), so the composer
 laid the same map on the same span three times (~40 minutes) and the run ended blocked.
 
+A major finding on a locked graphic withdraws it (D-16b): tests/test_d16b_graphic_withdraw.py.
+
 These drive the real render stage's repair loop (PipelineCoordinator._render_approve_publish) offline, with a fake
 video check: the plan, the picture look and the video check are stand-ins, nothing is called over the network.
 The fake planner places the map on the beat that names it whenever the map is offered, as the lock does.
@@ -36,10 +38,13 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports):
-    """The render stage offline (as tests/test_plan_review_2026_10_28._render_stage), with our map graphic drawn by
-    make_all. `plan_of(media, feedback)` is the planner; `reports` the video checks in order. Returns the renders: a
-    list of [(name, sha256)] per master composed."""
+def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, PLACE, LINES, STAKES),
+           drawn=("map",), real_gate=False, version=""):
+    """The render stage offline (as tests/test_plan_review_2026_10_28._render_stage), with our graphics `drawn` by
+    make_all into the run's graphics folder (the map first; `version` changes their bytes, a drawing made again).
+    `plan_of(media, feedback)` is the planner; `reports` the video checks in order; `real_gate`: the Reel's photo
+    coverage gate as it is (else it passes). Returns (coordinator, renders, start): `start(payload, run, run_id)` runs
+    the stage into tmp_path/run; renders is a list of [(name, sha256)] per master composed."""
     import main
     from main import PipelineCoordinator
     from src.models import QAReport
@@ -49,7 +54,8 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports):
         "checked": True, "shows": True, "burned_in_text": False, "reason": "shows it"})
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord, "_verify_final_copy", lambda *a: None)
-    monkeypatch.setattr(scene_planner, "reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
+    if not real_gate:
+        monkeypatch.setattr(scene_planner, "reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
     monkeypatch.setattr(main, "ensure_all", lambda paths: (paths, 0))
     monkeypatch.setattr(main, "ensure_resolution", lambda p: p)
     monkeypatch.setattr(main, "load_credits", lambda d: {"images": []})
@@ -58,23 +64,29 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports):
     monkeypatch.setattr(main.footage, "source", lambda beats, topic, d, plan=None: ([], []))
     monkeypatch.setattr(main.beat_images, "source", lambda beats, topic, d, plan=None: ([], []))
     monkeypatch.setattr(main.beat_images, "source_gaps", lambda *a, **k: ([], []))
-    gdir = tmp_path / "run" / "graphics"
-    gdir.mkdir(parents=True, exist_ok=True)
-    the_map = gdir / "graphic_map.mp4"
-    the_map.write_bytes(b"map as first drawn")
-    Image.new("RGB", (48, 48)).save(the_map.with_suffix(".jpg"))      # its poster: what marks our own graphic
-    monkeypatch.setattr(main.graphics, "make_all", lambda payload_, topic, work_dir, **k: [] if k.get("retime")
-                        else [the_map])
+
+    def make_all(payload_, topic, work_dir, **k):
+        if k.get("retime"):
+            return []
+        clips = []
+        for name in drawn:
+            clip = Path(work_dir) / f"graphic_{name}.mp4"
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            clip.write_bytes(f"{name} as first drawn{version}".encode())
+            Image.new("RGB", (48, 48)).save(clip.with_suffix(".jpg"))     # its poster: what marks our own graphic
+            clips.append(clip)
+        return clips
+    monkeypatch.setattr(main.graphics, "make_all", make_all)
     monkeypatch.setattr(main.callouts, "make", lambda *a, **k: None)
     monkeypatch.setattr(main.then_now, "make", lambda *a, **k: (None, []))
-    beats = _beats(HOOK, PLACE, LINES, STAKES)
+    beats = _beats(*lines)
     monkeypatch.setattr(main, "segment_beats", lambda w, d: beats)
 
     def plan(beats_, media, feedback="", **k):
         return plan_of([Path(m) for m in media], feedback), [3.0] * 4, "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
     monkeypatch.setattr(main, "render_parallax", lambda *a, **k: None)
-    reports = iter(list(reports) + [QAReport(summary="", issues=[])] * 3)
+    reports = iter(list(reports) + [QAReport(summary="", issues=[])] * 6)
     monkeypatch.setattr(main, "review_render", lambda *a: next(reports))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails",
                         lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
@@ -85,10 +97,19 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports):
         [(Path(x).name, _sha(x)) for x in scenes]))
     monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: o)
     monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
-    db.create_run("r_nazca", "01_topic")
-    coord._render_approve_publish({"id": "01_topic", "title": "Nazca lines"}, "r_nazca", tmp_path / "run", payload,
-                                  list(photos), photos[0], tmp_path / "v.mp3", tmp_path / "bed.wav", [], 12.0,
-                                  True, True, None)
+
+    def start(payload, run_dir, run_id, topic=None):
+        return coord._render_approve_publish(topic or {"id": "01_topic", "title": "Nazca lines"}, run_id, run_dir,
+                                             payload, list(photos), photos[0], tmp_path / "v.mp3",
+                                             tmp_path / "bed.wav", [], 12.0, True, True, None)
+    return coord, renders, start
+
+
+def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, run="run", run_id="r_nazca", **setup):
+    """_setup's stage run once into tmp_path/run (`setup`: _setup's keywords). Returns the renders."""
+    _coord, renders, start = _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, **setup)
+    db.create_run(run_id, "01_topic")
+    start(payload, tmp_path / run, run_id)
     return renders
 
 
@@ -113,29 +134,11 @@ def _photos(tmp_path):
                                             ("scraped_ground.jpg", 110), ("wooden_stake.jpg", 160))]
 
 
-def test_a_finding_on_a_locked_graphic_keeps_it_and_stops_before_an_identical_render(db, monkeypatch, tmp_path,
-                                                                                      curated_payload):
-    """Review F5 (c), lander ruling: a finding on the map (here the Nazca run's own) never drops the whole map; it
-    goes to the re-plan like a photo's. The lock puts the map back on its beat, so the span is the same and the loop
-    stops before rendering it again (base rendered it a second time)."""
-    photos = _photos(tmp_path)
-    payload = dict(curated_payload, caption="Story.")
-    finding = ("The map scale bar is mathematically incorrect: 200 km is shown as equal to 60 mi "
-               "(200 km is approximately 124 mi).")
-    renders = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos), [_flag(2, finding)])
-    assert len(renders) == 1 and renders[0][1][0] == "graphic_map.mp4"
-    assert "Repair stopped: beat 2 (graphic_map.mp4)" in payload["scene_plan_note"]
-    assert "the next plan showed the same graphic" in payload["scene_plan_note"]
-    stopped = [a for a in payload["self_healing_actions"] if a.get("stopped")]
-    assert stopped and stopped[0]["unchanged"][0]["graphic"] == "map"
-    assert stopped[0]["unchanged"][0]["span"] == [3.0, 6.0]
-
-
 def test_a_repair_that_cannot_change_the_flagged_span_stops_without_rendering_again(db, monkeypatch, tmp_path,
                                                                                     curated_payload):
     """The D-16 run: the next plan shows the same map on the same span (here a planner that places it whatever it is
-    offered, as the composer did). No second master; the review carries the finding and says the repair could not
-    change it."""
+    offered, as the composer did, even once D-16b withdrew it). No second master; the review carries the finding and
+    says the repair could not change it."""
     photos = _photos(tmp_path)
     hook, _plateau, scraped, stakes = photos
     payload = dict(curated_payload, caption="Story.")

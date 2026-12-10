@@ -4614,9 +4614,13 @@ class PipelineCoordinator:
             # Ken Burns clips for the stills (src/parallax.py, rigid pan and zoom); falls back to flat camera moves.
             self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · animating the stills")
             t0 = time.perf_counter()
+            # a crop choice's "none" findings describe this attempt's pictures only (like picture_fit's)
+            from src import improve
+            improve.supersede("crop_choice", "the pictures were rendered again (a later attempt replaced them)")
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
-                                         exempt_indices=fit_report.get("macro_drifts", [])) or scenes
+                                         exempt_indices=fit_report.get("macro_drifts", []),
+                                         lines=[str(b.get("text") or "") for b in beats]) or scenes
             except Exception as e:
                 log.warning("Parallax rendering failed (%s); using flat camera moves.", e)
             timer.record(f"parallax_attempt{attempt}", time.perf_counter() - t0)

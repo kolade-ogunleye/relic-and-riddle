@@ -350,6 +350,98 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
     return {"fits": bool(look["shows"]), "reason": reason, "cached": False}
 
 
+# The 9:16 window a wide photo is shown through (Q-01, lander ruling 2026-12-08): the Reel's centred crop cut the sign
+# that made a road photo show its line. The candidate windows (src/parallax.chosen_box) are shown side by side as they
+# will be shown, lettered, with the line; one light look picks one, kept by the photo's bytes, the line, the frame size
+# and the windows' layout. CROP_CHOICE_VERSION changes with the question (CROP_SYSTEM / crop_question) or the strip.
+CROP_CHOICE_FILE = config.BASE_DIR / "cache" / "crop_choice.json"
+CROP_CHOICE_VERSION = 2
+CROP_LETTERS = ("A", "B", "C", "D", "E")
+CROP_SYSTEM = ("You choose how a wide photograph is cropped to a tall 9:16 frame of a short documentary. Its candidate "
+               "windows are shown side by side as they will be shown, lettered above each. Choose the window that "
+               "best shows what the narration line says and keeps the element that makes the photograph fit the line "
+               "(a sign, a monument, the object the line names). When the windows show it about equally, choose the "
+               "centre window named in the question. Never choose a window whose edge cuts through a person's face or "
+               "body, or through readable text. Answer \"none\" only when no window shows it. reason is one short "
+               f"sentence about the picture; at most {REASON_WORDS} words.")
+
+
+class CropChoice(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_every_field_required)
+    window: str = Field(json_schema_extra={"enum": [*CROP_LETTERS, "none"]})
+    reason: str
+
+
+def crop_key(digest: str, line: str, size, layout) -> str:
+    """The cached answer's key: the photo's bytes, the line, the frame size and the windows' `layout` (their left
+    edges, width and the tile size), under CROP_CHOICE_VERSION."""
+    import hashlib
+    return hashlib.sha256(f"{CROP_CHOICE_VERSION}|{digest}|{_line_words(line)}|{size[0]}x{size[1]}|{layout}"
+                          .encode()).hexdigest()
+
+
+def _crop_answer(hit, count: int, cached: bool) -> dict[str, Any] | None:
+    letter = hit.get("window") if isinstance(hit, dict) else None
+    if letter not in (*CROP_LETTERS[:count], "none"):
+        return None
+    return {"window": CROP_LETTERS.index(letter) if letter != "none" else None, "letter": letter,
+            "reason": str(hit.get("reason") or ""), "cached": cached}
+
+
+def _crop_cache() -> dict[str, Any]:
+    import json as _json
+    try:
+        found = _json.loads(Path(CROP_CHOICE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def crop_cached(key: str, count: int) -> dict[str, Any] | None:
+    """A kept answer for `key` (crop_key) among `count` windows, as crop_choice gives it; None when there is none."""
+    return _crop_answer(_crop_cache().get(key), count, True)
+
+
+def crop_can_ask() -> bool:
+    """Whether crop_choice can make its look (the picture check is on and a model is there to ask)."""
+    from . import free_llm
+    return bool(config.PICTURE_VISION_CHECK) and (free_llm.claude_engine() or free_llm.ready())
+
+
+@llm_task("crop_choice")
+def crop_choice(strip: Path, line: str, count: int, key: str) -> dict[str, Any] | None:
+    """{"window": 0-based index, or None for "none fits", "letter", "reason", "cached": False} for the `count` lettered
+    windows drawn in `strip` under `line`, from one light look on the free key, which the failover module (free_llm)
+    moves to the capped billed key by its own rule; no Claude look behind it. Kept under `key` (crop_key). None when
+    there is no answer (the look failed or answered off the list): the caller keeps the centred crop."""
+    from . import free_llm
+    from .llm import image_block
+    centre = CROP_LETTERS[count // 2]
+    content = [{"type": "text", "text": f"Narration line: \"{line.strip()}\"\nWindows A-{CROP_LETTERS[count - 1]}; the "
+                                        f"centre window is {centre}. Which window shows it?"},
+               image_block(strip, 1024)]
+    try:
+        if free_llm.claude_engine():
+            answer = structured_call(CROP_SYSTEM, content, CropChoice, effort="low", max_tokens=200,
+                                     models=config.LIGHT_TASK_MODELS)
+        else:
+            answer = free_llm.structured(CROP_SYSTEM, content, CropChoice, role="checker", task_class="light",
+                                         thinking="low", request_timeout=PICTURE_LOOK_TIMEOUT)
+    except Exception as e:  # noqa: BLE001 - no answer: the centred crop
+        log.info("Crop choice for %s could not run (%s); the centred crop is kept.", Path(strip).name, e)
+        return None
+    hit = {"window": str(answer.window).strip(), "reason": verdict_reason(answer.reason), "v": CROP_CHOICE_VERSION}
+    got = _crop_answer(hit, count, False)
+    if got is not None:
+        from .atomic_files import write_json
+        with _fit_lock:
+            try:
+                write_json(CROP_CHOICE_FILE, {**_crop_cache(), key: hit})
+            except OSError as e:
+                log.debug("Could not save the crop choice: %s", e)
+    return got
+
+
 @llm_task("beat_queries")
 def plan_queries(beats: List[Dict[str, Any]], topic: Dict[str, Any]) -> BeatQueries:
     lines = "\n".join(f"Beat {i}: {b['text']}" for i, b in enumerate(beats, 1))

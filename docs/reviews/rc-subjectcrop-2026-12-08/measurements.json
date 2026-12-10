@@ -1,0 +1,499 @@
+{
+ "frame": [
+  1274,
+  2265
+ ],
+ "looks_per_run": {
+  "run_nazca_lines_runway_paradox_1796759558": 6,
+  "run_richat_structure_sahara_eye_1796358116": 7,
+  "run_roman_self_healing_concrete_1795857682": 9
+ },
+ "photos": [
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_01",
+   "photo": "cache/upscaled/06_commons_26724c780f9f5c03.png",
+   "size": [
+    3840,
+    3840
+   ],
+   "line": "How did ancient builders etch massive lines across desert ground?",
+   "candidate_lefts": [
+    0,
+    840,
+    1681
+   ],
+   "window_width": 2159,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_04",
+   "photo": "cache/upscaled/03_commons_7fa7d5c28eafb508.png",
+   "size": [
+    3841,
+    3841
+   ],
+   "line": "pebbles to reveal light-colored clay beneath.",
+   "candidate_lefts": [
+    0,
+    840,
+    1681
+   ],
+   "window_width": 2160,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_05",
+   "photo": "assets/nazca_lines_runway_paradox/10_commons.jpg",
+   "size": [
+    3872,
+    2592
+   ],
+   "line": "Morning mist provided moisture that hardened the clay into a protective layer,",
+   "candidate_lefts": [
+    0,
+    1207,
+    2415
+   ],
+   "window_width": 1457,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Nasca - Astronaut - panoramio.jpg",
+    "artist": "Pavel Špindler",
+    "license": "CC BY 3.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Nasca_-_Astronaut_-_panoramio.jpg"
+   }
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_06",
+   "photo": "output/run_nazca_lines_runway_paradox_1796759558/beat_images/beat02_3.jpg",
+   "size": [
+    7836,
+    4755
+   ],
+   "line": "shielding shallow trenches from wind. By one estimate,",
+   "candidate_lefts": [
+    0,
+    2581,
+    5162
+   ],
+   "window_width": 2674,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_08",
+   "photo": "assets/nazca_lines_runway_paradox/26_commons.jpg",
+   "size": [
+    5472,
+    3648
+   ],
+   "line": "Surveys discovered wooden stakes positioned at the ends of several lines,",
+   "candidate_lefts": [
+    0,
+    1710,
+    3421
+   ],
+   "window_width": 2051,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_09",
+   "photo": "output/run_nazca_lines_runway_paradox_1796759558/detail_crops/1/25_commons.png",
+   "size": [
+    1128,
+    2007
+   ],
+   "line": "corroborating that builders employed simple surveying equipment.",
+   "candidate_lefts": [],
+   "window_width": 1128,
+   "look": false,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_nazca_lines_runway_paradox_1796759558",
+   "scene": "scene_10",
+   "photo": "assets/nazca_lines_runway_paradox/09_commons.jpg",
+   "size": [
+    3872,
+    2592
+   ],
+   "line": "Yet this arid plateau still prompts visitors to ask.",
+   "candidate_lefts": [
+    0,
+    1207,
+    2415
+   ],
+   "window_width": 1457,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Náhorní plošina Nasca - panoramio (1).jpg",
+    "artist": "Pavel Špindler",
+    "license": "CC BY 3.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:N%C3%A1horn%C3%AD_plo%C5%A1ina_Nasca_-_panoramio_(1).jpg"
+   },
+   "window_C_box": [
+    0.6237086776859504,
+    0.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_01",
+   "photo": "cache/privacy/05_commons_3e3cc0bbb6cc0e54.png",
+   "size": [
+    9930,
+    4623
+   ],
+   "line": "Why did space shuttle crews navigate by a desert bullseye?",
+   "candidate_lefts": [
+    0,
+    1832,
+    3665,
+    5497,
+    7330
+   ],
+   "window_width": 2600,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Richat Structure, Mauritania - 6 January 2023 (52616008386).jpg",
+    "artist": "SentinelHub",
+    "license": "CC BY 2.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure,_Mauritania_-_6_January_2023_(52616008386).jpg"
+   }
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_03",
+   "photo": "cache/privacy/19_commons_2fd64592b3c271ed.png",
+   "size": [
+    4288,
+    2848
+   ],
+   "line": "concentric stone rings warp the landscape. Early surveys assumed an impact",
+   "candidate_lefts": [
+    0,
+    1343,
+    2687
+   ],
+   "window_width": 1601,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Richat Structure ISS030-E-12516.jpg",
+    "artist": "NASA",
+    "license": "Public domain",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure_ISS030-E-12516.jpg"
+   }
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_05",
+   "photo": "assets/richat_structure_sahara_eye/07_commons.jpg",
+   "size": [
+    5568,
+    3712
+   ],
+   "line": "Deep magma pushed upward instead, deforming sedimentary rock before cooling",
+   "candidate_lefts": [
+    0,
+    1740,
+    3481
+   ],
+   "window_width": 2087,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_07",
+   "photo": "cache/privacy/16_commons_7e621f30e1f497ad.png",
+   "size": [
+    4928,
+    3280
+   ],
+   "line": "In October 2022, the formation became one of the first one hundred",
+   "candidate_lefts": [
+    0,
+    1542,
+    3084
+   ],
+   "window_width": 1844,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_08",
+   "photo": "assets/richat_structure_sahara_eye/10_commons.jpg",
+   "size": [
+    5568,
+    3712
+   ],
+   "line": "official geological heritage sites. Millions of years of erosion unroofed",
+   "candidate_lefts": [
+    0,
+    1740,
+    3481
+   ],
+   "window_width": 2087,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_09",
+   "photo": "cache/privacy/12_commons_849863680d6f01be.png",
+   "size": [
+    5568,
+    3712
+   ],
+   "line": "the dome into that giant desert bullseye.",
+   "candidate_lefts": [
+    0,
+    1740,
+    3481
+   ],
+   "window_width": 2087,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1796358116",
+   "scene": "scene_10",
+   "photo": "cache/privacy/09_commons_e80cd60161e63476.png",
+   "size": [
+    5568,
+    3712
+   ],
+   "line": "The distinct circular geometry still stands out clearly from orbit.",
+   "candidate_lefts": [
+    0,
+    1740,
+    3481
+   ],
+   "window_width": 2087,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_01",
+   "photo": "cache/privacy/04_commons_cab6a81c0f68ff1d.png",
+   "size": [
+    6000,
+    4577
+   ],
+   "line": "Why does ancient Roman concrete endure while modern buildings crumble?",
+   "candidate_lefts": [
+    0,
+    1713,
+    3426
+   ],
+   "window_width": 2574,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_03",
+   "photo": "cache/privacy/beat02_3_572bd7a0761de04c.png",
+   "size": [
+    4000,
+    3000
+   ],
+   "line": "the world's largest unreinforced concrete dome still stands intact.",
+   "candidate_lefts": [
+    0,
+    1156,
+    2313
+   ],
+   "window_width": 1687,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_04",
+   "photo": "cache/privacy/gap04_3_7c17dc59cc8162a6.png",
+   "size": [
+    4000,
+    3000
+   ],
+   "line": "Ancient aqueducts continue to deliver water today,",
+   "candidate_lefts": [
+    0,
+    1156,
+    2313
+   ],
+   "window_width": 1687,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_05",
+   "photo": "cache/text_crop/012a4ad45d7459b9/gap05_3.png",
+   "size": [
+    6892,
+    4348
+   ],
+   "line": "surviving docks, sewers, and earthquake zones.",
+   "candidate_lefts": [
+    0,
+    2223,
+    4447
+   ],
+   "window_width": 2445,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_06",
+   "photo": "assets/roman_self_healing_concrete/03_commons.jpg",
+   "size": [
+    3838,
+    3024
+   ],
+   "line": "Volcanic pozzolans provided vital strength,",
+   "candidate_lefts": [
+    0,
+    1069,
+    2138
+   ],
+   "window_width": 1700,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Roman concrete.jpg",
+    "artist": "Tiia Monto",
+    "license": "CC BY 4.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Roman_concrete.jpg"
+   }
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_07",
+   "photo": "assets/roman_self_healing_concrete/27_commons.jpg",
+   "size": [
+    3647,
+    2673
+   ],
+   "line": "yet researchers spent decades seeking the deeper secret.",
+   "candidate_lefts": [
+    0,
+    1072,
+    2144
+   ],
+   "window_width": 1503,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_09",
+   "photo": "cache/upscaled/10_commons_eba609c821740c47.png",
+   "size": [
+    3841,
+    3841
+   ],
+   "line": "overturning longstanding historical assumptions.",
+   "candidate_lefts": [
+    0,
+    840,
+    1681
+   ],
+   "window_width": 2160,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_10",
+   "photo": "cache/privacy/06_commons_4f9f1463cb307c0c.png",
+   "size": [
+    5892,
+    3913
+   ],
+   "line": "That hot-mixing technique produced self-healing properties that made the concrete exceptionally",
+   "candidate_lefts": [
+    0,
+    1846,
+    3692
+   ],
+   "window_width": 2200,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_11",
+   "photo": "cache/privacy/beat02_2_47bfde0f78cfd14c.png",
+   "size": [
+    6000,
+    4000
+   ],
+   "line": "durable. Two thousand years later, these enduring structures leave",
+   "candidate_lefts": [
+    0,
+    1875,
+    3751
+   ],
+   "window_width": 2249,
+   "look": true,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  },
+  {
+   "run": "run_roman_self_healing_concrete_1795857682",
+   "scene": "scene_12",
+   "photo": "output/run_roman_self_healing_concrete_1795857682/beat_images/beat03_1.jpg",
+   "size": [
+    2336,
+    3504
+   ],
+   "line": "observers asking a timeless question.",
+   "candidate_lefts": [],
+   "window_width": 1970,
+   "look": false,
+   "no_answer_box": null,
+   "no_answer_byte_identical": true
+  }
+ ]
+}

@@ -7646,11 +7646,10 @@ def daily_hand_off_at(db: PipelineDatabase, now: datetime | None = None) -> floa
 
 
 def review_holding_slot(db: PipelineDatabase) -> str | None:
-    """The run whose review a production worker is waiting on while nothing is being made (that worker keeps the
-    one production slot until the decision): the daemon lease's review, else the newest run (a queued one aside) when
-    it waits for review with an undecided approval. None while a run is being made, and when the newest run is
-    anything else: an older undecided review holds nothing (the slot is held after Approve while publishing, or at
-    a worker's start), and naming it would send the operator to decide a review that frees nothing."""
+    """The review the production lease names (review_wait_lease: its worker waits on that decision), None while a
+    run is being made or when the lease names none. Never read from the runs: an undecided review the lease does not
+    name holds nothing (the slot is held after Approve while publishing, at a worker's start, or by the next worker
+    once the wait hands off), and naming it sent the operator to decide a review that frees nothing."""
     progress = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     if progress and progress.get("run_id"):
         return None
@@ -7658,13 +7657,7 @@ def review_holding_slot(db: PipelineDatabase) -> str | None:
         lease = json.loads(db.get_setting("busy:" + PRODUCTION_LEASE) or "{}")
     except (TypeError, ValueError):
         lease = {}
-    if isinstance(lease, dict) and lease.get("review"):
-        return lease["review"]
-    newest = next((run for run in db.list_recent_runs(limit=40) if run["status"] != "queued"), None)
-    if (newest and newest["status"] == "pending_approval"
-            and (db.get_approval(newest["run_id"]) or {}).get("decision") == "pending"):
-        return newest["run_id"]
-    return None
+    return (lease.get("review") or None) if isinstance(lease, dict) else None
 
 
 def busy_reply(db: PipelineDatabase, pid: int | None = None) -> str:

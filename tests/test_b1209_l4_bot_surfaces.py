@@ -194,35 +194,33 @@ def test_produce_refused_by_a_review_wait_names_the_review_and_how_to_free_it(db
     db.create_run("run_w", "stone_city")
     db.update_run("run_w", "pending_approval", script_payload={"title": "The City Inside the Hill"})
     db.record_approval("run_w", "stone_city", None)
+    db.set_setting("busy:" + main.PRODUCTION_LEASE, json.dumps({"pid": 4242}))   # the daemon's production lease
+    assert main._lease_review(db, "run_w")                                         # review_wait_lease marks it
     refused = main.reserve_batch(db, 2, lambda: pytest.fail("launched"), lambda: main.busy_reply(db, 4242))
     assert refused.done is False
     text = str(refused)
     assert f"run #{db.run_key('run_w')} “The City Inside the Hill” is waiting for your review" in text
     assert "Approve, Reject or Regenerate it on its review card to free the slot" in text and "PID" not in text
-    db.update_approval_decision("run_w", "approved")   # decided: no review holds the slot any more
+    main._lease_review(db, None)   # decided: the wait ends and unmarks the lease
     assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
                                          "progress updates.")
 
 
-def test_an_older_undecided_review_behind_a_newer_run_is_not_named(db):
+def test_an_undecided_review_the_lease_does_not_name_is_not_named(db):
     """Dev DB (2026-12-09): #52 Nazca never got a decision and six runs came after it. With the slot held after
-    Approve (the newer run publishing) or at a worker's start, /produce named #52, which frees nothing."""
+    Approve (a newer run publishing), at a worker's start or by the next worker after a review wait hands off,
+    /produce named #52, which frees nothing. Only the production lease's own review is named, so this holds
+    whether or not the review wait keeps run_lock."""
     import main
     db.create_run("run_old", "stone_city")
     db.update_run("run_old", "pending_approval", script_payload={"title": "The Desert Lines"})
     db.record_approval("run_old", "stone_city", None)
-    with db._conn() as conn:   # made a day before the newer run
-        conn.execute("UPDATE runs SET created_at=datetime('now', '-1 day') WHERE run_id='run_old'")
+    generic = "A production run is already in progress (PID 4242). Watch Telegram for progress updates."
+    assert main.review_holding_slot(db) is None and main.busy_reply(db, 4242) == generic   # the newest run, unnamed
     db.create_run("run_new", "stone_city")
-    db.update_run("run_new", "approved")   # approved: the worker publishes it, holding the slot
-    assert main.review_holding_slot(db) is None
-    assert main.busy_reply(db, 4242) == ("A production run is already in progress (PID 4242). Watch Telegram for "
-                                         "progress updates.")
-    db.create_run("run_q", "stone_city")   # a queued run is not the newest run made
-    with db._conn() as conn:
-        conn.execute("UPDATE runs SET status='queued' WHERE run_id='run_q'")
-        conn.execute("UPDATE runs SET created_at=datetime('now', '-2 day') WHERE run_id='run_new'")
-    assert main.review_holding_slot(db) == "run_old"   # now the newest made run: it does hold the slot
+    db.update_run("run_new", "approved")   # approved: its worker publishes it
+    db.set_setting("busy:" + main.PRODUCTION_LEASE, json.dumps({"pid": 4242}))
+    assert main.review_holding_slot(db) is None and main.busy_reply(db, 4242) == generic
 
 
 def test_a_run_being_made_is_not_called_a_review_wait(db):

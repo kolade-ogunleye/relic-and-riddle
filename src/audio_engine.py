@@ -349,10 +349,11 @@ def _with_prior(own: List[float], others: List[float]) -> List[float]:
 #   middle. Dev's two ElevenLabs takes: 1.0248 (104 words, 47.20 s) and 0.930 (94 words, 39.44 s,
 #   run_toxic_rivers_first_emperor_1796853806, after one recorded take of 1.0291): a voice can sit outside any window
 #   built on one take, which is why a short take is extended (main._extend_short_take) and its pace recorded.
-# - Azure: +-1%. Dev's 8 Azure takes ran 0.99-1.00, a 1% spread; one take may sit at either end of it.
+# - Azure: +-2%. Dev's 35 distinct Azure takes (output/run_*, review B1209-L1 F2; voice_pace.json keeps the last 20)
+#   ran 0.956-1.018, sd 0.0132: +-2% is 1.5 sd either side of one take.
 # - edge-tts is the measurement voice itself (deterministic): no width. Another provider gets the widest known.
 PACE_TRUSTED_SAMPLES = 3
-PACE_UNTRUSTED_SPREAD = {"elevenlabs": 0.06, "azure": 0.01, "edge-tts": 0.0}
+PACE_UNTRUSTED_SPREAD = {"elevenlabs": 0.06, "azure": 0.02, "edge-tts": 0.0}
 
 
 def pace_range(key: str) -> Tuple[float, float]:

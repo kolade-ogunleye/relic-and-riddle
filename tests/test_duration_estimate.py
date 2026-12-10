@@ -15,15 +15,15 @@ def test_a_narration_slightly_long_is_read_faster_not_rewritten(monkeypatch, cur
     from src import audio_engine, script_engine
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 53.6 / speed)
     assert script_engine.spoken_length_problems(_pkg(curated_payload)) == []  # 4% over: read faster
-    # 53.6 s at the slow end of an unmeasured Azure voice's window (+1%, PACE_UNTRUSTED_SPREAD): 1.07, not 1.06
-    assert script_engine.fit_speed(_pkg(curated_payload).narration_script) == 1.07
+    # 53.6 s at the slow end of an unmeasured Azure voice's window (+2%, PACE_UNTRUSTED_SPREAD): 1.08, not 1.06
+    assert script_engine.fit_speed(_pkg(curated_payload).narration_script) == 1.08
 
 
 def test_script_that_would_run_long_is_sent_back_with_a_cut(monkeypatch, curated_payload):
     from src import audio_engine, script_engine
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 60.0 / speed)
     problems = " ".join(script_engine.spoken_length_problems(_pkg(curated_payload)))
-    assert "60.6" in problems and "rewrite the narration in " in problems and "-" in problems.split("in ")[-1]
+    assert "61.2" in problems and "rewrite the narration in " in problems and "-" in problems.split("in ")[-1]
     assert script_engine.fit_speed(_pkg(curated_payload).narration_script) is None  # 16% over: too much
 
 
@@ -119,8 +119,8 @@ def test_the_writer_is_asked_for_the_length_that_fits_at_the_measured_pace(monke
     for spw in (0.50, 0.51, 0.49):
         script_engine.record_word_pace(spw)
     note = script_engine.length_target_note()
-    # 42.5 s (the minimum and its margin) at the fastest and 48 s at the slowest of an unmeasured voice's +-1%
-    assert "in 86-95 words" in note and "0.51 s a word" in note
+    # 42.5 s (the minimum and its margin) at the fastest and 48 s at the slowest of an unmeasured voice's +-2%
+    assert "in 87-94 words" in note and "0.51 s a word" in note
 
 
 def test_a_draft_too_long_to_keep_gets_no_graphics_planning(monkeypatch, curated_payload):

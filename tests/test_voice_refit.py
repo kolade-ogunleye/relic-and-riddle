@@ -105,7 +105,7 @@ def test_a_script_whose_take_ran_long_is_shortened_when_kept_or_resumed(monkeypa
     c._previous_run_dir = lambda: previous
     assert main.PipelineCoordinator._script_from_previous(c, {"reason": "pictures", "from_run": "run_prev"}) is None
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
-    assert "runs 60.6s when spoken" in coordinator._spoken_length_now(curated_payload)   # unmeasured voice: +1%
+    assert "runs 61.2s when spoken" in coordinator._spoken_length_now(curated_payload)   # unmeasured voice: +2%
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 46.0)
     assert coordinator._spoken_length_now(curated_payload) == ""
     assert coordinator._spoken_length_now({"narration_script": 5}) == ""           # unreadable: not a failure
@@ -140,7 +140,7 @@ def test_both_ends_of_the_window_are_judged_for_the_takes_that_reach_them(monkey
     from src.models import ScriptPackage
     _eleven_pace(monkeypatch, tmp_path)
     assert audio_engine.pace_range("elevenlabs:v:m") == (0.9967, 1.0998)
-    assert audio_engine.pace_range("azure:v") == (0.99, 1.01)   # no Azure take yet: widened (PACE_UNTRUSTED_SPREAD)
+    assert audio_engine.pace_range("azure:v") == (0.98, 1.02)   # no Azure take yet: widened (PACE_UNTRUSTED_SPREAD)
     pkg = ScriptPackage.model_validate(curated_payload)
     monkeypatch.setattr(audio_engine, "measure_spoken_seconds", lambda text, speed=1.0: 41.2)
     short = " ".join(script_engine.spoken_length_problems(pkg))

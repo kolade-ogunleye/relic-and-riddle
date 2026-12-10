@@ -84,7 +84,7 @@ def test_a_voice_with_fewer_than_three_takes_gets_a_widened_window(monkeypatch, 
     monkeypatch.setattr(audio_engine, "PACE_FILE", pace)
     pace.write_text(json.dumps({ELEVEN: [1.0291], AZURE: [1.0]}), encoding="utf-8")
     assert audio_engine.pace_range(ELEVEN) == (0.9674, 1.0908)        # +-6% (2 sd of production's 24 takes)
-    assert audio_engine.pace_range(AZURE) == (0.99, 1.01)             # +-1% (dev's 8 Azure takes: a 1% spread)
+    assert audio_engine.pace_range(AZURE) == (0.98, 1.02)             # +-2% (dev's 35 Azure takes: sd 0.0132)
     assert audio_engine.pace_range("edge-tts:v") == (1.0, 1.0)        # the measurement voice itself
     assert audio_engine.pace_range("other:v") == (0.94, 1.06)         # unknown provider: the widest known
     pace.write_text(json.dumps({ELEVEN: [1.0291, 1.04]}), encoding="utf-8")
@@ -180,13 +180,15 @@ def test_a_caption_edit_refused_for_its_spoken_length_is_not_retried(monkeypatch
     assert len(calls) == 1
 
 
-def test_a_caption_edit_at_the_same_length_is_still_kept(monkeypatch, curated_payload):
+def test_a_caption_edit_at_the_same_length_is_still_kept(monkeypatch, curated_payload, caplog):
+    caplog.set_level("INFO", logger="src.script_engine")
     same_count = "In Italy, dedicated in AD 128, it holds the world's largest unreinforced concrete dome."
     engine, pkg, calls, measured = _caption_engine(monkeypatch, curated_payload,
                                                    lambda n: n.replace(FLAGGED, same_count))
     out, _ = engine._fix_caption_fit(pkg, [], SHEET)
     assert same_count in out.narration_script and engine.last_caption_fit["kept"] is True
     assert len(out.narration_script.split()) == len(NARRATION.split()) and measured
+    assert "narration 46 -> 46 words" in caplog.text                       # the kept edit's counts (review F6)
 
 
 # --------------------------------------------------------------------------------------------- E: short take
@@ -230,6 +232,7 @@ def _coordinator(db, monkeypatch, tmp_path, payload, takes, extended, provider="
 
     def narrate(text, output_path, **k):
         seen["voiced"].append(len(text.split()))
+        seen.setdefault("speeds", []).append(k.get("speed", 1.0))
         output_path.write_bytes(b"RIFF")
         coord.audio_engine.last_provider = provider
         return [{"word": w, "start": i * 0.4, "dur": 0.4} for i, w in enumerate(text.split())]
@@ -362,3 +365,63 @@ def test_a_short_elevenlabs_take_is_extended_never_read_again(db, monkeypatch, t
     voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
     assert voice["short_take_recovery"] == {"seconds": 39.44, "words_before": 94, "words_after": 108,
                                             "seconds_after": 43.2}
+
+
+# ------------------------------------------------------------------------------ review round 2 (F1, F3)
+def _extendable(curated_payload):
+    short = dict(_ninety(curated_payload).model_dump(), origin="claude", guardrail_passed=True)
+    longer = dict(short, narration_script=short["narration_script"].replace(
+        short["closing_sentence"], "Builders cut it from soft volcanic rock. " + short["closing_sentence"]))
+    return short, longer
+
+
+def test_the_photo_pool_gate_runs_on_the_extension_before_the_second_take(db, monkeypatch, tmp_path,
+                                                                          curated_payload):
+    """Review F1: the extension adds photo beats; a pool that cannot cover them stops the run before the second take
+    is paid for (the QF-58 Option A gate), not at render after both."""
+    import main
+    from src.visual_engine import MissingAssetsError
+    short, longer = _extendable(curated_payload)
+    coord, seen = _coordinator(db, monkeypatch, tmp_path, short, [DODECA_AZURE_TAKE, 44.0], longer)
+    gated = []
+    real = main.host_state
+
+    class Credited:   # main's view only: a Reel whose pool has its credits (the gate's condition)
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        @staticmethod
+        def exists(path):
+            return True
+    monkeypatch.setattr(main, "host_state", Credited())
+    monkeypatch.setattr(main.config, "VIDEO_HEIGHT", 1920)
+    monkeypatch.setattr(main.config, "VIDEO_WIDTH", 1080)
+    monkeypatch.setattr("src.scene_planner.estimated_photo_beats", lambda text, graphics: len(text.split()) - 85)
+    monkeypatch.setattr("src.asset_pipeline.ensure_pool",
+                        lambda topic, assets_dir=None, beats=None: gated.append(len(beats)) or len(beats) < 10)
+    monkeypatch.setattr("src.asset_pipeline.pool_ready", lambda tid, assets_dir=None: False)
+    monkeypatch.setattr("src.asset_pipeline.not_ready_reason", lambda tid, assets_dir=None: "9 photos for 12 beats")
+    db.create_run("r_pool", "01_topic")
+    run_dir = tmp_path / "r_pool"
+    run_dir.mkdir()
+    with pytest.raises(MissingAssetsError, match="not ready before the voice: 9 photos for 12 beats"):
+        coord._produce_and_publish({"id": "01_topic", "title": "Topic 1"}, "r_pool", run_dir, True, True, "queued")
+    assert gated == [5, 12]                                                   # before each take: 90, then 97 words
+    assert seen["voiced"] == [90]                                             # the second take was never paid for
+
+
+def test_a_recovery_take_over_the_ceiling_gets_the_same_faster_read(db, monkeypatch, tmp_path, curated_payload):
+    """Review F3: the recovery take goes through _fit_take's ceiling handling: Azure over the voice ceiling is read
+    once more at the rate the overrun needs, as a first take would be."""
+    monkeypatch.setattr(config, "SPEECH_SPEEDUP_MAX", 1.08)
+    short, longer = _extendable(curated_payload)
+    coord, seen = _coordinator(db, monkeypatch, tmp_path, short, [DODECA_AZURE_TAKE, 56.2, 52.0], longer)
+    db.create_run("r_long", "01_topic")
+    run_dir = tmp_path / "r_long"
+    run_dir.mkdir()
+    out = coord._produce_and_publish({"id": "01_topic", "title": "Topic 1"}, "r_long", run_dir, True, True, "queued")
+    assert out == {"status": "pending_approval"}
+    assert seen["voiced"] == [90, 97, 97] and seen["speeds"] == [1.0, 1.0, 1.05]
+    voice = json.loads((run_dir / "voice.json").read_text(encoding="utf-8"))
+    assert voice["first_take"] == {"seconds": 41.14, "band": "short"}            # the first take stays the record
+    assert voice["short_take_recovery"]["seconds_after"] == 52.0

@@ -3116,24 +3116,7 @@ class PipelineCoordinator:
                 except Exception:
                     pass
 
-            # Before the paid voice (decisions/QF-58-gate.md, Option A): the pool is refilled for the photo beats the
-            # checked script will have (scene_planner.estimated_photo_beats; one bounded search, not repeated within
-            # the refresh period), and a Reel whose pool is no longer ready at the floor (photos removed or replaced
-            # since the run started) stops here, with its checked script saved, before any voice is paid for.
-            tid = topic["id"]
-            if config.VIDEO_HEIGHT > config.VIDEO_WIDTH and host_state.exists(ASSETS_DIR / tid / "credits.json"):
-                from src.asset_pipeline import ensure_pool, not_ready_reason, pool_ready
-                from src.scene_planner import (
-                    estimated_photo_beats,
-                    script_asks_for_graphics,
-                )
-                from src.visual_engine import MissingAssetsError
-                expected = estimated_photo_beats(
-                    payload.get("narration_script") or "", script_asks_for_graphics(payload)
-                )
-                if not ensure_pool(topic, ASSETS_DIR, beats=[{}] * expected) and not pool_ready(tid, ASSETS_DIR):
-                    self.db.update_run(run_id, "producing", script_payload=payload)
-                    raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {not_ready_reason(tid, ASSETS_DIR)}")
+            self._photo_pool_gate(topic, run_id, payload)
 
             # 4-5. Audio (reused when resuming)
             self._check_cancel(run_id)
@@ -3177,10 +3160,10 @@ class PipelineCoordinator:
                 self.last_short_take = None
                 with stage_context("voice"):
                     words = voice_at(speech_speed)
-                    # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
-                    # 2026-10-25 run read 114 words in 53.7 s against 52). A voice that honours its rate setting (Azure,
-                    # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
-                    # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
+                    # A read that came out over the voice ceiling: a voice that honours its rate setting (Azure, Edge)
+                    # is made once more at the rate the overrun needs; ElevenLabs (seeded: the same text reads the same
+                    # length) is not read again. A take is never time-stretched (the operator heard a 4% stretch as
+                    # awkward, 2026-10-25).
                     words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
                 # A take still under the minimum, from any provider: the script is extended with verified facts at the
                 # take's own pace, checked again in full (the script stage's calls), and voiced once more (never
@@ -3190,8 +3173,12 @@ class PipelineCoordinator:
                     payload, short_take = extended
                     voice_inputs = self.voice_inputs(payload["narration_script"], dry_run)
                     speech_speed = self._speech_speed(payload["narration_script"], voice_inputs)
+                    first_band = self.last_take_band
                     with stage_context("voice"):
                         words = voice_at(speech_speed)
+                        # the same ceiling handling as a first take (review F3); its short branch does nothing
+                        words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
+                    self.last_take_band = first_band   # voice.json's first_take stays the first take
                     short_take["seconds_after"] = round(self.audio_engine.get_duration(vo_path), 2)
                     self.last_short_take = short_take
                 words_path.write_text(json.dumps(words), encoding="utf-8")
@@ -3254,6 +3241,23 @@ class PipelineCoordinator:
                     log.info("Run stopped; waiting for image preparation to finish before cleaning up.")
                 concurrent.futures.wait([prepared])
                 raise
+
+    def _photo_pool_gate(self, topic, run_id, payload) -> None:
+        """Before the paid voice (decisions/QF-58-gate.md, Option A): the pool is refilled for the photo beats the
+        checked script will have (scene_planner.estimated_photo_beats; one bounded search, not repeated within the
+        refresh period), and a Reel whose pool is no longer ready at the floor (photos removed or replaced since the
+        run started) stops here, with its checked script saved, before any voice is paid for. Run before the first take
+        and again before a short take's extension is voiced (its added sentences add photo beats; review F1)."""
+        tid = topic["id"]
+        if not (config.VIDEO_HEIGHT > config.VIDEO_WIDTH and host_state.exists(ASSETS_DIR / tid / "credits.json")):
+            return
+        from src.asset_pipeline import ensure_pool, not_ready_reason, pool_ready
+        from src.scene_planner import estimated_photo_beats, script_asks_for_graphics
+        from src.visual_engine import MissingAssetsError
+        expected = estimated_photo_beats(payload.get("narration_script") or "", script_asks_for_graphics(payload))
+        if not ensure_pool(topic, ASSETS_DIR, beats=[{}] * expected) and not pool_ready(tid, ASSETS_DIR):
+            self.db.update_run(run_id, "producing", script_payload=payload)
+            raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {not_ready_reason(tid, ASSETS_DIR)}")
 
     def _speech_speed(self, script: str, voice_inputs: dict[str, Any]) -> float:
         """A narration a little over the limit is spoken slightly faster (the script stage accepted it so); a voiceover
@@ -3351,7 +3355,9 @@ class PipelineCoordinator:
         script_engine.short_take_problems' "extend to N words with more verified facts", worked out at the take's
         own pace, then both fact checks and every pre-voice check again (for_voice). Returns (the extended script,
         the record for voice.json) to voice once more, or None when the take reached the minimum. Raises with the
-        take's length and why when the script could not be extended; the take is never slowed or stretched."""
+        take's length and why when the script could not be extended, and MissingAssetsError (the QF-58 gate,
+        _photo_pool_gate) when the pool cannot cover the extension's photo beats, before the second take is paid for.
+        The take is never slowed or stretched."""
         from src.script_engine import duration_problem, short_take_problems
         seconds = self.audio_engine.get_duration(vo_path)
         notes = short_take_problems(payload["narration_script"], seconds)
@@ -3374,6 +3380,7 @@ class PipelineCoordinator:
         if after <= before:
             raise RuntimeError(f"{duration_problem(seconds)} The extended script is not longer ({before} -> {after} "
                                "words), so it is not voiced again.")
+        self._photo_pool_gate(topic, run_id, extended)   # its added sentences add photo beats: checked before paying
         log.info("Script extended from %d to %d words after a %.1fs take; voicing it once more.", before, after, seconds)
         return extended, {"seconds": round(seconds, 2), "words_before": before, "words_after": after}
 

@@ -348,8 +348,8 @@ def find_banned_tropes(text: str) -> List[str]:
 # The run's voice (Azure Speech) may differ slightly from the edge-tts measurement of the same neural
 # voice, so a script must measure a little inside both limits: under the ceiling, and over the minimum by the same
 # margin (dev, 2026-12-09: a 90-word script planned exactly at the floor read 41.14 s against 42). Take-to-take spread
-# is in the pace window (audio_engine.pace_range); the margin is the rest: dev's 8 Azure takes spread 1% (0.42 s at
-# 42 s) around a pace the window plans at its fastest, and the edge-tts measurement of a text is deterministic.
+# is in the pace window (audio_engine.pace_range, planned at its fastest take); the margin is the rest: the edge-tts
+# measurement of a text is deterministic, and dev's Azure takes (sd 0.0132) vary 0.55 s at 42 s, one sd.
 _MEASURE_MARGIN_SEC = 0.5
 SHORTEST_PLANNED = TARGET_DURATION_MIN + _MEASURE_MARGIN_SEC   # the floor a script is planned to, at its fastest take
 
@@ -3767,7 +3767,8 @@ class ScriptEngine:
                 for row in edited.sentence_trace]})
         left = len(caption_fit_problems(edited.narration_script, edited.emphasis_words))
         self.last_caption_fit.update(kept=True, after=left)
-        log.info("Caption fit edit kept: %d flagged sentence(s) before, %d after.", len(fit), left)
+        log.info("Caption fit edit kept: %d flagged sentence(s) before, %d after; narration %d -> %d words.", len(fit),
+                 left, len(pkg.narration_script.split()), len(edited.narration_script.split()))
         return edited, after
 
     def _fix_caption_breaks(self, pkg: ScriptPackage, problems: List[str], sheet: Optional[Dict[str, Any]]
@@ -3819,7 +3820,8 @@ class ScriptEngine:
                 row.model_copy(update={"sentence": changed[row.sentence]}) if row.sentence in changed else row
                 for row in edited.sentence_trace]})
         self.last_caption_edit = {"asked": len(faults), "kept": True, "left": len(left)}
-        log.info("Caption breaks fixed by a short edit: %s", " ".join(faults)[:300])
+        log.info("Caption breaks fixed by a short edit (narration %d -> %d words): %s",
+                 len(pkg.narration_script.split()), len(edited.narration_script.split()), " ".join(faults)[:300])
         improve.note_problems(faults, "structure")   # still the writer's miss, for the findings ledger
         return edited, after
 

@@ -640,7 +640,7 @@ def _request_approval(db, bot, root, monkeypatch):
     waited = []
     coordinator = SimpleNamespace(db=db, telegram_bot=bot, _after_approval=lambda *a, **k: None,
                                   _settle_decision=lambda *a, **k: None,
-                                  _decide_review=lambda run_id, act: (waited.append(run_id), ("pending", None))[1])
+                                  _decide_review=lambda run_id, act, **k: (waited.append(run_id), ("pending", None))[1])
     monkeypatch.setattr(main.PipelineCoordinator, "_recredited", lambda self, run: run)
     return main.PipelineCoordinator.request_approval(coordinator, "rs", resend=True), waited
 

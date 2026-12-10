@@ -165,7 +165,7 @@ def test_a_rendered_documentary_is_sent_for_review_and_acted_on(db, tmp_path, mo
     coordinator.db, coordinator.telegram_bot = db, Bot()
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(coordinator, "_approval_window", lambda: 60, raising=False)
-    monkeypatch.setattr(coordinator, "_after_approval", lambda rid, dry_run=False: acted.append((rid, dry_run)) or {"status": "simulated"})
+    monkeypatch.setattr(coordinator, "_after_approval", lambda rid, dry_run=False, previous_status="queued": acted.append((rid, dry_run)) or {"status": "simulated"})
     produced = {"run_id": run_id, "status": "pending_approval"}  # what a dry, not auto-approved render returns
     result = coordinator._review_documentary(produced, dry_run=True)
     assert sent == [run_id] and acted == [(run_id, True)] and result["status"] == "simulated"

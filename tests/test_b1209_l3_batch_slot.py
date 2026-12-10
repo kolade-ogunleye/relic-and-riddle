@@ -401,3 +401,157 @@ def test_6_a_regenerate_while_paused_starts_when_the_slot_is_free_and_a_batch_wa
     assert len(bot.launched) == 1 and control.queue_wait_reason(db, _queue(db)[0]) == "paused (/resume starts it)"
     version = {"content_format": "reel", "extra": ["--regenerate-from", "run_57", "--topic-id", t1]}
     assert control.queue_wait_reason(db, version) is None                # a version is held by an install only
+
+
+# =============================================================================== round 2 (independent review)
+def test_r2_f1_an_edit_while_a_run_is_being_made_calls_no_checker(db, tmp_path, monkeypatch):
+    """The free tier stays serial: with the slot free while a review is open, an Edit on review N while N+1 is being
+    made would fact-check alongside N+1's calls. It is refused, said, and goes through once the run has finished."""
+    from tests.test_telegram_release_safety import ready_review
+    ready_review(db, tmp_path)
+    before = db.get_run("review")["script_payload"]
+    checked = []
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = db
+    coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
+    coordinator._verify_final_copy = lambda payload, topic: checked.append(payload["caption"])
+    coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None, send_approval_request=lambda *a: None)
+    monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})
+    _run(db, "run_next", _topics(db)[1], "producing")                  # the batch's next episode, being made
+    db.set_active_progress("run_next", "The next episode", 3, 10)
+    assert coordinator.edit_copy("review", {"caption": "New wording."}) == main.EDIT_WAITS_FOR_RUN
+    assert checked == [] and db.get_run("review")["script_payload"] == before
+    db.clear_active_progress()
+    coordinator.edit_copy("review", {"caption": "New wording."})
+    assert len(checked) == 1 and checked[0].startswith("New wording.")
+
+
+@pytest.mark.parametrize("published", [1, 0])
+def test_r2_f2_a_launcher_approve_keeps_a_published_topic_published(db, published):
+    """Every bot review is acted on by the launcher now: a dry-run Approve of a new version of a published topic
+    sent it back to the queue (previous_status was the default "queued")."""
+    t1 = _topics(db)[0]
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET times_published = ? WHERE id = ?", (published, t1))
+    _run(db, "run_p", t1)
+    seen = {}
+    me = SimpleNamespace(db=db, _settle_decision=pytest.fail,
+                         _after_approval=lambda run_id, dry_run=False, previous_status="queued": seen.update(
+                             previous=previous_status, dry_run=dry_run),
+                         _decide_review=lambda run_id, act, on_decided=None: ("approved", act("approved")))
+    main.PipelineCoordinator._request_approval(me, "run_p", True, False)
+    assert seen == {"previous": "published" if published else "queued", "dry_run": True}
+
+
+def _paused_queue(db, t1):
+    db.set_setting(control.PAUSED_KEY, "true")
+    main.queue_manual_run(db, {"content_format": "reel", "batch": True})        # the batch's next episode first
+    version = {"content_format": "reel", "extra": ["--regenerate-from", "run_57", "--topic-id", t1]}
+    main.queue_manual_run(db, version)                                          # a Regenerate behind it
+    return version
+
+
+def test_r2_f3_the_bot_starts_the_version_behind_a_paused_batch_episode(db, monkeypatch):
+    t1 = _topics(db)[0]
+    bot = _bot(db, monkeypatch, lambda run_id, **k: {"decision": "pending"})
+    bot.trigger()                                                       # a Render holds the slot
+    _paused_queue(db, t1)
+    _end(bot, bot.procs[0], {"status": "simulated", "run_id": "run_r"})   # the slot frees
+    assert len(bot.launched) == 2 and "--regenerate-from" in bot.launched[1]
+    assert [e.get("batch") for e in _queue(db)] == [True]               # the episode waits for /resume
+
+
+def test_r2_f3_the_daemon_starts_the_version_behind_a_paused_batch_episode(db, tmp_path, monkeypatch):
+    t1 = _topics(db)[0]
+    version = _paused_queue(db, t1)
+    d = _daemon(db, monkeypatch, None, t1)
+    d.jobs.clear()
+    d.run(manual=True)                                                  # a run ends; the drain looks
+    (job,) = d.started()
+    assert job["extra"] == version["extra"]                             # it leaves the queue once its run starts
+    assert _queue(db)[0].get("batch") is True                           # the episode waits for /resume
+
+
+def test_r2_f4_updates_wait_for_a_decision_being_acted_on(db, monkeypatch):
+    t1 = _topics(db)[0]
+    _run(db, "run_a", t1)
+    db.update_approval_decision("run_a", "approved", decided_by="card")
+    monkeypatch.setattr(main, "undone_before_acting", lambda *a, **k: False)
+    monkeypatch.setattr("src.maintenance.apply_allowed", lambda: True)
+    me = SimpleNamespace(db=db, _approval_window=lambda: 60,
+                         telegram_bot=SimpleNamespace(wait_for_decision=lambda *a, **k: "approved"),
+                         REVIEW_ACTED_PREFIX=main.PipelineCoordinator.REVIEW_ACTED_PREFIX,
+                         _refused_for_good=main.PipelineCoordinator._refused_for_good)
+    seen = {}
+
+    def act(decision):
+        seen["busy"] = main.ACTING.busy()
+        seen["reply"] = str(main.apply_updates_reply(main.ACTING.busy() and main.UPDATES_ACTING,
+                                                     lambda: pytest.fail("updates started mid-act")))
+        with pytest.raises(RuntimeError):
+            with main.ACTING.updating():
+                pass
+    main.PipelineCoordinator._decide_review(me, "run_a", act)
+    assert seen["busy"] is True and seen["reply"] == main.UPDATES_ACTING and not main.ACTING.busy()
+    # and a decision read while updates are applied is acted on once they are done
+    gate, order = main.ActingGate(), []
+
+    def decide():
+        with gate.acting():
+            order.append("acted")
+    with gate.updating():
+        waiter = threading.Thread(target=decide)
+        waiter.start()
+        waiter.join(0.3)
+        order.append("updated")
+    waiter.join(5)
+    assert order == ["updated", "acted"]
+
+
+def test_r2_f5_a_systemic_fault_naming_each_topic_stops_the_batch(db):
+    _batch(db, 10)
+    said = Said()
+    names = (("Petra", "req_ab12cd34ef"), ("Nazca Lines", "req_9fe0d1c2b3"), ("Göbekli Tepe", "req_77aa00ffcd"))
+    for i, (topic, (title, request)) in enumerate(zip(_topics(db), names)):
+        with db._conn() as conn:
+            conn.execute("UPDATE topics SET title = ? WHERE id = ?", (title, topic))
+        _run(db, f"run_{i}", topic, "failed", error=f"ProviderError: Gemini failed (request {request}) on "
+                                                     f"{title}'s fact sheet; photo pool for {topic} not ready")
+        assert main.batch_step(db, "failed", said, run_id=f"run_{i}", launched=True) is (i < 2)
+    assert "the same failure 3 times in a row" in said[-1][0] and db.get_setting("produce_remaining") == "0"
+
+
+def test_r2_f5_different_http_statuses_are_different_failures(db):
+    _batch(db, 10)
+    said = Said()
+    for i, (topic, code) in enumerate(zip(_topics(db), (429, 500, 429))):
+        _run(db, f"run_{i}", topic, "failed", error=f"ProviderError: HTTP {code} from the voice provider")
+        assert main.batch_step(db, "failed", said, run_id=f"run_{i}", launched=True) is True
+    assert db.get_setting("produce_remaining") == "7"
+    assert main.failure_signature("ValueError: bad value") != main.failure_signature("KeyError: bad value")
+
+
+def test_r2_f6_a_run_less_failed_episode_never_lets_the_daily_run_count_as_the_batchs(db):
+    _batch(db, 3)
+    said = Said()
+    assert main.batch_step(db, "failed", said, launched=True, error="RuntimeError: no topic id") is True   # no run
+    _run(db, "run_daily", _topics(db)[0])                               # the daily run, newest and after the start
+    assert not main.batch_owns(db, "run_daily")
+    assert main.batch_step(db, "simulated", said, run_id="run_daily") is False
+    assert db.get_setting("produce_remaining") == "2"
+
+
+def test_r2_a_review_the_sweep_acted_on_before_the_wait_still_moves_the_batch_quietly(db, monkeypatch):
+    t1 = _topics(db)[0]
+    _batch(db, 2)
+    _run(db, "run_h", t1)
+    main.note_batch_episode(db, "run_h")                                # the worker handed its review over
+
+    def approval(run_id, **k):                                          # meanwhile the sweep acted on the Approve
+        db.update_run(run_id, "simulated")
+        raise ValueError("Run status 'simulated' has no approval to re-send.")
+    bot = _bot(db, monkeypatch, approval)
+    bot.follow("run_h", resend=False)
+    _waits(bot)[-1].target()
+    assert not any("Couldn't resume" in s for s in bot.said)
+    assert len(bot.launched) == 1 and db.get_setting("produce_remaining") == "1"

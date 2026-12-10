@@ -766,14 +766,15 @@ def queue_manual_run(db, run: dict[str, Any]) -> int:
         return len(queued)
 
 
-def peek_manual_run(db) -> dict[str, Any] | None:
-    """The first queued manual run, left on the queue: it is taken off only once it has started (remove_manual_run),
-    so a launch that fails or loses the slot keeps its place at the front (U-26 round 2, F5)."""
+def startable_manual_run(db) -> dict[str, Any] | None:
+    """The first queued manual run nothing holds (queue_wait_reason), left on the queue: it is taken off only once it
+    has started (remove_manual_run), so a launch that fails or loses the slot keeps its place (U-26 round 2, F5). A
+    batch's next episode held by the pause never blocks a version queued behind it (b1209 L3 review F3)."""
     try:
         queued = json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")
     except (AttributeError, TypeError, ValueError):
         return None
-    return queued[0] if queued else None
+    return next((entry for entry in queued if not queue_wait_reason(db, entry)), None)
 
 
 def remove_manual_run(db, entry: dict[str, Any]) -> bool:

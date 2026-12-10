@@ -44,7 +44,7 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
-from src.control import (peek_manual_run, queue_manual_run, queue_wait_reason, queued_run_id, queued_run_ids,
+from src.control import (queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id, queued_run_ids,
                          queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
@@ -88,6 +88,9 @@ class PreflightRefused(SystemExit):
 PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
 
 
+EDIT_WAITS_FOR_RUN = ("✏️ Not checked yet: a run is being made and is using the fact checkers, which take one call at a "
+                      "time. Nothing was changed; send the edit again once that run has finished (its review stays "
+                      "open).")
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
                           "cancelled", "publish_unknown", "not_ready")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
@@ -1881,6 +1884,11 @@ class PipelineCoordinator:
         changes = {f: v for f, v in changes.items() if not same(v, old[f])}
         if not changes:
             return "Nothing changed: the text you sent matches the current copy."
+        if self.db.get_active_progress() is not None:
+            # The fact checkers take one call at a time (the free tier stays serial): with the run slot free while a
+            # review is open (b1209 L3), the next episode may be using them now; refused and said, as _recheck_facts
+            # holds a booking while a run is active (review F1)
+            return EDIT_WAITS_FOR_RUN
         old = {f: old[f] for f in changes}
         payload.update(changes)
         # Credit lines written before QF-42 are rewritten with any edit (caption, description, carousel caption, first
@@ -1949,8 +1957,7 @@ class PipelineCoordinator:
         called once an Approve or Reject is tapped, before its Undo window (_decide_review)."""
         try:
             with run_context(run_id):
-                return PipelineCoordinator._request_approval(self, run_id, dry_run, resend,
-                                                              **({"on_decided": on_decided} if on_decided else {}))
+                return PipelineCoordinator._request_approval(self, run_id, dry_run, resend, on_decided)
         finally:
             _finalize_after_review(self, run_id)
 
@@ -1989,9 +1996,15 @@ class PipelineCoordinator:
                 # "Review not delivered" item, with Resend, is what stands.
                 return {"run_id": run_id, "decision": "pending", "status": "pending_approval", "undelivered": True,
                         "topic_id": run["topic_id"]}
-        decision, acted = self._decide_review(run_id, lambda d: self._after_approval(run_id, dry_run=dry_run)
-                                              if d == "approved" else self._settle_decision(run_id, run["topic_id"], d),
-                                              **({"on_decided": on_decided} if on_decided else {}))
+        def act(decision):
+            if decision != "approved":
+                return self._settle_decision(run_id, run["topic_id"], decision)
+            # Where a dry run's topic goes after its simulated publish, as the worker's own wait has it: a new version
+            # of a published topic stays published (b1209 L3 review F2: every bot review is acted on here now)
+            topic = self.db.get_topic_by_id(run["topic_id"]) or {}
+            previous = "published" if topic.get("times_published") else "queued"
+            return self._after_approval(run_id, dry_run=dry_run, previous_status=previous)
+        decision, acted = self._decide_review(run_id, act, on_decided=on_decided)
         if decision is None or decision == HANDED_OFF:  # another wait owns (or takes on) this review
             return {"run_id": run_id, "decision": "pending", "already_waiting": True, "topic_id": run["topic_id"],
                     "handed_off": decision == HANDED_OFF}
@@ -2077,7 +2090,8 @@ class PipelineCoordinator:
             if decision in ("approved", "rejected", "regenerate"):
                 wait_while_release_held()   # QF-70: never act inside a release install's stop window
             if decision != "approved":
-                return decision, act(decision)
+                with ACTING.acting():
+                    return decision, act(decision)
             stamp = str((self.db.get_approval(run_id) or {}).get("decision_timestamp") or "")
             key = self.REVIEW_ACTED_PREFIX + run_id
             if stamp and self.db.get_setting(key) == stamp:
@@ -2092,7 +2106,8 @@ class PipelineCoordinator:
                 log.warning("The Approve of %s was marked acted on but nothing was posted or booked; acting now.", run_id)
             self.db.set_setting(key, stamp)  # before acting: two waits never act on one Approve
             try:
-                return decision, act(decision)
+                with ACTING.acting():
+                    return decision, act(decision)
             except Exception as e:
                 if self._refused_for_good(e):
                     # The gate (or the run itself) refuses it: settled as failed, with its reason, once. Left
@@ -7480,6 +7495,39 @@ def batch_owns(db, run_id: str | None) -> bool:
     return newest["run_id"] == run_id and made >= started
 
 
+def failure_signature(error: str, own: tuple = ()) -> str:
+    """What two failed episodes must share to be "the same failure" (BATCH_SAME_FAILURE_LIMIT): the exception's type
+    and its message with what differs from one episode to the next taken out: the episode's own topic id and title
+    (`own`), quoted text, ids and hex (a provider's request id), and numbers, except an HTTP status (429 is not 500).
+    A failure with no message is only its status ("timed_out"): unrelated ones then stop the batch early, the safe
+    side (b1209 L3 review F5: digits alone kept a provider fault naming each topic below the limit)."""
+    text = str(error or "").strip()
+    for word in own:
+        if word:
+            text = re.sub(re.escape(str(word)), "<topic>", text, flags=re.IGNORECASE)
+    text = re.sub(r"(['\"\u2018\u201c])[^'\"\u2019\u201d]*['\"\u2019\u201d]", "<quoted>", text)
+    text = re.sub(r"\b[\w-]*?[0-9a-f]{6,}[\w-]*\b", lambda m: "<id>" if re.search(r"\d", m.group())
+                  and re.search(r"[a-z]", m.group(), re.IGNORECASE) else m.group(), text, flags=re.IGNORECASE)
+    text = re.sub(r"\b[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b", "<id>", text)     # run_x_1796825690, req_ab12
+
+    def number(m: re.Match) -> str:
+        before = text[max(0, m.start() - 12):m.start()].lower()
+        return m.group() if re.fullmatch(r"[1-5]\d\d", m.group()) and re.search(r"(http|status|code)\W{0,3}$",
+                                                                                  before) else "#"
+    return re.sub(r"\d+(?:\.\d+)?", number, text).lower()
+
+
+def acted_meanwhile(db, run_id: str, resend: bool) -> str | None:
+    """The run's status when a launcher's wait on a handed-over review (not a Resend) found it acted on already: the
+    decided-review sweep can act between the worker's hand-off and the launcher's wait (review minor). That is the
+    review's end, said by its own outcome, not a "Couldn't resume the review" item."""
+    status = (db.get_run(run_id) or {}).get("status")
+    if resend or status in (None, "timeout", "pending_approval"):
+        return None
+    log.info("The review of %s was acted on before its wait began (%s).", run_id, status)
+    return status
+
+
 def run_made_since(db, since: float) -> str | None:
     """The newest run created at or after `since` (epoch seconds): the run a worker started then made (a failed
     worker's result names none)."""
@@ -7515,8 +7563,11 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         return False
     if run_id:
         note_batch_episode(db, run_id)
-        record = _batch_setting(db, BATCH_EPISODE_KEY)
-        db.set_setting(BATCH_EPISODE_KEY, json.dumps({**record, "done": True}))   # its outcome counts once
+    # Its outcome counts once. An episode that failed before making a run is recorded too: the no-record fallback in
+    # batch_owns is then never applied to a batch that has stepped (it adopted the daily run; review F6).
+    record = _batch_setting(db, BATCH_EPISODE_KEY) if run_id else {"batch": db.get_setting(BATCH_STARTED_KEY),
+                                                                    "run_id": None}
+    db.set_setting(BATCH_EPISODE_KEY, json.dumps({**record, "done": True}))
     label = html.escape(db.run_label(run_id)) if run_id and hasattr(db, "run_label") else "The episode"
 
     def stop(why: str) -> bool:
@@ -7528,10 +7579,11 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         return stop(BATCH_STOPS[status])
     failed = status not in BATCH_DECIDED
     if failed:
-        if not error and run_id and hasattr(db, "get_run"):
-            error = (db.get_run(run_id) or {}).get("error")
-        reason = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or status).strip())[:300]
-        same = re.sub(r"\d+(?:\.\d+)?", "#", reason.lower())
+        run = (db.get_run(run_id) or {}) if run_id and hasattr(db, "get_run") else {}
+        error = str(error or run.get("error") or status).strip()
+        reason = re.sub(r"^\w+(?:Error|Exception): ", "", error)[:300]
+        topic = db.get_topic_by_id(run["topic_id"]) if run.get("topic_id") and hasattr(db, "get_topic_by_id") else None
+        same = failure_signature(error, (run.get("topic_id"), (topic or {}).get("title")))
         streak = _batch_setting(db, BATCH_FAILURES_KEY)
         count = streak.get("count", 0) + 1 if streak.get("reason") == same else 1
         db.set_setting(BATCH_FAILURES_KEY, json.dumps({"batch": db.get_setting(BATCH_STARTED_KEY), "reason": same,
@@ -7612,18 +7664,65 @@ def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
 
 
 UPDATES_BUSY = "A production run is in progress; try again when it finishes."
+UPDATES_ACTING = "A review decision is being acted on (a backup, a booking); try again in a minute."
+
+
+class ActingGate:
+    """Review decisions being acted on in this process, and package updates (🧰 Apply updates), kept apart: with the
+    run slot free while a review is open (b1209 L3), the run lock no longer covers acting on its decision (a backup,
+    a booking, a re-check), and pip replacing a package under it made the act fail (review F4). Updates are refused
+    while a decision is acted on; a decision read while updates are applied is acted on once they are done."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._acting = 0
+        self._updating = False
+
+    @contextlib.contextmanager
+    def acting(self):
+        with self._cond:
+            self._cond.wait_for(lambda: not self._updating)
+            self._acting += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._acting -= 1
+                self._cond.notify_all()
+
+    @contextlib.contextmanager
+    def updating(self):
+        """Holds acting off while updates are applied; raises RuntimeError when a decision is being acted on."""
+        with self._cond:
+            if self._acting:
+                raise RuntimeError(UPDATES_ACTING)
+            self._updating = True
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._updating = False
+                self._cond.notify_all()
+
+    def busy(self) -> bool:
+        with self._cond:
+            return bool(self._acting or self._updating)
+
+
+ACTING = ActingGate()
 UPDATES_STARTED = "🧰 Applying updates on a branch and running the tests. I'll report back."
 UPDATES_ITEM_KEY = "maintenance:apply"   # the Needs-you item offering 🧰 Apply updates
 
 
-def apply_updates_reply(busy: bool, start) -> "notifications.Outcome":
-    """🧰 Apply updates' reply with its outcome: refused in production or while a production run is in progress
-    (its item stays open, saying why), else started in the background."""
+def apply_updates_reply(busy: bool | str, start) -> "notifications.Outcome":
+    """🧰 Apply updates' reply with its outcome: refused in production, while a production run is in progress or a
+    review decision is acted on (`busy`: True, or the reason; its item stays open, saying why), else started in the
+    background."""
     from src import maintenance
     if not maintenance.apply_allowed():  # an old Apply button pressed in production
         return notifications.Outcome(html.escape(maintenance.PRODUCTION_REFUSAL), done=False)
     if busy:
-        return notifications.Outcome(UPDATES_BUSY, done=False)
+        return notifications.Outcome(busy if isinstance(busy, str) else UPDATES_BUSY, done=False)
     start()
     return notifications.Outcome(UPDATES_STARTED, done=True)
 
@@ -8729,6 +8828,9 @@ def main(argv=None) -> int:
                 try:
                     result = coordinator.request_approval(run_id, resend=resend, on_decided=batch_outcome)
                 except Exception as e:
+                    if (acted := acted_meanwhile(coordinator.db, run_id, resend)) is not None:
+                        result = {"status": acted}   # the batch still moves on by it
+                        return
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
                         group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
                         actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
@@ -8869,12 +8971,10 @@ def main(argv=None) -> int:
         def take_queue_head() -> None:
             """Starts the first run waiting for the slot (QF-70, U-26): when a worker has ended, at startup and every 2
             minutes. It leaves the queue only once its worker is launched: a launch that fails or finds the slot taken
-            keeps its place at the front (F5); paused or during a release install it waits (F8)."""
-            queued = peek_manual_run(db)
+            keeps its place (F5); a release install holds the queue and the pause a batch's episode (F8, item 6)."""
+            queued = startable_manual_run(db)
             if not queued or run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
-                return   # the worker holding the slot starts it when it ends
-            if queue_wait_reason(db, queued):
-                return   # a release is being installed (or a batch paused): the 2-minute sweep tries again
+                return   # the worker holding the slot starts it when it ends; a held queue waits for the sweep
             try:
                 started = launch_worker(queued.get("content_format") or "reel", queued.get("extra"),
                                         queued.get("resume"), batch=bool(queued.get("batch")))
@@ -9026,12 +9126,13 @@ def main(argv=None) -> int:
             return bool(when) and when - datetime.now(when.tzinfo) <= DAILY_HAND_OFF
 
         def drain_manual_queue() -> None:
-            """Starts the first manual run waiting behind the one that just ended (or, at startup, behind a restart,
-            and in the 10-minute reconcile). It stays at the front until its run takes the lock (F5); it waits while
-            paused or a release is installed (F8) and while the daily run is due within the hand-off window (F2)."""
+            """Starts the first manual run nothing holds, waiting behind the one that just ended (or, at startup, behind
+            a restart, and in the 10-minute reconcile). It stays queued until its run takes the lock (F5); the queue
+            waits while a release is installed (F8) and while the daily run is due within the hand-off window (F2); a
+            batch's episode waits while paused, never blocking the versions behind it (item 6)."""
             try:
-                queued = peek_manual_run(coordinator.db)
-                if not queued or run_lock.locked() or queue_wait_reason(coordinator.db, queued) or daily_due_soon():
+                queued = startable_manual_run(coordinator.db)
+                if not queued or run_lock.locked() or daily_due_soon():
                     return
             except Exception as e:  # noqa: BLE001 - the queue is kept; the next run's end tries again
                 log.warning("Could not read the queued manual runs: %s", e)
@@ -9352,6 +9453,9 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, dry_run=args.dry_run, resend=resend,
                                                           on_decided=batch_outcome)
                 except Exception as e:
+                    if (acted := acted_meanwhile(coordinator.db, run_id, resend)) is not None:
+                        result = {"status": acted}   # the batch still moves on by it
+                        return
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
                         group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
                         actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
@@ -9514,15 +9618,20 @@ def main(argv=None) -> int:
 
         def apply_updates() -> str:
             def work():
-                with run_lock, busy_lease(coordinator.db, "package updates"):  # never under a running production cycle
-                    try:
-                        bot.notify(maintenance.apply(maintenance.check()), group="info")
-                    except Exception as e:
-                        bot.notify(f"❌ Updates not applied (rolled back): {html.escape(str(e)[:500])}", group="needs",
-                                   key="updates", actions=[{"text": "Details", "callback_data": "cstat:"}])
+                try:   # never under a running production cycle, nor while a review decision is acted on (ACTING)
+                    with run_lock, ACTING.updating(), busy_lease(coordinator.db, "package updates"):
+                        try:
+                            bot.notify(maintenance.apply(maintenance.check()), group="info")
+                        except Exception as e:
+                            bot.notify(f"❌ Updates not applied (rolled back): {html.escape(str(e)[:500])}",
+                                       group="needs", key="updates",
+                                       actions=[{"text": "Details", "callback_data": "cstat:"}])
+                except RuntimeError as e:   # a decision began to be acted on between the reply and this start
+                    bot.notify(f"🧰 Updates not applied: {html.escape(str(e))}", group="needs", key="updates",
+                               actions=[{"text": "🧰 Apply updates", "callback_data": "upd:apply"}])
 
-            return apply_updates_reply(run_lock.locked(), threading.Thread(target=work, name="apply-updates",
-                                                                           daemon=True).start)
+            return apply_updates_reply(run_lock.locked() or (ACTING.busy() and UPDATES_ACTING),
+                                       threading.Thread(target=work, name="apply-updates", daemon=True).start)
 
         def trigger_run(content_format: str = "reel", extra: Optional[List[str]] = None, batch: bool = False) -> str:
             if run_lock.locked():

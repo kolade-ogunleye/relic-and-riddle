@@ -74,12 +74,13 @@ function Invoke-ContentReleaseVerification {
 function ConvertTo-ContentCommandLine {
     # One Windows command line from an argument list, quoted by the rules the C runtime and Python parse by: an
     # argument with a space, a tab or a quote is wrapped in quotes, a quote is escaped with a backslash, and
-    # backslashes are doubled only where a quote follows them (so a path ending in a backslash stays intact).
+    # backslashes are doubled only where a quote follows them (so a path ending in a backslash stays intact). The
+    # end is the very end of the argument (\z): $ also matches before a final newline and doubled a backslash there.
     param([string[]]$ArgumentList = @())
     $quoted = foreach ($argument in $ArgumentList) {
         if ($argument -eq '') { '""' }
         elseif ($argument -notmatch '[\s"]') { $argument }
-        else { '"' + ($argument -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+        else { '"' + ($argument -replace '(\\*)"', '$1$1\"' -replace '(\\+)\z', '$1$1') + '"' }
     }
     return ($quoted -join ' ')
 }
@@ -92,7 +93,8 @@ function Test-ContentReleaseGate {
     param(
         [Parameter(Mandatory)][string]$Python,
         [Parameter(Mandatory)][string]$AppRoot,
-        [int]$TimeoutSeconds = 60
+        [int]$TimeoutSeconds = 60,
+        [int]$OutputWaitSeconds = 5
     )
     $gate = Join-Path $AppRoot 'scripts/release_gate.py'
     $database = Join-Path $AppRoot 'data/pipeline.db'
@@ -113,6 +115,11 @@ function Test-ContentReleaseGate {
             try { & "$env:SystemRoot/System32/taskkill.exe" /PID $process.Id /T /F | Out-Null } catch { }
             try { if (-not $process.HasExited) { $process.Kill() } } catch { }
             return [pscustomobject]@{ Idle = $false; Detail = "the release gate did not answer within $TimeoutSeconds s" }
+        }
+        # The gate has exited and its output ends with it, unless a process it started still holds the pipe: that
+        # process must not hold the launcher. The wait is bounded, and a gate whose answer cannot be read is busy.
+        if (-not $stdout.Wait($OutputWaitSeconds * 1000)) {
+            return [pscustomobject]@{ Idle = $false; Detail = "the release gate's output did not arrive within $OutputWaitSeconds s of its exit" }
         }
         $reasons = ''
         try { $reasons = ((($stdout.Result) | ConvertFrom-Json).reasons) -join '; ' } catch { $reasons = [string]$stdout.Result }

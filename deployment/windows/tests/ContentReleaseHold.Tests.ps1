@@ -188,6 +188,46 @@ Describe 'Release gate asked again before the worker stops (QF-70)' {
         for ($i = 0; $i -lt $Arguments.Count; $i++) { $read[$i] | Should -BeExactly $Arguments[$i] }
     }
 
+    It 'doubles a backslash only at the very end of an argument, not before a final newline' {
+        # '$' in a .NET pattern also matches before a trailing newline; the quoting anchors on \z
+        $line = ConvertTo-ContentCommandLine -ArgumentList @(('a b\' + "`n"), 'c d\')
+        $line | Should -BeExactly ('"a b\' + "`n" + '" "c d\\"')
+    }
+
+    It 'does not wait on a process the gate started that outlives it and holds its output; no answer read is busy' {
+        $pidFile = Join-Path $script:gateApp 'heir.pid'
+        Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+        $body = @(
+            'import os, subprocess, sys'
+            'child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"])  # inherits stdout'
+            'target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "heir.pid")'
+            'open(target, "w").write(str(child.pid))'
+            'print("{\"idle\": true, \"reasons\": []}", flush=True)'
+            'os._exit(0)'
+        )
+        Set-FakeGate $body
+        $childPid = $null
+        try {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $r = Test-ContentReleaseGate -Python $script:venvPython -AppRoot $script:gateApp -TimeoutSeconds 30 -OutputWaitSeconds 2
+            $watch.Stop()
+            $childPid = [int](Get-Content -LiteralPath $pidFile -Raw)
+            Get-Process -Id $childPid -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty   # the pipe really was held
+            $r.Idle | Should -BeFalse
+            $r.Detail | Should -Match 'output did not arrive within 2 s'
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 30
+        } finally {
+            if ($childPid) { & "$env:SystemRoot/System32/taskkill.exe" /PID $childPid /T /F 2>$null | Out-Null }
+        }
+    }
+
+    It 'still reads the answer of a gate whose output ends with it (the bounded wait changes nothing there)' {
+        Set-FakeGate 'import json, sys; print(json.dumps({"idle": False, "reasons": ["a booking is due"]})); sys.exit(3)'
+        $r = Test-ContentReleaseGate -Python $script:venvPython -AppRoot $script:gateApp -OutputWaitSeconds 1
+        $r.Idle | Should -BeFalse
+        $r.Detail | Should -Be 'busy: a booking is due'
+    }
+
     It 'stops the whole tree of a gate that does not answer (a child it started included)' {
         # no Process.Kill($true) on Windows PowerShell 5.1; a venv python.exe is itself a parent of the real interpreter
         $pidFile = Join-Path $script:gateApp 'child.pid'

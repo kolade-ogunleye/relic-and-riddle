@@ -1,9 +1,18 @@
 # Privacy data map
 
 What personal data Relic & Riddle keeps, why, for how long, who processes it and how it is deleted. The
-four tables below cover every store that can hold personal data: the Telegram activity log (`audit_log`),
+four tables below cover the four main stores that can hold personal data: the Telegram activity log (`audit_log`),
 the audience tables (`audience_*`), the face-privacy cache (`cache/privacy`) and the topic photo library
 (`assets/**`). Keep the retention column in step with `PipelineDatabase.RETENTION_DAYS` in `src/db.py`.
+
+The tables do not list every place. Three smaller ones hold the operator's own data, are part of the audit trail
+and are not deleted automatically (`PipelineDatabase.prune_history` leaves approvals, issues and settings alone):
+
+- the `settings` rows named `decision_reason:<run>`: the reason and any words the operator typed with a Reject or
+  Regenerate (`src/improve.py:572-577`); the words typed with a Regenerate also go into the next run's prompts
+  (see the table below);
+- the operator's `/issue` reports: the issues table and the files in `docs/issues` (`src/config.py:37`);
+- `approvals.decided_by`: the Telegram user id that decided a review (`src/db.py:1131`).
 
 ## Faces in photos
 
@@ -51,9 +60,14 @@ The face check is one model call among many. On every run, photos, rendered fram
 operator's own questions go to AI models and media services. Most calls go through `src/free_llm.py`, which asks
 these keys in this order ("the model chain" below):
 
-1. `GEMINI_FREE_API_KEY`, Google's unpaid tier, first (`src/free_llm.py:487`). Heavy text tasks skip it only with
-   `FREE_TIER_HEAVY=false` (`:444`); light tasks, which include every picture check, always try it. A second
-   unpaid key (`GEMINI_FREE_API_KEY_SPARE`) is asked only with `GEMINI_SPARE_KEY_PERMITTED=true` (off by default).
+1. `GEMINI_FREE_API_KEY`, Google's unpaid tier, first (`src/free_llm.py:487`). A call is heavy unless its caller
+   marks it light (`:576`, `:399`). Heavy calls skip the unpaid key only with `FREE_TIER_HEAVY=false` (`:444`;
+   the default is `true`). Two picture calls are heavy: the scene plan (`src/scene_planner.py:592`) and the video
+   check (`src/video_qa.py:500`), so with `FREE_TIER_HEAVY=false` their pictures go to the billed key and not to
+   the unpaid one. The other picture calls in the table are light. A light call asks the unpaid key, except for
+   10 minutes after that key refused a call (HTTP 429) when a spare or billed key can take the call instead
+   (`:470-472`, `FREE_COOLDOWN_SECONDS`). A second unpaid key (`GEMINI_FREE_API_KEY_SPARE`) is asked only with
+   `GEMINI_SPARE_KEY_PERMITTED=true` (off by default).
 2. Groq's free plan, for light text-only calls, only with `GROQ_LIGHT_FALLBACK=true` (off by default; never
    pictures, `src/free_llm.py:256-264`).
 3. The billed `GEMINI_API_KEY`, when the unpaid key refuses or is overloaded, only while the task's monthly cap
@@ -78,23 +92,25 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | Picture check: a photo fetched for one line, a reference photo, or a crop, at 512 px or more, before the blur, with the search words or the narration line | Unpaid key, then the billed key; Claude with `CLAUDE_FALLBACK=true` | `PICTURE_VISION_CHECK=true` (the default) | `src/beat_images.py:143-178` |
 | Crop choice: a strip of lettered crops of one photo at 1024 px, with the narration line | Unpaid key, then the billed key | `PICTURE_VISION_CHECK=true` | `src/beat_images.py:411-429`, from `src/parallax.py:160` |
 | Feature locator: a whole photo at 1024 px, with the feature's name and the line | Unpaid key, then the billed key | When a line names a feature a detail crop could show | `src/picture_coverage.py:181-191` |
-| Scene plan: every candidate still (512 px; on a run, the blurred copies) with captions and the narration | The model chain, full chain | Every run without an approved storyboard for the same narration; carousels | `src/scene_planner.py:566-593`; blur first at `main.py:4134` |
+| Scene plan: every candidate still (512 px; on a run, the blurred copies) with captions and the narration | The model chain, full chain | Every run without an approved storyboard for the same narration; carousels (`src/multi_format.py:2576-2590`; whether a carousel's stills are the blurred copies was not traced) | `src/scene_planner.py:566-593`; on a run the plan's candidates are blurred first at `main.py:3457` and `:4418`, the reserve stills at `:4134` |
 | Still check: each made still (cover, cards) at 768 px with its words | Unpaid key, then the billed key | `STILL_VISION_CHECK=true` (the default) | `src/still_vision.py:78-99` |
 | Video check: one frame per beat of the rendered video (after the blur), the opening frame and the cover, at 768 px, with the narration | The model chain, full chain | Every render (`main.py:4741`) | `src/video_qa.py:469-501` |
 | Then/now pairs: an archive photo and recent photos of the same place, at 768 and 512 px | The model chain, full chain | When a topic has a then/now pair to verify | `src/then_now.py:67-79`, `:170-180` |
 | Photo labels: whole photos and crops around a labelled point | The model chain, full chain | `CALLOUTS_ENABLED=true` (off by default) | `src/callouts.py:273-299`, `:2879-2968` |
 | Facebook photo card: the one chosen photo at 768 px with its caption and the fact | The model chain, full chain | `FB_PHOTO_CARDS=true` (off by default) | `src/fb_photo_card.py:269-288` |
 | Illustration checks: the generated illustration, and beside it its reference photos, at 1024 px | Unpaid key, then the billed key | `GENERATIVE_GAP_FILLING=true` (the default), for a line no photo shows | `src/image_quarantine.py:276`, `:401` |
-| Illustration request: the prompt built from the fact sheet, and the reference photos of the subject (up to 1536 px) | Google's image model with the billed `GEMINI_API_KEY` only | `GENERATIVE_GAP_FILLING=true` and `GEMINI_API_KEY` set | `src/image_gen.py:259-274`, `:300-352` |
-| AI motion: the opening still, cropped 9:16, with the motion prompt | Kling (`api-singapore.klingai.com`) with `KLING_API_KEY` | `KLING_API_KEY` set and `MOTION_MAX_CLIPS` above 0 (the default is 1); on dry runs only with `MOTION_IN_DRY_RUNS=true` | `src/motion.py:187-192`, `:468-478` |
+| Illustration request: the prompt built from the fact sheet, and the reference photos of the subject (up to 1536 px) | Google's image model with the billed `GEMINI_API_KEY` only | `GENERATIVE_GAP_FILLING=true`, `GEMINI_API_KEY` set, and `MEDIA_MONTHLY_BUDGET_USD` above 0 with room for the request (the default is 0: nothing is sent; `src/config.py:217`) | `src/image_gen.py:259-274`, `:300-352`; the budget at `:316-321` |
+| AI motion: the opening still, cropped 9:16, with the motion prompt | Kling (`api-singapore.klingai.com`) with `KLING_API_KEY` | `KLING_API_KEY` set, `MOTION_MAX_CLIPS` above 0 (the default is 1; with 2 one more still goes) and `MEDIA_MONTHLY_BUDGET_USD` above 0 with room for the clip; on dry runs only with `MOTION_IN_DRY_RUNS=true` | `src/motion.py:187-192`, `:468-478` |
 | Scripts, their research material and fetched source text; fact sheets; trace and evidence checks | The model chain, full chain (a second check may go to Claude directly, on a model that did not write the draft) | Every run | `src/script_engine.py:160-166`, `src/fact_sheet.py:306-326`, `src/trace_check.py:235-402` |
-| The script for a web-grounded fact check; topic proposals | Google Gemini with `GEMINI_API_KEY` and Google Search (Claude with web search on `SCRIPT_ENGINE=claude`) | When that check or a proposal round runs | `src/fact_checker.py:127-143`, `src/topic_proposer.py:109-155`, `src/gemini.py:102-103` |
-| Photo search terms, from the topic, its fact sheet and the narration lines | The unpaid key when set, else `GEMINI_API_KEY`; then Claude when `ANTHROPIC_API_KEY` is set | When photos are searched for | `src/shot_archetypes.py:107-138`; the model chain for `src/beat_images.py:445-490` |
+| The script (narration, captions, on-screen text, first comment) for the web-grounded second fact check | Anthropic Claude with web search first, whenever `ANTHROPIC_API_KEY` is set: on either engine and without `CLAUDE_FALLBACK` (never the model that wrote the draft). Google Gemini with `GEMINI_API_KEY` and Google Search after it, or alone when there is no Anthropic key | After the first fact check passes | `src/fact_checker.py:146-157`, `:127-143`, `src/gemini.py:102-103` |
+| Topic proposals | Google Gemini with `GEMINI_API_KEY` and Google Search (Claude with web search on `SCRIPT_ENGINE=claude`) | When a proposal round runs | `src/topic_proposer.py:109-155`, `src/gemini.py:102-103` |
+| Photo search terms, from the topic, its fact sheet and the narration lines | The first search terms: the unpaid key when set, else `GEMINI_API_KEY`; then Claude when `ANTHROPIC_API_KEY` is set. The searches per line: the unpaid key, Groq if enabled, then the billed key within its cap, with no Claude or OpenAI behind them (on `SCRIPT_ENGINE=claude`: Claude) | When photos are searched for | `src/shot_archetypes.py:107-138`; `src/beat_images.py:445-490` |
 | The narration, for the sound plan, the music mood and the line check before voicing | The model chain, full chain | Every run | `src/sound_plan.py:89`, `src/music.py:68`, `src/prevoice_lines.py:210` |
 | The narration, to be spoken | ElevenLabs or Azure Speech (the licensed voice, `VOICE_PREFER`); Microsoft's Edge read-aloud service through `edge-tts`, to measure the spoken length and as the unlicensed fallback voice | Every run | `src/audio_engine.py:147-157`, `:635`, `:681-700`, `:727` |
 | The operator's `/ask` question with the run's or the studio's records (up to 60,000 characters) | Unpaid key first, then Groq if enabled, then the billed key within its cap; no Claude or OpenAI behind it (on `SCRIPT_ENGINE=claude`: Claude, then OpenAI if enabled) | Each `/ask` that is not a plain count | `src/probe.py:353-363` |
 | The operator's `/issue` text | As `/ask` | Each `/issue` | `src/improve.py:615-622`, from `src/control.py:5093` |
-| Examples of a recurring problem, to draft a writing rule | The unpaid key only | The improvement cycle, on the free engine | `src/improve.py:862-876` |
+| The operator's words typed with a Regenerate ("Their words: ..."), and the reason chosen | In the writer's prompt when the reason concerns the script, and in the scene-plan prompt when it concerns the pictures: the model chain, full chain, unpaid key first | The regenerated run | Stored at `src/improve.py:572-577`; `main.py:3131-3137` (writer), `main.py:4438-4441` then `src/scene_planner.py:576,592` (scene plan) |
+| Examples of a recurring problem, to draft a writing rule | The unpaid key (and the spare unpaid key if permitted); Groq's free plan with `GROQ_LIGHT_FALLBACK=true`; never a billed key | The improvement cycle, on the free engine | `src/improve.py:862-876`, `src/free_llm.py:256-264` |
 
 Local only, nothing sent: the face detector and the blur (default settings), the camera moves (`src/parallax.py`
 itself) and the visual critic (`src/visual_critic.py`).
@@ -114,7 +130,7 @@ itself) and the visual critic (`src/visual_critic.py`).
 |---|---|---|
 | `audit_log` | 90 days | `PipelineDatabase.prune_history()` (the nightly improvement cycle in `main.py`) |
 | `audience_*` | `audience_metrics` and `audience_media_ids` 730 days; `audience_sources` 90 days. A post older than 730 days is not measured again | `PipelineDatabase.prune_history()`; `audience.due_snapshots()` |
-| `cache/privacy` | Until the photo, the detector version or the verifier changes (then a new copy is made); stale copies until the cache is cleared. Ambiguous face crops sent to Gemini: held in memory only for the request here; at Google, on the paid tier, "logged for a limited period of time" for abuse monitoring only and not used to improve Google's products (Gemini API Additional Terms, Paid Services, read 2026-11-05; no number of days is stated) | Cache key in `privacy._cache_path`; Google's terms for the crops |
+| `cache/privacy` | Until the photo, the detector version or the verifier changes (then a new copy is made); stale copies until the cache is cleared. Ambiguous face crops sent to Gemini: held in memory only for the request here; at Google, if the project of `GEMINI_API_KEY` is on the paid tier (the code does not check it), "logged for a limited period of time" for abuse monitoring only and not used to improve Google's products (Gemini API Additional Terms, Paid Services, read 2026-11-05; no number of days is stated); on an unpaid project the unpaid-tier terms quoted above apply instead | Cache key in `privacy._cache_path`; Google's terms for the crops |
 | `assets/**` | As long as the topic is in the library | Operator |
 
 Encrypted backup snapshots (`docs/backup.md`) contain the database and `assets/`; a pruned or deleted row
@@ -126,16 +142,16 @@ stays in older snapshots until those snapshots are removed.
 |---|---|---|---|
 | `audit_log` | Telegram | Always (the bot is how the operator works) | The messages and button presses themselves, before they are logged here |
 | `audience_*` | Meta (Instagram/Facebook Graph), Upload-Post, YouTube | When audience collection is configured | Our own post ids and access tokens; they return totals, nothing about viewers |
-| `cache/privacy` | Google Gemini (billed key) and Anthropic Claude | Only with `FACE_VERIFY_CLOUD=true` | Whole photos and face crops for face detection and verification |
-| `cache/privacy` | Google (Gemini API, paid tier, billed `GEMINI_API_KEY`) | Only with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` and `FACE_VERIFY_CLOUD=false` | The face crops the local check cannot tell from art, in art-like photos; never the whole photo |
+| `cache/privacy` | Google Gemini (`GEMINI_API_KEY`; the code checks only that the key is set, not its tier: `src/privacy.py:163-164,250-251`) and Anthropic Claude | Only with `FACE_VERIFY_CLOUD=true` | Whole photos and face crops for face detection and verification |
+| `cache/privacy` | Google (Gemini API, `GEMINI_API_KEY`; the paid tier only if the operator has confirmed billing on its project, the code does not check: `src/privacy.py:391-392`) | Only with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` and `FACE_VERIFY_CLOUD=false` | The face crops the local check cannot tell from art, in art-like photos; never the whole photo |
 | `cache/privacy` | None | Default (`FACE_VERIFY_CLOUD=false`) | Nothing from the face check: its detection, verification and blur run locally. The blurred copies are what the scene plan sends (next rows) |
 | `assets/**` | Wikimedia Commons and museum APIs (sources), the publishing platforms (blurred frames in the published video) | When a topic is fetched or a video is published | Search queries; the published video |
 | `assets/**` | Google (Gemini API, unpaid tier, `GEMINI_FREE_API_KEY`) | Every topic fetch and every run: the pool review always, the other picture checks by their settings | Whole photos before the blur (pool review, picture check), crops, blurred stills and rendered frames, with archive captions; see "What leaves the machine besides the face check" |
 | `assets/**` | Google (Gemini API, billed `GEMINI_API_KEY`) | When the unpaid key refuses or is overloaded and the monthly cap allows; always for an illustration request | The same pictures; reference photos for an illustration |
 | `assets/**` | Anthropic Claude; OpenAI | Only with `CLAUDE_FALLBACK=true` / `OPENAI_FALLBACK=true` (both off by default), or `SCRIPT_ENGINE=claude` | The pictures of a call the tiers before could not answer |
 | `assets/**` | Kling | With `KLING_API_KEY` set and `MOTION_MAX_CLIPS` above 0 | The opening still |
-| `assets/**` | Telegram | Every review | The review video, cover and cards sent to the operator's chat |
-| `audit_log` | Google (Gemini API, unpaid tier first, then the billed key within its cap); Groq with `GROQ_LIGHT_FALLBACK=true`; Anthropic Claude on `SCRIPT_ENGINE=claude` | Each `/ask` and `/issue` | The operator's typed question or report; for `/ask`, the run's or studio's records with it |
+| `assets/**` | Telegram | Every review; each `/photos` review of a topic's pool | The review video, cover and cards sent to the operator's chat; for `/photos`, a contact sheet of the pool's photos as fetched, not blurred (`src/control.py:3287-3312`) |
+| `audit_log` | Google (Gemini API, unpaid tier first, then the billed key within its cap); Groq with `GROQ_LIGHT_FALLBACK=true`; Anthropic Claude on `SCRIPT_ENGINE=claude` | Each `/ask` and `/issue`; each Regenerate with typed words (there also Claude and OpenAI when their fallbacks are on) | The operator's typed question or report; for `/ask`, the run's or studio's records with it; the words typed with a Regenerate, in the next run's writer or scene-plan prompt |
 
 ## 4. Deletion
 

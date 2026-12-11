@@ -293,6 +293,25 @@ jobs:
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
+      # Production's only shell is Windows PowerShell 5.1 (.NET Framework): the same suites again under it, so a
+      # .NET Core-only member or PowerShell 7 syntax in what the VM runs fails here (the launcher's gate check did).
+      # Its own step and shell: a powershell.exe started from pwsh inherits pwsh's module path.
+      - name: Pester under Windows PowerShell 5.1 (deployment/windows; production's shell)
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw "This is not Windows PowerShell 5.1: $($PSVersionTable.PSVersion)" }
+          $found = @(Get-Module -ListAvailable Pester | ForEach-Object { $_.Path })
+          $found += @(Get-Item -Path "$env:ProgramFiles\PowerShell\Modules\Pester\*\Pester.psd1", "$env:ProgramFiles\PowerShell\7\Modules\Pester\*\Pester.psd1" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          $pester = $found | Where-Object { [version](Split-Path (Split-Path $_ -Parent) -Leaf) -ge [version]'5.0' } |
+              Sort-Object { [version](Split-Path (Split-Path $_ -Parent) -Leaf) } -Descending | Select-Object -First 1
+          if (-not $pester) { throw 'Pester 5 is not on this runner image for Windows PowerShell' }
+          Import-Module $pester
+          "Windows PowerShell $($PSVersionTable.PSVersion), Pester $((Get-Module Pester).Version)"
+          $config = New-PesterConfiguration
+          $config.Run.Path = @('deployment/windows/tests', 'deployment/windows/runtime/tests/unit')
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config
 
   test:
     # The check name the operator and the lander read ("tests / test"): green only when every shard, the lint gate

@@ -71,6 +71,19 @@ function Invoke-ContentReleaseVerification {
     } finally { Close-ContentLoggedProcess -Worker $run }
 }
 
+function ConvertTo-ContentCommandLine {
+    # One Windows command line from an argument list, quoted by the rules the C runtime and Python parse by: an
+    # argument with a space, a tab or a quote is wrapped in quotes, a quote is escaped with a backslash, and
+    # backslashes are doubled only where a quote follows them (so a path ending in a backslash stays intact).
+    param([string[]]$ArgumentList = @())
+    $quoted = foreach ($argument in $ArgumentList) {
+        if ($argument -eq '') { '""' }
+        elseif ($argument -notmatch '[\s"]') { $argument }
+        else { '"' + ($argument -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+    }
+    return ($quoted -join ' ')
+}
+
 function Test-ContentReleaseGate {
     # QF-70: the deployer checks scripts/release_gate.py once and then writes the hold; the launcher stops the
     # worker tree later. An open review is idle, so an Approve tapped in between could be acted on, and killed
@@ -84,8 +97,11 @@ function Test-ContentReleaseGate {
     $gate = Join-Path $AppRoot 'scripts/release_gate.py'
     $database = Join-Path $AppRoot 'data/pipeline.db'
     try {
+        # Windows PowerShell 5.1 (the VM's shell) runs on .NET Framework, which has neither
+        # ProcessStartInfo.ArgumentList nor Process.Kill($true): the command line is quoted here and a gate
+        # that overruns is stopped with its whole tree by taskkill, the same on 5.1 and 7.
         $info = [Diagnostics.ProcessStartInfo]::new($Python)
-        foreach ($argument in @('-I', $gate, '--db', $database)) { $info.ArgumentList.Add($argument) }
+        $info.Arguments = ConvertTo-ContentCommandLine -ArgumentList @('-I', $gate, '--db', $database)
         $info.WorkingDirectory = $AppRoot
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true
@@ -94,7 +110,8 @@ function Test-ContentReleaseGate {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $null = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            $process.Kill($true)
+            try { & "$env:SystemRoot/System32/taskkill.exe" /PID $process.Id /T /F | Out-Null } catch { }
+            try { if (-not $process.HasExited) { $process.Kill() } } catch { }
             return [pscustomobject]@{ Idle = $false; Detail = "the release gate did not answer within $TimeoutSeconds s" }
         }
         $reasons = ''

@@ -116,7 +116,7 @@ Describe 'Release gate asked again before the worker stops (QF-70)' {
         New-Item -ItemType Directory -Path (Join-Path $script:gateApp 'data') -Force | Out-Null
         $script:venvPython = (Get-Command python -ErrorAction SilentlyContinue).Source
         if ($env:QF_PYTHON) { $script:venvPython = $env:QF_PYTHON }
-        function Set-FakeGate([string]$Body) {
+        function Set-FakeGate([string[]]$Body) {
             Set-Content -LiteralPath (Join-Path $script:gateApp 'scripts/release_gate.py') -Value $Body -Encoding ASCII
         }
     }
@@ -147,6 +147,75 @@ Describe 'Release gate asked again before the worker stops (QF-70)' {
         $r.Detail | Should -Match 'did not answer'
     }
 
+    It 'hands the gate its script and database paths whole when the application path has spaces' {
+        # production's shell is Windows PowerShell 5.1 (no ProcessStartInfo.ArgumentList): the command line is quoted here
+        $spaced = Join-Path $TestDrive 'gate app with spaces'
+        New-Item -ItemType Directory -Path (Join-Path $spaced 'scripts') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $spaced 'data') -Force | Out-Null
+        $body = @(
+            'import os, sys'
+            'here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))'
+            'want = os.path.normcase(os.path.join(here, "data", "pipeline.db"))'
+            'ok = len(sys.argv) == 3 and sys.argv[1] == "--db" and os.path.normcase(os.path.abspath(sys.argv[2])) == want'
+            'ok = ok and bool(sys.flags.isolated)'
+            'print("{\"idle\": %s, \"reasons\": [\"argv %s\"]}" % ("true" if ok else "false", len(sys.argv)))'
+            'sys.exit(0 if ok else 3)'
+        )
+        Set-Content -LiteralPath (Join-Path $spaced 'scripts/release_gate.py') -Value $body -Encoding ASCII
+        $r = Test-ContentReleaseGate -Python $script:venvPython -AppRoot $spaced
+        $r.Detail | Should -Be 'idle'
+        $r.Idle | Should -BeTrue
+    }
+
+    It 'quotes a command line that the program reads back as the same arguments' -TestCases @(
+        @{ Name = 'plain'; Arguments = @('-I', 'gate.py', '--db', 'pipeline.db') }
+        @{ Name = 'spaces'; Arguments = @('C:\Program Files\app\gate.py', 'two words') }
+        @{ Name = 'a trailing backslash after a space'; Arguments = @('C:\some dir\', 'next') }
+        @{ Name = 'quotes and backslashes before a quote'; Arguments = @('say "hi"', 'a\"b', 'tail\\') }
+        @{ Name = 'an empty argument and a tab'; Arguments = @('', "a`tb", 'last') }
+    ) {
+        param($Name, $Arguments)
+        $info = [Diagnostics.ProcessStartInfo]::new($script:venvPython)
+        $info.Arguments = '-I -c "import json, sys; print(json.dumps(sys.argv[1:]))" ' + (ConvertTo-ContentCommandLine -ArgumentList $Arguments)
+        $info.RedirectStandardOutput = $true
+        $info.UseShellExecute = $false
+        $process = [Diagnostics.Process]::Start($info)
+        $seen = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        $process.ExitCode | Should -Be 0
+        $read = @($seen | ConvertFrom-Json | ForEach-Object { $_ })
+        $read.Count | Should -Be $Arguments.Count
+        for ($i = 0; $i -lt $Arguments.Count; $i++) { $read[$i] | Should -BeExactly $Arguments[$i] }
+    }
+
+    It 'stops the whole tree of a gate that does not answer (a child it started included)' {
+        # no Process.Kill($true) on Windows PowerShell 5.1; a venv python.exe is itself a parent of the real interpreter
+        $pidFile = Join-Path $script:gateApp 'child.pid'
+        Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+        $body = @(
+            'import os, subprocess, sys, time'
+            'child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(120)"])'
+            'target = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "child.pid")'
+            'open(target + ".tmp", "w").write(str(child.pid))'
+            'os.replace(target + ".tmp", target)'
+            'time.sleep(120)'
+        )
+        Set-FakeGate $body
+        $childPid = $null
+        try {
+            $r = Test-ContentReleaseGate -Python $script:venvPython -AppRoot $script:gateApp -TimeoutSeconds 5
+            $r.Idle | Should -BeFalse
+            $r.Detail | Should -Match 'did not answer'
+            Test-Path -LiteralPath $pidFile | Should -BeTrue
+            $childPid = [int](Get-Content -LiteralPath $pidFile -Raw)
+            $deadline = [datetime]::UtcNow.AddSeconds(10)
+            while ((Get-Process -Id $childPid -ErrorAction SilentlyContinue) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            Get-Process -Id $childPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        } finally {
+            if ($childPid) { Stop-Process -Id $childPid -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
     It 'the launcher declines the hold while the gate is busy, and stops the worker only once it is idle' {
         $launcher = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../runtime/Start-ContentVmWorkload.ps1') -Raw
         $check = $launcher.IndexOf('Test-ContentReleaseGate')
@@ -154,5 +223,65 @@ Describe 'Release gate asked again before the worker stops (QF-70)' {
         $check | Should -BeGreaterThan 0
         $check | Should -BeLessThan $kill
         $launcher | Should -Match "State declined"
+    }
+}
+
+Describe 'Windows PowerShell 5.1 runs what the VM runs (production has no PowerShell 7)' {
+    BeforeAll {
+        $windows = Split-Path $PSScriptRoot -Parent
+        $script:vmScripts = @(
+            Get-ChildItem -LiteralPath $windows -Filter '*.ps1' -File
+            Get-ChildItem -LiteralPath (Join-Path $windows 'lib') -Filter '*.ps1' -File
+            Get-ChildItem -LiteralPath (Join-Path $windows 'runtime') -Filter '*.ps1' -File
+            Get-ChildItem -LiteralPath (Join-Path $windows 'runtime/lib') -Filter '*.ps1' -File
+        ) | ForEach-Object { $_.FullName }
+        $script:desktopShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    }
+
+    It 'finds the installer, deployer, promotion and launcher scripts' {
+        $names = $script:vmScripts | ForEach-Object { Split-Path $_ -Leaf }
+        foreach ($name in 'Start-ContentVmWorkload.ps1', 'ContentReleaseHold.ps1', 'ContentWorkloadProcess.ps1', 'ContentProbeProcess.ps1',
+            'Invoke-ContentReleaseDeployer.ps1', 'ContentReleaseDeployer.ps1', 'Promote-ContentRelease.ps1', 'Update-ContentReleaseTree.ps1') {
+            $names | Should -Contain $name
+        }
+    }
+
+    It 'uses no process member that only .NET Core has (ProcessStartInfo.ArgumentList, Kill with an argument, WaitForExitAsync)' {
+        $found = foreach ($file in $script:vmScripts) {
+            $tokens = $null; $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
+            $members = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.MemberExpressionAst] }, $true)
+            foreach ($member in $members) {
+                $name = [string]$member.Member.Extent.Text
+                $arguments = 0
+                if ($member -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $member.Arguments) { $arguments = $member.Arguments.Count }
+                if ($name -eq 'ArgumentList' -or $name -eq 'WaitForExitAsync' -or ($name -eq 'Kill' -and $arguments -gt 0)) {
+                    '{0}:{1} {2}' -f (Split-Path $file -Leaf), $member.Extent.StartLineNumber, $member.Extent.Text
+                }
+            }
+        }
+        $found | Should -BeNullOrEmpty
+    }
+
+    It 'parses under Windows PowerShell 5.1 (no ternary, ??, ?., && or ||)' {
+        if (-not (Test-Path -LiteralPath $script:desktopShell)) { Set-ItResult -Skipped -Because 'Windows PowerShell is not on this machine'; return }
+        $checker = Join-Path $TestDrive 'parse.ps1'
+        Set-Content -LiteralPath $checker -Encoding ASCII -Value @(
+            'param([string]$List)'
+            'if ($PSVersionTable.PSVersion.Major -ne 5) { "not Windows PowerShell 5: $($PSVersionTable.PSVersion)"; exit 2 }'
+            '$bad = 0'
+            'foreach ($file in Get-Content -LiteralPath $List) {'
+            '    $tokens = $null; $errors = $null'
+            '    $null = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)'
+            '    foreach ($e in $errors) { $bad++; "{0}:{1} {2}" -f $file, $e.Extent.StartLineNumber, $e.Message }'
+            '}'
+            'exit ([Math]::Min($bad, 1))'
+        )
+        $list = Join-Path $TestDrive 'parse.txt'
+        Set-Content -LiteralPath $list -Value $script:vmScripts -Encoding UTF8
+        $output = & $script:desktopShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $checker -List $list
+        $code = $LASTEXITCODE
+        ($output -join "`n") | Should -BeNullOrEmpty
+        $code | Should -Be 0
     }
 }

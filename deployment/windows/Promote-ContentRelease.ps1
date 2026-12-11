@@ -9,7 +9,8 @@ Run once, elevated, on CONTENTCLIENTWI. It implements the documented idle stop/s
 3. Writes "stopped" to the hand-off flag, then waits until the operator's SSH session has
    updated the application tree and written "ready <commit>" to the same flag.
 4. Removes the stop file, starts the managed pipeline task and confirms a new worker started.
-5. Retires the disabled legacy interactive tasks, exporting each definition first.
+5. Retires the disabled legacy interactive tasks, exporting each definition first (not with
+   -KeepLegacyTasks, which leaves them registered and disabled).
 6. Runs the focused acceptance probe under LAB\rr-pipeline$ through a one-time task and prints
    its summary (the report contains no secrets), then removes that task.
 
@@ -17,6 +18,9 @@ It never reads or changes .env, credentials, identities, ACLs or the backup task
 changes the pipeline's launch mode (live since the operator's activation on 2026-10-25).
 .PARAMETER PaidVoice
 Also synthesize one short licensed voice sample per configured provider (a few dozen characters).
+.PARAMETER KeepLegacyTasks
+Leave the legacy interactive tasks as they are: nothing is exported or unregistered. The default
+(without this switch) exports and unregisters each one that is present and Disabled.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -25,7 +29,8 @@ param(
     [Parameter(Mandatory)][string]$HandoffFlag,
     [int]$WaitMinutes = 60,
     [switch]$SkipProbe,
-    [switch]$PaidVoice
+    [switch]$PaidVoice,
+    [switch]$KeepLegacyTasks
 )
 $ErrorActionPreference = 'Stop'
 if ($env:COMPUTERNAME -ne 'CONTENTCLIENTWI') { throw 'Promotion is restricted to CONTENTCLIENTWI.' }
@@ -41,6 +46,30 @@ $stopFile = Join-Path $root 'control\Pipeline.stop'
 $stamp = [datetime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 
 function Write-Step($text) { Write-Host ("[{0:HH:mm:ss}] {1}" -f (Get-Date), $text) }
+
+function Invoke-ContentLegacyTaskRetirement {
+    # Step 5. Each legacy interactive task that is present and Disabled is exported, then unregistered; an enabled
+    # one is never touched. With -Keep nothing is exported or unregistered: the tasks stay as they are.
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Stamp,
+        [switch]$Keep
+    )
+    $rollback = Join-Path $Root "rollback\legacy-tasks-$Stamp"
+    foreach ($legacy in 'RelicAndRiddle-Production', 'RelicAndRiddle-ProductionBackup') {
+        $t = Get-ScheduledTask -TaskName $legacy -ErrorAction SilentlyContinue
+        if (-not $t) { Write-Step "$legacy is already retired."; continue }
+        if ($t.State -ne 'Disabled') { Write-Warning "$legacy is $($t.State), not Disabled; left in place."; continue }
+        if ($Keep) { Write-Step "$legacy is kept, still registered and Disabled (-KeepLegacyTasks)."; continue }
+        if ($PSCmdlet.ShouldProcess($legacy, 'Export and unregister the disabled legacy task')) {
+            New-Item -ItemType Directory -Path $rollback -Force | Out-Null
+            Export-ScheduledTask -TaskName $legacy | Set-Content -LiteralPath (Join-Path $rollback "$legacy.xml") -Encoding Unicode
+            Unregister-ScheduledTask -TaskName $legacy -Confirm:$false
+            Write-Step "$legacy retired (definition kept in $rollback)."
+        }
+    }
+}
 
 # 1. Idle check: no run may be producing (read-only).
 $check = @'
@@ -104,19 +133,9 @@ if ($PSCmdlet.ShouldProcess($task, 'Start the pipeline')) {
     if (-not $fresh) { Write-Warning 'No new worker record yet; check the pipeline logs before relying on it.' }
 }
 
-# 5. Retire the disabled legacy interactive tasks (export first; never an enabled one).
-$rollback = Join-Path $root "rollback\legacy-tasks-$stamp"
-foreach ($legacy in 'RelicAndRiddle-Production', 'RelicAndRiddle-ProductionBackup') {
-    $t = Get-ScheduledTask -TaskName $legacy -ErrorAction SilentlyContinue
-    if (-not $t) { Write-Step "$legacy is already retired."; continue }
-    if ($t.State -ne 'Disabled') { Write-Warning "$legacy is $($t.State), not Disabled; left in place."; continue }
-    if ($PSCmdlet.ShouldProcess($legacy, 'Export and unregister the disabled legacy task')) {
-        New-Item -ItemType Directory -Path $rollback -Force | Out-Null
-        Export-ScheduledTask -TaskName $legacy | Set-Content -LiteralPath (Join-Path $rollback "$legacy.xml") -Encoding Unicode
-        Unregister-ScheduledTask -TaskName $legacy -Confirm:$false
-        Write-Step "$legacy retired (definition kept in $rollback)."
-    }
-}
+# 5. Retire the disabled legacy interactive tasks (export first; never an enabled one). -KeepLegacyTasks
+#    leaves them registered and disabled.
+Invoke-ContentLegacyTaskRetirement -Root $root -Stamp $stamp -Keep:$KeepLegacyTasks
 
 # 6. Focused acceptance probe under the pipeline identity.
 if (-not $SkipProbe -and $PSCmdlet.ShouldProcess('LAB\rr-pipeline$', 'Run the focused acceptance probe')) {

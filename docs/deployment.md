@@ -153,7 +153,8 @@ idle stop/start: it refuses while a run is producing, stops the pipeline through
 stop file, waits for the operator's SSH session to update the tree (`ready <commit>` in the flag named by
 `-HandoffFlag`, the SSH profile's
 `<operator-home>\relic-promote.flag`), restarts the managed task, retires the disabled
-legacy tasks after exporting their definitions, and runs the focused probe under
+legacy tasks after exporting their definitions (`-KeepLegacyTasks` leaves them registered and disabled
+instead), and runs the focused probe under
 `LAB\rr-pipeline$` (`-PaidVoice` adds one short licensed voice sample per provider). During
 the wait the SSH session runs `deployment/windows/Update-ContentReleaseTree.ps1 -Commit <tag>`:
 it checks out the release, installs its hashed `requirements.lock` offline from the staged wheels

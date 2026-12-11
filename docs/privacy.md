@@ -10,7 +10,10 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 
 - the `settings` rows named `decision_reason:<run>`: the reason and any words the operator typed with a Reject or
   Regenerate (`src/improve.py:572-577`); the words typed with a Regenerate also go into the next run's prompts
-  (see the table below);
+  (see the table below). The same words are filed as a finding of that run (the `findings` table, kept 365 days;
+  `src/improve.py:574-575`), and an `/ask` about that run sends its findings with the question
+  (`src/probe.py:232-235`). The words typed with a Regenerate are also in the `regenerating:<run>` setting, cut
+  to 160 characters (`main.py:3080-3082`), and in `pipeline.log` (`main.py:915`);
 - the operator's `/issue` reports: the issues table and the files in `docs/issues` (`src/config.py:37`);
 - `approvals.decided_by`: the Telegram user id that decided a review (`src/db.py:1131`).
 
@@ -100,7 +103,7 @@ to the unpaid tier at all is the operator's decision; this section records what 
 | Facebook photo card: the one chosen photo at 768 px with its caption and the fact | The model chain, full chain | `FB_PHOTO_CARDS=true` (off by default) | `src/fb_photo_card.py:269-288` |
 | Illustration checks: the generated illustration, and beside it its reference photos, at 1024 px | Unpaid key, then the billed key | `GENERATIVE_GAP_FILLING=true` (the default), for a line no photo shows | `src/image_quarantine.py:276`, `:401` |
 | Illustration request: the prompt built from the fact sheet, and the reference photos of the subject (up to 1536 px) | Google's image model with the billed `GEMINI_API_KEY` only | `GENERATIVE_GAP_FILLING=true`, `GEMINI_API_KEY` set, and `MEDIA_MONTHLY_BUDGET_USD` above 0 with room for the request (the default is 0: nothing is sent; `src/config.py:217`) | `src/image_gen.py:259-274`, `:300-352`; the budget at `:316-321` |
-| AI motion: the opening still, cropped 9:16, with the motion prompt | Kling (`api-singapore.klingai.com`) with `KLING_API_KEY` | `KLING_API_KEY` set, `MOTION_MAX_CLIPS` above 0 (the default is 1; with 2 one more still goes) and `MEDIA_MONTHLY_BUDGET_USD` above 0 with room for the clip; on dry runs only with `MOTION_IN_DRY_RUNS=true` | `src/motion.py:187-192`, `:468-478` |
+| AI motion: the opening still, cropped 9:16, with the motion prompt | Kling (`api-singapore.klingai.com`) with `KLING_API_KEY` | `KLING_API_KEY` set, `MOTION_MAX_CLIPS` above 0 (the default is 1; with 2 one more still goes) and `MEDIA_MONTHLY_BUDGET_USD` above 0 with room for the clip; on dry runs only with `MOTION_IN_DRY_RUNS=true` or a run started with `--paid-motion` (`main.py:4632`, `:8818`) | `src/motion.py:187-192`, `:468-478` |
 | Scripts, their research material and fetched source text; fact sheets; trace and evidence checks | The model chain, full chain (a second check may go to Claude directly, on a model that did not write the draft) | Every run | `src/script_engine.py:160-166`, `src/fact_sheet.py:306-326`, `src/trace_check.py:235-402` |
 | The script (narration, captions, on-screen text, first comment) for the web-grounded second fact check | Anthropic Claude with web search first, whenever `ANTHROPIC_API_KEY` is set: on either engine and without `CLAUDE_FALLBACK` (never the model that wrote the draft). Google Gemini with `GEMINI_API_KEY` and Google Search after it, or alone when there is no Anthropic key | After the first fact check passes | `src/fact_checker.py:146-157`, `:127-143`, `src/gemini.py:102-103` |
 | Topic proposals | Google Gemini with `GEMINI_API_KEY` and Google Search (Claude with web search on `SCRIPT_ENGINE=claude`) | When a proposal round runs | `src/topic_proposer.py:109-155`, `src/gemini.py:102-103` |

@@ -182,7 +182,10 @@ it ("Production changed <file> differently from the release"): copy that file to
 there yet, restore the release's copy (`git checkout -- <file>`) and deploy again. The
 procedure never changes `.env`, identities, ACLs or the backup task, nor the posting mode:
 production keeps posting live. Rollback: the same procedure with the previous tag and `-Rollback`
-(`Update-ContentReleaseTree.ps1 -Commit <earlier tag> -Rollback`). The tag must be an ancestor of the running commit. A
+(`Update-ContentReleaseTree.ps1 -Commit <earlier tag> -Rollback`). The tag must be an ancestor of the running commit.
+`-Rollback` writes `ready` only when the earlier commit's own suite passes: for `b85bf5e`, what production ran
+before the first release, it cannot (seven tests of that commit fail today), so that rollback is done by hand until
+the operator has decided how the script should treat it (`docs/reviews/first-release-2026-12/INSTALL.md`, section 8). A
 release that has `requirements.lock` installs from it as above; a release from before the lock installs its
 `requirements.txt` the way it shipped (staged wheels, then PyPI). Without `-Rollback`, or for a commit that is not
 earlier, a release without the lock is refused (QF-76).
@@ -255,7 +258,8 @@ tag (a manual change) pauses automatic deployment until a release is installed a
 (Windows OpenSSH reaches the card through its agent; Git's bundled `ssh-keygen` does not),
 then push the tag. Only sign what passed the suite and the development test. To roll back, sign a
 new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock); for an
-emergency, the elevated procedure above with `-Rollback` still works.
+emergency, the elevated procedure above with `-Rollback` still works, with the one exception named there (a
+target whose own suite no longer passes).
 
 **Installation (once).**
 1. Apply lab plays 50, 51 and 54. They provide `LAB\rr-deploy$` and its rights; play 54 also grants it git, the operator's MinGit winget package.

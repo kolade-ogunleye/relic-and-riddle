@@ -5,11 +5,52 @@ elevated procedure (`deployment/windows/Promote-ContentRelease.ps1` and `Update-
 automatic deployer: production's tree is at `v1.0.0-rc78-14-gb85bf5e`, which is not a release tag, and the
 deployer pauses on such a tree (`Invoke-ContentReleaseDeployer.ps1:175-177`).
 
-Written from the scripts and `docs/deployment.md` as they are in this release. Nothing here was run on
-production. The commands were rehearsed on the development workstation under Windows PowerShell 5.1, on a scratch
-copy of the repository holding production's own files from the read-only sample of 8 November; section 14 records
-what was run and what came out. A step marked **UNVERIFIED** could not be confirmed there or from the code;
-section 12 lists each one with who can close it and how.
+Written from the scripts and `docs/deployment.md` as they are in this release. No step of it was run on
+production; the facts about the VM in section 2 were read there on 2026-12-11 without writing anything. The
+commands were rehearsed on the development workstation under Windows PowerShell 5.1, on a scratch copy of the
+repository holding production's own files from the read-only sample of 8 November; section 14 records what was
+run and what came out. A step marked **UNVERIFIED** could not be confirmed there or from the code; section 12
+lists each one with who can close it and how.
+
+## 0. First of all: both domain controllers up, and staying up
+
+**Do not open a window, and do not start the rehearsal of section 1, unless both of the lab's domain controllers
+are up and will stay up until the last step is done.** Check it before the window starts, not during it.
+
+What was seen on 2026-12-11 (by the lander, read-only; reported here, not reproduced by the writer):
+
+- Both domain controllers shut themselves down about an hour after each start. The cause is not proven; the lab's
+  documents say the servers run evaluation media.
+- While they are down, the jump host resolves no lab name and the VM refuses domain logins.
+- The managed tasks run as domain service accounts (`LAB\rr-pipeline$`, `LAB\rr-backup$`; AGENTS.md).
+
+Why this comes first: the window is 6 to 8 hours long by the estimate of section 3, far longer than an hour, and
+three things in it need the domain. What the operator would see if the controllers went down inside the window:
+
+| What | What happens | Basis |
+|---|---|---|
+| An SSH session that drops | It cannot be opened again until the controllers are back: no lab name resolves and the VM refuses the login. Whatever the session was doing has stopped (section 9, "The SSH session dropped"). The pipeline stays down, with the stop file in place, for as long as that takes | Seen on 2026-12-11 for new connections |
+| An SSH session that is already open | Whether it survives the controllers going down is **UNVERIFIED**. The suite itself asks nothing of the domain: it runs as a process of the logged-in user, every test blocks network connections (`tests/conftest.py:201-205`) and no test starts a scheduled task. So a session that stays open should finish steps 10 and 11 and write `ready`; that it does stay open is the unknown | Read from the code; the lander's rehearsal (section 14) runs inside an open session |
+| The elevated window | Whether it stays usable is **UNVERIFIED**: these notes do not know how the operator reaches it or under which account | Not known here |
+| The restart of the managed task (step 12) | `Start-ScheduledTask` starts `RelicAndRiddle-Production-Unattended`, which runs as `LAB\rr-pipeline$`. Whether Windows can start a task under a domain service account with no controller reachable is **UNVERIFIED**; do not count on it. The script waits 4 minutes for a new worker record, then prints `new worker recorded: False` with a warning and goes on (`Promote-ContentRelease.ps1:120-134`): it does not stop, and it has already removed the stop file | Read from the script |
+| The probe (step 12) | It registers and starts a one-time task as `LAB\rr-pipeline$` (`Promote-ContentRelease.ps1:140-167`); with no controller, expect the registration or the start to fail, or `The probe produced no report within 10 minutes`. **UNVERIFIED** | Read from the script |
+| The backup task | It runs as `LAB\rr-backup$`; the same unknown | AGENTS.md |
+
+So, before step 9 (and before the rehearsal's SSH session is opened):
+
+1. Both controllers are up. How that is checked, and what keeps them up for 8 hours or more when they have been
+   stopping after one, is the lab's own procedure and is **UNVERIFIED** here: these notes do not describe lab
+   internals. A new SSH session to the VM that opens shows only that a controller answered at that moment.
+2. The operator is satisfied that they will stay up for the whole window: the stop (step 9), the suite (step 11),
+   the restart and the probe (step 12) and the checks of section 7. If that cannot be said, do not open the
+   window: a pipeline that is stopped and cannot be restarted, behind a VM that cannot be logged in to, is the
+   worst state this procedure can reach.
+3. If they go down inside the window all the same: leave every open session open and let step 11 finish; bring
+   the controllers back by the lab's procedure; then look at what step 12 printed. If it printed
+   `new worker recorded: False`, read the pipeline's log and start the task again once the controllers are up
+   (elevated: `Start-ScheduledTask -TaskName 'RelicAndRiddle-Production-Unattended'`); the stop file is already
+   gone, so nothing else holds it. If the promotion window itself was lost, section 9, "The promotion window
+   timed out or was closed".
 
 Nothing in this procedure ships development's `.env`, database, usage counters, approvals or posting queue. Only
 the operator reads or edits production's `.env` (section 5); the application itself may add missing settings to
@@ -41,12 +82,35 @@ whether it passes with the VM's Python, Windows build, processors, ffmpeg, FriBi
 tests are already known to depend on files of the machine (steps 5 and 6); the rehearsal is how any other is
 found without a rolled-back window.
 
-**What it does not answer.**
+**What it does not answer. A pass here is not yet a pass in the window.** The run inside the window differs in
+these conditions:
+
+- **Production's `.env` on disk: the main thing the rehearsal cannot show.** The application always loads
+  `<tree>\.env` (`src/config.py:48-53`, `:94`); the rehearsal tree has none, as in CI. The fixtures blank the
+  credentials and reset 53 settings (`tests/conftest.py:98-122`, `:152-205`, `:215`, `:353`, `:429`); every other
+  line of production's `.env` that differs from the code's default reaches the tests. One such line is known to
+  fail three tests (`FONT_SIZE=72`, section 5). Section 5 has the required names-only step that removes or
+  neutralises the lines that can be found by name. **The class cannot be closed that way.** The only way to
+  close it before the window is to run this rehearsal a second time (or only then) with a copy of production's
+  `.env` in `$HOME\relic-rehearsal\tree`. The tests blank every credential and block every network connection
+  (`tests/conftest.py:152-205`), so the copy would be used for its settings only, and it is deleted with the
+  folder. Whether to make that copy is the operator's decision and nobody else's; without it, the first run of
+  the suite beside production's `.env` is step 11, with production down.
+- Production's other files under `tools\`. Closed here: the build block copies production's whole `tools` folder,
+  so the tests that run only where those files exist run in the rehearsal too
+  (`tests/test_qf90_third_party_notices.py:95-104` compares each present model file with its hash in
+  `tools/MANIFEST.json` and fails on a different copy; `tests/test_qf136_visual_critic.py:251-262` runs the face
+  model).
+- Production's untracked files in `assets`, `data` and `output`. Not in the rehearsal tree. One test reads every
+  `output/run_*/words.json` (`tests/test_lane_c_captions_cycle3.py:279-283`); the reviewer ran it on the 34 such
+  files of the production sample and it passed. Low risk, not closed.
 - Production's own records in the tree. The rehearsal tree is a clean checkout. Step 10 leaves the production
   tree in the same state for the tracked files; the files production has besides (photos, `.picture_text.json`)
   are not in the rehearsal tree. On the workstation, the 40 test files that walk those folders passed with the
   sample's files in place (section 14).
-- Production's `.env` on disk. The rehearsal tree has none, as in CI. The window's run has one beside it.
+- Variables of the SSH session. A `RELIC_`, `PIP_` or `PYTHON` variable set in one session and not the other
+  changes what runs (`RELIC_APP_ROOT` would point the rehearsal's configuration at the production tree,
+  `src/config.py:25`). The run block below and step 4 list their names; expect none.
 - The suite under `LAB\rr-pipeline$`. Both this run and the window's run are the operator's user.
 
 **What it needs.**
@@ -54,10 +118,12 @@ found without a rolled-back window.
   FriBiDi library). None of them stops the running pipeline.
 - An SSH session that stays open for the whole run (`ssh -o ServerAliveInterval=60`, a workstation that does not
   sleep). If the session drops, the run ends; nothing needs cleaning up, start the second block again.
-- Four test workers on the VM's 6 logical processors, beside the idle pipeline. Do not start a production run
+- Both domain controllers up for as long as the session is needed (section 0): a session that drops while they
+  are down cannot be opened again until they are back.
+- Four test workers on the VM's 10 logical processors, beside the idle pipeline. Do not start a production run
   while it runs. The VM's memory is **UNVERIFIED** (step 4 prints it); if a worker is killed for memory, the run
   fails and says so.
-- Disk, of the 19.6 GB free:
+- Disk, of the 18.9 GB free:
 
 | Item | Size | Basis |
 |---|---|---|
@@ -66,9 +132,9 @@ found without a rolled-back window.
 | The rehearsal clone's own repository (`--no-hardlinks`) | about 0.6 GB | The development repository is 0.5 GB packed; production's is **UNVERIFIED** (`git count-objects -vH`) |
 | The rehearsal checkout | 0.5 GB | Measured |
 | The rehearsal environment | 0.9 GB | Measured: 874 MB for the 111 wheels installed |
-| The copy of the map data and the model | 0.3 GB | `SR_HR.tif` is 233 MB, the outlines 17 MB, the model 67 MB |
+| The copy of production's `tools` folder, and the model | 0.3 GB or more | `SR_HR.tif` is 233 MB, the outlines 17 MB, the model 67 MB; what else production's `tools` holds is **UNVERIFIED** (the build block prints the size) |
 | The suite's temporary files (`$HOME\relic-rehearsal\tmp`) | **UNVERIFIED** | Not measured for a full run; the last line of the run block prints the folder's size and the free space |
-| **Total** | **about 3.8 GB plus the temporary files** | Leaves about 15 GB for them |
+| **Total** | **about 3.8 GB plus the rest of `tools` and the temporary files** | Leaves about 15 GB for them |
 
   Stop if step 4 shows less than 8 GB free.
 
@@ -87,10 +153,18 @@ $base = & $HOME\relic-and-riddle\.venv\Scripts\python.exe -c "import sys; print(
 & "$base\python.exe" -m venv $r\venv
 & $r\venv\Scripts\python.exe -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: --no-index --find-links $stage\wheels -r $r\tree\requirements.lock
 "hashed offline install: exit $LASTEXITCODE"
-New-Item -ItemType Directory -Force -Path $r\tree\tools\geo\relief, $r\tree\tools\models | Out-Null
-Copy-Item -Path $HOME\relic-and-riddle\tools\geo\*.geojson -Destination $r\tree\tools\geo
-Copy-Item -Path $HOME\relic-and-riddle\tools\geo\relief\*.tif -Destination $r\tree\tools\geo\relief
-Copy-Item -LiteralPath $stage\realesrgan_x4plus.onnx -Destination $r\tree\tools\models
+$from = (Resolve-Path -LiteralPath $HOME\relic-and-riddle\tools).Path
+$copied = 0
+foreach ($file in Get-ChildItem -LiteralPath $from -Recurse -File -Force) {
+    $to = Join-Path "$r\tree\tools" $file.FullName.Substring($from.Length + 1)
+    if (Test-Path -LiteralPath $to) { continue }               # a file the release ships stays as shipped
+    New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+    Copy-Item -LiteralPath $file.FullName -Destination $to
+    $copied += $file.Length
+}
+"copied from production's tools folder: {0:n2} GB" -f ($copied / 1GB)
+New-Item -ItemType Directory -Force -Path $r\tree\tools\models | Out-Null
+Copy-Item -LiteralPath $stage\realesrgan_x4plus.onnx -Destination $r\tree\tools\models -Force
 Get-FileHash $r\tree\tools\geo\*.geojson, $r\tree\tools\geo\relief\*.tif | Format-Table Hash, Path
 ```
 
@@ -98,15 +172,21 @@ Get-FileHash $r\tree\tools\geo\*.geojson, $r\tree\tools\geo\relief\*.tif | Forma
   makes real copies of the objects.
 - The environment is new and is filled from the staged wheels only, each checked against its hash: the same
   install the window does, into another folder. Expect `hashed offline install: exit 0`.
-- The map data is copied from the production tree (after step 5 it holds the marine files), so the suite runs on
-  production's map files. The last line prints their hashes: compare with step 5's list.
-- Nothing is copied from production's `.env`, database, `assets` or `data`.
+- Production's whole `tools` folder is copied (read-only on production), every file the release does not ship
+  itself: the map data (after step 5 it holds the marine files), the face model, the upscaler's files and
+  whatever else is there. So the suite runs on production's own files, as it will in the window. The model is
+  then placed from the stage, as the update script does (`Update-ContentReleaseTree.ps1:84-86`). The last line
+  prints the map files' hashes: compare with step 5's list.
+- Nothing is copied from production's `.env`, database, `assets`, `data` or `output`. A copy of `.env` is the
+  operator's own decision ("What it does not answer"); if he makes it, it goes to `$r\tree\.env` after this
+  block and before the run block, and nowhere else.
 
 **Run it.**
 
 ```powershell
 $r = "$HOME\relic-rehearsal"
 Set-Location $r\tree
+Get-ChildItem Env: | Where-Object { $_.Name -match '^(RELIC_|PIP_|PYTHON)' } | Select-Object Name    # expect no line
 $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
 $started = Get-Date
 & $r\venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -n 4 --basetemp $r\tmp 2>&1 | Tee-Object -FilePath $r\suite.log
@@ -120,22 +200,36 @@ Get-PSDrive C | Select-Object Used, Free
   `--basetemp` so the temporary files land in the rehearsal folder and can be measured and deleted.
 - Expect the last pytest line to read `... passed, ... skipped` with no `failed` or `error`, and `exit 0`.
 - Note the minutes. Section 3 and the `-WaitMinutes` of step 9 are planned from this figure.
+- If the third line prints a name, clear that variable first (`Remove-Item Env:<name>`) or use a new session:
+  the window's run must not differ from this one by a session variable.
 - If it fails: send the last 100 lines of `$HOME\relic-rehearsal\suite.log` to the lander. No window until the
   cause is understood.
 
 **What it writes.** Only `$HOME\relic-rehearsal`, and pip's and pytest's usual files in the user's profile and
 `%TEMP%`. It writes nothing into the production tree, its `.git`, its `.venv` or `ContentRuntime`. It reads from
-the production tree: the repository (to clone), the path of the base Python, and `tools\geo`.
+the production tree: the repository (to clone), the path of the base Python, and the `tools` folder.
 
 **Remove it** when the result is noted: `Remove-Item -Recurse -Force $HOME\relic-rehearsal`.
 
-**UNVERIFIED:** this section has not been run on the VM. Both blocks ran on the workstation under Windows
-PowerShell 5.1 against the scratch copy, the run block with one test file instead of the whole suite (section 14).
+**UNVERIFIED:** these two blocks have not been run on the VM as written. Both ran on the workstation under
+Windows PowerShell 5.1 against the scratch copy, the run block with two test files instead of the whole suite
+(section 14); the copy of the whole `tools` folder was run there on a made-up folder only.
+
+**A first rehearsal is being run by the lander (2026-12-11).** It is not these blocks to the letter: it is in the
+daily user's own folder on the VM, cloned from the public repository at `a4dd6caf`, with the hashed install taken
+from PyPI instead of a stage, a copy of production's whole `tools` folder plus the marine files, no `.env`, and
+it runs inside an open SSH session. Its result goes into section 14; until it is there, the suite's duration and
+result on the VM stay **UNVERIFIED**.
 
 ## 2. Production today (checked read-only on 2026-12-11)
 
-- Windows PowerShell 5.1 only, no PowerShell 7. Every command below is written for 5.1.
-- 6 logical processors. 19.6 GB free of 98.6 GB.
+- Windows PowerShell 5.1 only, no PowerShell 7. Every command below is written for 5.1. The execution policy is
+  `RemoteSigned`.
+- 10 logical processors (an earlier note said 6). 18.9 GB free of 98.6 GB.
+- Python 3.11.9 is the base interpreter. git 2.56.
+- The VM reaches `pypi.org` and `github.com`.
+- Production's git remote is a local bundle file, not a network address: the tree does not fetch from GitHub by
+  itself. Step 3 brings the release in from a bundle in the same way.
 - The scheduler is paused (`scheduler_paused=true`) and there is no open booking: reel 18 and story 19 were
   cancelled by the operator on 2026-12-11. 45 runs, the last on 6 November; 6 topics queued.
 - The tree is at `<previous-commit>` with 37 tracked files modified in place (asset credits and storyboards,
@@ -143,7 +237,9 @@ PowerShell 5.1 against the scratch copy, the run block with one test file instea
 - `.env` (names only were read): no `FACT_RECORD_KEY`, no `TELEGRAM_CLEAN_CHAT`, no `FB_TEXT_POSTS`,
   `FB_PHOTO_CARDS` or `TIKTOK_POSTS`. `AZURE_SPEECH_KEY` is set, and Azure rejects it (HTTP 401 at the pre-flight
   health check). `ELEVENLABS_VOICE_ID` is set; its value is not known. `YOUTUBE_SHORTS` is set.
-- `tools/geo` holds the 1:10m subunits and the 1:50m countries files and a relief folder. No marine file was seen.
+- `tools/geo` holds the two outline files (the 1:10m subunits and the 1:50m countries) and `SR_HR.tif`, and no
+  marine file. Their hashes were not compared (step 5 does).
+- The lab's two domain controllers stopped by themselves about an hour after each start (section 0).
 - Not known: whether the automatic deployer is installed, which launcher copy is in
   `C:\ProgramData\HNSHL\ContentRuntime\tools`, and whether the two legacy interactive tasks still exist (the daily
   user cannot read those folders or the tasks).
@@ -164,15 +260,19 @@ PowerShell 5.1 against the scratch copy, the run block with one test file instea
 How the suite time was estimated: `Update-ContentReleaseTree.ps1:91` runs the whole suite with `-n 4` and no time
 limit while the pipeline is stopped. CI run 48339159203 ran the same suite as 18 shard jobs of 16.8 to 32.3
 minutes each on 4 Linux workers, 414 minutes in all with set-up: about 6 hours of 4-worker time. One full run on
-the development workstation took 2 h 44 min, on a much faster machine. The VM runs Windows on 6 logical
-processors and has never run the suite, so plan 6 to 8 hours; the real figure is **UNVERIFIED** until the
-rehearsal of section 1. Step 9 sets the wait to 12 hours. A long wait costs nothing: the promotion continues as
-soon as the update writes `ready`.
+the development workstation took 2 h 44 min, on a much faster machine. The VM runs Windows on 10 logical
+processors (the suite uses 4 workers whatever the count) and had never run the suite when this was written, so
+plan 6 to 8 hours; the real figure is **UNVERIFIED** until the rehearsal's result is in section 14. Step 9 sets
+the wait to 12 hours. A long wait costs nothing: the promotion continues as soon as the update writes `ready`.
+Every hour of it is an hour the domain controllers must stay up (section 0).
 
 Disk inside the window: the stage and the second worktree are already counted in section 1. The install adds
 30 packages to production's environment and raises five (the release's packages alone take 0.9 GB installed,
-measured on the workstation; the old ones they replace are freed). The suite's temporary files go to `%TEMP%`;
-their size is the one the rehearsal measures.
+measured on the workstation; the old ones they replace are freed). The suite's temporary files go to
+`%TEMP%\pytest-of-<user>`; their size is the one the rehearsal measures. pytest keeps the last three runs there
+and removes older ones only when a new run starts, so after a failed window delete that folder before the next
+attempt (`Remove-Item -Recurse -Force $env:TEMP\pytest-of-$env:USERNAME`; pytest's default naming, not checked
+on the VM).
 
 ## 4. Before the window: stage the release
 
@@ -195,7 +295,7 @@ pip download --only-binary=:all: --platform win_amd64 --python-version 3.11 -d w
 Get-FileHash tools\models\realesrgan_x4plus.onnx                # 1DD781A70B7E849B473BF8CDB801F8CF1ABFC42438DE313048227691A854A3D3
 python scripts\fetch_marine.py                                  # only if tools\geo lacks the two marine files
 Get-FileHash tools\geo\ne_10m_geography_marine_polys.geojson, tools\geo\ne_50m_antarctic_ice_shelves_polys.geojson
-(Get-Command libfribidi-0.dll).Source | Get-FileHash             # 4C775E98B38991C93AFFAF71F088306B37FD2C0D94FF8A90C4906DB4669746C9
+Get-FileHash (Get-Command libfribidi-0.dll).Source               # 4C775E98B38991C93AFFAF71F088306B37FD2C0D94FF8A90C4906DB4669746C9
 ```
 
 Copy to `$HOME\relic-stage` on the VM: `rr-release.bundle`, the `wheels` folder, `requirements-b85bf5e.txt`,
@@ -221,7 +321,8 @@ Copy to `$HOME\relic-stage` on the VM: `rr-release.bundle`, the `wheels` folder,
 - **The FriBiDi library** is the file the development workstation uses (`docs/HANDOVER-design.md`, operator
   decision of 2026-11-05: `libfribidi-0.dll` 1.0.18 from MSYS2's UCRT64 package, on the user's `PATH`). Step 6
   says why it is needed and checks whether the VM already has one.
-- That the VM's Python is 3.11 is **UNVERIFIED**: step 4 checks it before the wheels are trusted.
+- The VM's base interpreter is Python 3.11.9 (read on 2026-12-11), which is what the wheels are downloaded for.
+  Step 4 prints the version of the environment's own interpreter before the wheels are trusted.
 - Changes: files in the operator's profile on the VM only. Verify: the six items are in `$HOME\relic-stage`.
 
 **Step 3. Bring the release's commits and scripts onto the VM (SSH session, no elevation).**
@@ -262,16 +363,31 @@ Get-ExecutionPolicy -List | Out-String
 & $python -m pip install --dry-run --quiet --disable-pip-version-check --no-index --find-links $stage\wheels -r $stage\requirements-b85bf5e.txt
 "the old pins from the stage: exit $LASTEXITCODE"
 (Get-FileHash $stage\realesrgan_x4plus.onnx).Hash      # 1DD781A70B7E849B473BF8CDB801F8CF1ABFC42438DE313048227691A854A3D3
+& $python -m pip freeze --disable-pip-version-check | Set-Content -LiteralPath $stage\freeze-before.txt -Encoding ASCII
+"packages recorded in freeze-before.txt: $(@(Get-Content $stage\freeze-before.txt).Count)"
+Get-ChildItem Env: | Where-Object { $_.Name -match '^(RELIC_|PIP_|PYTHON)' } | Select-Object Name    # names only; expect no line
 ```
 
-- Expect Python 3.11.x; at least 8 GB free; 131 wheels; both `exit 0` lines; the model hash of step 2.
+- Expect Python 3.11.x (3.11.9 was read as the base interpreter); at least 8 GB free (18.9 GB on 2026-12-11);
+  131 wheels; both `exit 0` lines; the model hash of step 2.
+- `freeze-before.txt` is the only exact record of production's packages as they are today. `<previous-commit>`'s
+  `requirements.txt` is not a full lock: installing "the old pins" from the stage resolves what it does not pin
+  to the versions staged on the day (the reviewer saw certifi, filelock and cachecontrol come out newer than
+  today's). So after either way back the environment is close to today's, not equal to it; compare a later
+  `pip freeze` with this file to see the difference.
+- The last line lists the names of session variables that would change what Python, pip or the application do.
+  Expect none. `RELIC_APP_ROOT` set for the user would point the rehearsal's configuration at the production
+  tree (`src/config.py:25`); a `PIP_` variable would change every install. If one is listed, find where it is
+  set before going on.
 - The two `pip install --dry-run` lines install nothing. The first fails if a wheel of the release is missing,
   has the wrong hash or does not fit this Python; the second fails if the old pins could not be installed from
   the stage alone. `--dry-run` needs pip 23.1 or later; the VM's pip version is **UNVERIFIED** (the second line
   prints it). With an older pip, compare the count with 131 and rely on the rehearsal of section 1, which does
   the hashed install for real into its own folder.
 - The execution policy must let a local script run (`RemoteSigned`, `Unrestricted` or `Bypass` in the effective
-  scope). If it is `Restricted` or `AllSigned`, say so before the window: the scripts are not signed.
+  scope). `RemoteSigned` was read on 2026-12-11 in the daily user's session. If it is `Restricted` or `AllSigned`,
+  say so before the window: the scripts are not signed. The elevated window may run under another account: run
+  `Get-ExecutionPolicy -List` there too before step 9 (**UNVERIFIED** for that session).
 
 Then check whether the VM reaches PyPI. Read-only: two HTTP `HEAD` requests and one index query by pip.
 
@@ -291,6 +407,8 @@ Set-Content -LiteralPath $HOME\relic-stage\pypi-route.txt -Value $route -Encodin
 
 - A route exists when the first two lines say `answered` (any HTTP status) and the third says `exit 0`.
   Otherwise there is none. The answer is kept in `$HOME\relic-stage\pypi-route.txt` for section 9.
+- On 2026-12-11 the VM reached `pypi.org` and `github.com`; `files.pythonhosted.org`, where the wheels
+  themselves come from, was not among the hosts reported, so run the block all the same.
 - This procedure does not depend on the answer: step 11 and the rollback make pip read the stage only. The
   answer decides what a failure does if those two lines are ever left out (section 9).
 
@@ -325,29 +443,44 @@ foreach ($path in ($want.Keys | Sort-Object)) {
   lists all five map files of that list. Expect five `ok` lines and `map files not as listed: 0`.
 - The code at `<previous-commit>` does not read the marine files (`git grep MARINE_FILE b85bf5e` finds
   nothing), so placing them early changes nothing for the running pipeline.
-- `MISSING tools/geo/relief/SR_HR.tif`: the old code reads only that file (`b85bf5e:src/geo.py:27`), so its
-  absence would mean production's maps are flat today. Stage `SR_HR.tif` from the workstation's `tools\geo\relief`
-  (233 MB, hash in the list) and copy it in, or the map tests skip and the first maps render flat.
-- `DIFFERENT` for an outline file: stop and tell the lander. The suite has not been run on other outline files.
-  That the VM's files match is **UNVERIFIED**.
+- `SR_HR.tif` and the two outline files were seen on the VM on 2026-12-11, and no marine file; so expect the
+  first loop to place two files and no `MISSING` line. Should `MISSING tools/geo/relief/SR_HR.tif` appear all the
+  same: the old code reads only that file (`b85bf5e:src/geo.py:27`); stage it from the workstation's
+  `tools\geo\relief` (233 MB, hash in the list) and copy it in, or the map tests skip and the first maps render
+  flat.
+- `DIFFERENT` for an outline file or the relief: stop and tell the lander. The suite has not been run on other
+  files. That the VM's three files have the listed hashes is **UNVERIFIED** (they were seen, not hashed).
 - Changes: two files added under `tools\geo` (gitignored). Time: seconds.
 
-**Step 6. FriBiDi for Pillow's text layout (SSH session to check, elevated window to place). Required.**
+**Step 6. FriBiDi for Pillow's text layout (SSH session to check, elevated window to place). Required: without
+the file in `ContentRuntime\bin` the window is not opened.**
 
 ```powershell
+Test-Path -LiteralPath 'C:\ProgramData\HNSHL\ContentRuntime\bin\libfribidi-0.dll'      # the condition: True
 $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
 & $HOME\relic-and-riddle\.venv\Scripts\python.exe -c "from PIL import features; print('raqm', features.check('raqm'), 'fribidi', features.version('fribidi'))"
 ```
 
-- Expect `raqm True fribidi 1.0.18` (or another 1.0 version). Then nothing more is needed in this step.
-- `raqm False`: Pillow found no FriBiDi library. This release lays out all text with Pillow's raqm engine
-  (`src/font_engine.py:383`), which loads `fribidi.dll`, `fribidi-0.dll` or `libfribidi-0.dll` at run time from
-  the `PATH`. Without it:
-  - `tests/test_raqm_layout_2026_11_05.py:10-12` fails, so the install is rolled back after the suite (found
-    while writing these notes; the same class of fault as the marine files, and CI's Windows job deselects one
-    test for the same missing library);
-  - production would draw its text with the basic layout, wider than what was reviewed, with a warning at each
-    run start (`main.warn_missing_raqm`, `main.py:279-291`).
+- **The condition is the first line: `True`.** The second check must then print `raqm True fribidi 1.0.18` (or
+  another 1.0 version). The second check alone is not enough: it prepends `ContentRuntime\bin` to the operator's
+  own `PATH`, so it prints `raqm True` also when Pillow found the library in some other folder of that `PATH`,
+  where the pipeline's worker will not find it. If the daily user cannot read that folder, `Test-Path` prints
+  `False` for a file that is there: run the line in the elevated window (**UNVERIFIED** which it is).
+- Why it is required. This release lays out all text with Pillow's raqm engine, which loads `fribidi.dll`,
+  `fribidi-0.dll` or `libfribidi-0.dll` at run time through the normal search for libraries, `PATH` included.
+  **Without the library the release does not start at all** (reproduced by the reviewer on the workstation with
+  the library's folder taken off the `PATH`):
+  - `import src.video_composer`, which `main.py:57` does when it is loaded, fails with
+    `KeyError: 'setting text direction, language or font features is not supported without libraqm'`
+    (`src/video_composer.py:587`, `:581`, `src/font_engine.py:101`). So the pipeline's worker does not start,
+    `main.py health` fails, and the warning written for this case (`main.warn_missing_raqm`,
+    `main.py:279-291`) is never reached. There is no fallback to a basic layout in this release. It fails closed
+    for content: no text is ever drawn with the wrong layout.
+  - Most of the suite fails when its tests are collected (every test that imports `main`;
+    `tests/test_raqm_layout_2026_11_05.py:5` among them), so the install is rolled back after the suite. CI's
+    Windows job cannot show this (its image lacks the library and one test is deselected for it).
+- `<previous-commit>` did not need it (nothing in its code, tests or documents names FriBiDi or raqm), so that
+  production runs today says nothing about whether the VM has the library.
 - To place it, in an elevated window:
 
   ```powershell
@@ -356,17 +489,25 @@ $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
   Copy-Item -LiteralPath $dll -Destination 'C:\ProgramData\HNSHL\ContentRuntime\bin'
   ```
 
-  Then run the check above again. `ContentRuntime\bin` is first on the `PATH` of the pipeline's worker
-  (`runtime/Start-ContentVmWorkload.ps1:37`), of the suite inside the window (`Update-ContentReleaseTree.ps1:90`)
-  and of the rehearsal, so one copy there serves all three.
+  Then run both checks above again. `ContentRuntime\bin` is first on the `PATH` of the pipeline's worker
+  (`runtime/Start-ContentVmWorkload.ps1:37`), of the suite inside the window (`Update-ContentReleaseTree.ps1:90`),
+  of the probe's task (`Promote-ContentRelease.ps1:145`) and of the rehearsal, so one copy there serves all four.
+- **It must be that folder.** The worker's `PATH` gets `ContentRuntime\bin` and nothing of the operator's. With
+  the library in another folder on the operator's `PATH` the suite would pass, `ready` would be written, the
+  promotion would restart the pipeline, and the worker could not be loaded. Nothing in the promotion catches
+  that: the probe has no layout check (`scripts/runtime_probe.py`) and "new worker recorded" is written by the
+  launcher, not by the application. The health check of section 7 is what would show it.
 - That folder belongs to the runtime the lab provisions. Whether the operator adds the file there himself or
-  through the lab's own automation is his to decide; **UNVERIFIED** here. Any other folder works for the suite if
-  it is put on `$env:PATH` in the SSH session before the rehearsal and before step 11, but then the pipeline's
-  worker still lacks it.
+  through the lab's own automation is his to decide; **UNVERIFIED** here. FriBiDi is LGPL-2.1-or-later: placing
+  it on the operator's own VM is use, not distribution; keeping the package's licence file beside it is good
+  practice.
 - The old code does not ask for raqm by name, but Pillow uses it by default when the library is found. So a
   process of the old code started after this step (a restart, a rollback) lays its text out slightly differently
-  from October's. The process running now is not affected, and nothing renders while the scheduler is paused.
-- Whether the VM has the library today is **UNVERIFIED** (the check above answers it).
+  from October's, and the old suite in a rollback also runs with raqm: the list of seven expected failures in
+  section 8 was measured on the workstation, which has the library, and never on the VM. The process running
+  now is not affected, and nothing renders while the scheduler is paused.
+- Whether the VM has the library today is **UNVERIFIED** (the check above answers it; the lander's rehearsal
+  notes it in section 14).
 
 **Step 7. List production's own files (SSH session, read-only).**
 
@@ -407,6 +548,9 @@ Set-Content -LiteralPath $stage\in-the-way.txt -Value $inTheWay
 - Expect `modified: 37`. Read the four lists in `$HOME\relic-stage`.
 - `keep.txt` and `untracked.txt`: production's own state (photo reviews, approvals, rebuilt fact sheets). Step 10
   keeps every one of them; nothing is discarded.
+- If `keep.txt` lists `data/music/library.json`, tell the lander before the window: the release changes that
+  file, and production's whole copy in `data\host` hides the release's version of it (`src/music.py:84-87`;
+  the run-start warning of step 10 names it).
 - `other.txt` and `in-the-way.txt` should be empty. A file there is of a kind this release does **not** read
   from `data\host` (see the table), or an untracked file the release adds that is not a pool record or fact
   sheet. Tell the lander which files before the window. Step 10 sets them aside in `$HOME\relic-stage\kept`,
@@ -437,6 +581,7 @@ not part of a production run.
   booked. The promotion script itself refuses only while a run is `producing`
   (`Promote-ContentRelease.ps1:78,92`); it does not look at approved runs or bookings, so this check is the
   operator's. The read-only list of section 8, item 1, shows the same from the database.
+- Both domain controllers are up and will stay up for the whole window (section 0). Without that, stop here.
 - A verified backup snapshot exists from after the last change (`docs/deployment.md`, "Recovery and rollback";
   `docs/backup.md`). The backup runs under `LAB\rr-backup$`; how the operator triggers and verifies one today is
   **UNVERIFIED** here. The backup task must not be running when the window opens.
@@ -461,21 +606,159 @@ private) so a rollback can restore them.
 | `ELEVENLABS_VOICE_ID` | Set to `Lw3t0NVPjUgkx9YLkoH0` | The narrator of `data/voice/voices.json`. Any other value fails every real run's pre-flight (`src/ops.py:241-242,247-252`, `src/narrator_manifest.py:50-67`). Set it explicitly rather than removing it: unset, this release uses the narrator, but the old code falls back to a different voice (`pNInz6obpgDQGcFmaJgB`), which matters after a rollback |
 | `YOUTUBE_SHORTS` | Leave as the operator wants it; it is set today | The default changed from `false` to `true` (`src/config.py:185`); a set value wins either way. Production posted Shorts in October, so it is probably `true` |
 | `FB_TEXT_POSTS`, `FB_PHOTO_CARDS`, `TIKTOK_POSTS` | Leave absent | They default to off (`src/config.py:541,548`, `tiktok_settings`); the new posting kinds stay off for the first release |
+| `FONT_SIZE` | **Required, before step 9: remove the line** (any `FONT_SIZE=` line whose value is not 80) | Two reasons. It fails the suite inside the window: with `FONT_SIZE=72` three tests of `tests/test_captions_c6.py` fail (the reviewer ran five caption test files: `83 passed` as they are, `3 failed, 80 passed` with it), and a failed suite rolls the install back after 6 to 8 hours. And it makes Reel captions draw at 72 px instead of the approved 80 (`src/config.py:807`, the warning at `main.py:451-453`; go-live list in `docs/HANDOVER-design.md`). 72 was the default until 2026-11-03, and the application writes its defaults into `.env` (last paragraph), so the line may be there without anyone having typed it |
+| Every other line the suite reads | **Required, before step 9: the names-only step below** | The same class as `FONT_SIZE`: finding B2 of the second fixes review |
 
-Three things to look at while the file is open: a `REEL_POST_TIMES` slot at 22:00 or later stops the
-application at import, even with TikTok off; a `TELEGRAM_TOPIC_*` value that is not a number does the same (both
-from the release review, minor); and a line `FONT_SIZE=72`, the caption size from before 2026-11-03, makes Reel
-captions draw at 72 px instead of the approved 80: remove it (`src/config.py:807`, the warning at
-`main.py:451-453`; from the go-live list in `docs/HANDOVER-design.md`).
+Two things to look at while the file is open: a `REEL_POST_TIMES` slot at 22:00 or later stops the application
+at import, even with TikTok off; a `TELEGRAM_TOPIC_*` value that is not a number does the same (both from the
+release review, minor).
 
 Verify: after step 12, the health check in section 7 passes. Whether the value of `ELEVENLABS_VOICE_ID` already
 matches is **UNVERIFIED** (only the operator can read it).
 
+### The lines the test suite reads (required, names only)
+
+The suite of step 11 runs in the production tree, beside production's `.env`, and the application loads that
+file whenever it is imported (`src/config.py:48-53`, `:94`; a line in `.env` and a real environment variable
+reach the code the same way, and a real variable wins). The test fixtures blank the credentials and reset 53
+settings to fixed values. **Every other setting, 153 names, is read by the tests as production has it.** Where a
+test expects the code's default and production's line says something else, the test fails, the suite fails and
+the install is rolled back. `FONT_SIZE=72` is the one case that was run; nobody has run the suite beside
+production's `.env`.
+
+How the 153 were found, at the release commit: every setting is read in `src/config.py` and nowhere else
+(`tests/test_settings_inventory.py` holds that), 209 names in all. The always-on fixtures of `tests/conftest.py`
+set 53 of them to fixed values: `default_licences` (`:98-122`), `no_real_services` (`:152-205`, with every name
+of `SecretMasker.SECRET_NAMES`, `src/ops.py:42`), `fact_record_key` (`:215`), `no_repo_writes` (`:353`) and
+`fresh_provider_state` (`:429`). Three more are set by a launcher and never in `.env` (`RELIC_APP_ROOT`,
+`RELIC_ENVIRONMENT`, `RELIC_WORKER_ATTEMPT`). The other 153:
+
+```text
+APPROVAL_TIMEOUT_SECONDS ARCHIVE_FILM_MAX_MB AZURE_SPEECH_REGION BACKUP_DATABASE_KEEP BACKUP_ENABLED
+BACKUP_KEY_FILE BACKUP_ONEDRIVE_DIR BACKUP_SNAPSHOT_KEEP BACKUP_SPOOL_DIR BACKUP_SYNC_FOLDER_FALLBACK
+BEAT_IMAGES_ENABLED BRAND_CONTACT CACHE_RETENTION_DAYS CALLOUTS_ENABLED CAPTION_NEAR_DUPLICATE CAROUSEL_DAYS
+CAROUSEL_GAP_HOURS CAROUSEL_MAX_AGE_DAYS CAROUSEL_PLAN_ATTEMPTS CAROUSEL_PLAN_RETRY_SECONDS CLAUDE_BUDGET_MODEL
+CLAUDE_FALLBACK_MODELS CLAUDE_MODEL CLAUDE_MONTHLY_BUDGET_USD COMMONS_DOWNLOAD_MAX_MB CONTENT_CAPTION_REUSE_DAYS
+CONTENT_FACT_REUSE_DAYS CREDIT_SHORT_SOURCE_LINKS DASHBOARD_POOL_COUNT_WAIT_SECONDS DEFAULT_TIMEZONE
+DETAIL_CROP_MIN_WIDTH ELEVENLABS_BASIC_FALLBACK_FORMAT ELEVENLABS_FALLBACK_FORMAT
+ELEVENLABS_FALLBACK_FORMAT_TIERS ELEVENLABS_FALLBACK_MODEL ELEVENLABS_MODEL ELEVENLABS_OUTPUT_FORMAT
+ELEVENLABS_SEED ELEVENLABS_SPEED ELEVENLABS_VOICE_ID ELEVENLABS_VOICE_RESERVE_CREDITS ENGAGEMENT_ASK_PLATFORMS
+FACE_PRIVACY_ENABLED FACE_PRIVACY_SKIN_THRESHOLD FACE_VERIFY_CLOUD FACE_VERIFY_CLOUD_AMBIGUOUS FB_PHOTO_CARDS
+FB_PHOTO_CARD_DAYS FB_TEXT_POSTS FB_TEXT_POST_DAYS FB_TEXT_POST_TIME FONT_NAME FONT_SIZE FOOTAGE_ENABLED
+FOOTAGE_MAX_MB FOOTAGE_MAX_SHARE FREE_CHECKER_MODEL FREE_WRITER_MODEL GEMINI_MODEL GENERATIVE_GAP_FILLING
+GROQ_MODEL HEARTBEAT_TIME IMAGE_GEN_API IMAGE_GEN_CANDIDATES IMAGE_GEN_COST_USD IMAGE_GEN_IMAGE_SIZE
+IMAGE_GEN_LONGFORM_SECONDS IMAGE_GEN_MAX_CALLS_PER_RUN IMAGE_GEN_MAX_LONGFORM IMAGE_GEN_MAX_RUNTIME_SHARE
+IMAGE_GEN_MIN_SHARPNESS IMAGE_GEN_MIN_SHOT_SECONDS IMAGE_GEN_MODEL IMAGE_GEN_REFERENCE_MAX
+IMAGE_GEN_REFERENCE_MIN_CONFIDENCE IMAGE_GEN_REMOTE_REFERENCES IMAGE_GEN_REQUIRE_OCR IMAGE_GEN_SHOW_MIN_SIDE
+IMAGE_GEN_TIMEOUT LAYOUT_IDLE_MINUTES LAYOUT_REPOST_FORCE_HOURS LAYOUT_REPOST_IDLE_HOURS LIGHT_TASK_MODELS
+MAX_GAP_IMAGES_PER_RUN META_GRAPH_VERSION META_IG_ACCOUNT_ID META_IS_AI_GENERATED META_PAGE_ID
+MINOR_FINDINGS_BLOCK_RELEASE MOTION_MAX_CLIPS MUSEUM_ARTIC_ENABLED MUSEUM_LINE_SEARCH MUSEUM_LOC_ENABLED
+MUSEUM_OPENVERSE_ENABLED MUSIC_FETCH_PER_MOOD MUSIC_PREFER NARRATOR_PITCH NARRATOR_RATE NARRATOR_VOICE
+ONEDRIVE_BACKUP_PATH ONEDRIVE_CLIENT_ID ONEDRIVE_SCOPE ONEDRIVE_TOKEN_CACHE ONNX_DML_DEVICE OPENAI_MODEL
+PHOTO_LOAD_MEMO_MB PHOTO_REUSE_DAYS PICTURE_CASCADE PICTURE_VISION_CHECK POST_SCHEDULING POST_TIMEZONE
+PUSH_ALERT_SECONDS QUOTE_CARDS_ENABLED REALESRGAN_BIN REEL_POST_TIMES RELIC_STRICT_TOPICS RENDER_ENCODING_SLOTS
+REVIEW_APPROVE_UNDO_LEAD_MINUTES REVIEW_UNDO_MINUTES RR_CAPTION_REEL_MEASURE RR_PLATE_FORM
+RUN_DEADLINE_GRACE_MINUTES RUN_DEADLINE_MINUTES SCENE_PLAN_ATTEMPTS SCHEDULE_DAILY_RUN_TIME SECOND_CHECK_ENABLED
+SECOND_CHECK_ESCALATION_MODEL SECOND_CHECK_MODELS SENSITIVE_TOPIC_GAP_DAYS SFX_BUS_CEILING_DBFS SFX_PEAK_DBFS
+STILL_VISION_CHECK STORY_DELAY_MINUTES TELEGRAM_CARDS_V2 TELEGRAM_TOPIC_INFO TELEGRAM_TOPIC_NEEDS
+TELEGRAM_TOPIC_REVIEWS TELEGRAM_TOPIC_RUNS TELEGRAM_TOPIC_STUDIO TIKTOK_OFFSET_MINUTES TIKTOK_PRIVACY_LEVEL
+TOPIC_MIN_AUTHORITATIVE_IMAGES TOPIC_NIGHTLY_PROPOSALS TOPIC_PROPOSAL_TIME TOPIC_QUEUE_FLOOR
+TOPIC_RESEARCH_RUNS_PER_WEEK UPLOAD_POST_BASE_URL UPLOAD_POST_FACEBOOK_PAGE_ID UPLOAD_POST_USER
+VOICE_DURATION_CEILING VOICE_PREFER YOUTUBE_PRIVACY YOUTUBE_SHORTS_PRIVACY
+```
+
+Which of them a test depends on was not traced name by name: the tests reach the settings through the code they
+exercise, not by name. Three of the names have a default that changed since `<previous-commit>`:
+`FONT_SIZE` (72 to 80; fails three tests), `APPROVAL_TIMEOUT_SECONDS` (3600 to 43200; an old line is raised to
+the new floor by the code, `src/config.py:390`, so it is harmless) and `YOUTUBE_SHORTS` (reset by the fixtures).
+
+**Step A. List the lines the suite can see (SSH session, after step 3; names only).** The block compares each
+line of production's `.env` with the release's own `.env.example` on the VM and prints names, never a value.
+
+```powershell
+function Read-SettingLines([string]$Path) {
+    # As the application reads the file (src/config.py:71-91): the first line of a name wins.
+    $found = [ordered]@{}
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $line = $line.Trim()
+        if (-not $line -or $line.StartsWith('#') -or $line -notmatch '=') { continue }
+        $name, $value = $line -split '=', 2
+        $name = ($name.Trim() -replace '^export\s+', '').Trim()
+        $value = $value.Trim()
+        if ($value.Length -ge 2 -and $value[0] -eq $value[-1] -and ($value[0] -eq "'" -or $value[0] -eq '"')) { $value = $value.Substring(1, $value.Length - 2) }
+        elseif ($value -match '^(.*?)[ \t]#') { $value = $Matches[1].Trim() }
+        if (-not $found.Contains($name)) { $found[$name] = $value }
+    }
+    $found
+}
+$reset = -split @'
+ANTHROPIC_API_KEY AZURE_SPEECH_KEY AZURE_SPEECH_TIER BACKUP_STATUS_FILE BACKUP_TRANSPORT
+BEAT_IMAGES_ALLOW_SHARE_ALIKE BOT_RUNS_DRY CLAUDE_FALLBACK COMMONS_CONTACT ELEVENLABS_API_KEY
+ELEVENLABS_IN_DRY_RUNS EUROPEANA_API_KEY FACT_RECORD_KEY FLICKR_API_KEY FREE_LIGHT_MODEL FREE_TIER_HEAVY
+GEMINI_API_KEY GEMINI_FREE_API_KEY GEMINI_FREE_API_KEY_SPARE GEMINI_SPARE_KEY_PERMITTED GROQ_API_KEY
+GROQ_LIGHT_FALLBACK HEALTHCHECK_PING_URL IMAGES_ALLOW_SHARE_ALIKE KLING_API_KEY LOOP_FOLLOW_OVERLAY
+MEDIA_MONTHLY_BUDGET_USD META_ACCESS_TOKEN META_PAGE_ACCESS_TOKEN MONETISED_PLATFORMS MOTION_IN_DRY_RUNS
+OPENAI_API_KEY OPENAI_FALLBACK OPENAI_MONTHLY_BUDGET_USD PAID_FALLBACK_HEAVY_MONTHLY_USD
+PAID_FALLBACK_LIGHT_MONTHLY_USD PICTURE_CHECK_RETRY_SECONDS SCENE_PLAN_RETRY_SECONDS SCRIPT_ENGINE
+SMITHSONIAN_API_KEY SPEECH_SPEEDUP_MAX TELEGRAM_APPROVER_IDS TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
+TELEGRAM_CLEAN_CHAT TIKTOK_POSTS UPLOAD_POST_API_KEY VIDEO_FORMATS VOICE_REQUIRE_LICENSED
+YOUTUBE_ANALYTICS_CLIENT_ID YOUTUBE_ANALYTICS_CLIENT_SECRET YOUTUBE_ANALYTICS_REFRESH_TOKEN YOUTUBE_SHORTS
+'@
+$mine = Read-SettingLines "$HOME\relic-and-riddle\.env"
+$template = Read-SettingLines "$HOME\relic-release\.env.example"
+$template['CLAUDE_BUDGET_MODEL'] = ''                  # the one setting whose template value is not the code's default
+# Names for which the template holds a placeholder, not a default (the pattern of src/env_sync.py:34).
+$noDefault = '^CLAUDE_BUDGET_MODEL$|(KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_IDS|WEBHOOK|USER|EMAIL|PHONE|COOKIE|DSN|URL|CONTACT)$'
+$same = 0; $fixed = 0; $seen = 0
+foreach ($name in $mine.Keys) {
+    if ($reset -contains $name) { $fixed++; continue }
+    if ($template.Contains($name) -and ([string]$mine[$name]) -ieq ([string]$template[$name])) { $same++; continue }
+    $seen++
+    $why = if (-not $template.Contains($name)) { 'not in the release template; cannot be hidden in step 11' }
+           elseif (-not $template[$name] -or $template[$name] -like 'your_*' -or $name -match $noDefault) { 'the template holds no default for it; cannot be hidden in step 11' }
+           else { 'differs from the release default; can be hidden in step 11' }
+    "{0,-36} {1}" -f $name, $why
+}
+"lines the suite reads as production has them: $seen (same as the release default: $same; reset by the test fixtures: $fixed)"
+```
+
+- It prints one line per name and a count. It reads values on the VM to compare them and prints none.
+- A name the block prints is a line of production's `.env` that the fixtures do not reset and that does not say
+  what the release's template says. `not in the release template`: the template has no line for it (a setting
+  documented only in a comment there, or a name the release does not know). `the template holds no default`:
+  the name is an account name, an address or a key, for which the template holds a placeholder or nothing.
+- The comparison is by text. A value written differently from the template (`0.4` for `0.40`) is printed
+  although it means the same: that errs on the safe side.
+- Limits, plainly. (1) The template's value was compared with the code's default on the workstation for the
+  names the code exposes under the same name (`src/env_sync.py:105-123`); `DEFAULT_TIMEZONE` and
+  `SCHEDULE_DAILY_RUN_TIME` were compared by reading `src/config.py:499-500`. (2) "Reset by the fixtures" means
+  the fixture sets `src.config.<NAME>`; a module that copied the value when it was imported keeps production's,
+  and only a few such copies are reset too. So a line among the 53 is very probably harmless, not proven
+  harmless.
+
+**Step B. For every name printed, one of three (operator).**
+
+| Case | What to do | Effect |
+|---|---|---|
+| The line is a leftover: an old default the application wrote into `.env` itself, or a value nobody wants any more (`FONT_SIZE` is this case) | Remove the line, before step 9 | The release's default applies, to the suite and to production |
+| Production needs the line (its posting times, its models) and step A says `can be hidden in step 11` | Leave the line. In step 11, put the name in `$neutral`: for that session only, a real variable with the release's default hides the line from the suite (`src/config.py:48-53`). The pipeline's worker is started by the managed task and never sees the variable | The suite reads the default, as in CI; production reads its own line |
+| Production needs the line and step A says `cannot be hidden in step 11` (its page and account names, a setting with an empty default) | It cannot be hidden this way: the template holds no default to set, and Windows PowerShell cannot set an empty variable. Leave the line and tell the lander the name | The suite reads production's value. Known open risk |
+
+Run step A again after the edits. What it still prints is what step 11 must neutralise or accept.
+
+**What this step does not do.** It removes the lines that can be found by name. It does not show that the suite
+passes beside what is left: a session variable equal to the default was checked to win over a made-up `.env`
+line (section 14), not run against the whole suite, and the lines of the third case stay visible. **The class
+can be closed only by running the suite beside a copy of production's `.env` before the window** (section 1,
+"What it does not answer"). Making that copy is the operator's decision. A switch that makes the suite ignore
+`.env` would be the lasting fix; it is a code change for a later release, not part of this install.
+
 The application also writes this file, once: at each start the daemon adds settings that are missing, each with
 the value the code already uses, after making a backup copy (`src/env_sync.py:225-250`; the old code has the same
 module). It adds only non-secret names and changes no existing line. If the pipeline account cannot write the
-file it says so and changes nothing. One effect to know: today's defaults (for example `FB_TEXT_POSTS=false`)
-become lines in production's `.env`.
+file it says so and changes nothing. Two effects to know: today's defaults (for example `FB_TEXT_POSTS=false`)
+become lines in production's `.env`; and a default written this way by older code stays as a line when the
+code's default changes later, which is how a line like `FONT_SIZE=72` can be there (the step above).
 
 ## 6. The window
 
@@ -503,7 +786,9 @@ Add `-KeepLegacyTasks` to the line if that is the decision of section 11.
   managed task to stop; writes `stopped <time>` to the flag; then waits. While the stop file exists an installed
   deployer does nothing (`Invoke-ContentReleaseDeployer.ps1:150`).
 - Verify: the window prints `Pipeline stopped.` and `Waiting up to 720 min ...`. Leave it open.
-- Whether the VM's execution policy lets the script run as written is **UNVERIFIED** until step 4 has printed it.
+- The execution policy read in the daily user's session is `RemoteSigned`, which lets a local unsigned script
+  run. Whether the elevated window has the same effective policy is **UNVERIFIED** (step 4).
+- From here until step 12 has finished, the domain controllers must stay up (section 0).
 
 **Step 10. SSH session: move production's own files to `data\host`.**
 
@@ -580,27 +865,61 @@ foreach ($list in 'keep.txt', 'untracked.txt') {
 
 **Step 11. SSH session: update the tree.**
 
+First, in the same session, hide from the suite the `.env` lines production keeps (section 5, step B). Type the
+names into the first line; with none, the block does nothing:
+
+```powershell
+$neutral = @()                                         # for example @('REEL_POST_TIMES', 'POST_TIMEZONE')
+$template = @{}
+foreach ($line in Get-Content -LiteralPath $HOME\relic-release\.env.example) {
+    if ($line -match '^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)(\s+#.*)?\s*$' -and -not $template.ContainsKey($Matches[1])) {
+        $template[$Matches[1]] = $Matches[2].Trim('"').Trim("'")
+    }
+}
+$noDefault = '^CLAUDE_BUDGET_MODEL$|(KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_IDS|WEBHOOK|USER|EMAIL|PHONE|COOKIE|DSN|URL|CONTACT)$'
+foreach ($name in $neutral) {
+    if (-not $template[$name] -or $template[$name] -like 'your_*' -or $name -match $noDefault) { Write-Warning "$name cannot be hidden (the template holds no default for it): the suite reads production's line"; continue }
+    Set-Item -LiteralPath "Env:$name" -Value $template[$name]
+    "for this session only, the suite reads the release default of $name"
+}
+```
+
+Then:
+
 ```powershell
 $env:PIP_NO_INDEX = '1'                                # every pip call of this session reads the stage only,
 $env:PIP_FIND_LINKS = "$HOME\relic-stage\wheels"       # the script's own failure path included (section 9)
 & $HOME\relic-release\deployment\windows\Update-ContentReleaseTree.ps1 -Commit <release-commit>
 ```
 
-- The first two lines make every pip call of this session read the staged wheels and nothing else. The script's
-  own install already does (`Update-ContentReleaseTree.ps1:69-70`); its failure path does not (`:96-101`), and
-  with these lines it reinstalls the old pins from the stage instead of from PyPI (rehearsed, section 14).
+When the script has ended, whatever the result, clear the variables of the first block, so that nothing run
+later in this session (the health check, a rollback's suite) inherits them:
+
+```powershell
+foreach ($name in $neutral) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+```
+
+- The first block changes nothing on disk and nothing for the pipeline: the variables live in this SSH session
+  and in what it starts (the script, pytest and its workers).
+- The first two lines of the second block make every pip call of this session read the staged wheels and nothing
+  else. The script's own install already does (`Update-ContentReleaseTree.ps1:69-70`); its failure path does not
+  (`:96-101`), and with these lines it reinstalls the old pins from the stage instead of from PyPI (rehearsed,
+  section 14).
 - Run the script from the second worktree, so it is not replaced under itself by the checkout.
 - Keep this session alive for the whole run (for example `ssh -o ServerAliveInterval=60`, and a machine that
   does not sleep). If the session drops, the update stops where it was and no `ready` is written; see section 9.
+  With the domain controllers down, a dropped session cannot be opened again (section 0).
 - What it does, in order: refuses unless the flag says `stopped` (`:42`); checks production's files again
   (`:58-64`; after step 10 none is modified); checks out `<release-commit>` detached (`:65`); installs
   `requirements.lock` offline with every hash checked (`:68-71`); copies the model and checks its SHA-256
   (`:84-88`); runs `pytest -q -p no:cacheprovider -n 4` (`:91`), 6 to 8 hours by the estimate; writes
   `ready <release-commit>` (`:92`).
 - The suite runs as the operator's user with production's `.env` on disk. The tests blank real credentials and
-  use their own signing key (`tests/conftest.py`). Whether the whole suite passes on the VM is **UNVERIFIED**
-  until the rehearsal of section 1: it has never run there, CI runs only a subset on Windows, and one test is
-  deselected in CI's Windows job because the image lacks a FriBiDi DLL.
+  use their own signing key (`tests/conftest.py`); every other line of `.env` reaches them (section 5). Whether
+  the whole suite passes on the VM is **UNVERIFIED** until the rehearsal's result is in section 14, and whether
+  it passes beside production's `.env` is **UNVERIFIED** until it has been run beside a copy of it (section 1)
+  or here. CI runs only a subset on Windows, and one test is deselected in CI's Windows job because the image
+  lacks a FriBiDi DLL.
 - If anything fails, the script returns the tree to `<previous-commit>`, reinstalls that commit's
   `requirements.txt` (from the stage, because of the first two lines; the result is not checked by the script),
   writes `ready <previous-commit>` and exits 1. The promotion then restarts production on the old version **by
@@ -610,7 +929,10 @@ $env:PIP_FIND_LINKS = "$HOME\relic-stage\wheels"       # the script's own failur
 **Step 12. Elevated window: the promotion finishes by itself.**
 
 - It removes the stop file, starts `RelicAndRiddle-Production-Unattended` and waits up to 4 minutes for a new
-  worker record (`:120-134`). Expect `new worker recorded: True`.
+  worker record (`:120-134`). Expect `new worker recorded: True`. `False` comes with a warning and the script
+  goes on: read the pipeline's log. The record is written by the launcher, so `True` does not yet say that the
+  application could be loaded (step 6); the health check of section 7 does. The task runs as a domain service
+  account: with the domain controllers down its start is **UNVERIFIED** (section 0).
 - Legacy tasks (`:136-138`, the function at `:50-70`): without `-KeepLegacyTasks` it exports and unregisters each
   of the two legacy interactive tasks that is present and `Disabled` (definitions kept under
   `rollback\legacy-tasks-<time>`); with the switch it leaves them registered and disabled and says so. A task
@@ -651,7 +973,25 @@ topic), choose the topic, and start one run on it by hand. Read its review card 
 approval: the off-subject gate is word matching, and the first approval is also the first real booking and
 upload on this code. When to resume the scheduler, and any post, are the operator's own decisions.
 
-Run these checks first:
+Run the health check before anything else (SSH session). It fails at once, at import, if the FriBiDi library of
+step 6 is not where the worker looks for it:
+
+```powershell
+powershell -NoProfile -Command '$env:RELIC_ENVIRONMENT = ''production''; $env:PATH = ''C:\ProgramData\HNSHL\ContentRuntime\bin;'' + $env:PATH; Set-Location $HOME\relic-and-riddle; .\.venv\Scripts\python.exe main.py health --live; exit $LASTEXITCODE'
+"health check: exit $LASTEXITCODE"
+```
+
+- Expect every required line to pass and `health check: exit 0`. It makes light real calls and generates nothing
+  (`src/ops.py:296-299`). It runs as the operator's user; the probe in step 12 is the check under the pipeline
+  identity.
+- It runs in a child process on purpose: `RELIC_ENVIRONMENT` is set there and is gone when it ends, so a suite
+  run later in this session (step 11 again, a rollback's suite) does not inherit it. What that variable does to
+  the suite was not measured. The child still inherits this session's other variables: clear the ones of step 11
+  first (the `Remove-Item` line there).
+- A traceback ending in `not supported without libraqm`: the library is missing from `ContentRuntime\bin`
+  (step 6), and the worker cannot be loaded either. Place the file, then start the task again.
+
+Then these checks:
 
 | Check | Command or place | Expect |
 |---|---|---|
@@ -659,8 +999,7 @@ Run these checks first:
 | Production's files kept | SSH: `git -C $HOME\relic-and-riddle status --porcelain --untracked-files=no` | No line: no tracked file is modified. Every file of `keep.txt` and `untracked.txt` exists under `data\host` |
 | Bot identity | The production chat: the dashboard or `/status` | The reply comes from `@relicandriddle_bot` (8837268021), never the development bot; the masthead says 📡 LIVE posting. The launcher checks the token's bot id against `launch.json` before it starts the worker (`runtime/content_runtime.py:111,155-167,188`) and the application exits with code 2 on another environment's bot (`src/bot_identity.py`) |
 | One bot pair | Elevated window: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" \| Select-Object ProcessId, ParentProcessId, CommandLine` | Exactly one worker for `content_runtime.py pipeline`: the virtual environment's `python.exe` and the interpreter it starts. The exact shape on the VM is **UNVERIFIED** |
-| Health check | SSH, application tree: `$env:RELIC_ENVIRONMENT = 'production'; $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH; .\.venv\Scripts\python.exe main.py health --live` | Every required line passes and the exit code is 0. It makes light real calls and generates nothing (`src/ops.py:296-299`). It runs as the operator's user; the probe in step 12 is the check under the pipeline identity |
-| Start-up log | The pipeline's log for the new worker | No traceback; no `FACT_RECORD_KEY is not set`; no `Map data missing`; at the first run, no `raqm text layout is unavailable`; the run-start warning about hidden committed files of step 10 is expected |
+| Start-up log | The pipeline's log for the new worker | The worker stays up; no traceback; no `not supported without libraqm`; no `FACT_RECORD_KEY is not set`; no `Map data missing`; at the first run, no `raqm text layout is unavailable`; the run-start warning about hidden committed files of step 10 is expected |
 | Scheduler | The production bot's dashboard | Still paused |
 | Deployer | Elevated window: the `Get-ScheduledTask` line of step 8 | `RelicAndRiddle-ReleaseDeployer-Unattended` absent or `Disabled` |
 
@@ -684,6 +1023,25 @@ is no longer wanted.
 The target is `<previous-commit>` (`b85bf5ed3de5cf3b17c496b2bb998c9b028bdcad`), **not** the tag `v1.0.0-rc78`
 (`2c71d8d3`): the tag is 14 commits behind what production ran and would drop them.
 
+**How to roll back is an open operator decision.** `Update-ContentReleaseTree.ps1 -Rollback` cannot finish for
+this target (item 3 says why). The reviewer set out four ways:
+
+| Option | What it keeps | What it costs |
+|---|---|---|
+| A. The rollback by hand of this section | No script change; rehearsed twice (by the builder, and the file part by the reviewer) | No automatic gate; a dozen typed lines under pressure; the old suite informs only |
+| B. A script change: `-Rollback` accepts a file of known failing tests and passes when the old suite fails in no other test | The gate that matters (nothing new is broken), the script's own failure path, one command | A change to the install script that needs its own tests and review before the window; the list must be measured in the VM's conditions |
+| C. A script change: `-Rollback` skips the old commit's suite and runs only the import and health checks | Simple | Drops the suite as a gate for every later rollback too; the weakest |
+| D. No rollback to `<previous-commit>`: on trouble stay on the release with the scheduler paused and fix forward | Nothing to build | Acceptable only if a paused production is acceptable for as long as a fix takes |
+
+The reviewer's recommendation: **A for this install**, because it exists, is rehearsed, and a rollback is needed
+at most once; **B before the automatic deployer is ever enabled**, because a rollback that cannot finish is a
+standing defect of the script; not C. Weakening an install check (B or C) is the operator's to ask for. **These
+notes follow A**, with the files put back before `ready` is written. If the operator chooses otherwise, this
+section is rewritten first.
+
+Use an SSH session in which the variables of step 11's first block are cleared (the `Remove-Item` line there),
+or a new one: the old suite must not inherit them.
+
 **Item 1. First: list every open booking and decide each one (finding F2).** The release keeps a booking it is
 holding as `pending`, with the reason only in its detail (`main.py:5487-5497`). The old code reads that row as
 an ordinary pending Reel and posts it at its slot with the old checks only: no card binding, no fact
@@ -697,8 +1055,12 @@ db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
 print("bookings by status:", db.execute("SELECT status, COUNT(*) FROM scheduled_posts GROUP BY status").fetchall())
 rows = db.execute("SELECT id, kind, run_id, status, due_at, substr(coalesce(detail_json, ''), 1, 200) FROM scheduled_posts "
                   "WHERE status NOT IN ('posted', 'published', 'cancelled', 'expired') ORDER BY id").fetchall()
+other = [row for row in rows if row[3] not in ('pending', 'waiting')]
+rows = [row for row in rows if row[3] in ('pending', 'waiting')]
 for row in rows:
     print("booking", *row, sep=" | ")
+for row in other:
+    print("for information, not acted on by the old code", *row, sep=" | ")
 runs = db.execute("SELECT run_id, topic_id, status FROM runs WHERE status IN ('scheduled', 'approved', 'pending_approval', "
                   "'producing', 'publishing', 'publish_unknown') ORDER BY created_at").fetchall()
 for row in runs:
@@ -716,7 +1078,10 @@ cancelled on 2026-12-11), or let it post on the release first and roll back afte
 line is a run that is not finished (an open review, a run being made): finish it or decide its review first, so
 the old code starts with nothing to resume. Run the block again: go on only when it ends with
 `open bookings: 0 - runs not finished: 0`. Today it would print that; it matters once production has booked
-anything on the release.
+anything on the release. The count is of `pending` and `waiting` bookings, the two the old code acts on by
+itself (`b85bf5e:main.py:1426-1457`, `b85bf5e:src/db.py:852`). A booking in another state (`failed`,
+`unknown`) is printed as `for information` and does not hold the rollback: look at it, it needs no action for
+the old code to be safe.
 
 **Item 2.** Elevated window: the promotion line of step 9 with the script from the stage
 (`'<operator-home>\relic-stage\scripts\Promote-ContentRelease.ps1'`), `-WaitMinutes 120`, and the same
@@ -728,9 +1093,9 @@ ended `7 failed, 2457 passed, 13 skipped` and the script returned the tree to th
 `ready <release-commit>`. Two of the seven
 (`tests/test_provider_status_and_health.py` at `b85bf5e`) compare a fixed date, 2026-11-01, with today's, so
 they fail on any machine since that day. The other five failed the same way in a clean checkout of the old
-commit on the workstation; whether they fail on the VM is **UNVERIFIED**. So the script's rollback would end
-where it started, after stopping production for nothing. SSH session, after item 2 has printed
-`Waiting up to 120 min`:
+commit on the workstation, for the builder and for the reviewer (`7 failed, 2452 passed, 18 skipped` there);
+whether they fail on the VM is **UNVERIFIED**. So the script's rollback would end where it started, after
+stopping production for nothing. SSH session, after item 2 has printed `Waiting up to 120 min`:
 
 ```powershell
 Set-Location $HOME\relic-and-riddle
@@ -764,17 +1129,43 @@ $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
   FAILED tests/test_script_rounds.py::test_the_evidence_re_check_runs_on_gemini_for_a_claude_writer_too
   ```
 
-  Why the five fail was not investigated. A failure outside this list is new information: the operator decides
-  whether the old code may start. Going back onto code whose own suite fails is the operator's decision in any
-  case; the alternative is to stay on the release with the scheduler paused.
-- Then, and only by the operator's decision, release the promotion:
+  Why they fail (traced by the reviewer on a clean checkout of the old commit):
+
+  | Test | Why |
+  |---|---|
+  | The two of `test_provider_status_and_health.py` | The date: they note a provider as shut "until 2026-11-01" and expect it still shut |
+  | `test_script_rounds.py::test_the_evidence_re_check_...` | Not a date. A commit after `v1.0.0-rc78` routed the evidence check through another call; the test stubs the old one and reaches Claude's client, whose key the fixtures blank |
+  | `test_duration_estimate.py::test_measurement_speaks_...` | Not a date. The measured text holds `...` where the test expects none; consistent with a change to pause handling after `v1.0.0-rc78`. Fails alone too |
+  | `test_gap_engine.py::test_image_gen_modern_scientific_override` | Not a date. The patched generator is never called. Fails alone too |
+  | The two of `test_script_library.py` | The shipped entry `odessa_catacombs` no longer passes the current fact review. Cause not traced further |
+
+  Two are the date. The other five are tests that the 14 commits after `v1.0.0-rc78` left behind: they fail the
+  same way on any machine, so they say nothing new about the old code, which is what production runs today. How
+  `<previous-commit>` reached production with them failing is not known.
+- The list was measured on the workstation: with a FriBiDi library (so with raqm layout), and without the VM's
+  `.env`. On the VM the old suite runs beside production's `.env` and, after step 6, with raqm, which the old
+  code was never tested with there. A failure outside this list is therefore possible and is new information:
+  the operator decides whether the old code may start. Going back onto code whose own suite fails is the
+  operator's decision in any case; the alternative is to stay on the release with the scheduler paused
+  (option D).
+- **If the block stopped at `The old packages were not installed`:** the tree is at the old commit with the
+  release's packages. Do not write `ready`. Either solve the install (look at pip's message; the stage must hold
+  the old pins, step 4) and run the block's pip line again, or return to the release, which is the way forward
+  that needs nothing new:
 
   ```powershell
-  Set-Content -LiteralPath $HOME\relic-promote.flag -Value 'ready b85bf5ed3de5cf3b17c496b2bb998c9b028bdcad' -Encoding ASCII
+  Set-Location $HOME\relic-and-riddle
+  git checkout --quiet --detach <release-commit>
+  & .\.venv\Scripts\python.exe -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: --no-index --find-links $HOME\relic-stage\wheels -r requirements.lock
+  "the release's lock from the stage: exit $LASTEXITCODE; HEAD: $(git rev-parse HEAD)"
   ```
 
-**Item 4. Files, at once.** The promotion restarts the old code as soon as `ready` is written. The old code reads
-tracked files in place and ignores `data\host`, so put production's files back before any run:
+  On `exit 0` and the release's commit, write `ready <release-commit>` with the `Set-Content` line of section 9.
+  Production restarts on the release, where it was; `data\host` has not been touched yet.
+
+**Item 4. Files back, before `ready`.** In the rollback by hand the operator writes `ready` himself, so nothing
+forces the old code to start on the committed copies: put production's files back first. The old code reads
+tracked files in place and ignores `data\host`.
 
 ```powershell
 Set-Location $HOME\relic-and-riddle
@@ -782,14 +1173,17 @@ $stage = "$HOME\relic-stage"
 $hostRoot = Join-Path (Get-Location).Path 'data\host'
 $whole = '^(assets/[^/]+/(credits|storyboard)\.json|data/fact_sheets/[^/]+\.json|data/music/library\.json)$'
 $merged = '^(data/geo_cache\.json|data/topics/(topic_bank|image_queries)\.json)$'
+$fromRelease = $false          # $true only to carry the reviews made on the release back to the old code (see below)
+$originals = Join-Path $stage 'kept-original'
 $names = @(Get-ChildItem -LiteralPath $hostRoot -Recurse -File | ForEach-Object { $_.FullName.Substring($hostRoot.Length + 1).Replace('\', '/') })
+if (Test-Path -LiteralPath $originals) { $names += @(Get-ChildItem -LiteralPath $originals -Recurse -File | ForEach-Object { $_.FullName.Substring($originals.Length + 1).Replace('\', '/') }) }
 $back = 0
-foreach ($file in $names) {
+foreach ($file in ($names | Sort-Object -Unique)) {
     if ($file -match '\.(shipped|rebuild_refused|transaction)\.json$') { continue }
-    if ($file -match $whole) { $source = Join-Path $hostRoot $file }
-    elseif ($file -match $merged) { $source = Join-Path "$stage\kept-original" $file }
-    else { continue }
-    if (-not (Test-Path -LiteralPath $source)) { Write-Warning "no copy of $file to put back"; continue }
+    if (-not ($file -match $whole -or $file -match $merged)) { continue }
+    $source = Join-Path $originals $file
+    if ($fromRelease -and $file -match $whole -and (Test-Path -LiteralPath (Join-Path $hostRoot $file))) { $source = Join-Path $hostRoot $file }
+    if (-not (Test-Path -LiteralPath $source)) { Write-Warning "no copy of $file from before the window; not put back (it stays in the data-host folder moved below)"; continue }
     New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
     Copy-Item -LiteralPath $source -Destination $file -Force
     $back++
@@ -803,22 +1197,45 @@ Move-Item -LiteralPath $hostRoot -Destination "$stage\data-host-$(Get-Date -Form
 "files put back: $back; tracked files modified again: $(@(git status --porcelain --untracked-files=no).Count)"
 ```
 
-It copies every pool record, storyboard, fact sheet and music library found under `data\host` back over the
-tracked file (reviews made on the new code exist only there), takes the geocoding cache and the topic files
-from `kept-original` as they were at the window (under `data\host` the release keeps only this host's own
-part of those, which the old code cannot use; topics added on the release are not carried back), puts back
-the files of `$HOME\relic-stage\kept`, and moves `data\host` into the stage so a later install starts from
-the tracked files again. Keep the scheduler paused throughout.
+**Which copies go back is a choice, made in the block's first line.**
 
-**Item 5. Database: do not restore an old copy.** The new tables, indexes and columns stay. The old code reopened a
+| `$fromRelease` | What goes back | When |
+|---|---|---|
+| `$false` (as written) | Every file as it was when the window opened, from `$HOME\relic-stage\kept-original`: the exact state the old code last ran with | The default. Nothing the release wrote is read by the old code |
+| `$true` | Pool records, storyboards, fact sheets and the music library as they are now under `data\host`, with the reviews made on the release; the geocoding cache and the topic files from `kept-original` all the same | Only if the operator made reviews on the release that he wants the old code to keep. The release may have written fields the old code does not know: that the old code reads such a record correctly has **not been rehearsed** by anyone (the rehearsals put back files the release never rewrote) |
+
+Either way the geocoding cache and the topic files come from `kept-original` (under `data\host` the release
+keeps only this host's own part of those, which the old code cannot use; topics added on the release are not
+carried back), the files of `$HOME\relic-stage\kept` go back, and `data\host` is moved into the stage, so
+nothing is lost and a later install starts from the tracked files again. A file that came into being on the
+release has no copy from before the window: with `$false` it is named in a warning and stays in the moved
+folder. Keep the scheduler paused throughout.
+
+Verify: `files put back:` the number of files of `keep.txt` and `untracked.txt` (plus those of `kept`), and
+`tracked files modified again:` the count step 7 printed as `modified:`.
+
+**Item 5. Release the promotion, only by the operator's decision, and only after item 4:**
+
+```powershell
+Set-Content -LiteralPath $HOME\relic-promote.flag -Value 'ready b85bf5ed3de5cf3b17c496b2bb998c9b028bdcad' -Encoding ASCII
+```
+
+The promotion restarts the old code as soon as it reads that line. If the operator decides against starting the
+old code after item 4 has run, the way back to the release is step 10 again (the lists of step 7 are still in
+the stage; `data\host` has to be rebuilt from the tree, since item 4 moved it), then the block under item 3
+that returns to the release.
+
+**Item 6. Database: do not restore an old copy.** The new tables, indexes and columns stay. The old code reopened a
 migrated copy of production's real database in the rehearsal of 2026-12-11. Restoring an old database can
 erase paid usage and replay a publication (`docs/deployment.md`, "Recovery and rollback"). After a rollback
 the old code also sees the 9 topics the release added: the operator picks the next topic there too.
 
-**Item 6. `.env`.** The old code ignores `FACT_RECORD_KEY` and `TELEGRAM_CLEAN_CHAT`. If the Azure lines were removed
-the old code no longer sees the rejected key. Keep `ELEVENLABS_VOICE_ID` set (section 5).
+**Item 7. `.env`.** The old code ignores `FACT_RECORD_KEY` and `TELEGRAM_CLEAN_CHAT`. If the Azure lines were removed
+the old code no longer sees the rejected key. Keep `ELEVENLABS_VOICE_ID` set (section 5). A line removed in
+section 5 because it was an old default (`FONT_SIZE=72`) is what the old code uses anyway when the line is
+absent.
 
-**Item 7.** Run the checks of section 7 (version: the previous commit; production's files: the modified files are back).
+**Item 8.** Run the checks of section 7 (version: the previous commit; production's files: the modified files are back).
 
 ## 9. If the window goes wrong
 
@@ -830,8 +1247,10 @@ the old code no longer sees the rejected key. Keep `ELEVENLABS_VOICE_ID` set (se
 | The script's `-Rollback` (`:72-79`). **Not used: section 8, item 3** | The old pins are installed from the stage (`:74`), then the old suite fails and the script returns to the release, reinstalls its lock from the stage and writes `ready <release-commit>`. Rehearsed | The same | The same if the old pins are staged; without them it fails earlier and cannot reinstall the release's lock either |
 | The rollback by hand (section 8, item 3) | Its pip line names the stage itself; the lines are not needed. Rehearsed | The same | The same |
 
-Which column applies is in `$HOME\relic-stage\pypi-route.txt` (step 4), **UNVERIFIED** until that step has run.
-With the old pins staged and the two lines typed, the answer does not matter.
+Which column applies is in `$HOME\relic-stage\pypi-route.txt` (step 4). The VM reached `pypi.org` on 2026-12-11,
+so "with a route" is the likely one; **UNVERIFIED** until that step has run. With the old pins staged and the
+two lines typed, the answer does not matter. In every column the result is close to, not equal to, today's
+environment: the exact record is `freeze-before.txt` (step 4).
 
 **The update failed and printed `ready <previous-commit>`.** The promotion restarts the old version by itself.
 
@@ -844,13 +1263,16 @@ With the old pins staged and the two lines typed, the answer does not matter.
    `.\.venv\Scripts\python.exe -m pip install --no-index --find-links $HOME\relic-stage\wheels -r requirements.txt`
    in the application tree, then write the flag by hand as in the last item below with `<previous-commit>`.
 3. Read why it failed (the update's output; for the suite, the pytest summary) and plan another window. The
-   second attempt starts again at step 7.
+   second attempt starts again at step 7. Before it, delete the failed run's temporary files (section 3:
+   `%TEMP%\pytest-of-<user>`) and clear the session variables of step 11.
 
 **The SSH session dropped during step 11.** The tree may already be at the release with no `ready` written. Do
 not simply run step 11 again without deciding: a second run takes the tree's current commit as "previous"
 (`Update-ContentReleaseTree.ps1:47`), so a failure in it would "return" to the release, not to
 `<previous-commit>`. Either run step 11 again to finish the install (the suite starts over), or run section 8
-from item 3 to go back. **UNVERIFIED:** reasoned from the script, not rehearsed.
+from item 3 to go back. **UNVERIFIED:** reasoned from the script, not rehearsed. If the session dropped because
+the domain controllers went down, no new session opens until they are back (section 0); the pipeline stays
+stopped meanwhile and nothing posts.
 
 **The promotion window timed out or was closed.** The stop file is still in place and the pipeline is down.
 Bring the tree to where you want it, then start the promotion line of step 9 again. It finds the pipeline
@@ -905,14 +1327,20 @@ Either way they must stay disabled: never re-enable them beside the managed task
 
 | # | What | Who | How |
 |---|---|---|---|
-| 1 | The suite's duration on the VM, and that it passes there | Operator, SSH session | Section 1; the run block prints the exit code and the minutes |
+| 0a | That both domain controllers are up, why they stop about an hour after a start, and what keeps them up for the whole window | Operator, in the lab | The lab's own procedure; not described here (section 0) |
+| 0b | Whether an open SSH session and the elevated window survive the controllers going down; whether the managed task and the probe task start under `LAB\rr-pipeline$` with no controller reachable | Operator | Not to be tried on production. Section 0 says what the scripts do in each case |
+| 1 | The suite's duration on the VM, and that it passes there | Lander (rehearsal under way, 2026-12-11), else operator, SSH session | The result line of section 14; section 1, whose run block prints the exit code and the minutes |
 | 2 | The suite's temporary disk use; the VM's memory under 4 workers | Operator, SSH session | Section 1: last line of the run block; step 4 prints the memory |
-| 3 | The suite with production's `.env` on disk, and production's untracked files in the tree | Operator | Only inside the window (step 11). The rehearsal has no `.env`; copying it there would be the operator's own decision. The sample's files passed the 40 tree-walking test files on the workstation |
-| 4 | The VM's Python (3.11 assumed), its pip version and `--dry-run` | Operator, SSH session | Step 4, first lines |
-| 5 | The execution policy for the two scripts | Operator, SSH session | Step 4 prints it |
-| 6 | A route from the VM to PyPI | Operator, SSH session | Step 4, second block; kept in `pypi-route.txt` |
-| 7 | The VM's map files against the listed hashes; which relief file is there | Operator, SSH session | Step 5 prints one line per file |
-| 7a | Whether the VM has a FriBiDi library for Pillow, and who may add a file to `ContentRuntime\bin` | Operator, SSH session, then elevated | Step 6 prints `raqm True` or `False`; the folder is lab-provisioned |
+| 3 | **The suite beside production's `.env`** | Operator only | A second rehearsal with a copy of production's `.env` in the rehearsal tree (section 1), which is his decision; otherwise first seen in step 11, with production down |
+| 3a | That the session variables of step 11 hide a `.env` line from the whole suite as they did from the configuration | Operator | The same second rehearsal, with the block of step 11 typed first. Checked on the workstation for the configuration only (section 14) |
+| 3b | The lines step A marks `cannot be hidden in step 11`, and any setting a module copied before a fixture reset it | Operator | The same second rehearsal; there is no other way |
+| 3c | Production's untracked files in `assets`, `data` and `output` under the suite | Operator | Only inside the window (step 11). The sample's files passed the 40 tree-walking test files and the one test that reads every `words.json` |
+| 4 | The environment's own Python (3.11.9 was read as the base interpreter), its pip version and `--dry-run` | Operator, SSH session | Step 4, first lines |
+| 5 | The execution policy in the elevated window (`RemoteSigned` was read in the daily user's session) | Operator, elevated window | `Get-ExecutionPolicy -List` there |
+| 6 | A route from the VM to `files.pythonhosted.org`, and pip's own route (`pypi.org` and `github.com` were reached) | Operator, SSH session | Step 4, second block; kept in `pypi-route.txt` |
+| 7 | The hashes of the VM's two outline files and `SR_HR.tif` (the files were seen, not hashed) | Operator, SSH session | Step 5 prints one line per file |
+| 7a | Whether `ContentRuntime\bin` holds a FriBiDi library, whether the daily user can read that folder, and who may add a file to it | Operator, SSH session, then elevated | Step 6: `Test-Path` must print `True`; the folder is lab-provisioned. The lander's rehearsal notes what Pillow found (section 14) |
+| 7b | What production's `tools` folder holds besides the map data, and that each model file there has the hash in `tools/MANIFEST.json` | Lander's rehearsal, else operator | Section 1 copies the folder; `tests/test_qf90_third_party_notices.py` fails on a different copy |
 | 8 | The size of production's repository; install time on the VM | Operator, SSH session | `git -C $HOME\relic-and-riddle count-objects -vH`; the update prints a time per step |
 | 9 | How a verified backup is triggered and confirmed | Operator | His current practice under `LAB\rr-backup$`; the release writes `data/backup-status.json`, the old code does not |
 | 10 | The value of `ELEVENLABS_VOICE_ID` | Operator | Reading production's `.env` (section 5) |
@@ -921,7 +1349,9 @@ Either way they must stay disabled: never re-enable them beside the managed task
 | 13 | Whether the deployer is installed, which launcher copy is in `ContentRuntime\tools`, whether the legacy tasks exist | Operator, elevated window | The `Get-ScheduledTask` line of step 8; `Get-FileHash C:\ProgramData\HNSHL\ContentRuntime\tools\lib\ContentReleaseHold.ps1` against the release's copy |
 | 14 | Re-registering a legacy task from its exported file | Operator, elevated window | Only if the tasks are removed and wanted back (section 11) |
 | 15 | Recovery after a dropped session or a timed-out promotion | Operator, on the VM | Cannot be rehearsed off the VM (the promotion script checks the computer name); the script logic was read by the builder and the reviewer |
-| 15a | Whether the old commit's suite fails on the VM in the same seven tests as on the workstation | Operator, SSH session | Only during a rollback (section 8, item 3); the block prints the end of the run |
+| 15a | Whether the old commit's suite fails on the VM in the same seven tests as on the workstation: there it runs beside production's `.env` and with raqm, neither measured | Operator, SSH session | Only during a rollback (section 8, item 3); the block prints the end of the run |
+| 15b | Whether the old code reads a record the release rewrote (`$fromRelease = $true` in section 8, item 4) | Nobody has; lander on the workstation if the operator wants that choice | A rehearsal with a pool record reviewed on the release |
+| 15c | The name of pytest's temporary folder on the VM (`%TEMP%\pytest-of-<user>`) | Operator, SSH session | `Get-ChildItem $env:TEMP -Filter pytest-of-*` after a run |
 | 16 | The failure path with a route and without the `PIP_` lines | Nobody needs to: the procedure does not use it | It would be seen only if step 11's first two lines were left out |
 | 17 | A posting pass, the daemon's first-start notifications, the first real booking and upload | Operator, with the lander reading the log | The first supervised run of section 7, scheduler paused |
 | 18 | The fact sheets among production's 37 files (the sample has none) | Operator and lander | Step 7 lists them; after the install, the review card of the first run on such a topic shows which sheet was used. The move itself was rehearsed with two made-up sheets |
@@ -936,10 +1366,19 @@ Either way they must stay disabled: never re-enable them beside the managed task
 | M10 (head review) and the database rehearsal: the first start adds 9 topics and rewrites 30 | Handled: section 6 "First start", section 7 |
 | F1 (fixes review): the in-window suite fails on production's own records | Handled: steps 7 and 10 move every modified file and every untracked record |
 | F2 (fixes review): no booking step before a rollback | Handled: section 8, item 1 |
-| Found in round 2 (builder): `-Rollback` to `b85bf5e` cannot finish, because that commit's suite fails since 2026-11-01 | Handled: the rollback is done by hand (section 8, item 3). Not yet seen by a reviewer. The script is unchanged |
+| Found in round 2 (builder): `-Rollback` to `b85bf5e` cannot finish, because that commit's suite fails since 2026-11-01 | Confirmed by the second fixes review (reproduced: `7 failed`). Handled for this install by the rollback by hand (section 8); which of the four options to take is an open operator decision. The script is unchanged |
 | F3 (fixes review): both ways back needed PyPI | Handled: old pins staged (step 2), checked (step 4), pip tied to the stage (step 11, section 8), route recorded (step 4), paths stated (section 9) |
 | F4 (fixes review): a map test fails without the marine files | Handled: step 5 |
-| Found in round 2 (builder): a layout test fails without a FriBiDi library, and CI's Windows job cannot show it | Handled: step 6. Not yet seen by a reviewer |
+| Found in round 2 (builder): a layout test fails without a FriBiDi library, and CI's Windows job cannot show it | Corrected by the second fixes review (B1 below): the release does not start at all without it. Handled: step 6 |
+| B1 (second fixes review): without FriBiDi the release does not start; the notes said it would only draw wider text, and offered another folder | Handled: step 6 (the file in `ContentRuntime\bin` is the condition, checked with `Test-Path`; the other folder is gone), section 7 (health check first, start-up log) |
+| B2 (second fixes review): the in-window suite reads production's `.env` | Handled as far as names go: section 5 (`FONT_SIZE` required; the names-only step A and B; the session variables of step 11). **The class stays open** until the suite has run beside a copy of production's `.env`: the operator's decision (section 1) |
+| Must-fix 1 (second fixes review): files back before `ready`; a way forward when pip fails | Handled: section 8, items 3 to 5 |
+| Must-fix 2: the rehearsal does not reproduce three conditions of the window | Handled: section 1 ("What it does not answer"; the whole `tools` folder is copied). `.env` stays the open one |
+| Must-fix 3: session variables | Handled: the health check runs in a child process (section 7); step 4 and the rehearsal's run block list the names; step 11 clears its own |
+| Must-fix 4: a step 2 line failed under Windows PowerShell 5.1 | Handled: step 2 |
+| Must-fix 5: after step 6 the old suite runs with raqm | Handled: step 6, section 8 item 3 |
+| Should-fix 1 to 8 | Handled: which copies go back (section 8, item 4); why the five fail (item 3); pytest's temporary folder (sections 3 and 9); `freeze-before.txt` (step 4); the music library (step 7); bookings gated on `pending` and `waiting` (section 8, item 1); "two test files" (section 1); one sentence in `docs/deployment.md` |
+| Found on 2026-12-11 (lander): the lab's domain controllers stop about an hour after each start | A prerequisite: section 0. Cause and remedy are the lab's and are not in these notes |
 | RELEASE.md B2: production is not on a tag; the rollback target was wrong | Handled: the elevated procedure; the target is `b85bf5e` (section 8) |
 | RELEASE.md S5: a set `ELEVENLABS_VOICE_ID` that is not the narrator fails every real run | Handled in section 5; the current value is unknown |
 | RELEASE.md S6: the earlier notes' steps could not be done in the order given | Handled: steps 2 and 3 |
@@ -947,11 +1386,19 @@ Either way they must stay disabled: never re-enable them beside the managed task
 
 Open decisions for the operator:
 
-- Whether to run the rehearsal of section 1 before a window (recommended).
+- Whether the domain controllers can be trusted to stay up for the whole window (section 0). No window before.
+- Whether to run the rehearsal of section 1 before a window (recommended; a first one is under way).
+- **Whether to copy production's `.env` into a rehearsal tree and run the suite beside it** (sections 1 and 5).
+  Without it nobody knows before the window whether the suite passes beside that file.
+- For each `.env` line step A prints: remove it, hide it from the suite in step 11, or accept it (section 5).
 - Accepting a production stop of 6 to 8 hours (up to 12) for the suite.
+- Who places the FriBiDi library in `ContentRuntime\bin`, the operator or the lab's automation (step 6).
 - The legacy interactive tasks: remove or keep (section 11).
 - When to resume the scheduler, the first topic, and the first post.
-- In a rollback: starting the old code although its own suite fails in seven tests (section 8, item 3).
+- **How to roll back: option A, B, C or D (section 8).** The reviewer recommends A for this install and B before
+  the automatic deployer is enabled; these notes follow A.
+- In a rollback: starting the old code although its own suite fails in seven tests (section 8, item 3); and
+  which copies go back, those from before the window or those with the release's reviews (item 4).
 - Later, outside this install: signing a tag, re-running the deployer installer for the fixed launcher.
 
 ## 14. What was rehearsed on the workstation (2026-12-11)
@@ -984,8 +1431,37 @@ topic, and a modified `README.md` as a file of no known kind. Production has 37 
 | Booking list (section 8, item 1) | On a database the release created, with made-up rows: one cancelled booking not listed, one pending booking and one run awaiting review listed, `open bookings: 1 - runs not finished: 1`. On an empty one: `open bookings: 0 - runs not finished: 0` |
 | The script's `-Rollback` | Old pins installed from the stage; the old suite: `7 failed, 2457 passed, 13 skipped` in 10 minutes; the script returned to the release and wrote `ready <release-commit>`. The same seven fail in a clean checkout of `b85bf5e` |
 | Rollback by hand (section 8, item 3) | Checkout of `b85bf5e`, old pins from the stage with a dead index, the four versions printed as expected, the same seven failures and no other, `ready b85bf5e` written by the second block; `pip freeze` equal to the old-pins set |
-| Files put back (section 8, item 4) | `files put back: 17; tracked files modified again: 13`; `git status` the same as before step 10 and each file identical to the original; `data\host` moved into the stage. Run four times |
+| Files put back (section 8, item 4) | With the block as it was in round 2 (the copies under `data\host` put back): `files put back: 17; tracked files modified again: 13`; `git status` the same as before step 10 and each file identical to the original; `data\host` moved into the stage. Run four times. The block as it is now: "Round 3" below |
 
-Not rehearsed, here or anywhere: anything on the VM; the promotion script (it refuses to run off the VM); the
-whole suite in the section 1 blocks; the 27 production files outside the sample; a real fact sheet of
-production's; the placing of the FriBiDi library; a dropped session.
+Not rehearsed, here or anywhere: the promotion script (it refuses to run off the VM); the whole suite in the
+section 1 blocks as written; the suite beside production's `.env`; the 27 production files outside the sample; a
+real fact sheet of production's; the placing of the FriBiDi library; a dropped session; anything with the domain
+controllers down.
+
+### Round 3 (2026-12-11): what was added and how it was checked
+
+On the workstation, Windows PowerShell 5.1.26100, made-up files only; nothing on production, no real `.env` read.
+
+| What | Result |
+|---|---|
+| Every PowerShell block of this document | 25 blocks, each parsed with the Windows PowerShell 5.1 parser with `<release-commit>` and `<operator-home>` filled in: no error |
+| Section 5, step A | On a made-up `.env` of twelve lines beside the release's `.env.example`: the two lines that differ from a default were printed as `can be hidden`, an account name and `CLAUDE_BUDGET_MODEL` as `cannot be hidden`, an unknown name as `not in the release template`; three lines equal to the template and two reset by the fixtures were counted and not printed; a repeated name took its first line. No value was printed |
+| Step 11, the session variables | With `FONT_SIZE=72` and a changed `REEL_POST_TIMES` in the made-up `.env`: the configuration read 72 and the changed times; after the block, 80 and the default times, the account name still from the file; after the `Remove-Item` line, the file's values again. **The suite was not run this way** |
+| Section 7, the health check's child process | The quoting was run with a stand-in command: the child had `RELIC_ENVIRONMENT`, its exit code came back, and the parent session did not have the variable afterwards |
+| Section 8, item 4, `$fromRelease = $false` | A made-up repository through steps 7 and 10, then a record changed and a new one added under `data\host` as the release would: `files put back: 5; tracked files modified again: 4`, the tree identical to the start, the new record named in a warning and kept in the moved folder |
+| Section 8, item 4, `$fromRelease = $true` | The same: `files put back: 6`, the changed record and the new one in the tree, everything else as at the start |
+| Section 1, the copy of the `tools` folder | On a made-up folder: every file copied with its folders, a file the release ships left as shipped |
+| Section 8, item 1, the booking list | On a made-up database: a `pending` and a `waiting` booking counted (`open bookings: 2`), a `failed` one printed `for information` and not counted, a cancelled and a posted one not listed; with the two cancelled, `open bookings: 0 - runs not finished: 0` although the `failed` row is still there |
+| The 153 names of section 5 | Counted from `src/config.py` (209 names read) and the always-on fixtures of `tests/conftest.py` (53 reset) by a script; the template's values compared with the code's defaults through `env_sync.plan` on an empty root |
+
+Not run in round 3: any test beside a `.env`; the whole suite; the blocks of steps 2 to 7 again (unchanged but
+for the lines named in section 13).
+
+### The rehearsal on the VM (lander, 2026-12-11)
+
+In the daily user's own folder, no downtime: a clone of the public repository at `a4dd6caf`, a hashed install
+from PyPI, a copy of production's whole `tools` folder plus the marine files, no `.env`, inside an open SSH
+session. It is not the section 1 blocks to the letter (no stage; PyPI instead of staged wheels).
+
+**RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET KNOWN:** duration: `<minutes>`; result:
+`<pass or fail, with the last pytest line>`; FriBiDi on the VM: `<present or not, and where Pillow found it>`.

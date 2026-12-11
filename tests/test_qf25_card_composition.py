@@ -3,6 +3,7 @@ import copy
 import json
 import re
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -206,6 +207,24 @@ def test_opening_remixes_music_with_shifted_narration_cues_and_invalidates_cache
     card_composition.mix_opening_bed(engine, music, tmp_path / "bed.wav", words, plan,
         9.5, 9.0, [4.5, 3.0, 3.0], 1.5, **kwargs)
     assert len(calls) == 2
+
+
+def test_opening_bed_takes_music_as_music_for_returns_it_with_paths(tmp_path):
+    """music_for returns Path objects (path, paths); the opening re-mix records them in its checkpoint as text. A
+    First Emperor dev run failed here on 2026-12-10: "Object of type WindowsPath is not JSON serializable"."""
+    from src.audio_engine import AudioEngine
+    rate = 48000
+    tone = .12 * np.sin(2 * np.pi * 330 * np.arange(rate * 6) / rate)
+    score = tmp_path / "generated-score.wav"
+    sf.write(score, np.column_stack((tone, tone)), rate)
+    music = {"source": "library", "path": score, "paths": [score], "credit": "", "tracks": []}
+    words = [{"word": "A", "start": 0.0, "dur": .4}]
+    kwargs = {"sample_rate": rate, "loop_seamless": False, "end_card": False}
+    out = card_composition.mix_opening_bed(AudioEngine(), music, tmp_path / "bed.wav", words, None,
+        4.0, 4.0, [4.0], 1.0, **kwargs)
+    assert out.is_file() and isinstance(music["path"], Path)
+    record = json.loads((tmp_path / "stage_cache" / "opening-bed" / "checkpoints.json").read_text(encoding="utf-8"))
+    assert record
 
 
 def test_verified_hook_reaches_the_native_master_with_all_voice_and_caption_words(tmp_path, monkeypatch):

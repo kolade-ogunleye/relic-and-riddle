@@ -348,7 +348,7 @@ def mix_opening_bed(engine, music: dict, base_bed: Path, words: list[dict], soun
     out = Path(base_bed).with_name(Path(base_bed).stem + "_opening.wav")
     inputs = {"offset": offset, "words": shifted_words, "plan": shifted_plan,
               "duration": bed_seconds + offset, "voice_end": voice_seconds + offset,
-              "cuts": caption_cut_times(durations), "music": music,
+              "cuts": caption_cut_times(durations), "music": json.loads(json.dumps(music, default=str)),  # Paths as text
               "sources": file_inputs([Path(__file__), Path(config.__file__),
                   Path(__file__).with_name("audio_engine.py"),
                   *([Path(music["path"])] if music.get("path") else []),

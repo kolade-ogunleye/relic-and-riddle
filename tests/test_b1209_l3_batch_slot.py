@@ -504,7 +504,7 @@ def test_r2_f4_updates_wait_for_a_decision_being_acted_on(db, monkeypatch):
         waiter.start()
         waiter.join(0.3)
         order.append("updated")
-    waiter.join(5)
+    waiter.join(60)
     assert order == ["updated", "acted"]
 
 

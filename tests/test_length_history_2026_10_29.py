@@ -248,7 +248,7 @@ def test_a_check_on_another_thread_never_enters_the_runs_history(measured, curat
     spoken_length_problems(_draft(curated_payload, "A", 100))
     other = threading.Thread(target=lambda: spoken_length_problems(_draft(curated_payload, "B", 106)))
     other.start()
-    other.join(5)
+    other.join(60)
     assert list(script_engine._draft_paces.values()) == [pytest.approx(PACE["A"])]
 
 

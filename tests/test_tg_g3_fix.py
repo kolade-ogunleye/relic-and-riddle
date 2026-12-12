@@ -662,7 +662,7 @@ def _hold(directory, tmp_path, seconds, add_after=None):
     args = [sys.executable, str(Path(__file__).with_name("pool_holder.py")), str(Path(__file__).resolve().parents[1]),
             str(directory), str(flag), str(seconds)] + ([str(add_after)] if add_after is not None else [])
     proc = subprocess.Popen(args)
-    deadline = time.time() + 30
+    deadline = time.time() + 120
     while not flag.exists() and time.time() < deadline:
         time.sleep(0.05)
     assert flag.exists(), "the holder never got the lock"

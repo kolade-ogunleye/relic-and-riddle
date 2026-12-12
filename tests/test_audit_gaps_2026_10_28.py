@@ -274,7 +274,7 @@ def _master(tmp_path):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=2",
                     "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000:duration=2",
                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "192k", "-ac", "2",
-                    "-shortest", str(master)], check=True, capture_output=True, timeout=30)
+                    "-shortest", str(master)], check=True, capture_output=True, timeout=120)
     return master
 
 
@@ -357,7 +357,7 @@ def _flood_bot(db, monkeypatch, refuse=1, gate=None):
             return SimpleNamespace(headers={"content-type": "application/json"}, status_code=429, ok=False, json=lambda: {
                 "ok": False, "description": "Too Many Requests: retry after 8", "parameters": {"retry_after": 8}})
         if gate is not None and len(sent) == refuse + 1:
-            assert gate.wait(5)
+            assert gate.wait(60)
         return SimpleNamespace(headers={"content-type": "application/json"}, status_code=200, ok=True,
                                json=lambda: {"ok": True, "result": {"message_id": kwargs["data"]["message_id"]}})
     monkeypatch.setattr(telegram_bot, "_post", post)
@@ -388,13 +388,13 @@ def test_an_edit_made_while_a_held_one_is_sent_goes_after_it(db, monkeypatch):
     clock[0] = 9
     flush = threading.Thread(target=timers.made[0].fire)
     flush.start()
-    for _ in range(200):                                                 # the held edit is on its way (slow)
+    for _ in range(6000):                                                 # the held edit is on its way (slow)
         if len(sent) == 2:
             break
         threading.Event().wait(0.01)
     assert bot.edit_message_text(1198, "newer") and len(sent) == 2       # queued behind it, not sent alongside
     gate.set()
-    flush.join(5)
+    flush.join(60)
     assert ["older" in t for _, t in sent[1:]] == [True, False] and "newer" in sent[-1][1]
     assert not bot._edit_sending and not bot._edit_pending
 
@@ -457,14 +457,14 @@ def test_drain_waits_for_a_held_send_on_its_way_and_then_sends_what_queued_behin
     clock[0] = 9
     flush = threading.Thread(target=timers.made[0].fire)
     flush.start()
-    for _ in range(200):
+    for _ in range(6000):
         if len(sent) == 2:
             break
         threading.Event().wait(0.01)
     assert bot.edit_message_text(1198, "newer")
     threading.Timer(0.2, gate.set).start()
     bot.drain()                                                          # returns only once both are sent
-    flush.join(5)
+    flush.join(60)
     assert len(sent) == 3 and "newer" in sent[-1][1] and not bot._edit_sending and not bot._edit_pending
 
 

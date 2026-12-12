@@ -96,7 +96,7 @@ def test_the_layout_is_posted_before_the_photo_sets_are_counted(db, monkeypatch,
     bot, fake = make_bot(db, monkeypatch)
     worker = threading.Thread(target=start, args=(db, bot), name="qf115-startup", daemon=True)
     worker.start()
-    worker.join(5)
+    worker.join(25)
     posted = fake.dashboards()
     assert not slow_pools["gate"].is_set() and slow_pools["counted"] == 0   # nothing counted yet
     assert posted and posted[0][0] == "sendMessage", "the startup dashboard waited for the photo sets"

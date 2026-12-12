@@ -90,7 +90,7 @@ def test_r2_n4_a_forced_check_waits_a_bounded_time_then_checks_anyway(db, publis
     try:
         forced = threading.Thread(target=accounts.forced_check, args=(db,), daemon=True)
         forced.start()
-        forced.join(5)
+        forced.join(60)
         assert not forced.is_alive() and publishers.asked.count("users") == 1
         assert accounts._in_flight.locked()                       # still the automatic check's
     finally:
@@ -108,7 +108,7 @@ def test_r2_n4_control_the_check_again_tap_never_waits_for_the_guard(db, publish
         handler = make_command_handler(db, lambda: None, lambda *a, **k: "")
         tap = threading.Thread(target=handler, args=("caccounts", ""), daemon=True)
         tap.start()
-        tap.join(5)
+        tap.join(60)
         assert not tap.is_alive() and publishers.asked.count("users") >= 1
     finally:
         accounts._in_flight.release()

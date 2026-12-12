@@ -115,7 +115,7 @@ def test_real_ffmpeg_mix_preserves_stereo_bed(tmp_path):
     sf.write(bed_path, bed, sr)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(vo_path), "-i", str(bed_path),
                     "-filter_complex", _audio_chain(0, 1) + "[out]", "-map", "[out]",
-                    str(output)], check=True, capture_output=True, timeout=30)
+                    str(output)], check=True, capture_output=True, timeout=120)
     mixed, measured_sr = sf.read(output)
     assert measured_sr == sr
     assert mixed.shape == (sr, 2)

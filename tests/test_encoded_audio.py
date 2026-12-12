@@ -13,12 +13,12 @@ def test_encoded_peak_correction_preserves_video_and_checks_final_aac(tmp_path):
                     "sine=frequency=997:sample_rate=48000:duration=2", "-af", "volume=3",
                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
                     "-b:a", "192k", "-ac", "2", "-shortest", str(master)],
-                   check=True, capture_output=True, timeout=30)
+                   check=True, capture_output=True, timeout=120)
 
     def video_hash():
         return subprocess.run(["ffmpeg", "-v", "error", "-i", str(master),
                                "-map", "0:v:0", "-c", "copy", "-f", "hash", "-"],
-                              check=True, capture_output=True, timeout=30).stdout
+                              check=True, capture_output=True, timeout=120).stdout
 
     original_video = video_hash()
     before = measure_program_loudness(master)

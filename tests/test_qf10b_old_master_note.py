@@ -170,15 +170,19 @@ class _Held:
 
 
 def test_a_briefly_held_report_is_saved_after_a_retry(tmp_path, monkeypatch):
-    import threading
     import time
     path = tmp_path / "release_report.json"
     path.write_text('{"old": true}', encoding="utf-8")
     held = _Held(path, monkeypatch)
-    threading.Timer(0.15, held.close).start()      # the other program lets go after 150 ms
-    started = time.monotonic()
-    release._save_report(path, {"new": True})
-    assert time.monotonic() - started >= 0.1        # it waited, then saved
+    waits = []
+
+    def let_go(seconds):   # the other program lets go during the first wait (no real clock: a 150 ms timer raced
+        waits.append(seconds)   # the 1.26 s retry budget on a stalled machine)
+        held.close()
+    with monkeypatch.context() as patched:
+        patched.setattr(time, "sleep", let_go)
+        release._save_report(path, {"new": True})
+    assert waits == [release.REPORT_REPLACE_FIRST_WAIT_S]   # it waited once, then saved
     assert json.loads(path.read_text(encoding="utf-8")) == {"new": True}
     assert not list(tmp_path.glob("*.tmp"))
 

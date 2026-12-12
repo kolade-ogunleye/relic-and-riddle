@@ -340,16 +340,16 @@ def test_free_only_holds_for_its_own_thread_and_a_run_beside_it_keeps_the_paid_f
     entered, checked = threading.Event(), threading.Event()
 
     def run_beside():
-        entered.wait(5)
+        entered.wait(60)
         beside.append(free_llm.paid_fallback_allowed())
         checked.set()
     worker = threading.Thread(target=run_beside)
     worker.start()
     with improve.free_only():
         entered.set()
-        checked.wait(5)
+        checked.wait(60)
         inside.append(free_llm.paid_fallback_allowed())
-    worker.join(5)
+    worker.join(60)
     assert inside == [False] and beside == [True] and free_llm.paid_fallback_allowed() is True
 
 

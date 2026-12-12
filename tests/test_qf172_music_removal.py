@@ -174,11 +174,11 @@ def test_remove_arriving_during_keep_observes_the_committed_decision(track, monk
 
     def delayed_save(tracks):
         writing.set()
-        assert removing.wait(5)
+        assert removing.wait(60)
         save(tracks)
 
     def remove():
-        assert writing.wait(5)
+        assert writing.wait(60)
         removing.set()
         return music.remove_track(decision)
 

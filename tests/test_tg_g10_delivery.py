@@ -450,18 +450,18 @@ def test_two_edits_of_one_message_at_once_never_show_the_older_last(plain_bot, m
     def slow(url, **kwargs):   # the first edit's request is in flight while the second is asked for
         if url.endswith("/editMessageText") and "Older" in kwargs["data"]["text"]:
             entered.set()
-            release.wait(5)
+            release.wait(60)
         return post(url, **kwargs)
     monkeypatch.setattr(telegram_bot, "_post", slow)
     older = threading.Thread(target=bot.edit_message_text, args=(mid, "Older"))
     older.start()
-    assert entered.wait(5)
+    assert entered.wait(60)
     newer = threading.Thread(target=bot.edit_message_text, args=(mid, "Newer"))
     newer.start()
     clock.sleep(0.3)           # without serialization the newer edit lands now, and the older one after it
     release.set()
-    older.join(5)
-    newer.join(5)
+    older.join(60)
+    newer.join(60)
     edits = [telegram_parse(d["text"])[0] for m, d in wire.delivered if m == "editMessageText"]
     assert telegram_parse(fake.messages[mid]["text"])[0] == "Newer" and edits[-1] == "Newer"
     assert bot._content[mid][0] == "Newer"   # a re-post sends what is shown

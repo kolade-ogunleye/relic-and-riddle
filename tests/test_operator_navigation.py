@@ -336,7 +336,7 @@ def test_jobs_screen_is_plain(db):
     done = threading.Event()
     bot.start_operator_job("Image review", lambda: None, resource="review:x")           # draws its own screen
     bot.drain()  # jobs run on a worker pool: the instant one has finished (not merely been queued) before the screen is read
-    bot.start_operator_job("Researching topic ideas", lambda: done.wait(5) and None, resource="topic-research")
+    bot.start_operator_job("Researching topic ideas", lambda: done.wait(60) and None, resource="topic-research")
     text, buttons = bot.jobs_view()
     assert "<b>Running now</b>" in text and "⏳ Researching topic ideas" in text
     assert buttons[0][0]["text"] == "🔄 Refresh" and buttons[1][0]["text"].startswith("✖ Cancel Researching")  # U-09
@@ -379,7 +379,7 @@ def test_typed_propose_shows_the_research_not_an_empty_completed(db):
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
     bot._api = lambda method, **kw: calls.append((method, kw.get("data") or {})) or {"message_id": next(ids)}
     def propose():
-        bot.start_operator_job("Researching topic ideas", lambda: release.wait(5) and ("💡 Research complete: 3 new idea(s).", [[{"text": "Waiting ideas", "callback_data": "cprop:"}]]),
+        bot.start_operator_job("Researching topic ideas", lambda: release.wait(60) and ("💡 Research complete: 3 new idea(s).", [[{"text": "Waiting ideas", "callback_data": "cprop:"}]]),
                                resource="topic-research", late=True)
         return ""
     handler = make_command_handler(db, lambda: None, lambda: "", propose_topics=propose)
@@ -492,23 +492,31 @@ def test_artwork_is_never_face_blurred_even_as_a_derived_copy(tmp_path):
 def test_publishing_waits_briefly_for_the_approval_tap_but_never_runs_twice(tmp_path):
     import subprocess
     import sys
-    import time
+    import threading
     from pathlib import Path
     from src.publication_lock import publication_lock
     db = tmp_path / "p.db"
+    # The holder keeps the lock until this test closes its input, never for a length of real time: a holder that
+    # let go by itself after 1.5 s let the "refused at once" below acquire the lock on a machine that stalled longer.
     holder = subprocess.Popen([sys.executable, "-c", (
-        "import sys, time; sys.path.insert(0, r'%s'); from src.publication_lock import publication_lock\n"
-        "with publication_lock(r'%s', 'run1'):\n    print('held', flush=True); time.sleep(1.5)") % (
-        str(Path(__file__).resolve().parents[1]), str(db))], stdout=subprocess.PIPE, text=True)
-    assert holder.stdout.readline().strip() == "held"
-    with pytest.raises(ValueError):                         # no wait: refused at once, as before
-        with publication_lock(db, "run1"):
-            pass
-    ran, started = [], time.monotonic()
-    with publication_lock(db, "run1", wait=10):              # the approval holder lets go within a moment
-        ran.append(1)
-    assert ran == [1] and time.monotonic() - started < 10
-    holder.wait(10)
+        "import sys; sys.path.insert(0, r'%s'); from src.publication_lock import publication_lock\n"
+        "with publication_lock(r'%s', 'run1'):\n    print('held', flush=True); sys.stdin.readline()") % (
+        str(Path(__file__).resolve().parents[1]), str(db))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(ValueError):                         # no wait: refused at once, as before
+            with publication_lock(db, "run1"):
+                pass
+        ran = []
+        threading.Timer(1.0, holder.stdin.close).start()        # the approval holder lets go within a moment
+        with publication_lock(db, "run1", wait=60):              # waited for (a wait of 0 is refused, as above)
+            ran.append(1)
+        assert ran == [1]
+        holder.wait(60)
+    finally:
+        if holder.poll() is None:   # a failing test leaves no holder behind
+            holder.kill()
+            holder.wait(60)
 
 
 def test_a_started_render_shows_progress_not_render_again(db, monkeypatch):

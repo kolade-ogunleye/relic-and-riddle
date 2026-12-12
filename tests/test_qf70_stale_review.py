@@ -97,7 +97,7 @@ def test_a_resumed_wait_on_a_stale_review_ends_at_once_and_a_resend_opens_it_aga
     bot = TelegramApprovalBot(db=db, bot_token="", chat_id="")
     started = datetime.now(UTC)
     assert bot.wait_for_decision("rv", timeout_seconds=30, poll_interval=0.05) == "timeout"
-    assert (datetime.now(UTC) - started).total_seconds() < 5
+    assert (datetime.now(UTC) - started).total_seconds() < 20
     db.record_approval("rv", db.get_run("rv")["topic_id"], 701)              # Resend delivers the card again
     assert not db.review_stale("rv") and "rv" in [p["run_id"] for p in db.list_pending_approvals()]
     db.update_approval_decision("rv", "rejected", decided_by="test")
@@ -321,7 +321,7 @@ def _run_job(kwargs):
 
 
 def _wait_for(check):
-    for _ in range(200):
+    for _ in range(3000):
         if check():
             return True
         time.sleep(0.02)

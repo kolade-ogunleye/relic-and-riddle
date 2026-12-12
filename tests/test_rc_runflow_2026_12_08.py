@@ -111,7 +111,7 @@ def test_parallel_the_review_proxy_is_made_while_the_carousel_is_drawn_and_both_
     def inside(self, run_id):
         seen.append(("draw started",))
         started.set()
-        made.wait(5)                                 # the proxy is made while the drawing is under way
+        made.wait(60)                                 # the proxy is made while the drawing is under way
         seen.append(("draw ended", made.is_set()))
     seen = _in_window(monkeypatch, inside)
     _timed(monkeypatch, seen)
@@ -119,7 +119,7 @@ def test_parallel_the_review_proxy_is_made_while_the_carousel_is_drawn_and_both_
 
     def record(self, name, seconds, ok=True):
         if name == "review_proxy":
-            started.wait(5)                          # the fixture's proxy is instant: it ends once the drawing began
+            started.wait(60)                          # the fixture's proxy is instant: it ends once the drawing began
         real_record(self, name, seconds, ok)
         if name == "review_proxy":
             made.set()

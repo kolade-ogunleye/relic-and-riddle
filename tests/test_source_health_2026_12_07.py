@@ -215,7 +215,7 @@ def test_a_challenge_in_one_fetch_never_benches_a_healthy_source_in_a_concurrent
     def reply(url):
         if "nasa.gov" in url:
             nasa_in_flight.set()
-            assert loc_done.wait(5)            # NASA's request is in flight while LoC is challenged elsewhere
+            assert loc_done.wait(60)            # NASA's request is in flight while LoC is challenged elsewhere
             return _Resp({"collection": {"items": []}})
         loc_done.set()
         return _Resp(status=403, headers={"Content-Type": "text/html", "cf-mitigated": "challenge"})
@@ -228,9 +228,9 @@ def test_a_challenge_in_one_fetch_never_benches_a_healthy_source_in_a_concurrent
         sessions[topic] = session
     nasa = threading.Thread(target=fetch, args=("topic_nasa", "nasa"))
     nasa.start()
-    assert nasa_in_flight.wait(5)
+    assert nasa_in_flight.wait(60)
     fetch("topic_loc", "loc")
-    nasa.join(10)
+    nasa.join(60)
     assert sessions["topic_loc"].failed == {"loc": "bot challenge"}
     assert sessions["topic_nasa"].failed == {}
 

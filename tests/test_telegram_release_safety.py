@@ -397,7 +397,7 @@ def test_a_job_card_offers_the_screen_it_came_from(db, monkeypatch, resource, pa
     monkeypatch.setattr(bot, "notify", lambda text, buttons=None, **k: cards.append(buttons) or 900)
     monkeypatch.setattr(bot, "update_navigation_target", lambda target, text, buttons: cards.append(buttons) or done.set() or True)
     bot.start_operator_job("Job", lambda: (_ for _ in ()).throw(RuntimeError("stop")), resource=resource)
-    assert done.wait(5)
+    assert done.wait(60)
     for buttons in cards:  # the running card, then the failed one
         flat = [b.get("callback_data") for row in buttons for b in row]
         assert (parent in flat) if parent else not any(c in flat for c in ("cideas:", "cimages:", "cmusic:", "cdisc:"))
@@ -413,7 +413,7 @@ def test_a_job_returns_to_the_exact_screen_its_button_was_on(db, monkeypatch):
     monkeypatch.setattr(bot, "update_navigation_target", lambda target, text, buttons: cards.append(buttons) or done.set() or True)
     bot.start_operator_job("Adding a marvel", lambda: (_ for _ in ()).throw(RuntimeError("stop")),
                            resource="uadd:123::5", navigation=(700, False, 1))
-    assert done.wait(5)
+    assert done.wait(60)
     back = [b for row in cards[0] for b in row if b.get("callback_data", "").startswith("cdisc:")]
     assert back == [{"text": "← UNESCO marvels", "callback_data": "cdisc:subterranean:5"}]
 

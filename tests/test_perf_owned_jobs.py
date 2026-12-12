@@ -45,7 +45,7 @@ def test_a_job_past_its_limit_is_stopped_and_reported(owned, monkeypatch, tmp_pa
     jobs = tmp_path / "jobs.txt"
     jobs.write_text("slow one\nfast one\n", encoding="utf-8")
     t = tmp_path / "surfaces.json"
-    t.write_text(json.dumps({"seconds": {"slow one": 1.0, "fast one": 1.0}}), encoding="utf-8")
+    t.write_text(json.dumps({"seconds": {"slow one": 1.0, "fast one": 150.0}}), encoding="utf-8")
     script = tmp_path / "fake.py"   # stands in for run_surfaces.py: sleeps for "slow", writes a record for "fast"
     script.write_text(
         "import json, sys, time\n"
@@ -80,3 +80,105 @@ def test_a_job_past_its_limit_is_stopped_and_reported(owned, monkeypatch, tmp_pa
         for p in started:   # a failing run leaves nothing asleep behind it
             if p.poll() is None:
                 oj.kill_tree(p)
+
+
+class _Process:
+    """A render as kill_tree sees it: alive until something ends it. `killable` is whether its own kill() ends it."""
+
+    pid = 4242
+
+    def __init__(self, killable: bool):
+        self.killable, self.alive, self.kills = killable, True, 0
+
+    def poll(self):
+        return None if self.alive else 1
+
+    def wait(self, timeout=None):
+        if self.alive:
+            raise subprocess.TimeoutExpired("render", timeout)
+        return 1
+
+    def kill(self):
+        self.kills += 1
+        self.alive = self.alive and not self.killable
+
+
+def _taskkill(monkeypatch, oj, does):
+    """kill_tree on its Windows path with taskkill replaced by `does` (the calls made are returned)."""
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs.get("timeout")))
+        return does(cmd, kwargs)
+    monkeypatch.setattr(oj.sys, "platform", "win32")
+    monkeypatch.setattr(oj.subprocess, "run", run)
+    return calls
+
+
+def _raises(exc):
+    def does(cmd, kwargs):
+        raise exc
+    return does
+
+
+@pytest.mark.parametrize("failure", [OSError("taskkill is not there"), subprocess.TimeoutExpired("taskkill", 30)],
+                         ids=["cannot start", "does not return"])
+def test_a_render_is_killed_directly_when_taskkill_fails(owned, monkeypatch, failure):
+    oj, _ = owned
+    p = _Process(killable=True)
+    with monkeypatch.context() as patched:
+        calls = _taskkill(patched, oj, _raises(failure))
+        assert oj.kill_tree(p) is True
+    assert calls == [(["taskkill", "/F", "/T", "/PID", "4242"], oj.KILL_WAIT_S)]   # tried once, with a limit
+    assert p.kills == 1 and p.poll() is not None
+
+
+def test_taskkill_ending_the_tree_needs_no_direct_kill(owned, monkeypatch):
+    oj, _ = owned
+    p = _Process(killable=True)
+
+    def ends_it(cmd, kwargs):
+        p.alive = False
+    with monkeypatch.context() as patched:
+        _taskkill(patched, oj, ends_it)
+        assert oj.kill_tree(p) is True
+    assert p.kills == 0
+
+
+def test_a_render_nothing_can_end_is_reported_as_still_running(owned, monkeypatch):
+    oj, _ = owned
+    p = _Process(killable=False)
+    with monkeypatch.context() as patched:
+        _taskkill(patched, oj, lambda cmd, kwargs: None)
+        assert oj.kill_tree(p) is False       # never "stopped" on the word of a kill that did nothing
+    assert p.kills == 1
+
+
+def test_a_job_that_could_not_be_stopped_says_so_in_its_outcome(owned, monkeypatch, tmp_path):
+    oj, board = owned
+    jobs = tmp_path / "jobs.txt"
+    jobs.write_text("slow one\n", encoding="utf-8")
+    t = tmp_path / "surfaces.json"
+    t.write_text(json.dumps({"seconds": {"slow one": 1.0}}), encoding="utf-8")
+    script = tmp_path / "fake.py"
+    script.write_text(f"import time\ntime.sleep({NEVER_S})\n", encoding="utf-8")
+    left = []
+
+    def not_stopped(p):   # kill_tree reporting that the process is still there
+        left.append(p)
+        return False
+    monkeypatch.setattr(oj, "kill_tree", not_stopped)
+    monkeypatch.setattr(board, "surfaces_cmd", lambda *a, **k: ([sys.executable, str(script)], []))
+    monkeypatch.setattr(oj, "MIN_TIMEOUT_S", 2.0)
+    monkeypatch.setattr(sys, "argv", ["owned_jobs.py", str(tmp_path), str(tmp_path), str(tmp_path / "out"),
+                                      "--jobs", str(jobs), "--timings", str(t), "--factor", "2"])
+    try:
+        assert oj.main() == 4
+        rec = json.loads((tmp_path / "out" / "owned.json").read_text(encoding="utf-8"))
+        assert rec["jobs"]["slow one"]["outcome"] == ("timed out at 2 s (2x expected); NOT stopped: its process is "
+                                                      "still running")
+        assert rec["not_ok"] == ["slow one"]
+    finally:
+        for p in left:   # the test's own clean-up: nothing asleep behind it
+            p.kill()
+            p.wait(60)

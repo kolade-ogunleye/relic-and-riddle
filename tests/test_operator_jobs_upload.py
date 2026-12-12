@@ -38,12 +38,12 @@ def test_cancel_inflight_job_stops_next_stage_and_rejects_duplicate(db):
     def work():
         stages.append("request already sent")
         entered.set()
-        assert release.wait(5)
+        assert release.wait(60)
         checkpoint()
         stages.append("next request")
     with ThreadPoolExecutor(1) as pool:
         key = jobs.submit(pool, "Fetch", work, lambda j, r: completed.append(j.copy()), resource="one")
-        assert entered.wait(5)
+        assert entered.wait(60)
         with pytest.raises(ValueError, match="already running"):
             jobs.submit(pool, "Duplicate", work, lambda *_: None, resource="one")
         jobs.cancel(key)

@@ -330,12 +330,12 @@ def test_a_dashboard_drawn_during_a_layout_rebuild_never_deadlocks(db, monkeypat
     b = threading.Thread(target=lambda: bot.show_dashboard("🏛️ <b>Dashboard</b> again",
                                                            [[{"text": "x", "callback_data": "cdash:"}]]), daemon=True)
     a.start()
-    assert fake.entered.wait(5)
+    assert fake.entered.wait(60)
     b.start()
     b.join(0.5)
     fake.go.set()
-    a.join(5)
-    b.join(5)
+    a.join(60)
+    b.join(60)
     assert not a.is_alive() and not b.is_alive(), "the dashboard and the layout waited on each other"
     panel = slot_message(db, "notifications")
     dashboard = int(db.get_setting("telegram_dashboard_id"))

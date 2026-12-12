@@ -19,13 +19,17 @@ are up and will stay up until the last step is done.** Check it before the windo
 
 What was seen on 2026-12-11 (by the lander, read-only; reported here, not reproduced by the writer):
 
-- Both domain controllers shut themselves down about an hour after each start. The cause is not proven; the lab's
-  documents say the servers run evaluation media.
+- Both domain controllers shut themselves down about an hour after each start.
+- The cause, as found in the lab that day: the controllers run evaluation media and their evaluation licences had
+  expired; a server whose evaluation has expired shuts itself down every hour. They were re-armed on 2026-12-11.
+  That was the last re-arm the media allows, and it lasts about 180 days (into June 2027). After that the hourly
+  shutdowns return unless the lab licenses or replaces the servers: the lab's matter, noted here because every
+  window, and every rollback, needs the controllers for hours on end.
 - While they are down, the jump host resolves no lab name and the VM refuses domain logins.
 - The managed tasks run as domain service accounts (`LAB\rr-pipeline$`, `LAB\rr-backup$`; AGENTS.md).
 
-Why this comes first: the window is 6 to 8 hours long by the estimate of section 3, far longer than an hour, and
-three things in it need the domain. What the operator would see if the controllers went down inside the window:
+Why this comes first: the window is 8 hours or more by the figures of section 3 (the suite alone took 7 h 12 min
+in the rehearsal), far longer than an hour, and three things in it need the domain. What the operator would see if the controllers went down inside the window:
 
 | What | What happens | Basis |
 |---|---|---|
@@ -38,9 +42,11 @@ three things in it need the domain. What the operator would see if the controlle
 
 So, before step 9 (and before the rehearsal's SSH session is opened):
 
-1. Both controllers are up. How that is checked, and what keeps them up for 8 hours or more when they have been
-   stopping after one, is the lab's own procedure and is **UNVERIFIED** here: these notes do not describe lab
-   internals. A new SSH session to the VM that opens shows only that a controller answered at that moment.
+1. Both controllers are up. How that is checked is the lab's own procedure and is **UNVERIFIED** here: these
+   notes do not describe lab internals. Since the re-arm of 2026-12-11 the hourly shutdown has a known cause and
+   should not recur for about 180 days; that the controllers have in fact stayed up for 10 hours or more since then
+   is for the operator to confirm in the lab, not something these notes have seen. A new SSH session to the VM
+   that opens shows only that a controller answered at that moment.
 2. The operator is satisfied that they will stay up for the whole window: the stop (step 9), the suite (step 11),
    the restart and the probe (step 12) and the checks of section 7. If that cannot be said, do not open the
    window: a pipeline that is stopped and cannot be restarted, behind a VM that cannot be logged in to, is the
@@ -77,7 +83,7 @@ Run the release's full test suite on the VM once, in its own folder, before any 
 stays as it is (running, scheduler paused). Whether to run it is the operator's decision; the reviewer recommends
 it, because the suite has never run on the VM and the install is rolled back if it fails inside the window.
 
-**What it answers.** How long the suite takes on the VM (the 6 to 8 hours in section 3 is an estimate), and
+**What it answers.** How long the suite takes on the VM (7 h 12 min in the first rehearsal, section 14), and
 whether it passes with the VM's Python, Windows build, processors, ffmpeg, FriBiDi library and map data. Two
 tests are already known to depend on files of the machine (steps 5 and 6); the rehearsal is how any other is
 found without a rolled-back window.
@@ -123,7 +129,7 @@ these conditions:
 - Four test workers on the VM's 10 logical processors, beside the idle pipeline. Do not start a production run
   while it runs. The VM's memory is **UNVERIFIED** (step 4 prints it); if a worker is killed for memory, the run
   fails and says so.
-- Disk, of the 18.9 GB free:
+- Disk, of the 18.9 GB free before the first rehearsal (11.3 GB afterwards, with its folder still in place):
 
 | Item | Size | Basis |
 |---|---|---|
@@ -133,10 +139,10 @@ these conditions:
 | The rehearsal checkout | 0.5 GB | Measured |
 | The rehearsal environment | 0.9 GB | Measured: 874 MB for the 111 wheels installed |
 | The copy of production's `tools` folder, and the model | 0.3 GB or more | `SR_HR.tif` is 233 MB, the outlines 17 MB, the model 67 MB; what else production's `tools` holds is **UNVERIFIED** (the build block prints the size) |
-| The suite's temporary files (`$HOME\relic-rehearsal\tmp`) | **UNVERIFIED** | Not measured for a full run; the last line of the run block prints the folder's size and the free space |
-| **Total** | **about 3.8 GB plus the rest of `tools` and the temporary files** | Leaves about 15 GB for them |
+| The suite's temporary files (`$HOME\relic-rehearsal\tmp`) | 3.9 GB | Measured on the VM for the full run of 2026-12-11/12; the last line of the run block prints the folder's size and the free space |
+| **Total** | **about 8.2 GB: 1.5 GB for the stage and the release worktree, 6.7 GB for the rehearsal folder** | The 6.7 GB is the measured size of the whole rehearsal folder after the full run (repository, checkout, environment, `tools`, temporary files) |
 
-  Stop if step 4 shows less than 8 GB free.
+  Stop if step 4 shows less than 9 GB free before a rehearsal: its folder alone grows to 6.7 GB.
 
 **Build it (SSH session, no elevation).**
 
@@ -199,7 +205,8 @@ Get-PSDrive C | Select-Object Used, Free
   also how the FriBiDi library of step 6 is found), plus
   `--basetemp` so the temporary files land in the rehearsal folder and can be measured and deleted.
 - Expect the last pytest line to read `... passed, ... skipped` with no `failed` or `error`, and `exit 0`.
-- Note the minutes. Section 3 and the `-WaitMinutes` of step 9 are planned from this figure.
+- Note the minutes. Section 3 and the `-WaitMinutes` of step 9 are planned from this figure (433 minutes in the
+  first rehearsal).
 - If the third line prints a name, clear that variable first (`Remove-Item Env:<name>`) or use a new session:
   the window's run must not differ from this one by a session variable.
 - If it fails: send the last 100 lines of `$HOME\relic-rehearsal\suite.log` to the lander. No window until the
@@ -215,11 +222,13 @@ the production tree: the repository (to clone), the path of the base Python, and
 Windows PowerShell 5.1 against the scratch copy, the run block with two test files instead of the whole suite
 (section 14); the copy of the whole `tools` folder was run there on a made-up folder only.
 
-**A first rehearsal is being run by the lander (2026-12-11).** It is not these blocks to the letter: it is in the
-daily user's own folder on the VM, cloned from the public repository at `a4dd6caf`, with the hashed install taken
-from PyPI instead of a stage, a copy of production's whole `tools` folder plus the marine files, no `.env`, and
-it runs inside an open SSH session. Its result goes into section 14; until it is there, the suite's duration and
-result on the VM stay **UNVERIFIED**.
+**A first rehearsal was run by the lander (2026-12-11/12).** It was not these blocks to the letter: it was in
+the daily user's own folder on the VM, cloned from the public repository at `a4dd6caf`, with the hashed install
+taken from PyPI instead of a stage, a copy of production's whole `tools` folder plus the marine files, the
+FriBiDi library supplied in the rehearsal folder, and no `.env`. It took 433 minutes and **failed: 8 tests**,
+each of which would have rolled an install back. Section 14 has the result and the causes; all eight are faults
+of the tests, corrected after `a4dd6caf`, so **`a4dd6caf` must not be the commit of a window**. A second
+rehearsal, beside a copy of production's `.env`, is in progress; its result is not yet in section 14.
 
 ## 2. Production today (checked read-only on 2026-12-11)
 
@@ -239,7 +248,9 @@ result on the VM stay **UNVERIFIED**.
   health check). `ELEVENLABS_VOICE_ID` is set; its value is not known. `YOUTUBE_SHORTS` is set.
 - `tools/geo` holds the two outline files (the 1:10m subunits and the 1:50m countries) and `SR_HR.tif`, and no
   marine file. Their hashes were not compared (step 5 does).
-- The lab's two domain controllers stopped by themselves about an hour after each start (section 0).
+- The lab's two domain controllers stopped by themselves about an hour after each start: expired evaluation
+  licences, re-armed that day for about 180 days with no re-arm left (section 0).
+- No FriBiDi library on the VM (found by the rehearsal, section 14): step 6 is needed.
 - Not known: whether the automatic deployer is installed, which launcher copy is in
   `C:\ProgramData\HNSHL\ContentRuntime\tools`, and whether the two legacy interactive tasks still exist (the daily
   user cannot read those folders or the tasks).
@@ -250,26 +261,36 @@ result on the VM stay **UNVERIFIED**.
 |---|---|---|
 | Staging on the workstation and copying to the VM (step 2) | 15 to 40 minutes | 0.63 GB to copy. Building it took 14 minutes on the workstation, downloads included |
 | Fetch, checks, map files, lists (steps 3 to 7) | 30 to 45 minutes | Read-only commands and two small copies |
-| The rehearsal (section 1) | 6 to 8 hours, unattended | The suite; see below |
+| The rehearsal (section 1) | 7 to 9 hours, unattended | The suite took 433 minutes (7 h 12 min) on the VM; see below |
 | Stop (step 9) | Up to 5 minutes | `Promote-ContentRelease.ps1:98-100` |
 | Production's files, checkout, hashed install, model (steps 10 and 11) | 10 to 20 minutes | The install of the lock over the old packages took 3 minutes on the workstation; **UNVERIFIED** on the VM |
-| Test suite inside the window (step 11) | **6 to 8 hours (estimate)** | See below |
+| Test suite inside the window (step 11) | **7 to 9 hours** (7 h 12 min measured once, without `.env`) | See below |
 | Restart, legacy-task step and probe (step 12) | Up to 15 minutes | 4 minutes for a new worker, 10 for the probe (`Promote-ContentRelease.ps1:125,152`) |
 | Checks after the install (section 7) | 30 to 60 minutes | |
 
-How the suite time was estimated: `Update-ContentReleaseTree.ps1:91` runs the whole suite with `-n 4` and no time
-limit while the pipeline is stopped. CI run 48339159203 ran the same suite as 18 shard jobs of 16.8 to 32.3
-minutes each on 4 Linux workers, 414 minutes in all with set-up: about 6 hours of 4-worker time. One full run on
-the development workstation took 2 h 44 min, on a much faster machine. The VM runs Windows on 10 logical
-processors (the suite uses 4 workers whatever the count) and had never run the suite when this was written, so
-plan 6 to 8 hours; the real figure is **UNVERIFIED** until the rehearsal's result is in section 14. Step 9 sets
-the wait to 12 hours. A long wait costs nothing: the promotion continues as soon as the update writes `ready`.
-Every hour of it is an hour the domain controllers must stay up (section 0).
+The suite time: `Update-ContentReleaseTree.ps1:91` runs the whole suite with `-n 4` and no time limit while the
+pipeline is stopped. **Measured on the VM (rehearsal of 2026-12-11/12, section 14): 433 minutes, 7 h 12 min**, for
+15,985 tests with 4 workers on the VM's 10 logical processors, the pipeline idle beside it. That is one run, of
+`a4dd6caf`, with no `.env`; the corrections made since change eight tests and not the length of the suite. For
+comparison, CI run 48339159203 ran the same suite as 18 shard jobs of 16.8 to 32.3 minutes each on 4 Linux
+workers, 414 minutes in all with set-up, and one full run on the development workstation took 2 h 44 min. Plan
+**7 to 9 hours for the suite and 8 to 10 hours for the whole stop** (stop, files, install, suite, restart and
+probe: the rows above). The figure beside production's `.env` is **UNVERIFIED** until the second rehearsal's
+result is in section 14.
 
-Disk inside the window: the stage and the second worktree are already counted in section 1. The install adds
-30 packages to production's environment and raises five (the release's packages alone take 0.9 GB installed,
+The wait of step 9: `-WaitMinutes 720` (12 hours) stays. It has to cover the stop (up to 5 minutes), steps 10 and
+11 before the suite (10 to 20 minutes) and the suite: about 460 minutes by the measured figure, which leaves 260
+minutes, more than half as much again, for a slower run. The default of 60 would end in the suite's first hour.
+A long wait costs nothing: the promotion continues as soon as the update writes `ready`. Every hour of the stop is
+an hour the domain controllers must stay up (section 0).
+
+Disk inside the window: the stage and the second worktree (1.5 GB) are already counted in section 1. The install
+adds 30 packages to production's environment and raises five (the release's packages alone take 0.9 GB installed,
 measured on the workstation; the old ones they replace are freed). The suite's temporary files go to
-`%TEMP%\pytest-of-<user>`; their size is the one the rehearsal measures. pytest keeps the last three runs there
+`%TEMP%\pytest-of-<user>`: **3.9 GB for one full run, measured in the rehearsal**. So the window itself needs
+about 5 GB free at step 9, and step 4 asks for 8. The VM had 18.9 GB free before the first rehearsal and 11.3 GB
+after it, with the 6.7 GB rehearsal folder still there: remove the rehearsal folders before the window (section
+1), which returns that space. pytest keeps the last three runs there
 and removes older ones only when a new run starts, so after a failed window delete that folder before the next
 attempt (`Remove-Item -Recurse -Force $env:TEMP\pytest-of-$env:USERNAME`; pytest's default naming, not checked
 on the VM).
@@ -368,7 +389,8 @@ Get-ExecutionPolicy -List | Out-String
 Get-ChildItem Env: | Where-Object { $_.Name -match '^(RELIC_|PIP_|PYTHON)' } | Select-Object Name    # names only; expect no line
 ```
 
-- Expect Python 3.11.x (3.11.9 was read as the base interpreter); at least 8 GB free (18.9 GB on 2026-12-11);
+- Expect Python 3.11.x (3.11.9 was read as the base interpreter); at least 8 GB free for the window, 9 GB if a
+  rehearsal is still to be run (18.9 GB on 2026-12-11; 11.3 GB after the first rehearsal, its folder in place);
   131 wheels; both `exit 0` lines; the model hash of step 2.
 - `freeze-before.txt` is the only exact record of production's packages as they are today. `<previous-commit>`'s
   `requirements.txt` is not a full lock: installing "the old pins" from the stage resolves what it does not pin
@@ -506,8 +528,9 @@ $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
   from October's, and the old suite in a rollback also runs with raqm: the list of seven expected failures in
   section 8 was measured on the workstation, which has the library, and never on the VM. The process running
   now is not affected, and nothing renders while the scheduler is paused.
-- Whether the VM has the library today is **UNVERIFIED** (the check above answers it; the lander's rehearsal
-  notes it in section 14).
+- The VM has no FriBiDi library today (the rehearsal of 2026-12-11/12, section 14: Pillow found none there, and
+  the rehearsal ran with a copy in its own folder). Whether `ContentRuntime\bin` holds one is still what the
+  check above answers; expect `False` until it is placed.
 
 **Step 7. List production's own files (SSH session, read-only).**
 
@@ -606,7 +629,7 @@ private) so a rollback can restore them.
 | `ELEVENLABS_VOICE_ID` | Set to `Lw3t0NVPjUgkx9YLkoH0` | The narrator of `data/voice/voices.json`. Any other value fails every real run's pre-flight (`src/ops.py:241-242,247-252`, `src/narrator_manifest.py:50-67`). Set it explicitly rather than removing it: unset, this release uses the narrator, but the old code falls back to a different voice (`pNInz6obpgDQGcFmaJgB`), which matters after a rollback |
 | `YOUTUBE_SHORTS` | Leave as the operator wants it; it is set today | The default changed from `false` to `true` (`src/config.py:185`); a set value wins either way. Production posted Shorts in October, so it is probably `true` |
 | `FB_TEXT_POSTS`, `FB_PHOTO_CARDS`, `TIKTOK_POSTS` | Leave absent | They default to off (`src/config.py:541,548`, `tiktok_settings`); the new posting kinds stay off for the first release |
-| `FONT_SIZE` | **Required, before step 9: remove the line** (any `FONT_SIZE=` line whose value is not 80) | Two reasons. It fails the suite inside the window: with `FONT_SIZE=72` three tests of `tests/test_captions_c6.py` fail (the reviewer ran five caption test files: `83 passed` as they are, `3 failed, 80 passed` with it), and a failed suite rolls the install back after 6 to 8 hours. And it makes Reel captions draw at 72 px instead of the approved 80 (`src/config.py:807`, the warning at `main.py:451-453`; go-live list in `docs/HANDOVER-design.md`). 72 was the default until 2026-11-03, and the application writes its defaults into `.env` (last paragraph), so the line may be there without anyone having typed it |
+| `FONT_SIZE` | **Required, before step 9: remove the line** (any `FONT_SIZE=` line whose value is not 80) | Two reasons. It fails the suite inside the window: with `FONT_SIZE=72` three tests of `tests/test_captions_c6.py` fail (the reviewer ran five caption test files: `83 passed` as they are, `3 failed, 80 passed` with it), and a failed suite rolls the install back after 7 to 9 hours. And it makes Reel captions draw at 72 px instead of the approved 80 (`src/config.py:807`, the warning at `main.py:451-453`; go-live list in `docs/HANDOVER-design.md`). 72 was the default until 2026-11-03, and the application writes its defaults into `.env` (last paragraph), so the line may be there without anyone having typed it |
 | Every other line the suite reads | **Required, before step 9: the names-only step below** | The same class as `FONT_SIZE`: finding B2 of the second fixes review |
 
 Two things to look at while the file is open: a `REEL_POST_TIMES` slot at 22:00 or later stops the application
@@ -763,7 +786,7 @@ code's default changes later, which is how a line like `FONT_SIZE=72` can be the
 ## 6. The window
 
 Two sessions on the VM: an **elevated** window for the promotion script and the operator's ordinary **SSH
-session** for the update. The pipeline is down from step 9 until step 12, for the 6 to 8 hours of the suite.
+session** for the update. The pipeline is down from step 9 until step 12, for the 7 to 9 hours of the suite.
 
 **Step 9. Elevated window: stop the pipeline and wait.**
 
@@ -776,7 +799,8 @@ Add `-KeepLegacyTasks` to the line if that is the decision of section 11.
 - `-HandoffFlag` is required (`Promote-ContentRelease.ps1:29`). Give the full path of `relic-promote.flag` in the
   operator's SSH profile, because the elevated session may run under another account and `$HOME` would differ.
   It must be the same file the update script writes (`Update-ContentReleaseTree.ps1:31`).
-- `-WaitMinutes 720`: the default is 60, and the suite alone takes hours. If the wait ends first the script
+- `-WaitMinutes 720`: the default is 60, and the suite alone took 433 minutes in the rehearsal (section 3 has
+  the sum: about 460 minutes to cover, 260 to spare). If the wait ends first the script
   stops with "No ready signal; the pipeline stays stopped" and the stop file stays in place (`:115`); see
   section 9.
 - Do not try the line with `-WhatIf` first: under `-WhatIf` the script's idle check cannot write its helper file
@@ -912,11 +936,12 @@ foreach ($name in $neutral) { Remove-Item -LiteralPath "Env:$name" -ErrorAction 
 - What it does, in order: refuses unless the flag says `stopped` (`:42`); checks production's files again
   (`:58-64`; after step 10 none is modified); checks out `<release-commit>` detached (`:65`); installs
   `requirements.lock` offline with every hash checked (`:68-71`); copies the model and checks its SHA-256
-  (`:84-88`); runs `pytest -q -p no:cacheprovider -n 4` (`:91`), 6 to 8 hours by the estimate; writes
+  (`:84-88`); runs `pytest -q -p no:cacheprovider -n 4` (`:91`), 7 h 12 min in the rehearsal; writes
   `ready <release-commit>` (`:92`).
 - The suite runs as the operator's user with production's `.env` on disk. The tests blank real credentials and
-  use their own signing key (`tests/conftest.py`); every other line of `.env` reaches them (section 5). Whether
-  the whole suite passes on the VM is **UNVERIFIED** until the rehearsal's result is in section 14, and whether
+  use their own signing key (`tests/conftest.py`); every other line of `.env` reaches them (section 5). On
+  the VM the suite of `a4dd6caf` failed 8 tests (section 14); that the corrected commit passes there is
+  **UNVERIFIED** until a rehearsal of that commit is in section 14, and whether
   it passes beside production's `.env` is **UNVERIFIED** until it has been run beside a copy of it (section 1)
   or here. CI runs only a subset on Windows, and one test is deselected in CI's Windows job because the image
   lacks a FriBiDi DLL.
@@ -1327,11 +1352,11 @@ Either way they must stay disabled: never re-enable them beside the managed task
 
 | # | What | Who | How |
 |---|---|---|---|
-| 0a | That both domain controllers are up, why they stop about an hour after a start, and what keeps them up for the whole window | Operator, in the lab | The lab's own procedure; not described here (section 0) |
+| 0a | That both domain controllers are up and have stayed up since the re-arm of 2026-12-11 (expired evaluation licences were the cause of the hourly stop; about 180 days, no re-arm left) | Operator, in the lab | The lab's own procedure; not described here (section 0) |
 | 0b | Whether an open SSH session and the elevated window survive the controllers going down; whether the managed task and the probe task start under `LAB\rr-pipeline$` with no controller reachable | Operator | Not to be tried on production. Section 0 says what the scripts do in each case |
-| 1 | The suite's duration on the VM, and that it passes there | Lander (rehearsal under way, 2026-12-11), else operator, SSH session | The result line of section 14; section 1, whose run block prints the exit code and the minutes |
-| 2 | The suite's temporary disk use; the VM's memory under 4 workers | Operator, SSH session | Section 1: last line of the run block; step 4 prints the memory |
-| 3 | **The suite beside production's `.env`** | Operator only | A second rehearsal with a copy of production's `.env` in the rehearsal tree (section 1), which is his decision; otherwise first seen in step 11, with production down |
+| 1 | That the suite passes on the VM. Its duration is known (433 minutes); the run of `a4dd6caf` failed 8 tests, corrected since | Lander, else operator, SSH session | A rehearsal of the corrected commit with no failure, recorded in section 14 |
+| 2 | The VM's memory under 4 workers. The temporary disk use is known (3.9 GB) | Operator, SSH session | Step 4 prints the memory; the rehearsal ended without a worker being killed |
+| 3 | **The suite beside production's `.env`** | Operator only | A second rehearsal with a copy of production's `.env` in the rehearsal tree (section 1): in progress on 2026-12-12, result not yet in section 14; otherwise first seen in step 11, with production down |
 | 3a | That the session variables of step 11 hide a `.env` line from the whole suite as they did from the configuration | Operator | The same second rehearsal, with the block of step 11 typed first. Checked on the workstation for the configuration only (section 14) |
 | 3b | The lines step A marks `cannot be hidden in step 11`, and any setting a module copied before a fixture reset it | Operator | The same second rehearsal; there is no other way |
 | 3c | Production's untracked files in `assets`, `data` and `output` under the suite | Operator | Only inside the window (step 11). The sample's files passed the 40 tree-walking test files and the one test that reads every `words.json` |
@@ -1360,7 +1385,7 @@ Either way they must stay disabled: never re-enable them beside the managed task
 
 | Finding | Status | Where |
 |---|---|---|
-| B1 (head review): the full suite cannot finish inside an install window | **Handled for this install** by `-WaitMinutes 720` and an accepted stop of 6 to 8 hours (step 9, section 3). **Open** for the automatic deployer, which therefore stays disabled (section 10) |
+| B1 (head review): the full suite cannot finish inside an install window | **Handled for this install** by `-WaitMinutes 720` and an accepted stop of 8 to 10 hours (step 9, section 3; the suite took 7 h 12 min on the VM). **Open** for the automatic deployer, which therefore stays disabled (section 10) |
 | B2 (head review): two settings are missing on production | Handled: section 5 |
 | S7 (head review): after a rollback the old code would post a booking the release is holding | Handled: section 8, item 1 |
 | M10 (head review) and the database rehearsal: the first start adds 9 topics and rewrites 30 | Handled: section 6 "First start", section 7 |
@@ -1378,7 +1403,8 @@ Either way they must stay disabled: never re-enable them beside the managed task
 | Must-fix 4: a step 2 line failed under Windows PowerShell 5.1 | Handled: step 2 |
 | Must-fix 5: after step 6 the old suite runs with raqm | Handled: step 6, section 8 item 3 |
 | Should-fix 1 to 8 | Handled: which copies go back (section 8, item 4); why the five fail (item 3); pytest's temporary folder (sections 3 and 9); `freeze-before.txt` (step 4); the music library (step 7); bookings gated on `pending` and `waiting` (section 8, item 1); "two test files" (section 1); one sentence in `docs/deployment.md` |
-| Found on 2026-12-11 (lander): the lab's domain controllers stop about an hour after each start | A prerequisite: section 0. Cause and remedy are the lab's and are not in these notes |
+| Found on 2026-12-11 (lander): the lab's domain controllers stop about an hour after each start | A prerequisite: section 0. The cause was expired evaluation licences, re-armed that day (about 180 days, no re-arm left); what follows the 180 days is the lab's |
+| Found by the rehearsal on the VM (2026-12-11/12): 8 tests fail there, any of which rolls an install back | Corrected after `a4dd6caf` (section 14, "The rehearsal on the VM"): six tests need ruff, a development tool production does not install, and now skip without it; two asserted a wall-clock bound a loaded machine missed, and now assert what happened instead. Not yet shown by a full run on the VM |
 | RELEASE.md B2: production is not on a tag; the rollback target was wrong | Handled: the elevated procedure; the target is `b85bf5e` (section 8) |
 | RELEASE.md S5: a set `ELEVENLABS_VOICE_ID` that is not the narrator fails every real run | Handled in section 5; the current value is unknown |
 | RELEASE.md S6: the earlier notes' steps could not be done in the order given | Handled: steps 2 and 3 |
@@ -1387,11 +1413,12 @@ Either way they must stay disabled: never re-enable them beside the managed task
 Open decisions for the operator:
 
 - Whether the domain controllers can be trusted to stay up for the whole window (section 0). No window before.
-- Whether to run the rehearsal of section 1 before a window (recommended; a first one is under way).
+- Whether to run a rehearsal of the corrected commit before a window (recommended: the first one, of `a4dd6caf`,
+  failed 8 tests; a second, beside a copy of `.env`, is in progress).
 - **Whether to copy production's `.env` into a rehearsal tree and run the suite beside it** (sections 1 and 5).
   Without it nobody knows before the window whether the suite passes beside that file.
 - For each `.env` line step A prints: remove it, hide it from the suite in step 11, or accept it (section 5).
-- Accepting a production stop of 6 to 8 hours (up to 12) for the suite.
+- Accepting a production stop of 8 to 10 hours (up to 12) for the suite, which took 7 h 12 min in the rehearsal.
 - Who places the FriBiDi library in `ContentRuntime\bin`, the operator or the lab's automation (step 6).
 - The legacy interactive tasks: remove or keep (section 11).
 - When to resume the scheduler, the first topic, and the first post.
@@ -1433,10 +1460,10 @@ topic, and a modified `README.md` as a file of no known kind. Production has 37 
 | Rollback by hand (section 8, item 3) | Checkout of `b85bf5e`, old pins from the stage with a dead index, the four versions printed as expected, the same seven failures and no other, `ready b85bf5e` written by the second block; `pip freeze` equal to the old-pins set |
 | Files put back (section 8, item 4) | With the block as it was in round 2 (the copies under `data\host` put back): `files put back: 17; tracked files modified again: 13`; `git status` the same as before step 10 and each file identical to the original; `data\host` moved into the stage. Run four times. The block as it is now: "Round 3" below |
 
-Not rehearsed, here or anywhere: the promotion script (it refuses to run off the VM); the whole suite in the
+Not rehearsed on the workstation: the promotion script (it refuses to run off the VM); the whole suite in the
 section 1 blocks as written; the suite beside production's `.env`; the 27 production files outside the sample; a
 real fact sheet of production's; the placing of the FriBiDi library; a dropped session; anything with the domain
-controllers down.
+controllers down. Of these, the whole suite has since run on the VM ("The rehearsal on the VM" below).
 
 ### Round 3 (2026-12-11): what was added and how it was checked
 
@@ -1457,11 +1484,39 @@ On the workstation, Windows PowerShell 5.1.26100, made-up files only; nothing on
 Not run in round 3: any test beside a `.env`; the whole suite; the blocks of steps 2 to 7 again (unchanged but
 for the lines named in section 13).
 
-### The rehearsal on the VM (lander, 2026-12-11)
+### The rehearsal on the VM (lander, 2026-12-11/12)
 
 In the daily user's own folder, no downtime: a clone of the public repository at `a4dd6caf`, a hashed install
-from PyPI, a copy of production's whole `tools` folder plus the marine files, no `.env`, inside an open SSH
-session. It is not the section 1 blocks to the letter (no stage; PyPI instead of staged wheels).
+from PyPI, a copy of production's whole `tools` folder plus the marine files, no `.env`. It is not the section 1
+blocks to the letter (no stage; PyPI instead of staged wheels). The run was `pytest -n 4`, as the window's.
 
-**RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET KNOWN:** duration: `<minutes>`; result:
-`<pass or fail, with the last pytest line>`; FriBiDi on the VM: `<present or not, and where Pillow found it>`.
+| What | Result |
+|---|---|
+| Commit | `a4dd6caf` |
+| The hashed install of `requirements.lock` from PyPI | Succeeded: 111 packages |
+| Processors | 10 logical processors; 4 test workers |
+| FriBiDi on the VM | **Absent.** The library was supplied in the rehearsal folder for this run. Step 6 is needed before a window |
+| Duration | **433 minutes (7 h 12 min)** |
+| Result | **Failed:** `8 failed, 15939 passed, 38 skipped`, exit 1. In a window this rolls the install back (`Update-ContentReleaseTree.ps1:91`) |
+| The SSH session | It dropped during the run; the run went on and finished. How it was started so as to outlive its session is the lander's to record: the run block of section 1 as written, typed into a session, is not shown to survive one |
+| Disk | Temporary files 3.9 GB; the rehearsal folder 6.7 GB in all; 11.3 GB free on the drive afterwards (18.9 GB before) |
+
+The eight failures, none of them a fault of the release's code:
+
+| Tests | What failed | Cause | Correction (after `a4dd6caf`) |
+|---|---|---|---|
+| Six in `tests/test_qf27_lint_ratchet.py` (`test_a_baseline_grown_in_an_earlier_commit_of_the_push_fails`, `test_fixing_one_finding_and_adding_another_of_the_same_rule_fails`, `test_a_new_noqa_is_a_new_finding`, `test_a_narrowed_ruff_configuration_fails`, `test_only_a_true_rename_carries_findings_and_the_baseline_entry`, `test_the_gate_without_a_landing_branch`) | `SystemExit: ruff failed (1): ... No module named ruff` | These tests run ruff itself. ruff is a development tool in `pyproject.toml`'s `dev` group, which CI installs; `requirements.lock`, the production install, is exported without that group | The six skip, with that reason, where ruff is not installed. CI cannot skip them: with `CI` set they run (and fail without ruff), and the file's skip baseline is 0. Nothing is added to production's packages |
+| `tests/test_bot_hardening.py::test_slow_commands_run_beside_the_poller` | 0.812 s against a bound of 0.8 s | The test timed one poll on a loaded machine. The poller was not blocked: the command it started sleeps a full second | The test now shows the order (the poll returns while its command is still running), not a time |
+| `tests/test_perf_owned_jobs.py::test_a_job_past_its_limit_is_stopped_and_reported` | 37.2 s against a bound of 30 s | The job was stopped at its 2 s limit; ending its process tree then took 35 s on the loaded VM | The test now shows that the process is gone, was ended and left no record, not how long ending it took. The tool also ends the process directly if ending the tree fails |
+
+Nine other tests with the same kind of wall-clock bound, which passed in this run, were corrected with them.
+
+What this leaves **UNVERIFIED**: that the corrected commit passes on the VM. Expect, without `.env`,
+`0 failed` and 44 skipped (the 38, and the six that need ruff); that expectation is from runs of the touched
+tests on the workstation, with ruff's absence simulated, not from a full run on the VM.
+
+### The second rehearsal, beside a copy of production's `.env` (in progress, 2026-12-12)
+
+**RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET KNOWN:** commit: `<commit>`; duration: `<minutes>`;
+result: `<pass or fail, with the last pytest line>`; failures that the first rehearsal did not have, and the
+`.env` line behind each: `<list, names only>`.

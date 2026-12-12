@@ -28,19 +28,32 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MIN_TIMEOUT_S = 180.0   # a short job's floor (imports alone take ~25 s on a busy machine)
+KILL_WAIT_S = 30.0      # each wait while a job past its limit is stopped
 
 
-def kill_tree(p: subprocess.Popen) -> None:
-    """Stop a render and every process it started."""
+def kill_tree(p: subprocess.Popen) -> bool:
+    """Stop a render and every process it started; whether the render is gone. On Windows taskkill ends the tree;
+    should it fail, or not return (it asks WMI, which a loaded machine answers late), the render itself is killed."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    else:
-        p.kill()
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=KILL_WAIT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            p.wait(timeout=KILL_WAIT_S)
+        except subprocess.TimeoutExpired:
+            pass
+    if p.poll() is None:
+        try:
+            p.kill()
+        except OSError:   # it ended between the check and the kill
+            pass
     try:
-        p.wait(timeout=30)
+        p.wait(timeout=KILL_WAIT_S)
     except subprocess.TimeoutExpired:
         pass
+    return p.poll() is not None
 
 
 def expected(names: list[str], timings: Path | None) -> dict[str, float]:
@@ -94,8 +107,9 @@ def main() -> int:
                 rc = p.wait(timeout=limit)
                 outcome = "ok" if rc == 0 else f"failed ({rc})"
             except subprocess.TimeoutExpired:
-                kill_tree(p)
-                outcome = f"timed out at {limit:.0f} s ({a.factor:g}x expected)"
+                stopped = kill_tree(p)
+                outcome = (f"timed out at {limit:.0f} s ({a.factor:g}x expected)"
+                           + ("" if stopped else "; NOT stopped: its process is still running"))
         took = round(time.perf_counter() - t0, 1)
         with lock:
             rec[name] = {"expected_s": est[name], "seconds": took, "outcome": outcome, "log": str(tmp / f"job{k}.log")}

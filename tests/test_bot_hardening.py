@@ -1,10 +1,13 @@
 """The Telegram bot tells only measured facts, keeps taps made while it was down, keeps review
 cards on /clear, runs slow commands beside the poller, and masks credentials in the chat."""
 
+import threading
 import time
 
 from src import motion
 from src.telegram_bot import TelegramApprovalBot
+
+BLOCKED_POLL_SECONDS = 60.0   # how long a command waits for its poll to return: only a blocked poller uses it up
 
 
 def _bot(db, monkeypatch, updates):
@@ -67,10 +70,20 @@ def test_slow_commands_run_beside_the_poller(db, monkeypatch):
     updates = [{"update_id": 1, "message": {"message_id": 5, "text": "/ask why", "date": int(time.time()),
                                             "from": {"id": 555}, "chat": {"id": 555}}}]
     bot, calls = _bot(db, monkeypatch, updates)
-    started = time.monotonic()
-    bot.poll_once(lambda c, a: time.sleep(1.0) or "answer")
-    assert time.monotonic() - started < 0.8      # the poller is not blocked
+    # By order, not by the clock (a loaded machine took 0.81 s against a 0.8 s bound): the command cannot finish
+    # until the poll has returned, so a poller that waits for its command only gets back when the wait below has
+    # given up and the command has finished, which the first assertion sees.
+    polled, finished, in_time = threading.Event(), threading.Event(), []
+
+    def slow(command, args):
+        in_time.append(polled.wait(BLOCKED_POLL_SECONDS))
+        finished.set()
+        return "answer"
+    bot.poll_once(slow)
+    assert not finished.is_set()                 # the poller is back while its command is still running
+    polled.set()
     bot._background().shutdown(wait=True)
+    assert in_time == [True]                     # the command ran once, and the poll returned before it gave up
     assert any(m in {"sendMessage", "editMessageText"} and "answer" in d.get("text", "") for m, d in calls)
 
 

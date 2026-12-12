@@ -1,6 +1,45 @@
 """QF-27 / QF-75: the ratchets CI enforces. A new ruff finding fails, the lint baseline and the skip baselines only
 shrink, and pyright checks exactly the modules added after the gate."""
+import importlib.util
+import json
+import os
+
+import pytest
+
 from scripts import ci_shards, lint_ratchet
+
+HERE = "tests/test_qf27_lint_ratchet.py"
+
+
+def ruff_skip(installed: bool, environ) -> bool:
+    """Whether the tests that run ruff itself skip: only where ruff is not installed and this is not CI."""
+    return not installed and not environ.get("CI")
+
+
+# ruff is a development tool: pyproject.toml's dev group, which CI installs (`uv export --all-groups`) and the
+# production install (requirements.lock, exported with --no-default-groups) leaves out. The release's suite runs on
+# production in the install window, where any failure rolls the install back, so there the tests that run ruff skip
+# and say why. CI never skips them: with CI set they run and fail without ruff, and this file's skip baseline in
+# .github/ci_shard_timings.json is 0, which the `test` job enforces (QF-75) and the gate only lets shrink.
+needs_ruff = pytest.mark.skipif(
+    ruff_skip(importlib.util.find_spec("ruff") is not None, os.environ),
+    reason="ruff is not installed: it is a development tool (pyproject.toml's dev group; CI installs it), "
+           "not one of production's packages (requirements.lock)")
+
+
+def test_ci_fails_instead_of_skipping_when_ruff_is_missing():
+    assert ruff_skip(False, {}) and not ruff_skip(True, {})         # outside CI: skip only without ruff
+    assert not ruff_skip(False, {"CI": "true"})                     # in CI the tests run, and fail without ruff
+    timings = json.loads((lint_ratchet.ROOT / ".github" / "ci_shard_timings.json").read_text(encoding="utf-8"))
+    assert timings["files"][HERE]["skipped"] == 0                   # and a skip here is over the file's baseline
+    assert not [t for t in timings["skipped_tests"] if t.startswith(HERE + "::")]
+    workflow = (lint_ratchet.ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    shard = workflow[workflow.index("\n  shard:\n"):workflow.index("\n  lint:\n")]
+    assert "uv export --locked --all-groups" in shard               # the shards install the dev group
+    dev = lint_ratchet.ROOT.joinpath("pyproject.toml").read_text(encoding="utf-8").split("[dependency-groups]")[1]
+    assert dev.split("]")[0].count('"ruff==') == 1
+    lock = lint_ratchet.ROOT.joinpath("requirements.lock").read_text(encoding="utf-8")
+    assert not [line for line in lock.splitlines() if line.startswith("ruff==")]   # production does not install it
 
 
 def test_a_new_finding_is_over_its_baseline_and_an_old_one_is_not():
@@ -53,7 +92,6 @@ def test_a_skip_baseline_may_only_ratchet_down():
 
 
 def test_the_ratchet_commands_exit_non_zero_on_growth(tmp_path, capsys):
-    import json
     old, new = tmp_path / "old.json", tmp_path / "new.json"
     old.write_text(json.dumps({"files": {"src/a.py": {"E501": 1}}}), encoding="utf-8")
     new.write_text(json.dumps({"files": {"src/a.py": {"E501": 2}}}), encoding="utf-8")
@@ -80,7 +118,6 @@ def _git(repo, *args):
 
 
 def _commit(repo, files, message):
-    import json
     for name, text in files.items():
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +139,7 @@ def _repo(tmp_path, with_baseline=True):
     return repo, base
 
 
+@needs_ruff
 def test_a_baseline_grown_in_an_earlier_commit_of_the_push_fails(tmp_path):
     """Review F1: the growth sits in HEAD~1 and HEAD changes only a README; the gate compares with the merge base."""
     for with_baseline in (True, False):     # the base's baseline, or (before the gate) the base's own findings
@@ -115,6 +153,7 @@ def test_a_baseline_grown_in_an_earlier_commit_of_the_push_fails(tmp_path):
         assert any("baseline grew: main.py F401: 2 -> 3" in p for p in problems), problems
 
 
+@needs_ruff
 def test_fixing_one_finding_and_adding_another_of_the_same_rule_fails(tmp_path):
     """Review F2: the counts stay equal, the new finding is still new."""
     repo, base = _repo(tmp_path)
@@ -127,7 +166,6 @@ def test_fixing_one_finding_and_adding_another_of_the_same_rule_fails(tmp_path):
 
 
 def test_no_merge_base_fails_the_gate(tmp_path, capsys):
-    import os
     repo, _ = _repo(tmp_path)
     assert lint_ratchet.compare_base("origin/no-such-branch", cwd=repo) is None
     here = os.getcwd()
@@ -148,6 +186,7 @@ def test_on_the_landing_branch_itself_the_push_is_compared_with_its_previous_tip
     assert lint_ratchet.compare_base("landing", before="0" * 40, cwd=repo) == one    # else the first parent
 
 
+@needs_ruff
 def test_a_new_noqa_is_a_new_finding(tmp_path):
     """Review F3: a file-level `# ruff: noqa` or a per-line `# noqa` hides nothing from the gate."""
     for name, text in (("file-level", "# ruff: noqa\nimport os\nimport sys\nimport json\n"),
@@ -159,6 +198,7 @@ def test_a_new_noqa_is_a_new_finding(tmp_path):
         assert lint_ratchet.counts(lint_ratchet.ruff_findings(repo), repo) == {"main.py": {"F401": 3}}
 
 
+@needs_ruff
 def test_a_narrowed_ruff_configuration_fails(tmp_path):
     """Review F3: a narrowed select, a new per-file ignore or exclude, or a ruff.toml in a subfolder hides a finding
     the base's configuration reports."""
@@ -188,6 +228,7 @@ def _module(extra=0):
     return "import os\nimport sys\n" + body + "".join(f"added_{i} = {i}\n" for i in range(extra))
 
 
+@needs_ruff
 def test_only_a_true_rename_carries_findings_and_the_baseline_entry(tmp_path):
     """Review F3: a deleted file's entry cannot move onto an unrelated new file, and a "rename" under 90 % similarity
     is a new file."""
@@ -249,6 +290,7 @@ def test_pre_commit_runs_the_lint_jobs_commands():
     assert lint_ratchet.workflow_env("LANDING_BRANCH") and lint_ratchet.workflow_env("PYRIGHT_VERSION")
 
 
+@needs_ruff
 def test_the_gate_without_a_landing_branch(tmp_path, capsys):
     """CI (--strict) fails without a base; pre-commit in a clone without the landing branch compares with HEAD."""
     repo, _ = _repo(tmp_path)

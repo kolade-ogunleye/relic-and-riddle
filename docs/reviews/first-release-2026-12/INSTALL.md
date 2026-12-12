@@ -34,7 +34,7 @@ in the rehearsal), far longer than an hour, and three things in it need the doma
 | What | What happens | Basis |
 |---|---|---|
 | An SSH session that drops | It cannot be opened again until the controllers are back: no lab name resolves and the VM refuses the login. Whatever the session was doing has stopped (section 9, "The SSH session dropped"). The pipeline stays down, with the stop file in place, for as long as that takes | Seen on 2026-12-11 for new connections |
-| An SSH session that is already open | Whether it survives the controllers going down is **UNVERIFIED**. The suite itself asks nothing of the domain: it runs as a process of the logged-in user, every test blocks network connections (`tests/conftest.py:201-205`) and no test starts a scheduled task. So a session that stays open should finish steps 10 and 11 and write `ready`; that it does stay open is the unknown | Read from the code; the lander's rehearsal (section 14) runs inside an open session |
+| An SSH session that is already open | Whether it survives the controllers going down is **UNVERIFIED**. The suite itself asks nothing of the domain: it runs as a process of the logged-in user, every test blocks network connections (`tests/conftest.py:206-210`) and no test starts a scheduled task. So a session that stays open should finish steps 10 and 11 and write `ready`; that it does stay open is the unknown | Read from the code; the lander's rehearsal (section 14) runs inside an open session |
 | The elevated window | Whether it stays usable is **UNVERIFIED**: these notes do not know how the operator reaches it or under which account | Not known here |
 | The restart of the managed task (step 12) | `Start-ScheduledTask` starts `RelicAndRiddle-Production-Unattended`, which runs as `LAB\rr-pipeline$`. Whether Windows can start a task under a domain service account with no controller reachable is **UNVERIFIED**; do not count on it. The script waits 4 minutes for a new worker record, then prints `new worker recorded: False` with a warning and goes on (`Promote-ContentRelease.ps1:120-134`): it does not stop, and it has already removed the stop file | Read from the script |
 | The probe (step 12) | It registers and starts a one-time task as `LAB\rr-pipeline$` (`Promote-ContentRelease.ps1:140-167`); with no controller, expect the registration or the start to fail, or `The probe produced no report within 10 minutes`. **UNVERIFIED** | Read from the script |
@@ -93,13 +93,13 @@ these conditions:
 
 - **Production's `.env` on disk: the main thing the rehearsal cannot show.** The application always loads
   `<tree>\.env` (`src/config.py:48-53`, `:94`); the rehearsal tree has none, as in CI. The fixtures blank the
-  credentials and reset 53 settings (`tests/conftest.py:98-122`, `:152-205`, `:215`, `:353`, `:429`); every other
+  credentials and reset 53 settings (`tests/conftest.py:103-127`, `:157-210`, `:220`, `:358`, `:478`); every other
   line of production's `.env` that differs from the code's default reaches the tests. One such line is known to
   fail three tests (`FONT_SIZE=72`, section 5). Section 5 has the required names-only step that removes or
   neutralises the lines that can be found by name. **The class cannot be closed that way.** The only way to
   close it before the window is to run this rehearsal a second time (or only then) with a copy of production's
   `.env` in `$HOME\relic-rehearsal\tree`. The tests blank every credential and block every network connection
-  (`tests/conftest.py:152-205`), so the copy would be used for its settings only, and it is deleted with the
+  (`tests/conftest.py:157-210`), so the copy would be used for its settings only, and it is deleted with the
   folder. Whether to make that copy is the operator's decision and nobody else's; without it, the first run of
   the suite beside production's `.env` is step 11, with production down.
 - Production's other files under `tools\`. Closed here: the build block copies production's whole `tools` folder,
@@ -116,14 +116,31 @@ these conditions:
   sample's files in place (section 14).
 - Variables of the SSH session. A `RELIC_`, `PIP_` or `PYTHON` variable set in one session and not the other
   changes what runs (`RELIC_APP_ROOT` would point the rehearsal's configuration at the production tree,
-  `src/config.py:25`). The run block below and step 4 list their names; expect none.
+  `src/config.py:25`). The run block below and step 4 list their names; expect none. Read on the VM on
+  2026-12-12 (read-only): no `RELIC_*`, `PIP_*` or `PYTHON*` variable is set there at user or machine level, so
+  a new session starts without one.
+- **Production's database.** A rehearsal tree has no `data\pipeline.db` of production's. Up to and including
+  `d136040e` the tests opened and wrote the database of the tree they ran in (step 11 has the fact and the
+  figures): both rehearsals so far wrote their own tree's `data\pipeline.db`, and production's was not touched
+  by them (checked read-only on the VM on 2026-12-12). From the next commit the tests cannot open it and the run
+  fails if it changes. What no rehearsal can show is a test that reads production's own rows; after that
+  change no test can.
 - The suite under `LAB\rr-pipeline$`. Both this run and the window's run are the operator's user.
 
 **What it needs.**
 - Steps 1 to 6 of section 4 done first (the stage, the fetch, the read-only checks, the marine map files, the
   FriBiDi library). None of them stops the running pipeline.
 - An SSH session that stays open for the whole run (`ssh -o ServerAliveInterval=60`, a workstation that does not
-  sleep). If the session drops, the run ends; nothing needs cleaning up, start the second block again.
+  sleep). **Keep it open; do not count on a run outliving its session.** The first rehearsal did outlive one:
+  its session was closed from the workstation's end, the test processes kept running on the VM and the log kept
+  advancing to the end. Why it survived is not established, so it may not happen again, and inside a window it
+  must not be relied on. If the session drops: open a new one and look before doing anything else, with
+  `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Select-Object ProcessId, CreationDate, CommandLine`
+  (are the `pytest` processes still there?) and `Get-Item $HOME\relic-rehearsal\suite.log | Select-Object Length, LastWriteTime`
+  twice, a minute apart (is the log still growing?). Still running: leave it and read the log's end when the
+  processes are gone; the two lines after the pytest line of the run block were not written, so the minutes are
+  the log's first and last write times. Gone, with no final pytest line in the log: the run ended with the
+  session; nothing needs cleaning up, start the second block again.
 - Both domain controllers up for as long as the session is needed (section 0): a session that drops while they
   are down cannot be opened again until they are back.
 - Four test workers on the VM's 10 logical processors, beside the idle pipeline. Do not start a production run
@@ -228,7 +245,8 @@ taken from PyPI instead of a stage, a copy of production's whole `tools` folder 
 FriBiDi library supplied in the rehearsal folder, and no `.env`. It took 433 minutes and **failed: 8 tests**,
 each of which would have rolled an install back. Section 14 has the result and the causes; all eight are faults
 of the tests, corrected after `a4dd6caf`, so **`a4dd6caf` must not be the commit of a window**. A second
-rehearsal, beside a copy of production's `.env`, is in progress; its result is not yet in section 14.
+rehearsal, beside a copy of production's `.env`, is in progress; its result is not yet in section 14. A third,
+of the final commit, follows it (section 14 has a place for each result).
 
 ## 2. Production today (checked read-only on 2026-12-11)
 
@@ -245,7 +263,11 @@ rehearsal, beside a copy of production's `.env`, is in progress; its result is n
   fact sheets).
 - `.env` (names only were read): no `FACT_RECORD_KEY`, no `TELEGRAM_CLEAN_CHAT`, no `FB_TEXT_POSTS`,
   `FB_PHOTO_CARDS` or `TIKTOK_POSTS`. `AZURE_SPEECH_KEY` is set, and Azure rejects it (HTTP 401 at the pre-flight
-  health check). `ELEVENLABS_VOICE_ID` is set; its value is not known. `YOUTUBE_SHORTS` is set.
+  health check). `ELEVENLABS_VOICE_ID` is set; its value is not known. `YOUTUBE_SHORTS` is set. Read again on
+  2026-12-12 (names and the file's date only): 92 names; last written on 2026-10-29;
+  `BEAT_IMAGES_ALLOW_SHARE_ALIKE` is there under its old name and `IMAGES_ALLOW_SHARE_ALIKE` is not;
+  `FREE_LIGHT_MODEL` is there and empty (section 5 for both).
+- No `RELIC_*`, `PIP_*` or `PYTHON*` variable is set at user or machine level (read on 2026-12-12).
 - `tools/geo` holds the two outline files (the 1:10m subunits and the 1:50m countries) and `SR_HR.tif`, and no
   marine file. Their hashes were not compared (step 5 does).
 - The lab's two domain controllers stopped by themselves about an hour after each start: expired evaluation
@@ -400,7 +422,8 @@ Get-ChildItem Env: | Where-Object { $_.Name -match '^(RELIC_|PIP_|PYTHON)' } | S
 - The last line lists the names of session variables that would change what Python, pip or the application do.
   Expect none. `RELIC_APP_ROOT` set for the user would point the rehearsal's configuration at the production
   tree (`src/config.py:25`); a `PIP_` variable would change every install. If one is listed, find where it is
-  set before going on.
+  set before going on. None is set at user or machine level (read on 2026-12-12), so a name listed here was set
+  in this session.
 - The two `pip install --dry-run` lines install nothing. The first fails if a wheel of the release is missing,
   has the wrong hash or does not fit this Python; the second fails if the old pins could not be installed from
   the stage alone. `--dry-run` needs pip 23.1 or later; the VM's pip version is **UNVERIFIED** (the second line
@@ -592,7 +615,7 @@ What this release reads from `data\host`, checked in the code (`src/host_state.p
 | `data/topics/topic_bank.json`, `image_queries.json` | Yes, merged | `src/topic_store.py:54-81`: the committed bank and searches, then the topics and searches only the copy has. An edit production made to a topic the release also ships is **not** read: the release's version of that topic is used |
 | Anything else (code, configuration, other data files) | **No** | Nothing reads `data\host` for it. It is listed in `other.txt` and set aside, not kept in use |
 
-Also checked: the tests never read `data\host` (`tests/conftest.py:378` points every test at its own folder), so
+Also checked: the tests never read `data\host` (`tests/conftest.py:383` points every test at its own folder), so
 production's copies there cannot fail the suite; `data\host` is gitignored (`.gitignore:13`); backups take the
 whole `data` folder (`src/backup_snapshot.py:20`). Development tools that read the committed files directly
 (`scripts/export_script_library.py`, `scripts/seed_anniversaries.py`, `scripts/migrate_legacy_pd_records.py`) are
@@ -613,6 +636,36 @@ not part of a production run.
 - **The automatic deployer stays disabled** (section 10). If the line above lists
   `RelicAndRiddle-ReleaseDeployer-Unattended` in any state but `Disabled`, in the same elevated window:
   `Disable-ScheduledTask -TaskName 'RelicAndRiddle-ReleaseDeployer-Unattended'`
+- **Four things the suite depends on, read-only (SSH session, after steps 3 and 4):**
+
+  ```powershell
+  Set-Location $HOME\relic-and-riddle
+  $stage = "$HOME\relic-stage"
+  foreach ($photo in 'assets\kailasa_temple_monolith\03_commons.jpg', 'assets\richat_structure_sahara_eye\05_commons.jpg') {
+      if (Test-Path -LiteralPath $photo) { "{0}  {1}" -f (Get-FileHash -LiteralPath $photo).Hash, $photo } else { "absent  $photo" }
+  }
+  "script library files the release checks out without LF endings: $(@(git -C $HOME\relic-release ls-files --eol data/script_library | Where-Object { $_ -notmatch '\sw/lf\s' }).Count)"
+  "RELIC_ENVIRONMENT lines in .env: $(@(Select-String -LiteralPath .env -Pattern '^\s*(export\s+)?RELIC_ENVIRONMENT\s*=').Count)"
+  "ruff in production's environment: $(@(Select-String -LiteralPath $stage\freeze-before.txt -Pattern '^ruff==' | ForEach-Object { $_.Line }).Count)"
+  ```
+
+  - The two photos. Two tests run only where these files exist, and then assert exact measurements on them
+    with no check of which file it is: the face boxes of `tests/test_privacy.py:62-76` and the contrast figures of
+    `tests/test_freeze_cards_2026_11_04.py:1379-1391`. Both were skipped in the rehearsals (a rehearsal tree has
+    no photos) and run in the window. Expect, for each, `absent` or development's hash:
+    `EFF7B53529C7FA8784EFEF048C0F625F2E3839FC82C096237AA6339DFF2DD369` for the Kailasa photo and
+    `4BE11F17D8F9003A98501B7DD2F2A21A958A6E30841F390F33E852FCD7633C52` for the Richat photo (the development
+    checkout's files on 2026-12-12; production's read-only sample of 8 November held the same two). Another hash:
+    tell the lander before the window; the test was never run on that file. With both present and equal, expect
+    two fewer skipped tests in the window than in a rehearsal (section 14).
+  - The script library: expect `0`. `tests/test_script_library.py:174` compares the shipped fact sheets byte for
+    byte and fails on a CRLF checkout. The release's `.gitattributes` asks for LF everywhere; the line checks the
+    second worktree, which production's own git configuration checked out.
+  - `RELIC_ENVIRONMENT`: expect `0`. A line of that name must go (section 5, step A).
+  - ruff: expect `0`. `<previous-commit>`'s `requirements.txt` has no ruff, so production's environment should
+    hold none, and the six tests that run ruff skip (section 14). With some ruff installed they run, against
+    that version and not the 0.17.5 the baseline was made with: uninstalling it is then the operator's to decide
+    with the lander before the window.
 
 ## 5. The `.env` changes (operator only, before the window)
 
@@ -628,6 +681,8 @@ private) so a rollback can restore them.
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Fix the key and region, or remove both lines | Azure answers HTTP 401 today. In this release a rejected Azure key is only a note while ElevenLabs can voice the run, but it blocks the run when ElevenLabs cannot (`src/ops.py:347-354`). On the old code it stopped the daily runs of 5 to 7 December |
 | `ELEVENLABS_VOICE_ID` | Set to `Lw3t0NVPjUgkx9YLkoH0` | The narrator of `data/voice/voices.json`. Any other value fails every real run's pre-flight (`src/ops.py:241-242,247-252`, `src/narrator_manifest.py:50-67`). Set it explicitly rather than removing it: unset, this release uses the narrator, but the old code falls back to a different voice (`pNInz6obpgDQGcFmaJgB`), which matters after a rollback |
 | `YOUTUBE_SHORTS` | Leave as the operator wants it; it is set today | The default changed from `false` to `true` (`src/config.py:185`); a set value wins either way. Production posted Shorts in October, so it is probably `true` |
+| `BEAT_IMAGES_ALLOW_SHARE_ALIKE` | **Rename the line to `IMAGES_ALLOW_SHARE_ALIKE`, value unchanged** (the line is there under its old name; read on 2026-12-12, names only) | The old name is still honoured while the new one is absent (`src/config.py:769`), so nothing changes by itself. The trap is the settings sync at the first start (last paragraph of this section). If the line says true: the bot lists `IMAGES_ALLOW_SHARE_ALIKE` under "Yours to decide" and suggests `scripts/env_reconcile.py --apply --include-changes`, which would write `IMAGES_ALLOW_SHARE_ALIKE=false`; the new name wins, so share-alike photos would be switched off without anyone having decided it. If it says false and the account can write `.env`: the sync adds the new name and the old line stops counting. Renamed, neither happens. The old code reads the new name too (`b85bf5e:src/config.py:333`, the same two-name read; `src/env_sync.py:49` at both commits), so the rename holds after a rollback |
+| `FREE_LIGHT_MODEL` | Leave as it is (present and empty; read on 2026-12-12) | Empty is the code's default (`src/config.py:238`) |
 | `FB_TEXT_POSTS`, `FB_PHOTO_CARDS`, `TIKTOK_POSTS` | Leave absent | They default to off (`src/config.py:541,548`, `tiktok_settings`); the new posting kinds stay off for the first release |
 | `FONT_SIZE` | **Required, before step 9: remove the line** (any `FONT_SIZE=` line whose value is not 80) | Two reasons. It fails the suite inside the window: with `FONT_SIZE=72` three tests of `tests/test_captions_c6.py` fail (the reviewer ran five caption test files: `83 passed` as they are, `3 failed, 80 passed` with it), and a failed suite rolls the install back after 7 to 9 hours. And it makes Reel captions draw at 72 px instead of the approved 80 (`src/config.py:807`, the warning at `main.py:451-453`; go-live list in `docs/HANDOVER-design.md`). 72 was the default until 2026-11-03, and the application writes its defaults into `.env` (last paragraph), so the line may be there without anyone having typed it |
 | Every other line the suite reads | **Required, before step 9: the names-only step below** | The same class as `FONT_SIZE`: finding B2 of the second fixes review |
@@ -651,9 +706,9 @@ production's `.env`.
 
 How the 153 were found, at the release commit: every setting is read in `src/config.py` and nowhere else
 (`tests/test_settings_inventory.py` holds that), 209 names in all. The always-on fixtures of `tests/conftest.py`
-set 53 of them to fixed values: `default_licences` (`:98-122`), `no_real_services` (`:152-205`, with every name
-of `SecretMasker.SECRET_NAMES`, `src/ops.py:42`), `fact_record_key` (`:215`), `no_repo_writes` (`:353`) and
-`fresh_provider_state` (`:429`). Three more are set by a launcher and never in `.env` (`RELIC_APP_ROOT`,
+set 53 of them to fixed values: `default_licences` (`:103-127`), `no_real_services` (`:157-210`, with every name
+of `SecretMasker.SECRET_NAMES`, `src/ops.py:42`), `fact_record_key` (`:220`), `no_repo_writes` (`:358`) and
+`fresh_provider_state` (`:478`). Three more are set by a launcher and never in `.env` (`RELIC_APP_ROOT`,
 `RELIC_ENVIRONMENT`, `RELIC_WORKER_ATTEMPT`). The other 153:
 
 ```text
@@ -758,6 +813,17 @@ foreach ($name in $mine.Keys) {
   the fixture sets `src.config.<NAME>`; a module that copied the value when it was imported keeps production's,
   and only a few such copies are reset too. So a line among the 53 is very probably harmless, not proven
   harmless.
+- **Two names that must not stay if the block prints them** (both come out as `not in the release template;
+  cannot be hidden in step 11`):
+  - `RR_CAPTION_REEL_MEASURE`, with any value but `reviewed`. One test starts a child process with that variable
+    taken out of its environment and expects the default (`tests/test_captype_c8_round2_2026_12_01.py:25-38`);
+    the child loads the tree's `.env` again (`src/config.py:48-53`), so it reads production's line. A session
+    variable in step 11 does not help: it is the very variable the test removes. Remove the line before step 9
+    (the default, `reviewed`, is the approved caption measure), or the suite fails in that test.
+  - `RELIC_ENVIRONMENT`. It belongs to the launcher, never to `.env` (`src/config.py:429`, `:1075`; the launcher sets
+    it for the worker). As a line of `.env` it makes the suite run as production:
+    `tests/test_maintenance.py:47-62` fails with it (reported by the third fixes review from the code; not run).
+    Remove the line before step 9. Step 8 checks for it by name.
 
 **Step B. For every name printed, one of three (operator).**
 
@@ -779,9 +845,18 @@ can be closed only by running the suite beside a copy of production's `.env` bef
 The application also writes this file, once: at each start the daemon adds settings that are missing, each with
 the value the code already uses, after making a backup copy (`src/env_sync.py:225-250`; the old code has the same
 module). It adds only non-secret names and changes no existing line. If the pipeline account cannot write the
-file it says so and changes nothing. Two effects to know: today's defaults (for example `FB_TEXT_POSTS=false`)
-become lines in production's `.env`; and a default written this way by older code stays as a line when the
-code's default changes later, which is how a line like `FONT_SIZE=72` can be there (the step above).
+file it says so and changes nothing. Two effects to know: today's defaults (for example `FB_TEXT_POSTS=false`,
+and `FONT_SIZE=80` once the old line is removed) become lines in production's `.env`; and a default written this
+way by older code stays as a line when the code's default changes later, which is how a line like `FONT_SIZE=72`
+can be there (the step above). The first effect matters for a rollback: section 8, item 7.
+
+What to expect on production, read on 2026-12-12 (names and the file's date only): `.env` has 92 names and was
+last written on 2026-10-29. `GENERATIVE_GAP_FILLING=true` entered the template on 2026-10-31 (`ac900809`, before
+`<previous-commit>`) and is not in production's file, so the old code's sync did not write at its starts since
+then. The likely reason is that the pipeline account cannot write `.env`: then the release's first start changes
+nothing either and sends "Not in .env, already in effect", with the optional `scripts/env_reconcile.py --apply`.
+**This is an inference from the file's date, not something seen on the VM.** `GENERATIVE_GAP_FILLING` and
+`FACE_PRIVACY_ENABLED` being absent needs no change: both default to true at both commits.
 
 ## 6. The window
 
@@ -886,10 +961,85 @@ foreach ($list in 'keep.txt', 'untracked.txt') {
   `data\host`.
 - Verify: the last line is `tracked files still modified: 0`. A warning `data\host already holds ...` means a
   copy was there before this step: nothing was done for that file; look at it before going on.
+- Then `git status --porcelain --untracked-files=all` **must print nothing at all.** The suite fails at its end
+  if any file git does not ignore differs between its start and its end (`tests/conftest.py`,
+  `pytest_sessionfinish`), and it fails a test whose code touches such a file; a file that is already there,
+  untracked and not ignored, is also what makes `git checkout` refuse. This step moves the pool records and fact
+  sheets only. Anything else the line prints (an `archive\reset-*` folder that is not ignored, a file under
+  `data\scripts` or `data\script_library`, a `*.jpeg` or `*.webp` beside the photos) is production's own and
+  was not seen on the sample: set it aside in `$HOME\relic-stage\kept` as the first block of this step does for
+  `other.txt`, and tell the lander which files they were. An untracked file by itself does not fail the suite
+  (only a change during the run does); an empty line here is the state the rehearsals ran in.
 
 **Step 11. SSH session: update the tree.**
 
-First, in the same session, hide from the suite the `.env` lines production keeps (section 5, step B). Type the
+**The suite runs in the production tree, beside production's real database. Know this before starting it.**
+
+- The fact. Step 11 runs the release's whole test suite in `$HOME\relic-and-riddle`, as the operator's user. The
+  application opens `data\pipeline.db` whenever a database is asked for without a path (`src/db.py:28`, `:126`),
+  and code the tests call does exactly that: the voice, music, illustration and paid-fallback ledgers
+  (`src/audio_engine.py:810`, `src/music.py:494`, `src/image_gen.py:289`, `src/free_llm.py:136`, `:330`,
+  `src/groq.py:120`). **Up to and including `d136040e` the tests therefore opened and wrote the real database of
+  whatever tree they ran in.** Measured on the workstation on 2026-12-12, in a scratch checkout of `d136040e`
+  holding a database made by `<previous-commit>`'s code (30 topics, the old tables), with 120 test files (3,189
+  tests, a fifth of the suite: the files that name the code paths above): 31 tests of 11 files opened it;
+  afterwards it had the release's schema (four new tables, new columns), 39 topics instead of 30 with hook and
+  hashtags rewritten on all 30 old ones, 26 made-up `media_usage` rows (19 voice takes and 7 Eleven Music scores,
+  1.94 USD of music in all, up to 1.25 USD a row, none with a run id) and 3 `llm_usage` rows. Two of the caches
+  under `cache\` that hold a run's verdicts were written too (`picture_fit.json`, the lock of
+  `photo_signatures.json`). In a window that is the release's migration and topic-bank sync, and made-up spend in
+  the real ledger, during the suite and before `ready`: also when the suite then fails and the old code
+  restarts. Both rehearsals on the VM ran in their own tree and wrote
+  that tree's own `data\pipeline.db`; production's database was not touched by them (checked read-only on the VM
+  on 2026-12-12).
+- What the release does about it, from the commit after `d136040e` (so `<release-commit>` must be later than
+  `d136040e`): every database a test opens without a path is a new, empty one in that test's temporary folder
+  (`tests/conftest.py`, `no_repo_writes`); the test process refuses any open of the tree's `data\pipeline.db`
+  and its side files, and any write under `logs\`, `data\host\` or to a `.env` file, and fails the test that
+  tried (`tests/real_state.py`, `real_state_untouched`); and at its end the session compares the real database
+  (size, time, SHA-256), `data\host\` and `.env` with what it found at its start and **fails the whole run** if
+  one changed, with a block that begins `REAL STATE CHANGED` (`tests/conftest.py`, `pytest_sessionfinish`; a
+  child process a test starts is seen only by this last check). The same 120 files on the same scratch tree
+  after the change: no test opened the database, and it was byte for byte as before, with the same SHA-256, size
+  and modification time (section 14, round 5). The same fixture now also gives each test its own verdict caches
+  and its own, empty, copy of the host's adopted writing rules (`data\prompt_patches.json`), so a test neither
+  reads nor adds to production's.
+- So during step 11 nothing else may write `data\pipeline.db`, `data\host` or `.env`: no edit of `.env`, no
+  tool that opens the database for writing. A change made by anyone fails the run, and a failed run rolls the
+  install back. Reading is harmless (the backup opens the database read-only, `src/backup_snapshot.py:126`).
+- What the suite still writes in the tree, measured in the same run: derived files under `cache\`
+  (`cache\font_instances\<hash>\`: the caption and label fonts instanced from the shipped fonts, with their
+  licence files, made when first needed; `cache\privacy\`: a temporary file made and removed), which the
+  application re-creates when missing; and Python's own `__pycache__` folders. Nothing under `output\`,
+  `assets\`, `logs\` or `data\` in that run. **The other four fifths of the suite were not measured this way**
+  (the whole suite cannot be run on the workstation): the per-test and session checks above are what catch a
+  test there, the third rehearsal is the full run that shows it before a window (section 14), and the listing
+  below shows it in the window.
+
+Take a copy of the database, and note the time, now: after step 10, with the pipeline stopped, before anything
+else of this step.
+
+```powershell
+Set-Location $HOME\relic-and-riddle
+$keep = "$HOME\relic-stage\before-suite"
+if (Test-Path -LiteralPath $keep) { throw "$keep exists already (an earlier attempt): move it away first" }
+New-Item -ItemType Directory -Path $keep | Out-Null
+$files = @(Get-ChildItem -LiteralPath data -File -Force | Where-Object { $_.Name -like 'pipeline.db*' })
+$files | Copy-Item -Destination $keep
+$state = @($files | Sort-Object Name | ForEach-Object { "{0}  {1,12}  {2}" -f (Get-FileHash -LiteralPath $_.FullName).Hash, $_.Length, $_.Name })
+Set-Content -LiteralPath $keep\database-before.txt -Value $state -Encoding ASCII
+$state
+Set-Content -LiteralPath $keep\suite-started.txt -Value (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') -Encoding ASCII
+"copied $($files.Count) file(s) to $keep; suite starts (UTC) $(Get-Content $keep\suite-started.txt)"
+```
+
+- It copies `data\pipeline.db` and, if they exist, its `-wal` and `-shm` files (after a clean stop there are
+  none, or an empty `-wal`), and prints each one's SHA-256 and size. With the pipeline stopped nothing is
+  writing, so the copy is whole. It is the state to compare with, and the evidence if anything went wrong; it
+  is **not** to be copied back over a database the restarted pipeline has since written (section 8, item 6).
+- The copy holds production's data: it stays in `$HOME\relic-stage` on the VM, and is deleted with the stage.
+
+Then, in the same session, hide from the suite the `.env` lines production keeps (section 5, step B). Type the
 names into the first line; with none, the block does nothing:
 
 ```powershell
@@ -914,7 +1064,12 @@ Then:
 $env:PIP_NO_INDEX = '1'                                # every pip call of this session reads the stage only,
 $env:PIP_FIND_LINKS = "$HOME\relic-stage\wheels"       # the script's own failure path included (section 9)
 & $HOME\relic-release\deployment\windows\Update-ContentReleaseTree.ps1 -Commit <release-commit>
+Set-Content -LiteralPath $HOME\relic-stage\before-suite\suite-ended.txt -Value (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') -Encoding ASCII
 ```
+
+Paste the three lines together, so the last one runs the moment the script returns: it notes when the suite
+was over. The promotion restarts the pipeline within seconds of `ready`, and from then on the database and the
+logs change by the worker's own doing.
 
 When the script has ended, whatever the result, clear the variables of the first block, so that nothing run
 later in this session (the health check, a rollback's suite) inherits them:
@@ -922,6 +1077,71 @@ later in this session (the health check, a rollback's suite) inherits them:
 ```powershell
 foreach ($name in $neutral) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
 ```
+
+Then check what the suite wrote, before the health check of section 7 and before any run. Read-only:
+
+```powershell
+Set-Location $HOME\relic-and-riddle
+$keep = "$HOME\relic-stage\before-suite"
+$from = Get-Content -LiteralPath $keep\suite-started.txt -TotalCount 1
+$to = Get-Content -LiteralPath $keep\suite-ended.txt -TotalCount 1
+$check = @'
+import sqlite3, sys
+live = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+kept = sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True)
+start, end = sys.argv[3], sys.argv[4] + "~"
+total = 0
+for table in ("media_usage", "llm_usage"):
+    rows = live.execute(f"SELECT * FROM {table} WHERE created_at >= ? AND created_at <= ? ORDER BY id", (start, end)).fetchall()
+    total += len(rows)
+    for row in rows:
+        print(table, *row, sep=" | ")
+print("usage rows written while the suite ran:", total)
+count = lambda db, table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+tables = lambda db: {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+for table in sorted(tables(kept) | tables(live)):
+    before = count(kept, table) if table in tables(kept) else "none"
+    now = count(live, table) if table in tables(live) else "none"
+    if before != now:
+        print(f"rows in {table}: {before} before the suite, {now} now")
+'@
+$file = Join-Path $env:TEMP 'rr-suite-writes.py'
+Set-Content -LiteralPath $file -Value $check -Encoding ASCII
+& .\.venv\Scripts\python.exe $file data\pipeline.db $keep\pipeline.db $from $to
+Remove-Item -LiteralPath $file
+$start = [datetime]::ParseExact($from, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+$end = [datetime]::ParseExact($to, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture).AddSeconds(1)
+$root = (Get-Location).Path
+$written = @(foreach ($folder in 'data\host', 'logs', 'output', 'assets', 'cache') {
+    if (-not (Test-Path -LiteralPath $folder)) { continue }
+    Get-ChildItem -LiteralPath $folder -Recurse -File -Force | Where-Object { $_.LastWriteTimeUtc -ge $start -and $_.LastWriteTimeUtc -le $end } | ForEach-Object { $_.FullName.Substring($root.Length + 1) }
+})
+$settings = Get-Item -LiteralPath .env -Force
+if ($settings.LastWriteTimeUtc -ge $start -and $settings.LastWriteTimeUtc -le $end) { $written += '.env' }
+$written | Where-Object { $_ -notlike 'cache\*' }
+"files written while the suite ran: $($written.Count), of them outside cache\: $(@($written | Where-Object { $_ -notlike 'cache\*' }).Count)"
+```
+
+- Expect `usage rows written while the suite ran: 0` and `... outside cache\: 0`. Both parts look only at the
+  time between the two notes, when the pipeline was stopped: nothing but the suite ran then, so the worker's
+  own writes after the restart are not counted.
+- The `rows in ...` lines compare the copy with the database as it is now, after the restart. After a
+  successful install expect the first start's own changes and no other: new tables listed as `none before`,
+  `topics: 30 before the suite, 39 now` (or production's own counts, 9 more), the ledger backfill ("First
+  start" below). After a failed install (the old code restarted): expect no such line at all. A line there, or a
+  usage row, means the suite reached the database all the same; the run's output then also holds
+  `REAL STATE CHANGED` and the install was rolled back.
+- **If a usage row is printed:** it is a made-up row of a test (the pipeline was stopped; no real call was
+  made then). Tell the lander, with the output. It does not count against the media cap
+  (`src/run_cost.py:42-43`, reported by the third fixes review) and does show in reported spend. Removing it is
+  the operator's decision and a write to production's database: with the pipeline stopped again, exactly
+  `DELETE FROM media_usage WHERE id IN (<the ids printed>)` and the same for `llm_usage`, nothing wider. The
+  migration and the topic-bank sync that came with such an open are what the first start does in any case and
+  are not undone; the old code reads a migrated database (rehearsed on 2026-12-11).
+- **If a file outside `cache\` is printed:** tell the lander which. Under `data\host` it is production's own
+  state and the copy of step 10 in `$HOME\relic-stage\kept-original` is the original; `.env` has its backup
+  from section 5 if the operator made one. Files under `cache\` are derived and re-creatable; they are counted,
+  not listed.
 
 - The first block changes nothing on disk and nothing for the pipeline: the variables live in this SSH session
   and in what it starts (the script, pytest and its workers).
@@ -931,8 +1151,10 @@ foreach ($name in $neutral) { Remove-Item -LiteralPath "Env:$name" -ErrorAction 
   section 14).
 - Run the script from the second worktree, so it is not replaced under itself by the checkout.
 - Keep this session alive for the whole run (for example `ssh -o ServerAliveInterval=60`, and a machine that
-  does not sleep). If the session drops, the update stops where it was and no `ready` is written; see section 9.
-  With the domain controllers down, a dropped session cannot be opened again (section 0).
+  does not sleep). Plan on this: if the session drops, the update stops where it was and no `ready` is written;
+  see section 9. (The first rehearsal's run outlived a closed session; why is not established, so it is not to
+  be counted on. Section 9 says what to look at first.) With the domain controllers down, a dropped session
+  cannot be opened again (section 0).
 - What it does, in order: refuses unless the flag says `stopped` (`:42`); checks production's files again
   (`:58-64`; after step 10 none is modified); checks out `<release-commit>` detached (`:65`); installs
   `requirements.lock` offline with every hash checked (`:68-71`); copies the model and checks its SHA-256
@@ -968,7 +1190,12 @@ foreach ($name in $neutral) { Remove-Item -LiteralPath "Env:$name" -ErrorAction 
   is **UNVERIFIED** (the identity is lab-managed; the block is unchanged since the copy earlier promotions used).
 - Verify: `Promotion finished.` and every probe line `passed=True` (or `(info)`).
 
-**First start.** When the worker starts on the new code it brings the database up to date by itself. This was
+**First start.** When the worker starts on the new code it brings the database up to date by itself: the
+migration (new columns and tables) and the topic-bank sync. With the tests no longer able to open the real
+database (step 11), this start is the first time the release's code touches it; the suite before it leaves it
+byte for byte as the copy of step 11. So the order in a successful window is: copy, suite (database unchanged),
+`ready`, restart, then the migration and the sync below, with the scheduler still paused and the first topic
+the operator's to pick (section 7). In a failed window the old code restarts on an unchanged database. This was
 rehearsed on a copy of production's real database on 2026-12-11 (read-only pull, 45 runs, integrity ok):
 
 - The release opened it in 0.25 seconds. Every old row in runs, approvals, publications, bookings, alerts, the
@@ -1256,9 +1483,30 @@ erase paid usage and replay a publication (`docs/deployment.md`, "Recovery and r
 the old code also sees the 9 topics the release added: the operator picks the next topic there too.
 
 **Item 7. `.env`.** The old code ignores `FACT_RECORD_KEY` and `TELEGRAM_CLEAN_CHAT`. If the Azure lines were removed
-the old code no longer sees the rejected key. Keep `ELEVENLABS_VOICE_ID` set (section 5). A line removed in
-section 5 because it was an old default (`FONT_SIZE=72`) is what the old code uses anyway when the line is
-absent.
+the old code no longer sees the rejected key. Keep `ELEVENLABS_VOICE_ID` set (section 5). The renamed
+`IMAGES_ALLOW_SHARE_ALIKE` line is read by the old code under its new name too.
+
+**Before the old code starts (before item 5), look for lines the release wrote into `.env`.** A line removed in
+section 5 because it was an old default (`FONT_SIZE=72`) is what the old code uses when the line is absent. It
+does not stay absent if anything wrote the release's defaults into the file: the release's start-up sync, if the
+pipeline account can write `.env`, or `scripts/env_reconcile.py --apply`, which the bot's own message suggests
+(`src/env_sync.py:133-149`, `:242-254`). Either appends a block that begins
+`# Added by scripts/env_reconcile.py <UTC> from .env.example` and holds `FONT_SIZE=80` among today's defaults; the
+old code would then caption at 80, not at its own 72, and read every other default of the release that it knows
+by the same name. Names only, SSH session:
+
+```powershell
+Set-Location $HOME\relic-and-riddle
+"blocks the release added to .env: $(@(Select-String -LiteralPath .env -Pattern '^# Added by scripts/env_reconcile\.py').Count)"
+Get-ChildItem -Force -Filter '.env.reconcile-*.bak' | Sort-Object Name | Select-Object Name, LastWriteTime
+```
+
+If it prints `0` and no file, the release wrote nothing and there is nothing to do. Otherwise, before item 5, the
+operator does one of two: deletes each such block from `.env` (the comment line and the lines under it, down to
+the next blank line or comment of his own), or restores `.env` from the oldest `.env.reconcile-<UTC>.bak` made
+since the install (each backup is the file as it was just before one block was added, so the oldest is the file
+from before the release wrote anything; edits he made to `.env` after that are then to be made again). The
+backups stay where they are.
 
 **Item 8.** Run the checks of section 7 (version: the previous commit; production's files: the modified files are back).
 
@@ -1291,7 +1539,14 @@ environment: the exact record is `freeze-before.txt` (step 4).
    second attempt starts again at step 7. Before it, delete the failed run's temporary files (section 3:
    `%TEMP%\pytest-of-<user>`) and clear the session variables of step 11.
 
-**The SSH session dropped during step 11.** The tree may already be at the release with no `ready` written. Do
+**The SSH session dropped during step 11.** First look whether the update is still running: in a new session,
+`Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='powershell.exe'" | Select-Object ProcessId, CreationDate, CommandLine`
+(is there a `pytest` process, or the `Update-ContentReleaseTree.ps1` line?) and
+`Get-Content -LiteralPath $HOME\relic-promote.flag -TotalCount 1` (`stopped`, or already `ready`). In the first
+rehearsal the test processes outlived a session that was closed; why is not established. If they are still
+there, leave them and wait: the script may yet write `ready` by itself, and the elevated window then goes on.
+Do not start a second update beside a running one. Only when no such process is left and the flag still says
+`stopped`: the tree may already be at the release with no `ready` written. Do
 not simply run step 11 again without deciding: a second run takes the tree's current commit as "previous"
 (`Update-ContentReleaseTree.ps1:47`), so a failure in it would "return" to the release, not to
 `<previous-commit>`. Either run step 11 again to finish the install (the suite starts over), or run section 8
@@ -1360,6 +1615,9 @@ Either way they must stay disabled: never re-enable them beside the managed task
 | 3a | That the session variables of step 11 hide a `.env` line from the whole suite as they did from the configuration | Operator | The same second rehearsal, with the block of step 11 typed first. Checked on the workstation for the configuration only (section 14) |
 | 3b | The lines step A marks `cannot be hidden in step 11`, and any setting a module copied before a fixture reset it | Operator | The same second rehearsal; there is no other way |
 | 3c | Production's untracked files in `assets`, `data` and `output` under the suite | Operator | Only inside the window (step 11). The sample's files passed the 40 tree-walking test files and the one test that reads every `words.json` |
+| 3d | That no test of the whole suite reaches the tree's real database, `data\host` or `.env`, and what the whole suite writes under `cache\`, `output\`, `assets\` and `logs\`. Measured for 120 of the suite's test files only (step 11) | Lander: the third rehearsal. Operator: the window | A full run of the final commit ends without `REAL STATE CHANGED` and without a test failing in `real_state_untouched`; in the rehearsal tree, `data\pipeline.db` does not exist afterwards and the files written outside `cache\` are listed. In the window: the last block of step 11 |
+| 3e | The two photos the suite measures (`assets\kailasa_temple_monolith\03_commons.jpg`, `assets\richat_structure_sahara_eye\05_commons.jpg`): present on production, and the same files as development's | Operator, SSH session | Step 8 prints their hashes. Skipped in every rehearsal; run in the window if present |
+| 3f | Whether the pipeline account can write `.env` (inferred not, from the file's date of 2026-10-29) | Operator | The first start's settings message: "Not in .env, already in effect" means it cannot; "Added to .env" means it wrote, and section 8, item 7 then applies to a rollback |
 | 4 | The environment's own Python (3.11.9 was read as the base interpreter), its pip version and `--dry-run` | Operator, SSH session | Step 4, first lines |
 | 5 | The execution policy in the elevated window (`RemoteSigned` was read in the daily user's session) | Operator, elevated window | `Get-ExecutionPolicy -List` there |
 | 6 | A route from the VM to `files.pythonhosted.org`, and pip's own route (`pypi.org` and `github.com` were reached) | Operator, SSH session | Step 4, second block; kept in `pypi-route.txt` |
@@ -1405,6 +1663,14 @@ Either way they must stay disabled: never re-enable them beside the managed task
 | Should-fix 1 to 8 | Handled: which copies go back (section 8, item 4); why the five fail (item 3); pytest's temporary folder (sections 3 and 9); `freeze-before.txt` (step 4); the music library (step 7); bookings gated on `pending` and `waiting` (section 8, item 1); "two test files" (section 1); one sentence in `docs/deployment.md` |
 | Found on 2026-12-11 (lander): the lab's domain controllers stop about an hour after each start | A prerequisite: section 0. The cause was expired evaluation licences, re-armed that day (about 180 days, no re-arm left); what follows the 180 days is the lab's |
 | Found by the rehearsal on the VM (2026-12-11/12): 8 tests fail there, any of which rolls an install back | Corrected after `a4dd6caf` (section 14, "The rehearsal on the VM"): six tests need ruff, a development tool production does not install, and now skip without it; two asserted a wall-clock bound a loaded machine missed, and now assert what happened instead. Not yet shown by a full run on the VM |
+| B1 (third fixes review): the test that failed in the rehearsal could still fail from load | Corrected: its quick job has a 300 s limit (`tests/test_perf_owned_jobs.py:48`) |
+| B2 (third fixes review): more tests, outside the corrected ones, could fail on the VM from load alone | Corrected, six tests in five files: each waits on what happens, or for a minute, not on a short clock (section 14, round 5). 37 other short waits of the same kind were widened (29 of five seconds to 60 s) |
+| M1 (third fixes review): the suite wrote into the real database of the tree it runs in | **Corrected at the root** (step 11): a test's database is its own, the real one cannot be opened by a test, and the run fails if it changed. Step 11 also takes a copy first and lists afterwards what was written. Shown for 120 test files (3,189 tests) and by the guard's own tests; the whole suite: the third rehearsal (section 12, row 3d) |
+| M2 (third fixes review): after the release wrote its defaults into `.env`, the old code would read them | Handled: section 8, item 7; what to expect of the sync on production: section 5, last paragraphs |
+| M3 (third fixes review): pre-checks the notes lacked | Handled: step 8 (the two photos, the script library's line endings, `RELIC_ENVIRONMENT`, ruff) and step 10 (`git status` empty) |
+| M4 (third fixes review): one line that cannot be hidden is known to fail a test | Handled: section 5, step A (`RR_CAPTION_REEL_MEASURE`; a session variable does not help there, the line is removed) |
+| M5 (third fixes review): `BEAT_IMAGES_ALLOW_SHARE_ALIKE` | Handled: the table of section 5 (rename, value unchanged) |
+| M6 (third fixes review): the counts of section 14 | Handled: section 14, round 5 |
 | RELEASE.md B2: production is not on a tag; the rollback target was wrong | Handled: the elevated procedure; the target is `b85bf5e` (section 8) |
 | RELEASE.md S5: a set `ELEVENLABS_VOICE_ID` that is not the narrator fails every real run | Handled in section 5; the current value is unknown |
 | RELEASE.md S6: the earlier notes' steps could not be done in the order given | Handled: steps 2 and 3 |
@@ -1414,7 +1680,9 @@ Open decisions for the operator:
 
 - Whether the domain controllers can be trusted to stay up for the whole window (section 0). No window before.
 - Whether to run a rehearsal of the corrected commit before a window (recommended: the first one, of `a4dd6caf`,
-  failed 8 tests; a second, beside a copy of `.env`, is in progress).
+  failed 8 tests; a second, beside a copy of `.env`, is in progress; a third, of the final commit, follows).
+- After the window, if the last block of step 11 prints a usage row: whether to delete exactly those rows from
+  production's database (step 11).
 - **Whether to copy production's `.env` into a rehearsal tree and run the suite beside it** (sections 1 and 5).
   Without it nobody knows before the window whether the suite passes beside that file.
 - For each `.env` line step A prints: remove it, hide it from the suite in step 11, or accept it (section 5).
@@ -1498,7 +1766,8 @@ blocks to the letter (no stage; PyPI instead of staged wheels). The run was `pyt
 | FriBiDi on the VM | **Absent.** The library was supplied in the rehearsal folder for this run. Step 6 is needed before a window |
 | Duration | **433 minutes (7 h 12 min)** |
 | Result | **Failed:** `8 failed, 15939 passed, 38 skipped`, exit 1. In a window this rolls the install back (`Update-ContentReleaseTree.ps1:91`) |
-| The SSH session | It dropped during the run; the run went on and finished. How it was started so as to outlive its session is the lander's to record: the run block of section 1 as written, typed into a session, is not shown to survive one |
+| The SSH session | Lost during the run: the session was closed from the workstation's end, the test processes kept running on the VM and the log kept advancing to the end. **Why the run survived is not established**, so it is not to be counted on: sections 1, 6 and 9 still say to keep the session open, and what to look at first if it drops |
+| The database | The run wrote its own tree's `data\pipeline.db` (the tests of `a4dd6caf` open it; step 11). Production's database was not touched by it: checked read-only on the VM on 2026-12-12 |
 | Disk | Temporary files 3.9 GB; the rehearsal folder 6.7 GB in all; 11.3 GB free on the drive afterwards (18.9 GB before) |
 
 The eight failures, none of them a fault of the release's code:
@@ -1509,14 +1778,78 @@ The eight failures, none of them a fault of the release's code:
 | `tests/test_bot_hardening.py::test_slow_commands_run_beside_the_poller` | 0.812 s against a bound of 0.8 s | The test timed one poll on a loaded machine. The poller was not blocked: the command it started sleeps a full second | The test now shows the order (the poll returns while its command is still running), not a time |
 | `tests/test_perf_owned_jobs.py::test_a_job_past_its_limit_is_stopped_and_reported` | 37.2 s against a bound of 30 s | The job was stopped at its 2 s limit; ending its process tree then took 35 s on the loaded VM | The test now shows that the process is gone, was ended and left no record, not how long ending it took. The tool also ends the process directly if ending the tree fails |
 
-Nine other tests with the same kind of wall-clock bound, which passed in this run, were corrected with them.
+Nine other tests with the same kind of wall-clock bound, which passed in this run, were corrected with them
+(`74cc4951`). The third fixes review found the corrected owned-jobs test still exposed (its quick job had 2 s to
+start and finish a Python process) and six more tests of the class in five files; round 5 below corrects them
+and widens 37 short waits. In all, since `a4dd6caf`: 6 tests that skip without ruff, and 17 tests whose wall-clock bound
+was replaced or made generous (the 2 that failed in this run, the 9, and 6 more in five files; the owned-jobs
+test, one of the 2, was corrected a second time), besides the 37 widened waits (29 of five seconds, now 60 s, and 8 others).
 
-What this leaves **UNVERIFIED**: that the corrected commit passes on the VM. Expect, without `.env`,
-`0 failed` and 44 skipped (the 38, and the six that need ruff); that expectation is from runs of the touched
-tests on the workstation, with ruff's absence simulated, not from a full run on the VM.
+What this leaves **UNVERIFIED**: that the corrected commit passes on the VM. Expect `0 failed`. The number
+skipped depends on the tree: **44 in a rehearsal tree without `.env`** (the 38 of this run, and the six that
+need ruff), from runs of the touched tests on the workstation with ruff's absence simulated, not from a full run
+on the VM. **In the window it may be 42 or 43**: the two photo tests of step 8 skip only where their photo is
+absent, and production has photos. The number passed rises with the tests added since `a4dd6caf` (round 5 adds
+39: 34 of the guard and 5 of the owned-jobs runner).
 
 ### The second rehearsal, beside a copy of production's `.env` (in progress, 2026-12-12)
 
 **RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET KNOWN:** commit: `<commit>`; duration: `<minutes>`;
 result: `<pass or fail, with the last pytest line>`; failures that the first rehearsal did not have, and the
 `.env` line behind each: `<list, names only>`.
+
+Known of it already (read-only on the VM, 2026-12-12): it runs in its own tree and writes that tree's own
+`data\pipeline.db`; production's database is not touched by it. If its commit is earlier than round 5, expect
+the failures the third fixes review named to be possible in it, and no real-state check.
+
+### The third rehearsal, of the final commit (to follow)
+
+**RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET RUN:** commit: `<commit, later than d136040e>`; with or
+without a copy of `.env`: `<which>`; duration: `<minutes>`; result: `<pass or fail, with the last pytest line>`;
+skipped: `<number; 44 expected without photos>`; `REAL STATE CHANGED` in the output: `<absent expected>`; a test
+failed in `real_state_untouched`: `<none expected; else its name and the path it reached>`;
+`data\pipeline.db` in the rehearsal tree afterwards: `<absent expected>`; files written in the rehearsal tree
+outside `cache\` and `__pycache__`: `<none expected; else the list>`.
+
+How to read the last two on the VM after the run (SSH session, read-only; `$started` is the time the run block
+noted; in a new session set it first: `$started = (Get-Item $HOME\relic-rehearsal\suite.log).CreationTime`):
+
+```powershell
+$r = "$HOME\relic-rehearsal"
+Test-Path -LiteralPath $r\tree\data\pipeline.db                    # expect False
+Select-String -LiteralPath $r\suite.log -Pattern 'REAL STATE CHANGED', 'real_state_untouched', 'Real logs changed' | Select-Object LineNumber, Line
+$skip = '\\(\.git|__pycache__|cache)\\'
+Get-ChildItem -LiteralPath $r\tree -Recurse -File -Force | Where-Object { $_.LastWriteTime -ge $started -and $_.FullName -notmatch $skip } | ForEach-Object { $_.FullName.Substring("$r\tree".Length + 1) }
+```
+
+### Round 5 (2026-12-12): the third fixes review, and what the suite wrote
+
+On the workstation; nothing on production, no `.env` read, never the whole suite, at most two test workers.
+
+**What the suite wrote, measured.** A scratch checkout of `d136040e` with a marker database in
+`data\pipeline.db`, made by `<previous-commit>`'s own code from its own topic bank (30 topics, 13 tables, no
+usage rows). A measuring hook logged every database connection and every write inside the checkout with the test
+that made it; the checkout was hashed file by file before and after. The set: the 120 test files that name the
+code paths which open a database without a path or record usage (3,189 tests, about a fifth of the suite), two
+workers.
+
+| | Before (`d136040e`) | After (this round) |
+|---|---|---|
+| Result | `3187 passed, 2 skipped` | `3187 passed, 2 skipped` |
+| Tests that opened `data\pipeline.db` | 31, in 11 files (`test_free_llm`, `test_groq`, `test_illustration_tier_2026_11_02`, `test_music`, `test_qf08_voice_pcm_seed`, `test_qf127_voice_licence_gate`, `test_qf33_content_id_music`, `test_qf99_text_calls_send_thinking`, `test_rc_llmfail_2026_12_07`, `test_voice_chain`, `test_voice_config`) | None |
+| `data\pipeline.db` | 122,880 bytes to 200,704: four new tables (`content_ledger`, `music_selections`, `queue_undo`, `telegram_cards`), new columns in `topics`, `media_usage` and `llm_usage`; 9 topics added (30 to 39, all queued), hook and hashtags rewritten on all 30 old ones; 26 `media_usage` rows (13 ElevenLabs, 5 Azure and 1 edge-tts voice takes; 7 Eleven Music scores, 1.94 USD in all, 1.25 USD the largest), 3 `llm_usage` rows (Groq, no cost); no row with a run id | Identical: the same SHA-256, size and modification time |
+| Other files written in the checkout | `cache\picture_fit.json` (one test), a lock under `cache\publication_locks` (the photo-signature cache's), `cache\font_instances\<hash>\` (instanced fonts and their licence files), a temporary file under `cache\privacy` made and removed | `cache\font_instances\<hash>\` and the temporary file under `cache\privacy`, nothing else |
+| `logs\`, `data\host\`, `output\`, `assets\` | Nothing written | Nothing written |
+
+Not measured: the other four fifths of the suite, and child processes (the hook sees one process; the
+file-by-file hashes see everything, and showed nothing more). The third rehearsal is the full run.
+
+**What was changed.**
+
+| What | How it was checked |
+|---|---|
+| A test's database, verdict caches and adopted writing rules are its own (`tests/conftest.py`, `no_repo_writes`); the real database, `logs\`, `data\host\` and `.env` are refused to a test and checked at the session's end (`tests/real_state.py`) | The table above. `tests/test_real_state_guard.py` (34 tests): every way of naming the real database is refused and recorded; a row written by a child process, a database that appears, rows left in the write-ahead log, and a change of `data\host` or `.env` are each seen by the session's comparison. With the redirect alone taken out, `tests/test_groq.py` fails at once and names `data/pipeline.db` and the code that reached for it; the file is not touched |
+| The owned-jobs test that failed in the rehearsal: its quick job's limit is 300 s, not 2 s | Five runs; `kill_tree` broken three ways, each caught by a new test of its fallback, its honest `False` and the "NOT stopped" outcome |
+| Six tests in five files that could fail from load alone (a 1.5 s lock holder, two 2 s polls, a 4 s poll, a 150 ms timer, a 0.5 s bound) | Each still fails on its defect where that was tried: the lock's wait ignored, a held edit sent alongside instead of after, the report saved without a retry. Not tried: the drain test (a simple break of its wait did not fail it, before or after), the regex bound, the daemon's poll |
+| 37 other short waits widened (29 from 5 s to 60 s) | All positive waits: reached only on a defect. The 22 touched test files five times, two workers: `719 passed` each time |
+| The four new blocks of this document (step 8's checks, the copy before the suite, the listing after it, section 8 item 7) and the one for the third rehearsal | All 30 blocks parse under Windows PowerShell 5.1.26100. The four were run there on a made-up tree: the copy block copied the database and refused a second run; the listing block printed nothing for an untouched tree, and for made-up writes printed the two usage rows, the changed row counts, and `data\host\...` and `.env` as written outside `cache\` |

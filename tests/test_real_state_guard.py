@@ -28,13 +28,19 @@ def test_the_real_database_is_where_production_keeps_it():
     assert REAL_DATABASE == ROOT / "data" / "pipeline.db"   # no launcher variable moves the tests' application root
 
 
+def _real_state_now() -> dict:
+    """What the session compares, for a test that shows it left the real state alone; nothing to compare (an empty
+    record both times) in a checkout whose own bot is running and says so (real_state.BESIDE_A_BOT)."""
+    return {} if real_state.beside_a_running_bot(ROOT) else real_state.session_state(ROOT)["fails"]
+
+
 def test_a_database_opened_without_a_path_is_the_tests_own(tmp_path_factory):
-    before = real_state.session_state(ROOT)["fails"]
+    before = _real_state_now()
     opened = PipelineDatabase()
     assert opened.db_path != REAL_DATABASE and opened.db_path == db.DB_PATH
     assert Path(tmp_path_factory.getbasetemp()) in opened.db_path.parents
     assert opened.db_path.is_file() and opened.list_all_topics()        # made and synced there, as a new install's
-    assert real_state.session_state(ROOT)["fails"] == before
+    assert _real_state_now() == before
 
 
 def test_each_test_starts_with_an_empty_database_of_its_own():
@@ -47,13 +53,13 @@ def test_each_test_starts_with_an_empty_database_of_its_own():
 def test_the_usage_recorders_write_the_tests_own_ledger(tmp_path):
     """The code paths that wrote made-up spend into the real ledger: the voice and music recorders open the
     database themselves, without a path."""
-    before = real_state.session_state(ROOT)["fails"]
+    before = _real_state_now()
     audio_engine.AudioEngine._record_voice_usage("elevenlabs", "creator", 1200, tmp_path / "voice.mp3")
     music._record_music_usage("music_elevenlabs.mp3", 1438)
     with PipelineDatabase()._conn() as conn:
         rows = conn.execute("SELECT provider, item FROM media_usage ORDER BY id").fetchall()
     assert [tuple(r) for r in rows] == [("elevenlabs", "voice.mp3"), ("elevenlabs-music", "music_elevenlabs.mp3")]
-    assert real_state.session_state(ROOT)["fails"] == before
+    assert _real_state_now() == before
     assert not _REAL_STATE_GUARD.found
 
 
@@ -78,6 +84,10 @@ def test_the_real_database_named_outright_is_refused_too():
 def test_the_real_database_file_cannot_be_read_copied_or_removed(tmp_path):
     import os
     import shutil
+    # The three calls below would copy over, move and delete the real database for real: nothing but the refusal
+    # stands between them and it, so the guard is shown to know these very paths before any of them runs.
+    for path in (REAL_DATABASE, str(REAL_DATABASE) + "-shm"):
+        assert _REAL_STATE_GUARD.is_database(real_state._norm(path)), path
     assert _refused(lambda: open(REAL_DATABASE, "rb"))[0].startswith("open data/pipeline.db")   # noqa: SIM115
     _refused(lambda: shutil.copyfile(tmp_path / "other.db", REAL_DATABASE))
     _refused(lambda: os.replace(REAL_DATABASE, tmp_path / "moved.db"))
@@ -212,3 +222,125 @@ def test_this_session_holds_the_real_state_it_started_with(request):
     assert "_real_state_before = real_state.session_state(" in source.split("def pytest_sessionstart", 1)[1]
     assert "real_state_untouched" in request.fixturenames                # the per-test check is always on
     assert not _REAL_STATE_GUARD.found
+
+
+# Round 6 (the fourth fixes review, S3 to S6): what the comparison compares, how a path is recognised, the escape
+# for a development checkout whose own bot is running.
+
+def test_a_database_touched_with_the_same_bytes_has_not_changed(tmp_path):
+    import os
+    root = _root(tmp_path)
+    before = real_state.session_state(root)["fails"]
+    assert "sha256" in before["data/pipeline.db"] and "modified" not in before["data/pipeline.db"]
+    os.utime(root / "data" / "pipeline.db", (1_700_000_000, 1_700_000_000))
+    assert real_state.changed_since(before, real_state.session_state(root)["fails"]) == []
+    os.utime(root / "data" / "host", None)
+    (root / "data" / "host" / "kept.json").write_text("{}", encoding="utf-8")   # host state: its time counts
+    assert len(real_state.changed_since(before, real_state.session_state(root)["fails"])) == 1
+
+
+def test_the_write_ahead_log_is_compared_by_content_and_an_empty_one_is_no_log(tmp_path):
+    root = _root(tmp_path)
+    wal = root / "data" / "pipeline.db-wal"
+    absent = real_state.session_state(root)["fails"]
+    wal.write_bytes(b"")
+    assert real_state.changed_since(absent, real_state.session_state(root)["fails"]) == []   # a reader's leftover
+    wal.write_bytes(b"frames-one")
+    first = real_state.session_state(root)["fails"]
+    wal.write_bytes(b"frames-two")                                                           # the same size
+    changed = real_state.changed_since(first, real_state.session_state(root)["fails"])
+    assert len(changed) == 1 and changed[0].startswith("data/pipeline.db-wal: ") and "sha256" in changed[0]
+
+
+def _guard(tmp_path):
+    root = _root(tmp_path)
+    return root, real_state.Guard({root})
+
+
+def test_a_path_is_recognised_however_it_is_spelled(tmp_path):
+    import os
+    root, guard = _guard(tmp_path)
+    database = root / "data" / "pipeline.db"
+    spellings = [database, root / "data" / ".." / "data" / "pipeline.db", str(database) + "-wal"]
+    if sys.platform == "win32":
+        spellings += ["\\\\?\\" + str(database), str(database).upper()]
+    for name in spellings:
+        assert guard._hits("open", (str(name), "rb", 0)), name
+        assert guard._hits("sqlite3.connect", (str(name),)), name
+    link = tmp_path / "another-name"
+    try:
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(root), str(link))
+        else:
+            os.symlink(root, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("no link can be made here")
+    try:
+        assert guard._hits("open", (str(link / "data" / "pipeline.db"), "rb", 0))        # through a link to the root
+        assert guard._hits("open", (str(link / "data" / "host" / "x.json"), "w", 0))
+        assert guard._hits("open", (str(link / ".env"), "r", 0))
+        assert not guard._hits("open", (str(link / "data" / "topics.json"), "w", 0))
+    finally:
+        os.rmdir(link) if sys.platform == "win32" else os.unlink(link)
+
+
+def test_re_timing_and_hard_links_of_the_real_state_are_refused(tmp_path):
+    root, guard = _guard(tmp_path)
+    database, kept = root / "data" / "pipeline.db", root / "data" / "host" / "kept.json"
+    assert guard._hits("os.utime", (str(database), None, None, -1))
+    assert guard._hits("os.utime", (str(kept), None, None, -100))
+    assert guard._hits("os.utime", (str(root / ".env"), None, None, -1))
+    assert guard._hits("os.link", (str(database), str(tmp_path / "second-name.db"), -1, -1))
+    assert guard._hits("os.link", (str(tmp_path / "x"), str(root / "logs" / "pipeline.log"), -1, -1))
+    assert not guard._hits("os.utime", (str(root / "data" / "topics.json"), None, None, -1))
+    assert not guard._hits("os.utime", (str(database), None, None, 7))      # relative to an open directory
+    assert not guard._hits("os.link", (str(tmp_path / "a"), str(tmp_path / "b"), -1, -1))
+
+
+def test_the_real_database_cannot_be_re_timed_or_linked(tmp_path):
+    import os
+    for path in (REAL_DATABASE, ROOT / "logs" / "pipeline.log"):
+        assert _REAL_STATE_GUARD._hits("os.utime", (str(path), None, None, -1)), path   # before the calls below
+    found = _refused(lambda: os.utime(REAL_DATABASE))
+    assert found[0].startswith("os.utime data/pipeline.db")
+    _refused(lambda: os.link(REAL_DATABASE, tmp_path / "second-name.db"))
+    _refused(lambda: os.utime(ROOT / "logs" / "pipeline.log"))
+
+
+def test_a_file_that_is_only_read_is_looked_at_by_name_alone(tmp_path, monkeypatch):
+    """The hook runs for every file a test opens: a read whose name cannot be the database's or a .env file's is
+    answered without resolving its path (about a tenth of the suite's time before this)."""
+    root, guard = _guard(tmp_path)
+    resolved = []
+    monkeypatch.setattr(real_state, "_norm", lambda path: resolved.append(path) or None)
+    assert guard._hits("open", (str(root / "data" / "topics.json"), "r", 0)) == []
+    assert guard._hits("open", (str(tmp_path / "frame.png"), "rb", 0)) == []
+    assert guard._hits("open", (7, "rb", 0)) == [] and resolved == []
+    guard._hits("open", (str(root / "data" / "pipeline.db"), "rb", 0))
+    guard._hits("open", (str(root / ".env"), "r", 0))
+    guard._hits("open", (str(tmp_path / "frame.png"), "wb", 0))                 # a write is always resolved
+    assert len(resolved) == 3
+
+
+def test_the_escape_for_a_checkout_whose_own_bot_is_running_names_that_checkout(tmp_path, monkeypatch):
+    assert real_state.BESIDE_A_BOT.startswith("RELIC_")       # the install notes list every RELIC_ variable set
+    monkeypatch.delenv(real_state.BESIDE_A_BOT, raising=False)
+    assert not real_state.beside_a_running_bot(ROOT)
+    for value in ("1", "true", str(tmp_path), ""):
+        monkeypatch.setenv(real_state.BESIDE_A_BOT, value)
+        assert not real_state.beside_a_running_bot(ROOT), value
+    monkeypatch.setenv(real_state.BESIDE_A_BOT, str(ROOT))
+    assert real_state.beside_a_running_bot(ROOT) and not real_state.beside_a_running_bot(tmp_path)
+    assert _real_state_now() == {}                             # the two in-test comparisons compare nothing then
+
+
+def test_the_escape_turns_only_the_sessions_comparison_into_a_report():
+    source = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    finish = source.split("def pytest_sessionfinish", 1)[1].split("\ndef ", 1)[0]
+    reported, failed = finish.split("elif written:", 1)
+    reported = reported.split("if written and real_state.beside_a_running_bot(", 1)[1]
+    assert "exitstatus" not in reported and "reported, not failed" in reported
+    assert "session.exitstatus = pytest.ExitCode.TESTS_FAILED" in failed
+    untouched = source.split("def real_state_untouched", 1)[1].split("\ndef ", 1)[0]
+    assert "beside_a_running_bot" not in untouched             # a test that reaches the real state still fails

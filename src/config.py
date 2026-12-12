@@ -43,6 +43,23 @@ for p in [DATA_DIR, TOPICS_DIR, CURATED_SCRIPTS_DIR, SFX_DIR, ASSETS_DIR, FONTS_
 
 
 ENV_FILE_KEYS: set = set()  # keys this process took from .env (not set in the real environment)
+# The one .env file this process must not read, named by its path in the real environment. tests/conftest.py names
+# the checkout's own .env, so a test run's settings are the code's defaults: the suite also runs in the production
+# tree during an install, beside production's .env, whose values failed 85 tests of a rehearsal. It does nothing
+# unless it names exactly the file about to be read (so "1" or "true" does nothing, and an application root of a
+# test's own still reads its own .env), and a line for it in an .env file is never taken.
+ENV_FILE_SWITCH = "RELIC_IGNORE_ENV_FILE"
+
+
+def env_file_ignored(path) -> bool:
+    """True when the real environment names `path` as the .env file not to read (ENV_FILE_SWITCH)."""
+    named = (os.environ.get(ENV_FILE_SWITCH) or "").strip()
+    if not named:
+        return False
+    try:
+        return os.path.normcase(os.path.realpath(named)) == os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return False
 
 
 def _load_env_file(path: Path) -> None:
@@ -68,9 +85,10 @@ def worker_environment(path: Optional[Path] = None) -> Dict[str, str]:
 
 
 def read_env_file(path: Path) -> Dict[str, str]:
-    """KEY=VALUE pairs of an .env file ({} when there is none)."""
+    """KEY=VALUE pairs of an .env file ({} when there is none, or when the environment says not to read this one:
+    env_file_ignored). ENV_FILE_SWITCH itself is never taken from a file."""
     values: Dict[str, str] = {}
-    if not path.exists():
+    if env_file_ignored(path) or not path.exists():
         return values
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
@@ -87,7 +105,8 @@ def read_env_file(path: Path) -> Dict[str, str]:
                 v = v.split(" #", 1)[0].strip()
             elif "\t#" in v:
                 v = v.split("\t#", 1)[0].strip()
-            values.setdefault(k, v)  # the first line wins, as at start-up
+            if k != ENV_FILE_SWITCH:
+                values.setdefault(k, v)  # the first line wins, as at start-up
     return values
 
 

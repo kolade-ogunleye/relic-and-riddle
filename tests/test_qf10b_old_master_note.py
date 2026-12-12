@@ -170,14 +170,17 @@ class _Held:
 
 
 def test_a_briefly_held_report_is_saved_after_a_retry(tmp_path, monkeypatch):
+    import threading
     import time
     path = tmp_path / "release_report.json"
     path.write_text('{"old": true}', encoding="utf-8")
     held = _Held(path, monkeypatch)
-    waits = []
+    waits, own, real_sleep = [], threading.get_ident(), time.sleep
 
     def let_go(seconds):   # the other program lets go during the first wait (no real clock: a 150 ms timer raced
-        waits.append(seconds)   # the 1.26 s retry budget on a stalled machine)
+        if threading.get_ident() != own:   # the 1.26 s retry budget on a stalled machine). A thread an earlier
+            return real_sleep(seconds)     # test left in this worker sleeps as it would: only this test's wait counts
+        waits.append(seconds)
         held.close()
     with monkeypatch.context() as patched:
         patched.setattr(time, "sleep", let_go)

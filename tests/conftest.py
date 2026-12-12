@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -6,6 +8,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+# First release, round 6: a test session's settings are the code's defaults plus what each test sets, never the
+# checkout's .env. The suite also runs in the production tree during an install, beside production's .env: a
+# rehearsal there failed 85 tests on that file's values (most of them caption tests, on FONT_SIZE), and a failure
+# rolls the install back. src/config.py does not read the .env file this variable names
+# (config.ENV_FILE_SWITCH), so it is set before src is first imported; xdist workers and the child processes a
+# test starts inherit it, and a child given an application root of its own (RELIC_APP_ROOT) still reads its own.
+# What the real environment itself sets still applies (it is named in the run's header).
+ENV_FILE = Path(os.environ.get("RELIC_APP_ROOT") or ROOT).resolve() / ".env"
+os.environ["RELIC_IGNORE_ENV_FILE"] = str(ENV_FILE)
+_TEMPLATE = ROOT / ".env.example"
+SETTINGS_FROM_THE_ENVIRONMENT = sorted(
+    set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", _TEMPLATE.read_text(encoding="utf-8"), re.MULTILINE))
+    & set(os.environ)) if _TEMPLATE.is_file() else []
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
@@ -18,6 +34,10 @@ _TRACKED_GUARD = tracked_writes.install()
 REAL_DATABASE = PipelineDatabase.__init__.__defaults__[0]   # data/pipeline.db under the application root
 _DATABASE_INIT = PipelineDatabase.__init__
 _REAL_STATE_GUARD = real_state.install({ROOT, REAL_DATABASE.parent.parent})
+_config = sys.modules["src.config"]   # imported by the lines above, after the switch was set
+if _config.ENV_FILE_KEYS or _config.ENV_FILE_SWITCH != "RELIC_IGNORE_ENV_FILE":
+    raise pytest.UsageError(f"src.config took {len(_config.ENV_FILE_KEYS)} setting(s) from {ENV_FILE}: it was "
+                            "imported before tests/conftest.py named that file as not to be read")
 # TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
 telegram_guard.install()
 # Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
@@ -423,6 +443,24 @@ def tracked_tree_untouched():
     assert not found, "release-owned paths written by the code under test (QF-111):\n" + "\n".join(found)
 
 
+def _settings_line() -> str:
+    """Names only, never a value: where this run's settings came from, and what they can still differ by."""
+    there = "present" if ENV_FILE.exists() else "absent"
+    return (f"settings: the code's defaults; {ENV_FILE.name} was not read ({there}); "
+            f"set in the real environment: {', '.join(SETTINGS_FROM_THE_ENVIRONMENT) or 'none'}")
+
+
+def pytest_report_header(config):
+    return _settings_line()
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Said at the end too, where a quiet run (-q, as an install's) prints no header: only when there is something
+    to say, a .env beside the checkout or a setting in the real environment."""
+    if ENV_FILE.exists() or SETTINGS_FROM_THE_ENVIRONMENT:
+        terminalreporter.write_line(_settings_line())
+
+
 def pytest_sessionstart(session):
     if not hasattr(session.config, "workerinput"):   # the controller (or a run without xdist), once
         session.config._tracked_tree_before = tracked_writes.tree_state()
@@ -450,10 +488,15 @@ def pytest_sessionfinish(session, exitstatus):
     # host state and .env must be as the session found them, or the run fails with what changed; logs/ is reported.
     before, after = session.config._real_state_before, real_state.session_state(REAL_DATABASE.parent.parent)
     written = real_state.changed_since(before["fails"], after["fails"])
-    if written:
+    if written and real_state.beside_a_running_bot(REAL_DATABASE.parent.parent):
+        sys.stderr.write(f"\nReal state changed during the test run (reported, not failed: {real_state.BESIDE_A_BOT} "
+                         "names this checkout, whose own bot is taken to be running):\n"
+                         + "".join(f"  {line}\n" for line in written))
+    elif written:
         sys.stderr.write("\nREAL STATE CHANGED during the test run (tests/real_state.py). A test, or a process it "
                          "started, wrote this checkout's own state; or another process using this checkout (its "
-                         "bot) did, in which case run the tests in a checkout of their own:\n"
+                         "bot) did, in which case run the tests in a checkout of their own, or set "
+                         f"{real_state.BESIDE_A_BOT} to this checkout's path:\n"
                          + "".join(f"  {line}\n" for line in written))
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     logged = real_state.changed_since(before["reported"], after["reported"])

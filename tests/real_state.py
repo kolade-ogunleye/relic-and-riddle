@@ -1,5 +1,5 @@
-"""The real-state guard: no code a test runs may open the checkout's own database, or write its logs, its host
-state or its .env.
+"""The real-state guard: no code a test runs may open the checkout's own database or its .env, or write its logs
+or its host state.
 
 The suite also runs inside an install window, in the production tree (deployment/windows/
 Update-ContentReleaseTree.ps1). PipelineDatabase() opens data/pipeline.db when it is given no path, and code the
@@ -9,18 +9,27 @@ left made-up usage rows in it. tests/conftest.py now sends every default-path da
 (`real_state_untouched`); this module is the proof that nothing reaches the real one all the same:
 
 - in the test process, an audit hook (sys.addaudithook) refuses any sqlite3.connect to, or any open, rename,
-  replace or delete of, the real database and its side files, and any write under logs/ and data/host/ or of a
-  .env file, and records it; the test that did it fails with the path and the code that reached it (also when
+  replace, delete, re-timing or hard link of, the real database and its side files; any open of a .env file, to
+  read it too (a test's settings are the code's defaults: tests/conftest.py names the checkout's .env in
+  config.ENV_FILE_SWITCH, so the application does not read it either); and any write under logs/ and
+  data/host/; and records it. The test that did it fails with the path and the code that reached it (also when
   that code swallowed the refusal, as the usage recorders do);
 - across processes (a script a test starts is outside the hook), the session compares the database, data/host/
   and .env at its end with its start and fails the run when one changed; a change under logs/ is reported and
   does not fail the run (a log line of another process using the same checkout cannot be told from a test's).
+  A development checkout whose own bot is running changes its database while the tests run: BESIDE_A_BOT, set
+  to that checkout's path, turns the session's comparison (and nothing else) into a report.
+
+Paths are compared resolved (a junction, an 8.3 short name or an extended-length prefix names the same file).
+An open that only reads is normalised only when its name could be the database's or a .env file's: the hook
+runs for every file a test opens.
 
 tests/tracked_writes.py guards the paths the release owns (everything git does not ignore); this guards the
 host's own state, which git ignores.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import sys
@@ -32,18 +41,68 @@ from urllib.parse import unquote
 from tests.tracked_writes import WATCHED, is_write
 
 ROOT = Path(__file__).resolve().parent.parent
+_HERE = os.path.normcase(str(ROOT))
 DATABASE = "data/pipeline.db"
 WRITE_DIRS = ("logs", "data/host")
 ENV_KEPT = ".env.example"   # the tracked template (tests/tracked_writes.py guards it)
+# Not in tests/tracked_writes.WATCHED: a re-timed file fails the session's comparison, and a hard link is a second
+# name for the same file that no path comparison sees.
+ALSO_WATCHED = frozenset({"os.utime", "os.link"})
+# Set to this checkout's absolute path, the session's comparison reports a change and does not fail the run: for a
+# development checkout whose own bot is running. Any other value does nothing. The per-test refusals stay on.
+BESIDE_A_BOT = "RELIC_TESTS_BESIDE_A_RUNNING_BOT"
+
+
+@functools.lru_cache(maxsize=8192)
+def _real_folder(folder: str) -> str:
+    return _real(folder)
+
+
+# Windows' extended-length prefixes
+_EXTENDED = (chr(92) * 2 + "?" + chr(92) + "UNC" + chr(92), chr(92) * 2 + "?" + chr(92))
+
+
+def _plain(path: str) -> str:
+    """The path without an extended-length prefix, which names the same file."""
+    if path.startswith(_EXTENDED[0]):
+        return chr(92) * 2 + path[len(_EXTENDED[0]):]
+    return path[len(_EXTENDED[1]):] if path.startswith(_EXTENDED[1]) else path
+
+
+def _real(path: str) -> str:
+    try:
+        return os.path.normcase(_plain(os.path.realpath(_plain(path))))
+    except (OSError, ValueError):
+        return os.path.normcase(path)
 
 
 def _norm(path) -> str | None:
+    """The path as the guard compares it: absolute, its folder resolved (links, junctions, short names; kept per
+    folder, so a test's many files in one folder cost one resolution), this platform's case rule."""
     if isinstance(path, int) or path is None:
         return None
     try:
-        return os.path.normcase(os.path.abspath(os.fsdecode(path)))
+        folder, name = os.path.split(os.path.abspath(_plain(os.fsdecode(path))))
     except (TypeError, ValueError):
         return None
+    return os.path.join(_real_folder(folder), os.path.normcase(name)) if name else _real_folder(folder)
+
+
+def _could_be_guarded(path) -> bool:
+    """Whether a path that is only read could name the database or a .env file, by its last part alone."""
+    if isinstance(path, int) or path is None:
+        return False
+    try:
+        name = os.path.basename(os.fsdecode(path)).lower()
+    except (TypeError, ValueError):
+        return False
+    return "pipeline.db" in name or name.startswith(".env")
+
+
+def beside_a_running_bot(root: Path = ROOT) -> bool:
+    """True when the environment names `root` in BESIDE_A_BOT."""
+    named = (os.environ.get(BESIDE_A_BOT) or "").strip()
+    return bool(named) and _real(os.path.abspath(named)) == _real(os.path.abspath(str(root)))
 
 
 def _case(inner: str) -> str:
@@ -78,7 +137,7 @@ class Guard:
     variable points it elsewhere). Refusals are kept in `found` until a test's teardown takes them."""
 
     def __init__(self, roots):
-        self.roots = sorted({r for r in (_norm(root) for root in roots) if r})
+        self.roots = sorted({_real(os.path.abspath(os.fsdecode(root))) for root in roots})
         self.found: list[str] = []
         self._lock = threading.Lock()
         self._inside = threading.local()
@@ -86,13 +145,24 @@ class Guard:
     def _inner(self, path: str) -> str | None:
         for root in self.roots:
             if path.startswith(root + os.sep):
-                return path[len(root) + 1:].replace(os.sep, "/")
+                inner = path[len(root) + 1:]
+                if os.sep not in inner:
+                    return inner
+                # Inside the root: the last part resolved too (a link or a short name of the file itself)
+                whole = _real(path)
+                return (whole[len(root) + 1:] if whole.startswith(root + os.sep) else inner).replace(os.sep, "/")
         return None
 
     def is_database(self, path: str | None) -> bool:
         """The real database, or a side file of it (-wal, -shm, -journal, .bak)."""
         inner = self._inner(path) if path else None
         return bool(inner) and inner.startswith(_case(DATABASE))
+
+    def is_env_file(self, path: str | None) -> bool:
+        """A .env file of the root, or a copy kept beside it (.env.<anything>); not the tracked template."""
+        inner = self._inner(path) if path else None
+        return bool(inner) and "/" not in inner and (inner == ".env" or inner.startswith(".env.")) \
+            and inner != _case(ENV_KEPT)
 
     def is_host_state(self, path: str | None) -> bool:
         """A path under logs/ or data/host/, or a .env file (not the tracked template)."""
@@ -101,20 +171,28 @@ class Guard:
             return False
         if any(inner == d or inner.startswith(d + "/") for d in (_case(d) for d in WRITE_DIRS)):
             return True
-        return "/" not in inner and (inner == ".env" or inner.startswith(".env.")) and inner != _case(ENV_KEPT)
+        return self.is_env_file(path)
 
     def _hits(self, event: str, args: tuple) -> list[str]:
         if event == "sqlite3.connect":
             path = database_file(args[0]) if args else None
             return [path] if self.is_database(path) else []
-        if event == "open":   # the database: any open, also to read; the rest: writes
-            path = _norm(args[0]) if args else None
-            if self.is_database(path):
-                return [path]
-        return [p for p in (_norm(a) for a in is_write(event, args)) if self.is_database(p) or self.is_host_state(p)]
+        if event in ALSO_WATCHED:
+            if any(isinstance(fd, int) and fd >= 0 for fd in (args[3:4] if event == "os.utime" else args[2:4])):
+                return []   # relative to an open directory (the event gives -1 or AT_FDCWD when there is none)
+            named = args[:1] if event == "os.utime" else args[:2]
+            return [p for p in (_norm(a) for a in named) if self.is_database(p) or self.is_host_state(p)]
+        written = is_write(event, args)
+        if event == "open" and not written:   # read only: the database and a .env file are not read either
+            if not args or not _could_be_guarded(args[0]):
+                return []
+            path = _norm(args[0])
+            return [path] if self.is_database(path) or self.is_env_file(path) else []
+        return [p for p in (_norm(a) for a in written) if self.is_database(p) or self.is_host_state(p)]
 
     def hook(self, event: str, args: tuple) -> None:
-        if (event != "sqlite3.connect" and event not in WATCHED) or getattr(self._inside, "busy", False):
+        if (event != "sqlite3.connect" and event not in WATCHED and event not in ALSO_WATCHED) \
+                or getattr(self._inside, "busy", False):
             return
         self._inside.busy = True
         try:
@@ -122,7 +200,8 @@ class Guard:
             if not hit:
                 return
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
-                     if not f.filename.endswith("real_state.py") and (_norm(f.filename) or "").startswith(_norm(ROOT))]
+                     if not f.filename.endswith("real_state.py")
+                     and os.path.normcase(os.path.abspath(f.filename)).startswith(_HERE)]
             rel = [self._inner(p) or p for p in hit]
             with self._lock:
                 self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")
@@ -166,17 +245,26 @@ def install(roots=(ROOT,)) -> Guard:
 
 
 def _file(path: Path, content: bool) -> str:
+    """A file's size and modification time; with `content`, its size and SHA-256 and not its time (a file touched
+    with the same bytes has not changed: the time would fail a 7-hour run for nothing)."""
     try:
         stat = path.stat()
     except OSError:
         return "absent"
-    digest = ""
-    if content:
-        try:
-            digest = " sha256 " + hashlib.sha256(path.read_bytes()).hexdigest()
-        except OSError as e:
-            digest = f" unreadable ({type(e).__name__})"
-    return f"{stat.st_size} bytes, modified {stat.st_mtime_ns}{digest}"
+    if not content:
+        return f"{stat.st_size} bytes, modified {stat.st_mtime_ns}"
+    try:
+        return f"{stat.st_size} bytes, sha256 {_sha256(path)}"
+    except OSError as e:
+        return f"{stat.st_size} bytes, unreadable ({type(e).__name__})"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _tree(folder: Path) -> dict[str, str]:
@@ -189,9 +277,10 @@ def _tree(folder: Path) -> dict[str, str]:
 
 
 def session_state(root: Path = ROOT) -> dict[str, dict[str, str]]:
-    """What the session compares: {"fails": the database (size, modification time and SHA-256), its write-ahead log
-    (its size alone: a reader leaves it empty), every file under data/host/ and .env (size and modification time;
-    .env is never read); "reported": every file under logs/}. A missing file is "absent"."""
+    """What the session compares: {"fails": the database and its write-ahead log (size and SHA-256 of each; a
+    missing log and an empty one are the same: a reader leaves it empty), every file under data/host/ and .env
+    (size and modification time; .env is never read); "reported": every file under logs/}. A missing file is
+    "absent"."""
     root = Path(root)
     guard = _guard
     if guard is not None:
@@ -202,12 +291,9 @@ def session_state(root: Path = ROOT) -> dict[str, dict[str, str]]:
 
 def _session_state(root: Path) -> dict[str, dict[str, str]]:
     database = root / DATABASE
-    wal = database.with_name(database.name + "-wal")
-    try:
-        wal_size = wal.stat().st_size
-    except OSError:
-        wal_size = 0
-    fails = {DATABASE: _file(database, content=True), DATABASE + "-wal": f"{wal_size} bytes",
+    wal = _file(database.with_name(database.name + "-wal"), content=True)
+    fails = {DATABASE: _file(database, content=True),
+             DATABASE + "-wal": "0 bytes" if wal == "absent" or wal.startswith("0 bytes") else wal,
              ".env": _file(root / ".env", content=False)}
     host = _tree(root / "data" / "host")
     fails.update({"data/" + name: state for name, state in host.items()})

@@ -9,10 +9,15 @@ sys.path.insert(0, str(ROOT))
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
-from tests import telegram_guard, tracked_writes
+from tests import real_state, telegram_guard, tracked_writes
 
 # QF-111: no code a test runs may write a path the release owns (tests/tracked_writes.py); installed before any test.
 _TRACKED_GUARD = tracked_writes.install()
+# First release, M1: nor may it open the checkout's real database, or write its logs, host state or .env
+# (tests/real_state.py). The suite also runs in the production tree, inside an install window.
+REAL_DATABASE = PipelineDatabase.__init__.__defaults__[0]   # data/pipeline.db under the application root
+_DATABASE_INIT = PipelineDatabase.__init__
+_REAL_STATE_GUARD = real_state.install({ROOT, REAL_DATABASE.parent.parent})
 # TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
 telegram_guard.install()
 # Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
@@ -376,6 +381,35 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(music, "LIBRARY", library)
     # QF-111: this host's own copies of tracked files (src/host_state.py): never the developer's data/host/.
     monkeypatch.setattr("src.config.HOST_STATE_DIR", sandbox / "host")
+    # First release, M1: a database opened without a path (PipelineDatabase(), as the usage ledgers, the bot and the
+    # orchestrator open it) is this test's own and starts empty, never the checkout's data/pipeline.db: in an
+    # install window that file is production's. The default is bound where the class is defined, so the default
+    # itself is replaced; src.db.DB_PATH for code that reads the name. A child process a test starts is outside
+    # this: it gets its own application root (RELIC_APP_ROOT) or an explicit path from its test.
+    own_database = sandbox / "data" / "pipeline.db"
+    monkeypatch.setattr("src.db.DB_PATH", own_database)
+    monkeypatch.setattr(_DATABASE_INIT, "__defaults__", (own_database,) + _DATABASE_INIT.__defaults__[1:])
+    # The verdict caches a run keeps by photo hash (cache/*.json, gitignored): a test's verdicts stay the test's.
+    monkeypatch.setattr("src.beat_images.FIT_CACHE_FILE", sandbox / "cache" / "picture_fit.json")
+    monkeypatch.setattr("src.beat_images.CROP_CHOICE_FILE", sandbox / "cache" / "crop_choice.json")
+    monkeypatch.setattr("src.photo_pool.SIGNATURE_CACHE_FILE", sandbox / "cache" / "photo_signatures.json")
+    # The writing rules a host adopted (data/prompt_patches.json, gitignored; read into every writer prompt) and
+    # its improvement queue: a test reads none of the host's rules and adds none to them.
+    monkeypatch.setattr("src.improve.PATCHES_FILE", sandbox / "prompt_patches.json")
+    monkeypatch.setattr("src.improve.QUEUE_FILE", sandbox / "improvements" / "queue.md")
+
+
+@pytest.fixture(autouse=True)
+def real_state_untouched(no_repo_writes):
+    """First release, M1: a test fails when the code it ran reached for the checkout's real database (any open of
+    data/pipeline.db or its side files), or wrote under logs/ or data/host/ or a .env file. The open or write
+    itself is refused (tests/real_state.py), so the real file stays as it was; the test fails here also when the
+    code swallowed the refusal, as the usage recorders do."""
+    _REAL_STATE_GUARD.take()
+    yield
+    found = _REAL_STATE_GUARD.take()
+    assert not found, ("this checkout's real state reached by the code under test (tests/real_state.py):\n"
+                       + "\n".join(found))
 
 
 @pytest.fixture(autouse=True)
@@ -392,6 +426,7 @@ def tracked_tree_untouched():
 def pytest_sessionstart(session):
     if not hasattr(session.config, "workerinput"):   # the controller (or a run without xdist), once
         session.config._tracked_tree_before = tracked_writes.tree_state()
+        session.config._real_state_before = real_state.session_state(REAL_DATABASE.parent.parent)
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -411,6 +446,20 @@ def pytest_sessionfinish(session, exitstatus):
     if changed:
         sys.stderr.write("\nQF-111: the test run changed release-owned files: " + ", ".join(changed) + "\n")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    # First release, M1: a child process a test started is outside the real-state hook too. The real database, the
+    # host state and .env must be as the session found them, or the run fails with what changed; logs/ is reported.
+    before, after = session.config._real_state_before, real_state.session_state(REAL_DATABASE.parent.parent)
+    written = real_state.changed_since(before["fails"], after["fails"])
+    if written:
+        sys.stderr.write("\nREAL STATE CHANGED during the test run (tests/real_state.py). A test, or a process it "
+                         "started, wrote this checkout's own state; or another process using this checkout (its "
+                         "bot) did, in which case run the tests in a checkout of their own:\n"
+                         + "".join(f"  {line}\n" for line in written))
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    logged = real_state.changed_since(before["reported"], after["reported"])
+    if logged:
+        sys.stderr.write("\nReal logs changed during the test run (reported, not failed: tests/real_state.py):\n"
+                         + "".join(f"  {line}\n" for line in logged))
 
 
 @pytest.fixture(autouse=True)

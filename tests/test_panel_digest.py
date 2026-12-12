@@ -41,5 +41,7 @@ def test_a_nudge_buzzes_and_is_removed(db, monkeypatch):
     method, data = sent[0]
     assert method == "sendMessage" and "disable_notification" not in data              # it buzzes
     import time
-    time.sleep(0.3)
+    deadline = time.monotonic() + 30          # removed after NUDGE_SECONDS (0.05 s); a loaded machine is given time
+    while not deleted and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert deleted == [41]

@@ -223,18 +223,28 @@ def test_dry_run_progress_is_explicit(db, monkeypatch):
 
 
 def test_approval_is_handled_while_slow_navigation_runs(db, tmp_path, monkeypatch):
-    # F12: one lightweight consumer. A slow panel (here 1.5 s) runs beside the poller, so an Approve
-    # tap in the same batch is decided before the slow work finishes.
+    # F12: one lightweight consumer. A slow panel runs beside the poller, so an Approve tap in the same batch is
+    # decided before the slow work finishes. By order, not by the clock: the panel's work cannot finish until the
+    # poll has returned and the decision has been read, so a poller that waits for it comes back with it finished.
     bot, _ = offline_bot(db, monkeypatch)
     ready_review(db, tmp_path)
     updates = [{"update_id": 1, "callback_query": {"id": "a", "data": "cstat:", "from": {"id": 555},
                                                    "message": {"message_id": 50, "chat": {"id": 555}}}},
                {"update_id": 2, "callback_query": click()}]
     monkeypatch.setattr(bot, "_api", lambda method, **kw: updates if method == "getUpdates" else {"message_id": 300})
-    started = time.monotonic()
-    bot.poll_once(lambda command, args: time.sleep(1.5) or "status")
-    assert time.monotonic() - started < 1.0
-    assert db.get_approval("review")["decision"] == "approved"
+    import threading
+    checked, finished = threading.Event(), threading.Event()
+
+    def slow(command, args):
+        checked.wait(60)        # only a blocked poller uses this up
+        finished.set()
+        return "status"
+    bot.poll_once(slow)
+    try:
+        assert not finished.is_set()
+        assert db.get_approval("review")["decision"] == "approved"
+    finally:
+        checked.set()
     bot.drain()
 
 

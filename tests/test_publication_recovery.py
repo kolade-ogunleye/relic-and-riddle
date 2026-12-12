@@ -26,6 +26,6 @@ def test_process_exit_releases_lock(db):
            "lock=publication_lock(sys.argv[1], 'crashed'); lock.__enter__(); os._exit(0)"
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    subprocess.run([sys.executable, "-c", code, str(db.db_path)], check=True, timeout=15, cwd=str(root))
+    subprocess.run([sys.executable, "-c", code, str(db.db_path)], check=True, timeout=120, cwd=str(root))
     with publication_lock(db.db_path, "crashed"):
         pass

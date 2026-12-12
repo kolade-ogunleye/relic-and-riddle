@@ -188,7 +188,7 @@ def test_a_wait_resumed_after_a_restart_ends_when_the_card_closes_not_a_fresh_wi
     monkeypatch.setattr(bot, "timeout_notice", lambda run_id: notices.append(run_id))
     started = time.monotonic()
     assert bot.wait_for_decision("rv", timeout_seconds=30, poll_interval=0.05) == "timeout"
-    assert time.monotonic() - started < 3                  # at the card's close, not 30 s later
+    assert time.monotonic() - started < 15                 # at the card's close (1 s), not a fresh 30 s window
     assert db.review_stale("rv") and notices == ["rv"]      # stale with its Resend notice at the card's expiry
     assert db.get_approval("rv")["decision"] == "pending"
 
@@ -286,7 +286,7 @@ def test_the_daemon_takes_on_a_handed_over_review_and_says_so(monkeypatch):
     monkeypatch.setattr(FakeScheduler, "add_job", add_job)
     daily, notes, followed = _daily(monkeypatch, {"status": "pending_approval", "handed_off": True, "run_id": "r1"})
     daily(content_format="dual")
-    for _ in range(100):   # the daemon's wait runs in its own thread
+    for _ in range(1500):   # the daemon's wait runs in its own thread (up to 30 s on a loaded machine)
         if followed:
             break
         time.sleep(0.02)

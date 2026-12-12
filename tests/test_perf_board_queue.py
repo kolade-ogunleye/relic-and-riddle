@@ -149,7 +149,10 @@ def test_the_board_holds_its_slot_before_any_surfaces_job_starts(board):
     jobs = [q.put(f"surfaces {n}", 100, surfaces_job, n) for n in "ab"]
     q.board_enter()   # as main() now does, before the surfaces thread starts the queue: it never waits for a job
     q.start()
-    time.sleep(0.5)
+    deadline = time.monotonic() + 30   # the first job starts at once; a loaded machine is given time to start it
+    while not live and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.5)                    # and a second job, were the board's slot not held, would have started by now
     assert q.board_holds() and live == ["a"]   # the board draws in its slot, one job in the other
     q.board_leave()   # the board waits for the surfaces (main: before surfaces_thread.join())
     release.set()

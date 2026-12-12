@@ -109,10 +109,12 @@ def test_the_progress_card_redraws_itself_while_its_run_is_made(db, monkeypatch)
     drawn = []
     monkeypatch.setattr(bot, "update_progress_card", lambda *a, **k: drawn.append(a) or True)
     thread = bot.start_progress_ticker("run_p")
-    time.sleep(0.3)
+    deadline = time.monotonic() + 30          # a redraw comes within a tick (0.05 s); a loaded machine is given time
+    while not drawn and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert drawn and drawn[0][:6] == (9, 2, 5, "T", "run_p", "voice")
     db.update_run("run_p", "failed")                                              # the run ends: the ticker stops
-    thread.join(timeout=1)
+    thread.join(timeout=30)
     assert not thread.is_alive()
 
 

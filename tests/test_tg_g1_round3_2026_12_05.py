@@ -493,20 +493,20 @@ def test_f6_moving_a_review_into_the_panel_never_waits_on_its_video(chat, monkey
 
     from src.video_composer import VideoComposer
     root, _ = chat.review("rev_a")
-    release, encoded = threading.Event(), []
+    release, made, encoded = threading.Event(), threading.Event(), []
 
     def encode(master, proxy):
         encoded.append(threading.current_thread().name)
-        release.wait(3)                                      # a slow encode: the caller must not be waiting on it
+        release.wait(60)                                     # a slow encode: the caller must not be waiting on it
         proxy.write_bytes(b"small")
         ts.record_proxy(master, proxy)
+        made.set()
     monkeypatch.setattr(VideoComposer, "make_review_proxy", staticmethod(encode))
-    started = time.monotonic()
     chat.bot.redeliver_review(chat.db.get_run("rev_a"))
-    returned_after = time.monotonic() - started
+    waited = made.is_set()                                   # by order, not by the clock: back before the video is made
     release.set()
     _join_review_video_threads()
-    assert returned_after < 2 and encoded == ["review-video"]
+    assert not waited and encoded == ["review-video"]
     assert chat.wire.shows(chat.bot.review.message()) == ts._sha256(root / "review_proxy.mp4")
 
 

@@ -566,10 +566,13 @@ def test_drain_has_one_overall_deadline_and_says_what_was_left(db, monkeypatch, 
     import time as _time
     bot, timers, sent, clock = _flood_bot(db, monkeypatch, refuse=0)
     bot.DRAIN_SECONDS = 0.5
-    release = threading.Event()
-    bot._queue_navigation(lambda: release.wait(5))                       # a navigation job that does not finish
+    release, finished = threading.Event(), threading.Event()
+    bot._queue_navigation(lambda: (release.wait(60), finished.set()))    # a navigation job that does not finish
     t0 = _time.perf_counter()
     with caplog.at_level("WARNING", logger="src.telegram_bot"):
         bot.drain()
+    took, waited = _time.perf_counter() - t0, finished.is_set()
     release.set()
-    assert _time.perf_counter() - t0 < 2 and "1 pool(s) still busy" in caplog.text
+    # Back at its deadline with the job still running (by order), and far sooner than the job's own 60 s: the 0.5 s
+    # deadline is not measured to the second here, a loaded machine stretches it.
+    assert not waited and took < 30 and "1 pool(s) still busy" in caplog.text

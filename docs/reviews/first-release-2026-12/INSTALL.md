@@ -1898,7 +1898,9 @@ What this leaves **UNVERIFIED**: that the corrected commit passes on the VM. Exp
 skipped depends on the tree: **44 in a rehearsal tree without `.env`** (the 38 of this run, and the six that
 need ruff), from runs of the touched tests on the workstation with ruff's absence simulated, not from a full run
 on the VM. **In the window it may be 42 to 44**: the two photo tests of step 8 skip only where their photo is
-absent, and production has photos; and fewer by six where ruff is installed. The number passed rises with the
+absent, and production has photos; and fewer by six where ruff is installed. (Since round 9 one more, in a
+session that cannot follow a junction it made itself: 45 in an SSH rehearsal, 42 to 45 in the window; see "A run
+on `530b0ace`" below.) The number passed rises with the
 tests added since `a4dd6caf` (round 5 adds 39: 34 of the guard and 5 of the owned-jobs runner; round 6 adds
 those listed under "Round 6" below).
 
@@ -1965,12 +1967,15 @@ check of a path through a junction to the root. Cause, measured on the VM in the
 made by the daily user, in an SSH session): Windows refuses to follow it at all,
 `WinError 448: The path cannot be traversed because it contains an untrusted mount point`. `os.stat`,
 `os.listdir`, `open` (read and append) and `sqlite3.connect` through the junction are all refused by the
-system, and the same file opens directly. So in such a session no file is reachable through a link, and the
-guard has nothing to recognise there: the test assumed a link can always be followed once it is made. It is not
-a gap in the guard. Round 9 changes the test only: when the link cannot be followed, it checks that an open
-through it is refused by the system and skips the rest with that reason; where the link can be followed (CI,
-the workstation, an elevated session) the four checks run as before. Expect one more skip in an SSH rehearsal
-(45, not 44).
+system, and the same file opens directly. So in such a session no file is reachable through a junction the
+session made itself, and the guard has nothing to recognise there: the test assumed a link can always be
+followed once it is made. It is not a gap in the guard. Not measured: a junction made by an administrator, and
+a symbolic link. Round 9 changes the test only: when the link cannot be followed, it checks that an open
+through it is refused by the system and skips the rest with that reason; where the link can be followed (CI
+and the workstation, both run) the four checks run as before. Expect one more skip in an SSH rehearsal
+(45, not 44). **UNVERIFIED:** whether the window's elevated session follows such a junction; if it does, the
+four checks run there and the skip does not appear (so "two fewer skipped tests in the window than in a
+rehearsal", section 4's check of the photos, becomes three fewer). Either count is a pass.
 
 ### The third rehearsal: the final commit, beside the `.env` copy (to follow)
 

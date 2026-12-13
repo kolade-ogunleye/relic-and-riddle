@@ -723,8 +723,8 @@ def test_drain_waits_for_a_debounced_draw_already_in_flight_and_stops_the_timer_
     notes.post(db, notes.NEEDS, "k", "Needs item")                     # the draw rings it: an alert timer starts
     bot.layout._last_edit = bot.layout.clock() - EDIT_GAP_SECONDS + 0.05   # inside the edit gap: drawn on a timer
     bot.layout.kick()
-    draw = bot.layout._later
-    assert draw is not None and flight.entered.wait(30)                # the timer's draw is inside a request
+    draw = flight.made[0]          # not layout._later: the timer clears that as soon as it fires
+    assert flight.entered.wait(30)                # the timer's draw is inside a request
     bot.drain()
     assert not draw.is_alive() and flight.open == 0                    # the draw ended with the drain, not after it
     assert len(flight.made) >= 2 and all(t.finished.is_set() for t in flight.made)   # the alert's timer: cancelled

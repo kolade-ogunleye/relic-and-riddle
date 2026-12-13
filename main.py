@@ -4217,14 +4217,29 @@ class PipelineCoordinator:
                                           on + (then_credits if then_clip and then_clip in shown else []))
         return on, footage.with_credits(text, used_footage)
 
-    def _split_long_holds(self, run_id, topic, run_dir, beats, scenes, durations, words, pool, fit_report, credited):
-        """A still its own words keep on screen past the Reel's hold limit, cut in two with another picture on the
-        second part (scene_planner.split_long_holds: an unused photo the light model judges right for those words,
-        _line_check, and whose credit the caption has room for, `credited(shown)` as _credit_caption returns it;
-        else the cascade's detail crop). Returns (beats, scenes, durations, fit_report, origin, repairs, credit):
-        the fit report in the new numbering; credit is `credited` of the new plan when a picture taken brought a
-        credit, else None. Never raises, except a cancel: the plan stays as it was (and the gate refuses it) on a
-        failure."""
+    @staticmethod
+    def _repair_stopped(payload, attempt, same):
+        """D-16: the card's note and the payload's record when a repair pass would render the flagged span(s) `same`
+        exactly as they were (the caller shows the last render and leaves the loop)."""
+        from src import graphic_repair
+        note = graphic_repair.stop_note(same)
+        payload["scene_plan_note"] = "\n".join(n for n in (note, payload.get("scene_plan_note")) if n)
+        payload.setdefault("self_healing_actions", []).append(
+            {"attempt": attempt, "stopped": "the repair could not change the flagged span(s)",
+             "unchanged": graphic_repair.record(same)})
+        log.warning("Self-healing stopped before attempt %d's render: %s", attempt, note)
+
+    def _split_long_holds(self, run_id, topic, beats, scenes, durations, words, pool, fit_report, credited,
+                          line_beat=None):
+        """A still its own words keep on screen past the Reel's hold limit, cut in two with another photo on the
+        second part (scene_planner.split_long_holds): an unused photo the light model judges right for those words
+        (_line_check: only a True verdict; with the looks spent, the model down or the check off nothing is placed),
+        those fetched for that beat first (`line_beat`), and whose credit the caption has room for (`credited(shown)`
+        as _credit_caption returns it). Returns (beats, scenes, durations, fit_report, origin, repairs, credit): the
+        fit report in the new numbering, its findings filed again under it; credit is `credited` of the new plan
+        when the photo taken brought a credit, else None. Never raises, except a cancel: the plan stays as it was
+        (and the gate refuses it) on a failure."""
+        from src import improve
         from src.scene_planner import split_fit_report, split_long_holds
         same = (beats, scenes, durations, fit_report, list(range(len(scenes))), [], None)
         try:
@@ -4237,17 +4252,19 @@ class PipelineCoordinator:
 
             try:
                 beats, scenes, durations, origin, repairs = split_long_holds(beats, scenes, durations, words, pool,
-                                                                             right, work_dir=run_dir)
+                                                                             right, line_beat=line_beat)
             finally:
                 keep_looks()
             if not repairs:
                 return same
             credit = credited(scenes)
-            if len(credit[0]) == credits:
-                credit = None
-            elif len(credit[1]) > 2200:   # a crop's source brought a credit there is no room for: no repair
-                return same
-            return beats, scenes, durations, split_fit_report(fit_report, origin, repairs), origin, repairs, credit
+            fit_report = split_fit_report(fit_report, origin, repairs)
+            if fit_report.get("unshown"):   # the ledger's picture findings name the beats the video now has
+                improve.supersede("picture_fit", "a still over the hold limit was cut in two (later beats renumbered)")
+                for text in fit_findings(fit_report):
+                    improve.note("video.picture_relevance", text, source="picture_fit")
+            return (beats, scenes, durations, fit_report, origin, repairs,
+                    credit if len(credit[0]) != credits else None)
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail
@@ -4566,12 +4583,7 @@ class PipelineCoordinator:
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
                 # identical span. The review shows the last render, the card says what the repair could not change
                 scenes = shown_scenes
-                note = graphic_repair.stop_note(same)
-                payload["scene_plan_note"] = "\n".join(n for n in (note, payload.get("scene_plan_note")) if n)
-                payload.setdefault("self_healing_actions", []).append(
-                    {"attempt": attempt, "stopped": "the repair could not change the flagged span(s)",
-                     "unchanged": graphic_repair.record(same)})
-                log.warning("Self-healing stopped before attempt %d's render: %s", attempt, note)
+                self._repair_stopped(payload, attempt, same)
                 break
             planned = list(scenes)
             used = beat_images.used_credits(scenes, beat_credits)
@@ -4600,23 +4612,34 @@ class PipelineCoordinator:
             payload["graphic_beats"] = [*(r for r in payload.get("graphic_beats") or [] if r.get("attempt") != attempt),
                                         *({**m, "attempt": attempt} for m in graphic_moves)]
             origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
+            holds_repaired: list[dict[str, Any]] = []
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
                 from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
                 from src.visual_engine import MissingAssetsError
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
                 coverage_gate = reel_photo_coverage(scenes, durations)
-                holds_repaired: list[dict[str, Any]] = []
                 if coverage_gate.get("long_holds") and plan_notes != STORYBOARD_NOTES:
                     # One its own words keep there is cut in two, where a picture is right for the second part
                     # (never in an approved storyboard: its pictures are the operator's).
                     import functools
                     beats, scenes, durations, fit_report, origin, holds_repaired, credit = self._split_long_holds(
-                        run_id, topic, run_dir, beats, scenes, durations, words, candidates + reserve, fit_report,
+                        run_id, topic, beats, scenes, durations, words, candidates + reserve, fit_report,
                         functools.partial(self._credit_caption, tid, caption_base, beat_credits, then_clip,
-                                          then_credits, used_footage))
+                                          then_credits, used_footage),
+                        # the photos fetched for a line, by the video's beat that says it (tried first)
+                        {Path(c["upscaled"]): where[c["beat"] - 1] + 1 for c in beat_credits if c.get("upscaled")
+                         and isinstance(c.get("beat"), int) and 0 < c["beat"] <= len(where)})
                     if credit:   # the picture taken brought a credit (never after the overflow re-plan)
                         used, caption = credit
+                if holds_repaired and repair_spans and not repair_others:
+                    # D-16 again, on the plan the render would show: a flagged added shot is not rendered unchanged
+                    same = graphic_repair.unchanged(repair_spans, scenes, durations)
+                    if len(same) == len(repair_spans):
+                        payload["graphic_beats"] = [r for r in payload["graphic_beats"] if r.get("attempt") != attempt]
+                        scenes = shown_scenes
+                        self._repair_stopped(payload, attempt, same)
+                        break
                 if holds_repaired:   # every record made before the cut, in the numbering the video now has
                     coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
                     held = {**held, "merged": split_numbers(origin, held["merged"]),
@@ -4631,6 +4654,9 @@ class PipelineCoordinator:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])
                                              + ". Add distinct photos or revise the storyboard before rendering.")
+            if holds_repaired:   # beside the other repairs (no card section lists them)
+                payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
+                                                                       "holds_repaired": holds_repaired})
             if pending:   # D-16b (review R2): recorded only once the plan passed the caption re-plan and the gate
                 graphic_repair.write_withdrawals(run_dir, pending)
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,

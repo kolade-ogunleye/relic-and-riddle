@@ -2,7 +2,8 @@
 photo coverage gate judges (a dev run on 2026-12-13 ended with nothing rendered: "a photograph on screen over 6 s:
 beat 11 6.1 s", its last beat, 6.08 s, no pause for fit_holds to move a cut into). The second part takes a picture
 the gate accepts and the picture check judges right for its words; with none, the plan and the refusal stay as
-they were. The limit, the gate and the narration are unchanged."""
+they were: only a photo judged right is ever placed (review round 1: no detail crop, no unjudged picture). The
+limit, the gate and the narration are unchanged."""
 
 import copy
 import json
@@ -145,12 +146,11 @@ def test_with_no_picture_right_for_the_words_the_plan_and_the_refusal_stay(tmp_p
         "a photograph on screen over 6 s: beat 9 6.1 s"]
 
 
-def test_with_every_photo_in_use_and_no_crop_source_the_refusal_stays(tmp_path):
-    pool = photos(tmp_path / "topic", 8, approved=False)     # no credit record: never a detail crop's source
+def test_with_every_photo_in_use_the_refusal_stays(tmp_path):
+    pool = photos(tmp_path / "topic", 8)
     words, beats, durations = narration([11] * 8 + [15], tail=0.16)
     scenes = [tmp_path / "graphics" / "graphic_map.mp4", *pool]
-    got = scene_planner.split_long_holds(beats, scenes, durations, words, pool, lambda picture, line: True,
-                                         work_dir=tmp_path / "run")
+    got = scene_planner.split_long_holds(beats, scenes, durations, words, pool, lambda picture, line: True)
     assert got[0] is beats and got[1] is scenes and got[2] is durations and got[4] == []
 
 
@@ -221,11 +221,9 @@ def test_a_plan_within_the_limit_comes_back_as_it_was(tmp_path):
     snapshot = copy.deepcopy((beats, scenes, durations))
     asked = []
     got = scene_planner.split_long_holds(beats, scenes, durations, words, pool,
-                                         lambda picture, line: asked.append(picture) or True,
-                                         work_dir=tmp_path / "run")
+                                         lambda picture, line: asked.append(picture) or True)
     assert got[0] is beats and got[1] is scenes and got[2] is durations
     assert (beats, scenes, durations) == snapshot and got[3] == list(range(9)) and got[4] == [] and asked == []
-    assert not (tmp_path / "run").exists()                               # nothing made either
 
 
 # ------------------------------------------------------------------ (e) only what the gate accepts
@@ -247,69 +245,21 @@ def test_a_copy_of_a_photo_on_screen_is_never_the_second_picture(tmp_path):
     assert got[1] is scenes and got[4] == []
 
 
-def crop_plan(tmp_path, count: int, next_words: int):
-    """The narration of a graphic, a 16-word still (6.4 s) and a last photo of `next_words` words; `count` photos,
-    each approved and big enough for a punch-in."""
-    pool = photos(tmp_path / "topic", count, size=(1400, 2000))
-    words, beats, durations = narration([11, 16, next_words])
-    return pool, words, beats, durations
-
-
-def test_with_every_photo_in_use_a_detail_crop_the_gate_accepts_takes_the_second_part(tmp_path):
-    """No unused photo: the cascade's detail crop. A crop of the split photograph itself would join it into the
-    same hold, so the crop is of the next beat's photograph, whose joined hold stays within the limit."""
-    pool, words, beats, durations = crop_plan(tmp_path, 2, next_words=6)       # the next photo: 2.48 s
-    scenes = [tmp_path / "graphics" / "graphic_map.mp4", pool[0], pool[1]]
+def test_the_photos_fetched_for_the_beat_are_asked_about_first(tmp_path):
+    """The look budget goes to the likeliest pictures: a photo found for this very beat is judged before the rest of
+    the pool (as fit_to_lines orders its spares), one found for another beat is not moved up."""
+    pool, words, beats, scenes, durations = last_beat_plan(tmp_path, spare=4)
     asked = []
-    got_beats, got_scenes, got_durations, origin, repairs = scene_planner.split_long_holds(
+    line_beat = {pool[11]: 9, pool[10]: 3}                     # pool[11] was fetched for beat 9, the long one
+    _, got_scenes, _, _, repairs = scene_planner.split_long_holds(
+        beats, scenes, durations, words, pool, lambda picture, line: asked.append(picture) or picture == pool[9],
+        line_beat=line_beat)
+    assert asked == [pool[11], pool[8], pool[9]] and got_scenes[9] == pool[9]
+    asked.clear()
+    _, got_scenes, _, _, _ = scene_planner.split_long_holds(
         beats, scenes, durations, words, pool, lambda picture, line: asked.append(picture) or True,
-        work_dir=tmp_path / "run")
-    after = scene_planner.reel_photo_coverage(got_scenes, got_durations)
-    assert after["ok"] and after["detail_crops"] == 1 and after["photo_beats"] == 2 and asked == []
-    assert pc.is_detail_crop(got_scenes[2]) and got_scenes[2].is_file()
-    assert scene_planner.picture_id(got_scenes[2]) == scene_planner.picture_id(pool[1])
-    assert got_durations[2] + got_durations[3] <= LIMIT                         # the crop and its photograph: one hold
-    assert repairs[0]["tier"] == "detail_crop" and repairs[0]["picture"] == got_scenes[2].name
-    every_word_on_one_shot(words, got_beats)
-
-
-def test_a_crop_that_would_join_a_hold_past_the_limit_is_not_made(tmp_path):
-    pool, words, beats, durations = crop_plan(tmp_path, 2, next_words=11)      # the next photo: 4.4 s
-    scenes = [tmp_path / "graphics" / "graphic_map.mp4", pool[0], pool[1]]
-    got = scene_planner.split_long_holds(beats, scenes, durations, words, pool, lambda picture, line: True,
-                                         work_dir=tmp_path / "run")
-    assert got[0] is beats and got[1] is scenes and got[4] == []
-    assert scene_planner.reel_photo_coverage(got[1], got[2])["problems"] == [
-        "a photograph on screen over 6 s: beat 2 6.4 s"]
-
-
-def test_a_photograph_that_has_its_crop_gives_no_second_one(tmp_path):
-    """DETAIL_CROPS_PER_PHOTO: the only photograph not beside the split already has a crop in the plan."""
-    from src.lineage import record_derived
-    pool = photos(tmp_path / "topic", 2, size=(1400, 2000))
-    crop = tmp_path / "run" / "detail_crops" / "1" / pool[1].name
-    crop.parent.mkdir(parents=True)
-    with Image.open(pool[1]) as image:
-        image.crop((0, 0, 700, 1244)).save(crop)
-    record_derived(crop, [pool[1]], pc.DETAIL_OPERATION, {"box": [0, 0, 0.5, 0.62]})
-    words, beats, durations = narration([6, 6, 11, 16])
-    scenes = [pool[1], crop, tmp_path / "graphics" / "graphic_map.mp4", pool[0]]
-    before = scene_planner.reel_photo_coverage(scenes, durations)
-    assert before["problems"] == ["a photograph on screen over 6 s: beat 4 6.4 s"] and before["detail_crops"] == 1
-    got = scene_planner.split_long_holds(beats, scenes, durations, words, pool, lambda picture, line: True,
-                                         work_dir=tmp_path / "run")
-    assert got[1] is scenes and got[4] == []
-    assert scene_planner.DETAIL_CROPS_PER_PHOTO == 1
-
-
-def test_a_line_that_names_its_subject_takes_no_detail_crop(tmp_path):
-    """As in the cascade: a named subject is never shown by a crop chosen for its detail."""
-    pool, words, beats, durations = crop_plan(tmp_path, 2, next_words=6)
-    scenes = [tmp_path / "graphics" / "graphic_map.mp4", pool[0], pool[1]]
-    beats[1]["visual"] = pc.NAMED_SUBJECT
-    got = scene_planner.split_long_holds(beats, scenes, durations, words, pool, lambda picture, line: True,
-                                         work_dir=tmp_path / "run")
-    assert got[1] is scenes and got[4] == []
+        line_beat=line_beat)
+    assert asked == [pool[11]] and got_scenes[9] == pool[11]   # one look, not four
 
 
 # ------------------------------------------------------------------ (f) the records
@@ -342,21 +292,6 @@ def test_the_fit_report_and_the_other_records_follow_the_new_numbering(tmp_path)
         "Beat 2 shows a car; beats 3 and 4 repeat."
     assert scene_planner.renumber_feedback("Beat 3: x", where) == "Beat 3: x"   # no split: as before
     assert scene_planner.original_beats([2, 4], [0, 1, 1, 2, 3, 3]) == {2: [2, 3], 4: [5, 6]}
-
-
-def test_a_detail_crop_is_said_as_the_cascade_says_its_own(tmp_path):
-    pool, words, beats, durations = crop_plan(tmp_path, 2, next_words=6)
-    scenes = [tmp_path / "graphics" / "graphic_map.mp4", pool[0], pool[1]]
-    got_beats, got_scenes, _, origin, repairs = scene_planner.split_long_holds(
-        beats, scenes, durations, words, pool, lambda picture, line: False, work_dir=tmp_path / "run")
-    fit = scene_planner.split_fit_report({"fits": [2, 3], "unshown": []}, origin, repairs)
-    assert fit["fits"] == [2, 4]                                     # a crop is never "judged right"
-    assert fit["tiers"] == [{"beat": 3, "tier": "detail_crop", "to": got_scenes[2].name, "cascade": True}]
-    assert [(u["beat"], u["fallback"], u["filled_by"], u["line"]) for u in fit["unshown"]] == [
-        (3, "detail_crop", got_scenes[2].name, got_beats[2]["text"])]
-    row = pc.coverage(got_beats, got_scenes, fit)[2]
-    assert row["tier"] == pc.DETAIL_CROP and row["cascade"] is True
-    assert "a detail of one of the topic's photos is shown instead" in scene_planner.fit_note(fit)
 
 
 # ------------------------------------------------------------------ the render stage's own step
@@ -395,7 +330,7 @@ def test_the_render_stage_repairs_through_the_runs_picture_check_and_renumbers_t
     asked = looks(monkeypatch, lambda name: name == pool[9].name)
     fit = {"fits": [2, 9], "unshown": [], "stopped": ""}
     got_beats, got_scenes, got_durations, fit2, origin, repairs, credit = coord._split_long_holds(
-        "r1", {"id": "t", "title": "T"}, tmp_path / "run", beats, scenes, durations, words, pool, fit, no_new_credit)
+        "r1", {"id": "t", "title": "T"}, beats, scenes, durations, words, pool, fit, no_new_credit)
     assert credit is None                                             # no credit came with the picture
     assert scene_planner.reel_photo_coverage(got_scenes, got_durations)["ok"] and got_scenes[9] == pool[9]
     assert [name for name, _ in asked] == [pool[8].name, pool[9].name]       # one look each, in pool order
@@ -412,11 +347,11 @@ def test_the_render_stage_keeps_the_plan_when_the_looks_are_spent_or_the_model_i
     asked = looks(monkeypatch, lambda name: True)
     coord._held_looks = 0
     fit = {"fits": [2], "stopped": ""}
-    got = coord._split_long_holds("r1", {"id": "t"}, None, beats, scenes, durations, words, pool, fit, no_new_credit)
+    got = coord._split_long_holds("r1", {"id": "t"}, beats, scenes, durations, words, pool, fit, no_new_credit)
     assert got[0] is beats and got[1] is scenes and got[2] is durations and got[3] is fit and got[5] == []
     coord._held_looks = None
     down = {"fits": [], "stopped": "the picture check could not run"}
-    got = coord._split_long_holds("r1", {"id": "t"}, None, beats, scenes, durations, words, pool, down, no_new_credit)
+    got = coord._split_long_holds("r1", {"id": "t"}, beats, scenes, durations, words, pool, down, no_new_credit)
     assert got[1] is scenes and got[3] is down and asked == []
 
 
@@ -430,25 +365,10 @@ def test_the_render_stage_takes_no_photo_whose_credit_the_caption_has_no_room_fo
         if pool[8] in shown:
             return [{"file": str(pool[8])}], "x" * 2201
         return ([{"file": str(pool[9])}], "x" * 2200) if pool[9] in shown else ([], "caption")
-    got = coord._split_long_holds("r1", {"id": "t"}, None, beats, scenes, durations, words, pool,
+    got = coord._split_long_holds("r1", {"id": "t"}, beats, scenes, durations, words, pool,
                                   {"fits": [], "stopped": ""}, credited)
     assert got[1][9] == pool[9] and [name for name, _ in asked] == [pool[9].name]
     assert got[6] == ([{"file": str(pool[9])}], "x" * 2200)          # the caption that credits the picture taken
-
-
-def test_the_render_stage_takes_no_crop_whose_sources_credit_the_caption_has_no_room_for(coordinator, tmp_path):
-    coord, _saved = coordinator
-    pool, words, beats, durations = crop_plan(tmp_path, 2, next_words=6)
-    scenes = [tmp_path / "graphics" / "graphic_map.mp4", pool[0], pool[1]]
-    fit = {"fits": [], "stopped": ""}
-    args = ("r1", {"id": "t"}, tmp_path / "run", beats, scenes, durations, words, pool, fit)
-    got = coord._split_long_holds(*args, no_new_credit)
-    assert pc.is_detail_crop(got[1][2]) and got[6] is None             # the crop is taken when it brings no credit
-
-    def credited(shown):
-        return ([{"file": "source"}], "x" * 2201) if any(pc.is_detail_crop(p) for p in shown) else ([], "caption")
-    got = coord._split_long_holds(*args, credited)
-    assert got[0] is beats and got[1] is scenes and got[3] is fit and got[5] == [] and got[6] is None
 
 
 def test_the_render_stage_keeps_the_plan_when_the_repair_itself_fails(coordinator, monkeypatch, tmp_path):
@@ -458,8 +378,27 @@ def test_the_render_stage_keeps_the_plan_when_the_repair_itself_fails(coordinato
     def broken(shown):
         raise OSError("credits unreadable")
     fit = {"fits": [], "stopped": ""}
-    got = coord._split_long_holds("r1", {"id": "t"}, None, beats, scenes, durations, words, pool, fit, broken)
+    got = coord._split_long_holds("r1", {"id": "t"}, beats, scenes, durations, words, pool, fit, broken)
     assert got[0] is beats and got[1] is scenes and got[3] is fit and got[5] == [] and got[6] is None
+
+
+def test_the_render_stage_files_the_picture_findings_under_the_new_beat_numbers(coordinator, monkeypatch, tmp_path):
+    """The ledger's findings were filed before the cut (_hold_short_pool): they are closed and filed again, the
+    beats after the split under the numbers the video has."""
+    from src import improve
+    coord, _saved = coordinator
+    pool = photos(tmp_path / "topic", 5)
+    words, beats, durations = narration([11, 16, 11, 11])
+    scenes = [tmp_path / "graphics" / "graphic_map.mp4", *pool[:3]]
+    looks(monkeypatch, lambda name: True)
+    fit = {"fits": [2, 3], "stopped": "", "unshown": [
+        {"beat": 4, "line": beats[3]["text"], "picture": pool[2].name, "fallback": "kept", "reason": "a wall"}]}
+    improve._buffer.clear()
+    got = coord._split_long_holds("r1", {"id": "t"}, beats, scenes, durations, words, pool, fit, no_new_credit)
+    assert got[4] == [0, 1, 1, 2, 3] and got[3]["unshown"][0]["beat"] == 5
+    filed = [i["detail"] for i in improve._buffer if i["source"] == "picture_fit"]
+    assert len(filed) == 1 and filed[0].startswith("beat 5: ")
+    improve._buffer.clear()
 
 
 def test_the_caption_credit_of_a_photo_fetched_for_one_line(monkeypatch, tmp_path):
@@ -478,17 +417,17 @@ def test_the_caption_credit_of_a_photo_fetched_for_one_line(monkeypatch, tmp_pat
     assert on2 == [credit] and text2.startswith("The caption.") and text2 != text and "A. Nother" in text2
 
 
-def loop_stage(db, monkeypatch, tmp_path, pool):
+def loop_stage(db, monkeypatch, tmp_path, pool, reports=()):
     """The real render loop offline (tests/test_d16_graphic_repair._setup, the real gate): a hook photo, our map,
-    a photo and a last photo of 15 words (6.08 s); the planner places the pool's first three photos. Returns
-    (renders, payload, run): run() executes the stage."""
+    a photo and a last photo of 15 words (6.08 s); the planner places the pool's first three photos; `reports`
+    are the video checks in order. Returns (renders, payload, run): run() executes the stage."""
     import main
     from tests.test_d16_graphic_repair import _setup
     words, beats, _durations = narration([11, 11, 11, 15], tail=0.16)
 
     def plan_of(media, feedback):
         return [pool[0], next(m for m in media if m.name == "graphic_map.mp4"), pool[1], pool[2]]
-    coord, renders, _start = _setup(db, monkeypatch, tmp_path, pool, plan_of, [], real_gate=True)
+    coord, renders, _start = _setup(db, monkeypatch, tmp_path, pool, plan_of, list(reports), real_gate=True)
     monkeypatch.setattr(main, "segment_beats", lambda w, d: [dict(b) for b in beats])
     monkeypatch.setattr(main, "plan_scenes", lambda beats_, media, feedback="", **k: (
         plan_of([Path(m) for m in media], feedback), [b["end"] - b["start"] for b in beats_], "n"))
@@ -517,6 +456,8 @@ def test_the_render_loop_renders_the_repaired_plan_and_records_the_repair(db, mo
     assert [(row["beat"], row["picture"], row["tier"]) for row in coverage[3:]] == [
         (4, pool[2].name, pc.EXACT), (5, pool[3].name, pc.EXACT)]
     assert " ".join(row["line"] for row in coverage) == payload["narration"]   # every word on a shot
+    # no card section lists repairs: recorded beside the other self-healing actions (the probe shows them)
+    assert payload["self_healing_actions"] == [{"attempt": 1, "holds_repaired": gate["holds_repaired"]}]
 
 
 def test_the_render_loop_refuses_as_before_when_no_picture_is_left(db, monkeypatch, tmp_path):
@@ -531,20 +472,58 @@ def test_the_render_loop_refuses_as_before_when_no_picture_is_left(db, monkeypat
     assert payload["photo_coverage_gate"]["long_holds"] == [{"beats": [4], "seconds": 6.08}]
 
 
-def test_the_render_loop_runs_the_repair_between_the_cut_moves_and_the_gates_verdict():
-    """The order the loop keeps (fit_holds, the gate, the split only for a long hold, the gate again, the record),
-    read from main.py: the loop itself needs a whole run to execute."""
-    source = (Path(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
-    marks = ["beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)",
-             "coverage_gate = reel_photo_coverage(scenes, durations)",
-             'if coverage_gate.get("long_holds") and plan_notes != STORYBOARD_NOTES:',   # an approved storyboard stays
-             "self._split_long_holds(",
-             "used, caption = credit",
-             "coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)",
-             '"holds_repaired": holds_repaired}',
-             'if not coverage_gate["ok"]:',
-             'raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])']
-    at = [source.index(mark) for mark in marks]
-    assert at == sorted(at) and all(source.count(mark) == 1 for mark in marks)
-    assert "REEL_PHOTO_HOLD_MAX = 6.0\n" in (Path(__file__).resolve().parent.parent / "src" / "config.py").read_text(
-        encoding="utf-8")
+@pytest.mark.parametrize("state", ["the vision check is off", "the looks are spent"])
+def test_the_render_loop_places_nothing_nobody_judged(db, monkeypatch, tmp_path, state):
+    """Review round 1, finding 1: unused approved photos big enough for a punch-in, and nobody can look (the check
+    is off, or the run's looks are spent). Nothing is placed, no crop is made, and the run is refused as before."""
+    import main
+    from src.visual_engine import MissingAssetsError
+    pool = photos(tmp_path / "assets", 5, size=(1400, 2000))
+    renders, payload, run = loop_stage(db, monkeypatch, tmp_path, pool)
+    if state == "the vision check is off":
+        monkeypatch.setattr(config, "PICTURE_VISION_CHECK", False)
+    else:
+        monkeypatch.setattr(main.PipelineCoordinator, "HELD_CHECK_CALLS", 0)
+    with pytest.raises(MissingAssetsError) as refusal:
+        run()
+    assert str(refusal.value) == ("Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. "
+                                  "Add distinct photos or revise the storyboard before rendering.")
+    assert renders == [] and payload["photo_coverage_gate"]["holds_repaired"] == []
+    assert not (tmp_path / "run" / pc.DETAIL_DIR).exists() and "self_healing_actions" not in payload
+
+
+def test_the_render_loop_tries_the_photo_fetched_for_the_long_beat_first(db, monkeypatch, tmp_path):
+    """Finding 2: two spare topic photos come before it in the pool; the photo fetched for beat 4's line is the one
+    placed, and the caption credits it."""
+    import main
+    pool = photos(tmp_path / "assets", 5, approved=False)
+    found = tmp_path / "run" / "beat_images" / "beat04_1.jpg"
+    found.parent.mkdir(parents=True)
+    Image.fromarray(np.random.default_rng(99).integers(0, 256, (480, 270, 3), dtype=np.uint8)).save(found, "JPEG")
+    credit = {"file": str(found), "title": "File:Found.jpg", "artist": "A. Nother", "license": "CC BY 4.0",
+              "source_url": "https://example.org/found", "beat": 4}
+    renders, payload, run = loop_stage(db, monkeypatch, tmp_path, pool)
+    monkeypatch.setattr(main.beat_images, "source", lambda beats, topic, d, plan=None: ([found], [dict(credit)]))
+    run()
+    assert [name for name, _sha in renders[0]][3:] == [pool[2].name, found.name]
+    assert payload["photo_coverage_gate"]["holds_repaired"][0]["picture"] == found.name
+    assert [c["title"] for c in payload["beat_image_credits"]] == ["File:Found.jpg"]
+    assert "A. Nother" in payload["caption"]
+
+
+def test_the_render_loop_does_not_render_a_flagged_added_shot_again_unchanged(db, monkeypatch, tmp_path):
+    """Finding 3 (D-16 on the plan after the split): the video check flags the added shot; the next plan, split
+    again, shows the same photo on the same span, so there is no second render and the card says so."""
+    from src.models import QAIssue, QAReport
+    pool = photos(tmp_path / "assets", 4, approved=False)
+    # a finding that does not withdraw the photo (one about a repeat: beat_images.wrong_subject_beats)
+    flag = QAReport(summary="", issues=[QAIssue(beat=5, severity="major",
+                                                issue="The photo looks like an identical reuse of an earlier shot.")])
+    renders, payload, run = loop_stage(db, monkeypatch, tmp_path, pool, reports=[flag])
+    run()
+    assert len(renders) == 1 and [name for name, _sha in renders[0]][4] == pool[3].name
+    assert f"Repair stopped: beat 5 ({pool[3].name})" in payload["scene_plan_note"]
+    stopped = [a for a in payload["self_healing_actions"] if a.get("stopped")]
+    assert [(a["attempt"], a["unchanged"][0]["beat"]) for a in stopped] == [(2, 5)]
+    assert payload["photo_coverage_gate"]["holds_repaired"][0]["added_beat"] == 5      # the render shown: attempt 1's
+    assert all(r.get("attempt") == 1 for r in payload.get("graphic_beats") or [])

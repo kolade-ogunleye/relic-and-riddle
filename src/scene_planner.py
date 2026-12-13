@@ -1839,20 +1839,21 @@ def _hold_cut(beat: dict[str, Any], seconds: float, words: list[dict[str, Any]],
 
 
 def split_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
-                     words: list[dict[str, Any]], pool: list[Path], check, work_dir: Path | None = None
+                     words: list[dict[str, Any]], pool: list[Path], check,
+                     line_beat: dict[Path, int] | None = None
                      ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]]]:
     """A Reel still whose own words keep it on screen past config.REEL_PHOTO_HOLD_MAX (fit_holds had no pause to
     move a cut into; a dev run, 2026-12-13: its last beat's 6.08 s ended the run with nothing rendered) becomes two
-    shots, cut between two of its words (_hold_cut). The first keeps the picture. The second takes, in order, an
-    unused photo of `pool` that `check(picture, line)` judges right (True) for the words said over it, else the
-    cascade's detail crop of an approved photo (_cascade_fill; never for a line that names its subject, as there).
-    The gate decides each choice: a picture is taken only when reel_photo_coverage then finds that hold gone and no
-    other problem (a repeat, a second crop, a crop joined to its own photograph).
+    shots, cut between two of its words (_hold_cut). The first keeps the picture. The second takes an unused photo
+    of `pool` that `check(picture, line)` judges right for the words said over it: only a True verdict places a
+    picture, never False or None (nobody could look). The photos fetched for that beat are tried first (`line_beat`:
+    still -> the 1-based beat of `beats` it was found for), then pool order. The gate decides too: a photo is asked
+    about only when reel_photo_coverage then finds that hold gone and no other problem (a repeat).
 
     All or nothing: the plan is returned as it was (the same objects) unless every problem the gate has is such a
     hold, each on one beat, and each is repaired. Returns (beats, scenes, durations, origin, repairs): origin[i] is
     the 0-based beat each returned beat was; a repair is {"beat" (1-based, the kept part), "added_beat", "seconds"
-    (the hold before), "cut" (s), "picture", "tier" ("exact" or "detail_crop"), "line", "from"}."""
+    (the hold before), "cut" (s), "picture", "tier" ("exact": judged right), "line", "from"}."""
     from . import picture_coverage as pc
     same = (beats, scenes, durations, list(range(len(scenes))), [])
     if not words or not len(beats) == len(scenes) == len(durations):
@@ -1879,34 +1880,25 @@ def split_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations:
         seconds = out_d[:k] + [cut - float(parts[0]["start"]), float(parts[1]["end"]) - cut] + out_d[k + 1:]
         trial = out_s[:k + 1] + out_s[k:]   # the kept picture stands in on the second part
         in_use = {picture_id(p) for p in trial}
-        found: tuple[str, Path, dict[str, Any]] | None = None
-        for cand in map(Path, pool):
+        found: tuple[Path, dict[str, Any]] | None = None
+        # k is still the beat's own number here (only later beats were split): those fetched for it first (stable)
+        for cand in sorted(map(Path, pool), key=lambda p: (line_beat or {}).get(p) != k + 1):
             if is_video(cand) or not cand.is_file() or _shot_kind(cand) != "photo" or picture_id(cand) in in_use:
                 continue
             in_use.add(picture_id(cand))   # looked at once, whatever copies of it the pool holds
             after = accepted(trial[:k + 1] + [cand] + trial[k + 2:], seconds)
             if after is not None and check(cand, line) is True:
-                found = (pc.EXACT, cand, after)
+                found = (cand, after)
                 break
-        visual = (pc.beat_verdicts(work_dir, [parts[1]])[0] or {}).get("visual") or parts[1].get("visual")
-        if found is None and work_dir is not None and visual != pc.NAMED_SUBJECT:
-            cropped: dict[str, list] = {}   # the crops the plan has: _crop_allowed counts them
-            for p in trial:
-                if _shot_kind(p) == "detail":
-                    cropped.setdefault(picture_id(p), []).append(None)
-            filled = _cascade_fill(k + 1, line, trial, pool, seconds, cropped, work_dir, "", only=(pc.DETAIL_CROP,))
-            after = accepted(trial[:k + 1] + [filled[1]] + trial[k + 2:], seconds) if filled else None
-            if after is not None:
-                found = (pc.DETAIL_CROP, filled[1], after)
         if found is None:
             return same
-        tier, picture, gate = found
+        picture, gate = found
         repairs.append({"beat": k, "seconds": round(out_d[k], 3), "cut": round(cut, 3), "picture": picture.name,
-                        "tier": tier, "line": line, "from": out_s[k].name})
+                        "tier": pc.EXACT, "line": line, "from": out_s[k].name})
         out_b[k:k + 1], out_d, out_s = list(parts), seconds, trial[:k + 1] + [picture] + trial[k + 2:]
         origin.insert(k + 1, origin[k])
-        log.info("Beat %d: %s would stay %.2f s on screen; cut at %.2f s, then %s (%s).", k + 1, repairs[-1]["from"],
-                 repairs[-1]["seconds"], cut, picture.name, tier)
+        log.info("Beat %d: %s would stay %.2f s on screen; cut at %.2f s, then %s (it shows the words).", k + 1,
+                 repairs[-1]["from"], repairs[-1]["seconds"], cut, picture.name)
     for r in repairs:   # numbered as the video now is (every repair above its beat added one)
         r["beat"] = origin.index(r["beat"]) + 1
         r["added_beat"] = r["beat"] + 1
@@ -1922,23 +1914,14 @@ def split_numbers(origin: list[int], rows: list[Any], keys: tuple[str, ...] = ("
 
 
 def split_fit_report(report: dict[str, Any], origin: list[int], repairs: list[dict[str, Any]]) -> dict[str, Any]:
-    """A fit_to_lines report in the beat numbering after split_long_holds, with the added shots: one `check` judged
-    right for its words is a fit; a detail crop is said as the cascade says its own (no photo shows the line)."""
+    """A fit_to_lines report in the beat numbering after split_long_holds, each added shot a fit (`check` judged
+    its photo right for its words)."""
     where = [origin.index(old) for old in range(len(origin) - len(repairs))]
     out = remap_beats(report, where, keys=("swapped", "graphic", "held", "related", "unshown", "tiers", "generated",
                                            "kept", "illustration_skipped", "references_not_shown"))
     if out.get("macro_drifts"):
         out["macro_drifts"] = [where[k] if 0 <= k < len(where) else k for k in out["macro_drifts"]]
-    for r in repairs:
-        if r["tier"] == "exact":
-            out["fits"] = sorted({*(out.get("fits") or []), r["added_beat"]})
-            continue
-        out["tiers"] = [*(out.get("tiers") or []), {"beat": r["added_beat"], "tier": r["tier"], "to": r["picture"],
-                                                    "cascade": True}]
-        out["unshown"] = [*(out.get("unshown") or []), {
-            "beat": r["added_beat"], "line": r["line"], "picture": r["from"], "fallback": r["tier"],
-            "reason": "it had been on screen for the hold limit and no unused photo shows these words",
-            "filled_by": r["picture"]}]
+    out["fits"] = sorted({*(out.get("fits") or []), *(r["added_beat"] for r in repairs)})
     return out
 
 

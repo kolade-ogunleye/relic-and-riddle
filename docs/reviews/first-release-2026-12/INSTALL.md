@@ -133,7 +133,7 @@ Names used below:
 
 | Name | Meaning |
 |---|---|
-| `<release-commit>` | The 40-character commit the operator approved for this release (passed CI and the development test) |
+| `<release-commit>` | The 40-character commit the operator approved for this release (passed CI and the development test). **A placeholder, to be filled in:** wherever it stands in a command, type the 40 characters in its place, without the angle brackets. It stands bare in four blocks (section 1's build block, step 2, step 3, and the block of section 8, item 3) and inside a quoted string in two (step 11b; section 9's `Set-Content` line). Left as printed, PowerShell refuses a bare one (`<` is a reserved operator) and `cmd` reads the one of step 11b as a redirection; lines pasted after a refused line may still run |
 | `<previous-commit>` | `b85bf5ed3de5cf3b17c496b2bb998c9b028bdcad`, what production runs today (`v1.0.0-rc78-14-gb85bf5e`) |
 | `$HOME\relic-and-riddle` | The application tree on the VM (`launch.json` `app_root`), "the production tree" |
 | `$HOME\relic-stage` | The staging folder `Update-ContentReleaseTree.ps1` reads (its `-Stage` default) |
@@ -232,7 +232,8 @@ these conditions:
 
   Stop if step 4 shows less than 9 GB free before a rehearsal: its folder alone grows to 6.7 GB.
 
-**Build it (SSH session, no elevation).**
+**Build it (SSH session, no elevation).** `<release-commit>` in the seventh line is a placeholder: put the 40
+characters of the commit to rehearse in its place before pasting.
 
 ```powershell
 $stage = "$HOME\relic-stage"
@@ -426,7 +427,8 @@ nothing else in the production tree's working files changes.
 development test, and the operator has approved it for install. Changes nothing.
 
 **Step 2. Build the stage (workstation) and copy it to the VM.** In Windows PowerShell or PowerShell 7, with
-Python 3.11's `pip` on the path, from a checkout at `<release-commit>`, in an empty folder for the output:
+Python 3.11's `pip` on the path, from a checkout at `<release-commit>`, in an empty folder for the output
+(`<release-commit>` in the first line is a placeholder: put the 40 characters in its place):
 
 ```powershell
 git branch -f release-stage <release-commit>
@@ -468,7 +470,8 @@ Copy to `$HOME\relic-stage` on the VM: `rr-release.bundle`, the `wheels` folder,
   Step 4 prints the version of the environment's own interpreter before the wheels are trusted.
 - Changes: files in the operator's profile on the VM only. Verify: the six items are in `$HOME\relic-stage`.
 
-**Step 3. Bring the release's commits and scripts onto the VM (SSH session, no elevation).**
+**Step 3. Bring the release's commits and scripts onto the VM (SSH session, no elevation).** `<release-commit>`
+in the last line is a placeholder: put the 40 characters in its place before pasting.
 
 ```powershell
 Set-Location $HOME\relic-and-riddle
@@ -554,7 +557,12 @@ cmd /c "powershell -NoProfile -File $stage\record-check.ps1 2>&1" | Tee-Object -
   process: if it ever names the application's own `.env` in a session that starts the application, the bot, the
   daemon and the service entry point refuse to start and say so by name (`RELIC_IGNORE_ENV_FILE names this
   application's .env ... nothing was started`; the service entry point reports the type `RelicIgnoreEnvFileSet`;
-  round 7). `RELIC_TESTS_BESIDE_A_RUNNING_BOT` is for a development checkout whose own bot is running: naming
+  round 7). **Not so under the managed task:** the installed launcher (`runtime/content_runtime.py`) reads the
+  token itself before `main.py` is ever started and does not have the named refusal, so under
+  `RelicAndRiddle-Production-Unattended` the same mistake reads `error_type: ValueError` from
+  `content_runtime.py` (`Production identity mismatch`: the skipped file left the token empty). Nothing starts
+  either way; the named refusal is what `main.py bot` or `daemon` run directly and `scripts/service_runtime.py`
+  show (sixth fixes review, C2; the launcher's own message is backlog). `RELIC_TESTS_BESIDE_A_RUNNING_BOT` is for a development checkout whose own bot is running: naming
   the production tree it would turn the suite's `REAL STATE CHANGED` failure into a report. The listing shows
   both.
 - **The record check (the rest of the second block).** Step 11b keeps everything the update prints by running
@@ -1053,11 +1061,14 @@ Remove-Item Env:PYTEST_ADDOPTS
     and the whole text of each failure. It does not depend on the console or on the session's output at all.
     It does not hold the `REAL STATE CHANGED` block (pytest prints that outside any test).
   - `--durations=50` adds the 50 slowest tests to the output, before the summary.
-- **Type the fifth line exactly as written.** The update runs in a child PowerShell whose two output streams
+- **Type the fifth line exactly as written** (with the 40 characters in place of `<release-commit>`). The update runs in a child PowerShell whose two output streams
   are joined by `cmd` before this session sees them. Do **not** shorten it to
   `& ...\Update-ContentReleaseTree.ps1 ... 2>&1 | Tee-Object ...` or `*>&1`: the script stops on errors, and
   with its error stream redirected inside the same PowerShell the first line any program writes to standard
-  error (a pip notice, a Python warning) ends the update and rolls the install back. Reproduced with a stand-in
+  error (a pip notice, a Python warning) ends the update and rolls the install back. It is worse than a
+  rollback: the rollback's own programs write to standard error too, and the script can then die inside its
+  rollback before any `ready` line is written (the sixth fixes review's stand-in: no `ready`, no exit code),
+  which would leave the tree part-way back and the flag at `stopped`. Reproduced with a stand-in
   under Windows PowerShell 5.1 (section 14, "Round 7"). Calling the script with `&` and nothing after it is
   safe and is the fallback if the line cannot be used; the record is then the junit file and the console's
   scrollback.
@@ -1239,7 +1250,7 @@ Then these checks:
 | Production's files kept | SSH: `git -C $HOME\relic-and-riddle status --porcelain --untracked-files=no` | No line: no tracked file is modified. Every file of `keep.txt` and `untracked.txt` exists under `data\host` |
 | Bot identity | The production chat: the dashboard or `/status` | The reply comes from `@relicandriddle_bot` (8837268021), never the development bot; the masthead says 📡 LIVE posting. The launcher checks the token's bot id against `launch.json` before it starts the worker (`runtime/content_runtime.py:111,155-167,188`) and the application exits with code 2 on another environment's bot (`src/bot_identity.py`) |
 | One bot pair | Elevated window: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" \| Select-Object ProcessId, ParentProcessId, CommandLine` | Exactly one worker for `content_runtime.py pipeline`: the virtual environment's `python.exe` and the interpreter it starts. The exact shape on the VM is **UNVERIFIED** |
-| Start-up log | The pipeline's log for the new worker | The worker stays up; no traceback; no `not supported without libraqm`; no `FACT_RECORD_KEY is not set`; no `Map data missing`; no `RELIC_IGNORE_ENV_FILE names this application's .env` (the worker's environment set the tests' variable: remove it there, step 4); at the first run, no `raqm text layout is unavailable`; the run-start warning about hidden committed files of step 10 is expected |
+| Start-up log | The pipeline's log for the new worker | The worker stays up; no traceback; no `not supported without libraqm`; no `FACT_RECORD_KEY is not set`; no `Map data missing`; no `RELIC_IGNORE_ENV_FILE names this application's .env` and, since the managed launcher checks the token before the application can say that, no `error_type: ValueError` from `content_runtime.py` either: that is how the same mistake shows under the managed task, and it is also how a wrong or missing token shows (either way the worker did not start; if the worker's environment set the tests' variable, remove it there, step 4); at the first run, no `raqm text layout is unavailable`; the run-start warning about hidden committed files of step 10 is expected |
 | Scheduler | The production bot's dashboard | Still paused |
 | Deployer | Elevated window: the `Get-ScheduledTask` line of step 8 | `RelicAndRiddle-ReleaseDeployer-Unattended` absent or `Disabled` |
 
@@ -1393,7 +1404,8 @@ $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
 - **If the block stopped at `The old packages were not installed`:** the tree is at the old commit with the
   release's packages. Do not write `ready`. Either solve the install (look at pip's message; the stage must hold
   the old pins, step 4) and run the block's pip line again, or return to the release, which is the way forward
-  that needs nothing new:
+  that needs nothing new (`<release-commit>` in the second line is a placeholder: put the 40 characters in its
+  place):
 
   ```powershell
   Set-Location $HOME\relic-and-riddle
@@ -1556,8 +1568,15 @@ Do the items in this order; the checks of section 7 come after item 1, not befor
 `Get-Content -LiteralPath $HOME\relic-promote.flag -TotalCount 1` (`stopped`, or already `ready`). In the first
 rehearsal the test processes outlived a session that was closed; why is not established. If they are still
 there, leave them and wait: the script may yet write `ready` by itself, and the elevated window then goes on.
-Whether an update whose session is gone can still write its output, and so finish, is **UNVERIFIED** for the
-route of step 11b (its output goes through the session's `Tee-Object`).
+**What to expect on the route of step 11b** (its output goes through the session's `Tee-Object`): most likely
+a rollback the script writes by itself. Tried on the workstation only, with a stand-in (sixth fixes review):
+with the session's process killed mid-run the child update lived on, its suite failed on the closed pipe, and
+the script went back and wrote `ready <previous-commit>`. So the flag probably reads `ready <previous-commit>`,
+and if the elevated window was still waiting, the old version has restarted before step 10's files are back:
+"The update failed", above, then applies, in its order. A real SSH teardown may kill the whole process tree
+instead (the flag still says `stopped`: the last paragraph of this part). Which of the two the VM does is
+**UNVERIFIED**; both are covered here. The update does not survive a dropped session on this route; called with
+`&` and nothing after it, the script dies with the session and the flag stays as it was.
 Do not start a second update beside a running one.
 
 *If the update did finish by itself* (the flag's first line is `ready ...` and no update process is left), the
@@ -1765,6 +1784,26 @@ Open decisions for the operator:
   made-up value and is not it. Not a blocker for the release (the critic is advisory). Until it is done, the
   bound of that test (150 MB) is not widened unless the third rehearsal fails there with the `.env` unread
   (section 14, "The third rehearsal").
+- **A line for `RELIC_IGNORE_ENV_FILE` inside a `.env` is taken on Windows when its name is spelled in another
+  case** (sixth fixes review, C1). `src/config.py:111` compares the name exactly, so `relic_ignore_env_file=<that
+  file's path>` passes, Windows stores the name upper-cased, and the application then reports its `.env` as
+  skipped although it was read: the bot and the daemon would refuse to start with an untrue message, and a
+  worker's environment would lose every key of the file. So "a line for it in an .env file is ignored"
+  (`src/config.py:51`, `.env.example:532`) is false for that spelling. Nothing writes such a line. Fix after the
+  release: compare `k.upper()` there, with a test. Optional, by the operator, names only, at any time before the
+  window: `@(Select-String -LiteralPath .env -Pattern '^\s*(export\s+)?RELIC_IGNORE_ENV_FILE\s*=').Count` in
+  the production tree must print `0` (PowerShell's match ignores case; it prints a count, no line of the file).
+- **The managed launcher does not have the named refusal** (sixth fixes review, C2).
+  `deployment/windows/runtime/content_runtime.py:104-115` raises `ValueError("Production identity mismatch")` on
+  an empty token before `main.py daemon` is started, so a skipped `.env` under
+  `RelicAndRiddle-Production-Unattended` still reads as `error_type: ValueError` (step 4; section 7's start-up
+  log row). Fails closed; the variable is never set there. Giving the launcher the refusal's own type changes
+  the launcher, which needs the elevated procedure: with the next launcher change, not this install.
+- **The one-shot commands are not refused** (sixth fixes review, C3): only `bot` and `daemon` are
+  (`main.py:9029`). With a skipped `.env` a `run`, `resume`, `review publish` or `backup` has no token or
+  credential of the file and runs dry by default, so it cannot post; it would work on the root's database with
+  the code's defaults. Reachable only from a process that inherited a test session's variable with the checkout
+  as its root. Accepted for this release; refuse them too afterwards.
 
 ## 14. What was rehearsed on the workstation (2026-12-11)
 
@@ -2126,6 +2165,81 @@ line" and "the last line of the run block" in section 1; the `$HOME` note under 
 3a and 3b; section 13's rows for must-fix 3 and D6; the transcript's mentions in appendix A.
 
 **Tests (workstation, 2 workers).** `python scripts/lint_ratchet.py check`: no new findings. 45 test files in one session (the touched files, `tests/test_real_state_guard.py`, `tests/test_qf48_apply_refused_in_production.py`, `tests/test_ui01f_repost.py`, `tests/test_rc_regenqueue.py`, the settings inventory, the two `.env` sync and reconcile files, the service-runtime and runtime files, the eleven files that start `main.py bot` or `daemon` in-process, the files that reload the configuration or undo their patches half-way, and the files that pin the workflow and the documents): `969 passed, 2 skipped`. `tests/test_env_file_not_read.py` and the three new tests of `tests/test_brand_system_r4.py` five times in a row: `38 passed` each time. The whole of `tests/test_brand_system_r4.py` once: above. The whole suite was not run.
+
+### Round 8 (2026-12-12/13): CI was red on `530b0ace`; the sixth fixes review
+
+On the workstation; nothing on production, no real `.env` opened, the bot not started, never the whole suite, at
+most two test workers, one pytest session at a time. **Four files changed:** `tests/conftest.py`,
+`tests/test_env_file_not_read.py`, `.github/workflows/tests.yml` and this document. No file under `src/`,
+`scripts/` or `deployment/` and not `main.py`: the application is `530b0ace`'s.
+
+**`530b0ace` is not a release commit, and its rehearsal on the VM does not count for the gate.** CI run
+49058690599 on it failed in the Windows job (B1 below) and in eight Linux shards: 44 tests of 11 files, every
+one with `pytest.UsageError: src.config does not say that <checkout>/.env was not read
+(config.ENV_FILE_IGNORED)`. The third rehearsal (run sheet row 2; section 0, the gate) is to be run on the
+commit of this round or a later one.
+
+- **The mechanism.** pytest loads `tests/conftest.py` under the module name `conftest`. A test that writes
+  `from tests.conftest import ...` inside its body (`tests/test_concurrency.py:150`,
+  `tests/test_ui02_receipt_and_v2_card.py:442`, `tests/test_review_once_map_labels_2026_10_29.py:31`, and the
+  tests of other files that call those helpers) makes Python execute the file a second time, under the name
+  `tests.conftest`, in the middle of that test. Round 7 had put a stop at the file's top level that reads
+  `config.ENV_FILE_IGNORED`, and round 7's per-test fixture puts exactly that flag down while a test runs: the
+  second execution saw it down and raised. A failed import is not kept, so every later such test of the process
+  failed too.
+- **Why these tests and not others, and why round 7's gates did not show it.** It depends on what else the same
+  process collected, not on threads, on the made-up `.env` or on the operating system. Three test files import
+  `tests.conftest` at their own top level (`tests/test_env_file_not_read.py`, `tests/test_real_state_guard.py`,
+  `tests/test_telegram_release_safety.py`): where one of them is collected by the process, the second
+  execution happens at collection, before any fixture, passes, and is kept for the rest of the run. Round 7's
+  gate sessions each held one of them; eight of CI's eighteen shards held such a test and none of the three
+  files. Reproduced on the
+  workstation with no `.env` at all: `tests/test_integrity_gates.py::test_a_reel_counts_its_music_track_once`
+  and `tests/test_orchestrator.py::test_approval_button_uses_short_key` alone, `2 failed`; the first of them
+  together with one test of `tests/test_env_file_not_read.py`, `2 passed`.
+- **The fix, in the tests only.** The two stops of the session (nothing was taken from the checkout's `.env`;
+  the application says it skipped it) moved from the file's top level into one function that
+  `pytest_configure` calls: once a process, before any test or fixture, and never when the file is executed
+  again under another name. What the session verifies once (the file was not read) no longer meets the flag the
+  fixture clears for in-process entry points (what the application's refusal reads). The stop still works:
+  with `src.config` imported before the conftest (`-p src.config`), the run ends with
+  `ERROR: src.config does not say that ... was not read`.
+- **Not changed, and said here:** the file is still executed twice in such a process (as it was before round 7); its
+  three guards install once a process whatever the number of executions, and the second execution writes the
+  same value to `RELIC_IGNORE_ENV_FILE` again.
+- **The regression tests** (`tests/test_env_file_not_read.py`, the last two): a new pytest process under the
+  suite's conftest, loaded as `conftest`, whose one test makes the import in its body; and a reading of the
+  conftest's source (no stop at its top level; `pytest_configure` calls the function). Both fail on `530b0ace`,
+  the first with CI's own message; both pass now.
+- **B1 (CI's Windows job).** Its image has no FriBiDi library;
+  `tests/test_env_file_not_read.py::test_bot_and_daemon_refuse_by_name_before_anything_else` imports `main`,
+  whose `src.video_composer` measures a caption font at import. The job now leaves that test out beside the one
+  it already left out for the same cause, and the comment says two. The one node id covers the test's three
+  cases (collected with the option: 3 deselected). The Linux shards, the workstation and the VM run it. Because
+  that step failed, the launcher adapter tests and both Pester steps did not run in CI on `530b0ace`: CI on the
+  release commit is their first run since `2d1b50ac`.
+- **D1 to D3** of the sixth fixes review: step 4 and section 7's start-up log row (the managed launcher shows
+  `error_type: ValueError`, not the named refusal); section 9, "The SSH session dropped" (what to expect on step
+  11b's route); step 11b (the in-session redirect can die inside its own rollback). D4 fell away: the release
+  commit is rehearsed itself.
+- **C1 to C3** are in section 13, "After the release". Nothing was changed for them.
+- **The placeholder `<release-commit>`:** the names table and each of the four blocks that hold it bare now say
+  that it is to be filled in.
+
+**Checked (2 workers, one session at a time).** `python scripts/lint_ratchet.py check`: no new findings. Beside
+a made-up `.env` (`tests/made_up_env.py`, 209 settings, removed afterwards), with CI's `--dist worksteal`,
+three times each: the eleven files that failed in CI, in a session with none of the three files that hide the
+fault (`test_ui02_receipt_and_v2_card`, `test_tg_g1_round3_2026_12_05`, `test_qf160_review_binding`,
+`test_concurrency`, `test_orchestrator`, `test_qf42_credit_lines`, `test_integrity_gates`,
+`test_b1209_l3_batch_slot`, `test_tg_g11_status_receipts`, `test_ops1_posting_status`,
+`test_review_once_map_labels_2026_10_29`): `291 passed, 2 skipped` each time; the eleven files that start
+`main.py bot` or `daemon` in-process with `test_env_file_not_read` and `test_real_state_guard`: `393 passed`
+each time; the settings line read `.env was not read (present)`. The twelve test files that read the workflow
+file, with `test_qf49_identifier_scrub`, `test_settings_inventory`, `test_qf137_photo_count_isolation`,
+`test_qf111_runtime_never_writes_tracked`, `test_real_state_guard` and `test_telegram_release_safety`, no `.env`
+beside them: `295 passed, 2 skipped`. All 30 `powershell` blocks of this
+document parse under Windows PowerShell 5.1.26100.10248 with the placeholders filled in: 0 errors. Not run:
+the whole suite, CI's own shard grouping, the Windows job, Pester; CI on this commit shows those.
 
 ## Appendix A. The window: reasons and history
 

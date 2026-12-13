@@ -46,6 +46,30 @@ def test_a_value_that_does_not_name_the_file_does_nothing(value, tmp_path, monke
     assert config.read_env_file(env) == {"MUSIC_FETCH_PER_MOOD": "7"}
 
 
+@pytest.mark.parametrize("value", [".env", "./.env", ".\\.env", "C:.env", "sub/../.env"])
+def test_a_relative_value_does_nothing_even_in_the_folder_that_holds_the_file(value, tmp_path, monkeypatch):
+    """Round 7 (F4): only an absolute path can name the file. With the application root as the working folder a
+    relative ".env" resolved to the very file, and the test above passed only because its working folder was
+    elsewhere."""
+    env = tmp_path / ".env"
+    env.write_text("MUSIC_FETCH_PER_MOOD=7\n", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(SWITCH, value)
+    assert not os.path.isabs(value)
+    assert os.path.samefile(os.path.realpath(".env"), env)   # relative, it would have been this file
+    assert not config.env_file_ignored(env) and not config.env_file_ignored(Path(".env"))
+    assert config.read_env_file(env) == {"MUSIC_FETCH_PER_MOOD": "7"}
+    monkeypatch.setenv(SWITCH, str(env))   # the absolute path still names it, however the file itself is given
+    assert config.env_file_ignored(env) and config.env_file_ignored(Path(".env"))
+
+
+def test_a_child_started_in_its_root_with_a_relative_value_reads_its_file(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("MUSIC_FETCH_PER_MOOD=7\n", encoding="utf-8")
+    assert _child(tmp_path, ".env")["value"] == 7   # _child's working folder is the root
+
+
 def test_it_names_one_file_and_every_other_env_file_is_still_read(tmp_path, monkeypatch):
     named, other = tmp_path / "a" / ".env", tmp_path / "b" / ".env"
     for path in (named, other):
@@ -100,6 +124,111 @@ def test_the_file_cannot_switch_itself_off_nor_pass_the_switch_to_a_worker(tmp_p
     env.write_text(f"{SWITCH}={env}\nMUSIC_FETCH_PER_MOOD=7\n", encoding="utf-8")
     assert _child(tmp_path, None) == {"value": 7, "keys": ["MUSIC_FETCH_PER_MOOD"], "switch": None, "worker": "7",
                                       "worker_switch": None}
+
+
+# Round 7 (F3): a process that skipped its own .env says so, and the application's entry points refuse by name.
+
+def _flag(root: Path, switch: str | None) -> bool:
+    env = {k: v for k, v in os.environ.items() if k != SWITCH}
+    env.update(RELIC_APP_ROOT=str(root), PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
+    if switch is not None:
+        env[SWITCH] = switch
+    out = subprocess.run([sys.executable, "-c", "from src import config; print(config.ENV_FILE_IGNORED)"],
+                         capture_output=True, text=True, env=env, cwd=str(root), timeout=300, check=False)
+    assert out.returncode == 0, out.stderr[-800:]
+    return {"True": True, "False": False}[out.stdout.strip().splitlines()[-1]]
+
+
+def test_a_process_that_skipped_its_own_env_file_keeps_the_fact(tmp_path):
+    (tmp_path / ".env").write_text("MUSIC_FETCH_PER_MOOD=7\n", encoding="utf-8")
+    assert _flag(tmp_path, str(tmp_path / ".env")) is True
+    assert _flag(tmp_path, None) is False
+    assert _flag(tmp_path, "1") is False and _flag(tmp_path, ".env") is False
+    assert _flag(tmp_path, os.environ[SWITCH]) is False   # the session's value names the checkout's, not this one
+    (tmp_path / ".env").unlink()
+    assert _flag(tmp_path, str(tmp_path / ".env")) is True   # named and absent: still told not to read it
+
+
+def test_the_session_itself_skipped_its_file_and_each_test_runs_with_the_fact_put_down():
+    assert config.env_file_ignored(config.BASE_DIR / ".env")   # what src.config found at import (conftest checks it)
+    assert config.ENV_FILE_IGNORED is False                    # conftest's entry_points_start_in_a_test
+    assert SWITCH in config.ENV_FILE_IGNORED_REFUSAL and "nothing was started" in config.ENV_FILE_IGNORED_REFUSAL
+
+
+@pytest.mark.parametrize("command", [["bot"], ["daemon"], ["daemon", "--time", "07:00", "--dry-run"]])
+def test_bot_and_daemon_refuse_by_name_before_anything_else(command, monkeypatch, capsys, caplog):
+    import main
+    from src import bot_identity
+
+    def never(*a, **k):
+        raise AssertionError("reached past the refusal")
+    monkeypatch.setattr(config, "ENV_FILE_IGNORED", True)
+    monkeypatch.setattr(bot_identity, "identity_problem", never)   # not reported as an identity mismatch
+    monkeypatch.setattr(main, "PipelineDatabase", never)
+    monkeypatch.setattr(main, "PipelineCoordinator", never)
+    with caplog.at_level("ERROR"):
+        assert main.main(command) == 2
+    err = capsys.readouterr().err
+    assert SWITCH in err and "nothing was started" in err and "mismatch" not in err.lower()
+    assert SWITCH in caplog.text
+
+
+def _manifest(tmp_path: Path, root: Path, bot_id: str) -> Path:
+    runtime = tmp_path / "runtime"
+    path = tmp_path / "launch.json"
+    path.write_text(json.dumps({
+        "app_root": str(root), "maintenance_root": str(tmp_path / "maintenance"), "runtime_root": str(runtime),
+        "backup_key_file": str(tmp_path / "custody" / "key"),
+        "source_token_cache": str(tmp_path / "custody" / "source.enc"),
+        "token_cache": str(runtime / "secrets" / "tokens.enc"), "legacy_archive": str(tmp_path / "archive"),
+        "client_id": "11111111-1111-4111-8111-111111111111", "expected_bot_id": bot_id}), encoding="utf-8")
+    return path
+
+
+def test_the_service_entry_point_refuses_by_name_in_process(tmp_path, monkeypatch):
+    from src.service_runtime import RelicIgnoreEnvFileSet, ServiceSettings
+    token = config.TELEGRAM_BOT_TOKEN.split(":", 1)[0]
+    settings = ServiceSettings.load(_manifest(tmp_path, config.BASE_DIR, token or "1"))
+    monkeypatch.setenv("RELIC_APP_ROOT", str(config.BASE_DIR))   # configure() sets both: put back after the test
+    monkeypatch.setenv("RELIC_ENVIRONMENT", os.environ.get("RELIC_ENVIRONMENT", ""))
+    backup_dir = config.BACKUP_ONEDRIVE_DIR
+    monkeypatch.setattr(config, "ENV_FILE_IGNORED", True)
+    with pytest.raises(RelicIgnoreEnvFileSet, match=f"{SWITCH} names this application's .env"):
+        settings.configure()
+    assert config.BACKUP_ONEDRIVE_DIR == backup_dir   # refused before anything was configured
+
+
+def test_the_service_launcher_reports_the_switch_and_not_an_identity_mismatch(tmp_path):
+    """The launcher prints a failure's type only. A root whose .env holds the expected bot's (made-up) token: with
+    the switch naming that file the type is the switch's own; without it, and with another bot expected, it is the
+    identity mismatch's plain ValueError. backup-check: configure() runs first, and neither case gets past it."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / ".env").write_text("TELEGRAM_BOT_TOKEN=4242:made-up-for-this-test\n", encoding="utf-8")
+
+    def launch(bot_id: str, switch: str | None) -> tuple[int, dict]:
+        env = {k: v for k, v in os.environ.items()
+               if k not in (SWITCH, "RELIC_APP_ROOT", "RELIC_ENVIRONMENT", "TELEGRAM_BOT_TOKEN")}
+        env.update(PYTHONDONTWRITEBYTECODE="1")
+        if switch is not None:
+            env[SWITCH] = switch
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "service_runtime.py"), "backup-check",
+                              "--settings", str(_manifest(tmp_path, root, bot_id))], capture_output=True, text=True,
+                             env=env, cwd=str(tmp_path), timeout=300, check=False)
+        return out.returncode, json.loads(out.stderr.strip().splitlines()[-1])
+    code, said = launch("4242", str(root / ".env"))
+    assert code == 2 and said["state"] == "failed" and said["error_type"] == "RelicIgnoreEnvFileSet"
+    code, said = launch("999", None)
+    assert code == 2 and said["error_type"] == "ValueError"   # the mismatch, as before
+    code, said = launch("999", ".env")                        # a relative value: inert, the file is read
+    assert code == 2 and said["error_type"] == "ValueError"
+
+
+def test_every_refusal_stands_before_its_identity_check():
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert source.index("if config.ENV_FILE_IGNORED:") < source.index("identity_problem(config.TELEGRAM_BOT_TOKEN")
+    runtime = (ROOT / "src" / "service_runtime.py").read_text(encoding="utf-8")
+    assert runtime.index("if config.ENV_FILE_IGNORED:") < runtime.index('"Production bot identity mismatch"')
 
 
 # The real-state guard: the checkout's .env is not opened at all, to read it either.

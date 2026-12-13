@@ -58,7 +58,11 @@ worker result and a downloaded-SHA-256-verified snapshot captured within 26 hour
 Exit 0 means the requested check/cycle/restore succeeded; exit 2 means attention
 is required. For `pipeline`, the external supervisor must also observe unexpected
 process exit; an exit code alone is not ongoing daemon health. SDK errors return
-exception type, not raw network/credential strings. `backup-check` proves API
+exception type, not raw network/credential strings. The type `RelicIgnoreEnvFileSet`
+means the process's environment set `RELIC_IGNORE_ENV_FILE` to the application's own
+`.env` (only a test session sets that variable), so no setting was read and nothing
+was started: remove the variable from the launching environment. It is not an
+identity mismatch, which stays a `ValueError`. `backup-check` proves API
 access only; it does not imply an upload or restore passed. Restore always fetches
 from the cloud and creates a new guarded recovery directory, never overwriting
 the running app.

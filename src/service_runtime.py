@@ -12,6 +12,12 @@ from uuid import UUID
 CONTRACT_VERSION = 1
 
 
+class RelicIgnoreEnvFileSet(ValueError):
+    """RELIC_IGNORE_ENV_FILE (src/config.py ENV_FILE_SWITCH) named this application's .env, so its settings were not
+    read. A type of its own: the entry point prints only an error's type (scripts/service_runtime.py), and this
+    one must not read as the identity mismatch it would otherwise end in."""
+
+
 @dataclass(frozen=True)
 class ServiceSettings:
     app_root: Path
@@ -57,6 +63,8 @@ class ServiceSettings:
         os.environ["RELIC_APP_ROOT"] = str(self.app_root)
         os.environ["RELIC_ENVIRONMENT"] = "production"
         config = importlib.import_module("src.config")
+        if config.ENV_FILE_IGNORED:   # the .env was skipped: say that, not "identity mismatch" (no token was read)
+            raise RelicIgnoreEnvFileSet(config.ENV_FILE_IGNORED_REFUSAL)
         if config.TELEGRAM_BOT_TOKEN.split(":", 1)[0] != self.expected_bot_id:
             raise ValueError("Production bot identity mismatch")
         config.BACKUP_ONEDRIVE_DIR = self.legacy_archive

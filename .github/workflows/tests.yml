@@ -185,6 +185,9 @@ jobs:
       # First release, round 6: the suite runs beside a made-up .env that sets every setting to a wild value
       # (tests/made_up_env.py). A checkout here has no .env of its own, and production's tree has one: a test that
       # still takes a setting from the checkout's .env fails here, not in an install window.
+      # What this no longer shows by a run: the whole suite with no .env at all (only the collection step above and
+      # the Windows job's launcher and Pester steps run without one). For src/config.py the two are the same by
+      # construction: a file named in RELIC_IGNORE_ENV_FILE is not opened, exactly as one that is absent.
       - name: Test suite, this shard's units
         run: |
           python tests/made_up_env.py .

@@ -46,15 +46,21 @@ ENV_FILE_KEYS: set = set()  # keys this process took from .env (not set in the r
 # The one .env file this process must not read, named by its path in the real environment. tests/conftest.py names
 # the checkout's own .env, so a test run's settings are the code's defaults: the suite also runs in the production
 # tree during an install, beside production's .env, whose values failed 85 tests of a rehearsal. It does nothing
-# unless it names exactly the file about to be read (so "1" or "true" does nothing, and an application root of a
-# test's own still reads its own .env), and a line for it in an .env file is never taken.
+# unless it is the absolute path of exactly the file about to be read (so "1", "true" or a relative ".env" does
+# nothing whatever the working folder is, and an application root of a test's own still reads its own .env), and
+# a line for it in an .env file is never taken. A process that did skip its own .env says so: ENV_FILE_IGNORED
+# below, which the application's entry points refuse to start on (ENV_FILE_IGNORED_REFUSAL).
 ENV_FILE_SWITCH = "RELIC_IGNORE_ENV_FILE"
+ENV_FILE_IGNORED_REFUSAL = (f"{ENV_FILE_SWITCH} names this application's .env, so its settings were not read: "
+                            f"nothing was started. Remove {ENV_FILE_SWITCH} from this process's environment "
+                            "(only a test session sets it) and start again.")
 
 
 def env_file_ignored(path) -> bool:
-    """True when the real environment names `path` as the .env file not to read (ENV_FILE_SWITCH)."""
+    """True when the real environment names `path`, by an absolute path, as the .env file not to read
+    (ENV_FILE_SWITCH)."""
     named = (os.environ.get(ENV_FILE_SWITCH) or "").strip()
-    if not named:
+    if not named or not os.path.isabs(named):
         return False
     try:
         return os.path.normcase(os.path.realpath(named)) == os.path.normcase(os.path.realpath(path))
@@ -111,6 +117,11 @@ def read_env_file(path: Path) -> Dict[str, str]:
 
 
 _load_env_file(BASE_DIR / ".env")
+# True when this process did not read its own .env because the environment named it (ENV_FILE_SWITCH): its
+# settings are the code's defaults. Never silent where the application starts: src/service_runtime.py configure()
+# and main.py's bot and daemon refuse by name (ENV_FILE_IGNORED_REFUSAL), where production had otherwise stopped
+# on a "bot identity mismatch" that points at the token.
+ENV_FILE_IGNORED = env_file_ignored(BASE_DIR / ".env")
 
 
 def is_configured(value: str) -> bool:

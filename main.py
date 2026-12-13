@@ -9027,6 +9027,13 @@ def main(argv=None) -> int:
         return 0
 
     if args.command in ("bot", "daemon"):
+        # A process told not to read its own .env (config.ENV_FILE_SWITCH; only a test session sets it) has the
+        # code's defaults for settings: it is refused by name, before the identity check, which would report a
+        # missing token as a mismatch on production and start a deaf bot in development.
+        if config.ENV_FILE_IGNORED:
+            log.error(config.ENV_FILE_IGNORED_REFUSAL)
+            print(config.ENV_FILE_IGNORED_REFUSAL, file=sys.stderr)
+            return 2
         # Both manual entry points run as this environment's own bot, checked before any Telegram request (QF-190;
         # the managed launchers check it too: scripts/windows_runtime.ps1, src/service_runtime.py).
         from src.bot_identity import identity_problem

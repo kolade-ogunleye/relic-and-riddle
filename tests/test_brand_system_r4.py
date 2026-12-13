@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 
 import cv2
@@ -187,6 +188,10 @@ def _off_ladder(seen):
 
 
 _OBSERVATION: dict = {}
+# Seconds one observation render may take. CI takes about 750 s for it beside three other workers
+# (.github/ci_shard_timings.json); the production tree's host runs the suite about 1.6 times slower, so about
+# 1,200 s there, which the earlier 1,500 left no room over. A wait, not a cost: a passing run never reaches it.
+OBSERVATION_LIMIT = 3600
 
 
 @pytest.fixture(scope="session")
@@ -196,22 +201,36 @@ def observation(tmp_path_factory):
     xdist the first worker to need it makes it under a file lock in the session's shared temp root; the others read
     that result. _OBSERVATION holds it in each worker as before."""
     import os
-
-    from filelock import FileLock
     if "result" not in _OBSERVATION:
         base = tmp_path_factory.getbasetemp()
         root = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-        cache = root / "brand_system_r4_observation.json"
-        with FileLock(str(cache) + ".lock"):
-            if cache.is_file():
-                data = json.loads(cache.read_text(encoding="utf-8"))
-            else:
-                observed, modules = _run_observation(root / "brand_system_r4_observation")
-                data = {"result": [observed, modules], "sites": _OBSERVATION["sites"],
-                        "rendered": _OBSERVATION["rendered"]}
-                cache.write_text(json.dumps(data), encoding="utf-8")
+        data = _shared_observation(root)
         _OBSERVATION.update(result=tuple(data["result"]), sites=data["sites"], rendered=data["rendered"])
     return _OBSERVATION["result"]
+
+
+def _shared_observation(root) -> dict:
+    """The session's one observation, made under a file lock in `root` and read by everyone after. A render that
+    failed is recorded too (first release, round 7): each worker waiting on the lock, and each later test, fails at
+    once with the first failure's words, where each had run the render again (up to an hour apiece)."""
+    from filelock import FileLock
+    cache = root / "brand_system_r4_observation.json"
+    with FileLock(str(cache) + ".lock"):
+        if cache.is_file():
+            data = json.loads(cache.read_text(encoding="utf-8"))
+        else:
+            try:
+                observed, modules = _run_observation(root / "brand_system_r4_observation")
+            except Exception as e:
+                cache.write_text(json.dumps({"failed": f"{type(e).__name__}: {e}"[-4000:]}), encoding="utf-8")
+                raise
+            data = {"result": [observed, modules], "sites": _OBSERVATION["sites"],
+                    "rendered": _OBSERVATION["rendered"]}
+            cache.write_text(json.dumps(data), encoding="utf-8")
+    if "failed" in data:
+        pytest.fail("The session's observation render failed where it was first made (it is not run again): "
+                    + data["failed"], pytrace=False)
+    return data
 
 
 def _observe_in_a_fresh_process(observation, with_modules: bool = False):
@@ -228,7 +247,7 @@ def _run_observation(tmp_path, **extra_env):
     import sys
     env = {**os.environ, "FONT_SIZE": os.environ.get("FONT_SIZE", "80"), **extra_env}
     res = subprocess.run([sys.executable, str(ROOT / "tests" / "observe_render.py"), str(tmp_path)], cwd=ROOT, env=env,
-                         capture_output=True, text=True, timeout=1500, check=False)
+                         capture_output=True, text=True, timeout=OBSERVATION_LIMIT, check=False)
     line = next((ln for ln in res.stdout.splitlines() if ln.startswith("OBSERVED=")), None)
     assert line is not None, res.stderr[-3000:]
     observed = json.loads(line[len("OBSERVED="):])
@@ -237,6 +256,51 @@ def _run_observation(tmp_path, **extra_env):
         got = next(ln for ln in res.stdout.splitlines() if ln.startswith(tag + "="))
         _OBSERVATION[tag.lower()] = json.loads(got[len(tag) + 1:])
     return observed, json.loads(mods[len("MODULES="):])
+
+
+def test_a_failed_observation_is_recorded_and_not_run_again(tmp_path, monkeypatch):
+    """First release, round 7: the worker that makes the observation records a failure beside the lock, so the
+    workers waiting on it (and every later test) fail with its words at once and do not start the render again."""
+    import subprocess
+    runs = []
+
+    def timed_out(folder, **extra):
+        runs.append(folder)
+        raise subprocess.TimeoutExpired(cmd="observe_render.py", timeout=OBSERVATION_LIMIT)
+    monkeypatch.setattr(sys.modules[__name__], "_run_observation", timed_out)
+    with pytest.raises(subprocess.TimeoutExpired):
+        _shared_observation(tmp_path)
+    for _ in range(3):   # the other workers, and this worker's later tests
+        with pytest.raises(pytest.fail.Exception, match="not run again.*TimeoutExpired.*observe_render"):
+            _shared_observation(tmp_path)
+    assert len(runs) == 1
+    assert set(json.loads((tmp_path / "brand_system_r4_observation.json").read_text(encoding="utf-8"))) == {"failed"}
+
+
+def test_a_made_observation_is_read_by_everyone_after(tmp_path, monkeypatch):
+    runs = []
+
+    def made(folder, **extra):
+        runs.append(folder)
+        _OBSERVATION.update(sites=["a.site"], rendered=["a.surface"])
+        return {"a.site": [1.0]}, ["a_module"]
+    kept = dict(_OBSERVATION)
+    monkeypatch.setattr(sys.modules[__name__], "_run_observation", made)
+    try:
+        first = _shared_observation(tmp_path)
+        assert _shared_observation(tmp_path) == first and len(runs) == 1
+        assert first == {"result": [{"a.site": [1.0]}, ["a_module"]], "sites": ["a.site"], "rendered": ["a.surface"]}
+    finally:
+        _OBSERVATION.clear()
+        _OBSERVATION.update(kept)
+
+
+def test_the_observation_render_has_room_over_the_slowest_host():
+    """About 750 s on CI and 1.6 times that where the suite runs in the production tree: the limit is at least
+    twice the slower figure (the timings file is CI's own record, .github/ci_shard_timings.json)."""
+    timings = json.loads((ROOT / ".github" / "ci_shard_timings.json").read_text(encoding="utf-8"))["tests"]
+    slowest = max(v for k, v in timings.items() if k.startswith("tests/test_brand_system_r4.py::"))
+    assert OBSERVATION_LIMIT >= 2 * 1.6 * slowest, slowest
 
 
 def test_every_observed_type_size_is_on_the_ladder_or_declared(observation):

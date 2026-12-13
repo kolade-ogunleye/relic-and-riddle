@@ -38,6 +38,8 @@ _config = sys.modules["src.config"]   # imported by the lines above, after the s
 if _config.ENV_FILE_KEYS or _config.ENV_FILE_SWITCH != "RELIC_IGNORE_ENV_FILE":
     raise pytest.UsageError(f"src.config took {len(_config.ENV_FILE_KEYS)} setting(s) from {ENV_FILE}: it was "
                             "imported before tests/conftest.py named that file as not to be read")
+if not _config.ENV_FILE_IGNORED:
+    raise pytest.UsageError(f"src.config does not say that {ENV_FILE} was not read (config.ENV_FILE_IGNORED)")
 # TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
 telegram_guard.install()
 # Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
@@ -63,6 +65,22 @@ def no_real_telegram(request):
     if tried and not probe and nodeid.partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY:
         pytest.fail("Real Telegram Bot API requests were tried (and refused): "
                     + "; ".join(f"{r['url']} from {r['thread']}" for r in tried), pytrace=False)
+
+@pytest.fixture(autouse=True)
+def entry_points_start_in_a_test():
+    """Round 7: the application's entry points refuse to start in a process that skipped its own .env
+    (config.ENV_FILE_IGNORED: service_runtime.configure(), main.py bot and daemon). The test session is that
+    process by design, and its tests start those entry points in-process on made-up state, so each test runs with
+    the fact put down; the tests of the refusal raise it again (tests/test_env_file_not_read.py). Per test, not
+    once: a test that executes src.config again computes it afresh. Not through monkeypatch: a test that calls
+    monkeypatch.undo() half-way (tests/test_rc_regenqueue.py) would take this back with its own patches. A child
+    process is not touched by this."""
+    settings = sys.modules["src.config"]
+    found = settings.ENV_FILE_IGNORED
+    settings.ENV_FILE_IGNORED = False
+    yield
+    settings.ENV_FILE_IGNORED = found
+
 
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 

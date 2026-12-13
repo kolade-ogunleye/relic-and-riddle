@@ -4173,6 +4173,87 @@ class PipelineCoordinator:
     HELD_CHECK_CALLS = 8   # new looks a run's held shots may ask for (a cached verdict costs nothing)
     _held_looks: Optional[int] = None   # what is left of it this run (reset where the render stage starts)
 
+    def _line_check(self, run_id, topic, fit_report):
+        """(check, keep): check(picture, line) is the light model's verdict on a picture under a line it was not
+        planned for (True, False, or None when nobody could look): the fit check's cached verdicts first, at most
+        HELD_CHECK_CALLS new looks a run, none once a look fails or the fit check found the model down. keep() saves
+        the new verdicts."""
+        from src.credits import sha256_file
+        cache = beat_images.load_fit_cache()
+        subject = topic.get("title", topic.get("id", ""))
+        down = str(fit_report.get("stopped") or "")
+        if self._held_looks is None:
+            self._held_looks = self.HELD_CHECK_CALLS
+        spent, digests = [False], {}
+
+        def check(picture, line):
+            if not config.PICTURE_VISION_CHECK or down.startswith(("the picture check could not run", "error")):
+                return None
+            if str(picture) not in digests:   # one hash per photo, whatever the lines asked about it
+                digests[str(picture)] = sha256_file(Path(picture))
+            digest = digests[str(picture)]
+            if beat_images.fit_key(digest, line) not in cache:
+                if self._held_looks <= 0:
+                    return None
+                self._check_cancel(run_id)
+                self._held_looks -= 1
+                spent[0] = True
+            verdict = beat_images.line_fit(Path(picture), line, subject, cache, digest=digest)
+            if verdict is None:   # the model is down: every further look would wait out its retry
+                self._held_looks = 0
+                return None
+            return verdict["fits"]
+
+        def keep():
+            if spent[0]:
+                beat_images.save_fit_cache(cache)
+        return check, keep
+
+    @staticmethod
+    def _credit_caption(tid, caption_base, beat_credits, then_clip, then_credits, used_footage, shown):
+        """(the beat images among the pictures `shown`, the caption crediting them, the topic's and the footage)."""
+        on = beat_images.used_credits(shown, beat_credits)
+        text = beat_images.credit_caption(caption_base, load_credits(ASSETS_DIR / tid),
+                                          on + (then_credits if then_clip and then_clip in shown else []))
+        return on, footage.with_credits(text, used_footage)
+
+    def _split_long_holds(self, run_id, topic, run_dir, beats, scenes, durations, words, pool, fit_report, credited):
+        """A still its own words keep on screen past the Reel's hold limit, cut in two with another picture on the
+        second part (scene_planner.split_long_holds: an unused photo the light model judges right for those words,
+        _line_check, and whose credit the caption has room for, `credited(shown)` as _credit_caption returns it;
+        else the cascade's detail crop). Returns (beats, scenes, durations, fit_report, origin, repairs, credit):
+        the fit report in the new numbering; credit is `credited` of the new plan when a picture taken brought a
+        credit, else None. Never raises, except a cancel: the plan stays as it was (and the gate refuses it) on a
+        failure."""
+        from src.scene_planner import split_fit_report, split_long_holds
+        same = (beats, scenes, durations, fit_report, list(range(len(scenes))), [], None)
+        try:
+            check, keep_looks = self._line_check(run_id, topic, fit_report)
+            credits = len(credited(scenes)[0])
+
+            def right(picture, line):
+                on, text = credited([*same[1], picture])
+                return (len(on) == credits or len(text) <= 2200) and check(picture, line)   # Instagram's limit
+
+            try:
+                beats, scenes, durations, origin, repairs = split_long_holds(beats, scenes, durations, words, pool,
+                                                                             right, work_dir=run_dir)
+            finally:
+                keep_looks()
+            if not repairs:
+                return same
+            credit = credited(scenes)
+            if len(credit[0]) == credits:
+                credit = None
+            elif len(credit[1]) > 2200:   # a crop's source brought a credit there is no room for: no repair
+                return same
+            return beats, scenes, durations, split_fit_report(fit_report, origin, repairs), origin, repairs, credit
+        except JobCancelled:
+            raise
+        except Exception as e:  # a repair, never a new way for a run to fail
+            log.warning("A still over the hold limit could not be split (%s); the plan is kept.", e)
+            return same
+
     def _hold_short_pool(self, run_id, topic, beats, scenes, durations, fit_report, available, storyboard=False):
         """A picture held over two lines instead of cut back in later (scene_planner.hold_for_short_pool): a line
         takes a neighbour's different picture only when the light model judges that picture right for it (the fit
@@ -4182,7 +4263,6 @@ class PipelineCoordinator:
         fit_report, hold_report, where) for the video from here on, the fit report in its numbering. Never raises,
         except a cancel: the plan stays as it was on a failure."""
         from src import improve
-        from src.credits import sha256_file
         from src.scene_planner import hold_for_short_pool, remap_beats
         same = (list(beats), list(scenes), list(durations), fit_report,
                 {"merged": [], "shown": [], "repeats": [], "distinct": 0, "still_beats": 0, "short": False},
@@ -4190,38 +4270,13 @@ class PipelineCoordinator:
         try:
             fits = {b - 1: True for b in fit_report.get("fits") or []}
             fits.update({u["beat"] - 1: False for u in fit_report.get("unshown") or [] if isinstance(u.get("beat"), int)})
-            cache = beat_images.load_fit_cache()
-            subject = topic.get("title", topic.get("id", ""))
-            down = str(fit_report.get("stopped") or "")
-            if self._held_looks is None:
-                self._held_looks = self.HELD_CHECK_CALLS
-            spent, digests = [False], {}
-
-            def check(picture, line):
-                if not config.PICTURE_VISION_CHECK or down.startswith(("the picture check could not run", "error")):
-                    return None
-                if str(picture) not in digests:   # one hash per photo, whatever the lines asked about it
-                    digests[str(picture)] = sha256_file(Path(picture))
-                digest = digests[str(picture)]
-                if beat_images.fit_key(digest, line) not in cache:
-                    if self._held_looks <= 0:
-                        return None
-                    self._check_cancel(run_id)
-                    self._held_looks -= 1
-                    spent[0] = True
-                verdict = beat_images.line_fit(Path(picture), line, subject, cache, digest=digest)
-                if verdict is None:   # the model is down: every further look would wait out its retry
-                    self._held_looks = 0
-                    return None
-                return verdict["fits"]
-
+            check, keep_looks = self._line_check(run_id, topic, fit_report)
             try:
                 beats, scenes, durations, where, held = hold_for_short_pool(beats, scenes, durations, fits=fits,
                                                                              check=check, available=available,
                                                                              merge=not storyboard)
             finally:
-                if spent[0]:
-                    beat_images.save_fit_cache(cache)
+                keep_looks()
             if held["merged"]:
                 fit_report = remap_beats(fit_report, where, scenes, held["shown"])
             result = (beats, scenes, durations, fit_report, held, where)
@@ -4544,13 +4599,34 @@ class PipelineCoordinator:
             # every attempt's moves kept (a repair re-plan reuses the moved durations: its own record would be empty)
             payload["graphic_beats"] = [*(r for r in payload.get("graphic_beats") or [] if r.get("attempt") != attempt),
                                         *({**m, "attempt": attempt} for m in graphic_moves)]
+            origin = list(range(len(scenes)))   # each beat of the video -> the plan's beat it shows (a split hold: two)
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
-                from src.scene_planner import fit_holds, reel_photo_coverage
+                from src.scene_planner import fit_holds, reel_photo_coverage, split_numbers
                 from src.visual_engine import MissingAssetsError
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
                 coverage_gate = reel_photo_coverage(scenes, durations)
-                payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves}
+                holds_repaired: list[dict[str, Any]] = []
+                if coverage_gate.get("long_holds") and plan_notes != STORYBOARD_NOTES:
+                    # One its own words keep there is cut in two, where a picture is right for the second part
+                    # (never in an approved storyboard: its pictures are the operator's).
+                    import functools
+                    beats, scenes, durations, fit_report, origin, holds_repaired, credit = self._split_long_holds(
+                        run_id, topic, run_dir, beats, scenes, durations, words, candidates + reserve, fit_report,
+                        functools.partial(self._credit_caption, tid, caption_base, beat_credits, then_clip,
+                                          then_credits, used_footage))
+                    if credit:   # the picture taken brought a credit (never after the overflow re-plan)
+                        used, caption = credit
+                if holds_repaired:   # every record made before the cut, in the numbering the video now has
+                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
+                    held = {**held, "merged": split_numbers(origin, held["merged"]),
+                            "repeats": split_numbers(origin, held["repeats"], ("beat", "first"))}
+                    hold_moves = split_numbers(origin, hold_moves)
+                    payload["graphic_beats"] = [*(r for r in payload["graphic_beats"] if r.get("attempt") != attempt),
+                                                *split_numbers(origin, [r for r in payload["graphic_beats"]
+                                                                        if r.get("attempt") == attempt])]
+                payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
+                                                  "holds_repaired": holds_repaired}
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])
@@ -4804,14 +4880,14 @@ class PipelineCoordinator:
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
             from src.scene_planner import original_beats, renumber_feedback, withdrawals
-            feedback = renumber_feedback(feedback, where)
+            feedback = renumber_feedback(feedback, where, origin)
             if gaps:
                 gap_paths, gap_credits = beat_images.source_gaps(
                     beats, gaps, topic, run_dir / "beat_images", seen={c.get("title") for c in beat_credits},
                     notes=beat_images.picture_issues(qa))
                 for cred, safe in zip(gap_credits, privacy.anonymize_all([prepared_still(p) for p in gap_paths])):
                     cred["upscaled"] = str(safe)
-                lines_of = original_beats([c["beat"] for c in gap_credits], where)
+                lines_of = original_beats([c["beat"] for c in gap_credits], where, origin)
                 for cred in gap_credits:
                     cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
                 if gap_credits:
@@ -4836,11 +4912,12 @@ class PipelineCoordinator:
             disqualified_beats = wrong_beats | fit_mismatches
             if planned:
                 pinned_beats = {
-                    k: planned[k]
+                    origin[k]: planned[k]   # a split hold pins its kept part, on the beat the plan has
                     for k in range(len(planned))
                     if (k + 1) not in disqualified_beats
                     and planned[k] in candidates
                     and not is_video(planned[k])
+                    and (k == 0 or origin[k] != origin[k - 1])
                 }
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",

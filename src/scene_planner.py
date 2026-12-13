@@ -1809,6 +1809,139 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     return beats, durations, moves
 
 
+def _hold_cut(beat: dict[str, Any], seconds: float, words: list[dict[str, Any]], limit: float
+              ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """A beat as two, cut between two of its words: in a pause, HOLD_CUT_MARGIN from the words on either side, where
+    it has one, else on a word's start (as segment_beats cuts); of those, nearest the beat's middle. Each part runs
+    MIN_BEAT to `limit` seconds and carries the words said in it ("word_span" too when the beat's own is those
+    words). None when no such cut exists."""
+    start, end = float(beat.get("start", 0.0)), float(beat.get("end", 0.0))
+    inside = [i for i, w in enumerate(words) if start - 1e-6 <= float(w["start"]) < end - 1e-6]
+    if abs(end - start - seconds) > 1e-3 or len(inside) < 2:
+        return None
+    middle, options = start + seconds / 2, []
+    for before, i in zip(inside, inside[1:], strict=False):
+        lo = float(words[before]["start"]) + float(words[before].get("dur", 0.0)) + HOLD_CUT_MARGIN
+        hi = float(words[i]["start"]) - HOLD_CUT_MARGIN
+        cut = min(max(middle, lo), hi) if lo <= hi else float(words[i]["start"])
+        if all(MIN_BEAT - 1e-6 <= length <= limit + 1e-6 for length in (cut - start, end - cut)):
+            options.append((lo > hi, abs(cut - middle), cut, i))
+    if not options:
+        return None
+    _, _, cut, at = min(options)
+    spanned = list(beat.get("word_span") or []) == [inside[0], inside[-1] + 1]
+
+    def part(lo: int, hi: int, **times: float) -> dict[str, Any]:
+        made = {**beat, **times, "text": " ".join(str(words[i]["word"]) for i in range(lo, hi))}
+        made.pop("word_span", None)
+        return {**made, "word_span": [lo, hi]} if spanned else made
+    return part(inside[0], at, end=cut), part(at, inside[-1] + 1, start=cut)
+
+
+def split_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
+                     words: list[dict[str, Any]], pool: list[Path], check, work_dir: Path | None = None
+                     ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]]]:
+    """A Reel still whose own words keep it on screen past config.REEL_PHOTO_HOLD_MAX (fit_holds had no pause to
+    move a cut into; a dev run, 2026-12-13: its last beat's 6.08 s ended the run with nothing rendered) becomes two
+    shots, cut between two of its words (_hold_cut). The first keeps the picture. The second takes, in order, an
+    unused photo of `pool` that `check(picture, line)` judges right (True) for the words said over it, else the
+    cascade's detail crop of an approved photo (_cascade_fill; never for a line that names its subject, as there).
+    The gate decides each choice: a picture is taken only when reel_photo_coverage then finds that hold gone and no
+    other problem (a repeat, a second crop, a crop joined to its own photograph).
+
+    All or nothing: the plan is returned as it was (the same objects) unless every problem the gate has is such a
+    hold, each on one beat, and each is repaired. Returns (beats, scenes, durations, origin, repairs): origin[i] is
+    the 0-based beat each returned beat was; a repair is {"beat" (1-based, the kept part), "added_beat", "seconds"
+    (the hold before), "cut" (s), "picture", "tier" ("exact" or "detail_crop"), "line", "from"}."""
+    from . import picture_coverage as pc
+    same = (beats, scenes, durations, list(range(len(scenes))), [])
+    if not words or not len(beats) == len(scenes) == len(durations):
+        return same
+    gate = reel_photo_coverage(scenes, durations)
+    if not gate["long_holds"] or len(gate["problems"]) != 1:
+        return same
+    limit = config.REEL_PHOTO_HOLD_MAX
+    out_b, out_s = [dict(b) for b in beats], [Path(p) for p in scenes]
+    out_d, origin = [float(d) for d in durations], list(same[3])
+    repairs: list[dict[str, Any]] = []
+
+    def accepted(trial: list[Path], seconds: list[float]) -> dict[str, Any] | None:
+        after = reel_photo_coverage(trial, seconds)
+        fewer = len(after["long_holds"]) < len(gate["long_holds"])
+        return after if fewer and len(after["problems"]) == bool(after["long_holds"]) else None
+
+    for hold in reversed(gate["long_holds"]):   # the later beats first: the earlier keep the gate's numbers
+        k = hold["beats"][0] - 1
+        parts = _hold_cut(out_b[k], out_d[k], words, limit) if len(hold["beats"]) == 1 else None
+        if parts is None:
+            return same
+        line, cut = str(parts[1]["text"]), float(parts[1]["start"])
+        seconds = out_d[:k] + [cut - float(parts[0]["start"]), float(parts[1]["end"]) - cut] + out_d[k + 1:]
+        trial = out_s[:k + 1] + out_s[k:]   # the kept picture stands in on the second part
+        in_use = {picture_id(p) for p in trial}
+        found: tuple[str, Path, dict[str, Any]] | None = None
+        for cand in map(Path, pool):
+            if is_video(cand) or not cand.is_file() or _shot_kind(cand) != "photo" or picture_id(cand) in in_use:
+                continue
+            in_use.add(picture_id(cand))   # looked at once, whatever copies of it the pool holds
+            after = accepted(trial[:k + 1] + [cand] + trial[k + 2:], seconds)
+            if after is not None and check(cand, line) is True:
+                found = (pc.EXACT, cand, after)
+                break
+        visual = (pc.beat_verdicts(work_dir, [parts[1]])[0] or {}).get("visual") or parts[1].get("visual")
+        if found is None and work_dir is not None and visual != pc.NAMED_SUBJECT:
+            cropped: dict[str, list] = {}   # the crops the plan has: _crop_allowed counts them
+            for p in trial:
+                if _shot_kind(p) == "detail":
+                    cropped.setdefault(picture_id(p), []).append(None)
+            filled = _cascade_fill(k + 1, line, trial, pool, seconds, cropped, work_dir, "", only=(pc.DETAIL_CROP,))
+            after = accepted(trial[:k + 1] + [filled[1]] + trial[k + 2:], seconds) if filled else None
+            if after is not None:
+                found = (pc.DETAIL_CROP, filled[1], after)
+        if found is None:
+            return same
+        tier, picture, gate = found
+        repairs.append({"beat": k, "seconds": round(out_d[k], 3), "cut": round(cut, 3), "picture": picture.name,
+                        "tier": tier, "line": line, "from": out_s[k].name})
+        out_b[k:k + 1], out_d, out_s = list(parts), seconds, trial[:k + 1] + [picture] + trial[k + 2:]
+        origin.insert(k + 1, origin[k])
+        log.info("Beat %d: %s would stay %.2f s on screen; cut at %.2f s, then %s (%s).", k + 1, repairs[-1]["from"],
+                 repairs[-1]["seconds"], cut, picture.name, tier)
+    for r in repairs:   # numbered as the video now is (every repair above its beat added one)
+        r["beat"] = origin.index(r["beat"]) + 1
+        r["added_beat"] = r["beat"] + 1
+    return out_b, out_s, out_d, origin, repairs[::-1]
+
+
+def split_numbers(origin: list[int], rows: list[Any], keys: tuple[str, ...] = ("beat",)) -> list[Any]:
+    """1-based beat numbers (or record rows carrying them under `keys`) in the numbering after split_long_holds: a
+    beat that was split is its kept part."""
+    def new(beat: Any) -> Any:
+        return origin.index(beat - 1) + 1 if isinstance(beat, int) and beat - 1 in origin else beat
+    return [{**r, **{k: new(r[k]) for k in keys if k in r}} if isinstance(r, dict) else new(r) for r in rows or []]
+
+
+def split_fit_report(report: dict[str, Any], origin: list[int], repairs: list[dict[str, Any]]) -> dict[str, Any]:
+    """A fit_to_lines report in the beat numbering after split_long_holds, with the added shots: one `check` judged
+    right for its words is a fit; a detail crop is said as the cascade says its own (no photo shows the line)."""
+    where = [origin.index(old) for old in range(len(origin) - len(repairs))]
+    out = remap_beats(report, where, keys=("swapped", "graphic", "held", "related", "unshown", "tiers", "generated",
+                                           "kept", "illustration_skipped", "references_not_shown"))
+    if out.get("macro_drifts"):
+        out["macro_drifts"] = [where[k] if 0 <= k < len(where) else k for k in out["macro_drifts"]]
+    for r in repairs:
+        if r["tier"] == "exact":
+            out["fits"] = sorted({*(out.get("fits") or []), r["added_beat"]})
+            continue
+        out["tiers"] = [*(out.get("tiers") or []), {"beat": r["added_beat"], "tier": r["tier"], "to": r["picture"],
+                                                    "cascade": True}]
+        out["unshown"] = [*(out.get("unshown") or []), {
+            "beat": r["added_beat"], "line": r["line"], "picture": r["from"], "fallback": r["tier"],
+            "reason": "it had been on screen for the hold limit and no unused photo shows these words",
+            "filled_by": r["picture"]}]
+    return out
+
+
 def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
                       words: list[dict[str, Any]], min_beat: float = MIN_BEAT
                       ) -> tuple[list[dict[str, Any]], list[float], list[dict[str, Any]]]:
@@ -1977,12 +2110,14 @@ def withdrawals(planned: List[Path], wrong_beats: List[int], candidates: List[Pa
     return {c for c in candidates if picture_id(c) in gone}
 
 
-def original_beats(numbers: List[int], where: List[int]) -> Dict[int, List[int]]:
-    """1-based beats after hold_for_short_pool -> the 1-based original beats each one carries."""
+def original_beats(numbers: List[int], where: List[int], origin: list[int] | None = None) -> Dict[int, List[int]]:
+    """1-based beats after hold_for_short_pool -> the 1-based original beats each one carries. `origin`
+    (split_long_holds): the video's beats are numbered after a hold was split, and both parts carry its lines."""
+    at = {n: origin[n - 1] + 1 if origin and 0 < n <= len(origin) else n for n in numbers}
     out: Dict[int, List[int]] = {}
     for old, new in enumerate(where):
-        if new + 1 in numbers:
-            out.setdefault(new + 1, []).append(old + 1)
+        for n in (n for n, before in at.items() if before == new + 1):
+            out.setdefault(n, []).append(old + 1)
     return out
 
 
@@ -1995,12 +2130,14 @@ _BEAT_ITEM = rf"\d+{_NOT_A_COUNT}(?:(?:[-–]|\s+to\s+)\d+{_NOT_A_COUNT})?"
 _BEAT_LIST = re.compile(rf"\b([Bb]eats?\s+)({_BEAT_ITEM}(?:(?:\s*[,&]\s*|\s+(?:and|or)\s+){_BEAT_ITEM})*)")
 
 
-def renumber_feedback(text: str, where: List[int]) -> str:
+def renumber_feedback(text: str, where: List[int], origin: list[int] | None = None) -> str:
     """Video-check feedback, numbered by the beats the video had, in the narration's own beats (the re-plan works
     on those): "Beat 4" of a video whose beat 4 carried lines 4 and 5 becomes "Beat 4+5"; every number of a list
     ("Beats 4 and 5", "beats 2, 3") is mapped, and a range ("beats 2-3") runs from its first beat's first line to
-    its last beat's last line. A count after a beat number ("4 seconds", "5 people") is not a beat."""
-    groups = original_beats(list(range(1, max(where, default=-1) + 2)), where)
+    its last beat's last line. A count after a beat number ("4 seconds", "5 people") is not a beat. `origin`: as
+    original_beats takes it."""
+    count = len(origin) if origin else max(where, default=-1) + 1
+    groups = original_beats(list(range(1, count + 1)), where, origin)
 
     def item(m: "re.Match") -> str:
         lo = groups.get(int(m.group(1)))

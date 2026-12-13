@@ -277,6 +277,14 @@ def test_a_path_is_recognised_however_it_is_spelled(tmp_path):
     except OSError:
         pytest.skip("no link can be made here")
     try:
+        try:
+            os.stat(link)
+        except OSError:
+            # Windows can refuse to follow a junction an ordinary user made (WinError 448 in an SSH session on the
+            # production VM). Then no file is reachable through the link, so the guard has nothing to recognise
+            with pytest.raises(OSError):
+                open(link / "data" / "pipeline.db", "rb").close()
+            pytest.skip("this session cannot follow a link, so no file is reachable through one")
         assert guard._hits("open", (str(link / "data" / "pipeline.db"), "rb", 0))        # through a link to the root
         assert guard._hits("open", (str(link / "data" / "host" / "x.json"), "w", 0))
         assert guard._hits("open", (str(link / ".env"), "r", 0))

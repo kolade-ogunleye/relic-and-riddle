@@ -1950,6 +1950,28 @@ for the tests' sake (what round 4 of these notes asked, for the names then known
 to suit its tests, and would not have covered a name nobody had measured. Round 6 removes the dependence
 instead: section 14, "Round 6".
 
+### A run on `530b0ace` beside the `.env` copy (2026-12-12/13): one failure, a test's assumption (round 9)
+
+This run does not count for the gate: CI was red on `530b0ace` (round 8), and the commit to rehearse came after
+it. It was left to finish for its timings. Result: **1 failed, 16,026 passed, 44 skipped** in 6 h 26 min (386
+minutes); the settings line read `the code's defaults; .env was not read (present); set in the real environment:
+none`; the `.env` copy had the same hash as production's before and after; the rehearsal tree's database was
+unchanged. None of the second rehearsal's 85 setting failures came back, so round 6's change holds on the VM.
+The slowest test was the brand-system observation render, 1,257 s (limit 3,600 s).
+`tests/test_qf136_r3_sweep.py` passed.
+
+The one failure: `tests/test_real_state_guard.py::test_a_path_is_recognised_however_it_is_spelled`, at its
+check of a path through a junction to the root. Cause, measured on the VM in the rehearsal folder (a junction
+made by the daily user, in an SSH session): Windows refuses to follow it at all,
+`WinError 448: The path cannot be traversed because it contains an untrusted mount point`. `os.stat`,
+`os.listdir`, `open` (read and append) and `sqlite3.connect` through the junction are all refused by the
+system, and the same file opens directly. So in such a session no file is reachable through a link, and the
+guard has nothing to recognise there: the test assumed a link can always be followed once it is made. It is not
+a gap in the guard. Round 9 changes the test only: when the link cannot be followed, it checks that an open
+through it is refused by the system and skips the rest with that reason; where the link can be followed (CI,
+the workstation, an elevated session) the four checks run as before. Expect one more skip in an SSH rehearsal
+(45, not 44).
+
 ### The third rehearsal: the final commit, beside the `.env` copy (to follow)
 
 **RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET RUN.** No window before this is filled in with a pass
@@ -1957,7 +1979,7 @@ instead: section 14, "Round 6".
 production's `.env`: `<yes expected>`; duration: `<minutes; about 480 expected, section 3>`; result:
 `<pass or fail, with the last pytest line; 0 failed and 0 errors expected>`; the settings line beside the
 summary: `<"settings: the code's defaults; .env was not read (present); set in the real environment: none" expected>`;
-skipped: `<number; 44 expected in a rehearsal tree without photos and without ruff>`; `REAL STATE CHANGED` in
+skipped: `<number; 45 expected over SSH in a rehearsal tree without photos and without ruff (44 plus the link test, see above)>`; `REAL STATE CHANGED` in
 the output: `<absent expected>`; a test failed in `real_state_untouched`: `<none expected; else its name and the
 path it reached>`; `data\pipeline.db` in the rehearsal tree afterwards: `<absent expected>`; the `.env` copy
 after the run: `<unchanged expected: same size and time as before it>`; files written in the rehearsal tree

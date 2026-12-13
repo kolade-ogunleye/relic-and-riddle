@@ -74,6 +74,22 @@ def enabled() -> bool:
     return bool(getattr(config, "TELEGRAM_CLEAN_CHAT", False))
 
 
+def stop_timers(timers: list, wait: float) -> list:
+    """Cancels each timer, then waits (`wait` seconds in all) for those whose callback had already begun: cancel()
+    does nothing to them, and a callback left in flight reached Telegram after the bot's drain. Returns the timers
+    still running then. A stand-in timer (a test's, with no thread) and the calling thread's own are passed by."""
+    deadline = time.monotonic() + max(0.0, wait)
+    for timer in timers:
+        cancel = getattr(timer, "cancel", None)
+        if cancel:
+            cancel()
+    threads = [t for t in timers if isinstance(t, threading.Thread) and t is not threading.current_thread()]
+    for timer in threads:
+        if timer.is_alive():   # never one not started yet (it cannot be joined, and is cancelled: it does nothing)
+            timer.join(max(0.0, deadline - time.monotonic()))
+    return [t for t in threads if t.is_alive()]
+
+
 # ------------------------------------------------------------------ the layout table
 def slot(db, name: str) -> dict[str, Any] | None:
     card = db.get_telegram_card(SLOT_PREFIX + name) if hasattr(db, "get_telegram_card") else None
@@ -341,19 +357,21 @@ class Layout:
         if wait <= 0:
             self._kick_now()
         elif self._later is None:
-            self._later = self.timer(wait + 0.05, self._kick_later)
-            self._later.daemon = True
-            self._later.start()
-            self._timers.add(self._later)
+            self._later = timer = self.timer(wait + 0.05, self._kick_later)
+            timer.daemon = True
+            self._timers.add(timer)   # before it starts, and until its draw is over: cancel_timers waits for it
+            timer.start()
 
     def _kick_later(self) -> None:
         """The debounced draw's timer: nothing once cancel_timers ran (a drain), as a cancelled timer that had
-        already started its callback; the next tick draws it then."""
+        already started its callback; the next tick draws it then. It stays in _timers while it draws."""
         timer = self._later
         if timer is None:
             return
-        self._timers.discard(timer)
-        self._kick_now()
+        try:
+            self._kick_now()
+        finally:
+            self._timers.discard(timer)
 
     def _kick_now(self) -> None:
         self._later = None
@@ -566,15 +584,17 @@ class Layout:
             self._timers = {t for t in self._timers if getattr(t, "is_alive", lambda: True)()} | {timer}
         return mid
 
-    def cancel_timers(self) -> None:
+    def cancel_timers(self, wait: float = 5.0) -> list:
         """The bot's drain (shutdown): the debounced draw and the alerts' deletion timers are cancelled; what they
-        would have done is done by the next tick (an alert left in the chat is deleted when its time is due)."""
-        timers, self._later = list(self._timers), None
-        self._timers.clear()
-        for timer in timers:
-            cancel = getattr(timer, "cancel", None)
-            if cancel:
-                cancel()
+        would have done is done by the next tick (an alert left in the chat is deleted when its time is due). A
+        timer whose callback already began cannot be cancelled: it is waited for (`wait` seconds in all), and the
+        timers it started meanwhile are cancelled too. Returns the timers still running then."""
+        deadline, running = time.monotonic() + max(0.0, wait), []
+        while True:
+            timers, self._timers, self._later = self._timers, set(), None
+            if not timers:
+                return running
+            running += stop_timers(list(timers), deadline - time.monotonic())
 
     def _delete_alerts_later(self) -> None:
         try:

@@ -6149,8 +6149,11 @@ class TelegramApprovalBot:
             with self._panel_lock:
                 if timer not in timers:   # cancelled by drain (shutdown): nothing is sent after it
                     return
-                timers.discard(timer)
-            self.delete_message(msg_id)
+            try:
+                self.delete_message(msg_id)
+            finally:   # kept until its deletion is over: a drain meanwhile waits for it
+                with self._panel_lock:
+                    timers.discard(timer)
         timer = threading.Timer(self.NUDGE_SECONDS, leave)
         timer.daemon = True
         with self._panel_lock:
@@ -6158,18 +6161,23 @@ class TelegramApprovalBot:
         timer.start()
         return True
 
-    def _cancel_timers(self) -> None:
+    def _cancel_timers(self, wait: float = 5.0) -> None:
         """drain(): the nudges' deletion timers and the layout's timers are cancelled, so no timer of this bot reaches
         Telegram after it (TG-G10 round 3: a nudge's 60 s timer and the layout's debounced draw fired after a test,
-        and after a shutdown). A nudge left in the chat is a transient notice: the cleanup sweep removes it."""
+        and after a shutdown). A nudge left in the chat is a transient notice: the cleanup sweep removes it. A timer
+        whose callback had already begun is waited for, `wait` seconds in all (first release: a debounced draw in
+        flight at the drain sent its edit after it); one still running then is said in the log."""
+        from .telegram_layout import stop_timers
+        deadline = time.monotonic() + max(0.0, wait)
         with self._panel_lock:
             timers = list(self.__dict__.get("_nudge_timers") or ())
             self.__dict__.get("_nudge_timers", set()).clear()
-        for timer in timers:
-            timer.cancel()
+        running = stop_timers(timers, wait)
         layout = self.__dict__.get("_layout")
         if layout is not None:
-            layout.cancel_timers()
+            running += layout.cancel_timers(deadline - time.monotonic())
+        if running:
+            log.warning("Telegram drain stopped with %d timer(s) still at work.", len(running))
 
     def _is_dashboard(self, message_id) -> bool:
         stored = self.db.get_setting("telegram_dashboard_id") if hasattr(self.db, "get_setting") else None
@@ -6679,7 +6687,7 @@ class TelegramApprovalBot:
             # Held edits go now; on the last pass nothing is held or timed after it.
             self._flush_held_edits(final=last, wait_limit=left())
             if last:
-                self._cancel_timers()
+                self._cancel_timers(left())
                 self._wait_for_held_sends(min(5.0, left()))  # a timer that took its edit just before the flush
                 with self._edit_lock:
                     unsent = len(self._edit_pending) + len(self._edit_sending)

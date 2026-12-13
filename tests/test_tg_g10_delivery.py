@@ -670,3 +670,105 @@ def test_drain_cancels_a_pending_nudge_and_layout_timers_so_nothing_reaches_tele
     after = [m for m, _ in wire.delivered[sent:]]
     assert "deleteMessage" not in after and "editMessageText" not in after and "sendMessage" not in after
     assert not bot.__dict__.get("_nudge_timers") and not bot.layout._timers
+
+
+# ------------------------------------------------------------------------- a timer's work in flight at the drain
+class _InFlight:
+    """The bot's requests made off the main thread (a timer's callback) take SLOW seconds, as on a loaded machine:
+    `entered` once one began, `open` those begun and not finished, `made` the timers the layout started."""
+    SLOW = 0.6
+
+    def __init__(self, bot, monkeypatch):
+        import threading
+        self.entered, self.open, self.made = threading.Event(), 0, []
+        lock, real, timer = threading.Lock(), bot._api, bot.layout.timer
+
+        def api(method, *args, **kwargs):
+            if threading.current_thread() is threading.main_thread():
+                return real(method, *args, **kwargs)
+            with lock:
+                self.open += 1
+            self.entered.set()
+            try:
+                threading.Event().wait(self.SLOW)
+                return real(method, *args, **kwargs)
+            finally:
+                with lock:
+                    self.open -= 1
+
+        def started(*args, **kwargs):
+            self.made.append(timer(*args, **kwargs))
+            return self.made[-1]
+        monkeypatch.setattr(bot, "_api", api)
+        monkeypatch.setattr(bot.layout, "timer", started)
+
+
+def _plain_bot(db, monkeypatch):
+    from src.telegram_bot import TelegramApprovalBot
+    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    monkeypatch.setattr(bot.layout, "start", lambda: None)
+    wire = wired(bot, FakeTelegram(), monkeypatch)
+    return bot, wire
+
+
+def test_drain_waits_for_a_debounced_draw_already_in_flight_and_stops_the_timer_it_starts(db, monkeypatch):
+    """First release (a full run's one error): the layout's debounced draw fired inside its test, was still drawing
+    when the test ended, and sent editMessageText once the test's fake Bot API was undone. cancel() does nothing to
+    a timer whose callback began, so drain cancelled nothing and returned with the draw in flight. drain now waits
+    for it, and cancels the alert timer that draw started meanwhile."""
+    from src import notifications as notes
+    from src.telegram_layout import EDIT_GAP_SECONDS
+    bot, wire = _plain_bot(db, monkeypatch)
+    flight = _InFlight(bot, monkeypatch)
+    notes.post(db, notes.NEEDS, "k", "Needs item")                     # the draw rings it: an alert timer starts
+    bot.layout._last_edit = bot.layout.clock() - EDIT_GAP_SECONDS + 0.05   # inside the edit gap: drawn on a timer
+    bot.layout.kick()
+    draw = bot.layout._later
+    assert draw is not None and flight.entered.wait(30)                # the timer's draw is inside a request
+    bot.drain()
+    assert not draw.is_alive() and flight.open == 0                    # the draw ended with the drain, not after it
+    assert len(flight.made) >= 2 and all(t.finished.is_set() for t in flight.made)   # the alert's timer: cancelled
+    assert not bot.layout._timers and bot.layout._later is None
+    sent = len(wire.delivered)
+    for timer in flight.made:
+        timer.join(30)
+    assert len(wire.delivered) == sent                                 # and nothing reaches Telegram after the drain
+
+
+def test_drain_waits_for_a_nudge_deletion_already_in_flight(db, monkeypatch):
+    bot, wire = _plain_bot(db, monkeypatch)
+    flight = _InFlight(bot, monkeypatch)
+    monkeypatch.setattr(bot, "NUDGE_SECONDS", 0.05)
+    assert bot.nudge("Your review is ready")
+    (timer,) = tuple(bot._nudge_timers)
+    assert flight.entered.wait(30)                                     # its deleteMessage is on its way
+    bot.drain()
+    assert not timer.is_alive() and flight.open == 0 and not bot._nudge_timers
+    assert [m for m, _ in wire.delivered].count("deleteMessage") == 1
+
+
+def test_drain_waits_for_an_alert_deletion_already_in_flight(db, monkeypatch):
+    from src import notifications as notes
+    bot, wire = _plain_bot(db, monkeypatch)
+    flight = _InFlight(bot, monkeypatch)
+    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 0.05, raising=False)
+    notes.post(db, notes.NEEDS, "k", "Needs item")
+    bot.layout.tick(force=True)                                        # rings: the alert's deletion timer starts
+    (timer,) = flight.made
+    assert flight.entered.wait(30)
+    bot.drain()
+    assert not timer.is_alive() and flight.open == 0 and not bot.layout._timers
+    sent = len(wire.delivered)
+    timer.join(30)
+    assert len(wire.delivered) == sent
+
+
+def test_the_layouts_stand_in_timers_of_other_tests_are_left_alone_by_the_drain(db, monkeypatch):
+    """The UI-01 files give the layout a timer that never starts (no cancel, no thread): the drain passes it by."""
+    bot, _wire = _plain_bot(db, monkeypatch)
+    bot.layout.timer = lambda *a, **k: type("T", (), {"start": lambda self: None, "daemon": True})()
+    bot.layout._last_edit = bot.layout.clock()
+    bot.layout.kick()
+    assert bot.layout._later is not None
+    bot.drain()
+    assert not bot.layout._timers and bot.layout._later is None

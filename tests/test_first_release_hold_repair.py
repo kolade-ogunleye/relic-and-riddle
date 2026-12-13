@@ -726,6 +726,48 @@ def test_the_fit_report_after_a_moved_cut_holds_both_beats_as_fits_under_their_n
         (10, pool[8].name, pc.EXACT, got_beats[9]["text"]), (11, pool[9].name, pc.EXACT, got_beats[10]["text"])]
 
 
+def test_a_moved_beat_a_cascade_tier_filled_keeps_its_disclosure_under_the_new_line(tmp_path):
+    """Review round 2, S1: beat 10 shows a detail the cascade placed. After the move it is still that detail: the
+    card's row stays (with the line now said over it), it is no fit, and its coverage row agrees."""
+    pool, words, beats, scenes, durations = real_case(tmp_path)
+    got_beats, got_scenes, _, origin, repairs, _ = scene_planner.repair_long_holds(
+        beats, scenes, durations, words, pool, lambda picture, line: True)
+    report = {"fits": [2], "judged": 9, "tiers": [{"beat": 10, "tier": pc.DETAIL_CROP, "to": pool[8].name,
+                                                   "cascade": True}],
+              "unshown": [{"beat": 10, "line": beats[9]["text"], "picture": pool[8].name,
+                           "fallback": "detail_crop", "reason": "r"},
+                          {"beat": 11, "line": beats[10]["text"], "picture": pool[9].name, "fallback": "kept",
+                           "reason": "r"}]}
+    fit = scene_planner.repaired_fit_report(report, origin, repairs)
+    assert fit["fits"] == [2, 11]                                       # the fill is never listed as a fit
+    assert fit["unshown"] == [{**report["unshown"][0], "line": got_beats[9]["text"]}]
+    assert report["unshown"][0]["line"] == beats[9]["text"]             # the caller's report is not written to
+    row = pc.coverage(got_beats, got_scenes, fit)[9]
+    assert (row["beat"], row["tier"], row["line"]) == (10, pc.DETAIL_CROP, got_beats[9]["text"])
+
+
+def test_a_move_that_gives_the_hook_words_is_judged_like_any_other(tmp_path):
+    """Review round 2, N1: the hook is the still beside a long second beat. Its picture is asked about under its
+    longer line; True moves the cut, anything else leaves the hook as it was."""
+    pool = photos(tmp_path / "topic", 3)
+    words, beats, durations = narration([11, 16, 11, 11])              # beat 2: 6.4 s
+    scenes = [pool[0], pool[1], tmp_path / "graphics" / "graphic_map.mp4", pool[2]]
+    asked = []
+
+    def check(picture, line):
+        asked.append((Path(picture).name, line))
+        return True
+    got_beats, got_scenes, got_durations, _, repairs, _ = scene_planner.repair_long_holds(
+        beats, scenes, durations, words, pool, check)
+    assert got_scenes == scenes and (repairs[0]["beat"], repairs[0]["to_beat"], repairs[0]["words"]) == (2, 1, "w1x0")
+    assert got_durations == pytest.approx([4.8, 6.0, 4.4, durations[3]])
+    assert asked == [(pool[0].name, got_beats[0]["text"]), (pool[1].name, got_beats[1]["text"])]
+    assert got_beats[0]["text"].split()[-1] == "w1x0"
+    got = scene_planner.repair_long_holds(beats, scenes, durations, words, pool, lambda picture, line: None)
+    assert got[0] is beats and got[2] is durations and got[4] == []
+    assert got[5][0]["reason"].startswith(f"cut move: beat 1's picture ({pool[0].name}) could not be judged")
+
+
 def test_the_render_stage_says_why_a_long_still_was_left_when_the_looks_are_spent(
         coordinator, monkeypatch, tmp_path, caplog):
     coord, _saved = coordinator

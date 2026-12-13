@@ -2036,17 +2036,23 @@ def split_numbers(origin: list[int], rows: list[Any], keys: tuple[str, ...] = ("
 def repaired_fit_report(report: dict[str, Any], origin: list[int], repairs: list[dict[str, Any]]) -> dict[str, Any]:
     """A fit_to_lines report after repair_long_holds: in the new beat numbering, each shot a split added a fit, and
     both beats of a moved cut fits under their new lines (`check` judged each right: a row that said no picture
-    showed the old line is dropped)."""
+    showed the old line is dropped). A moved beat a cascade tier filled (a detail, a related photo: its "tiers" row)
+    is still that fill on screen: never a fit, and its "unshown" row stays, under the new line, so the card goes on
+    saying what is shown there and agrees with the beat's coverage row."""
     splits = [r for r in repairs if r["kind"] == KIND_SPLIT]
     where = [origin.index(old) for old in range(len(origin) - len(splits))]
     out = remap_beats(report, where, keys=("swapped", "graphic", "held", "related", "unshown", "tiers", "generated",
                                            "kept", "illustration_skipped", "references_not_shown"))
     if out.get("macro_drifts"):
         out["macro_drifts"] = [where[k] if 0 <= k < len(where) else k for k in out["macro_drifts"]]
-    moved = {b for r in repairs if r["kind"] == KIND_MOVED for b in (r["beat"], r["to_beat"])}
+    moved = {b: line for r in repairs if r["kind"] == KIND_MOVED
+             for b, line in zip(sorted((r["beat"], r["to_beat"])), r["lines"], strict=True)}
+    fills = {t.get("beat") for t in out.get("tiers") or [] if t.get("cascade")} & set(moved)
     if moved:
-        out["unshown"] = [u for u in out.get("unshown") or [] if u.get("beat") not in moved]
+        out["unshown"] = [{**u, "line": moved[u["beat"]]} if u.get("beat") in fills else u
+                          for u in out.get("unshown") or [] if u.get("beat") in fills or u.get("beat") not in moved]
         out["macro_drifts"] = [k for k in out.get("macro_drifts") or [] if k + 1 not in moved]
+        moved = set(moved) - fills
     out["fits"] = sorted({*(out.get("fits") or []), *(r["added_beat"] for r in splits), *moved})
     return out
 

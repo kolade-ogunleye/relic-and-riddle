@@ -1809,14 +1809,32 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     return beats, durations, moves
 
 
+def _spoken(words: list[dict[str, Any]], start: float, end: float) -> list[int]:
+    """The offsets into `words` of the words that start from `start` up to `end` (seconds)."""
+    return [i for i, w in enumerate(words) if start - 1e-6 <= float(w["start"]) < end - 1e-6]
+
+
+def _respoken(beat: dict[str, Any], words: list[dict[str, Any]], start: float, end: float, spanned: bool
+              ) -> dict[str, Any]:
+    """The beat from `start` to `end`, carrying the words said in that time ("word_span" too when `spanned`: the
+    beat's own span was exactly its words)."""
+    said = _spoken(words, start, end)
+    made = {**beat, "start": start, "end": end, "text": " ".join(str(words[i]["word"]) for i in said)}
+    made.pop("word_span", None)
+    return {**made, "word_span": [said[0], said[-1] + 1]} if spanned and said else made
+
+
+def _spanned(beat: dict[str, Any], said: list[int]) -> bool:
+    return bool(said) and list(beat.get("word_span") or []) == [said[0], said[-1] + 1]
+
+
 def _hold_cut(beat: dict[str, Any], seconds: float, words: list[dict[str, Any]], limit: float
               ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """A beat as two, cut between two of its words: in a pause, HOLD_CUT_MARGIN from the words on either side, where
     it has one, else on a word's start (as segment_beats cuts); of those, nearest the beat's middle. Each part runs
-    MIN_BEAT to `limit` seconds and carries the words said in it ("word_span" too when the beat's own is those
-    words). None when no such cut exists."""
+    MIN_BEAT to `limit` seconds and carries the words said in it. None when no such cut exists."""
     start, end = float(beat.get("start", 0.0)), float(beat.get("end", 0.0))
-    inside = [i for i, w in enumerate(words) if start - 1e-6 <= float(w["start"]) < end - 1e-6]
+    inside = _spoken(words, start, end)
     if abs(end - start - seconds) > 1e-3 or len(inside) < 2:
         return None
     middle, options = start + seconds / 2, []
@@ -1825,103 +1843,211 @@ def _hold_cut(beat: dict[str, Any], seconds: float, words: list[dict[str, Any]],
         hi = float(words[i]["start"]) - HOLD_CUT_MARGIN
         cut = min(max(middle, lo), hi) if lo <= hi else float(words[i]["start"])
         if all(MIN_BEAT - 1e-6 <= length <= limit + 1e-6 for length in (cut - start, end - cut)):
-            options.append((lo > hi, abs(cut - middle), cut, i))
+            options.append((lo > hi, abs(cut - middle), cut))
     if not options:
         return None
-    _, _, cut, at = min(options)
-    spanned = list(beat.get("word_span") or []) == [inside[0], inside[-1] + 1]
-
-    def part(lo: int, hi: int, **times: float) -> dict[str, Any]:
-        made = {**beat, **times, "text": " ".join(str(words[i]["word"]) for i in range(lo, hi))}
-        made.pop("word_span", None)
-        return {**made, "word_span": [lo, hi]} if spanned else made
-    return part(inside[0], at, end=cut), part(at, inside[-1] + 1, start=cut)
+    cut, spanned = min(options)[2], _spanned(beat, inside)
+    return _respoken(beat, words, start, cut, spanned), _respoken(beat, words, cut, end, spanned)
 
 
-def split_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
-                     words: list[dict[str, Any]], pool: list[Path], check,
-                     line_beat: dict[Path, int] | None = None
-                     ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]]]:
+def _hold_shifts(beat: dict[str, Any], seconds: float, words: list[dict[str, Any]], limit: float
+                 ) -> list[tuple[int, float]]:
+    """The ways one of an over-limit beat's own cuts can move across whole words so the beat runs MIN_BEAT to
+    `limit` seconds, as (side, cut): side -1, the cut before it moves later, onto the start of one of its words
+    (its first words go to the shot before); side 1, the cut after it moves earlier (its last words go to the shot
+    after). In order: a cut at a sentence end first, then the smallest move."""
+    start, end = float(beat.get("start", 0.0)), float(beat.get("end", 0.0))
+    inside = _spoken(words, start, end)
+    if abs(end - start - seconds) > 1e-3:
+        return []
+    options = []
+    for before, i in zip(inside, inside[1:], strict=False):
+        cut = float(words[i]["start"])
+        sentence = str(words[before]["word"]).rstrip()[-1:] in ".!?"
+        for side, moved, left in ((-1, cut - start, end - cut), (1, end - cut, cut - start)):
+            if MIN_BEAT - 1e-6 <= left <= limit + 1e-6:
+                options.append((not sentence, moved, side, cut))
+    return [(side, cut) for _, _, side, cut in sorted(options)]
+
+
+KIND_MOVED, KIND_SPLIT = "cut moved across words", "split"
+
+
+def repair_long_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
+                      words: list[dict[str, Any]], pool: list[Path], check,
+                      line_beat: dict[Path, int] | None = None
+                      ) -> tuple[list[dict[str, Any]], list[Path], list[float], list[int], list[dict[str, Any]],
+                                 list[dict[str, Any]]]:
     """A Reel still whose own words keep it on screen past config.REEL_PHOTO_HOLD_MAX (fit_holds had no pause to
-    move a cut into; a dev run, 2026-12-13: its last beat's 6.08 s ended the run with nothing rendered) becomes two
-    shots, cut between two of its words (_hold_cut). The first keeps the picture. The second takes an unused photo
-    of `pool` that `check(picture, line)` judges right for the words said over it: only a True verdict places a
-    picture, never False or None (nobody could look). The photos fetched for that beat are tried first (`line_beat`:
-    still -> the 1-based beat of `beats` it was found for), then pool order. The gate decides too: a photo is asked
-    about only when reel_photo_coverage then finds that hold gone and no other problem (a repeat).
+    move a cut into; a dev run, 2026-12-13: its last beat's 6.08 s ended the run with nothing rendered) is
+    repaired, in order:
+
+    1. One of its cuts moves across whole words to the still beside it (_hold_shifts: a sentence end first, else the
+       smallest move), so those words are said over the neighbour's picture. No picture and no beat is added. The
+       neighbour is a photo or a crop, never a graphic, film or illustration (their timing is their own). The first
+       such move the gate accepts is the one asked about: `check(picture, line)` must be True for BOTH changed
+       lines, the neighbour's picture under its longer line and the still under its shorter one.
+    2. The still becomes two shots, cut between two of its words (_hold_cut). The first keeps the picture. The second
+       takes an unused photo of `pool` that `check` judges right for the words said over it, the photos fetched for
+       that beat first (`line_beat`: still -> the 1-based beat of `beats` it was found for), then pool order.
+
+    Only a True verdict changes anything, never False or None (nobody could look). The gate decides too: a move or
+    a photo is asked about only when reel_photo_coverage then finds that hold gone and no other problem.
 
     All or nothing: the plan is returned as it was (the same objects) unless every problem the gate has is such a
-    hold, each on one beat, and each is repaired. Returns (beats, scenes, durations, origin, repairs): origin[i] is
-    the 0-based beat each returned beat was; a repair is {"beat" (1-based, the kept part), "added_beat", "seconds"
-    (the hold before), "cut" (s), "picture", "tier" ("exact": judged right), "line", "from"}."""
+    hold, each on one beat, and each is repaired. Returns (beats, scenes, durations, origin, repairs, unrepaired).
+    origin[i] is the 0-based beat each returned beat was. A repair is {"kind" (KIND_MOVED or KIND_SPLIT), "beat"
+    (1-based), "seconds" (the hold before), "seconds_after", "cut" (s), ...}: a move adds "to_beat", "words" (those
+    that moved), "neighbour_seconds" [before, after] and "lines" (the two new lines); a split adds "added_beat",
+    "picture", "tier" ("exact": judged right), "line", "from". unrepaired, when the plan is returned as it was:
+    {"beat", "seconds", "reason", "unjudged" (looks that got no verdict)} per hold left."""
     from . import picture_coverage as pc
-    same = (beats, scenes, durations, list(range(len(scenes))), [])
-    if not words or not len(beats) == len(scenes) == len(durations):
-        return same
+    n = len(scenes)
+    same = (beats, scenes, durations, list(range(n)), [])
+    if not words or not len(beats) == n == len(durations):
+        return (*same, [])
     gate = reel_photo_coverage(scenes, durations)
-    if not gate["long_holds"] or len(gate["problems"]) != 1:
-        return same
+    if not gate["long_holds"]:
+        return (*same, [])
     limit = config.REEL_PHOTO_HOLD_MAX
     out_b, out_s = [dict(b) for b in beats], [Path(p) for p in scenes]
     out_d, origin = [float(d) for d in durations], list(same[3])
     repairs: list[dict[str, Any]] = []
+    unjudged = [0]
+
+    def left(hold: dict[str, Any], reason: str) -> tuple:
+        return (*same, [{"beat": hold["beats"][0], "seconds": hold["seconds"], "reason": reason,
+                         "unjudged": unjudged[0]}])
 
     def accepted(trial: list[Path], seconds: list[float]) -> dict[str, Any] | None:
         after = reel_photo_coverage(trial, seconds)
         fewer = len(after["long_holds"]) < len(gate["long_holds"])
         return after if fewer and len(after["problems"]) == bool(after["long_holds"]) else None
 
+    def judged(picture: Path, line: str) -> bool | None:
+        verdict = check(picture, line)
+        unjudged[0] += verdict is None
+        return verdict
+
+    def shifted(k: int) -> tuple[dict[str, Any] | None, str]:
+        """(the move made on beat k, "") or (None, why none was)."""
+        shifts = _hold_shifts(out_b[k], out_d[k], words, limit)
+        if not shifts:
+            return None, "no cut between its words leaves it within the limit"
+        why = "no shot beside it to take the words"
+        for side, cut in shifts:
+            j = k + side
+            if not 0 <= j < len(out_s):
+                continue
+            if _shot_kind(out_s[j]) is None:
+                why = "the shot beside it is not a still"
+                continue
+            first, second = min(j, k), max(j, k)
+            moved = cut - float(out_b[k]["start"]) if side < 0 else float(out_b[k]["end"]) - cut
+            seconds = list(out_d)
+            seconds[k], seconds[j] = out_d[k] - moved, out_d[j] + moved
+            after = accepted(out_s, seconds) if seconds[j] <= limit + 1e-6 else None
+            if after is None:
+                why = "the still beside it would pass the limit (or the gate finds another problem)"
+                continue
+            was = [_spoken(words, float(out_b[i]["start"]), float(out_b[i]["end"])) for i in (first, second)]
+            new = [_respoken(out_b[first], words, float(out_b[first]["start"]), cut, _spanned(out_b[first], was[0])),
+                   _respoken(out_b[second], words, cut, float(out_b[second]["end"]), _spanned(out_b[second], was[1]))]
+            for i, beat in ((j, new[j > k]), (k, new[k > j])):   # the neighbour's longer line first
+                verdict = judged(out_s[i], str(beat["text"]))
+                if verdict is not True:
+                    return None, (f"beat {i + 1}'s picture ({out_s[i].name}) "
+                                  + ("could not be judged" if verdict is None else "was judged wrong")
+                                  + " for its line after the move")
+            went = _spoken(words, *((float(out_b[k]["start"]), cut) if side < 0 else (cut, float(out_b[k]["end"]))))
+            return {"kind": KIND_MOVED, "beat": k, "to_beat": j, "seconds": round(out_d[k], 3),
+                    "seconds_after": round(seconds[k], 3), "cut": round(cut, 3),
+                    "neighbour_seconds": [round(out_d[j], 3), round(seconds[j], 3)],
+                    "words": " ".join(str(words[i]["word"]) for i in went),
+                    "lines": [str(b["text"]) for b in new], "_": (first, new, seconds, after)}, ""
+        return None, why
+
     for hold in reversed(gate["long_holds"]):   # the later beats first: the earlier keep the gate's numbers
+        if len(gate["problems"]) != 1:
+            return left(hold, "the gate has another problem too")
+        if len(hold["beats"]) != 1:
+            return left(hold, "the hold runs over several beats")
         k = hold["beats"][0] - 1
-        parts = _hold_cut(out_b[k], out_d[k], words, limit) if len(hold["beats"]) == 1 else None
+        move, no_move = shifted(k)
+        if move is not None:
+            first, new, out_d, gate = move.pop("_")
+            out_b[first:first + 2] = new
+            repairs.append(move)
+            log.info("Beat %d: %s would stay %.2f s on screen; its cut with beat %d moved across %r: now %.2f s.",
+                     k + 1, out_s[k].name, move["seconds"], move["to_beat"] + 1, move["words"],
+                     move["seconds_after"])
+            continue
+        parts = _hold_cut(out_b[k], out_d[k], words, limit)
         if parts is None:
-            return same
+            return left(hold, f"cut move: {no_move}; split: no cut between its words leaves both parts within "
+                              "the limit")
         line, cut = str(parts[1]["text"]), float(parts[1]["start"])
         seconds = out_d[:k] + [cut - float(parts[0]["start"]), float(parts[1]["end"]) - cut] + out_d[k + 1:]
         trial = out_s[:k + 1] + out_s[k:]   # the kept picture stands in on the second part
         in_use = {picture_id(p) for p in trial}
         found: tuple[Path, dict[str, Any]] | None = None
+        asked = 0
         # k is still the beat's own number here (only later beats were split): those fetched for it first (stable)
         for cand in sorted(map(Path, pool), key=lambda p: (line_beat or {}).get(p) != k + 1):
             if is_video(cand) or not cand.is_file() or _shot_kind(cand) != "photo" or picture_id(cand) in in_use:
                 continue
             in_use.add(picture_id(cand))   # looked at once, whatever copies of it the pool holds
             after = accepted(trial[:k + 1] + [cand] + trial[k + 2:], seconds)
-            if after is not None and check(cand, line) is True:
+            if after is None:
+                continue
+            asked += 1
+            if judged(cand, line) is True:
                 found = (cand, after)
                 break
         if found is None:
-            return same
+            return left(hold, f"cut move: {no_move}; split: {asked} unused photo(s) asked about for "
+                              f"{clip(line, 60)!r}, 0 judged right")
         picture, gate = found
-        repairs.append({"beat": k, "seconds": round(out_d[k], 3), "cut": round(cut, 3), "picture": picture.name,
-                        "tier": pc.EXACT, "line": line, "from": out_s[k].name})
+        repairs.append({"kind": KIND_SPLIT, "beat": k, "seconds": round(out_d[k], 3),
+                        "seconds_after": [round(seconds[k], 3), round(seconds[k + 1], 3)], "cut": round(cut, 3),
+                        "picture": picture.name, "tier": pc.EXACT, "line": line, "from": out_s[k].name})
         out_b[k:k + 1], out_d, out_s = list(parts), seconds, trial[:k + 1] + [picture] + trial[k + 2:]
         origin.insert(k + 1, origin[k])
         log.info("Beat %d: %s would stay %.2f s on screen; cut at %.2f s, then %s (it shows the words).", k + 1,
                  repairs[-1]["from"], repairs[-1]["seconds"], cut, picture.name)
-    for r in repairs:   # numbered as the video now is (every repair above its beat added one)
+    for r in repairs:   # numbered as the video now is (every split above its beat added one)
+        if r["kind"] == KIND_MOVED:   # the shot beside it: a split one's nearer part
+            parts = [i for i, old in enumerate(origin) if old == r["to_beat"]]
+            r["to_beat"] = (parts[-1] if r["to_beat"] < r["beat"] else parts[0]) + 1
         r["beat"] = origin.index(r["beat"]) + 1
-        r["added_beat"] = r["beat"] + 1
-    return out_b, out_s, out_d, origin, repairs[::-1]
+        if r["kind"] == KIND_SPLIT:
+            r["added_beat"] = r["beat"] + 1
+    return out_b, out_s, out_d, origin, repairs[::-1], []
 
 
 def split_numbers(origin: list[int], rows: list[Any], keys: tuple[str, ...] = ("beat",)) -> list[Any]:
-    """1-based beat numbers (or record rows carrying them under `keys`) in the numbering after split_long_holds: a
+    """1-based beat numbers (or record rows carrying them under `keys`) in the numbering after repair_long_holds: a
     beat that was split is its kept part."""
     def new(beat: Any) -> Any:
         return origin.index(beat - 1) + 1 if isinstance(beat, int) and beat - 1 in origin else beat
     return [{**r, **{k: new(r[k]) for k in keys if k in r}} if isinstance(r, dict) else new(r) for r in rows or []]
 
 
-def split_fit_report(report: dict[str, Any], origin: list[int], repairs: list[dict[str, Any]]) -> dict[str, Any]:
-    """A fit_to_lines report in the beat numbering after split_long_holds, each added shot a fit (`check` judged
-    its photo right for its words)."""
-    where = [origin.index(old) for old in range(len(origin) - len(repairs))]
+def repaired_fit_report(report: dict[str, Any], origin: list[int], repairs: list[dict[str, Any]]) -> dict[str, Any]:
+    """A fit_to_lines report after repair_long_holds: in the new beat numbering, each shot a split added a fit, and
+    both beats of a moved cut fits under their new lines (`check` judged each right: a row that said no picture
+    showed the old line is dropped)."""
+    splits = [r for r in repairs if r["kind"] == KIND_SPLIT]
+    where = [origin.index(old) for old in range(len(origin) - len(splits))]
     out = remap_beats(report, where, keys=("swapped", "graphic", "held", "related", "unshown", "tiers", "generated",
                                            "kept", "illustration_skipped", "references_not_shown"))
     if out.get("macro_drifts"):
         out["macro_drifts"] = [where[k] if 0 <= k < len(where) else k for k in out["macro_drifts"]]
-    out["fits"] = sorted({*(out.get("fits") or []), *(r["added_beat"] for r in repairs)})
+    moved = {b for r in repairs if r["kind"] == KIND_MOVED for b in (r["beat"], r["to_beat"])}
+    if moved:
+        out["unshown"] = [u for u in out.get("unshown") or [] if u.get("beat") not in moved]
+        out["macro_drifts"] = [k for k in out.get("macro_drifts") or [] if k + 1 not in moved]
+    out["fits"] = sorted({*(out.get("fits") or []), *(r["added_beat"] for r in splits), *moved})
     return out
 
 
@@ -2095,7 +2221,7 @@ def withdrawals(planned: List[Path], wrong_beats: List[int], candidates: List[Pa
 
 def original_beats(numbers: List[int], where: List[int], origin: list[int] | None = None) -> Dict[int, List[int]]:
     """1-based beats after hold_for_short_pool -> the 1-based original beats each one carries. `origin`
-    (split_long_holds): the video's beats are numbered after a hold was split, and both parts carry its lines."""
+    (repair_long_holds): the video's beats are numbered after a hold was split, and both parts carry its lines."""
     at = {n: origin[n - 1] + 1 if origin and 0 < n <= len(origin) else n for n in numbers}
     out: Dict[int, List[int]] = {}
     for old, new in enumerate(where):

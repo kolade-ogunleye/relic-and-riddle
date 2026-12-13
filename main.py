@@ -4188,12 +4188,14 @@ class PipelineCoordinator:
 
         def check(picture, line):
             if not config.PICTURE_VISION_CHECK or down.startswith(("the picture check could not run", "error")):
+                check.why = "the picture check is off or was found down"
                 return None
             if str(picture) not in digests:   # one hash per photo, whatever the lines asked about it
                 digests[str(picture)] = sha256_file(Path(picture))
             digest = digests[str(picture)]
             if beat_images.fit_key(digest, line) not in cache:
                 if self._held_looks <= 0:
+                    check.why = "the run's looks are spent"
                     return None
                 self._check_cancel(run_id)
                 self._held_looks -= 1
@@ -4201,8 +4203,11 @@ class PipelineCoordinator:
             verdict = beat_images.line_fit(Path(picture), line, subject, cache, digest=digest)
             if verdict is None:   # the model is down: every further look would wait out its retry
                 self._held_looks = 0
+                check.why = "the light model could not look"
                 return None
             return verdict["fits"]
+
+        check.why = ""   # why the last look without a verdict had none
 
         def keep():
             if spent[0]:
@@ -4229,18 +4234,19 @@ class PipelineCoordinator:
              "unchanged": graphic_repair.record(same)})
         log.warning("Self-healing stopped before attempt %d's render: %s", attempt, note)
 
-    def _split_long_holds(self, run_id, topic, beats, scenes, durations, words, pool, fit_report, credited,
-                          line_beat=None):
-        """A still its own words keep on screen past the Reel's hold limit, cut in two with another photo on the
-        second part (scene_planner.split_long_holds): an unused photo the light model judges right for those words
-        (_line_check: only a True verdict; with the looks spent, the model down or the check off nothing is placed),
-        those fetched for that beat first (`line_beat`), and whose credit the caption has room for (`credited(shown)`
-        as _credit_caption returns it). Returns (beats, scenes, durations, fit_report, origin, repairs, credit): the
-        fit report in the new numbering, its findings filed again under it; credit is `credited` of the new plan
-        when the photo taken brought a credit, else None. Never raises, except a cancel: the plan stays as it was
-        (and the gate refuses it) on a failure."""
+    def _repair_long_holds(self, run_id, topic, beats, scenes, durations, words, pool, fit_report, credited,
+                           line_beat=None):
+        """A still its own words keep on screen past the Reel's hold limit, repaired as
+        scene_planner.repair_long_holds does: a cut moved across whole words to the still beside it, else the still
+        cut in two with an unused photo on the second part (those fetched for that beat first, `line_beat`; none
+        whose credit the caption has no room for, `credited(shown)` as _credit_caption returns it). Every changed
+        line needs the light model's True verdict (_line_check): with the looks spent, the model down or the check
+        off nothing changes. Returns (beats, scenes, durations, fit_report, origin, repairs, credit, unrepaired):
+        the fit report with the new lines and numbering, its findings filed again under it; credit is `credited`
+        of the new plan when a photo taken brought a credit, else None; unrepaired says, per hold left, why (logged
+        too). Never raises, except a cancel: the plan stays as it was (and the gate refuses it) on a failure."""
         from src import improve
-        from src.scene_planner import split_fit_report, split_long_holds
+        from src.scene_planner import repair_long_holds, repaired_fit_report
         same = (beats, scenes, durations, fit_report, list(range(len(scenes))), [], None)
         try:
             check, keep_looks = self._line_check(run_id, topic, fit_report)
@@ -4251,25 +4257,31 @@ class PipelineCoordinator:
                 return (len(on) == credits or len(text) <= 2200) and check(picture, line)   # Instagram's limit
 
             try:
-                beats, scenes, durations, origin, repairs = split_long_holds(beats, scenes, durations, words, pool,
-                                                                             right, line_beat=line_beat)
+                beats, scenes, durations, origin, repairs, unrepaired = repair_long_holds(
+                    beats, scenes, durations, words, pool, right, line_beat=line_beat)
             finally:
                 keep_looks()
+            for row in unrepaired:
+                if row.pop("unjudged", 0) and check.why:   # why a look gave no verdict
+                    row["reason"] += f" ({check.why})"
+                log.info("Beat %d: a still %.2f s on screen was not repaired: %s.", row["beat"], row["seconds"],
+                         row["reason"])
             if not repairs:
-                return same
+                return (*same, unrepaired)
             credit = credited(scenes)
-            fit_report = split_fit_report(fit_report, origin, repairs)
-            if fit_report.get("unshown"):   # the ledger's picture findings name the beats the video now has
-                improve.supersede("picture_fit", "a still over the hold limit was cut in two (later beats renumbered)")
+            had_findings = bool(fit_report.get("unshown"))
+            fit_report = repaired_fit_report(fit_report, origin, repairs)
+            if had_findings:   # the ledger's picture findings name the beats and the lines the video now has
+                improve.supersede("picture_fit", "a still over the hold limit was repaired (a cut moved or added)")
                 for text in fit_findings(fit_report):
                     improve.note("video.picture_relevance", text, source="picture_fit")
             return (beats, scenes, durations, fit_report, origin, repairs,
-                    credit if len(credit[0]) != credits else None)
+                    credit if len(credit[0]) != credits else None, [])
         except JobCancelled:
             raise
         except Exception as e:  # a repair, never a new way for a run to fail
-            log.warning("A still over the hold limit could not be split (%s); the plan is kept.", e)
-            return same
+            log.warning("A still over the hold limit could not be repaired (%s); the plan is kept.", e)
+            return (*same, [{"beat": None, "seconds": None, "reason": f"the repair itself failed ({e})"}])
 
     def _hold_short_pool(self, run_id, topic, beats, scenes, durations, fit_report, available, storyboard=False):
         """A picture held over two lines instead of cut back in later (scene_planner.hold_for_short_pool): a line
@@ -4619,11 +4631,18 @@ class PipelineCoordinator:
                 # A still kept past the hold limit only by a pause gets its cut moved into that pause.
                 beats, durations, hold_moves = fit_holds(beats, scenes, durations, words)
                 coverage_gate = reel_photo_coverage(scenes, durations)
-                if coverage_gate.get("long_holds") and plan_notes != STORYBOARD_NOTES:
-                    # One its own words keep there is cut in two, where a picture is right for the second part
-                    # (never in an approved storyboard: its pictures are the operator's).
+                holds_unrepaired: list[dict[str, Any]] = []
+                if coverage_gate.get("long_holds") and plan_notes == STORYBOARD_NOTES:
+                    holds_unrepaired = [{"beat": h["beats"][0], "seconds": h["seconds"],
+                                         "reason": "an approved storyboard is not changed"}
+                                        for h in coverage_gate["long_holds"]]
+                    log.info("Long hold(s) not repaired: an approved storyboard is not changed.")
+                elif coverage_gate.get("long_holds"):
+                    # One its own words keep there: a cut moves across whole words to the still beside it, else it is
+                    # cut in two, where a picture is right for the second part.
                     import functools
-                    beats, scenes, durations, fit_report, origin, holds_repaired, credit = self._split_long_holds(
+                    (beats, scenes, durations, fit_report, origin, holds_repaired, credit,
+                     holds_unrepaired) = self._repair_long_holds(
                         run_id, topic, beats, scenes, durations, words, candidates + reserve, fit_report,
                         functools.partial(self._credit_caption, tid, caption_base, beat_credits, then_clip,
                                           then_credits, used_footage),
@@ -4649,7 +4668,8 @@ class PipelineCoordinator:
                                                 *split_numbers(origin, [r for r in payload["graphic_beats"]
                                                                         if r.get("attempt") == attempt])]
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
-                                                  "holds_repaired": holds_repaired}
+                                                  "holds_repaired": holds_repaired,
+                                                  "holds_unrepaired": holds_unrepaired}
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])

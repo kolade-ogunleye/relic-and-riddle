@@ -34,12 +34,25 @@ _TRACKED_GUARD = tracked_writes.install()
 REAL_DATABASE = PipelineDatabase.__init__.__defaults__[0]   # data/pipeline.db under the application root
 _DATABASE_INIT = PipelineDatabase.__init__
 _REAL_STATE_GUARD = real_state.install({ROOT, REAL_DATABASE.parent.parent})
-_config = sys.modules["src.config"]   # imported by the lines above, after the switch was set
-if _config.ENV_FILE_KEYS or _config.ENV_FILE_SWITCH != "RELIC_IGNORE_ENV_FILE":
-    raise pytest.UsageError(f"src.config took {len(_config.ENV_FILE_KEYS)} setting(s) from {ENV_FILE}: it was "
-                            "imported before tests/conftest.py named that file as not to be read")
-if not _config.ENV_FILE_IGNORED:
-    raise pytest.UsageError(f"src.config does not say that {ENV_FILE} was not read (config.ENV_FILE_IGNORED)")
+
+
+def _stop_unless_the_env_file_was_skipped():
+    """The session does not start unless src.config (imported by the lines above, after the switch was set) took
+    nothing from the checkout's .env and says that it skipped it. Called once a process, from pytest_configure,
+    before any test or fixture. Not at this file's top level (round 8): pytest loads this file as `conftest`, and
+    a test that writes `from tests.conftest import ...` in its body executes it a second time under that name,
+    inside a test, where entry_points_start_in_a_test has put config.ENV_FILE_IGNORED down. What this verifies
+    (the file was not read) and what that fixture clears (the flag the application's refusal reads) are two facts;
+    read at the top level, the second stopped 44 tests in CI wherever no file collected by the same process had
+    made that import first."""
+    settings = sys.modules["src.config"]
+    if settings.ENV_FILE_KEYS or settings.ENV_FILE_SWITCH != "RELIC_IGNORE_ENV_FILE":
+        raise pytest.UsageError(f"src.config took {len(settings.ENV_FILE_KEYS)} setting(s) from {ENV_FILE}: it was "
+                                "imported before tests/conftest.py named that file as not to be read")
+    if not settings.ENV_FILE_IGNORED:
+        raise pytest.UsageError(f"src.config does not say that {ENV_FILE} was not read (config.ENV_FILE_IGNORED)")
+
+
 # TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
 telegram_guard.install()
 # Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
@@ -562,6 +575,7 @@ def fresh_provider_state(monkeypatch):
 
 
 def pytest_configure(config):
+    _stop_unless_the_env_file_was_skipped()
     config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "caption_fit_checked: the writer's loop runs the caption-fit check "

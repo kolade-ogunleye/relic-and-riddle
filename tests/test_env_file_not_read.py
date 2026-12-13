@@ -313,3 +313,44 @@ def test_ci_runs_the_suite_beside_the_made_up_env():
     windows = workflow.split("- name: Windows paths and the suites that run through them", 1)[1]
     windows = windows.split("\n      - name:", 1)[0]
     assert windows.index("python tests/made_up_env.py .") < windows.index("python -m pytest -q -n 4")
+
+
+IMPORTS_THE_CONFTEST_IN_ITS_BODY = """\
+import sys
+
+
+def test_the_first_import_by_the_package_name_is_made_inside_a_test():
+    from src import config
+    assert "conftest" in sys.modules and "tests.conftest" not in sys.modules   # as pytest loads tests/conftest.py
+    assert config.ENV_FILE_IGNORED is False                                    # entry_points_start_in_a_test
+    from tests.conftest import ENV_FILE                                        # executes the file a second time
+    assert "tests.conftest" in sys.modules and config.env_file_ignored(ENV_FILE)
+    assert config.ENV_FILE_IGNORED is False and not config.ENV_FILE_KEYS
+"""
+
+
+def test_a_test_that_imports_the_conftest_by_its_package_name_is_not_stopped(tmp_path):
+    """Round 8. pytest loads tests/conftest.py as `conftest`; a test that writes `from tests.conftest import ...`
+    in its body executes the file again under that name, inside a test, where the fixture has put
+    config.ENV_FILE_IGNORED down. Round 7's stop stood at the file's top level and read that flag, so it stopped
+    every such test (44 in CI) wherever no file of the same process had made the import at collection. The stop is
+    now made once a process, from pytest_configure. A new process, so that this file's own top-level import of
+    tests.conftest does not hide it."""
+    inner = tmp_path / "test_imports_the_conftest_in_its_body.py"
+    inner.write_text(IMPORTS_THE_CONFTEST_IN_ITS_BODY, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tests"), str(ROOT)])
+    result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
+                             "--rootdir", str(tmp_path), "-c", os.devnull, str(inner)],
+                            check=False, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=600)
+    assert result.returncode == 0 and "1 passed" in result.stdout, result.stdout[-4000:] + result.stderr[-2000:]
+
+
+def test_the_stop_is_made_once_a_process_and_not_where_a_second_import_would_run_it():
+    source = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    top_level = [line for line in source.splitlines() if line[:1] not in ("", " ", "#")]
+    assert not [line for line in top_level if "ENV_FILE_IGNORED" in line or "ENV_FILE_KEYS" in line or "raise" in line]
+    configure = source[source.index("def pytest_configure(config):"):]
+    assert "_stop_unless_the_env_file_was_skipped()" in configure.split("\n\n\n", 1)[0]
+

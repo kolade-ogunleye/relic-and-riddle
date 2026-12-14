@@ -71,10 +71,10 @@ def run_ledger(run_dir: Path) -> dict[str, Any] | None:
 def shown_slides(slides: list[str] | None) -> list[Path]:
     """The slides whose photos a carousel's one caption credits: Instagram's and, when the run made one,
     Facebook's copy (a carousel packaged before rc68 matched its photos apart)."""
-    slides = [Path(s) for s in slides or []]
-    if slides and (slides[0].parent.parent / "carousel_fb").is_dir():
-        slides += sorted((slides[0].parent.parent / "carousel_fb").glob("carousel_slide_*.jpg"))
-    return slides
+    shown = [Path(s) for s in slides or []]
+    if shown and (shown[0].parent.parent / "carousel_fb").is_dir():
+        shown += sorted((shown[0].parent.parent / "carousel_fb").glob("carousel_slide_*.jpg"))
+    return shown
 
 
 def located(entry: dict[str, Any], photo: Path) -> dict[str, Any]:
@@ -403,6 +403,9 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
             slide_lines = compacted
             caption, comment = post_text(payload, hashtags=hashtags, credits=(slide_lines, readable))
     if shown and not readable:
+        if run_dir is None:   # not reached with slides (their folder is the default above); never credited from none
+            raise CarouselCreditHold("a slide has no record of the photo it shows, and the run's folder is not "
+                                     "known, so its provenance record cannot be read")
         caption, comment = _ledger_credited(caption, comment, run_dir)
     have = {ln.strip() for ln in caption.splitlines()}
     by_line = {asset_attribution(r): r for r in records}

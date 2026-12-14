@@ -20,7 +20,7 @@ import requests
 from PIL import Image, ImageOps
 
 from . import config  # every setting is read once, in config (COMMONS_CONTACT came out empty when read here first)
-from .credits import license_allowed, names_any, normalize, sanitise_credit_text
+from .credits import license_allowed, names_any, normalize, sanitise_credit_text, strip_tracking
 
 log = logging.getLogger(__name__)
 
@@ -740,7 +740,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
         yield {
             "title": page["title"],
             "download_url": target_url,
-            "source_url": info.get("descriptionurl", ""),
+            "source_url": strip_tracking(info.get("descriptionurl", "")),
             # the file page's id (QF-126b): a credit may name the page by it (credits.short_source_url)
             **({"pageid": page["pageid"]} if isinstance(page.get("pageid"), int) and page["pageid"] > 0 else {}),
             "artist": artist,

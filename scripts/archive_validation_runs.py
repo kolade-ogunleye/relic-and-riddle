@@ -99,9 +99,10 @@ def archive_runs(root, run_ids, *, apply=False, workers_stopped=False, include_f
         # Current foreign keys only point from run-owned tables into runs.
         for name, quoted in sorted(tables, key=lambda item: item[0] == "runs"):
             conn.execute(f"DELETE FROM {quoted} WHERE run_id IN ({marks})", run_ids)
+        from src.db import entry_status   # a way into the queue: through the gate (2026-12-13)
         conn.execute(
-            f"UPDATE topics SET status='queued', last_run_id=NULL, updated_at=? WHERE last_run_id IN ({marks})",
-            [datetime.now(timezone.utc).isoformat()] + run_ids,
+            f"UPDATE topics SET status=?, last_run_id=NULL, updated_at=? WHERE last_run_id IN ({marks})",
+            [entry_status(), datetime.now(timezone.utc).isoformat()] + run_ids,
         )
         conn.commit()
         return result

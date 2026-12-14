@@ -17,7 +17,9 @@ GROUPS = {
         ("help", "Commands by group · topics · pictures · diagnostics"),
     ],
     "Topics": [
-        ("queue", "The topic queue · all · bump 4 · drop 4 · requeue 4 · undo · next"),
+        ("queue", "The topic queue · all · bump 4 · drop 4 · requeue 4 · check · check 4 · undo · next · "
+                  "[check: set aside the queued topics whose photos cannot make a video; check 4: check that one "
+                  "again]"),
         ("add", "Add a topic by title · The Lost Labyrinth"),
         ("ideas", "Topic ideas · research · waiting · unesco"),
     ],
@@ -96,8 +98,9 @@ def normalise_command(command, args):
     first = words[0].lower() if words else ""
     rest = " ".join(words[1:])
     if command == "queue":
-        if first in ("bump", "drop", "requeue", "undo", "next", "add"):
-            return {"bump": "bump", "drop": "drop_topic", "requeue": "requeue", "undo": "undo", "next": "next", "add": "add"}[first], rest
+        if first in ("bump", "drop", "requeue", "check", "undo", "next", "add"):
+            return {"bump": "bump", "drop": "drop_topic", "requeue": "requeue", "check": "qcheck", "undo": "undo",
+                    "next": "next", "add": "add"}[first], rest
     elif command == "footage" and words and "|" not in args:  # an upload's caption carries "|" and stays as it is
         action = words[1].lower() if len(words) > 1 else ""
         if action in ("find", "use", "drop"):

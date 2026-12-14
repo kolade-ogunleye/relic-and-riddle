@@ -1043,6 +1043,38 @@ def without_caption_strips(photos: list[Path]) -> list[Path]:
     return out
 
 
+def recorded_flaws(folder: Path, names) -> Dict[str, str]:
+    """{file name: why} for the photos among `names` that the screen below has already found flawed and could not
+    crop clean (burned-in text, a foreign object along an edge), read from its record beside the photos
+    (TEXT_SCREEN_FILE) with clear_edges, the screen's own rule. No model is asked: a photo never screened, or whose
+    cropped copy was never looked at, is not known to be flawed. For the intake photo check (2026-12-13: a render
+    keeps such a photo when the set is thin, "kept, too few photos otherwise"; intake must not count it)."""
+    import json as _json
+
+    from .credits import sha256_file
+    try:
+        cache = _json.loads((Path(folder) / TEXT_SCREEN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+    def recorded(p: Path) -> Optional[Dict[str, Any]]:
+        try:
+            verdict = cache.get(sha256_file(p))
+        except OSError:
+            return None
+        current = isinstance(verdict, dict) and verdict.get("screen", 1) >= TEXT_SCREEN_VERSION
+        return verdict if current and not (not verdict.get("answer_check") and unusable_verdict(verdict)) else None
+    flaws = {}
+    for name in names:
+        photo = Path(folder) / str(name)
+        verdict = recorded(photo) if photo.is_file() else None
+        if verdict and (verdict.get("text") or verdict.get("object")):
+            use, _, why = clear_edges(photo, verdict, recorded)
+            if use is None:
+                flaws[str(name)] = why
+    return flaws
+
+
 def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> List[Path]:
     """The topic's reviewed photos without those that carry text printed into the picture (a museum placard,
     a caption strip, a scale bar): cropped on screen, the text shows cut off or under the captions (the

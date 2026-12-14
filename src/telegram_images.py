@@ -134,6 +134,7 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             raise
         finally:
             lock.__exit__(None, None, None)
+        db.recheck_photos(topic["id"])   # 2026-12-13: a topic parked for photos is checked again with this one
         return topic["id"]
 
 

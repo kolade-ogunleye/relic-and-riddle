@@ -116,7 +116,7 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
         (d2 / f"img{i}.jpg").write_text("dummy")
     save_credits(d2, {"reviewed": False, "images": imgs1})
 
-    # Topic 3 has no assets yet (Script Ready)
+    # Topic 3 has no assets and no image search terms: said so, never "Script Ready" (2026-12-13)
 
     rendered = []
     h = make_command_handler(db, lambda: None, lambda extra=None: rendered.append(extra) or "Started run",
@@ -125,7 +125,7 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
     q_res = h("queue", "")
     assert "🟢 Ready to render" in q_res
     assert "🟡 Needs image review" in q_res
-    assert "🔵 Script Ready" in q_res
+    assert "🔴 No photos · no search terms" in q_res and "Script Ready" not in q_res
 
     # One-tap render #1 button triggers render
     qrender_res, q_buttons = h("qrender", "01_ready")   # the queue comes back with its buttons

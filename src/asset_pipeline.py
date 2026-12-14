@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
-from .credits import PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits
+from .credits import (
+    NO_SEARCH_TERMS_EXIT,
+    PHOTO_RECORD_ERRORS,
+    POOL_BUSY_EXIT,
+    PoolBusy,
+    load_credits,
+    pool_lock,
+    save_credits,
+)
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +60,8 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
     images = credits.get("images", [])
     if not images and credits.get("fetch_held"):
         return "no photos: the photo search is held. " + credits["fetch_held"]
+    if not images and not has_search_terms(topic_id):
+        return NO_SEARCH_TERMS
     if not images:
         rejected = len(credits.get("rejected_by_review", []))
         return ("no photos: the fetch found nothing new" + (f" ({rejected} earlier ones were rejected)" if rejected else "")
@@ -69,13 +79,60 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
     return f"not approved: {text}"
 
 
+# 2026-12-13: a topic with no entry in image_queries.json is never searched; its pool read "the fetch found nothing
+# new", as if a search had come back empty (8 shipped topics, development and production). Said as it is.
+NO_SEARCH_TERMS = ("no photos: no search terms. It has no entry in image_queries.json, so no source was searched; "
+                   "upload photos or add its image queries")
+
+
+def has_search_terms(topic_id: str) -> bool:
+    """Whether the photo search has anything to ask for this topic (its image_queries.json entry, with this host's
+    own topics' searches: the fetcher's own read)."""
+    from .config import TOPICS_DIR
+    from .topic_store import read_queries
+    return bool(read_queries(TOPICS_DIR / "image_queries.json").get(topic_id))
+
+
+def clean_shortfall(topic_id: str, assets_dir: Optional[Path] = None) -> str:
+    """For the intake photo check only (operator addition 2026-12-13: the gate must not pass a set on flawed
+    photos): "" when the set has required_photos() usable photos with no recorded flaw, else the reason, with how
+    many clean ones there are and how many are needed. A flaw is one the run's own screen recorded and could not
+    crop away (beat_images.recorded_flaws); a render keeps such a photo when the set would otherwise be thin
+    (development log 2026-12-13 16:25: "foreign object along an edge: railing; kept, too few photos otherwise").
+    pool_ready, and what a render does with a set that is ready, are unchanged."""
+    from .beat_images import recorded_flaws
+    from .image_review import required_photos, usable_photos
+    folder = (assets_dir or ASSETS_DIR) / topic_id
+    usable = usable_photos(_load_pool(folder).get("images", []))
+    flaws = recorded_flaws(folder, [image.get("file") for image in usable])
+    clean, need = len(usable) - len(flaws), required_photos()
+    if clean >= need:
+        return ""
+    kinds = sorted({why.split(":")[0] for why in flaws.values()})
+    return (f"{clean} clean photos of {need} needed: {len(flaws)} of its {len(usable)} usable photos carry "
+            f"{' or '.join(kinds)}, which a video shows only for want of others")
+
+
+def intake_ready(topic_id: str, assets_dir: Optional[Path] = None) -> bool:
+    """The intake photo check's one question of a set as it stands: ready by the render's rule (pool_ready) on
+    photos with no recorded flaw (clean_shortfall)."""
+    return pool_ready(topic_id, assets_dir) and not clean_shortfall(topic_id, assets_dir)
+
+
+def intake_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
+    """Why intake_ready said no: the render's own reason, or the clean-photo count for a set it would pass."""
+    return clean_shortfall(topic_id, assets_dir) if pool_ready(topic_id, assets_dir) else not_ready_reason(
+        topic_id, assets_dir)
+
+
 FETCH_SHORT_EXIT = 2      # scripts/fetch_commons_images.py: a topic ended short of images (not a crash)
 FETCH_TAIL_LINES = 15     # its last lines (per-candidate skips, the summary) are logged when it exits non-zero
 
 
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
-    """Run the photo search. False only when it was not made because another writer held the pool
-    (POOL_BUSY_EXIT); a completed short search, a held topic, a failed request and a timeout count as made."""
+    """Run the photo search. False only when it was not made: another writer held the pool (POOL_BUSY_EXIT), or the
+    topic has no search terms (NO_SEARCH_TERMS_EXIT); a completed short search, a held topic, a failed request and a
+    timeout count as made."""
     cmd = [sys.executable, str(BASE_DIR / "scripts" / "fetch_commons_images.py"), "--topic-id", tid,
            "--out-dir", str(assets_dir)]
     if target:
@@ -91,13 +148,13 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
         if line.strip().startswith("Museum sources for "):
             log.info("%s", line.strip())
     if done.returncode:
-        meaning = {FETCH_SHORT_EXIT: " (short of images)",
+        meaning = {FETCH_SHORT_EXIT: " (short of images)", NO_SEARCH_TERMS_EXIT: " (no image search terms)",
                    POOL_BUSY_EXIT: " (the photo set was busy)"}.get(done.returncode, "")
         tail = "\n".join(out.strip().splitlines()[-FETCH_TAIL_LINES:])
         err = (done.stderr or "").strip()
         log.warning("Fetching photos for %s ended with exit %s%s. Its last output:\n%s%s", tid, done.returncode,
                     meaning, tail or "(none)", f"\nstderr: {err[-300:]}" if err else "")
-    return done.returncode != POOL_BUSY_EXIT
+    return done.returncode not in (POOL_BUSY_EXIT, NO_SEARCH_TERMS_EXIT)
 
 
 def _fetched_at(credits: dict) -> datetime | None:

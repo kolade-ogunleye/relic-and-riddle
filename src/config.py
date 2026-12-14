@@ -550,6 +550,14 @@ TOPIC_PROPOSAL_TIME = os.getenv("TOPIC_PROPOSAL_TIME", "03:30")
 # weekly run it replaced, so research spend does not rise (QF-73). Research you start yourself is not counted.
 # Raising it raises spend: the operator's decision. 0 turns the nightly research off.
 TOPIC_RESEARCH_RUNS_PER_WEEK = max(0, int(os.getenv("TOPIC_RESEARCH_RUNS_PER_WEEK") or 1))
+# The intake photo check (operator ruling 2026-12-13: "for every topic added, before it is added, check with the
+# existing sources whether it has a sufficient, appropriate photo set for rendering. If not, it is not added to the
+# queue"; audit of that day: 19 of 19 queued topics on development failed the readiness rule, 8 of them never
+# searchable). On, every way into the queue passes src/db.entry_status: the topic waits as "checking" until
+# src/intake_gate has asked asset_pipeline.ensure_pool, then is queued or parked as "needs_photos". Off only for the
+# test session (tests/conftest.py): its 600+ files and the child processes they start seed topics with no photo
+# sets and expect them queued; the gate's own tests turn it on.
+INTAKE_PHOTO_CHECK = os.getenv("INTAKE_PHOTO_CHECK", "true").lower() in ("true", "1", "yes")
 TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 # Anniversary calendar (src/anniversaries.py): a topic whose verified anniversary falls this many audience-calendar
 # days ahead (POST_TIMEZONE) is made first, so its Reel is reviewed and booked for the day itself.

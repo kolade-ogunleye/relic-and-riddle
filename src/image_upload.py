@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from .credits import license_allowed
+from .credits import license_allowed, strip_tracking
 from .telegram_images import MAX_BYTES, add_image, topic_for, topic_ref
 
 STEPS = ("file", "source", "licence", "licence_url", "author")
@@ -166,7 +166,7 @@ class ImageUpload:
             return state
         if not value or len(value) > 1500:
             raise ValueError("Enter a non-empty value of at most 1,500 characters")
-        state["rights"][stage] = value
+        state["rights"][stage] = strip_tracking(value) if stage == "source" else value
         index = STEPS.index(stage)
         if index + 1 < len(STEPS):
             state["stage"] = STEPS[index + 1]

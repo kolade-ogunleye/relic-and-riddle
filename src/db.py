@@ -5,7 +5,8 @@ SQLite persistence layer (WAL mode) and the single source of truth for topics, r
 approvals and publications. Every write is one short transaction, so the daily daemon
 and CLI review commands can safely run at the same time.
 
-Topic statuses: queued -> in_production -> published | failed | rejected
+Topic statuses: checking -> queued | needs_photos (the intake photo check, 2026-12-13); queued -> in_production ->
+published | failed | rejected
 Run statuses:   producing -> pending_approval -> approved -> published | simulated
                                               +-> rejected | regenerate | timeout
                 (any stage) -> failed;  publish outcome unknown -> publish_unknown
@@ -52,6 +53,20 @@ log = logging.getLogger(__name__)
 # and the empty-queue reason counts it (QF-194 round 2: a booked topic was counted as "set aside")
 SET_ASIDE_STATUSES = ("rejected", "failed", "cancelled", "fact_starved")
 RESTORABLE_STATUSES = SET_ASIDE_STATUSES + ("published", "archived")   # Queue's "Can be restored"
+# The intake photo check (operator ruling 2026-12-13: no topic joins the queue before its photo set passes the
+# render's readiness rule). A topic on its way in waits as CHECKING until src/intake_gate has asked; one that fails
+# is parked as NEEDS_PHOTOS with the reason (PHOTO_CHECK_PREFIX + its id), outside the queue: never selected, never
+# counted as queued, never rendered. Neither is in RESTORABLE_STATUSES: Queue lists them in sections of their own.
+CHECKING, NEEDS_PHOTOS = "checking", "needs_photos"
+PHOTO_CHECK_PREFIX = "photo_check:"
+
+
+def entry_status() -> str:
+    """The status every way into the queue writes: the one gate (2026-12-13). CHECKING while the intake photo check
+    is on, so the topic is queued only by settle_photo_check; "queued" with the check off (config.INTAKE_PHOTO_CHECK:
+    the test session). tests/test_intake_gate.py lists its callers and fails when a writer of 'queued' is not one."""
+    from . import config
+    return CHECKING if config.INTAKE_PHOTO_CHECK else "queued"
 
 
 class QueueEmpty(RuntimeError):
@@ -357,6 +372,7 @@ class PipelineDatabase:
         topics = read_bank(self.topic_bank_file).get("topics", [])   # with this host's own topics (QF-111)
         now = _now()
         from .topic_policy import editorial
+        entry = entry_status()   # a topic new to this database waits for its photo check; a known one keeps its status
         with self._conn() as conn:
             existing = {r["id"] for r in conn.execute("SELECT id FROM topics")}
             changed = 0
@@ -366,7 +382,7 @@ class PipelineDatabase:
                     id, title, sub_theme, hook, location_json, key_facts_json,
                     hashtags_json, meta_categories_json, added_json, editorial_json, status, times_published,
                     updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title, sub_theme = excluded.sub_theme, hook = excluded.hook,
                     location_json = excluded.location_json, key_facts_json = excluded.key_facts_json,
@@ -384,6 +400,7 @@ class PipelineDatabase:
                     json.dumps(t.get("hashtags", [])), json.dumps(t.get("meta_categories", [])),
                     json.dumps(t["added"]) if t.get("added") else None,
                     json.dumps(editorial(t)),
+                    entry,
                     now,
                 ))
                 changed += cur.rowcount
@@ -477,6 +494,8 @@ class PipelineDatabase:
             marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists
             set_aside = conn.execute(f"SELECT COUNT(*) FROM topics WHERE status IN ({marks}) "
                                      "AND COALESCE(times_published, 0) = 0", SET_ASIDE_STATUSES).fetchone()[0]
+            waiting_photos = conn.execute("SELECT COUNT(*) FROM topics WHERE status IN (?, ?)",
+                                          (CHECKING, NEEDS_PHOTOS)).fetchone()[0]
         rows = [r for r in rows if r["id"] not in held | editorial_held]
 
         if not rows:
@@ -491,6 +510,9 @@ class PipelineDatabase:
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
                                  "rejected or short of sources) can be restored from Queue.")
+            if waiting_photos:   # 2026-12-13: said as it is, never "add new topics" with topics parked for photos
+                raise QueueEmpty(f"Nothing is queued; {waiting_photos} topic(s) need photos or are being checked "
+                                 "for them (Queue lists each with its reason).")
             raise QueueEmpty("Nothing is queued. Add new topics with /ideas research (or `python main.py topic propose`).")
 
         candidates = [self._topic_from_row(r) for r in rows]
@@ -531,6 +553,8 @@ class PipelineDatabase:
         return [self._topic_from_row(r) for r in rows]
 
     def record_topic_status(self, topic_id: str, status: str, run_id: Optional[str] = None):
+        if status == "queued":   # back to the queue is a way into it: through the gate (entry_status)
+            status = entry_status()
         with self._conn() as conn:
             cur = conn.execute("""
             UPDATE topics
@@ -542,6 +566,8 @@ class PipelineDatabase:
             """, (status, run_id, status, _now(), topic_id))
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown topic '{topic_id}'")
+        self.settle_ready([topic_id])
+
     def outage_hold(self, topic_id: str) -> str | None:
         """The run a provider outage stopped late that holds this topic (RC-LLMFAIL M3: its work is kept, so the topic
         is made again only by 🔁 Try again on that run), or None: the hold ends once that run is resumed or ends
@@ -572,14 +598,15 @@ class PipelineDatabase:
             t_row = conn.execute("SELECT status FROM topics WHERE id = ?", (topic_id,)).fetchone()
             if t_row and t_row[0] in ("archived", "rejected", "failed"):
                 # never a topic whose not-posted run waits for Retry Reel or Back to queue (QF-166 ruling)
-                cur = conn.execute("UPDATE topics SET priority = ?, status = 'queued', updated_at = ? "
+                cur = conn.execute("UPDATE topics SET priority = ?, status = ?, updated_at = ? "
                                    f"WHERE id = ? AND status IN ('archived', 'rejected', 'failed') "
                                    f"AND NOT {self._choice_holds()}",
-                                   (max_p + 1, _now(), topic_id))
+                                   (max_p + 1, entry_status(), _now(), topic_id))
             else:
                 cur = conn.execute("UPDATE topics SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                                    (max_p + 1, _now(), topic_id))
-            return cur.rowcount > 0
+        self.settle_ready([topic_id])
+        return cur.rowcount > 0
 
     def drop_topic(self, topic_id: str) -> bool:
         """Removes a queued topic from the active queue by marking it 'archived' (undoable: archive_topics)."""
@@ -624,12 +651,91 @@ class PipelineDatabase:
                 return None
             restored, changed = [], []
             for t in json.loads(row["transitions"]):
+                # A Drop's undo is a way into the queue (the gate: entry_status). The undo of `/queue check`
+                # (park_unready) gives back the queue as the operator had it before their own check: those topics were
+                # queued, not added, and a render still refuses each at its start (2026-12-13).
+                left = t.get("status", "archived")
                 back = conn.execute(
-                    "UPDATE topics SET status = 'queued', priority = ?, updated_at = ? "
-                    "WHERE id = ? AND status = 'archived' AND updated_at = ? AND times_published = ?",
-                    (t["priority"], now, t["id"], t["at"], t["times_published"])).rowcount
+                    "UPDATE topics SET status = ?, priority = ?, updated_at = ? "
+                    "WHERE id = ? AND status = ? AND updated_at = ? AND times_published = ?",
+                    ("queued" if left == NEEDS_PHOTOS else entry_status(), t["priority"], now, t["id"], left, t["at"],
+                     t["times_published"])).rowcount
+                if back and left == NEEDS_PHOTOS:
+                    conn.execute("DELETE FROM settings WHERE key = ?", (PHOTO_CHECK_PREFIX + t["id"],))
                 (restored if back else changed).append(t["id"])
+        self.settle_ready(restored)
         return {"description": row["description"], "restored": restored, "changed": changed}
+
+    # ------------------------------------------------------------- intake photo check (2026-12-13)
+    def settle_ready(self, topic_ids) -> None:
+        """After a way into the queue: a topic among `topic_ids` that waits for its photo check and whose set passes
+        the readiness rule as it stands joins the queue now (intake_gate.admit_ready: a local read of its record, no
+        search), so a topic back from a run that used its photos is never out of the queue meanwhile and "back in
+        the queue" stays true. Any other keeps waiting for the background check. Never fails its caller."""
+        ids = {t for t in topic_ids or [] if t}
+        if not ids or entry_status() != CHECKING:
+            return
+        try:
+            from . import intake_gate
+            intake_gate.admit_ready(self, only=ids)
+        except Exception as e:  # noqa: BLE001 - the topic keeps waiting; the background check asks again
+            log.debug("Photo sets of %s not read on the way into the queue: %s", sorted(ids), e)
+
+    def settle_photo_check(self, topic_id: str, reason: str | None) -> bool:
+        """The photo check's answer for a topic that waits for it (CHECKING): queued when `reason` is None, else
+        parked as NEEDS_PHOTOS with the reason kept. The only way from CHECKING into the queue. False when the topic
+        no longer waits (dropped, or settled by another process meanwhile)."""
+        now = _now()
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("UPDATE topics SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
+                                (NEEDS_PHOTOS if reason else "queued", now, topic_id, CHECKING)).rowcount:
+                return False
+            self._record_photo_check(conn, topic_id, reason, now)
+            return True
+
+    @staticmethod
+    def _record_photo_check(conn: sqlite3.Connection, topic_id: str, reason: str | None, now: str) -> None:
+        key = PHOTO_CHECK_PREFIX + topic_id
+        if reason:
+            conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE "
+                         "SET value = excluded.value, updated_at = excluded.updated_at", (key, reason, now))
+        else:
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+
+    def park_unready(self, reasons: dict[str, str], description: str) -> list[str]:
+        """Parks each queued topic named in `reasons` ({topic id: why its photo set is not ready}) as NEEDS_PHOTOS,
+        the operator's own `/queue check`, and records the transition for /queue undo in the same transaction (as
+        archive_topics does). Only a topic still queued is parked. Returns the topics parked, in the order given."""
+        now, transitions = _now(), []
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for topic_id, reason in reasons.items():
+                row = conn.execute("SELECT priority, times_published FROM topics WHERE id = ? AND status = 'queued'",
+                                   (topic_id,)).fetchone()
+                if row is None:
+                    continue
+                conn.execute("UPDATE topics SET status = ?, updated_at = ? WHERE id = ?", (NEEDS_PHOTOS, now, topic_id))
+                self._record_photo_check(conn, topic_id, reason, now)
+                transitions.append({"id": topic_id, "priority": row["priority"] or 0, "status": NEEDS_PHOTOS,
+                                    "times_published": row["times_published"] or 0, "at": now})
+            if transitions:
+                conn.execute("INSERT INTO queue_undo (description, transitions, created_at) VALUES (?, ?, ?)",
+                             (description, json.dumps(transitions), now))
+        return [t["id"] for t in transitions]
+
+    def recheck_photos(self, topic_id: str) -> bool:
+        """A parked topic is checked again (the operator asked, added a photo or approved its set): back through the
+        gate as any way into the queue (requeue_topic). False for a topic that is not parked."""
+        if (self.get_topic_by_id(topic_id) or {}).get("status") != NEEDS_PHOTOS:
+            return False
+        return self.requeue_topic(topic_id)
+
+    def photo_check_reasons(self) -> dict[str, str]:
+        """{topic id: why its photo set is not ready} for the parked topics, as the check recorded it."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (PHOTO_CHECK_PREFIX + "%",))
+            return {r["key"][len(PHOTO_CHECK_PREFIX):]: r["value"] or "" for r in rows}
 
     def clear_bump(self, topic_id: str) -> None:
         """A queued topic's Bump is spent: back to the normal priority (0, as every topic is added and requeued)."""
@@ -640,17 +746,21 @@ class PipelineDatabase:
         """Returns a topic to the queue (an explicit operator decision; published topics included) without
         touching its publish count. Refused while the topic is being made or already queued; `stale` lets a
         topic still marked in production come back when the caller found its last run over (control.stale_topics)."""
-        blocked = "('queued')" if stale else "('queued', 'in_production')"
+        blocked = "('queued', 'checking')" if stale else "('queued', 'checking', 'in_production')"
         held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
         with self._conn() as conn:
             # QF-187: never while an upload of it is under way or of unknown outcome: It posted / It didn't post
             # settles that (settle_upload_answer), and Back to the queue made a possibly live topic eligible again
-            cur = conn.execute(f"""UPDATE topics SET priority = 0, status = 'queued', updated_at = ?
+            cur = conn.execute(f"""UPDATE topics SET priority = 0, status = ?, updated_at = ?
                 WHERE id = ? AND status NOT IN {blocked} AND status NOT IN ({held})
                 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))
                 AND NOT {self._choice_holds()}""",
-                               (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
-            return cur.rowcount == 1
+                               (entry_status(), _now(), topic_id, *self.UPLOAD_HELD_STATUSES,
+                                *self.UPLOAD_HELD_STATUSES))
+            if cur.rowcount == 1:
+                conn.execute("DELETE FROM settings WHERE key = ?", (PHOTO_CHECK_PREFIX + topic_id,))
+        self.settle_ready([topic_id])
+        return cur.rowcount == 1
 
     UPLOAD_HELD_STATUSES = ("publishing", "publish_unknown")   # a topic whose upload is under way or unanswered
 
@@ -681,11 +791,12 @@ class PipelineDatabase:
             ids = [r["id"] for r in rows]
             for tid in ids:
                 conn.execute(
-                    "UPDATE topics SET status = 'queued', times_published = 0, updated_at = ? WHERE id = ?",
-                    (_now(), tid),
+                    "UPDATE topics SET status = ?, times_published = 0, updated_at = ? WHERE id = ?",
+                    (entry_status(), _now(), tid),
                 )
         if ids:
             self._mirror_history_to_json()
+        self.settle_ready(ids)
         return ids
 
     # -------------------------------------------------------------------- runs
@@ -837,7 +948,9 @@ class PipelineDatabase:
             if row is None or row["value"] not in expect:
                 return row["value"] if row else "none"
             self._move_choice(conn, run_id, to, expect, now, retry)
-            return None
+        if to == self.CHOICE_REQUEUED:
+            self.settle_ready([(self.get_run(run_id) or {}).get("topic_id")])
+        return None
 
     def retry_claim(self, run_id: str) -> dict[str, Any] | None:
         """The retry holding the not-posted choice: {"n": its retry number, "platforms": what it sends}; None when
@@ -935,8 +1048,8 @@ class PipelineDatabase:
             conn.execute("UPDATE runs SET error = ?, updated_at = ? WHERE run_id = ?",
                          ("Not posted (you said so); back to the queue", now, run_id))
             if run:
-                conn.execute("UPDATE topics SET status = 'queued', priority = 0, updated_at = ? WHERE id = ?",
-                             (now, run["topic_id"]))
+                conn.execute("UPDATE topics SET status = ?, priority = 0, updated_at = ? WHERE id = ?",
+                             (entry_status(), now, run["topic_id"]))
 
     def retry_unanswered(self, run_id: str, lock_free: bool | None = None) -> bool:
         """True while the not-posted choice is held by a Retry Reel that is no longer under way: the run's upload lock
@@ -1119,9 +1232,11 @@ class PipelineDatabase:
                          (REVIEW_STALE_PREFIX + run_id, _now(), _now()))
             # Only while the topic is still this run's and still in production: a topic archived, rejected or moved
             # on to another run meanwhile is left as it is
-            conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND status = 'in_production' "
-                         "AND (last_run_id = ? OR last_run_id IS NULL)", (_now(), row["topic_id"], run_id))
-            return True
+            conn.execute("UPDATE topics SET status = ?, updated_at = ? WHERE id = ? AND status = 'in_production' "
+                         "AND (last_run_id = ? OR last_run_id IS NULL)",
+                         (entry_status(), _now(), row["topic_id"], run_id))
+        self.settle_ready([row["topic_id"]])
+        return True
 
     def review_stale(self, run_id: str) -> bool:
         """True while the run's undecided review has gone stale (mark_review_stale) and was not delivered again."""

@@ -141,6 +141,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/image_rights.py` | Recorded image-rights bases |
 | `src/image_upload.py` | Durable, per-operator image upload prompts. |
 | `src/improve.py` | Continuous audit and improvement. |
+| `src/intake_gate.py` | The intake photo check: a topic joins the queue only once its photo set is ready; else it is parked with the reason. |
 | `src/layout_repost.py` | The clean chat's layout over time (UI-01f, design docs/design/telegram-clean-chat-2026-11-11.md §5.2, §5.3, §5.5, §6.3 path B, §7.2, §7.3, §7.5, §13) |
 | `src/learning.py` | One explore-then-learn rule for every choice the audience's numbers decide (cover styles, hook forms). |
 | `src/line_policy.py` | The ONE line-breaking policy of every drawn text surface (design freeze cycle 5, TEXT stream). |

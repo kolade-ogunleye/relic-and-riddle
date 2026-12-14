@@ -225,6 +225,7 @@ STATUS_WORDS = {
     "regenerate": "regenerated", "timeout": "no decision in time", "failed": "failed",
     "timed_out": "stopped at its deadline",
     "cancelled": "cancelled by operator", "publish_unknown": "not sure it posted", "scheduled": "scheduled to post",
+    "checking": "having its photos checked", "needs_photos": "set aside for photos",   # the intake check (2026-12-13)
 }
 
 
@@ -349,6 +350,16 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
     commit(topic_proposer.BANK, topic_proposer.QUERIES, bank, queries)
     db._seed_topics_from_json()
     return topic_id, u_tag, decomp
+
+
+def photos_first(db: PipelineDatabase, topic_ids) -> list[str]:
+    """The topics among `topic_ids` that wait for their intake photo check after a way into the queue (2026-12-13):
+    a reply says "back in the queue" only of a topic that is."""
+    from .db import CHECKING
+    return [t for t in topic_ids if (db.get_topic_by_id(t) or {}).get("status") == CHECKING]
+
+
+PHOTOS_FIRST = "Its photos are checked first; it joins the queue only if they pass, and you are told here."
 
 
 def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
@@ -1277,6 +1288,10 @@ def topic_disposition(db, run_id: str) -> str:
         return ""
     if status == "queued":
         return "The topic is back in the queue."
+    if status == "checking":   # 2026-12-13: back to the queue goes through the intake photo check
+        return "The topic's photos are checked first; it rejoins the queue if they pass (Queue shows it)."
+    if status == "needs_photos":
+        return "The topic is set aside for photos: Queue says why."
     if status == "published":
         return "The topic stays published."
     if status == "scheduled":
@@ -2979,24 +2994,33 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🔄 In production"
             if db.outage_hold(topic_id):   # RC-LLMFAIL M3: never picked while its stopped run waits
                 return "⏸ Waits for 🔁 Try again on its stopped run (Notifications)"
+            # 2026-12-13: every row states its photo state. "🔵 Script Ready" was the fall-through for no folder, an
+            # empty set and an unreadable record: 13 of 19 queued topics on development read so, the ones a render
+            # refuses first, and nothing here knows of a script.
+            from .asset_pipeline import has_search_terms
+            from .credits import PHOTO_RECORD_ERRORS
             try:
-                td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
-                if td.exists():
-                    cr = load_credits(td)
-                    imgs = cr.get("images", [])
-                    # The video's own count (image_review.readiness, 2026-10-28), not every photo in the set.
-                    r = readiness(imgs, bool(cr.get("reviewed")))
-                    if r["ready"]:
-                        return "🟢 Ready to render"
-                    if r["pending"]:
-                        return f"🟢 Ready to render · {r['unchecked']} photos get their check first"
-                    if cr.get("reviewed"):
-                        return f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
-                    elif imgs:
-                        return "🟡 Needs image review"
-            except Exception:
-                pass
-            return "🔵 Script Ready"
+                cr = load_credits(_topic_asset_dir(assets_dir, topic_id))
+                imgs = cr.get("images", [])
+                # The video's own count (image_review.readiness, 2026-10-28), not every photo in the set.
+                r = readiness(imgs, bool(cr.get("reviewed")))
+            except PHOTO_RECORD_ERRORS:
+                return "🔴 Photo record unreadable"
+            if r["ready"]:
+                return "🟢 Ready to render"
+            if r["pending"]:
+                return f"🟢 Ready to render · {r['unchecked']} photos get their check first"
+            if imgs and cr.get("reviewed"):
+                return f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+            if imgs:
+                return "🟡 Needs image review"
+            if cr.get("fetch_held"):
+                return "🔴 No photos · the search is held"
+            if not has_search_terms(topic_id):
+                return "🔴 No photos · no search terms"
+            if cr.get("rejected_by_review"):
+                return "🔴 No photos · none passed review"
+            return "⚪ No photos yet" + ("" if cr.get("pool_fetched_at") else " · not searched")
 
         topics = db.list_all_topics()
         queued = [t for t in topics if t.get("status") == "queued"]
@@ -3081,6 +3105,30 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             elif not busy:
                 lines.append("\n<b>Several back to back:</b> send <code>/produce N</code> (1–14). "
                              "Each episode comes to you for review; the next starts after your decision.")
+
+        # 2026-12-13, the intake photo check: topics on their way in and topics it parked are outside the queue
+        # (never picked, never counted above), each listed with where it stands
+        from .db import CHECKING, NEEDS_PHOTOS
+        being_checked = [t for t in topics if t.get("status") == CHECKING]
+        parked = [t for t in topics if t.get("status") == NEEDS_PHOTOS]
+        if being_checked:
+            lines.append(f"\n<b>Checking photos</b> · {len(being_checked)}")
+            for t in (being_checked if show_all else being_checked[:5]):
+                lines.append(f"  {topic_serial.get(t['id'], '')}. {html.escape(t['title'])} · "
+                             "joins the queue if they pass")
+            if len(being_checked) > 5 and not show_all:
+                lines.append(f"  <i>…and {len(being_checked) - 5} more · <code>/queue all</code></i>")
+        if parked:
+            why = db.photo_check_reasons()
+            lines.append(f"\n<b>Needs photos</b> · {len(parked)}")
+            for t in (parked if show_all else parked[:5]):
+                reason = clip_words(why.get(t["id"]) or "no reason recorded", 110)
+                lines.append(f"  {topic_serial.get(t['id'], '')}. {html.escape(t['title'])} · {html.escape(reason)}")
+            if len(parked) > 5 and not show_all:
+                lines.append(f"  <i>…and {len(parked) - 5} more · <code>/queue all</code></i>")
+            example = topic_serial.get(parked[0]["id"], 1)
+            lines.append(f"\nAdd photos: <code>/photos {example} upload</code> · check one again: "
+                         f"<code>/queue check {example}</code>")
 
         if requeueable:
             lines.append(f"\n<b>Can be restored</b> · {len(requeueable)}")
@@ -3367,7 +3415,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 (done if db.bump_topic(t["id"]) else refused).append(t)
             done.reverse()
             head = f"🚀 Moved {len(done)} topic(s) to the front, in the order given"
-        lines = [head + (":" if done else ".")] + [f"• {html.escape(t['title'])}" for t in done]
+        checked = set(photos_first(db, [t["id"] for t in done])) if command != "drop_topic" else set()
+        if checked:   # 2026-12-13: said of each topic as it stands, never "restored" of one still being checked
+            head = (f"🔎 {len(done)} topic(s) sent to the queue; {len(checked)} wait for their photo check and join "
+                    "only if it passes")
+        lines = [head + (":" if done else ".")] + [
+            f"• {html.escape(t['title'])}" + (" · photos being checked" if t["id"] in checked else "") for t in done]
         if refused:
             lines.append("\nNot changed (their state doesn't allow it): " + ", ".join(html.escape(t["title"]) for t in refused))
         if missing:
@@ -3540,7 +3593,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not db.bump_topic(args):
                 return "Queue changed; this item cannot be bumped.", [[HOME]]
             q_text, q_buttons = render_queue_text_and_buttons()
-            return f"🚀 Bumped topic to #1 in queue!\n\n{q_text}", q_buttons
+            said = f"🔎 {PHOTOS_FIRST}" if photos_first(db, [args]) else "🚀 Bumped topic to #1 in queue!"
+            return f"{said}\n\n{q_text}", q_buttons
         if command == "qdrop":
             t_obj = db.get_topic_by_id(args)
             if not db.archive_topics([args], f"Drop of {t_obj['title'] if t_obj else args}"):
@@ -3603,6 +3657,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"⚠️ Topic '{html.escape(ref)}' not found in database."
             if not db.bump_topic(match["id"]):
                 return "Queue changed; topic cannot be bumped."
+            if photos_first(db, [match["id"]]):
+                return f"🔎 <b>{html.escape(match['title'])}</b> goes to the front of the queue. {PHOTOS_FIRST}"
             return f"🚀 Promoted <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) to priority #1 in the queue!"
         if command == "drop_topic":
             ref = args.strip()
@@ -3624,6 +3680,40 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not db.archive_topics([match["id"]], f"Drop of {match['title']}"):
                 return "Queue changed; topic cannot be archived."
             return f"🗑 Archived <b>{html.escape(match['title'])}</b> from the queue. <code>/queue undo</code> restores it."
+        if command == "qcheck":
+            # 2026-12-13, the intake photo check's two operator actions. `/queue check`: the queued topics whose
+            # photo set fails the readiness rule as it stands are parked under Needs photos, each with its reason
+            # (topics queued before the check existed are never parked without this command; /queue undo puts them
+            # back). `/queue check N`: a parked topic is checked again and joins the queue only if it passes.
+            from . import intake_gate
+            from .db import NEEDS_PHOTOS
+            back = [[{"text": "📋 Queue", "callback_data": "qrefresh:"}], [HOME]]
+            ref = args.strip()
+            if ref:
+                match = match_topic(db.list_all_topics(), ref)
+                if not match:
+                    return f"⚠️ Topic '{html.escape(ref)}' not found. Send /queue for the numbers.", back
+                name = html.escape(match["title"])
+                if match.get("status") != NEEDS_PHOTOS or not db.recheck_photos(match["id"]):
+                    word = STATUS_WORDS.get(match.get("status"), match.get("status") or "unknown")
+                    return (f"ℹ️ <b>{name}</b> is {html.escape(word)}. Only a topic listed under Needs photos is "
+                            "checked again."), back
+                if photos_first(db, [match["id"]]):
+                    return f"🔎 Checking the photos of <b>{name}</b> again. {PHOTOS_FIRST}", back
+                return f"✅ <b>{name}</b> has enough usable photos now and joined the queue.", back
+            reasons = intake_gate.not_ready(db, assets_dir)
+            queued = sum(1 for t in db.list_all_topics() if t.get("status") == "queued")
+            parked = db.park_unready(reasons, f"Photo check of the queue ({len(reasons)} set aside)")
+            if not parked:
+                return f"🖼 <b>Photo check</b>\n\nAll {queued} queued topics have a photo set ready to render.", back
+            lines = [f"🖼 <b>Photo check</b> · {len(parked)} of {queued} queued topics set aside under Needs "
+                     f"photos, {queued - len(parked)} stay queued", ""]
+            titles = {t["id"]: t["title"] for t in db.list_all_topics()}
+            lines += [f"• {html.escape(titles.get(t, t))}: {html.escape(clip_words(reasons[t], 110))}"
+                      for t in parked]
+            lines += ["", "Nothing was deleted. <code>/queue undo</code> puts them back as they were; add photos or "
+                          "send <code>/queue check N</code> to check one again."]
+            return "\n".join(lines), back
         if command == "undo":
             # The newest drop, as recorded in the database (it survives a restart), undone once; a topic requeued,
             # published or changed since keeps that state (QF-193)
@@ -3634,9 +3724,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not back:
                 return (f"Nothing restored: {html.escape(last['description'])} cannot be undone, as the topic changed "
                         "since (requeued, made or published). Its current state is kept; /queue shows it.")
-            names = ", ".join(html.escape((db.get_topic_by_id(t) or {}).get("title") or t) for t in back)
-            return (f"↩️ <b>Undone:</b> {html.escape(last['description'])}. Back in the queue: {names}"
-                    + (f" ({len(changed)} changed since and kept their state)" if changed else "") + ".")
+            checked = photos_first(db, back)
+            names = ", ".join(html.escape((db.get_topic_by_id(t) or {}).get("title") or t)
+                              for t in back if t not in checked)
+            waits = ", ".join(html.escape((db.get_topic_by_id(t) or {}).get("title") or t) for t in checked)
+            return (f"↩️ <b>Undone:</b> {html.escape(last['description'])}."
+                    + (f" Back in the queue: {names}." if names else "")
+                    + (f" Photos checked first (each joins the queue only if they pass): {waits}." if waits else "")
+                    + (f" {len(changed)} changed since and kept their state." if changed else ""))
         if command == "covers":
             # A video awaiting review is what this opens; otherwise the newest run that has covers, as a
             # preview. A run folder without covers (cancelled, failed, still producing) is never chosen.
@@ -4516,7 +4611,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 notes.close_key(db, key, notes.HANDLED)
             from .fb_text_post import stays
             text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
-            return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
+            where = ("its topic's photos are checked before it rejoins the queue" if photos_first(
+                db, [(db.get_run(run_id) or {}).get("topic_id")]) else "its topic is back in the queue")
+            return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and {where}."
                     + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
@@ -4727,7 +4824,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if load_credits(t_dir).get("reviewed"):
                 return f"ℹ️ The photo set of <b>{html.escape(t_name)}</b> was already approved.", back
             try:   # the sheet's digest is compared again under the pool lock (TG-G3 review R2)
-                return "✅ " + html.escape(approve_set(t_dir, MIN_SCENE_IMAGES, digest)), back
+                approved = approve_set(t_dir, MIN_SCENE_IMAGES, digest)
+                db.recheck_photos(t_dir.name)   # 2026-12-13: a topic parked for photos is checked again
+                return "✅ " + html.escape(approved), back
             except StalePhotoSelection:
                 return ("Images changed since this review. Open its photo set again (<code>/photos N review</code>); "
                         "nothing was approved."), back
@@ -4907,6 +5006,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             "not post, you then choose Retry Reel or Back to queue.",
                             [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
+            if photos_first(db, [match["id"]]):
+                return (f"🔎 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) "
+                        f"is on its way to the queue. {PHOTOS_FIRST}")
             return f"🔄 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) restored to the queue."
         if command == "alerts":
             limit = 10
@@ -4961,7 +5063,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"⚠️ {html.escape(str(e))}.\nTopic was not added."
             arch_lines = [f"  • <b>{arch_name.capitalize()}:</b> {html.escape(arch_q)}" for arch_name, arch_q in decomp.get("archetypes", {}).items()]
             arch_summary = "\n" + "\n".join(arch_lines) if arch_lines else ""
-            return (f"➕ Added <b>{html.escape(title)}</b> (<code>{html.escape(topic_id)}</code>) to topic queue!{u_tag}\n"
+            said = f". {PHOTOS_FIRST}" if photos_first(db, [topic_id]) else " to topic queue!"
+            return (f"➕ Added <b>{html.escape(title)}</b> (<code>{html.escape(topic_id)}</code>){said}{u_tag}\n"
                     + _added_topic_notes(db, topic_id) +
                     f"🎬 <b>Documentary Shot Archetypes:</b>{arch_summary}\n\n"
                     f"Open <code>/photos {html.escape(topic_id)}</code> to fetch, upload or review photos.")
@@ -5033,7 +5136,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if "Duplicate detected" in err_str:
                     return f"ℹ️ <b>{html.escape(site.site)}</b> is already queued in the topic bank."
                 return f"⚠️ {html.escape(err_str)}"
-            added = (f"➕ Added UNESCO Marvel <b>{html.escape(site.site)}</b> (<code>{html.escape(topic_id)}</code>) to queue!{u_tag}\n\n"
+            said = f". {PHOTOS_FIRST}" if photos_first(db, [topic_id]) else " to queue!"
+            added = (f"➕ Added UNESCO Marvel <b>{html.escape(site.site)}</b> "
+                     f"(<code>{html.escape(topic_id)}</code>){said}{u_tag}\n\n"
                      f"Open <code>/photos {html.escape(topic_id)}</code> to fetch, upload or review photos.")
             if place:  # from the panel: the next marvel moves into this place
                 text, buttons = handle("discoverpanel", place)

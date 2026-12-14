@@ -142,9 +142,11 @@ def apply_db(db: sqlite3.Connection, p: dict, keep: str) -> None:
                 db.execute("DELETE FROM telegram_transport WHERE key LIKE ? OR value LIKE ?", (f"%{run_id}%", f"%{run_id}%"))
         topic = p["run"][1]
         cols = {r[1] for r in db.execute("PRAGMA table_info(topics)")}
-        sets = "status = 'queued'" + (", last_run_id = NULL" if "last_run_id" in cols else "") + \
+        sets = "status = ?" + (", last_run_id = NULL" if "last_run_id" in cols else "") + \
                (", times_published = 0" if "times_published" in cols else "")
-        db.execute(f"UPDATE topics SET {sets} WHERE id != ?", (topic,))
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from src.db import entry_status   # a way into the queue: through the gate (2026-12-13)
+        db.execute(f"UPDATE topics SET {sets} WHERE id != ?", (entry_status(), topic))
         db.execute("UPDATE topics SET status = 'published'" + (", last_run_id = ?" if "last_run_id" in cols else "")
                    + " WHERE id = ?", ((keep, topic) if "last_run_id" in cols else (topic,)))
     db.execute("VACUUM")

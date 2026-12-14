@@ -178,6 +178,17 @@ def _credit_url(value) -> str:
     return url if re.fullmatch(r"https?://[^\s|<>\"]+", url, re.IGNORECASE) else "Unknown"
 
 
+_TRACKING = re.compile(r"(?<=[?&])utm_[A-Za-z0-9_]*=[^&#\s\"<>|]*&?")
+
+
+def strip_tracking(url) -> str:
+    """A source link without its utm_* query parameters; every other part of it is kept as it is. A source's API may
+    add them to the record link it returns, and one of them can name the caller (audit 2026-12-13: Europeana's `guid`
+    was stored whole in tracked credits.json files). The link is a credit and evidence, never a campaign tag."""
+    text = _TRACKING.sub("", str(url or ""))
+    return re.sub(r"[?&](?=#|$)", "", text)
+
+
 def credit_line_problems(line: str) -> list:
     """Why a published image credit line is unsafe, [] when it is not: a link, address, handle or hashtag in its
     author, title or licence, a source or licence slot that is not one http(s) URL, or a banned phrase."""
@@ -1517,9 +1528,18 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     from .image_rights import rights_held
     if rights_held(rec):  # public domain needs a worldwide basis: stored, or read from the record's own evidence
         return False
-    if rec.get("provider") == "openverse" and not rec.get("license_verified_at"):
+    if licence_unchecked(rec):
         return False
     return bool(rec.get("license_url")) or bool(_PUBLIC_DOMAIN.match(licence.strip()))
+
+
+def licence_unchecked(rec: Dict[str, Any]) -> bool:
+    """A licence taken from an index and never checked at the photo's own source: an Openverse record without
+    license_verified_at. One rule in one place (2026-12-13): the render's ledger refuses such a photo
+    (rights_evidence_ok, its "rights_status"; the release check asset_rights then holds the video), and
+    image_review.tier asks the same question, so readiness never counts it. Readiness counted all 13 photos of one
+    development pool and 27 in three pools of the production sample that the ledger refuses for this."""
+    return rec.get("provider") == "openverse" and not rec.get("license_verified_at")
 
 
 def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -> bool:
@@ -1715,6 +1735,10 @@ class PoolBusy(ValueError):
 # The photo fetcher's exit code when another writer held the pool, so no search was made (EX_TEMPFAIL). Only this
 # exit leaves pool_fetched_at unrecorded; a short, held, failed or timed-out search is recorded (TG-G3 review K2).
 POOL_BUSY_EXIT = 75
+# scripts/fetch_commons_images.py: the topic it was asked for has no image search terms (no entry in
+# image_queries.json), so no source was asked. It printed "skipping" and exited 0, and the pool then read "the fetch
+# found nothing new" for a topic never searched (audit 2026-12-13: 8 shipped topics on development and production).
+NO_SEARCH_TERMS_EXIT = 3
 
 
 def pool_images(path) -> list[dict[str, Any]]:

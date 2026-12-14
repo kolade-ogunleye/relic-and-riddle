@@ -53,7 +53,7 @@ STALE_COMMAND_SECONDS = 600  # commands queued while the bot was down longer tha
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
-                 "filmfind", "fbtextset"}
+                 "filmfind", "fbtextset", "qcheck"}   # qcheck reads every queued topic's photo set (2026-12-13)
 # Buttons on cards from earlier releases. They get an explicit answer and never run old behaviour.
 RETIRED_ACTIONS = {"done": "Closed",
                    "umore": "This card is from an earlier version. Open /ideas for UNESCO marvels.",
@@ -120,6 +120,7 @@ EDIT_IN_PLACE = {"uadd", "tadd", "simpub", "rsn", "impok", "impno", "imprev"}
 # Plain names for jobs in /jobs and progress panels (never the internal button name).
 JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "filmfind": "Finding archive film", "mfetch": "Finding documentary music", "caccounts": "Checking accounts",
               "ccov": "Covers", "cmusic": "Music", "cstat": "Status", "cprop": "Waiting ideas",
+              "qcheck": "Checking photo sets",   # /queue check (the intake photo check, 2026-12-13)
               "cdisc": "UNESCO marvels", "mreview": "Music review", "mlibrary": "Music library", "mkeep": "Keeping a track",
               "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "uadd": "Adding a marvel",
               "tadd": "Adding an idea", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
@@ -5105,8 +5106,12 @@ class TelegramApprovalBot:
             return False
         try:
             if kind == "requeue":
+                from .db import CHECKING, NEEDS_PHOTOS
                 from .telegram_images import topic_id_of
-                return (self.db.get_topic_by_id(topic_id_of(self.db, target)) or {}).get("status") == "queued"
+                # 2026-12-13: sent to the queue is done once the intake photo check has the topic, whatever it
+                # then answers (its own notice says so); the failed run's item does not stay open over it
+                return (self.db.get_topic_by_id(topic_id_of(self.db, target)) or {}).get("status") in (
+                    "queued", CHECKING, NEEDS_PHOTOS)
             if kind == "retrypost" and target.strip().isdigit():
                 post = next((p for p in self.db.list_scheduled_posts(
                     ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked"))

@@ -42,7 +42,8 @@ from src.commons import (  # noqa: E402
     search,
 )
 from src.credits import (  # noqa: E402
-    POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet,
+    NO_SEARCH_TERMS_EXIT, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits,
+    write_contact_sheet,
 )
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
@@ -364,11 +365,12 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    short, busy = [], []
+    short, busy, unsearched = [], [], []
     for t in topics:
         spec = specs.get(t["id"])
         if not spec:
-            print(f"  {t['id']}: no entry in image_queries.json, skipping")
+            print(f"  {t['id']}: not searched: no image search terms (no entry in image_queries.json)")
+            unsearched.append(t["id"])
             continue
         try:
             if fetch_topic(t, spec, args.allow_share_alike, target_images=args.target_images,
@@ -385,9 +387,13 @@ def main() -> int:
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
+    if unsearched:
+        print(f"Not searched, no image search terms ({len(unsearched)}): {', '.join(unsearched)}")
     if busy:
         print(f"Not searched, the photo set was busy ({len(busy)}): {', '.join(busy)}")
         return POOL_BUSY_EXIT
+    if args.topic_id and unsearched:   # the one topic asked for: said to the caller, never an exit 0 (2026-12-13)
+        return NO_SEARCH_TERMS_EXIT
     return 0 if not short else 2
 
 

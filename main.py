@@ -484,11 +484,20 @@ class PipelineCoordinator:
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
+            from src import intake_gate
             from src.asset_pipeline import first_ready
             skipped = []
+            # 2026-12-13: a topic waiting for its intake photo check whose set is ready as it stands is queued first
+            # (a local read), so this selection sees every topic it saw before the check existed.
+            intake_gate.admit_ready(self.db)
             # Topics whose approved pool has too few distinct authoritative photos go behind the others, said with
             # their reason when one would otherwise have been made first (src/topic_engine.demote_thin, 2026-11-02).
-            ranked = self.db.ranked_topics()
+            try:
+                ranked = self.db.ranked_topics()
+            except QueueEmpty:   # nothing queued: a waiting topic this run can make ready is, as before the check
+                if intake_gate.admit_first_passing(self.db) is None:
+                    raise
+                ranked = self.db.ranked_topics()
             order = {t["id"]: i for i, t in enumerate(ranked)}
             try:
                 from src.topic_engine import demote_thin
@@ -497,6 +506,8 @@ class PipelineCoordinator:
                 log.warning("Topic image gate could not run (%s); production order unchanged.", e)
                 thin = []
             topic = first_ready(ranked, skipped=skipped)
+            if topic is None and intake_gate.admit_first_passing(self.db) is not None:
+                topic = first_ready(self.db.ranked_topics(), skipped=[])   # the waiting topic just made ready
             passed_over = [(t, why) for t, why in thin if topic is not None and t["id"] != topic["id"]
                            and order.get(t["id"], 0) < order.get(topic["id"], 0)]
             if passed_over:
@@ -8717,6 +8728,43 @@ def start_account_rechecks(db, stop: threading.Event | None = None) -> threading
     return thread
 
 
+PHOTO_CHECK_POLL_SECONDS = 60   # how often the bot's process looks for topics that wait for their photo check
+
+
+def check_waiting_photos(db, notify) -> list:
+    """One pass of the intake photo check (src/intake_gate, 2026-12-13) over the topics that wait for it, whichever
+    process put them there (a Telegram action, a run's worker, the command line), with the outcome said as one info
+    item. Under a busy lease, so a release is never installed in the middle of a search; never under the run lock."""
+    from src import intake_gate
+    if not intake_gate.waiting(db):
+        return []
+    with busy_lease(db, "the intake photo check"):
+        settled = intake_gate.check_waiting(db)
+    if settled:
+        notifications.say(notify, "🖼 <b>Photo check</b>\n\n"
+                          + "\n".join(f"• {html.escape(line)}" for line in intake_gate.result_lines(settled)[:12]),
+                          group="info", buttons=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+    return settled
+
+
+def start_photo_checks(db, notify, stop: threading.Event | None = None) -> threading.Thread:
+    """The intake photo check's background job, in the process that runs the bot (daemon or bot-only): a thread of
+    its own, so neither a Telegram handler nor a scheduled run ever waits on a photo search."""
+    stop = stop or threading.Event()
+
+    def loop() -> None:
+        while True:
+            try:
+                check_waiting_photos(db, notify)
+            except Exception as e:  # noqa: BLE001 - the topics keep waiting; the next pass asks again
+                log.warning("The intake photo check did not finish: %s", e)
+            if stop.wait(PHOTO_CHECK_POLL_SECONDS):
+                return
+    thread = threading.Thread(target=loop, name="intake-photo-check", daemon=True)
+    thread.start()
+    return thread
+
+
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
     if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
@@ -8903,6 +8951,14 @@ def _proposal_trigger(db: PipelineDatabase, bot, n: int | None = None) -> Any:
 
     trigger.run_now = trigger
     return trigger
+
+
+def _queue_entry_words(db, topic_id: str) -> str:
+    """Where a topic sent to the queue from the command line stands, from its stored status."""
+    from src.db import CHECKING
+    status = (db.get_topic_by_id(topic_id) or {}).get("status")
+    return ("its photos are checked first by the bot's process; it joins the queue only if they pass"
+            if status == CHECKING else f"it is {status}")
 
 
 def _print_health(res: Dict[str, Any]):
@@ -9427,6 +9483,7 @@ def main(argv=None) -> int:
                     log.debug("Review sweep failed: %s", e)
         threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
         start_account_rechecks(db)   # P-04: an old account check is checked again, never an alarm of its own
+        start_photo_checks(db, bot.notify)   # 2026-12-13: topics waiting for their intake photo check
         from src.control import startup_dashboard_card, when_pools_counted
         # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card is
         # built again by this builder (its started line kept) once they are
@@ -10004,6 +10061,9 @@ def main(argv=None) -> int:
             recheck_accounts(coordinator.db)
         from src.accounts import RECHECK_POLL_MINUTES
         scheduler.add_job(account_rechecks, "interval", minutes=RECHECK_POLL_MINUTES, max_instances=1, coalesce=True)
+        # 2026-12-13: topics waiting for their intake photo check; a thread of its own, never a scheduler worker (a
+        # first pass over a new database's whole bank takes over an hour) and never under run_lock
+        start_photo_checks(coordinator.db, bot.notify)
 
         def apply_updates() -> str:
             def work():
@@ -10248,7 +10308,7 @@ def main(argv=None) -> int:
                     print("Not requeued.")
                     return 1
             db.requeue_topic(args.topic_id)
-            print(f"Requeued {args.topic_id}.")
+            print(f"Requeued {args.topic_id}: {_queue_entry_words(db, args.topic_id)}.")
         elif args.topic_action == "propose":
             from src import llm, topic_proposer
             llm.configure_usage(db.record_llm_usage, db.claude_cap_spend)
@@ -10258,13 +10318,15 @@ def main(argv=None) -> int:
         elif args.topic_action == "add":
             from src import topic_proposer
             try:
-                print(f"Added {topic_proposer.add(db, args.slug)}.")
+                added = topic_proposer.add(db, args.slug)
+                print(f"Added {added}: {_queue_entry_words(db, added)}.")
             except ValueError as e:
                 print(e)
                 return 1
         elif args.topic_action == "repair":
             fixed = db.repair_simulated_publications()
-            print(f"Requeued {len(fixed)} topic(s) with no live publication: {fixed}")
+            print(f"Requeued {len(fixed)} topic(s) with no live publication (each joins the queue once its photo "
+                  f"check passes): {fixed}")
         else:
             topic_p.print_help()
         return 0

@@ -22,6 +22,10 @@ _TEMPLATE = ROOT / ".env.example"
 SETTINGS_FROM_THE_ENVIRONMENT = sorted(
     set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", _TEMPLATE.read_text(encoding="utf-8"), re.MULTILINE))
     & set(os.environ)) if _TEMPLATE.is_file() else []
+# TEST ONLY (2026-12-13): the intake photo check is off for the session, and for the child processes its tests start
+# (they inherit this). The suite's files seed topics with no photo sets and expect them queued; with the check on
+# every one would wait as "checking" for a search of the real sources. tests/test_intake_gate.py turns it on.
+os.environ["INTAKE_PHOTO_CHECK"] = "false"
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402

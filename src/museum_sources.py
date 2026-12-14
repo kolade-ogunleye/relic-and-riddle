@@ -50,7 +50,7 @@ import requests
 
 from . import config
 from .commons import PLAIN_HEADERS as HEADERS   # no contact: these services do not ask for one
-from .credits import names_any, normalize
+from .credits import names_any, normalize, strip_tracking
 from .image_rights import basis, public_domain, recorded_basis_ok
 from .source_policy import blocked_source
 
@@ -151,6 +151,8 @@ def _candidate(**kw) -> Dict:
             "license_url": "", "attribution_required": False, "year": None, "width": 0, "height": 0,
             "grade": 0, "description": "", "categories": [], "lat": None, "lon": None, "provider": ""}
     record = {**base, **kw}
+    # Every provider's record link is stored without tracking parameters (credits.strip_tracking, 2026-12-13)
+    record["source_url"] = strip_tracking(record["source_url"])
     if str(record["license"]).lower().startswith("cc0") and not record.get("worldwide_basis"):
         record["worldwide_basis"] = basis("cc0", record["source_url"])
     return record

@@ -45,6 +45,12 @@ def _planned(tmp_path, photos):
     return run_dir
 
 
+def _beside_cover(lines):
+    """The gate's surface lines but the cover's: these run folders have no cover, and a cover with no record of its
+    photo fails its own line (tested on its own, below)."""
+    return [c for c in lines if c["name"] != "cover_credit"]
+
+
 def _line(lines, name):
     return next(c for c in lines if c["name"] == name)
 
@@ -88,8 +94,8 @@ def test_a_carousel_credit_fault_holds_the_carousel_and_never_the_reel(tmp_path)
     assert "held at its slot" in check["detail"] and "the Reel is not affected" in check["detail"]
     assert "17_commons" not in check["detail"] and release.plain_check("carousel_credits") == "Carousel credits"
     for dry_run in (True, False):   # no new line refuses a Reel for its carousel
-        assert release.blocking_checks({"checks": lines}, dry_run=dry_run) == []
-        assert release.release_problems({"checks": lines}, dry_run) == []
+        assert release.blocking_checks({"checks": _beside_cover(lines)}, dry_run=dry_run) == []
+        assert release.release_problems({"checks": _beside_cover(lines)}, dry_run) == []
     seen = carousel_text.review(run_dir, PAYLOAD, [])
     assert seen["fault"] == {"photo": "photo “File:Stair.jpg”", "lacks": "no source link", "more": 0}
     with pytest.raises(carousel_text.CarouselCreditHold, match="lacks its source link"):   # the carousel's slot
@@ -312,7 +318,7 @@ def test_a_drawing_with_a_faulty_credit_holds_the_carousel_only(drawing):
     lines = release.surface_credit_checks(payload, {"assets": []}, run_dir)
     check = _line(lines, "carousel_credits")
     assert check["source"] == "drawing" and check["held"] and "lacks its licence link" in check["detail"]
-    assert release.blocking_checks({"checks": lines}, dry_run=False) == []
+    assert release.blocking_checks({"checks": _beside_cover(lines)}, dry_run=False) == []
 
 
 def test_a_diagram_slide_nothing_credits_is_held_and_said_as_a_diagram(tmp_path):
@@ -336,7 +342,7 @@ def test_a_diagram_slide_nothing_credits_is_held_and_said_as_a_diagram(tmp_path)
     assert item.startswith("⚠️ Carousel photo credits: the picture of a diagram slide: no credit record · the "
                            "carousel is held at its slot, the Reel is not affected")
     lines = release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir)
-    assert _line(lines, "carousel_credits")["held"] and release.blocking_checks({"checks": lines}) == []
+    assert _line(lines, "carousel_credits")["held"] and release.blocking_checks({"checks": _beside_cover(lines)}) == []
 
 
 # ------------------------------------------------------------------ 2. the cover, TikTok and the photo card
@@ -349,9 +355,6 @@ def test_a_cover_photo_the_video_does_not_use_must_be_credited_in_every_caption(
     run_dir = _planned(tmp_path, {"vault.jpg": VAULT, "stair.jpg": STAIR})
     hero = run_dir / "photos" / "stair.jpg"
     texts = {"Reel caption (Instagram)": "The Reel.", "Facebook Reel text": "The Reel."}
-    assert release.cover_credit_problems(run_dir, {"assets": []}, texts) is None   # no record of the cover's photo
-    noted = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
-    assert noted["status"] == "pass" and noted["note"] and "was not checked" in noted["detail"]   # said, not silent
     _cover(run_dir, hero)
     (why,) = release.cover_credit_problems(run_dir, {"assets": []}, texts)
     assert "“File:Stair.jpg” by Sam Roe" in why and "stair.jpg" not in why and "CC BY-SA 4.0 notice" in why
@@ -390,6 +393,55 @@ def test_a_cover_photo_nothing_knows_fails_the_cover_line(tmp_path, case):
     check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
     assert check["status"] == "fail" and "nothing says what credit the cover's photo asks" in check["detail"][0]
     assert release.blocking_checks({"checks": [check]}, dry_run=True) == [check]
+
+
+def test_a_cover_with_no_record_of_its_photo_fails_the_cover_line(tmp_path):
+    """Re-review of 2026-12-13, R1-1 (lander ruling): a run with no record of its cover's photo passed with a note.
+    Every cover is drawn on a photo, so with no record nothing is verified: it fails, as an unknown photo does, and
+    says what puts it right (a new render records the photo)."""
+    run_dir = _planned(tmp_path, {"vault.jpg": VAULT})
+    (run_dir / "thumbnail_cover.jpg").write_bytes(b"a cover")
+    for record in (None, {}, {"thumbnail_cover.jpg": {"recipe": {"archetype": "cover"}}}):   # none, empty, no hero
+        if record is not None:
+            (run_dir / "still_layout.json").write_text(json.dumps(record), encoding="utf-8")
+        check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
+        assert check["status"] == "fail" and not check.get("note")
+        (why,) = check["detail"]
+        assert "no record of which photo its cover shows" in why and why.endswith("Re-render the video.")
+        assert release.blocking_checks({"checks": [check]}, dry_run=True) == [check]
+        assert release.blocking_checks({"checks": [check]}, dry_run=False) == [check]
+
+
+def test_a_cover_whose_recorded_photo_is_credited_passes_the_cover_line(tmp_path):
+    """The other side of R1-1: the record names the photo, and the photo is the video's (its credit is asked of
+    every text by licence_credits) or its own credit is in every caption: the line passes, with no note."""
+    run_dir = _planned(tmp_path, {"vault.jpg": VAULT, "stair.jpg": STAIR})
+    hero = run_dir / "photos" / "stair.jpg"
+    _cover(run_dir, hero)
+    ledger = {"assets": [_qf126._ledger_asset(run_dir, "stair.jpg", STAIR, path=str(hero.resolve()))]}
+    check = _line(release.surface_credit_checks(PAYLOAD, ledger, run_dir), "cover_credit")
+    assert check["status"] == "pass" and "note" not in check and release.blocking_checks({"checks": [check]}) == []
+    credit = "\n\n" + "\n".join([SHARE_ALIKE_NOTICE, asset_attribution(STAIR), ADAPTED_NOTICE])
+    from src.publishable import payload_credit_texts
+    credited = {**PAYLOAD, "caption": PAYLOAD["caption"] + credit}
+    texts, _ = payload_credit_texts(credited)
+    assert all(asset_attribution(STAIR) in t for t in texts.values())   # the fixture reaches every text the gate reads
+    check = _line(release.surface_credit_checks(credited, {"assets": []}, run_dir), "cover_credit")
+    assert check["status"] == "pass" and "note" not in check
+
+
+def test_an_old_runs_review_card_shows_the_cover_failure_with_its_reason(tmp_path):
+    """A run made before covers recorded their photo: its review card says the gate is blocked, names the cover
+    line and gives the reason with what the review offers (Regenerate makes the new render)."""
+    from src.telegram_bot import TelegramApprovalBot
+    run_dir = _planned(tmp_path, {"vault.jpg": VAULT})   # no still_layout.json: an old run
+    lines = release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir)
+    for dry_run in (True, False):
+        card = TelegramApprovalBot.release_lines({"dry_run": dry_run, "checks": lines})
+        assert "all checks pass" not in card and "(note, not blocking)" not in card.split("cover_credit")[1][:20]
+        assert ("• cover_credit: The run keeps no record of which photo its cover shows, so nothing says what "
+                "credit the cover") in card
+        assert "A new render is needed: Regenerate makes one." in card
 
 
 def test_the_tiktok_line_checks_its_caption_only_while_tiktok_posts(tmp_path, monkeypatch):

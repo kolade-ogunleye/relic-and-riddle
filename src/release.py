@@ -313,12 +313,8 @@ def surface_credit_checks(payload: dict, data: dict, run_dir: Path, youtube: boo
                     **({"held": True, "note": True} if held else {"note": True} if carousel.get("note") else {})})
     texts, limits = payload_credit_texts(payload)
     cover = cover_credit_problems(run_dir, data, texts)
-    if cover is None:   # nothing to read: said, never passed in silence (review of 2026-12-13, F2)
-        out.append({"name": "cover_credit", "status": "pass", "note": True, "detail":
-                    "The run keeps no record of which photo its cover shows, so the cover's credit was not checked."})
-    else:
-        out.append({"name": "cover_credit", "status": "fail" if cover else "pass",
-                    "detail": cover or "The cover's photo is one the post's captions credit, or asks for no credit."})
+    out.append({"name": "cover_credit", "status": "fail" if cover else "pass",
+                "detail": cover or "The cover's photo is one the post's captions credit, or asks for no credit."})
     if getattr(config, "TIKTOK_POSTS", False):
         name, text, limit = tiktok_credit_text(payload)
         unmet = credit_reach_problems({name: text}, required_credits(data, run_dir), {name: limit})
@@ -330,9 +326,12 @@ def surface_credit_checks(payload: dict, data: dict, run_dir: Path, youtube: boo
     return out
 
 
-def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> list[str] | None:
-    """Why the cover's photo is not credited by the post ([] when it is, or asks for no credit); None when the run
-    keeps no record of which photo its cover shows (still_layout.json, the cover's "hero"). The photo is found in
+def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> list[str]:
+    """Why the cover's photo is not credited by the post ([] when it is, or asks for no credit). A run that keeps no
+    record of which photo its cover shows (still_layout.json, the cover's "hero") has a problem too: every cover is
+    drawn on a photo, and with no record nothing says which. Both cover writers record it, so only a run older than
+    the record, or one whose record was lost, is in this state (0 of 24 dev and 0 of 19 production-sample runs made
+    since the record began, 2026-12-13); a new render writes the record. The photo is found in
     the run's ledger through its lineage (credits.ledger_photo_credits): there, licence_credits already asks every
     text for its credit. Outside it (a cover photo the video did not use: possible, and unchecked before
     2026-12-13; 14 of 14 dev covers were Reel photos), its own record decides: the credit must be complete and in
@@ -346,7 +345,8 @@ def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> l
     cover = next((p for p in (Path(run_dir) / "thumbnail_cover.jpg", Path(run_dir) / "thumbnail_profile_grid.jpg")
                   if (still_layout.load(p) or {}).get("recipe", {}).get("hero")), None)
     if cover is None:
-        return None
+        return ["The run keeps no record of which photo its cover shows, so nothing says what credit the cover's "
+                "photo asks (a new render records it). " + hold_advice.RERENDER]
     hero = Path(str(still_layout.load(cover)["recipe"]["hero"]))
     try:
         if ledger_photo_credits(data, hero) is not None:

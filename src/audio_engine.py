@@ -1386,7 +1386,7 @@ class AudioEngine:
         the fade-in either (looped from sample 0 the music's last 2 s were still 9-20 dB under its median on 4 of
         the 6 scores). A track with no such ending, or whose ending the bed does not reach, is returned as it is. With
         under four crossfades of sounding music (_loop_with_crossfade shortens its crossfade below that) the track
-        is returned as it is too, with "trimmed_s" 0.0."""
+        is returned as it is too, with "trimmed_s" 0.0. `audio` is (samples, channels), as _decode returns it."""
         step = int(cls.COMPOSED_ENDING_STEP * sr)
         steps = len(audio) // step
         if not steps:
@@ -1466,7 +1466,12 @@ class AudioEngine:
             need = total if len(valid_paths) == 1 else total // len(valid_paths) + int(3.0 * sr)
             tracks_audio = []
             for p in valid_paths:
-                audio, done = self._past_composed_ending(self._decode(p, sr), need, sr, xfade_sec=3.0)
+                audio, done = self._decode(p, sr), None
+                try:
+                    audio, done = self._past_composed_ending(audio, need, sr, xfade_sec=3.0)
+                except Exception as e:   # the measurement never fails a render: the track as it was before it
+                    log.warning("Music ending not measured for %s (%s). The bed is built as before.", p.name,
+                                type(e).__name__)
                 tracks_audio.append(audio)
                 if done and done["trimmed_s"]:
                     log.info("Music ending trimmed, by measurement: %s fades out from %.1f s, so its last %.1f s are "

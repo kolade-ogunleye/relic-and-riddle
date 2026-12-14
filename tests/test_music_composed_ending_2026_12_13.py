@@ -7,6 +7,7 @@ sounding part; a track with no such ending is used exactly as before. Synthetic 
 """
 import json
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -138,3 +139,126 @@ def test_the_bed_record_says_which_endings_were_dropped(tmp_path):
     written = json.loads((tmp_path / "ambient_bed.wav.rights.json").read_text(encoding="utf-8"))
     assert written["music_endings"] == endings
     assert "music_endings" not in record_bed(bed, music, endings=[])
+
+
+def test_a_failed_measurement_never_fails_the_bed(tmp_path, monkeypatch, caplog):
+    """Review round 1: whatever the measurement raises, the bed is the one built before it existed, and it says so."""
+    score = _track(tmp_path / "score.wav", 48.0, fade_out=6.0)
+    _as_before(monkeypatch)
+    _, before = _bed(tmp_path, "old.wav", 47.05, music_path=score, end_card_at=46.0)
+
+    def broken(cls, audio, *a, **k):
+        raise MemoryError("the measurement failed")
+    monkeypatch.setattr(AudioEngine, "_past_composed_ending", classmethod(broken))
+    with caplog.at_level(logging.WARNING, logger="src.audio_engine"):
+        engine, bed = _bed(tmp_path, "new.wav", 47.05, music_path=score, end_card_at=46.0)
+    assert np.array_equal(bed, before)
+    assert engine.last_music_endings == []
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("score.wav" in m and "MemoryError" in m for m in warned), warned
+
+
+def _trimmed(record_path):
+    """The seconds dropped from each source, as the bed's rights record at `record_path` keeps them."""
+    return [e["trimmed_s"] for e in json.loads(record_path.read_text(encoding="utf-8")).get("music_endings", [])]
+
+
+WORDS = [{"word": f"word{i}.", "start": i * 0.5, "dur": 0.4} for i in range(40)]   # a 20 s narration
+
+
+def _selection(tmp_path):
+    """A music selection as music_for returns it: one 22 s score whose last 6 s fade out (16.5 s sounding)."""
+    score = _track(tmp_path / "score.wav", 22.0, fade_out=6.0)
+    return {"path": score, "paths": [score], "source": "library", "mood": "epic", "credit": "", "tracks": []}
+
+
+def test_a_reel_records_the_dropped_ending_for_its_first_bed_and_for_a_remix(tmp_path, monkeypatch):
+    """The Reel's two bed builds (the first one, and the re-mix when the picture's cuts change) both reach the
+    record through main.py: the real engine and the real record_bed, a faded score."""
+    import main
+    from src import music as music_mod
+    from src import sound_plan
+    from src.scene_planner import segment_beats
+
+    chosen = _selection(tmp_path)
+    monkeypatch.setattr(music_mod, "load_library", list)
+    monkeypatch.setattr(main, "music_for", lambda *a, **k: chosen)
+    monkeypatch.setattr(sound_plan, "plan_and_mood", lambda words, title="": (None, {"mood": "epic"}))
+    record = tmp_path / "ambient_bed.wav.rights.json"
+    seen = []
+
+    def render(*args):
+        seen.append(_trimmed(record))                      # the first bed's record
+        record.unlink()
+        durations = [b["end"] - b["start"] for b in segment_beats(WORDS, 20.0)]
+        args[-1]([sum(durations[:2]), *durations[2:]])     # bed_for_cuts: a picture hold removes a cut
+        seen.append(_trimmed(record))                      # the re-mixed bed's record
+        return "rendered"
+
+    coord = object.__new__(main.PipelineCoordinator)
+    coord._check_cancel = lambda run_id: None
+    coord._seed_bed_from_previous = lambda *a: None
+    coord._feedback = dict
+    coord._previous_tracks = lambda fb: []
+    coord._previous_music = lambda fb: None
+    coord._render_approve_publish = render
+    coord.audio_engine = AudioEngine()
+    coord.audio_engine.voice_quota = lambda: None
+    coord.db = SimpleNamespace(record_music_selection=lambda run_id, rows: None, music_published_uses=dict)
+    checkpoints = SimpleNamespace(reusable=lambda *a: False, complete=lambda *a: None)
+    result = coord._produce_bed_and_render(
+        {"id": "fixture", "title": "Fixture"}, "fixture", tmp_path, {"caption": "fixture"}, [], None,
+        tmp_path / "voice.wav", tmp_path / "words.json", 20.0, WORDS,
+        checkpoints, lambda paths: {}, False, True, None, None)
+    assert result == "rendered"
+    assert seen == [[5.5], [5.5]]
+
+
+def test_the_opening_bed_records_the_dropped_ending(tmp_path):
+    from src import card_composition
+    out = card_composition.mix_opening_bed(AudioEngine(), _selection(tmp_path), tmp_path / "bed.wav", WORDS, None,
+                                           21.05, 20.0, [11.4, 10.0], 1.4, sample_rate=SR, loop_seamless=False,
+                                           end_card=True)
+    assert _trimmed(out.with_suffix(".wav.rights.json")) == [5.5]
+
+
+def test_a_documentary_records_the_dropped_ending(db, tmp_path, monkeypatch):
+    """The 16:9 path's own bed build in produce_deep_dive, stopped once the bed is made."""
+    import main
+    from src import audio_provenance, sound_plan
+    from src.audio_engine import rights_file
+    from src.models import DeepDivePackage
+
+    class Stop(Exception):
+        pass
+
+    def voice(text, path, **k):
+        path.write_bytes(b"voice")
+        return WORDS
+    chosen = _selection(tmp_path)
+    monkeypatch.setattr("src.config.VIDEO_FORMATS", ["reel", "documentary"])
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "music_for", lambda *a, **k: chosen)
+    monkeypatch.setattr(sound_plan, "plan_and_mood", lambda words, title="": (None, {"mood": "epic"}))
+    monkeypatch.setattr(audio_provenance, "record_voice", lambda path, *a, **k: rights_file(path).write_text("{}"))
+    monkeypatch.setattr(main, "documentary_cover", lambda title, **k: {"title": title})
+    monkeypatch.setattr(main, "ensure_all", lambda media: (_ for _ in ()).throw(Stop()))   # stop after the bed
+    act = {"act_number": 1, "act_title": "A", "target_duration_sec": 40, "visual_intent": "v",
+           "narration_text": " ".join(w["word"] for w in WORDS)}
+    pkg = DeepDivePackage(topic_id="01_topic", title="T", youtube_title="T", description="d", tags=[], acts=[act],
+                          closing_debate_question="q", sources=[])
+    coord = object.__new__(main.PipelineCoordinator)
+    coord.db, coord.telegram_bot = db, None
+    coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None)
+    coord.script_engine = SimpleNamespace(generate_deep_dive=lambda t, feedback="": pkg,
+                                          verify_deep_dive_act_by_act=lambda p, t: (True, []))
+    engine = coord.audio_engine = AudioEngine()
+    engine.generate_narration, engine.get_duration, engine.voice_quota = voice, lambda p: 20.0, lambda: None
+    engine.last_provider, engine.last_licensed = "edge-tts", False
+    coord._screen_photos = lambda topic: None
+    coord._collect_findings = lambda *a, **k: None
+    coord._alert = lambda *a, **k: None
+    coord.voice_inputs = lambda text, dry_run: {"licensed_only": False, "allow_paid": False}
+    coord._check_cancel = lambda run_id: None
+    coord.produce_deep_dive({"id": "01_topic", "title": "Topic 1"}, dry_run=True, run_id="run_doc")
+    assert _trimmed(tmp_path / "run_doc" / "ambient_bed.wav.rights.json") == [5.5]

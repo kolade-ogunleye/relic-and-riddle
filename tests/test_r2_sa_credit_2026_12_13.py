@@ -665,9 +665,9 @@ def test_a_foreign_image_under_the_graphics_name_when_the_plan_is_sealed_stays_h
     slides, run_dir, poster = _deck_with_diagram(tmp_path / "found", "map", redrawn=False)
     poster.write_bytes(b"someone else's image")
     assert _sealed(run_dir) == {poster.name: lineage.sha256_file(poster)}       # sealed over the foreign image
-    assert not lineage.poster_record(poster).exists()                            # and the seal minted no record
-    assert carousel_text.own_graphic_credits(carousel_text.run_ledger(run_dir), run_dir, poster) is None
     assert _held(slides)
+    assert carousel_text.own_graphic_credits(carousel_text.run_ledger(run_dir), run_dir, poster) is None
+    assert not lineage.poster_record(poster).exists()                            # the seal minted no record
     # the same after a genuine drawing: the image replaces the drawn poster, then the plan is sealed over it
     slides, run_dir, poster = _deck_with_diagram(tmp_path / "swapped", "scale", redrawn=False, draw=monkeypatch)
     assert carousel_text.compose(PAYLOAD, [], slides)

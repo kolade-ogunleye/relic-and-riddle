@@ -399,7 +399,18 @@ def _encode(frames: Iterable[Image.Image], out: Path, n: int, width: int = VIDEO
     if last is not None:
         last.convert("RGB").save(out.with_suffix(".jpg"), quality=90)
         _write_stamp(out)
+        _record_poster(out)
     return out
+
+
+def _record_poster(out: Path) -> None:
+    """The poster just saved, recorded against the clip just encoded (lineage.record_poster): the only place such a
+    record is written, so a picture later found under a poster's name has none."""
+    from .lineage import record_poster
+    try:
+        record_poster(out.with_suffix(".jpg"), out)
+    except (OSError, ValueError) as e:   # without it a carousel slide showing this poster is held, with its reason
+        log.warning("Poster record not written for %s (%s).", Path(out).name, e)
 
 
 import contextvars as _ctxvars
@@ -16646,8 +16657,11 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             if result and sidecar(result).is_file():
                 import json
                 declaration = json.loads(sidecar(result).read_text(encoding="utf-8"))
+                from .lineage import poster_record
+                drawn = poster_record(Path(result).with_suffix(".jpg"))   # kept with the poster it proves
                 checkpoint.complete("graphic", inputs, [result, Path(result).with_suffix(".jpg"),
-                                    sidecar(result), Path(declaration["sources"][0]["path"])])
+                                    sidecar(result), Path(declaration["sources"][0]["path"]),
+                                    *([drawn] if drawn.is_file() else [])])
             return result
         except LayoutError as e:   # QF-23: refused rather than drawn with its copy cut; held for the review card
             if retime is not None:   # F2: the faster draw refused; its x1 clip ships (retime_for_beats records it)

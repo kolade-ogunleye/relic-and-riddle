@@ -235,8 +235,11 @@ def credit_pages(credits: dict[str, Any], room: int) -> list[str]:
         head += "\n" + _e(credits["note"])
     own = int(credits.get("own") or 0)
     if own:   # 2026-12-13 (F3): disclosed, never silent
-        head += (f"\n{own} slide picture{'s are diagrams' if own != 1 else ' is a diagram'} of ours, drawn for this "
-                 "run by our own code (its records checked): no credit of its own is asked.")
+        what = ((f"{own} of the pictures it may show {'are diagrams' if own != 1 else 'is a diagram'}")
+                if credits.get("source") == "plan" else
+                f"{own} slide picture{'s are diagrams' if own != 1 else ' is a diagram'}")
+        head += (f"\n{what} of ours, drawn for this run by our own code (its records checked): no credit of its "
+                 "own is asked.")
     body_room = room - visible_len(head) - 1
     units: list[str] = []
     for line in lines:

@@ -49,6 +49,30 @@ def record_derived(output, sources, operation, settings=None):
         "operation": operation, "settings": settings or {}, "sources": records}, indent=2), encoding="utf-8")
 
 
+POSTER_RECORD = ".poster.json"
+POSTER_OPERATION = "graphic_poster"
+
+
+def poster_record(poster) -> Path:
+    """Where a graphic's poster keeps the record of its drawing (record_poster)."""
+    return Path(str(poster) + POSTER_RECORD)
+
+
+def record_poster(poster, clip) -> None:
+    """A graphic's poster, as the drawing code saves it (graphics._encode, its one caller): the poster's bytes and
+    the clip they are the last frame of, by path and checksum. Written only where the poster is drawn: nothing that
+    finds a poster on disk may write one for it (carousel_text.own_graphic_credits reads it as proof that our code
+    drew the picture; review of 2026-12-13, R1-2). Its own file, not a lineage record: a poster is not media the
+    video uses, and the readers of lineage records (credits, the photo checks) must not start reading posters."""
+    poster, clip = Path(poster).resolve(), Path(clip).resolve()
+    drawn, source = sha256_file(poster), sha256_file(clip)
+    if not drawn or not source:
+        raise ValueError("Cannot record a poster for missing files")
+    poster_record(poster).write_text(json.dumps({
+        "path": str(poster), "sha256": drawn, "operation": POSTER_OPERATION,
+        "sources": [{"path": str(clip), "sha256": source}]}, indent=2), encoding="utf-8", newline="\n")
+
+
 def record_graphic(output, generator, inputs, media_sources=(), source_credits=(), dependencies=()):
     """Declare original drawing while retaining any incorporated third-party media."""
     generator = archive_generator(generator, Path(output).parent)

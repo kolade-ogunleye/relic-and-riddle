@@ -7,8 +7,6 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from tests.made_up_rights import RIGHTS
-
 
 def _real():
     import src.asset_pipeline as ap
@@ -19,7 +17,7 @@ def _credits(d, n, **extra):
     d.mkdir(parents=True, exist_ok=True)
     # Each photo carries a "shows the topic" verdict: readiness counts as the video counts (2026-10-28), and a
     # photo never looked at is one the video would not use.
-    imgs = [{**RIGHTS, "file": f"{i:02d}_commons.jpg", "shot_class": ("wide", "interior", "detail")[i % 3], "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
+    imgs = [{"file": f"{i:02d}_commons.jpg", "shot_class": ("wide", "interior", "detail")[i % 3], "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
             for i in range(1, n + 1)]
     for index, im in enumerate(imgs):
         pixels = np.random.default_rng(index).integers(0, 256, (48, 64, 3), dtype=np.uint8)

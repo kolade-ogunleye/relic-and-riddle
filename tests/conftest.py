@@ -22,12 +22,7 @@ _TEMPLATE = ROOT / ".env.example"
 SETTINGS_FROM_THE_ENVIRONMENT = sorted(
     set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", _TEMPLATE.read_text(encoding="utf-8"), re.MULTILINE))
     & set(os.environ)) if _TEMPLATE.is_file() else []
-# TEST ONLY (2026-12-13, review round 1): the intake photo check stays ON for the whole session and its child
-# processes; only its ANSWER is given here (asset_pipeline.intake_ready says "ready" at once). The suite's files seed
-# topics with no photo sets and expect them queued: each now goes checking -> settle_ready -> queued through the real
-# gate. tests/test_intake_gate.py removes this name and builds real sets.
-os.environ["RELIC_TEST_INTAKE_READY"] = "1"
-os.environ.pop("INTAKE_PHOTO_CHECK", None)
+os.environ.pop("INTAKE_PHOTO_CHECK", None)   # 2026-12-13: the intake photo check is ON for the whole session
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
@@ -102,6 +97,21 @@ def entry_points_start_in_a_test():
 
 
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
+
+
+@pytest.fixture(autouse=True)
+def intake_answer_given():
+    """TEST ONLY (re-review of 2026-12-13, R2): the intake photo check is ON in every test, and its ANSWER for a
+    set as it stands is given here: asset_pipeline.intake_ready says "ready", so the suite's seeded topics, which
+    have no photo sets, go checking -> settle_ready -> queued through the real writers. Production code has no
+    switch for this. tests/test_intake_gate.py puts the real answer back for its tests and builds real sets. Not
+    through monkeypatch (see entry_points_start_in_a_test). A child process is not touched: there a topic without a
+    ready set waits as "checking", as in production."""
+    from src import asset_pipeline
+    real = asset_pipeline.intake_ready
+    asset_pipeline.intake_ready = lambda topic_id, assets_dir=None: True
+    yield
+    asset_pipeline.intake_ready = real
 
 
 @pytest.fixture(autouse=True, scope="session")

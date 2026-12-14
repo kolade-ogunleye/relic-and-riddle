@@ -1052,7 +1052,7 @@ class _NotRecorded(Exception):
 _reading_record = threading.local()   # set while screen_states reads: crop_text_band then makes no copy
 
 
-def screen_states(folder: Path, names) -> Dict[str, Optional[str]]:
+def screen_states(folder: Path, names) -> dict[str, str | None]:
     """{file name: "" clean | why it is flawed | None not screened} for the photos among `names`, read from the
     record without_burned_in_text keeps beside them (TEXT_SCREEN_FILE) by its own rule (without_caption_strips, then
     clear_edges). A pure read (review of 2026-12-13: the first version cut crop copies into cache/text_crop and
@@ -1072,7 +1072,7 @@ def screen_states(folder: Path, names) -> Dict[str, Optional[str]]:
     except (OSError, ValueError):
         cache = {}
 
-    def recorded(p: Path) -> Dict[str, Any]:
+    def recorded(p: Path) -> dict[str, Any]:
         try:
             verdict = cache.get(sha256_file(p))
         except OSError as exc:
@@ -1081,7 +1081,7 @@ def screen_states(folder: Path, names) -> Dict[str, Optional[str]]:
                 or (not verdict.get("answer_check") and unusable_verdict(verdict))):
             raise _NotRecorded
         return verdict
-    states: Dict[str, Optional[str]] = {}
+    states: dict[str, str | None] = {}
     _reading_record.on = True
     try:
         for name in names:

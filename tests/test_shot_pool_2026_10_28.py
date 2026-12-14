@@ -18,11 +18,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src import beat_images, config, image_review, motion
-from src import scene_planner as sp
+from src import beat_images, config, image_review, motion, scene_planner as sp
 from src.lineage import record_derived
 from src.models import QAIssue, QAReport, ScenePlan
-from tests.made_up_rights import RIGHTS
 
 
 def _jpg(path: Path, colour=(120, 110, 90), size=(64, 48)) -> Path:
@@ -36,8 +34,7 @@ def _pool(folder: Path, entries) -> list:
     images = []
     for i, (name, shows, relevance, reason) in enumerate(entries):
         _jpg(folder / name, (20 + 9 * i, 100, 140 - 5 * i))
-        images.append({**RIGHTS, "file": name, "title": f"File:{name}", "relevance": relevance,
-                       "width": 2400, "height": 1800,
+        images.append({"file": name, "title": f"File:{name}", "relevance": relevance, "width": 2400, "height": 1800,
                        "vision_review": {"shows_topic": shows, "usable": True, "safe": True, "duplicate_of": None,
                                          "reason": reason, "kept": True}})
     (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": images}), encoding="utf-8")
@@ -355,8 +352,7 @@ def test_a_photo_you_supplied_still_opens_and_moves(tmp_path):
     own = _jpg(tmp_path / "mine" / "01.jpg")
     assert sp.strong_shot(own) and motion.animatable(own)
     found = _jpg(tmp_path / "beat_images" / "beat02_1.jpg")   # a photo found for one line
-    (found.parent / "credits.json").write_text(json.dumps({"images": [{**RIGHTS, "file": found.name}]}),
-                                               encoding="utf-8")
+    (found.parent / "credits.json").write_text(json.dumps({"images": [{"file": found.name}]}), encoding="utf-8")
     sp._folder_credits.cache_clear()
     assert not sp.strong_shot(found)
 

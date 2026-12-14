@@ -3724,14 +3724,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not moved:
                 return f"🖼 <b>Photo check</b>\n\nAll {queued} queued topics have a photo set ready to render.", back
             parked = [t for t in moved if t in reasons]
-            lines = [f"🖼 <b>Photo check</b> · {len(parked)} of {queued} queued topics set aside under Needs "
-                     f"photos, {queued - len(moved)} stay queued", ""]
+            # re-review of 2026-12-13, R4: the three outcomes counted apart (parked, no answer yet, kept)
+            lines = [f"🖼 <b>Photo check</b> of {queued} queued topics · {len(parked)} need photos · "
+                     f"{len(moved) - len(parked)} checking photos · {queued - len(moved)} stay queued", ""]
             titles = {t["id"]: t["title"] for t in db.list_all_topics()}
             lines += [f"• {html.escape(titles.get(t, t))}: {html.escape(clip_words(reasons[t], 110))}"
                       for t in parked]
             if len(moved) > len(parked):   # no answer yet: never parked on photos nobody has screened
-                lines += ["", f"{len(moved) - len(parked)} more wait under Checking photos: their photos have not "
-                              "been screened for burned-in text yet, and each joins the queue again if they pass."]
+                lines += [*([""] if parked else []),
+                          f"{len(moved) - len(parked)} wait under Checking photos: their photos have not all been "
+                          "looked at yet (the review, or the screen for burned-in text). Each is checked now and "
+                          "joins the queue again if its photos pass."]
             lines += ["", "Nothing was deleted. <code>/queue undo</code> puts them back as they were; add photos or "
                           "send <code>/queue check N</code> to check one again."]
             return "\n".join(lines), back

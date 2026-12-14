@@ -12,7 +12,6 @@ from src import parallax, scene_planner as sp, script_engine
 from src.models import ScriptPackage
 from src.script_engine import (SHARE_FALLBACK, ScriptEngine, draft_problems, engagement_bait, hook_problems,
                                normalize_copy, share_line_problems, share_prompt, validate_structure)
-from tests.made_up_rights import RIGHTS
 
 # ------------------------------------------------------------------ the writer's first sentence
 LABEL_FIRST = [
@@ -213,7 +212,7 @@ def _pool(tmp_path, entries):
     images = []
     for name, reason, extra in entries:
         Image.new("RGB", (60, 40)).save(tmp_path / name)
-        images.append({**RIGHTS, "file": name, "title": f"File:{name}", "width": 2400, "height": 1800,
+        images.append({"file": name, "title": f"File:{name}", "width": 2400, "height": 1800,
                        "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "duplicate_of": None,
                                          "reason": reason, "kept": True, **extra.pop("verdict", {})}, **extra})
     (tmp_path / "credits.json").write_text(json.dumps({"images": images}), encoding="utf-8")
@@ -264,8 +263,8 @@ def test_the_planned_reel_opens_on_the_scale_shot(monkeypatch, tmp_path):
 
 
 def test_panoramio_is_a_photo_site_not_a_view():
-    entry = {**RIGHTS, "title": "File:Temple - panoramio (4).jpg",
-             "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "reason": "Shows a pillar."}}
+    entry = {"title": "File:Temple - panoramio (4).jpg", "vision_review": {"shows_topic": "yes", "usable": True,
+                                                                           "safe": True, "reason": "Shows a pillar."}}
     assert sp.scale_score(entry) < 0.5
 
 

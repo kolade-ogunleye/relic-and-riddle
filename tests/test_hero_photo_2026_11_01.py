@@ -6,7 +6,6 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from src import hero_photo
-from tests.made_up_rights import RIGHTS
 
 
 def _vivid(path: Path, seed: int = 1, size=(1200, 1800)) -> Path:
@@ -64,8 +63,8 @@ def test_the_visual_engine_reads_the_topic_folders_strong_photos(tmp_path: Path)
     topic_shot, context_shot = _vivid(tmp_path / "02_commons.jpg"), _vivid(tmp_path / "03_commons.jpg", seed=5)
     verdict = {"usable": True, "safe": True}
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": True, "images": [
-        {**RIGHTS, "file": "01_commons.jpg", "vision_review": {**verdict, "shows_topic": "yes"}},
-        {**RIGHTS, "file": "02_commons.jpg", "vision_review": {**verdict, "shows_topic": "yes"}},
-        {**RIGHTS, "file": "03_commons.jpg", "vision_review": {**verdict, "shows_topic": "partly"}},
+        {"file": "01_commons.jpg", "vision_review": {**verdict, "shows_topic": "yes"}},
+        {"file": "02_commons.jpg", "vision_review": {**verdict, "shows_topic": "yes"}},
+        {"file": "03_commons.jpg", "vision_review": {**verdict, "shows_topic": "partly"}},
     ]}), encoding="utf-8")
     assert VisualEngine.hero_image([weak, context_shot, topic_shot]) == topic_shot   # a context shot never wins

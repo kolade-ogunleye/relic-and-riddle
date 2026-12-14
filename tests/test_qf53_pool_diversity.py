@@ -4,7 +4,6 @@ import json
 
 import numpy as np
 from PIL import Image, ImageEnhance
-from tests.made_up_rights import RIGHTS
 
 
 def _module():
@@ -25,7 +24,7 @@ def _records(tmp_path, authors):
     for index, author in enumerate(authors):
         path = tmp_path / f"{index}.jpg"
         _photo(path, index + 53)
-        records.append({**RIGHTS, "file": path.name, "artist": author,
+        records.append({"file": path.name, "artist": author,
                         "shot_class": ("wide", "interior", "detail")[index % 3], **module.signature(path)})
     return records
 
@@ -36,7 +35,7 @@ def test_brightness_and_recompression_do_not_evade_duplicate_detection(tmp_path)
     _photo(source, 53)
     with Image.open(source) as image:
         ImageEnhance.Brightness(image).enhance(0.8).resize((640, 640)).save(derivative, quality=80)
-    original = {**RIGHTS, "file": source.name, **module.signature(source)}
+    original = {"file": source.name, **module.signature(source)}
     assert module.duplicate_of(module.signature(derivative), [original]) is original
 
 
@@ -136,7 +135,7 @@ def _review_fixture(tmp_path, *, duplicates=False, count=6):
     for index in range(count):
         path = tmp_path / f"{index}.jpg"
         _photo(path, index + 53)
-        records.append({**RIGHTS, "file": path.name, "artist": f"Author {index}",
+        records.append({"file": path.name, "artist": f"Author {index}",
                         "shot_class": ("wide", "interior", "detail")[index % 3]})
     if duplicates:
         data = (tmp_path / records[0]["file"]).read_bytes()
@@ -193,8 +192,7 @@ def test_a_refill_never_moves_the_pools_own_photos_for_a_quota(tmp_path):
     for index in range(2):
         path = tmp_path / f"offered_{index}.jpg"
         _photo(path, 900 + index)
-        offered.append({**RIGHTS, "file": path.name, "artist": "Author A", "shot_class": "wide",
-                        **module.signature(path)})
+        offered.append({"file": path.name, "artist": "Author A", "shot_class": "wide", **module.signature(path)})
     selected, reserve = module.fetch_subset(records[:7] + offered, 20, retained=7)
     assert selected == records[:7] and [r["reserve_reason"] for r in reserve] == ["author quota"] * 2
 

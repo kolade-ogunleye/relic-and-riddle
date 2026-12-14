@@ -732,7 +732,7 @@ class PipelineDatabase:
     def defer_photo_check(self, topic_id: str, why: str) -> str:
         """A check that could not be made: the topic keeps waiting, `why` is kept for the Queue card, and the next
         try is PHOTO_CHECK_BACKOFF later (15 minutes, 1 hour, 6 hours, then daily). Returns when that is (ISO)."""
-        key, now = PHOTO_WAIT_PREFIX + topic_id, datetime.now(timezone.utc)
+        key, now = PHOTO_WAIT_PREFIX + topic_id, datetime.now(UTC)
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -770,7 +770,7 @@ class PipelineDatabase:
     def park_unready(self, reasons: dict[str, str], description: str, to_screen=()) -> list[str]:
         """Parks each queued topic named in `reasons` ({topic id: why its photo set is not ready}) as NEEDS_PHOTOS,
         the operator's own `/queue check`, and records the transition for /queue undo in the same transaction (as
-        archive_topics does). A topic in `to_screen` (its photos were never screened: no answer yet) waits as
+        archive_topics does). A topic in `to_screen` (photos never reviewed or screened: no answer yet) waits as
         CHECKING instead, in the same undo. Only a topic still queued is moved. Returns the topics moved, in the
         order given, the parked ones first."""
         now, transitions = _now(), []

@@ -87,7 +87,10 @@ clean. Every way in (the shipped bank, an approved idea, `/add`, a UNESCO add, `
 set-aside topic, `/queue undo` of a drop) puts the topic under "Checking photos" on the Queue card; one background
 job of the bot's process asks the sources, reviews and screens what it finds, one topic at a time, and the topic is
 then queued, or listed under "Needs photos" with the reason. A topic whose set is ready and screened as it stands
-is queued at once. A topic a run gives back (an outage, an interrupt, a deadline, a stale review, "not posted") is
+is queued at once. The rights part is counted at this check only: a render picks photos as it did before, so the
+check is stricter than a render and never looser (aligning the render is its own row, R2-RIGHTS). The check never
+searches or has a model look at a photo while a run is producing: it finishes the photo in hand, waits, and goes on
+when the run is over or waits for your decision on its review. A topic a run gives back (an outage, an interrupt, a deadline, a stale review, "not posted") is
 not a new entry: it returns to the queue as it was, with no check, and Try again works on it.
 
 Only a completed check parks a topic. When a search failed or timed out, or the review or the screen was
@@ -96,8 +99,9 @@ again after 15 minutes, 1 hour, 6 hours, then daily; `/queue check N` tries it a
 picked, counted as queued or rendered, and is never deleted. It is not searched again by itself: `/queue check N`
 checks it again, and so does adding a photo to it (`/photos N upload`) or approving its set. Topics queued before
 the check existed stay queued until you send `/queue check`, which sets aside those whose set is not ready, each
-with its reason (a set nobody screened yet waits under "Checking photos" instead); `/queue undo` puts them back as
-they were. Each queue row states its photo state ("No photos · no search terms", "No photos yet · not searched");
+with its reason; a set whose photos were never reviewed or never screened is not set aside: it waits under
+"Checking photos" and is checked like a new entry. The reply counts the three apart ("2 need photos · 1 checking
+photos · 4 stay queued"); `/queue undo` puts them back as they were. Each queue row states its photo state ("No photos · no search terms", "No photos yet · not searched");
 none says "Script Ready". With nothing queued, the Queue card, Status and the "No topic is ready to render" item say
 how many topics need photos and how many are being checked.
 Offline tests do not claim to have exercised paid generation or publication.

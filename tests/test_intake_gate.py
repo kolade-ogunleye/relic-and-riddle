@@ -32,13 +32,15 @@ OK = {"shows_topic": "yes", "usable": True, "safe": True, "quality": 3, "depicti
 
 
 REAL_FETCH = asset_pipeline._fetch
+REAL_ANSWER = asset_pipeline.intake_ready   # read at import, before the suite's stand-in is put in for a test
 
 
 @pytest.fixture
 def gate(monkeypatch, tmp_path):
-    """The check as production runs it: the session's stand-in answer removed (tests/conftest.py), the photo sets in
-    this test's own folder, any search of a source refused, and the picture screen off unless a test turns it on."""
-    monkeypatch.delenv(asset_pipeline.TEST_ANSWER_ENV, raising=False)
+    """The check as production runs it: the suite's stand-in answer taken away (tests/conftest.py), the photo sets
+    in this test's own folder, any search of a source refused, and the picture screen off unless a test turns it
+    on."""
+    monkeypatch.setattr(asset_pipeline, "intake_ready", REAL_ANSWER)
     monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", True)
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", False)
     assets = tmp_path / "assets"
@@ -220,16 +222,21 @@ def test_no_sql_statement_writes_queued_literally():
     assert literal == []
 
 
-def test_the_gate_is_on_in_the_test_session_and_only_its_answer_is_given(monkeypatch):
-    """Review round 1, S6: the suite no longer turns the gate off. Every seeded topic goes checking -> queued through
-    the real writers; only asset_pipeline.intake_ready's answer is a stand-in, by one test-only name."""
-    import os
+def test_the_gate_is_on_in_the_test_session_and_no_setting_gives_its_answer(monkeypatch, tmp_path):
+    """Review round 1, S6, and the re-review's R2: the suite does not turn the gate off, and the stand-in answer is
+    a test fixture only (tests/conftest.py). Production code reads no name that makes a set ready: the round-1 name
+    worked from a .env file on production."""
     assert config.INTAKE_PHOTO_CHECK is True and entry_status() == CHECKING
-    assert os.environ.get(asset_pipeline.TEST_ANSWER_ENV) == "1" and asset_pipeline.intake_ready("no_such_topic")
     conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
-    assert 'os.environ["INTAKE_PHOTO_CHECK"]' not in conftest
-    monkeypatch.delenv(asset_pipeline.TEST_ANSWER_ENV)
-    assert not asset_pipeline.intake_ready("no_such_topic")
+    assert 'os.environ["INTAKE_PHOTO_CHECK"]' not in conftest and "def intake_answer_given" in conftest
+    assert asset_pipeline.intake_ready("no_such_topic")          # the fixture's stand-in, in this process only
+    monkeypatch.setattr(asset_pipeline, "ASSETS_DIR", tmp_path)
+    monkeypatch.setenv("RELIC_TEST_INTAKE_READY", "1")
+    assert not REAL_ANSWER("no_such_topic")
+    read = [p.name for p in [ROOT / "main.py", *sorted((ROOT / "src").rglob("*.py")),
+                             *sorted((ROOT / "scripts").rglob("*.py"))]
+            if "RELIC_TEST" in p.read_text(encoding="utf-8")]
+    assert read == []
 
 
 def test_a_new_bank_topic_waits_for_its_check_and_is_not_in_the_queue(gate, tmp_path):
@@ -715,7 +722,7 @@ def test_queue_check_parks_the_queued_topics_that_are_not_ready_and_undo_puts_th
     _pool(gate, "02_topic", usable=2)
     handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
     text, _ = handle("qcheck", "")
-    assert "2 of 3 queued topics set aside under Needs photos, 1 stay queued" in text
+    assert "<b>Photo check</b> of 3 queued topics · 2 need photos · 0 checking photos · 1 stay queued" in text
     assert "Topic 2: approved, but short for a video" in text
     assert "Topic 3: no photos: it has no image search terms yet" in text
     assert [_status(db, t) for t in ("01_topic", "02_topic", "03_topic")] == ["queued", NEEDS_PHOTOS, NEEDS_PHOTOS]
@@ -845,7 +852,7 @@ def test_the_shipped_bank_topics_without_search_terms_are_the_eight_the_audit_na
         "angkor", "borobudur", "great_zimbabwe", "lalibela", "monte_alban", "nan_madol", "palenque", "rapa_nui"]
 
 
-# ------------------------------------------------------------------ readiness and the render: one rights rule
+# ------------------------------------------------------------------ the rights rule: at intake only
 def _photo(i, **changed):
     return {"file": f"{i}.jpg", "title": f"File:P{i}.jpg", "license": "CC BY 4.0", "artist": "A",
             "license_url": "https://creativecommons.org/licenses/by/4.0/", "provider": "commons",
@@ -864,27 +871,40 @@ UNVERIFIED = {
 
 
 @pytest.mark.parametrize("case", sorted(UNVERIFIED))
-def test_readiness_counts_only_photos_the_ledger_records_as_rights_verified(case):
-    """Review round 1, S1: one rule in one place. credits.rights_verified is the ledger's whole test (a photo it
-    fails is written "rights_status": "unverified", and the release check asset_rights then holds the video); the
-    first version asked only part of it, so a set readiness called ready made a video production could not
-    approve (run_trepanation_miracle_1793711111: 9 of 9 photos unverified)."""
+def test_intake_counts_only_rights_verified_photos_and_a_render_picks_as_it_did(case, gate):
+    """Review round 1, S1, as split by the re-review (R1): credits.rights_verified is the ledger's whole test (a
+    photo it fails is written "rights_status": "unverified", and the release check then holds the video:
+    run_trepanation_miracle_1793711111, 9 of 9). The intake count applies it; a render's tiers, its usable photos
+    and its readiness are as on base (the rule in tier() changed which photos 14 of 34 production-sample runs would
+    pick), so intake is stricter than a render, never looser."""
     need = config.MIN_SCENE_IMAGES
     good = [_photo(i) for i in range(need)]
-    assert all(credits.rights_verified(p) for p in good) and {image_review.tier(p) for p in good} == {"topic"}
-    assert image_review.readiness(good, True)["ready"]
     bad = [_photo(i, **UNVERIFIED[case]) for i in range(need)]
-    assert not any(credits.rights_verified(p) for p in bad)
-    assert {image_review.tier(p) for p in bad} == {"weak"} and image_review.usable_photos(bad) == []
-    assert image_review.readiness(bad, True)["ready"] is False
+    assert all(credits.rights_verified(p) for p in good) and not any(credits.rights_verified(p) for p in bad)
+    assert asset_pipeline.intake_photos(good + bad) == good
+    for photos in (good, bad):                                 # the render side: unchanged by the rights rule
+        assert {image_review.tier(p) for p in photos} == {"topic"}
+        assert image_review.usable_photos(photos) == photos and image_review.readiness(photos, True)["ready"]
+    for name, photos in (("01_topic", good), ("02_topic", bad)):
+        record = credits.load_credits(_pool(gate, name))       # real files, with these rights records
+        record["images"] = [{**photo, "file": image["file"]}
+                            for image, photo in zip(record["images"], photos, strict=True)]
+        save_credits(gate / name, record)
+    assert asset_pipeline.pool_ready("01_topic") and asset_pipeline.pool_ready("02_topic")
+    assert asset_pipeline.intake_ready("01_topic") and not asset_pipeline.intake_ready("02_topic")
+    assert asset_pipeline.intake_reason("02_topic") == (
+        f"0 of {need} usable photos have a verified licence; {need} photos' licences are not verified yet")
 
 
-def test_the_ledger_and_readiness_ask_the_same_function():
-    ledger = inspect.getsource(credits.build_rights_ledger) if hasattr(credits, "build_rights_ledger") else \
-        (ROOT / "src" / "credits.py").read_text(encoding="utf-8")
-    assert "rights_known = rights_verified(rec)" in ledger
-    assert "rights_verified(img)" in inspect.getsource(image_review.tier)
+def test_the_rights_rule_is_in_the_ledger_and_the_intake_count_and_not_in_a_render():
+    source = (ROOT / "src" / "credits.py").read_text(encoding="utf-8")
+    assert "rights_known = rights_verified(rec)" in source
     assert "licence_unchecked(rec)" in inspect.getsource(credits.rights_evidence_ok)
+    assert "rights_verified(image)" in inspect.getsource(asset_pipeline.intake_photos)
+    assert "intake_photos(every)" in inspect.getsource(asset_pipeline.intake_state)
+    users = [p.name for p in [ROOT / "main.py", *sorted((ROOT / "src").glob("*.py"))]
+             if "rights_verified(" in p.read_text(encoding="utf-8")]
+    assert users == ["asset_pipeline.py", "credits.py"]        # R2-RIGHTS aligns the render in its own row
 
 
 def test_the_parked_reason_says_how_many_licences_are_not_verified(db, gate):
@@ -893,16 +913,73 @@ def test_the_parked_reason_says_how_many_licences_are_not_verified(db, gate):
     for image in record["images"][:4]:
         image.update(license="CC BY 4.0", license_url="https://creativecommons.org/licenses/by/4.0/", artist="")
     save_credits(folder, record)
-    assert asset_pipeline.pool_ready("01_topic") is False
+    assert asset_pipeline.pool_ready("01_topic") is True       # a render would make it, as before
     reason = asset_pipeline.intake_reason("01_topic")
-    assert reason.endswith("5 of 9 usable; 4 photos' licences are not verified yet")
+    assert reason == "5 of 9 usable photos have a verified licence; 4 photos' licences are not verified yet"
     for t in ("02_topic", "03_topic"):
         _set(db, t, "archived")
     _set(db, "01_topic", CHECKING)
     record["reviewed_by"] = "operator"      # the operator's set: never searched again
     save_credits(folder, record)
     [(topic, said)] = intake_gate.check_waiting(db)
-    assert said == asset_pipeline.intake_reason("01_topic") and "4 photos' licences are not verified yet" in said
+    assert said == reason and _status(db, "01_topic") == NEEDS_PHOTOS
+    record["images"][0]["artist"] = "A"                        # one left unverified, and the set short for a render
+    record["images"] = record["images"][:8]
+    save_credits(folder, record)
+    assert asset_pipeline.intake_reason("01_topic").endswith("8 of 9 usable; 3 photos' licences are not verified yet")
+    record["images"] = [im for n, im in enumerate(record["images"]) if n not in (1, 2)]
+    save_credits(folder, record)
+    assert asset_pipeline.intake_reason("01_topic").endswith("; 1 photo's licence is not verified yet")
+
+
+# ------------------------------------------------------------------ never beside a run that is producing (R3)
+def test_the_check_waits_while_a_run_is_producing_and_goes_on_after(db, gate, monkeypatch):
+    """Re-review of 2026-12-13, R3: the check's searches and up to 24 model looks a topic ran beside a render's own
+    calls. While a run is producing no topic is asked; a check under way finishes the photo in hand and stops,
+    with no failed try counted; the next pass goes on from the photos already screened."""
+    folder, looks = _screen(monkeypatch, gate, "01_topic")
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "archived")
+    _set(db, "01_topic", CHECKING)
+    searched = []
+    monkeypatch.setattr(asset_pipeline, "_ensure_pool", lambda topic, *a, **k: searched.append(topic["id"]) or True)
+    assert intake_gate.check_waiting(db, lambda: True) == []
+    assert searched == [] and looks == [] and db.photo_check_waits() == {}    # not asked at all
+    assert app.check_waiting_photos(db, lambda *a, **k: pytest.fail("a notice was sent"), lambda: True) == []
+    assert db.get_setting("busy:the intake photo check") in (None, "")       # nor a lease taken for nothing
+    assert intake_gate.check_waiting(db, lambda: len(looks) >= 3) == []       # a run starts during the third look
+    assert len(looks) == 3 and _status(db, "01_topic") == CHECKING
+    assert db.photo_check_waits() == {} and [t["id"] for t in intake_gate.due(db)] == ["01_topic"]
+    [(topic, reason)] = intake_gate.check_waiting(db, lambda: False)          # the run is over
+    assert reason is None and _status(db, "01_topic") == "queued" and len(looks) == 9 == len(set(looks))
+
+
+def test_a_run_is_producing_while_the_run_lock_is_held_and_not_while_it_waits_for_its_review(db):
+    """The signal the scheduler and the Stop and restart guards read, looked at and never taken. A run that waits
+    for the operator's decision on its review (the production lease's mark) is not producing: that wait can last
+    until the next daily run."""
+    lock = threading.Lock()
+    assert app.run_producing(db, lock) is False
+    with lock:
+        assert app.run_producing(db, lock) is True                            # a run with no lease (bot-only)
+        with app.busy_lease(db, app.PRODUCTION_LEASE):
+            assert app.run_producing(db, lock) is True
+            assert app._lease_review(db, "run_1") and app.run_producing(db, lock) is False
+            assert app._lease_review(db, None) and app.run_producing(db, lock) is True
+        db.set_setting("busy:" + app.PRODUCTION_LEASE, "{not json")
+        assert app.run_producing(db, lock) is True                            # unreadable: not known to be idle
+    assert not lock.locked()
+    source = inspect.getsource(app.start_photo_checks) + inspect.getsource(app.run_producing)
+    assert "run_lock.locked()" in source and "with run_lock" not in source and "run_lock.acquire" not in source
+    assert inspect.getsource(app).count("start_photo_checks(") == 3 == 1 + inspect.getsource(app).count(
+        "bot.notify, run_lock=run_lock)")
+
+
+def test_an_unavailable_screen_is_asked_once_and_not_for_every_photo(db, gate, monkeypatch):
+    folder, looks = _screen(monkeypatch, gate, "01_topic", looked=False)
+    names = asset_pipeline.intake_state("01_topic")["unscreened"]
+    assert len(names) == 9 and asset_pipeline.screen_for_intake({"id": "01_topic", "title": "Topic 1"}, names) == 1
+    assert 1 <= len(looks) <= 2 and set(looks) == {names[0]}   # the one photo, with the screen's own second try
 
 
 # ------------------------------------------------------------------ stored source links
@@ -1001,16 +1078,29 @@ def test_with_everything_parked_or_checking_the_selector_status_and_notice_say_s
     assert "timed-out review. Resend or Reject it. 1 more topic(s) need photos and 1 are being checked" in notices[0]
 
 
-def test_queue_check_never_parks_a_set_nobody_screened_and_undo_restores_it(db, gate, monkeypatch):
-    """No answer yet is not "needs photos": a queued topic short only because its photos were never screened waits
-    under Checking photos (the background check screens it), in the same undo."""
+def test_queue_check_never_parks_a_set_nobody_screened_or_reviewed_and_undo_restores_it(tmp_path, gate, monkeypatch):
+    """No answer yet is not "needs photos" (re-review, R4: a set the review never looked at was parked as "N not
+    yet checked"): a queued topic short because its photos were never screened, or never reviewed, waits under
+    Checking photos and is checked like an intake, in the same undo. The reply counts the three outcomes apart."""
+    db = PipelineDatabase(db_path=tmp_path / "four.db", topic_bank_file=_bank(tmp_path, 4))
+    for t in db.list_all_topics():
+        _set(db, t["id"], "queued")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     _pool(gate, "01_topic")                                    # ready for a render, never screened
     _flaw(_pool(gate, "02_topic"), [], {})                     # screened, clean
+    folder = _pool(gate, "04_topic", reviewed=False)           # fetched, never reviewed
+    record = credits.load_credits(folder)
+    for image in record["images"]:
+        del image["vision_review"]
+    save_credits(folder, record)
+    assert asset_pipeline.intake_state("04_topic")["unchecked"] == 9
+    assert intake_gate.not_ready(db, gate) == ({"03_topic": asset_pipeline.NO_SEARCH_TERMS}, ["01_topic", "04_topic"])
     handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
     text, _ = handle("qcheck", "")
-    assert "1 of 3 queued topics set aside under Needs photos, 1 stay queued" in text
-    assert "1 more wait under Checking photos: their photos have not been screened" in text
-    assert [_status(db, t) for t in ("01_topic", "02_topic", "03_topic")] == [CHECKING, "queued", NEEDS_PHOTOS]
+    assert "<b>Photo check</b> of 4 queued topics · 1 need photos · 2 checking photos · 1 stay queued" in text
+    assert "2 wait under Checking photos: their photos have not all been looked at yet" in text
+    assert "Topic 4" not in text and "not yet checked" not in text
+    assert [_status(db, f"0{i}_topic") for i in (1, 2, 3, 4)] == [CHECKING, "queued", NEEDS_PHOTOS, CHECKING]
+    assert set(db.photo_check_reasons()) == {"03_topic"}
     handle("undo", "")
-    assert {_status(db, t) for t in ("01_topic", "02_topic", "03_topic")} == {"queued"}
+    assert {_status(db, f"0{i}_topic") for i in (1, 2, 3, 4)} == {"queued"}

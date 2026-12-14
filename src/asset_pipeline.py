@@ -7,7 +7,6 @@ own approval or rejection always stands. Used before each run and nightly for th
 """
 
 import logging
-import os
 import subprocess
 import sys
 import threading
@@ -72,10 +71,6 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
                 + "; upload photos or widen its image queries")
     r = readiness(images, bool(credits.get("reviewed")))
     text = readiness_text(images)
-    from .credits import rights_verified
-    unverified = sum(1 for image in images if not rights_verified(image))
-    if unverified and not r["ready"]:   # 2026-12-13: readiness counts what the release check's rights rule passes
-        text += f"; {unverified} photos' licences are not verified yet"
     if r["ready"]:
         return "ready: " + text
     if r["pending"]:
@@ -103,8 +98,6 @@ def has_search_terms(topic_id: str) -> bool:
 # ------------------------------------------------------------------ the intake photo check's questions (2026-12-13)
 INTAKE_SCREEN_MAX = 24   # photos one probe has the picture screen look at (image_review.MAX_PHOTOS, a set's size);
 #                          the rest are looked at by the next probe (each look is cached beside the photo)
-TEST_ANSWER_ENV = "RELIC_TEST_INTAKE_READY"   # TEST ONLY (tests/conftest.py): intake_ready answers yes, so the suite
-#                          and its child processes run with the gate on without a photo set for every seeded topic
 _unasked = threading.local()
 
 
@@ -112,7 +105,7 @@ _unasked = threading.local()
 def noting_unasked():
     """Collects, for the caller's thread, what could not be asked while a set was being made ready (could_not_ask):
     the intake photo check parks a topic on an answer only, never on these."""
-    notes: List[str] = []
+    notes: list[str] = []
     before, _unasked.notes = getattr(_unasked, "notes", None), notes
     try:
         yield notes
@@ -126,25 +119,42 @@ def could_not_ask(what: str) -> None:
         notes.append(what)
 
 
-def intake_state(topic_id: str, assets_dir: Optional[Path] = None) -> Dict[str, Any]:
+def intake_photos(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The photos of a set the intake photo check counts: those the run ledger would record as rights-verified
+    (credits.rights_verified, the release check's whole rights test). Applied HERE ONLY (lander's ruling, re-review
+    of 2026-12-13): image_review.tier and every render-side reader are as they were, so intake is stricter than a
+    render and never looser. Aligning the render with it is its own row, R2-RIGHTS: put in tier() the rule reached
+    about 12 render call sites, and 14 of 34 production-sample runs and 8 of 42 development runs (3 published) had
+    used a photo a render would then no longer pick."""
+    from .credits import rights_verified
+    return [image for image in images if rights_verified(image)]
+
+
+def intake_state(topic_id: str, assets_dir: Path | None = None) -> dict[str, Any]:
     """The intake photo check's one rule for a set as it stands (a local read: no search, no model, nothing
-    written): {"ready", "reason", "unscreened", "unchecked"}. Ready when the render's rule passes (pool_ready, which
-    counts only rights-verified photos) AND required_photos() of its usable photos are clean by the picture
-    screen's own record (beat_images.screen_states): a render keeps a flawed photo when the set is thin ("kept, too
-    few photos otherwise", development log 2026-12-13 16:25), and intake must not count it, nor one nobody has
-    screened. "unscreened" names the usable photos with no current screen verdict (the check screens them, then
-    asks again); "unchecked" counts photos the review has not looked at, when that is why the set is short. What a
-    render does with a set that is ready is unchanged."""
+    written): {"ready", "reason", "unscreened", "unchecked"}. Ready when the render's rule passes (image_review
+    .readiness) over the rights-verified photos alone (intake_photos) AND required_photos() of those usable photos
+    are clean by the picture screen's own record (beat_images.screen_states): a render keeps a flawed photo when
+    the set is thin ("kept, too few photos otherwise", development log 2026-12-13 16:25), and intake must not count
+    it, nor one nobody has screened. "unscreened" names the usable photos with no current screen verdict (the check
+    screens them, then asks again); "unchecked" counts photos the review has not looked at, when that is why the
+    set is short. What a render does with any set is unchanged."""
     from .beat_images import screen_states
     from .image_review import readiness, required_photos, usable_photos
     folder = (assets_dir or ASSETS_DIR) / topic_id
     credits = _load_pool(folder)
-    images, need = credits.get("images", []), required_photos()
-    r = readiness(images, bool(credits.get("reviewed")), need=need)
+    every, need = credits.get("images", []), required_photos()
+    images, reviewed = intake_photos(every), bool(credits.get("reviewed"))
+    r = readiness(images, reviewed, need=need)
     if not r["ready"]:
         held = credits.get("reviewed_by") == "operator" and not credits.get("reviewed")   # a decision, not a gap
-        return {"ready": False, "reason": not_ready_reason(topic_id, assets_dir), "unscreened": [],
-                "unchecked": 0 if held else int(r["unchecked"])}
+        reason, unverified = not_ready_reason(topic_id, assets_dir), len(every) - len(images)
+        if unverified:   # the render's own words for the set, then what intake does not count
+            reason = ((f"{r['usable']} of {need} usable photos have a verified licence"
+                       if readiness(every, reviewed, need=need)["ready"] else reason)
+                      + (f"; {unverified} photos' licences are not verified yet" if unverified > 1 else
+                         "; 1 photo's licence is not verified yet"))
+        return {"ready": False, "reason": reason, "unscreened": [], "unchecked": 0 if held else int(r["unchecked"])}
     usable = usable_photos(images)
     states = screen_states(folder, [image.get("file") for image in usable])
     flaws = {name: why for name, why in states.items() if why}
@@ -162,31 +172,37 @@ def intake_state(topic_id: str, assets_dir: Optional[Path] = None) -> Dict[str, 
     return {"ready": False, "reason": said, "unscreened": unscreened, "unchecked": 0}
 
 
-def intake_ready(topic_id: str, assets_dir: Optional[Path] = None) -> bool:
+def intake_ready(topic_id: str, assets_dir: Path | None = None) -> bool:
     """intake_state's answer alone."""
-    if os.environ.get(TEST_ANSWER_ENV) == "1":
-        return True
     return bool(intake_state(topic_id, assets_dir)["ready"])
 
 
-def intake_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
+def intake_reason(topic_id: str, assets_dir: Path | None = None) -> str:
     """Why intake_ready said no, in intake_state's words."""
     return str(intake_state(topic_id, assets_dir)["reason"])
 
 
-def screen_for_intake(topic: Dict[str, Any], names: List[str], assets_dir: Optional[Path] = None) -> int:
+def screen_for_intake(topic: dict[str, Any], names: list[str], assets_dir: Path | None = None,
+                      run_active=lambda: False) -> int:
     """Has the run's own picture screen (beat_images.without_burned_in_text, the function a render calls) look at
     up to INTAKE_SCREEN_MAX of the photos named, so the clean-photo rule has a record to read (lander's ruling,
     review of 2026-12-13: a set nobody screened passed silently). Each look is cached beside the photo by its hash,
-    so the render that follows does not pay for it again. Returns how many photos were handed to the screen. A
-    screen that could not run leaves them unscreened: the caller reads the record again and waits."""
-    from .beat_images import without_burned_in_text
+    so the render that follows does not pay for it again. One photo at a time, and none once `run_active` says a
+    run is producing (re-review of 2026-12-13, R3: the looks ran beside a render's own model calls): the photo in
+    hand is finished and the rest wait for the next check. Stops too at the first photo the screen could not
+    record, so an unavailable screen is asked once, not 24 times. Returns how many photos were handed to it."""
+    from .beat_images import screen_states, without_burned_in_text
     folder = (assets_dir or ASSETS_DIR) / topic["id"]
-    photos = [folder / str(name) for name in names[:INTAKE_SCREEN_MAX]]
-    if photos:
-        log.info("Photo check for %s: screening %d photo(s) for burned-in text.", topic["id"], len(photos))
-        without_burned_in_text(photos, topic.get("title", ""), 0)
-    return len(photos)
+    names = [str(name) for name in names[:INTAKE_SCREEN_MAX]]
+    if names:
+        log.info("Photo check for %s: screening %d photo(s) for burned-in text.", topic["id"], len(names))
+    for done, name in enumerate(names):
+        if run_active():
+            return done
+        without_burned_in_text([folder / name], topic.get("title", ""), 0)
+        if screen_states(folder, [name]).get(name) is None:
+            return done + 1
+    return len(names)
 
 
 FETCH_SHORT_EXIT = 2      # scripts/fetch_commons_images.py: a topic ended short of images (not a crash)

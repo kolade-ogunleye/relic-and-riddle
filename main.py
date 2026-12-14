@@ -8731,15 +8731,30 @@ def start_account_rechecks(db, stop: threading.Event | None = None) -> threading
 PHOTO_CHECK_POLL_SECONDS = 60   # how often the bot's process looks for topics that wait for their photo check
 
 
-def check_waiting_photos(db, notify) -> list:
+def run_producing(db, run_lock) -> bool:
+    """Whether a run is producing now, for the intake photo check to wait on (re-review of 2026-12-13, R3: its
+    searches and model looks ran beside a render's): this process's run lock is held (the signal the scheduler and
+    the Stop and restart guards read; only looked at here, never taken), and the run is not merely waiting for the
+    operator's decision on its review (the production lease's "review" mark, _lease_review: that wait can last
+    until the next daily run, and nothing is being made in it). A lease that cannot be read counts as producing."""
+    if not run_lock.locked():
+        return False
+    try:
+        return not json.loads(db.get_setting("busy:" + PRODUCTION_LEASE) or "{}").get("review")
+    except Exception:  # noqa: BLE001 - not known to be idle
+        return True
+
+
+def check_waiting_photos(db, notify, run_active=lambda: False) -> list:
     """One pass of the intake photo check (src/intake_gate, 2026-12-13) over the topics that wait for it, whichever
     process put them there (a Telegram action, a run's worker, the command line), with the outcome said as one info
-    item. Under a busy lease, so a release is never installed in the middle of a search; never under the run lock."""
+    item. Under a busy lease, so a release is never installed in the middle of a search; never under the run lock.
+    No pass while `run_active` says a run is producing, and a pass under way stops at its next step."""
     from src import intake_gate
-    if not intake_gate.due(db):   # none waits, or each waits out a failed try (db.PHOTO_CHECK_BACKOFF)
+    if run_active() or not intake_gate.due(db):   # none waits, or each waits out a failed try (PHOTO_CHECK_BACKOFF)
         return []
     with busy_lease(db, "the intake photo check"):
-        settled = intake_gate.check_waiting(db)
+        settled = intake_gate.check_waiting(db, run_active)
     if settled:
         notifications.say(notify, "🖼 <b>Photo check</b>\n\n"
                           + "\n".join(f"• {html.escape(line)}" for line in intake_gate.result_lines(settled)[:12]),
@@ -8747,15 +8762,18 @@ def check_waiting_photos(db, notify) -> list:
     return settled
 
 
-def start_photo_checks(db, notify, stop: threading.Event | None = None) -> threading.Thread:
+def start_photo_checks(db, notify, stop: threading.Event | None = None, run_lock=None) -> threading.Thread:
     """The intake photo check's background job, in the process that runs the bot (daemon or bot-only): a thread of
-    its own, so neither a Telegram handler nor a scheduled run ever waits on a photo search."""
+    its own, so neither a Telegram handler nor a scheduled run ever waits on a photo search. With the process's
+    `run_lock` it waits while a run is producing (run_producing) and goes on within a poll of its end."""
+    run_active = (lambda: run_producing(db, run_lock)) if run_lock is not None else (lambda: False)
+
     stop = stop or threading.Event()
 
     def loop() -> None:
         while True:
             try:
-                check_waiting_photos(db, notify)
+                check_waiting_photos(db, notify, run_active)
             except Exception as e:  # noqa: BLE001 - the topics keep waiting; the next pass asks again
                 log.warning("The intake photo check did not finish: %s", e)
             if stop.wait(PHOTO_CHECK_POLL_SECONDS):
@@ -9485,7 +9503,7 @@ def main(argv=None) -> int:
                     log.debug("Review sweep failed: %s", e)
         threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
         start_account_rechecks(db)   # P-04: an old account check is checked again, never an alarm of its own
-        start_photo_checks(db, bot.notify)   # 2026-12-13: topics waiting for their intake photo check
+        start_photo_checks(db, bot.notify, run_lock=run_lock)   # 2026-12-13: topics waiting for their photo check
         from src.control import startup_dashboard_card, when_pools_counted
         # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card is
         # built again by this builder (its started line kept) once they are
@@ -10065,7 +10083,7 @@ def main(argv=None) -> int:
         scheduler.add_job(account_rechecks, "interval", minutes=RECHECK_POLL_MINUTES, max_instances=1, coalesce=True)
         # 2026-12-13: topics waiting for their intake photo check; a thread of its own, never a scheduler worker (a
         # first pass over a new database's whole bank takes over an hour) and never under run_lock
-        start_photo_checks(coordinator.db, bot.notify)
+        start_photo_checks(coordinator.db, bot.notify, run_lock=run_lock)
 
         def apply_updates() -> str:
             def work():

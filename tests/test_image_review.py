@@ -9,7 +9,6 @@ from src import image_review
 from src.credits import drop_images, load_credits, sheet_order, write_contact_sheet
 from src.llm import LLMError
 from src.telegram_images import review_digest
-from tests.made_up_rights import RIGHTS
 
 TOPIC = {"id": "kailasa", "title": "Kailasa Temple", "location": {"name": "Ellora", "country": "India"}}
 
@@ -19,7 +18,7 @@ def _pool(tmp_path, n, **extra):
     for i in range(1, n + 1):
         f = f"{i:02d}_commons.jpg"
         Image.new("RGB", (64, 48), (i * 10, 0, 0)).save(tmp_path / f)
-        imgs.append({**RIGHTS, "file": f, "title": f"File:Kailasa {i}.jpg", "license": "CC0"})
+        imgs.append({"file": f, "title": f"File:Kailasa {i}.jpg", "license": "CC0"})
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": False, "images": imgs, **extra}), encoding="utf-8")
     return imgs
 
@@ -110,7 +109,7 @@ def test_an_unchanged_pool_is_not_sent_again(monkeypatch, tmp_path):
     assert len(calls) == 1                                                          # no second vision call
     credits = load_credits(tmp_path)                                                # a refill adds a photo
     Image.new("RGB", (64, 48)).save(tmp_path / "09_commons.jpg")
-    credits["images"].append({**RIGHTS, "file": "09_commons.jpg", "title": "File:Kailasa 9.jpg", "license": "CC0"})
+    credits["images"].append({"file": "09_commons.jpg", "title": "File:Kailasa 9.jpg", "license": "CC0"})
     (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
     image_review.review_pool(TOPIC, tmp_path)
     assert len(calls) == 2                                                          # changed pool: reviewed

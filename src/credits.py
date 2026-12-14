@@ -1531,13 +1531,14 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     return bool(rec.get("license_url")) or bool(_PUBLIC_DOMAIN.match(licence.strip()))
 
 
-def rights_verified(rec: Dict[str, Any]) -> bool:
+def rights_verified(rec: dict[str, Any]) -> bool:
     """The whole test the run ledger puts to a photo's record before it writes "rights_status": "verified" (the
     release check asset_rights then passes; any other photo holds the video for the operator's rights check):
     rights_evidence_ok, and for a CC BY licence a title and a named author to credit. One rule in one place
-    (lander's ruling, review of 2026-12-13): the ledger and image_review.tier both call it, so readiness never
-    counts a photo whose video production could not approve (production run_trepanation_miracle_1793711111: 9 of 9
-    photos unverified, its review timed out)."""
+    (lander's ruling, review of 2026-12-13): the ledger and the intake photo check's count (asset_pipeline
+    .intake_photos) both call it, so a topic never joins the queue on photos whose video production could not
+    approve (production run_trepanation_miracle_1793711111: 9 of 9 photos unverified, its review timed out). A
+    render's own choice of photos does not ask it yet (R2-RIGHTS)."""
     if not rights_evidence_ok(rec):
         return False
     if str(rec.get("license", "")).strip().lower().startswith("cc by"):
@@ -1545,7 +1546,7 @@ def rights_verified(rec: Dict[str, Any]) -> bool:
     return True
 
 
-def licence_unchecked(rec: Dict[str, Any]) -> bool:
+def licence_unchecked(rec: dict[str, Any]) -> bool:
     """A licence taken from an index and never checked at the photo's own source: an Openverse record without
     license_verified_at. Part of rights_evidence_ok (2026-12-13: the ledger marked such a photo verified)."""
     return rec.get("provider") == "openverse" and not rec.get("license_verified_at")

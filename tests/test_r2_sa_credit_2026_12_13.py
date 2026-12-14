@@ -314,6 +314,29 @@ def test_a_drawing_with_a_faulty_credit_holds_the_carousel_only(drawing):
     assert release.blocking_checks({"checks": lines}, dry_run=False) == []
 
 
+def test_a_diagram_slide_nothing_credits_is_held_and_said_as_a_diagram(tmp_path):
+    """The review's F3, not fixed here (its own row): a slide showing one of the run's diagrams is held at its slot,
+    as on base. The review now says so before Approve, as a diagram and not "a photo", and the Reel is not held."""
+    from src.telegram_bot import _also_posted
+    slides, run_dir = _qf126._recorded_carousel(tmp_path, {"vault.jpg": VAULT})
+    poster = run_dir / "graphics" / "graphic_scale.jpg"
+    poster.parent.mkdir()
+    poster.write_bytes(b"poster")
+    records = json.loads((run_dir / "carousel" / "still_layout.json").read_text(encoding="utf-8"))
+    records["carousel_slide_01.jpg"]["recipe"].update(photo=str(poster), archetype="diagram")
+    (run_dir / "carousel" / "still_layout.json").write_text(json.dumps(records), encoding="utf-8")
+    (run_dir / "provenance.json").write_text(json.dumps({"assets": []}), encoding="utf-8")
+    with pytest.raises(carousel_text.CarouselCreditHold, match="cannot be read"):   # the slot, as on base
+        carousel_text.compose(PAYLOAD, [], slides)
+    seen = carousel_text.review(run_dir, PAYLOAD, [])
+    assert seen["fault"] == {"photo": "the picture of a diagram slide", "lacks": "no credit record", "more": 0}
+    (item,) = [i for i in _also_posted(*_posted(seen)) if "Carousel photo credits" in i]
+    assert item.startswith("⚠️ Carousel photo credits: the picture of a diagram slide: no credit record · the "
+                           "carousel is held at its slot, the Reel is not affected")
+    lines = release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir)
+    assert _line(lines, "carousel_credits")["held"] and release.blocking_checks({"checks": lines}) == []
+
+
 # ------------------------------------------------------------------ 2. the cover, TikTok and the photo card
 def _cover(run_dir, hero):
     (run_dir / "still_layout.json").write_text(json.dumps({"thumbnail_cover.jpg": {"recipe": {"hero": str(hero)}}}),

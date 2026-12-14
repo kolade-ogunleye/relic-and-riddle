@@ -217,6 +217,7 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
         carousel_credits,
         photo_credit,
         slide_photos,
+        slide_record,
     )
     shown = shown_slides(slides)
     if run_dir is None and shown:
@@ -268,11 +269,17 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
                  else "could not be read" if run_ledger(ledger_file.parent) is None
                  else f"does not hold {'that photo' if len(unread) == 1 else 'those photos'} with a licence")
         ask = "its licence asks" if len(unread) == 1 else "their licences ask"
+        # What the slide's own record calls the picture (a description only: it stays held). A diagram slide shows
+        # one of the run's graphics, whose poster nothing credits yet (review of 2026-12-13, F3: 3 of 3 dev decks
+        # with a diagram slide are held here, on base too; its fix needs the poster's lineage and is its own row).
+        diagrams = {p for slide in shown if (slide_record(slide) or {}).get("archetype") == "diagram"
+                    for p in slide_photos(slide)[:1]}
+        what = ["the picture of a diagram slide" if p in diagrams else _sheet_name(p) for p in unread]
         raise CarouselCreditHold(
             f"the credit record of {len(unread)} of its photos (credits.json beside the photo) cannot be read, and "
             f"the episode's provenance record {state}, so nothing says what credit {ask}", redraw=restore,
-            photo=_sheet_name(unread[0]), lacks="no credit record", more=len(unread) - 1,
-            said=f"The carousel shows {', '.join(dict.fromkeys(_sheet_name(p) for p in unread))}, whose credit "
+            photo=what[0], lacks="no credit record", more=len(unread) - 1,
+            said=f"The carousel shows {', '.join(dict.fromkeys(what))}, whose credit "
                  f"record cannot be read, and the episode's provenance record {state}, so nothing says what credit "
                  f"{ask}.")
     records = entries + from_ledger

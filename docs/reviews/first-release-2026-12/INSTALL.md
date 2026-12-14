@@ -29,8 +29,8 @@ holds commands and stop conditions only (the reasons are in appendix A), and sec
 | # | Do | Where | Stop if |
 |---|---|---|---|
 | 1 | Both domain controllers up and expected to stay up | Section 0 | It cannot be confirmed |
-| 2 | The third rehearsal is run (section 1; required, after rows 4 to 8 for its commit) and its result is filled in: the final commit, beside the `.env` copy, 0 failed, no `REAL STATE CHANGED` | Section 1; section 14, "The third rehearsal"; the gate of section 0 | It still reads `RESULT PENDING`, or it failed |
-| 3 | The release commit is the commit of that rehearsal, CI green, approved; `<operator-home>` is written down | Step 1 (section 4); section 0, the gate's item 3 | It is another commit; the path is not known |
+| 2 | The third rehearsal is run (section 1; required, after rows 4 to 8 for its commit) and its result is filled in: the final product code, beside the `.env` copy, 0 failed, no `REAL STATE CHANGED` | Section 1; section 14, "The third rehearsal"; the gate of section 0 | It still reads `RESULT PENDING`, or it failed |
+| 3 | The release commit is the commit of that rehearsal, or differs from it only under `tests/`, `docs/` and in `README.md` as section 14 ("The third rehearsal") records; CI green, approved; `<operator-home>` is written down | Step 1 (section 4); section 0, the gate's item 3 | It differs from the rehearsed commit in any other file (`git diff --stat fe785feb <release-commit>`); the path is not known |
 | 4 | Build the stage, copy it to the VM | Step 2 | The wheel count or a hash differs |
 | 5 | Fetch the commits, second worktree | Step 3 | `rev-parse` is not the commit |
 | 6 | Read-only checks, the session's variables, the record check, the route check | Step 4 | Free space low; a variable named in the listing; the record check short of `12000` and `2` |
@@ -53,7 +53,7 @@ holds commands and stop conditions only (the reasons are in appendix A), and sec
 | 18 | Read the `ready` line and the settings line | Step 11, the table at its end | `ready <previous-commit>`: row 25 |
 | 19 | The elevated window finishes by itself: new worker, probe | Step 12 | `new worker recorded: False`; a probe line not passed |
 | 20 | Health check | Section 7, first block | Not `exit 0` |
-| 21 | What the suite wrote: usage rows and files written during the suite | Section 7, second block | A usage row; a file outside `cache\` |
+| 21 | What the suite wrote: usage rows and files written during the suite | Section 7, second block | A usage row; a file outside `cache\` other than the two named in section 7 |
 | 22 | The table of checks, and `recheck_pd_bases.py` | Section 7 | Exit 1: decide those photos before any run |
 | 23 | The operator picks the first topic; the scheduler stays paused until he resumes it | Section 7 | |
 
@@ -119,8 +119,9 @@ So, before step 9 (and before the rehearsal's SSH session is opened):
 nothing else checks them, so check them here, before step 9:
 
 1. Section 14, "The third rehearsal": its first line no longer begins `RESULT PENDING`, and what replaced it
-   says 0 failed, no `REAL STATE CHANGED`, on the final commit, beside the `.env` copy.
-2. `<release-commit>` is known, and is the commit that rehearsal ran (step 1).
+   says 0 failed, no `REAL STATE CHANGED`, on the final product code, beside the `.env` copy.
+2. `<release-commit>` is known, and is the commit that rehearsal ran or differs from it only under `tests/`,
+   `docs/` and in `README.md`, as that section records (step 1).
 3. `<operator-home>` is known: the full path of `$HOME` in the operator's SSH session.
 
 If any of the three cannot be said, do not open the window.
@@ -396,8 +397,9 @@ slower: measured on the workstation, 1,327 s to 1,461 s on 120 test files (the b
 no longer normalises a path that is only read, unless its name could be the database's or a `.env` file's;
 what that gives back was not measured on a full run. So **plan on about 8 hours for the suite** (433 minutes
 and a tenth: about 480), **7 to 9 hours as the range, and 8 to 10 hours for the whole stop** (stop, files,
-install, suite, restart and probe: the rows above). The third rehearsal gives the figure for the final commit
-(section 14). For comparison, CI run 48339159203 ran the same suite as 18 shard jobs of 16.8 to 32.3 minutes
+install, suite, restart and probe: the rows above). The third rehearsal took 389 minutes (6 h 29 min) on the
+final product code, and the two full runs before it 366 and 493 minutes (section 14): the plan of about 8
+hours stays. For comparison, CI run 48339159203 ran the same suite as 18 shard jobs of 16.8 to 32.3 minutes
 each on 4 Linux workers, 414 minutes in all with set-up, and one full run on the development workstation took
 2 h 44 min.
 
@@ -1193,7 +1195,11 @@ $written | Where-Object { $_ -notlike 'cache\*' }
 "files written while the suite ran that git does not track: $($written.Count), of them outside cache\: $(@($written | Where-Object { $_ -notlike 'cache\*' }).Count)"
 ```
 
-- **Expect** `usage rows written while the suite ran: 0` and `... outside cache\: 0`. Both parts look only at
+- **Expect** `usage rows written while the suite ran: 0` and `... outside cache\: 2` (or `0`), the two being
+  `output\review\cards.jsonl` and `output\run_stone\cards.jsonl`: the third rehearsal showed that tests write
+  these two records of made-up cards into the tree's own `output` folder (section 14). No run has either name,
+  and nothing in the application lists a folder that holds only this file. They can stay, or be removed with
+  the pipeline stopped. Any other file outside `cache\` is a stop, as before. Both parts look only at
   the time between the two notes of step 11, when the pipeline was stopped: nothing but the update ran then, so
   the worker's own writes after the restart are not counted. Files git tracks are left out: the update's own
   checkout rewrites them inside that time (27 under `assets\` for this release).
@@ -1977,32 +1983,78 @@ and the workstation, both run) the four checks run as before. Expect one more sk
 four checks run there and the skip does not appear (so "two fewer skipped tests in the window than in a
 rehearsal", section 4's check of the photos, becomes three fewer). Either count is a pass.
 
-### The third rehearsal: the final commit, beside the `.env` copy (to follow)
+### The third rehearsal: the final product code, beside the `.env` copy (2026-12-14): passed
 
-**RESULT PENDING - TO BE FILLED IN BY THE LANDER, NOT YET RUN.** No window before this is filled in with a pass
-(section 0). Commit: `<the final commit of this branch; it is then <release-commit>>`; beside the copy of
-production's `.env`: `<yes expected>`; duration: `<minutes; about 480 expected, section 3>`; result:
-`<pass or fail, with the last pytest line; 0 failed and 0 errors expected>`; the settings line beside the
-summary: `<"settings: the code's defaults; .env was not read (present); set in the real environment: none" expected>`;
-skipped: `<number; 45 expected over SSH in a rehearsal tree without photos and without ruff (44 plus the link test, see above)>`; `REAL STATE CHANGED` in
-the output: `<absent expected>`; a test failed in `real_state_untouched`: `<none expected; else its name and the
-path it reached>`; `data\pipeline.db` in the rehearsal tree afterwards: `<absent expected>`; the `.env` copy
-after the run: `<unchanged expected: same size and time as before it>`; files written in the rehearsal tree
-outside `cache\` and `__pycache__`: `<none expected; else the list>`; the record:
-`<suite-junit.xml written, with its test count; suite.log whole, from its first line to the summary: both expected>`;
-the session's variables before the run: `<"setting names in the template: 208" and "... names: 0" expected>`;
-the two slowest tests and their seconds, from the `slowest 50 durations` list:
-`<the two observation tests of tests/test_brand_system_r4.py expected first, about 1,200 s and 900 s; the limit is 3,600 s>`;
-the two memory figures of `tests/test_qf136_r3_sweep.py`, if it failed: `<n/a expected>`.
+**PASSED on `fe785feb`: `16100 passed, 45 skipped, 7 warnings in 23339.86s (6:28:59)`, 0 failed, 0 errors, exit
+0, 389 minutes.** Run on the VM in `$HOME\relic-rehearsal`, 2026-12-14 08:05 to 14:34 UTC, four workers, beside
+the copy of production's `.env`.
+
+**The release commit is not `fe785feb` itself, by the operator's decision of 2026-12-14.** It is the head of
+this branch, which adds to `fe785feb` only: two test files (`82a098a4`, `c23aeab3`, below), this document and the
+README's test count. `git diff --stat fe785feb <release-commit>` lists nothing under `src/`, `scripts/` or
+`tools/`, and no setting: check it at step 1. The two changed test files were then run on the VM at `c23aeab3`
+(below). The whole suite has **not** run on the VM on the release commit itself; CI has (22 jobs).
+
+| What | Result |
+|---|---|
+| Commit | `fe785feb`, checked before the run; `git status` empty before and after |
+| The settings line beside the summary | `settings: the code's defaults; .env was not read (present); set in the real environment: none` |
+| The session's variables before the run | `setting names in the template: 208`; of them or of the `RELIC_`, `PIP_`, `PYTHON` and `PYTEST_` names set: 0 |
+| Skipped | 45, as expected over SSH |
+| `REAL STATE CHANGED`, `real_state_untouched`, `Real logs changed` in the output | Absent |
+| The `.env` copy | Same hash as production's before and after; its size and time unchanged (10,475 bytes, 2026-10-29) |
+| `data\pipeline.db` in the rehearsal tree | **Present, not absent as expected:** left there by the first rehearsal, before the guard existed. Its hash is the same before and after this run |
+| Files written in the tree outside `cache\` and `__pycache__` | **Two, not none:** `output\review\cards.jsonl` and `output\run_stone\cards.jsonl` (below) |
+| The record | `suite-junit.xml` written (16,145 tests, 0 failures, 0 errors, 45 skipped); `suite.log` whole, from `bringing up nodes...` to the summary |
+| The two slowest | The two observation tests of `tests/test_brand_system_r4.py`: 1,132 s (setup) and 996 s; the limit is 3,600 s. Third: the golden video test, 579 s |
+| `tests/test_qf136_r3_sweep.py` | Passed |
+
+**The two files written.** Tests that send a made-up review card through the bot's own code reach
+`card_ledger.record`, which appends the card's text to `cards.jsonl` in a folder of the tree's `output` folder
+named after the test's run (`review`, `run_stone`). The real-state guard watches the database, `data\host`, the
+logs and `.env`, not `output`, so nothing stopped it. In a window the suite will write the same two files in
+production's `output` folder. They hold test text only. No run has either name, and the places found where the
+application lists run folders (`control.py`, `retention.py`, `telegram_bot.py`) each ask for a file a real run
+has (covers, `provenance.json`, `carousel_plan.json`, `timings.json`), so a folder holding only `cards.jsonl`
+is not read there. Section 7 ("What the suite wrote") now
+expects these two and stops on any other. Making those tests write to a temporary folder is on the list for
+the second release. **Not checked:** the content of the two files on the VM (the one on the workstation holds
+three made-up review cards), and which test writes the first of them.
+
+**The full runs that led here** (all on the VM, beside the `.env` copy, the run block as written):
+
+| Run | Commit | Result | Minutes | What followed |
+|---|---|---|---|---|
+| 4 | `82dd5970` | 16,027 passed, 45 skipped, 0 failed, **1 error** | 366 | A thread a test left running reached the Telegram guard in a later test. Corrected before run 5; it has not come back in two full runs |
+| 5 | `eb0bfc4f` | **1 failed**, 16,070 passed, 45 skipped | 493 | `tests/test_cand15_followups_2026_12_07.py::test_review3_qf115_one_passing_error_then_the_count_replaces_counting`: a fault of the test, not of the bot (next paragraph) |
+| 6 | `fe785feb` | 16,100 passed, 45 skipped, 0 failed, 0 errors | 389 | This rehearsal |
+
+Between runs 5 and 6 the product code changed in three places, each reviewed and green on CI: a score's
+composed ending no longer empties the end of the music bed, a repair pass no longer shows a pinned picture
+twice, and a line's photo search no longer brings in a copy of a photo the video already has.
+
+**Run 5's failure and the two test commits.** At start-up the dashboard's count of ready photo sets can be
+drawn by two callers, the counter's own listener and the dashboard's wait. The test assumed one order; on a
+loaded machine the other order is as correct and the test's text check then fails. Reproduced on the
+workstation by forcing the order; the bot's behaviour is right in both. `82a098a4` and `c23aeab3` change two
+test files only: the count is now released by the test itself, not by a clock, and the test that asserted one
+order asserts both draws. The same test passed in run 6 without the change, which shows only that the order is
+a matter of timing. **Checked on the VM at `c23aeab3`, 2026-12-14:** `git diff --name-only fe785feb c23aeab3`
+lists `tests/test_cand15_followups_2026_12_07.py` and `tests/test_qf115_startup_pool_count.py` and nothing else;
+the two files, four workers, three times: `46 passed` each time (71, 59 and 61 s); the tree's database and the
+`.env` copy unchanged. What this does not show: the two files under the load of the whole suite on the VM. A
+cost of the change: if start-up ever truly hangs on the count, these tests fail after 600 s, not after 25.
+
+**What the template of this section asked for and is not answered above:** nothing; the two deviations from
+its expectations are the database that was already in the tree and the two files written.
 
 **How it is run (round 7).** The run block of section 1 as written: the session's variables are listed first;
 `PYTEST_ADDOPTS` carries `--junitxml` (to `$HOME\relic-rehearsal\suite-junit.xml`) and `--durations=50`; the
 suite's two output streams are joined by `cmd` and written by `Tee-Object` to `$HOME\relic-rehearsal\suite.log`.
 Both files are **outside the tree** (`$HOME\relic-rehearsal\tree`), so the suite's own checks of the tree and
 the listing below see nothing of them. It is the same construction as the window's step 11b, and this run is
-its first on the VM and over SSH: the record itself is one of the things the rehearsal shows. If the lander
-gives the two options on pytest's command line instead of in `PYTEST_ADDOPTS`, say so here; the files and their
-place stay the same, and the window's variable is then still untried on the VM.
+its first on the VM and over SSH: the record itself is one of the things the rehearsal shows. The lander gave
+the two options in `PYTEST_ADDOPTS`, as written, in every run since `82dd5970`.
 
 If it fails: the failing tests' names, and for each the setting name behind it if there is one, go here; no
 value of the copy is written down anywhere. A failure that names a setting would mean round 6's change does not

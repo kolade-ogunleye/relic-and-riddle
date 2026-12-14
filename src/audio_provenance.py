@@ -64,9 +64,11 @@ def sfx_rights(path):
     return record
 
 
-def record_bed(path, music, sfx=None):
+def record_bed(path, music, sfx=None, endings=None):
     """sfx: the effect files mixed into the bed (their rights records), so the bed's evidence
-    covers every sound in it, not only the music."""
+    covers every sound in it, not only the music.
+    endings: the composed endings the bed builder found in the music (AudioEngine.last_music_endings, 2026-12-13),
+    kept as "music_endings" when there are any, so the record says which part of each source the bed plays."""
     path = Path(path)
     sources = []
     for track in music.get("tracks", []):
@@ -89,6 +91,8 @@ def record_bed(path, music, sfx=None):
     record = {"path": str(path.resolve()), "sha256": sha256_file(path),
               "origin": music["source"], "sources": sources, "sound_effects": effects,
               "required_attribution": music.get("credit", "")}
+    if endings:
+        record["music_endings"] = list(endings)
     # The drone is synthesized locally. Provider music requires its own license evidence;
     # a paid text-to-speech account does not prove music clearance. An Eleven Music score is verified only by the
     # plan it was made on (QF-33 round 3): every source carries a plan proof that is a paid, licensed plan

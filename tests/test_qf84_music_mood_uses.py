@@ -295,7 +295,7 @@ def test_the_documentary_plans_first_and_a_resumed_one_keeps_its_held_music_line
     coordinator.audio_engine = SimpleNamespace(
         generate_narration=voice, get_duration=lambda p: 17.0, voice_quota=lambda: {"tier": "free"},
         generate_ambient_bed=lambda seconds, path, **k: path.write_bytes(b"drone"), last_sfx_sources=[],
-        last_provider="edge-tts", last_licensed=False)
+        last_music_endings=[], last_provider="edge-tts", last_licensed=False)
     coordinator._screen_photos = lambda topic: None
     coordinator._collect_findings = lambda *a, **k: None
     coordinator._alert = lambda *a, **k: None

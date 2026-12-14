@@ -592,6 +592,7 @@ class AudioEngine:
         self.voice = voice
         self.last_sfx_sources: List[Dict[str, Any]] = []
         self.last_whoosh_times: list[float] = []   # the transition whooshes of the last bed (s)
+        self.last_music_endings: list[dict[str, Any]] = []   # the composed endings found in the last bed's music
         self.rate = rate
         self.speed = 1.0  # set per narration (generate_narration): a long one is spoken slightly faster
         self.pitch = pitch
@@ -1365,6 +1366,50 @@ class AudioEngine:
             buf = np.vstack([buf[:-xfade_samples], tail, audio[xfade_samples:]])
         return buf[:target_samples].copy()
 
+    # A track's composed ending (2026-12-13). All six Eleven Music scores on disk fall 12 dB under their own median
+    # level 5.0-6.6 s before their end and never come back (-49 to -77 dB at the bed's end), and build up over their
+    # first 2-10 s; a score is only ~1 s longer than its bed, so the bed had no music under the last 3-4 s of
+    # narration and in the loop bridge (bridge at -47.9 to -70.0 LUFS; audio_dropout blocked 2 of the 6 runs).
+    COMPOSED_ENDING_STEP = 0.5   # s: the RMS step the track's level is read on
+    COMPOSED_ENDING_DB = 12.0    # a track whose last step is this far under its median level ends on a fade
+    SOUNDING_DB = 6.0            # the music counts as sounding within this of the median level
+
+    @classmethod
+    def _past_composed_ending(cls, audio: np.ndarray, need: int, sr: int,
+                              xfade_sec: float = 3.0) -> tuple[np.ndarray, dict[str, float] | None]:
+        """`audio` for a bed that takes its first `need` samples, with a composed ending that falls inside them
+        dropped, and what was done (None: nothing). The ending is found by measurement, whatever the source: the
+        track's last COMPOSED_ENDING_STEP is COMPOSED_ENDING_DB under the median step, and the ending is everything
+        after the last step within SOUNDING_DB of that median (a quiet intro or middle is never an ending: only what
+        follows the last sounding step is). The track then crossfades (as _loop_with_crossfade does, over
+        `xfade_sec`) into a loop of its sounding part, first sounding step to last, so the fill does not start on
+        the fade-in either (looped from sample 0 the music's last 2 s were still 9-20 dB under its median on 4 of
+        the 6 scores). A track with no such ending, or whose ending the bed does not reach, is returned as it is. With
+        under four crossfades of sounding music (_loop_with_crossfade shortens its crossfade below that) the track
+        is returned as it is too, with "trimmed_s" 0.0."""
+        step = int(cls.COMPOSED_ENDING_STEP * sr)
+        steps = len(audio) // step
+        if not steps:
+            return audio, None
+        level = np.sqrt(np.mean(np.square(audio[:steps * step].reshape(steps, -1), dtype=np.float64), axis=1))
+        median = float(np.median(level))
+        if not median > 0 or level[-1] >= median * 10 ** (-cls.COMPOSED_ENDING_DB / 20):
+            return audio, None
+        sounding = np.flatnonzero(level >= median * 10 ** (-cls.SOUNDING_DB / 20))
+        start, cut = int(sounding[0]) * step, (int(sounding[-1]) + 1) * step
+        if cut >= need:
+            return audio, None
+        xfade = int(xfade_sec * sr)
+        done = {"trimmed_s": 0.0, "ending_from_s": round(cut / sr, 2), "loop_from_s": round(start / sr, 2),
+                "loop_needs_s": 4 * xfade_sec}
+        if cut - start < 4 * xfade:
+            return audio, done
+        fill = cls._loop_with_crossfade(audio[start:cut], need - cut + xfade, xfade)
+        fade_out = np.linspace(1.0, 0.0, xfade)[:, None]
+        seam = audio[cut - xfade:cut] * fade_out + fill[:xfade] * (1.0 - fade_out)
+        done["trimmed_s"] = round((len(audio) - cut) / sr, 2)
+        return np.vstack([audio[:cut - xfade], seam, fill[xfade:]]), done
+
     @classmethod
     def _sequence_movements(cls, tracks_audio: List[np.ndarray], target_samples: int, sr: int, xfade_sec: float = 3.0) -> np.ndarray:
         """Sequences multiple musical movements with smooth 3-second overlap-add crossfades."""
@@ -1405,6 +1450,7 @@ class AudioEngine:
         the bed then has loop_seamless edges, so the music runs through the seam instead of fading out."""
         total = int(sr * duration)
         self.last_sfx_sources = []  # licensed effect recordings mixed into this bed
+        self.last_music_endings = []  # the composed endings found in this bed's music (_past_composed_ending)
         # A Reel that ends on the loop bridge loops its sound too: the seamless edges below, not a fade to silence.
         bridge = self.ends_on_loop_bridge(duration, end_card_at)
         loop_seamless = loop_seamless or bridge
@@ -1413,7 +1459,25 @@ class AudioEngine:
             valid_paths = [Path(music_path)]
 
         if valid_paths:
-            tracks_audio = [self._decode(p, sr) for p in valid_paths]
+            # Each track's composed ending is dropped where its part of the bed reaches it (_past_composed_ending):
+            # _sequence_movements takes one track's first `total` samples, or total // n + the 3 s crossfade of each
+            # of n movements, so any movement's fade-out would otherwise sound as a hole before the next (or at the
+            # bed's end). The bed's own designed edges below are unchanged.
+            need = total if len(valid_paths) == 1 else total // len(valid_paths) + int(3.0 * sr)
+            tracks_audio = []
+            for p in valid_paths:
+                audio, done = self._past_composed_ending(self._decode(p, sr), need, sr, xfade_sec=3.0)
+                tracks_audio.append(audio)
+                if done and done["trimmed_s"]:
+                    log.info("Music ending trimmed, by measurement: %s fades out from %.1f s, so its last %.1f s are "
+                             "dropped and the bed runs on into the track from %.1f s.", p.name, done["ending_from_s"],
+                             done["trimmed_s"], done["loop_from_s"])
+                elif done:
+                    log.info("Music ending kept: %s fades out from %.1f s, but its sounding part (from %.1f s) is "
+                             "under the %.0f s the crossfade loop needs. The bed is built as before.", p.name,
+                             done["ending_from_s"], done["loop_from_s"], done["loop_needs_s"])
+                if done:
+                    self.last_music_endings.append({"name": p.name, **done})
             bed = self._sequence_movements(tracks_audio, total, sr, xfade_sec=3.0).copy()
             rms = float(np.sqrt(np.mean(bed ** 2))) or 1.0
             bed *= self.MUSIC_RMS / rms

@@ -362,7 +362,7 @@ def mix_opening_bed(engine, music: dict, base_bed: Path, words: list[dict], soun
             music_path=music.get("path"), music_paths=music.get("paths"), sr=sample_rate,
             loop_seamless=loop_seamless, sound_plan=shifted_plan,
             end_card_at=voice_seconds + offset if end_card else None, scene_cuts=inputs["cuts"])
-        record_bed(out, music, sfx=engine.last_sfx_sources)
+        record_bed(out, music, sfx=engine.last_sfx_sources, endings=engine.last_music_endings)
         inputs["selected_sources"] = audio_source_inputs(out)
         checkpoint.complete("bed", inputs, [out, out.with_suffix(".wav.rights.json")])
     return out

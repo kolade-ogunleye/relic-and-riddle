@@ -127,7 +127,7 @@ def test_picture_holds_remix_the_saved_bed_before_render_without_new_music(tmp_p
     coord._check_cancel = lambda run_id: None
     coord._seed_bed_from_previous = lambda *a: None
     coord._render_approve_publish = render
-    coord.audio_engine = SimpleNamespace(generate_ambient_bed=generate, last_sfx_sources=[])
+    coord.audio_engine = SimpleNamespace(generate_ambient_bed=generate, last_sfx_sources=[], last_music_endings=[])
     selections = []   # QF-84: the reused bed's tracks are recorded for the run (the drone: none)
     coord.db = SimpleNamespace(record_music_selection=lambda run_id, rows: selections.append((run_id, rows)))
     checkpoints = SimpleNamespace(reusable=lambda *a: True,

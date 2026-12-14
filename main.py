@@ -1468,7 +1468,8 @@ class PipelineCoordinator:
                         cue_timestamps=cue_timestamps, sound_plan=plan, scene_cuts=doc_scene_cuts
                     )
                     from src.audio_provenance import record_bed
-                    record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources)
+                    record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources,
+                               endings=self.audio_engine.last_music_endings)
                     # Kept with the bed, so a resumed documentary restores its music line (a held one too) (QF-84)
                     doc_music_path.write_text(json.dumps(music, default=str, indent=2), encoding="utf-8")
                     bed_inputs["selected_sources"] = audio_source_inputs(bed_path)
@@ -3515,7 +3516,8 @@ class PipelineCoordinator:
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,
                                                   end_card_at=vo_dur if card else None, scene_cuts=scene_cuts)
             if bed_path.is_file():
-                record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources)
+                record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources,
+                           endings=self.audio_engine.last_music_endings)
                 music_path.write_text(json.dumps(music, default=str, indent=2), encoding="utf-8")
                 bed_inputs["selected_sources"] = audio_source_inputs(bed_path)
                 checkpoints.complete("bed", bed_inputs, [bed_path, music_path, plan_path,
@@ -3548,7 +3550,8 @@ class PipelineCoordinator:
                 sr=profile.audio_sample_rate, loop_seamless=profile.loop_seamless,
                 sound_plan=saved_plan, end_card_at=vo_dur if card else None,
                 scene_cuts=actual_cuts)
-            record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources)
+            record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources,
+                       endings=self.audio_engine.last_music_endings)
             scene_cuts = actual_cuts
             bed_inputs["scene_cuts"] = actual_cuts
             bed_inputs["selected_sources"] = audio_source_inputs(bed_path)

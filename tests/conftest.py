@@ -22,10 +22,12 @@ _TEMPLATE = ROOT / ".env.example"
 SETTINGS_FROM_THE_ENVIRONMENT = sorted(
     set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", _TEMPLATE.read_text(encoding="utf-8"), re.MULTILINE))
     & set(os.environ)) if _TEMPLATE.is_file() else []
-# TEST ONLY (2026-12-13): the intake photo check is off for the session, and for the child processes its tests start
-# (they inherit this). The suite's files seed topics with no photo sets and expect them queued; with the check on
-# every one would wait as "checking" for a search of the real sources. tests/test_intake_gate.py turns it on.
-os.environ["INTAKE_PHOTO_CHECK"] = "false"
+# TEST ONLY (2026-12-13, review round 1): the intake photo check stays ON for the whole session and its child
+# processes; only its ANSWER is given here (asset_pipeline.intake_ready says "ready" at once). The suite's files seed
+# topics with no photo sets and expect them queued: each now goes checking -> settle_ready -> queued through the real
+# gate. tests/test_intake_gate.py removes this name and builds real sets.
+os.environ["RELIC_TEST_INTAKE_READY"] = "1"
+os.environ.pop("INTAKE_PHOTO_CHECK", None)
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402

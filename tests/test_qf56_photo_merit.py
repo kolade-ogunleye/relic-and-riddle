@@ -11,6 +11,7 @@ from PIL import Image, ImageFilter
 
 from src import image_review
 from src.credits import load_credits, save_credits
+from tests.made_up_rights import RIGHTS
 
 
 def make_pool(root, count=25):
@@ -19,7 +20,7 @@ def make_pool(root, count=25):
         path = root / f"{index:02d}.jpg"
         pixels = np.random.default_rng(index).integers(0, 256, (800, 900, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(path, quality=95)
-        records.append({"file": path.name, "title": f"File:Artifact {index}", "artist": f"Author {index}",
+        records.append({**RIGHTS, "file": path.name, "title": f"File:Artifact {index}", "artist": f"Author {index}",
                         "shot_class": ("wide", "interior", "detail")[index % 3]})
     save_credits(root, {"images": records, "reviewed": False})
     return records
@@ -58,7 +59,7 @@ def test_every_photo_reviewed_in_twelve_image_batches_at_768(monkeypatch, tmp_pa
 
 def test_original_precedes_higher_relevance_reconstruction():
     def record(name, depiction, quality, relevance):
-        return {"file": name, "relevance": relevance, "vision_review": {
+        return {**RIGHTS, "file": name, "relevance": relevance, "vision_review": {
             "shows_topic": "yes", "usable": True, "safe": True, "quality": quality, "depiction": depiction}}
     reconstruction = record("reconstruction.jpg", "reconstruction", 5, 1000)
     original = record("fragment.jpg", "original", 3, 1)

@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from src import brand
 from src import photo_fitness as pf
+from tests.made_up_rights import RIGHTS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -697,9 +698,9 @@ def test_the_cover_penalty_never_promotes_a_less_relevant_photograph(tmp_path):
     other = save(tmp_path, "02_commons.png", with_subject(ground(2400, 1600, grain=8), 0.5, 0.62, 0.22))  # fills
 
     def credits(second_shows):
-        imgs = [{"file": "01_commons.png", "license": "CC BY-SA 4.0", "relevance": 9,
+        imgs = [{**RIGHTS, "file": "01_commons.png", "relevance": 9,
                  "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}},
-                {"file": "02_commons.png", "license": "CC BY-SA 4.0", "relevance": 9,
+                {**RIGHTS, "file": "02_commons.png", "relevance": 9,
                  "vision_review": {"shows_topic": second_shows, "usable": True, "safe": True}}]
         (tmp_path / "credits.json").write_text(_json.dumps({"images": imgs}), encoding="utf-8")
 

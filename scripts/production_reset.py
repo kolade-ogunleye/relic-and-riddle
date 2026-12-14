@@ -9,8 +9,9 @@ Without --apply it only lists what it would do. With --apply, in this order, and
   3. database: keeps only the kept run (its row number becomes 1), its approval, its real publications
      (simulated / dry-run receipts dropped), its bookings, its findings, the usage and audit rows tied to it
      (operator's choice: the others are deleted, which resets the spending caps), and the operator settings;
-     every other topic goes back to "queued" with its priority; alerts, improvement proposals and job history
-     are cleared; id counters restart after the rows kept; VACUUM;
+     every other topic goes back to the queue's entry status with its priority ("checking" while the intake
+     photo check is on: the bot's background check then admits each whose photo set is ready); alerts,
+     improvement proposals and job history are cleared; id counters restart after the rows kept; VACUUM;
   4. files: every other output/ run folder, archive/validation, docs/issues, old logs, publication locks of
      deleted runs and Python caches move into the snapshot. Topic photos, fact sheets, music, sound effects,
      caches (operator's choice) and .env are not touched.

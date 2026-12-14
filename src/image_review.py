@@ -158,11 +158,11 @@ TIER_LABELS = {"topic": "Topic", "kept": "Kept by you", "context": "Context", "u
 def tier(img: Dict[str, Any]) -> str:
     """topic | kept | context | unchecked | weak, from the photo's vision verdict and the operator's keep. A
     public-domain photo with no worldwide basis is weak whatever was decided: a video may not use it (QF-57). So is
-    one whose licence was never checked at its source (credits.licence_unchecked, 2026-12-13): the render's ledger
-    refuses it by that same function, and readiness counted it."""
-    from .credits import licence_unchecked
+    any photo the run ledger would not record as rights-verified (credits.rights_verified, the ledger's own test,
+    2026-12-13): readiness counted photos whose video the release check then held."""
+    from .credits import rights_verified
     from .image_rights import rights_held
-    if rights_held(img) or licence_unchecked(img):
+    if rights_held(img) or not rights_verified(img):
         return "weak"
     if img.get("operator_keep") is True:
         return "kept"

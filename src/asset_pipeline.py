@@ -7,14 +7,18 @@ own approval or rejection always stands. Used before each run and nightly for th
 """
 
 import logging
+import os
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
 from .credits import (
+    FETCH_FAILED_EXIT,
     NO_SEARCH_TERMS_EXIT,
     PHOTO_RECORD_ERRORS,
     POOL_BUSY_EXIT,
@@ -68,6 +72,10 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
                 + "; upload photos or widen its image queries")
     r = readiness(images, bool(credits.get("reviewed")))
     text = readiness_text(images)
+    from .credits import rights_verified
+    unverified = sum(1 for image in images if not rights_verified(image))
+    if unverified and not r["ready"]:   # 2026-12-13: readiness counts what the release check's rights rule passes
+        text += f"; {unverified} photos' licences are not verified yet"
     if r["ready"]:
         return "ready: " + text
     if r["pending"]:
@@ -81,8 +89,7 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
 
 # 2026-12-13: a topic with no entry in image_queries.json is never searched; its pool read "the fetch found nothing
 # new", as if a search had come back empty (8 shipped topics, development and production). Said as it is.
-NO_SEARCH_TERMS = ("no photos: no search terms. It has no entry in image_queries.json, so no source was searched; "
-                   "upload photos or add its image queries")
+NO_SEARCH_TERMS = "no photos: it has no image search terms yet, so nothing was searched · upload photos"
 
 
 def has_search_terms(topic_id: str) -> bool:
@@ -93,36 +100,93 @@ def has_search_terms(topic_id: str) -> bool:
     return bool(read_queries(TOPICS_DIR / "image_queries.json").get(topic_id))
 
 
-def clean_shortfall(topic_id: str, assets_dir: Optional[Path] = None) -> str:
-    """For the intake photo check only (operator addition 2026-12-13: the gate must not pass a set on flawed
-    photos): "" when the set has required_photos() usable photos with no recorded flaw, else the reason, with how
-    many clean ones there are and how many are needed. A flaw is one the run's own screen recorded and could not
-    crop away (beat_images.recorded_flaws); a render keeps such a photo when the set would otherwise be thin
-    (development log 2026-12-13 16:25: "foreign object along an edge: railing; kept, too few photos otherwise").
-    pool_ready, and what a render does with a set that is ready, are unchanged."""
-    from .beat_images import recorded_flaws
-    from .image_review import required_photos, usable_photos
+# ------------------------------------------------------------------ the intake photo check's questions (2026-12-13)
+INTAKE_SCREEN_MAX = 24   # photos one probe has the picture screen look at (image_review.MAX_PHOTOS, a set's size);
+#                          the rest are looked at by the next probe (each look is cached beside the photo)
+TEST_ANSWER_ENV = "RELIC_TEST_INTAKE_READY"   # TEST ONLY (tests/conftest.py): intake_ready answers yes, so the suite
+#                          and its child processes run with the gate on without a photo set for every seeded topic
+_unasked = threading.local()
+
+
+@contextmanager
+def noting_unasked():
+    """Collects, for the caller's thread, what could not be asked while a set was being made ready (could_not_ask):
+    the intake photo check parks a topic on an answer only, never on these."""
+    notes: List[str] = []
+    before, _unasked.notes = getattr(_unasked, "notes", None), notes
+    try:
+        yield notes
+    finally:
+        _unasked.notes = before
+
+
+def could_not_ask(what: str) -> None:
+    notes = getattr(_unasked, "notes", None)
+    if notes is not None and what not in notes:
+        notes.append(what)
+
+
+def intake_state(topic_id: str, assets_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """The intake photo check's one rule for a set as it stands (a local read: no search, no model, nothing
+    written): {"ready", "reason", "unscreened", "unchecked"}. Ready when the render's rule passes (pool_ready, which
+    counts only rights-verified photos) AND required_photos() of its usable photos are clean by the picture
+    screen's own record (beat_images.screen_states): a render keeps a flawed photo when the set is thin ("kept, too
+    few photos otherwise", development log 2026-12-13 16:25), and intake must not count it, nor one nobody has
+    screened. "unscreened" names the usable photos with no current screen verdict (the check screens them, then
+    asks again); "unchecked" counts photos the review has not looked at, when that is why the set is short. What a
+    render does with a set that is ready is unchanged."""
+    from .beat_images import screen_states
+    from .image_review import readiness, required_photos, usable_photos
     folder = (assets_dir or ASSETS_DIR) / topic_id
-    usable = usable_photos(_load_pool(folder).get("images", []))
-    flaws = recorded_flaws(folder, [image.get("file") for image in usable])
-    clean, need = len(usable) - len(flaws), required_photos()
+    credits = _load_pool(folder)
+    images, need = credits.get("images", []), required_photos()
+    r = readiness(images, bool(credits.get("reviewed")), need=need)
+    if not r["ready"]:
+        held = credits.get("reviewed_by") == "operator" and not credits.get("reviewed")   # a decision, not a gap
+        return {"ready": False, "reason": not_ready_reason(topic_id, assets_dir), "unscreened": [],
+                "unchecked": 0 if held else int(r["unchecked"])}
+    usable = usable_photos(images)
+    states = screen_states(folder, [image.get("file") for image in usable])
+    flaws = {name: why for name, why in states.items() if why}
+    unscreened = [name for name, why in states.items() if why is None]
+    clean = len(usable) - len(flaws) - len(unscreened)
     if clean >= need:
-        return ""
-    kinds = sorted({why.split(":")[0] for why in flaws.values()})
-    return (f"{clean} clean photos of {need} needed: {len(flaws)} of its {len(usable)} usable photos carry "
-            f"{' or '.join(kinds)}, which a video shows only for want of others")
+        return {"ready": True, "reason": "", "unscreened": unscreened, "unchecked": 0}
+    said = f"{clean} clean photos of {need} needed"
+    if flaws:
+        kinds = sorted({why.split(":")[0] for why in flaws.values()})
+        said += (f": {len(flaws)} of its {len(usable)} usable photos carry {' or '.join(kinds)}, which a video "
+                 "shows only for want of others")
+    if unscreened:
+        said += f"; {len(unscreened)} not yet screened for burned-in text"
+    return {"ready": False, "reason": said, "unscreened": unscreened, "unchecked": 0}
 
 
 def intake_ready(topic_id: str, assets_dir: Optional[Path] = None) -> bool:
-    """The intake photo check's one question of a set as it stands: ready by the render's rule (pool_ready) on
-    photos with no recorded flaw (clean_shortfall)."""
-    return pool_ready(topic_id, assets_dir) and not clean_shortfall(topic_id, assets_dir)
+    """intake_state's answer alone."""
+    if os.environ.get(TEST_ANSWER_ENV) == "1":
+        return True
+    return bool(intake_state(topic_id, assets_dir)["ready"])
 
 
 def intake_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
-    """Why intake_ready said no: the render's own reason, or the clean-photo count for a set it would pass."""
-    return clean_shortfall(topic_id, assets_dir) if pool_ready(topic_id, assets_dir) else not_ready_reason(
-        topic_id, assets_dir)
+    """Why intake_ready said no, in intake_state's words."""
+    return str(intake_state(topic_id, assets_dir)["reason"])
+
+
+def screen_for_intake(topic: Dict[str, Any], names: List[str], assets_dir: Optional[Path] = None) -> int:
+    """Has the run's own picture screen (beat_images.without_burned_in_text, the function a render calls) look at
+    up to INTAKE_SCREEN_MAX of the photos named, so the clean-photo rule has a record to read (lander's ruling,
+    review of 2026-12-13: a set nobody screened passed silently). Each look is cached beside the photo by its hash,
+    so the render that follows does not pay for it again. Returns how many photos were handed to the screen. A
+    screen that could not run leaves them unscreened: the caller reads the record again and waits."""
+    from .beat_images import without_burned_in_text
+    folder = (assets_dir or ASSETS_DIR) / topic["id"]
+    photos = [folder / str(name) for name in names[:INTAKE_SCREEN_MAX]]
+    if photos:
+        log.info("Photo check for %s: screening %d photo(s) for burned-in text.", topic["id"], len(photos))
+        without_burned_in_text(photos, topic.get("title", ""), 0)
+    return len(photos)
 
 
 FETCH_SHORT_EXIT = 2      # scripts/fetch_commons_images.py: a topic ended short of images (not a crash)
@@ -142,6 +206,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
         done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True)
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
+        could_not_ask("the photo search timed out")
         return True
     out = str(getattr(done, "stdout", "") or "")
     for line in out.splitlines():   # the pool fetch's museum summary (src/museum_sources.FetchSession.summary)
@@ -149,7 +214,12 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
             log.info("%s", line.strip())
     if done.returncode:
         meaning = {FETCH_SHORT_EXIT: " (short of images)", NO_SEARCH_TERMS_EXIT: " (no image search terms)",
-                   POOL_BUSY_EXIT: " (the photo set was busy)"}.get(done.returncode, "")
+                   POOL_BUSY_EXIT: " (the photo set was busy)",
+                   FETCH_FAILED_EXIT: " (a source did not answer)"}.get(done.returncode, "")
+        if done.returncode == FETCH_FAILED_EXIT:
+            could_not_ask("the photo search failed: a source did not answer")
+        elif done.returncode not in (FETCH_SHORT_EXIT, NO_SEARCH_TERMS_EXIT, POOL_BUSY_EXIT):
+            could_not_ask("the photo search stopped with an error")
         tail = "\n".join(out.strip().splitlines()[-FETCH_TAIL_LINES:])
         err = (done.stderr or "").strip()
         log.warning("Fetching photos for %s ended with exit %s%s. Its last output:\n%s%s", tid, done.returncode,
@@ -284,6 +354,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             else:
                 credits = _load_pool(folder)
         summary = review_pool(topic, folder)
+        if summary["status"] in ("review unavailable", "photo set changed during the review; not applied"):
+            could_not_ask("the photo review was unavailable")
         log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],
                  not_ready_reason(tid, assets_dir))
         credits = _load_pool(folder)

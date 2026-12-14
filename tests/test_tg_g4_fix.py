@@ -13,6 +13,7 @@ import pytest
 from src import config, control
 from src.credits import load_credits
 from src.telegram_images import topic_ref
+from tests.made_up_rights import RIGHTS
 
 PHOTOS = 9   # config.MIN_SCENE_IMAGES: an approvable set
 
@@ -42,7 +43,7 @@ def _pool(directory, *, reviewed=False, verdict=None, extra=None):
     images = []
     for n in range(1, PHOTOS + 1):
         (directory / f"{n:02d}_commons.jpg").write_bytes(_jpeg(n * 20))
-        images.append({"file": f"{n:02d}_commons.jpg", "title": f"Photo {n}", "license": "CC0",
+        images.append({**RIGHTS, "file": f"{n:02d}_commons.jpg", "title": f"Photo {n}", "license": "CC0",
                        "source_url": f"https://example.org/{n}", "vision_review": verdict or _verdict()})
     record = {"reviewed": reviewed, "images": images, **(extra or {})}
     (directory / "credits.json").write_text(json.dumps(record), encoding="utf-8")
@@ -243,15 +244,16 @@ def test_s1_2_supported_legacy_shapes_stay_readable(tmp_path):
     (folder / "a.jpg").write_bytes(_jpeg(1))
     (folder / "b.jpg").write_bytes(_jpeg(2))
     (folder / "credits.json").write_text(json.dumps([
-        {"file": "a.jpg", "vision_review": {"reason": "no verdict returned", "kept": False}},
-        {"file": "b.jpg", "vision_review": {"shows_topic": "yes", "reason": "older verdict"}}]), encoding="utf-8")
+        {**RIGHTS, "file": "a.jpg", "vision_review": {"reason": "no verdict returned", "kept": False}},
+        {**RIGHTS, "file": "b.jpg", "vision_review": {"shows_topic": "yes", "reason": "older verdict"}}]),
+        encoding="utf-8")
     from src.image_review import tier
     record = load_credits(folder)
     assert record["reviewed"] is False and [tier(i) for i in record["images"]] == ["unchecked", "weak"]
 
 
 # ---------------------------------------------------------------- S1-3: a drop checks before it deletes
-@pytest.mark.parametrize("history", [None, "earlier", {"file": "x.jpg"}])
+@pytest.mark.parametrize("history", [None, "earlier", {**RIGHTS, "file": "x.jpg"}])
 def test_s1_3_drop_with_damaged_history_deletes_nothing(db, tmp_path, monkeypatch, history):
     topic = db.list_all_topics()[0]
     assets = tmp_path / "assets"

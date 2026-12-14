@@ -37,7 +37,7 @@ def test_preview_changes_nothing_and_apply_preserves_live_state_and_spend(tmp_pa
         assert conn.execute("SELECT SUM(cost_usd) FROM llm_usage").fetchone()[0] == 1.25
         assert conn.execute("SELECT value FROM settings WHERE key='telegram_offset'").fetchone()[0] == "123"
         topic = conn.execute("SELECT status,last_run_id FROM topics").fetchone()
-        assert tuple(topic) == ("queued", None)
+        assert tuple(topic) == ("checking", None)   # 2026-12-13: back through the intake photo check
     archive = __import__("pathlib").Path(result["archive"])
     assert (archive / "validation_1" / "release_report.json").is_file()
     with sqlite3.connect(archive / "pipeline.db") as backup:

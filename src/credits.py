@@ -1240,12 +1240,10 @@ def generate_provenance_ledger(
         # Identical credit records may occur in both run-local and topic credits.
         matches = list({json.dumps(c, sort_keys=True): c for c in matches}.values())
         rec = matches[0] if len(matches) == 1 else {}
-        rights_known = rights_evidence_ok(rec)
+        rights_known = rights_verified(rec)
         requires_attribution = rec.get("attribution_required")
         if str(rec.get("license", "")).strip().lower().startswith("cc by"):
             requires_attribution = True
-            rights_known = rights_known and bool(rec.get("title") and rec.get("artist") and
-                                                  rec["artist"].strip().lower() != "unknown")
         original_drawing = False
         embedded_rights_verified = False
         from .lineage import sidecar
@@ -1533,12 +1531,23 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     return bool(rec.get("license_url")) or bool(_PUBLIC_DOMAIN.match(licence.strip()))
 
 
+def rights_verified(rec: Dict[str, Any]) -> bool:
+    """The whole test the run ledger puts to a photo's record before it writes "rights_status": "verified" (the
+    release check asset_rights then passes; any other photo holds the video for the operator's rights check):
+    rights_evidence_ok, and for a CC BY licence a title and a named author to credit. One rule in one place
+    (lander's ruling, review of 2026-12-13): the ledger and image_review.tier both call it, so readiness never
+    counts a photo whose video production could not approve (production run_trepanation_miracle_1793711111: 9 of 9
+    photos unverified, its review timed out)."""
+    if not rights_evidence_ok(rec):
+        return False
+    if str(rec.get("license", "")).strip().lower().startswith("cc by"):
+        return bool(rec.get("title") and str(rec.get("artist") or "").strip().lower() not in ("", "unknown"))
+    return True
+
+
 def licence_unchecked(rec: Dict[str, Any]) -> bool:
     """A licence taken from an index and never checked at the photo's own source: an Openverse record without
-    license_verified_at. One rule in one place (2026-12-13): the render's ledger refuses such a photo
-    (rights_evidence_ok, its "rights_status"; the release check asset_rights then holds the video), and
-    image_review.tier asks the same question, so readiness never counts it. Readiness counted all 13 photos of one
-    development pool and 27 in three pools of the production sample that the ledger refuses for this."""
+    license_verified_at. Part of rights_evidence_ok (2026-12-13: the ledger marked such a photo verified)."""
     return rec.get("provider") == "openverse" and not rec.get("license_verified_at")
 
 
@@ -1592,8 +1601,22 @@ def load_credits(topic_dir: Path, *, include_missing: bool = False) -> Dict[str,
     if problem:
         raise ValueError(problem)
     data.setdefault("reviewed", False)
+    _without_tracking(data)
     if not include_missing:
         data["images"] = _present_images(topic_dir, data["images"])
+    return data
+
+
+def _without_tracking(data: Any) -> Any:
+    """`data` (a pool's record) with strip_tracking applied to every stored source link, in place. On every read
+    and every write (review of 2026-12-13: links stored before the fetchers stripped them kept a parameter that
+    identifies the caller), so no credit, ledger or card ever carries one and a record loses it for good the next
+    time it is saved. The value is never logged."""
+    if isinstance(data, dict):
+        for key in ("images", "rejected_by_review", "diversity_reserve"):
+            for row in data.get(key) or []:
+                if isinstance(row, dict) and isinstance(row.get("source_url"), str) and "utm_" in row["source_url"]:
+                    row["source_url"] = strip_tracking(row["source_url"])
     return data
 
 
@@ -1738,6 +1761,8 @@ POOL_BUSY_EXIT = 75
 # scripts/fetch_commons_images.py: the topic it was asked for has no image search terms (no entry in
 # image_queries.json), so no source was asked. It printed "skipping" and exited 0, and the pool then read "the fetch
 # found nothing new" for a topic never searched (audit 2026-12-13: 8 shipped topics on development and production).
+FETCH_FAILED_EXIT = 4   # scripts/fetch_commons_images.py: the named topic's search failed at a source (2026-12-13:
+#                         it exited 2, "short of images", and the intake photo check read a failure as an answer)
 NO_SEARCH_TERMS_EXIT = 3
 
 
@@ -1785,7 +1810,7 @@ def save_credits(topic_dir: Path, data: Dict[str, Any]) -> None:
     assets/<topic>/credits.json (QF-111: production's rewritten copies made the deployer refuse releases). A folder
     outside the checkout (a run's, a test's) is written in place."""
     from . import host_state
-    host_state.write_json(topic_dir / CREDITS_FILE, _with_offline_rows(Path(topic_dir), data))
+    host_state.write_json(topic_dir / CREDITS_FILE, _without_tracking(_with_offline_rows(Path(topic_dir), data)))
 
 
 def _with_offline_rows(topic_dir: Path, data: Any) -> Any:

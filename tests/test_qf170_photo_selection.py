@@ -23,6 +23,7 @@ def pictures(db, tmp_path):
         name = f"tile-{i + 1}.png"
         Image.new("RGB", (48, 36), (i * 24, 30, 90)).save(directory / name)
         rows.append({"file": name, "title": f"Tile {i + 1}", "license": "CC BY 4.0",
+                     "license_url": "https://creativecommons.org/licenses/by/4.0/",
                      "source_url": f"https://example.org/photo/{i}", "artist": "Archive",
                      "vision_review": {"reason": "awaiting a closer look"},
                      "field_from_older_release": {"position": i}})

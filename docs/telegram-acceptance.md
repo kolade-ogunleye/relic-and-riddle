@@ -82,15 +82,24 @@ requeued, made or published since keeps that state (QF-193). Music deletion
 does not claim to be undoable. Hidden implementation callbacks are not a second public command menu.
 
 The intake photo check (2026-12-13): a topic joins the queue only once its photo set passes the render's own
-readiness rule on photos with no recorded flaw. Every way in (the shipped bank, an approved idea, `/add`, a UNESCO
-add, `/queue requeue`, `/queue bump` of a set-aside topic, `/queue undo` of a drop, a topic a run gives back) puts
-the topic under "Checking photos" on the Queue card; a background job of the bot's process asks the sources and
-reviews what it finds, and the topic is then queued, or listed under "Needs photos" with the reason. A topic whose
-set is ready as it stands is queued at once. A parked topic is never picked, counted as queued or rendered, and is
-never deleted: `/queue check N` checks it again, and so does adding a photo to it (`/photos N upload`) or approving
-its set. Topics queued before the check existed stay queued until you send `/queue check`, which sets aside those
-whose set is not ready, each with its reason; `/queue undo` puts them back as they were. Each queue row states its
-photo state ("No photos · no search terms", "No photos yet · not searched"); none says "Script Ready".
+readiness rule, counted on photos whose rights the release check would pass and that the picture screen found
+clean. Every way in (the shipped bank, an approved idea, `/add`, a UNESCO add, `/queue requeue`, `/queue bump` of a
+set-aside topic, `/queue undo` of a drop) puts the topic under "Checking photos" on the Queue card; one background
+job of the bot's process asks the sources, reviews and screens what it finds, one topic at a time, and the topic is
+then queued, or listed under "Needs photos" with the reason. A topic whose set is ready and screened as it stands
+is queued at once. A topic a run gives back (an outage, an interrupt, a deadline, a stale review, "not posted") is
+not a new entry: it returns to the queue as it was, with no check, and Try again works on it.
+
+Only a completed check parks a topic. When a search failed or timed out, or the review or the screen was
+unavailable, the topic stays under "Checking photos" saying "could not check photos yet: <what>", and is tried
+again after 15 minutes, 1 hour, 6 hours, then daily; `/queue check N` tries it at once. A parked topic is never
+picked, counted as queued or rendered, and is never deleted. It is not searched again by itself: `/queue check N`
+checks it again, and so does adding a photo to it (`/photos N upload`) or approving its set. Topics queued before
+the check existed stay queued until you send `/queue check`, which sets aside those whose set is not ready, each
+with its reason (a set nobody screened yet waits under "Checking photos" instead); `/queue undo` puts them back as
+they were. Each queue row states its photo state ("No photos · no search terms", "No photos yet · not searched");
+none says "Script Ready". With nothing queued, the Queue card, Status and the "No topic is ready to render" item say
+how many topics need photos and how many are being checked.
 Offline tests do not claim to have exercised paid generation or publication.
 
 ## Remaining production gates

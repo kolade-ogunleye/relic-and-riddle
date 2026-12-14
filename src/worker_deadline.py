@@ -81,14 +81,12 @@ def requeue_topic(db, run: dict[str, Any]) -> bool:
     run the Reel may already be scheduled or posted when its documentary stops, and that topic stays as it is."""
     if not run.get("topic_id"):
         return False
-    from .db import entry_status   # a way into the queue: through the gate (2026-12-13)
+    from .db import returned_status   # a run gives its topic back: not an intake (2026-12-13)
     with db._conn() as conn:
         back = bool(conn.execute("UPDATE topics SET status = ?, updated_at = ? WHERE id = ? AND "
                                  "status = 'in_production' AND last_run_id = ?",
-                                 (entry_status(), datetime.now(UTC).isoformat(), run["topic_id"],
-                                  run["run_id"])).rowcount)
-    if back:
-        db.settle_ready([run["topic_id"]])
+                                 (returned_status(conn, run["topic_id"]), datetime.now(UTC).isoformat(),
+                                  run["topic_id"], run["run_id"])).rowcount)
     return back
 
 

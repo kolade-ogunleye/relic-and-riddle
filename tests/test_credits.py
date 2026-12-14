@@ -6,6 +6,7 @@ from PIL import Image
 
 from src.credits import caption_credit_line, license_allowed, load_credits, normalize, save_credits
 from src.visual_engine import MissingAssetsError, VisualEngine
+from tests.made_up_rights import RIGHTS
 
 
 @pytest.mark.parametrize("name, sa, ok", [
@@ -46,7 +47,8 @@ def _topic_dir(tmp_path, n=6, reviewed=False, credited=None, verdict="yes"):
     Image.new("RGB", (40, 40)).save(d / "contact_sheet.jpg")
     files = [f"{i:02d}_commons.jpg" for i in range(n if credited is None else credited)]
     seen = {"shows_topic": verdict, "usable": True, "safe": True} if verdict else {}
-    save_credits(d, {"reviewed": reviewed, "images": [{"file": f, "title": f, "vision_review": seen} for f in files]})
+    save_credits(d, {"reviewed": reviewed,
+                     "images": [{**RIGHTS, "file": f, "title": f, "vision_review": seen} for f in files]})
     return d
 
 
@@ -73,8 +75,8 @@ def test_load_credits_drops_deleted_files_and_reads_legacy_list(tmp_path):
     d = _topic_dir(tmp_path, n=6, reviewed=True)
     (d / "00_commons.jpg").unlink()
     assert len(load_credits(d)["images"]) == 5
-    (d / "credits.json").write_text(json.dumps([{"file": "01_commons.jpg"}]), encoding="utf-8")
-    assert load_credits(d) == {"reviewed": False, "images": [{"file": "01_commons.jpg"}]}
+    (d / "credits.json").write_text(json.dumps([{**RIGHTS, "file": "01_commons.jpg"}]), encoding="utf-8")
+    assert load_credits(d) == {"reviewed": False, "images": [{**RIGHTS, "file": "01_commons.jpg"}]}
 
 
 

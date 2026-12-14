@@ -9,10 +9,11 @@ from PIL import Image
 
 from src import image_review, picture_coverage, scene_planner
 from src.credits import load_credits, save_credits
+from tests.made_up_rights import RIGHTS
 
 
 def photos(count):
-    return [{"file": f"{i}.jpg", "shot_class": ("wide", "interior", "detail")[i % 3],
+    return [{**RIGHTS, "file": f"{i}.jpg", "shot_class": ("wide", "interior", "detail")[i % 3],
              "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
             for i in range(count)]
 

@@ -12,6 +12,7 @@ import inspect
 import json
 import re
 import sqlite3
+import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,10 +31,16 @@ ROOT = Path(__file__).resolve().parent.parent
 OK = {"shows_topic": "yes", "usable": True, "safe": True, "quality": 3, "depiction": "original"}
 
 
+REAL_FETCH = asset_pipeline._fetch
+
+
 @pytest.fixture
 def gate(monkeypatch, tmp_path):
-    """The check on, the photo sets in this test's own folder, and any search of a source refused."""
+    """The check as production runs it: the session's stand-in answer removed (tests/conftest.py), the photo sets in
+    this test's own folder, any search of a source refused, and the picture screen off unless a test turns it on."""
+    monkeypatch.delenv(asset_pipeline.TEST_ANSWER_ENV, raising=False)
     monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", True)
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", False)
     assets = tmp_path / "assets"
     assets.mkdir()
     monkeypatch.setattr(asset_pipeline, "ASSETS_DIR", assets)
@@ -42,7 +49,6 @@ def gate(monkeypatch, tmp_path):
         raise AssertionError("a photo search was started")
     monkeypatch.setattr(asset_pipeline, "_fetch", refused)
     monkeypatch.setattr(asset_pipeline, "ensure_pool", refused)
-    monkeypatch.setattr(intake_gate, "_retry_at", {})
     return assets
 
 
@@ -83,39 +89,42 @@ def _set(db, topic_id, status):
 SOURCES = [ROOT / "main.py", *sorted((ROOT / "src").glob("*.py")), *sorted((ROOT / "scripts").glob("*.py")),
            *sorted((ROOT / "tools").rglob("*.py"))]
 SQL_QUEUED = re.compile(r"status\s*=\s*'queued'|DEFAULT\s+'queued'", re.IGNORECASE)
-GATE, PASSES_ON, SETTLES, NOT_A_TOPIC = "gate", "passes on", "settles", "not a topic status"
-# Every place outside a comparison where the code holds the value "queued", writes it in SQL, or asks the gate.
-#   GATE: writes db.entry_status() (the gate decides what the topic becomes)
-#   PASSES_ON: hands "queued" to db.record_topic_status, which writes entry_status() for it
-#   SETTLES: the gate's own two exits to "queued" (the photo check's pass; the undo of the operator's own check)
+INTAKE, GIVE_BACK, SETTLES, NOT_A_TOPIC = "intake", "give-back", "settles", "not a topic status"
+# Every place outside a comparison where the code holds the value "queued", writes it in SQL, or asks for the status
+# to write. Each is declared as one kind, and the test reads the kind from the code:
+#   INTAKE: a way INTO the queue; writes db.entry_status(), so the topic waits for its photo check
+#   GIVE_BACK: a run returns the topic it took; writes db.returned_status() (or hands "queued" to
+#       db.record_topic_status, which does): the status the run took it from, no check (review round 1, B2)
+#   SETTLES: the gate's own exit to "queued" (the photo check's pass)
 #   NOT_A_TOPIC: a job's, a backup's or a proposal's state, a record's key, the column's default no insert relies on
 WRITERS = {
-    "main.py::PipelineCoordinator._after_approval": PASSES_ON,
-    "main.py::PipelineCoordinator._publish_run_locked": PASSES_ON,
-    "main.py::PipelineCoordinator._request_approval.act": PASSES_ON,
-    "main.py::PipelineCoordinator._topic_after_failure": PASSES_ON,
-    "main.py::PipelineCoordinator.cancel_post": PASSES_ON,
-    "main.py::PipelineCoordinator.post_now": PASSES_ON,
-    "main.py::PipelineCoordinator.promote_run": PASSES_ON,
-    "main.py::PipelineCoordinator.publish_run": PASSES_ON,
-    "main.py::PipelineCoordinator.resume_run": PASSES_ON,
-    "main.py::PipelineCoordinator.run_cycle": PASSES_ON,
-    "main.py::reconcile_interrupted_runs": PASSES_ON,
-    "src/telegram_bot.py::TelegramApprovalBot._mark_interrupted": PASSES_ON,
-    "scripts/archive_validation_runs.py::archive_runs": GATE,
-    "scripts/production_reset.py::apply_db": GATE,
-    "src/db.py::PipelineDatabase._move_choice": GATE,
-    "src/db.py::PipelineDatabase._seed_topics_from_json": GATE,
-    "src/db.py::PipelineDatabase.bump_topic": GATE,
-    "src/db.py::PipelineDatabase.mark_review_stale": GATE,
-    "src/db.py::PipelineDatabase.record_topic_status": GATE,
-    "src/db.py::PipelineDatabase.repair_simulated_publications": GATE,
-    "src/db.py::PipelineDatabase.requeue_topic": GATE,
-    "src/db.py::PipelineDatabase.undo_queue_archive": GATE + " + " + SETTLES,
-    "src/worker_deadline.py::requeue_topic": GATE,
-    "src/db.py::PipelineDatabase.settle_ready": GATE,   # asks whether the check is on; writes nothing itself
+    "main.py::PipelineCoordinator._after_approval": GIVE_BACK,
+    "main.py::PipelineCoordinator._publish_run_locked": GIVE_BACK,
+    "main.py::PipelineCoordinator._request_approval.act": GIVE_BACK,
+    "main.py::PipelineCoordinator._topic_after_failure": GIVE_BACK,
+    "main.py::PipelineCoordinator.cancel_post": GIVE_BACK,
+    "main.py::PipelineCoordinator.post_now": GIVE_BACK,
+    "main.py::PipelineCoordinator.promote_run": GIVE_BACK,
+    "main.py::PipelineCoordinator.publish_run": GIVE_BACK,
+    "main.py::PipelineCoordinator.resume_run": GIVE_BACK,
+    "main.py::PipelineCoordinator.run_cycle": GIVE_BACK,
+    "main.py::reconcile_interrupted_runs": GIVE_BACK,
+    "src/telegram_bot.py::TelegramApprovalBot._mark_interrupted": GIVE_BACK,
+    "src/db.py::PipelineDatabase.record_topic_status": GIVE_BACK,
+    "src/db.py::PipelineDatabase._move_choice": GIVE_BACK,          # not posted, back to the queue
+    "src/db.py::PipelineDatabase.mark_review_stale": GIVE_BACK,
+    "src/worker_deadline.py::requeue_topic": GIVE_BACK,
+    "src/db.py::returned_status": GIVE_BACK,
+    "scripts/archive_validation_runs.py::archive_runs": INTAKE,
+    "scripts/production_reset.py::apply_db": INTAKE,
+    "src/db.py::PipelineDatabase._seed_topics_from_json": INTAKE,
+    "src/db.py::PipelineDatabase.bump_topic": INTAKE,
+    "src/db.py::PipelineDatabase.repair_simulated_publications": INTAKE,
+    "src/db.py::PipelineDatabase.requeue_topic": INTAKE,
+    "src/db.py::PipelineDatabase.undo_queue_archive": INTAKE,       # its bare "queued": the undo of `/queue check`
+    "src/db.py::PipelineDatabase.settle_ready": INTAKE,   # asks whether the check is on; writes nothing itself
+    "src/db.py::entry_status": INTAKE,
     "src/db.py::PipelineDatabase.settle_photo_check": SETTLES,
-    "src/db.py::entry_status": GATE,
     "src/db.py::PipelineDatabase._init_db": NOT_A_TOPIC,
     "main.py::main.drain_manual_queue": NOT_A_TOPIC,
     "src/backup.py::backup_run": NOT_A_TOPIC,
@@ -124,6 +133,13 @@ WRITERS = {
     "src/operator_jobs.py::Jobs.submit": NOT_A_TOPIC,
     "src/probe.py::evidence": NOT_A_TOPIC,
 }
+# The functions of main.py and telegram_bot.py declared GIVE_BACK hand "queued" to record_topic_status (through
+# topic_engine.record_status); the test checks that this, and nothing else, is where their "queued" goes.
+STATUS_SETTERS = {"record_topic_status", "record_status"}
+# Where a bare "queued" may stand beside the declared kind: the two functions that decide the status and the undo of
+# the operator's own `/queue check`. Anywhere else a bare literal fails the test, also inside a listed function.
+MAY_HOLD_LITERAL = {"src/db.py::entry_status", "src/db.py::returned_status",
+                    "src/db.py::PipelineDatabase.undo_queue_archive"}
 
 
 def _where(path, parent, node) -> str:
@@ -142,35 +158,54 @@ def _compared(parent, node) -> bool:
     return isinstance(above, ast.Compare)
 
 
-def _holders_of_queued() -> set[str]:
-    found = set()
+def _holders_of_queued() -> dict[str, set[str]]:
+    """{where: the kinds the code shows there}: "intake" for a call of entry_status, "give-back" for a call of
+    returned_status or "queued" handed to a status setter, "literal" for any other "queued" or SQL that writes it."""
+    found: dict[str, set[str]] = {}
     for path in SOURCES:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
         for node in ast.walk(tree):
             called = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
-            if called == "entry_status":
-                found.add(_where(path, parent, node))
+            if called in ("entry_status", "returned_status"):
+                kind = INTAKE if called == "entry_status" else GIVE_BACK
+                found.setdefault(_where(path, parent, node), set()).add(kind)
             if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
                 continue
             if node.value == "queued":
-                if not _compared(parent, node):
-                    found.add(_where(path, parent, node))
+                if _compared(parent, node):
+                    continue
+                above = parent.get(node)
+                handed = isinstance(above, ast.Call) and node in above.args and getattr(
+                    above.func, "attr", getattr(above.func, "id", "")) in STATUS_SETTERS
+                found.setdefault(_where(path, parent, node), set()).add(GIVE_BACK if handed else "literal")
             elif (SQL_QUEUED.search(re.split(r"\bWHERE\b", node.value, flags=re.IGNORECASE)[0])
                   and not isinstance(parent.get(node), ast.Expr)):   # a docstring is not a statement
-                found.add(_where(path, parent, node))
+                found.setdefault(_where(path, parent, node), set()).add("literal")
     return found
 
 
-def test_every_writer_of_queued_is_listed_and_goes_through_the_gate():
+def test_every_writer_of_queued_is_declared_as_intake_or_give_back():
     found = _holders_of_queued()
-    new = sorted(found - set(WRITERS))
-    assert not new, (f"{new} hold the value 'queued' outside a comparison. A way into the queue writes "
-                     "db.entry_status() (or calls db.record_topic_status), never 'queued': add it to WRITERS with "
-                     "what it is once it does.")
-    assert not sorted(set(WRITERS) - found), "WRITERS names code that is gone; take it out"
-    assert sorted(k for k, v in WRITERS.items() if SETTLES in v) == [
-        "src/db.py::PipelineDatabase.settle_photo_check", "src/db.py::PipelineDatabase.undo_queue_archive"]
+    new = sorted(set(found) - set(WRITERS))
+    assert not new, (f"{new} hold the value 'queued' outside a comparison. Declare each in WRITERS: INTAKE (it writes "
+                     "db.entry_status()) or GIVE_BACK (a run returns its topic: db.returned_status()).")
+    assert not sorted(set(WRITERS) - set(found)), "WRITERS names code that is gone; take it out"
+    wrong = {}
+    for where, kinds in found.items():
+        declared = WRITERS[where]
+        if declared == NOT_A_TOPIC:
+            continue
+        # main.py and telegram_bot.py hold "queued" only to hand it to record_topic_status (a default argument, a
+        # "previous status"); no SQL of theirs writes it (test_no_sql_statement_writes_queued_literally)
+        hands_on = where.split("::")[0] in ("main.py", "src/telegram_bot.py")
+        allowed = {"literal"} if declared == SETTLES else {declared} | (
+            {"literal"} if where in MAY_HOLD_LITERAL or hands_on else set())
+        shown = declared in kinds or declared == SETTLES or hands_on or where in (
+            "src/db.py::entry_status", "src/db.py::returned_status")
+        if not kinds <= allowed or not shown:
+            wrong[where] = sorted(kinds)
+    assert wrong == {}, "declared as one kind, written as another (or with a bare 'queued')"
 
 
 def test_no_sql_statement_writes_queued_literally():
@@ -185,27 +220,33 @@ def test_no_sql_statement_writes_queued_literally():
     assert literal == []
 
 
-def test_the_gate_is_on_by_default_and_off_only_for_the_test_session(monkeypatch):
-    assert entry_status() == "queued"                      # this session (tests/conftest.py)
-    source = (ROOT / "src" / "config.py").read_text(encoding="utf-8")
-    assert 'os.getenv("INTAKE_PHOTO_CHECK", "true")' in source
-    monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", True)
-    assert entry_status() == CHECKING
+def test_the_gate_is_on_in_the_test_session_and_only_its_answer_is_given(monkeypatch):
+    """Review round 1, S6: the suite no longer turns the gate off. Every seeded topic goes checking -> queued through
+    the real writers; only asset_pipeline.intake_ready's answer is a stand-in, by one test-only name."""
+    import os
+    assert config.INTAKE_PHOTO_CHECK is True and entry_status() == CHECKING
+    assert os.environ.get(asset_pipeline.TEST_ANSWER_ENV) == "1" and asset_pipeline.intake_ready("no_such_topic")
+    conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert 'os.environ["INTAKE_PHOTO_CHECK"]' not in conftest
+    monkeypatch.delenv(asset_pipeline.TEST_ANSWER_ENV)
+    assert not asset_pipeline.intake_ready("no_such_topic")
 
 
 def test_a_new_bank_topic_waits_for_its_check_and_is_not_in_the_queue(gate, tmp_path):
     db = PipelineDatabase(db_path=tmp_path / "t.db", topic_bank_file=_bank(tmp_path))
     assert {t["status"] for t in db.list_all_topics()} == {CHECKING}
-    with pytest.raises(QueueEmpty, match="3 topic.s. need photos or are being checked"):
+    with pytest.raises(QueueEmpty, match="0 topic.s. need photos and 3 are being checked"):
         db.ranked_topics()
 
 
-WAYS_BACK = {
+INTAKE_WAYS = {
     "requeue": lambda db, t: db.requeue_topic(t),
     "bump": lambda db, t: db.bump_topic(t),
     "undo of a drop": lambda db, t: db.undo_queue_archive(),
-    "record_topic_status": lambda db, t: db.record_topic_status(t, "queued"),
     "repair": lambda db, t: db.repair_simulated_publications(),
+}
+GIVE_BACKS = {
+    "a run gives it back": lambda db, t: db.record_topic_status(t, "queued"),
     "deadline": lambda db, t: worker_deadline.requeue_topic(db, {"topic_id": t, "run_id": "run_x"}),
     "stale review": lambda db, t: db.mark_review_stale("run_x"),
     "not posted, back to queue": lambda db, t: db.choose_not_posted("run_x", db.CHOICE_REQUEUED),
@@ -213,14 +254,17 @@ WAYS_BACK = {
 
 
 def _before(db, way, topic_id):
-    """The state each way back starts from, set with the check off."""
+    """The state each way starts from. A give-back starts as a run leaves it: taken from the queue."""
     now = datetime.now(UTC).isoformat()
     if way == "undo of a drop":
+        _set(db, topic_id, "queued")
         db.archive_topics([topic_id], "Drop of one")
         return
-    start = {"requeue": "failed", "bump": "archived", "record_topic_status": "in_production", "repair": "published",
-             "deadline": "in_production", "stale review": "in_production",
-             "not posted, back to queue": "failed"}[way]
+    start = {"requeue": "failed", "bump": "archived", "repair": "published",
+             "not posted, back to queue": "failed"}.get(way, "in_production")
+    if way in GIVE_BACKS:
+        _set(db, topic_id, "queued")
+        db.record_topic_status(topic_id, "in_production", run_id="run_x")   # the run takes it
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = ?, last_run_id = 'run_x' WHERE id = ?", (start, topic_id))
         conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES "
@@ -232,61 +276,241 @@ def _before(db, way, topic_id):
         db.set_setting(db.NOT_POSTED_PREFIX + "run_x", db.CHOICE_OPEN)
 
 
-@pytest.mark.parametrize("way", sorted(WAYS_BACK))
-def test_each_way_back_into_the_queue_waits_for_the_check(way, db, gate, monkeypatch):
-    monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", False)
+@pytest.mark.parametrize("way", sorted(INTAKE_WAYS))
+def test_each_way_into_the_queue_waits_for_the_check(way, db, gate):
     _before(db, way, "01_topic")
-    monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", True)
-    WAYS_BACK[way](db, "01_topic")
+    INTAKE_WAYS[way](db, "01_topic")
     assert _status(db, "01_topic") == CHECKING              # no photo set: it is not queued
-    assert "01_topic" not in [t["id"] for t in db.ranked_topics()]
+    assert "01_topic" not in [t["id"] for t in db.list_all_topics() if t["status"] == "queued"]
 
 
-@pytest.mark.parametrize("way", sorted(WAYS_BACK))
-def test_a_topic_back_with_a_ready_set_is_queued_at_once(way, db, gate, monkeypatch):
-    """A topic a run gives back still has the photos that run used: "back in the queue" stays true, and no slot
-    finds it missing. The read is local (the search is refused by the fixture)."""
-    monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", False)
+@pytest.mark.parametrize("way", sorted(INTAKE_WAYS))
+def test_a_topic_entering_with_a_ready_set_is_queued_at_once(way, db, gate):
+    """The read is local (the search is refused by the fixture)."""
     _before(db, way, "01_topic")
-    monkeypatch.setattr(config, "INTAKE_PHOTO_CHECK", True)
     _pool(gate, "01_topic")
-    WAYS_BACK[way](db, "01_topic")
+    INTAKE_WAYS[way](db, "01_topic")
     assert _status(db, "01_topic") == "queued"
 
 
+@pytest.mark.parametrize("photos", ["no photo set", "ready for a render, short of clean photos"])
+@pytest.mark.parametrize("way", sorted(GIVE_BACKS))
+def test_a_topic_a_run_gives_back_is_queued_again_with_no_check(way, photos, db, gate, monkeypatch):
+    """Review round 1, B2: an outage, an interrupt, a deadline, a stale review or "not posted" returns the topic the
+    run took; it is not a new intake. On the first version it became "checking", the probe parked it by the stricter
+    clean-photo rule, and Try again refused it. No probe is started (any ask fails the test)."""
+    if photos != "no photo set":
+        folder = _pool(gate, "01_topic")
+        _flaw(folder, ["00_commons.jpg", "01_commons.jpg"], {"text": True, "reason": "a placard"})
+    _before(db, way, "01_topic")
+    monkeypatch.setattr(asset_pipeline, "intake_state", lambda *a, **k: pytest.fail("a give-back was checked"))
+    monkeypatch.setattr(asset_pipeline, "_ensure_pool", lambda *a, **k: pytest.fail("a give-back was searched"))
+    GIVE_BACKS[way](db, "01_topic")
+    assert _status(db, "01_topic") == "queued"
+    assert "01_topic" not in [t["id"] for t in intake_gate.waiting(db)] and db.photo_check_reasons() == {}
+
+
+def test_a_typed_render_finds_the_given_back_topic_queued(db, gate, monkeypatch):
+    """The outage give-back of a set the render accepted, short of clean photos: /render N is not refused with "it
+    is set aside for photos, not queued" (src/control.py, the check Try again's topic also has to pass)."""
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    for t in ("01_topic", "02_topic"):
+        _flaw(_pool(gate, t), ["00_commons.jpg", "01_commons.jpg"], {"text": True, "reason": "a placard"})
+    for t in ("01_topic", "02_topic", "03_topic"):
+        _set(db, t, "queued")
+    assert asset_pipeline.pool_ready("02_topic") and not asset_pipeline.intake_state("02_topic")["ready"]
+    db.record_topic_status("02_topic", "in_production", run_id="run_x")
+    db.record_topic_status("02_topic", "queued")                    # main._topic_after_failure on an outage
+    assert _status(db, "02_topic") == "queued"
+    started = []
+    handle = make_command_handler(db, lambda: None, lambda *a, **k: started.append((a, k)) or "started",
+                                  assets_dir=gate)
+    said = str(handle("qrender", "#2"))
+    assert "can't be rendered" not in said and len(started) == 1
+
+
+def test_a_run_of_a_parked_topic_gives_it_back_parked(db, gate):
+    """The command line can run any topic. One taken while parked goes back to parked, reason kept: a give-back
+    returns the status the run took it from, so a failed run is not a way round the check."""
+    _set(db, "01_topic", NEEDS_PHOTOS)
+    db.set_setting("photo_check:01_topic", "no photos")
+    db.record_topic_status("01_topic", "in_production", run_id="run_x")
+    db.record_topic_status("01_topic", "queued")
+    assert _status(db, "01_topic") == NEEDS_PHOTOS and db.photo_check_reasons() == {"01_topic": "no photos"}
+    _set(db, "02_topic", "queued")
+    db.record_topic_status("02_topic", "in_production", run_id="run_y")
+    db.record_topic_status("02_topic", "queued")
+    assert _status(db, "02_topic") == "queued"
+
+
 # ------------------------------------------------------------------ the check and its answers
+def _search(monkeypatch, code=asset_pipeline.FETCH_SHORT_EXIT, raises=None):
+    """The real _fetch with the fetcher's process stood in for: it ends with `code`, or `raises`."""
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if raises:
+            raise raises
+        return type("Done", (), {"returncode": code, "stdout": "", "stderr": ""})()
+    monkeypatch.setattr(asset_pipeline, "_fetch", REAL_FETCH)
+    monkeypatch.setattr(asset_pipeline.subprocess, "run", run)
+    monkeypatch.setattr(asset_pipeline, "has_search_terms", lambda topic_id: True)
+    return calls
+
+
 def test_a_topic_that_passes_joins_the_queue_and_one_that_fails_is_parked_with_the_reason(db, gate, monkeypatch):
     for t in ("01_topic", "02_topic"):
         _set(db, t, CHECKING)
-    asked = []
-    _pool(gate, "01_topic")   # what the search and review left for it; nothing for the other
-    monkeypatch.setattr(asset_pipeline, "_ensure_pool",
-                        lambda topic, *a, **k: asked.append(topic["id"]) or topic["id"] == "01_topic")
+    _pool(gate, "01_topic")   # ready as it stands; the other's search completes and finds nothing
+    calls = _search(monkeypatch)
     settled = intake_gate.check_waiting(db)
-    assert asked == ["01_topic", "02_topic"]
+    assert len(calls) >= 1 and all("02_topic" in cmd for cmd in calls)
     assert [(t["id"], bool(reason)) for t, reason in settled] == [("01_topic", False), ("02_topic", True)]
     assert _status(db, "01_topic") == "queued" and _status(db, "02_topic") == NEEDS_PHOTOS
     reason = db.photo_check_reasons()["02_topic"]
-    assert reason == asset_pipeline.not_ready_reason("02_topic") and reason.startswith("no photos: no search terms")
-    assert [t["id"] for t in db.ranked_topics()] == ["03_topic", "01_topic"] or \
-        {t["id"] for t in db.ranked_topics()} == {"01_topic", "03_topic"}       # the parked one is never selected
+    assert reason.startswith("no photos: the fetch found nothing new") and db.photo_check_waits() == {}
+    assert "02_topic" not in [t["id"] for t in db.ranked_topics()]          # the parked one is never selected
     assert intake_gate.result_lines(settled) == ["Topic 1: joined the queue", f"Topic 2: needs photos ({reason})"]
 
 
-@pytest.mark.parametrize("failure", [PoolBusy("held"), RuntimeError("the model did not answer")])
-def test_a_check_that_could_not_be_made_parks_nothing_and_is_asked_again_later(failure, db, gate, monkeypatch):
-    _set(db, "01_topic", CHECKING)
-    calls = []
+def _unreviewed(monkeypatch, assets, topic_id, n=12):
+    """Twelve photos nobody has reviewed, a search that completes, and a vision model that does not answer."""
+    folder = _pool(assets, topic_id, usable=n)
+    record = credits.load_credits(folder)
+    for image in record["images"]:
+        image.pop("vision_review")
+    record.update(reviewed=False)
+    save_credits(folder, record)
+    monkeypatch.setattr(asset_pipeline, "_fetch", lambda *a, **k: True)
+    monkeypatch.setattr(image_review, "_verdicts", lambda *a, **k: None)
 
-    def fails(topic, *a, **k):
-        calls.append(topic["id"])
-        raise failure
-    monkeypatch.setattr(asset_pipeline, "_ensure_pool", fails)
-    assert intake_gate.check_waiting(db) == [] and _status(db, "01_topic") == CHECKING
-    assert intake_gate.check_waiting(db) == [] and calls == ["01_topic"]   # not asked again at once
-    monkeypatch.setattr(intake_gate.time, "monotonic", lambda: 1e12)
+
+def _screen(monkeypatch, assets, topic_id, looked=True, text=(), usable=config.MIN_SCENE_IMAGES):
+    """A ready set nobody has screened, the picture screen on, and its look stood in for: unavailable, or an
+    answer (text inside the pictures named, where no edge band can cut it away)."""
+    from src import beat_images
+    folder = _pool(assets, topic_id, usable=usable)
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", assets.parent / "text_crop")
+    looks = []
+
+    def look(path, query, size=512, ask=None):
+        looks.append(Path(path).name)
+        if not looked:
+            return {"checked": False, "shows": False, "burned_in_text": False, "reason": beat_images.UNAVAILABLE}
+        return {"checked": True, "shows": True, "burned_in_text": Path(path).name in text, "reason": "seen",
+                "text_reason": "a placard", "text_edge": "none", "text_box": [300, 300, 600, 600]}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    monkeypatch.setattr(asset_pipeline, "_ensure_pool", lambda topic, *a, **k: True)
+    return folder, looks
+
+
+def _busy(monkeypatch):
+    def held(*a, **k):
+        raise PoolBusy("held")
+    monkeypatch.setattr(asset_pipeline, "_fetch", held)
+
+
+FAILURES = {
+    "the search timed out": ("the photo search timed out",
+                             lambda mp, assets: _search(mp, raises=subprocess.TimeoutExpired("fetch", 1))),
+    "a source did not answer": ("the photo search failed: a source did not answer",
+                                lambda mp, assets: _search(mp, code=credits.FETCH_FAILED_EXIT)),
+    "the fetcher crashed": ("the photo search stopped with an error", lambda mp, assets: _search(mp, code=1)),
+    "the vision review was unavailable": ("the photo review was unavailable",
+                                          lambda mp, assets: _unreviewed(mp, assets, "01_topic")),
+    "the set was busy": ("its photos are being fetched or checked right now", lambda mp, assets: _busy(mp)),
+    "the picture screen was unavailable": ("9 photos could not be screened for burned-in text yet",
+                                           lambda mp, assets: _screen(mp, assets, "01_topic", looked=False)),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(FAILURES))
+def test_a_failure_to_ask_is_never_an_answer(kind, db, gate, monkeypatch):
+    """Review round 1, B1, each kind through the probe's real path (asset_pipeline._ensure_pool, _fetch, the review
+    and the screen run; only the process, the model or the look is stood in for). The first version parked the topic:
+    "no photos: the fetch found nothing new" after a failed search, "not approved" after a review that never ran."""
+    said, arrange = FAILURES[kind]
+    _set(db, "01_topic", CHECKING)
+    arrange(monkeypatch, gate)
+    assert intake_gate.check_waiting(db) == []
+    assert _status(db, "01_topic") == CHECKING and db.photo_check_reasons() == {}
+    wait = db.photo_check_waits()["01_topic"]
+    assert wait["why"].startswith("could not check photos yet: ") and said in wait["why"] and wait["tries"] == 1
+    card = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)("queue", "all")
+    assert "<b>Checking photos</b> · 1" in card and "could not check photos yet: " in card
+    assert "Needs photos" not in card and "found nothing" not in card and "not approved" not in card
+
+
+def test_the_fetcher_says_a_failed_request_apart_from_a_short_search(db, monkeypatch):
+    import requests
+
+    import scripts.fetch_commons_images as fetcher
+    monkeypatch.setattr(fetcher, "PipelineDatabase", lambda: db)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"01_topic": {"queries": ["x"]}})
+    monkeypatch.setattr("sys.argv", ["fetch_commons_images.py", "--topic-id", "01_topic"])
+
+    def no_route(*a, **k):
+        raise requests.ConnectionError("no route")
+    monkeypatch.setattr(fetcher, "fetch_topic", no_route)
+    assert fetcher.main() == credits.FETCH_FAILED_EXIT == 4
+    monkeypatch.setattr(fetcher, "fetch_topic", lambda *a, **k: 0)
+    assert fetcher.main() == asset_pipeline.FETCH_SHORT_EXIT
+
+
+def test_a_check_that_cannot_be_made_backs_off_and_an_operator_recheck_asks_now(db, gate, monkeypatch):
+    """Review round 1, S3: 15 minutes, 1 hour, 6 hours, then daily; kept in the database (a restart does not ask at
+    once); never a search every 15 minutes for ever. `/queue check N` asks now and starts the wait over."""
+    from src.db import PHOTO_CHECK_BACKOFF
+    assert PHOTO_CHECK_BACKOFF == (900, 3600, 21600, 86400)
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "queued")
+    _set(db, "01_topic", CHECKING)
+    calls = _search(monkeypatch, raises=subprocess.TimeoutExpired("fetch", 1))
+    waits = []
+    for _ in range(5):
+        before, asked = datetime.now(UTC), len(calls)
+        assert intake_gate.check_waiting(db) == [] and len(calls) > asked
+        wait = db.photo_check_waits()["01_topic"]
+        waits.append(round((datetime.fromisoformat(wait["next"]) - before).total_seconds()))
+        asked = len(calls)
+        assert intake_gate.check_waiting(db) == [] and len(calls) == asked            # not due: no search
+        assert intake_gate.due(PipelineDatabase(db_path=db.db_path, topic_bank_file=db.topic_bank_file)) == []
+        with db._conn() as conn:   # the wait passes
+            conn.execute("UPDATE settings SET value = ? WHERE key = 'photo_check_wait:01_topic'",
+                         (json.dumps({**wait, "next": "2000-01-01T00:00:00+00:00"}),))
+    assert waits == [900, 3600, 21600, 86400, 86400]
     intake_gate.check_waiting(db)
-    assert calls == ["01_topic", "01_topic"]
+    asked = len(calls)
+    handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
+    assert "Checking the photos of <b>Topic 1</b> again" in handle("qcheck", "1")[0]
+    assert db.photo_check_waits() == {} and [t["id"] for t in intake_gate.due(db)] == ["01_topic"]
+    intake_gate.check_waiting(db)
+    assert len(calls) > asked and db.photo_check_waits()["01_topic"]["tries"] == 1
+
+
+def test_a_burst_of_adds_is_probed_one_topic_at_a_time(db, gate, monkeypatch):
+    import time
+    for t in ("01_topic", "02_topic", "03_topic"):
+        _set(db, t, CHECKING)
+    running, most, order = [], [], []
+
+    def search(topic, *a, **k):
+        running.append(topic["id"])
+        most.append(len(running))
+        order.append(topic["id"])
+        time.sleep(0.05)
+        running.remove(topic["id"])
+        return False
+    monkeypatch.setattr(asset_pipeline, "_ensure_pool", search)
+    threads = [threading.Thread(target=intake_gate.check_waiting, args=(db,)) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    intake_gate.check_waiting(db)
+    assert max(most) == 1 and sorted(order) == ["01_topic", "02_topic", "03_topic"]
 
 
 def test_a_set_the_operator_reviewed_is_never_searched_again(db, gate):
@@ -294,7 +518,7 @@ def test_a_set_the_operator_reviewed_is_never_searched_again(db, gate):
     any search, and the topic is parked on the set as the operator left it."""
     _pool(gate, "01_topic", usable=3, reviewed_by="operator")
     _set(db, "01_topic", CHECKING)
-    settled = intake_gate.check_waiting(db)
+    settled = [s for s in intake_gate.check_waiting(db) if s[0]["id"] == "01_topic"]
     assert [(t["id"], r) for t, r in settled] == [("01_topic", db.photo_check_reasons()["01_topic"])]
     assert _status(db, "01_topic") == NEEDS_PHOTOS and "3 of 9 usable" in settled[0][1]
 
@@ -304,6 +528,7 @@ def test_a_parked_topic_is_checked_again_on_request_and_after_a_photo_is_added(d
     db.set_setting("photo_check:01_topic", "no photos")
     assert db.recheck_photos("01_topic") and _status(db, "01_topic") == CHECKING
     assert "01_topic" not in db.photo_check_reasons()
+    _set(db, "02_topic", "queued")
     assert not db.recheck_photos("02_topic")                      # a queued topic is left as it is
     # the upload flow's own entry point asks for the same check
     from src import telegram_images
@@ -320,7 +545,7 @@ def test_a_runs_selection_queues_ready_waiting_topics_without_a_search(db, gate)
     for t in ("01_topic", "02_topic"):
         _set(db, t, CHECKING)
     _pool(gate, "02_topic")
-    assert intake_gate.admit_ready(db) == ["02_topic"]
+    assert "02_topic" in intake_gate.admit_ready(db)
     assert _status(db, "01_topic") == CHECKING and _status(db, "02_topic") == "queued"
 
 
@@ -331,17 +556,20 @@ def test_a_run_with_nothing_else_to_make_asks_about_the_waiting_topics_as_select
     monkeypatch.setattr(asset_pipeline, "ensure_pool", lambda topic, *a, **k: topic["id"] == "02_topic")
     assert intake_gate.admit_first_passing(db)["id"] == "02_topic"
     assert [_status(db, t) for t in ("01_topic", "02_topic", "03_topic")] == [CHECKING, "queued", CHECKING]
+    assert db.photo_check_waits() == {}                       # a slot's ask never defers or parks
     source = inspect.getsource(app.PipelineCoordinator.run_cycle)
     assert source.index("intake_gate.admit_ready(self.db)") < source.index("self.db.ranked_topics()")
     assert "intake_gate.admit_first_passing(self.db)" in source
 
 
 def test_the_background_job_says_the_outcome_and_holds_no_run_lock(db, gate, monkeypatch):
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "queued")
     _set(db, "01_topic", CHECKING)
     monkeypatch.setattr(asset_pipeline, "_ensure_pool", lambda topic, *a, **k: False)
     said = []
     app.check_waiting_photos(db, lambda text, **kw: said.append((text, kw)))
-    assert len(said) == 1 and "Topic 1: needs photos (no photos: no search terms" in said[0][0]
+    assert len(said) == 1 and "Topic 1: needs photos (no photos: it has no image search terms yet" in said[0][0]
     assert app.check_waiting_photos(db, lambda text, **kw: said.append(text)) == [] and len(said) == 1
     # module-level functions with no closure: the daemon's run_lock (a local of main()) is out of their reach
     for fn in (app.check_waiting_photos, app.start_photo_checks):
@@ -353,13 +581,15 @@ def test_the_background_job_says_the_outcome_and_holds_no_run_lock(db, gate, mon
     assert thread.name == "intake-photo-check" and thread.daemon and not thread.is_alive()
 
 
-# ------------------------------------------------------------------ flawed photos do not make a set "enough"
+# ------------------------------------------------------------------ flawed and unscreened photos are not "enough"
 def _flaw(folder, names, verdict):
-    """The run's own screen record beside the photos (beat_images.TEXT_SCREEN_FILE), as a render leaves it."""
+    """The run's own screen record beside the photos (beat_images.TEXT_SCREEN_FILE), as a render leaves it: a
+    verdict for every photo of the set, text or an object in those named."""
     from src import beat_images
-    record = {credits.sha256_file(folder / n): {"screen": beat_images.TEXT_SCREEN_VERSION,
-                                                "answer_check": beat_images.ANSWER_CHECK, "edge": "none", "box": [],
-                                                "text": False, "reason": "", **verdict} for n in names}
+    clean = {"screen": beat_images.TEXT_SCREEN_VERSION, "answer_check": beat_images.ANSWER_CHECK, "edge": "none",
+             "box": [300, 300, 600, 600], "text": False, "reason": ""}
+    record = {credits.sha256_file(p): {**clean, **(verdict if p.name in names else {})}
+              for p in sorted(folder.glob("*.jpg"))}
     (folder / beat_images.TEXT_SCREEN_FILE).write_text(json.dumps(record), encoding="utf-8")
 
 
@@ -367,13 +597,16 @@ def test_a_photo_kept_only_for_want_of_others_does_not_count_at_intake(db, gate,
     """Operator addition 2026-12-13 (development log 16:25: "burned-in text: ... kept, too few photos otherwise"):
     nine usable photos, two with text the screen could not crop away. The render's rule still calls the set ready
     (unchanged here); the intake decision counts seven clean photos and parks it, saying so."""
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     need = config.MIN_SCENE_IMAGES
     folder = _pool(gate, "01_topic", usable=need)
     _flaw(folder, ["00_commons.jpg", "01_commons.jpg"], {"text": True, "reason": "a museum placard"})
     assert asset_pipeline.pool_ready("01_topic") is True                      # the render's rule, as before
     assert asset_pipeline.intake_ready("01_topic") is False
     said = f"{need - 2} clean photos of {need} needed: 2 of its {need} usable photos carry burned-in text"
-    assert asset_pipeline.clean_shortfall("01_topic").startswith(said)
+    assert asset_pipeline.intake_reason("01_topic").startswith(said)
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "archived")
     _set(db, "01_topic", CHECKING)
     monkeypatch.setattr(asset_pipeline, "_ensure_pool", lambda topic, *a, **k: True)
     assert intake_gate.admit_ready(db) == []                                  # not on the way in...
@@ -382,16 +615,71 @@ def test_a_photo_kept_only_for_want_of_others_does_not_count_at_intake(db, gate,
     [(topic, reason)] = intake_gate.check_waiting(db)
     assert reason.startswith(said) and _status(db, "01_topic") == NEEDS_PHOTOS
     _set(db, "01_topic", "queued")
-    assert intake_gate.not_ready(db, gate)["01_topic"].startswith(said)       # and `/queue check` parks it
+    assert intake_gate.not_ready(db, gate)[0]["01_topic"].startswith(said)    # and `/queue check` parks it
 
 
-def test_a_set_with_enough_clean_photos_passes_whatever_its_flawed_ones(db, gate):
+def test_a_set_with_enough_clean_photos_passes_whatever_its_flawed_ones(db, gate, monkeypatch):
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     need = config.MIN_SCENE_IMAGES
     folder = _pool(gate, "01_topic", usable=need + 2)
     _flaw(folder, ["00_commons.jpg", "01_commons.jpg"], {"text": True, "reason": "a caption strip"})
-    assert asset_pipeline.clean_shortfall("01_topic") == "" and asset_pipeline.intake_ready("01_topic")
-    (folder / ".picture_text.json").unlink()
-    assert asset_pipeline.clean_shortfall("01_topic") == ""    # never screened: not known to be flawed
+    assert asset_pipeline.intake_state("01_topic") == {"ready": True, "reason": "", "unscreened": [], "unchecked": 0}
+
+
+def test_a_set_nobody_screened_does_not_pass_until_the_probe_has_screened_it(db, gate, monkeypatch):
+    """Review round 1, S4: "never screened" counted as clean, silently. The local read says how many are not
+    screened and admits nothing; the probe runs the render's own screen (cached beside the photos), then the clean
+    rule: here two photos carry text, so seven clean of nine park the topic."""
+    from src import beat_images
+    folder, looks = _screen(monkeypatch, gate, "01_topic", text=("00_commons.jpg", "01_commons.jpg"))
+    state = asset_pipeline.intake_state("01_topic")
+    assert state["ready"] is False and len(state["unscreened"]) == 9
+    assert state["reason"] == "0 clean photos of 9 needed; 9 not yet screened for burned-in text"
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "archived")
+    _set(db, "01_topic", CHECKING)
+    assert intake_gate.admit_ready(db) == [] and looks == []                  # a local read never asks the model
+    [(topic, reason)] = intake_gate.check_waiting(db)
+    assert sorted(looks) == sorted(p.name for p in folder.glob("*.jpg"))      # one look each
+    assert reason.startswith("7 clean photos of 9 needed: 2 of its 9 usable photos carry burned-in text")
+    assert (folder / beat_images.TEXT_SCREEN_FILE).is_file()
+    looks.clear()                                                             # a later render pays nothing
+    beat_images.without_burned_in_text(sorted(folder.glob("*.jpg")), "Topic 1", config.MIN_SCENE_IMAGES)
+    assert looks == []
+
+
+def test_a_screened_clean_set_joins_the_queue_and_one_probe_screens_at_most_its_cap(db, gate, monkeypatch):
+    folder, looks = _screen(monkeypatch, gate, "01_topic")
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "archived")
+    _set(db, "01_topic", CHECKING)
+    [(topic, reason)] = intake_gate.check_waiting(db)
+    assert reason is None and _status(db, "01_topic") == "queued" and len(looks) == 9
+    monkeypatch.setattr(asset_pipeline, "INTAKE_SCREEN_MAX", 4)
+    looks.clear()
+    _pool(gate, "02_topic", usable=12)
+    assert asset_pipeline.screen_for_intake({"id": "02_topic", "title": "Topic 2"},
+                                            asset_pipeline.intake_state("02_topic")["unscreened"]) == 4
+    assert len(looks) == 4 and len(asset_pipeline.intake_state("02_topic")["unscreened"]) == 8
+
+
+def test_reading_the_screen_record_writes_nothing_and_never_calls_an_unlooked_crop_a_flaw(gate, monkeypatch):
+    """Review round 1, S4: the first read cut crop copies into cache/text_crop (34 files from a read-only run) and
+    counted a copy nobody had looked at as a flaw."""
+    from src import beat_images
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    crops = gate.parent / "text_crop"
+    monkeypatch.setattr(beat_images, "TEXT_CROP_DIR", crops)
+    monkeypatch.setattr(beat_images, "picture_look", lambda *a, **k: pytest.fail("the model was asked"))
+    folder = _pool(gate, "01_topic")
+    # text in a bottom band the screen would crop away, the copy never made: unknown, not flawed
+    _flaw(folder, ["00_commons.jpg"], {"text": True, "reason": "a caption", "edge": "bottom",
+                                        "box": [900, 0, 1000, 1000]})
+    before = sorted(p.name for p in folder.iterdir())
+    states = beat_images.screen_states(folder, [f"{i:02d}_commons.jpg" for i in range(9)])
+    assert states["00_commons.jpg"] is None and all(states[f"{i:02d}_commons.jpg"] == "" for i in range(1, 9))
+    assert not crops.exists() and sorted(p.name for p in folder.iterdir()) == before
+    assert asset_pipeline.intake_state("01_topic")["unscreened"] == ["00_commons.jpg"]
 
 
 # ------------------------------------------------------------------ existing data
@@ -428,7 +716,8 @@ def test_queue_check_parks_the_queued_topics_that_are_not_ready_and_undo_puts_th
     handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
     text, _ = handle("qcheck", "")
     assert "2 of 3 queued topics set aside under Needs photos, 1 stay queued" in text
-    assert "Topic 2: approved, but short for a video" in text and "Topic 3: no photos: no search terms" in text
+    assert "Topic 2: approved, but short for a video" in text
+    assert "Topic 3: no photos: it has no image search terms yet" in text
     assert [_status(db, t) for t in ("01_topic", "02_topic", "03_topic")] == ["queued", NEEDS_PHOTOS, NEEDS_PHOTOS]
     assert set(db.photo_check_reasons()) == {"02_topic", "03_topic"}
     assert [t["id"] for t in db.ranked_topics()] == ["01_topic"]
@@ -557,19 +846,63 @@ def test_the_shipped_bank_topics_without_search_terms_are_the_eight_the_audit_na
 
 
 # ------------------------------------------------------------------ readiness and the render: one rights rule
-def test_readiness_does_not_count_a_photo_whose_licence_the_ledger_refuses_as_unchecked():
-    photos = [{"file": f"{i}.jpg", "title": f"File:P{i}.jpg", "license": "CC BY-SA 4.0", "artist": "A",
-               "license_url": "https://creativecommons.org/licenses/by-sa/4.0/", "provider": "openverse",
-               "source_url": f"https://commons.wikimedia.org/wiki/File:P{i}.jpg", "source_sha256": f"h{i}",
-               "vision_review": dict(OK)} for i in range(config.MIN_SCENE_IMAGES)]
-    assert all(credits.licence_unchecked(p) and not credits.rights_evidence_ok(p) for p in photos)   # the ledger
-    assert {image_review.tier(p) for p in photos} == {"weak"}                                        # readiness
-    assert image_review.readiness(photos)["ready"] is False and image_review.usable_photos(photos) == []
-    checked = [{**p, "license_verified_at": "2026-12-13T10:00:00+00:00"} for p in photos]
-    assert {image_review.tier(p) for p in checked} == {"topic"} and image_review.readiness(checked)["ready"]
-    # one definition: both sides call it
+def _photo(i, **changed):
+    return {"file": f"{i}.jpg", "title": f"File:P{i}.jpg", "license": "CC BY 4.0", "artist": "A",
+            "license_url": "https://creativecommons.org/licenses/by/4.0/", "provider": "commons",
+            "source_url": f"https://commons.wikimedia.org/wiki/File:P{i}.jpg", "source_sha256": f"h{i}",
+            "vision_review": dict(OK), **changed}
+
+
+UNVERIFIED = {
+    "an Openverse licence never checked at the source": {"provider": "openverse"},
+    "CC BY with no author to credit": {"artist": ""},
+    "CC BY with an unknown author": {"artist": "Unknown"},
+    "no source page": {"source_url": ""},
+    "no licence link": {"license_url": ""},
+    "a licence the project does not accept": {"license": "CC BY-NC 4.0"},
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNVERIFIED))
+def test_readiness_counts_only_photos_the_ledger_records_as_rights_verified(case):
+    """Review round 1, S1: one rule in one place. credits.rights_verified is the ledger's whole test (a photo it
+    fails is written "rights_status": "unverified", and the release check asset_rights then holds the video); the
+    first version asked only part of it, so a set readiness called ready made a video production could not
+    approve (run_trepanation_miracle_1793711111: 9 of 9 photos unverified)."""
+    need = config.MIN_SCENE_IMAGES
+    good = [_photo(i) for i in range(need)]
+    assert all(credits.rights_verified(p) for p in good) and {image_review.tier(p) for p in good} == {"topic"}
+    assert image_review.readiness(good, True)["ready"]
+    bad = [_photo(i, **UNVERIFIED[case]) for i in range(need)]
+    assert not any(credits.rights_verified(p) for p in bad)
+    assert {image_review.tier(p) for p in bad} == {"weak"} and image_review.usable_photos(bad) == []
+    assert image_review.readiness(bad, True)["ready"] is False
+
+
+def test_the_ledger_and_readiness_ask_the_same_function():
+    ledger = inspect.getsource(credits.build_rights_ledger) if hasattr(credits, "build_rights_ledger") else \
+        (ROOT / "src" / "credits.py").read_text(encoding="utf-8")
+    assert "rights_known = rights_verified(rec)" in ledger
+    assert "rights_verified(img)" in inspect.getsource(image_review.tier)
     assert "licence_unchecked(rec)" in inspect.getsource(credits.rights_evidence_ok)
-    assert "licence_unchecked(img)" in inspect.getsource(image_review.tier)
+
+
+def test_the_parked_reason_says_how_many_licences_are_not_verified(db, gate):
+    folder = _pool(gate, "01_topic")
+    record = credits.load_credits(folder)
+    for image in record["images"][:4]:
+        image.update(license="CC BY 4.0", license_url="https://creativecommons.org/licenses/by/4.0/", artist="")
+    save_credits(folder, record)
+    assert asset_pipeline.pool_ready("01_topic") is False
+    reason = asset_pipeline.intake_reason("01_topic")
+    assert reason.endswith("5 of 9 usable; 4 photos' licences are not verified yet")
+    for t in ("02_topic", "03_topic"):
+        _set(db, t, "archived")
+    _set(db, "01_topic", CHECKING)
+    record["reviewed_by"] = "operator"      # the operator's set: never searched again
+    save_credits(folder, record)
+    [(topic, said)] = intake_gate.check_waiting(db)
+    assert said == asset_pipeline.intake_reason("01_topic") and "4 photos' licences are not verified yet" in said
 
 
 # ------------------------------------------------------------------ stored source links
@@ -602,3 +935,82 @@ def test_no_tracked_photo_record_keeps_a_tracking_parameter_in_a_source_link():
     kept = [path.parent.name for path in sorted((ROOT / "assets").glob("*/credits.json"))
             if re.search(r'"source_url": "[^"]*[?&]utm_', path.read_text(encoding="utf-8"))]
     assert kept == []
+
+
+def test_tracked_records_carry_no_tracking_parameter_outside_wikimedia_file_hosts():
+    """Review round 1, S5: any utm_* on a host that is not Wikimedia's own file server (whose three parameters name
+    the host, the API module and original/thumbnail, none of them the caller) fails. Values are never printed."""
+    link = re.compile(r'https?://([^/"\s]+)[^"\s]*[?&]utm_')
+    kept = sorted({f"{path.parent.name}: {host}" for path in (ROOT / "assets").glob("*/credits.json")
+                   for host in link.findall(path.read_text(encoding="utf-8"))
+                   if not host.endswith(".wikimedia.org")})
+    assert kept == []
+
+
+def test_a_stored_link_loses_its_tracking_parameter_on_every_read_and_the_next_save(tmp_path):
+    folder = tmp_path / "t"
+    folder.mkdir()
+    Image.new("RGB", (64, 48), "white").save(folder / "00_commons.jpg")
+    tracked = "https://www.europeana.eu/item/1/abc?utm_source=one&utm_campaign=made-up-tag"
+    row = {"file": "00_commons.jpg", "title": "A", "license": "CC0", "source_url": tracked}
+    (folder / "credits.json").write_text(json.dumps({"reviewed": False, "images": [row],
+                                                     "rejected_by_review": [dict(row, file="x.jpg")]}),
+                                         encoding="utf-8")
+    record = credits.load_credits(folder)                      # what every credit, ledger and card reads
+    assert record["images"][0]["source_url"] == "https://www.europeana.eu/item/1/abc"
+    assert "utm_" in (folder / "credits.json").read_text(encoding="utf-8")     # a read writes nothing
+    record["images"][0]["source_url"] = tracked                # a writer that kept the old value
+    save_credits(folder, record)
+    assert "utm_" not in (folder / "credits.json").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ the empty queue says why
+def test_with_everything_parked_or_checking_the_selector_status_and_notice_say_so(db, gate):
+    """Review round 1, S2: a timed-out run of a topic that is no longer queued made the reason "Every topic left
+    waits for a timed-out review" (4 such runs in the production sample), sending the operator to Reviews."""
+    now = datetime.now(UTC).isoformat()
+    with db._conn() as conn:
+        conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES "
+                     "('run_t', '01_topic', 'timeout', ?, ?)", (now, now))
+    for t, status in (("01_topic", NEEDS_PHOTOS), ("02_topic", NEEDS_PHOTOS), ("03_topic", CHECKING)):
+        _set(db, t, status)
+    with pytest.raises(QueueEmpty) as empty:
+        db.ranked_topics()
+    said = str(empty.value)
+    assert said == ("Nothing is queued; 2 topic(s) need photos and 1 are being checked for them (Queue lists each "
+                    "with its reason).")
+    notices = []
+    app.say_queue_empty(type("Bot", (), {"notify": lambda self, text, **kw: notices.append(text), "db": db})(),
+                        {"status": "queue_empty", "detail": said})
+    assert len(notices) == 1 and "No topic is ready to render" in notices[0]
+    assert "2 topic(s) need photos and 1 are being checked" in notices[0] and "timed-out review" not in notices[0]
+    handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
+    status = handle("status", "")
+    assert "0 queued · 2 need photos · 1 checking photos" in (status if isinstance(status, str) else status[0])
+    card = handle("queue", "")
+    assert "Nothing is queued: 2 need photos and 1 are being checked (below)." in card
+    assert "The queue is empty. Add one" not in card
+    _set(db, "01_topic", "queued")                             # a queued topic with a timed-out review still holds,
+    with pytest.raises(QueueEmpty) as held:                    # and the parked ones are said with it
+        db.ranked_topics()
+    assert str(held.value) == ("Every topic left waits for a timed-out review: Resend or Reject it (Reviews). 1 more "
+                               "topic(s) need photos and 1 are being checked for them (Queue).")
+    notices.clear()
+    app.say_queue_empty(type("Bot", (), {"notify": lambda self, text, **kw: notices.append(text), "db": db})(),
+                        {"status": "queue_empty", "detail": str(held.value)})
+    assert "timed-out review. Resend or Reject it. 1 more topic(s) need photos and 1 are being checked" in notices[0]
+
+
+def test_queue_check_never_parks_a_set_nobody_screened_and_undo_restores_it(db, gate, monkeypatch):
+    """No answer yet is not "needs photos": a queued topic short only because its photos were never screened waits
+    under Checking photos (the background check screens it), in the same undo."""
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    _pool(gate, "01_topic")                                    # ready for a render, never screened
+    _flaw(_pool(gate, "02_topic"), [], {})                     # screened, clean
+    handle = make_command_handler(db, lambda: None, lambda *a, **k: "", assets_dir=gate)
+    text, _ = handle("qcheck", "")
+    assert "1 of 3 queued topics set aside under Needs photos, 1 stay queued" in text
+    assert "1 more wait under Checking photos: their photos have not been screened" in text
+    assert [_status(db, t) for t in ("01_topic", "02_topic", "03_topic")] == [CHECKING, "queued", NEEDS_PHOTOS]
+    handle("undo", "")
+    assert {_status(db, t) for t in ("01_topic", "02_topic", "03_topic")} == {"queued"}

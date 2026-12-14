@@ -554,9 +554,8 @@ TOPIC_RESEARCH_RUNS_PER_WEEK = max(0, int(os.getenv("TOPIC_RESEARCH_RUNS_PER_WEE
 # existing sources whether it has a sufficient, appropriate photo set for rendering. If not, it is not added to the
 # queue"; audit of that day: 19 of 19 queued topics on development failed the readiness rule, 8 of them never
 # searchable). On, every way into the queue passes src/db.entry_status: the topic waits as "checking" until
-# src/intake_gate has asked asset_pipeline.ensure_pool, then is queued or parked as "needs_photos". Off only for the
-# test session (tests/conftest.py): its 600+ files and the child processes they start seed topics with no photo
-# sets and expect them queued; the gate's own tests turn it on.
+# src/intake_gate has asked asset_pipeline.ensure_pool, then is queued or parked as "needs_photos". The switch is
+# the operator's way back to the behaviour before the check; the test session runs with it on (tests/conftest.py).
 INTAKE_PHOTO_CHECK = os.getenv("INTAKE_PHOTO_CHECK", "true").lower() in ("true", "1", "yes")
 TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 # Anniversary calendar (src/anniversaries.py): a topic whose verified anniversary falls this many audience-calendar

@@ -93,9 +93,10 @@ def test_listing_changes_nothing_and_apply_leaves_one_run_numbered_one(db, tmp_p
         assert c.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,), table
     keys = {r[0] for r in c.execute("SELECT key FROM settings")}
     assert {"daemon_schedule", "scheduler_paused", f"run_mode:{KEEP}"} <= keys and not keys & {"operator_job:abc", "run_mode:run_old_1"}
-    assert c.execute("SELECT status, priority FROM topics WHERE id = ?", (other,)).fetchone() == ("queued", 5)
+    # 2026-12-13: back through the intake photo check (db.entry_status); the bot's check admits each ready set
+    assert c.execute("SELECT status, priority FROM topics WHERE id = ?", (other,)).fetchone() == ("checking", 5)
     assert c.execute("SELECT status FROM topics WHERE id = ?", (k_topic,)).fetchone() == ("published",)
-    assert {r[0] for r in c.execute("SELECT status FROM topics")} == {"queued", "published"}
+    assert {r[0] for r in c.execute("SELECT status FROM topics")} == {"checking", "published"}
     # files: only the kept run's folder stays; everything else is in the snapshot
     assert sorted(p.name for p in (app / "output").iterdir()) == [KEEP]
     snap = next((app / "archive").glob("reset-*"))

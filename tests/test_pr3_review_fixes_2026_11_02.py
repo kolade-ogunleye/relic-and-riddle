@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 from src import beat_images, engagement_learning, hook_learning
 from src.multi_format import MultiFormatGenerator
 from src.visual_engine import VisualEngine
+from tests.made_up_rights import RIGHTS
 
 
 def _barred(path: Path) -> Path:
@@ -100,8 +101,8 @@ def test_a_cropped_first_photo_still_finds_its_topic_credits(tmp_path, monkeypat
     Image.fromarray(rng.integers(0, 256, (150, 100, 3), dtype=np.uint8)).resize((1200, 1800), Image.Resampling.NEAREST).save(context)
     ok = {"usable": True, "safe": True}
     (topic / "credits.json").write_text(json.dumps({"reviewed": True, "images": [
-        {"file": "01_commons.jpg", "vision_review": {**ok, "shows_topic": "yes"}},
-        {"file": "02_commons.jpg", "vision_review": {**ok, "shows_topic": "partly"}}]}), encoding="utf-8")
+        {**RIGHTS, "file": "01_commons.jpg", "vision_review": {**ok, "shows_topic": "yes"}},
+        {**RIGHTS, "file": "02_commons.jpg", "vision_review": {**ok, "shows_topic": "partly"}}]}), encoding="utf-8")
     cropped = beat_images.without_burned_in_text([first, context], "s", minimum=1)
     assert cropped[0].parent != topic                       # the first photo is now a caption-strip copy
     assert VisualEngine.hero_image(cropped) == cropped[0]   # the context shot cannot take its place

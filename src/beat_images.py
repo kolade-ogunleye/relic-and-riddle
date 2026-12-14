@@ -907,6 +907,8 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
                     return out
             except (ValueError, KeyError, OSError):
                 pass
+        if getattr(_reading_record, "on", False):   # screen_states: a read never cuts a copy
+            raise _NotRecorded
         out.parent.mkdir(parents=True, exist_ok=True)
         cropped = im.crop(area)
         extra = {k2: im.info[k2] for k2 in ("exif", "icc_profile") if im.info.get(k2)}  # same orientation, colours
@@ -1043,36 +1045,63 @@ def without_caption_strips(photos: list[Path]) -> list[Path]:
     return out
 
 
-def recorded_flaws(folder: Path, names) -> Dict[str, str]:
-    """{file name: why} for the photos among `names` that the screen below has already found flawed and could not
-    crop clean (burned-in text, a foreign object along an edge), read from its record beside the photos
-    (TEXT_SCREEN_FILE) with clear_edges, the screen's own rule. No model is asked: a photo never screened, or whose
-    cropped copy was never looked at, is not known to be flawed. For the intake photo check (2026-12-13: a render
-    keeps such a photo when the set is thin, "kept, too few photos otherwise"; intake must not count it)."""
+class _NotRecorded(Exception):
+    """A read of the screen's record met a crop copy never made or never looked at: the photo's state is unknown."""
+
+
+_reading_record = threading.local()   # set while screen_states reads: crop_text_band then makes no copy
+
+
+def screen_states(folder: Path, names) -> Dict[str, Optional[str]]:
+    """{file name: "" clean | why it is flawed | None not screened} for the photos among `names`, read from the
+    record without_burned_in_text keeps beside them (TEXT_SCREEN_FILE) by its own rule (without_caption_strips, then
+    clear_edges). A pure read (review of 2026-12-13: the first version cut crop copies into cache/text_crop and
+    counted a copy nobody had looked at as a flaw): no model is asked and no file is written; a photo with no
+    current verdict, or whose cropped copy does not exist or has no verdict, is None, never a flaw. With the picture
+    screen off (PICTURE_VISION_CHECK) no photo is screened by a render either, so every photo is "". Videos are
+    "". For the intake photo check: a render keeps a flawed photo when the set is thin ("kept, too few photos
+    otherwise"); intake must not count it, nor one nobody has looked at."""
     import json as _json
 
     from .credits import sha256_file
+    names = [str(name) for name in names]
+    if not config.PICTURE_VISION_CHECK:
+        return {name: "" for name in names}
     try:
         cache = _json.loads((Path(folder) / TEXT_SCREEN_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        cache = {}
 
-    def recorded(p: Path) -> Optional[Dict[str, Any]]:
+    def recorded(p: Path) -> Dict[str, Any]:
         try:
             verdict = cache.get(sha256_file(p))
-        except OSError:
-            return None
-        current = isinstance(verdict, dict) and verdict.get("screen", 1) >= TEXT_SCREEN_VERSION
-        return verdict if current and not (not verdict.get("answer_check") and unusable_verdict(verdict)) else None
-    flaws = {}
-    for name in names:
-        photo = Path(folder) / str(name)
-        verdict = recorded(photo) if photo.is_file() else None
-        if verdict and (verdict.get("text") or verdict.get("object")):
-            use, _, why = clear_edges(photo, verdict, recorded)
-            if use is None:
-                flaws[str(name)] = why
-    return flaws
+        except OSError as exc:
+            raise _NotRecorded from exc
+        if (not isinstance(verdict, dict) or verdict.get("screen", 1) < TEXT_SCREEN_VERSION
+                or (not verdict.get("answer_check") and unusable_verdict(verdict))):
+            raise _NotRecorded
+        return verdict
+    states: Dict[str, Optional[str]] = {}
+    _reading_record.on = True
+    try:
+        for name in names:
+            photo = Path(folder) / name
+            if photo.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp") or not photo.is_file():
+                states[name] = ""
+                continue
+            try:
+                photo = without_caption_strips([photo])[0]
+                verdict = recorded(photo)
+                if verdict.get("text") or verdict.get("object"):
+                    use, _, why = clear_edges(photo, verdict, recorded)
+                    states[name] = "" if use is not None else why
+                else:
+                    states[name] = ""
+            except _NotRecorded:
+                states[name] = None
+    finally:
+        _reading_record.on = False
+    return states
 
 
 def without_burned_in_text(photos: List[Path], subject: str, minimum: int) -> List[Path]:

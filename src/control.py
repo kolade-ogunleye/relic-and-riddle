@@ -1188,7 +1188,11 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     topics = db.list_all_topics()
     published = sum(1 for t in topics if t.get("times_published", 0) > 0)
     queued = sum(1 for t in topics if t.get("status") == "queued")
-    lines += ["", f"<b>Topics</b> · {queued} queued · {published} published · {len(topics)} total"]
+    # 2026-12-13: with the queue empty because topics wait for photos, Status says so, as the selector does
+    outside = "".join(f" · {n} {word}" for n, word in (
+        (sum(1 for t in topics if t.get("status") == "needs_photos"), "need photos"),
+        (sum(1 for t in topics if t.get("status") == "checking"), "checking photos")) if n)
+    lines += ["", f"<b>Topics</b> · {queued} queued{outside} · {published} published · {len(topics)} total"]
 
     lines += ["", "<b>Budgets and voices this month</b>"]
     lines += [f"• {line.replace(' this month', '')}"
@@ -3000,6 +3004,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .asset_pipeline import has_search_terms
             from .credits import PHOTO_RECORD_ERRORS
             try:
+                no_terms = not has_search_terms(topic_id)
+            except (OSError, ValueError):   # the row is still drawn (review of 2026-12-13, note 18)
+                no_terms = False
+            try:
                 cr = load_credits(_topic_asset_dir(assets_dir, topic_id))
                 imgs = cr.get("images", [])
                 # The video's own count (image_review.readiness, 2026-10-28), not every photo in the set.
@@ -3016,7 +3024,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🟡 Needs image review"
             if cr.get("fetch_held"):
                 return "🔴 No photos · the search is held"
-            if not has_search_terms(topic_id):
+            if no_terms:
                 return "🔴 No photos · no search terms"
             if cr.get("rejected_by_review"):
                 return "🔴 No photos · none passed review"
@@ -3090,7 +3098,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if len(queued) > limit + 1:
                 lines.append(f"  <i>…and {len(queued) - (limit + 1)} more · <code>/queue all</code></i>")
         else:
-            lines.append("  <i>The queue is empty. Add one with <code>/add Title</code> or research ideas with <code>/ideas research</code>.</i>")
+            outside = [sum(1 for t in topics if t.get("status") == s) for s in ("needs_photos", "checking")]
+            if any(outside):   # 2026-12-13: not "add one" directly above the topics that wait for photos
+                lines.append(f"  <i>Nothing is queued: {outside[0]} need photos and {outside[1]} are being checked "
+                             "(below).</i>")
+            else:
+                lines.append("  <i>The queue is empty. Add one with <code>/add Title</code> or research ideas with <code>/ideas research</code>.</i>")
 
         # Several episodes back to back (/produce N, operator 2026-10-24) from the panel too: the sizes offered
         # never exceed what is queued; a running batch says how many more will follow. Typed, not tapped: the
@@ -3112,10 +3125,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         being_checked = [t for t in topics if t.get("status") == CHECKING]
         parked = [t for t in topics if t.get("status") == NEEDS_PHOTOS]
         if being_checked:
+            waits = db.photo_check_waits()   # a check that could not be made says so, never "found nothing"
             lines.append(f"\n<b>Checking photos</b> · {len(being_checked)}")
             for t in (being_checked if show_all else being_checked[:5]):
-                lines.append(f"  {topic_serial.get(t['id'], '')}. {html.escape(t['title'])} · "
-                             "joins the queue if they pass")
+                why = str((waits.get(t["id"]) or {}).get("why") or "")
+                lines.append(f"  {topic_serial.get(t['id'], '')}. {html.escape(t['title'])} · " + (
+                    html.escape(clip_words(why, 110)) + " · tried again later" if why
+                    else "joins the queue if they pass"))
             if len(being_checked) > 5 and not show_all:
                 lines.append(f"  <i>…and {len(being_checked) - 5} more · <code>/queue all</code></i>")
         if parked:
@@ -3686,7 +3702,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # (topics queued before the check existed are never parked without this command; /queue undo puts them
             # back). `/queue check N`: a parked topic is checked again and joins the queue only if it passes.
             from . import intake_gate
-            from .db import NEEDS_PHOTOS
+            from .db import CHECKING, NEEDS_PHOTOS
             back = [[{"text": "📋 Queue", "callback_data": "qrefresh:"}], [HOME]]
             ref = args.strip()
             if ref:
@@ -3694,23 +3710,28 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if not match:
                     return f"⚠️ Topic '{html.escape(ref)}' not found. Send /queue for the numbers.", back
                 name = html.escape(match["title"])
-                if match.get("status") != NEEDS_PHOTOS or not db.recheck_photos(match["id"]):
+                if match.get("status") not in (NEEDS_PHOTOS, CHECKING) or not db.recheck_photos(match["id"]):
                     word = STATUS_WORDS.get(match.get("status"), match.get("status") or "unknown")
-                    return (f"ℹ️ <b>{name}</b> is {html.escape(word)}. Only a topic listed under Needs photos is "
-                            "checked again."), back
+                    return (f"ℹ️ <b>{name}</b> is {html.escape(word)}. Only a topic listed under Needs photos or "
+                            "Checking photos is checked again."), back
                 if photos_first(db, [match["id"]]):
                     return f"🔎 Checking the photos of <b>{name}</b> again. {PHOTOS_FIRST}", back
                 return f"✅ <b>{name}</b> has enough usable photos now and joined the queue.", back
-            reasons = intake_gate.not_ready(db, assets_dir)
+            reasons, to_screen = intake_gate.not_ready(db, assets_dir)
             queued = sum(1 for t in db.list_all_topics() if t.get("status") == "queued")
-            parked = db.park_unready(reasons, f"Photo check of the queue ({len(reasons)} set aside)")
-            if not parked:
+            moved = db.park_unready(reasons, f"Photo check of the queue ({len(reasons) + len(to_screen)} set aside)",
+                                    to_screen)
+            if not moved:
                 return f"🖼 <b>Photo check</b>\n\nAll {queued} queued topics have a photo set ready to render.", back
+            parked = [t for t in moved if t in reasons]
             lines = [f"🖼 <b>Photo check</b> · {len(parked)} of {queued} queued topics set aside under Needs "
-                     f"photos, {queued - len(parked)} stay queued", ""]
+                     f"photos, {queued - len(moved)} stay queued", ""]
             titles = {t["id"]: t["title"] for t in db.list_all_topics()}
             lines += [f"• {html.escape(titles.get(t, t))}: {html.escape(clip_words(reasons[t], 110))}"
                       for t in parked]
+            if len(moved) > len(parked):   # no answer yet: never parked on photos nobody has screened
+                lines += ["", f"{len(moved) - len(parked)} more wait under Checking photos: their photos have not "
+                              "been screened for burned-in text yet, and each joins the queue again if they pass."]
             lines += ["", "Nothing was deleted. <code>/queue undo</code> puts them back as they were; add photos or "
                           "send <code>/queue check N</code> to check one again."]
             return "\n".join(lines), back

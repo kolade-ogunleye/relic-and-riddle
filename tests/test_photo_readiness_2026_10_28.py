@@ -14,6 +14,7 @@ from PIL import Image
 from src import image_review
 from src.config import MIN_SCENE_IMAGES
 from src.credits import approve_set, load_credits, save_credits
+from tests.made_up_rights import RIGHTS
 
 TOPIC = {"id": "t1", "title": "Some Site", "location": {"name": "Somewhere", "country": "X"}}
 VERDICT = {"topic": {"shows_topic": "yes", "usable": True, "safe": True},
@@ -35,7 +36,7 @@ def _pool(d, tiers, start=1, **extra):
         # Source diversity is valid; these tests isolate topic/context readiness.
         pixels = np.random.default_rng(i).integers(0, 256, (48, 64, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(d / f)
-        im = {"file": f, "title": f"File:Photo {i}.jpg", "license": "CC0", "relevance": i,
+        im = {**RIGHTS, "file": f, "title": f"File:Photo {i}.jpg", "license": "CC0", "relevance": i,
               "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3]}
         if t in VERDICT:
             im["vision_review"] = dict(VERDICT[t])

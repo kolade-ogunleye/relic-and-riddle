@@ -42,8 +42,8 @@ from src.commons import (  # noqa: E402
     search,
 )
 from src.credits import (  # noqa: E402
-    NO_SEARCH_TERMS_EXIT, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits,
-    write_contact_sheet,
+    FETCH_FAILED_EXIT, NO_SEARCH_TERMS_EXIT, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize,
+    pool_lock, save_credits, write_contact_sheet,
 )
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
@@ -365,7 +365,7 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    short, busy, unsearched = [], [], []
+    short, busy, unsearched, failed = [], [], [], []
     for t in topics:
         spec = specs.get(t["id"])
         if not spec:
@@ -379,6 +379,7 @@ def main() -> int:
         except requests.RequestException as e:
             print(f"  {t['id']}: Commons request failed: {e}")
             short.append(t["id"])
+            failed.append(t["id"])
         except PoolBusy as e:   # another writer held the pool: no search was made (exit POOL_BUSY_EXIT)
             print(f"  {t['id']}: not searched: {e}")
             busy.append(t["id"])
@@ -394,6 +395,8 @@ def main() -> int:
         return POOL_BUSY_EXIT
     if args.topic_id and unsearched:   # the one topic asked for: said to the caller, never an exit 0 (2026-12-13)
         return NO_SEARCH_TERMS_EXIT
+    if args.topic_id and failed:   # the one topic asked for: a search that failed is not one that came back short
+        return FETCH_FAILED_EXIT
     return 0 if not short else 2
 
 

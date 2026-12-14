@@ -8736,7 +8736,7 @@ def check_waiting_photos(db, notify) -> list:
     process put them there (a Telegram action, a run's worker, the command line), with the outcome said as one info
     item. Under a busy lease, so a release is never installed in the middle of a search; never under the run lock."""
     from src import intake_gate
-    if not intake_gate.waiting(db):
+    if not intake_gate.due(db):   # none waits, or each waits out a failed try (db.PHOTO_CHECK_BACKOFF)
         return []
     with busy_lease(db, "the intake photo check"):
         settled = intake_gate.check_waiting(db)
@@ -8769,8 +8769,10 @@ def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
     if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
         # UI-01g: one item, whichever day it is said again
+        # 2026-12-13: with the selector's count of topics that need photos, when it gives one
+        also = str(result.get("detail", "")).partition("(Reviews).")[2].strip()
         notifications.say(bot.notify, "⌛ <b>Today's run was skipped</b>: every topic left waits for a "
-                          "timed-out review. Resend or Reject it.",
+                          "timed-out review. Resend or Reject it." + (f" {html.escape(also)}" if also else ""),
                           buttons=[{"text": "🎬 Reviews", "callback_data": "creviews:"}], group="needs",
                           key="run-skipped", replace=True)
     else:

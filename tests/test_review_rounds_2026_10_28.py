@@ -118,12 +118,12 @@ def test_credits_name_partner_archives_say_adapted_and_replace_old_lines():
 
 
 def test_a_carousel_borrowing_the_reel_credit_says_adapted_once():
-    import main
+    from src import carousel_text
     from src.credits import CREDIT_ADAPTED
     from src.multi_format import CAROUSEL_ADAPTED
     payload = {"carousel_caption": "Look through.",
                "caption": "Reel.\n\n📷 Images via Wikimedia Commons and partner archives: A (CC BY 4.0)" + CREDIT_ADAPTED}
-    caption, _ = main.PipelineCoordinator._carousel_post(payload, [])
+    caption, _ = carousel_text.post_text(payload, [])
     assert CREDIT_ADAPTED not in caption and caption.count(CAROUSEL_ADAPTED) == 1
 
 

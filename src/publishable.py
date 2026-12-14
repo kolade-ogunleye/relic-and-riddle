@@ -299,12 +299,25 @@ def payload_credit_texts(payload: dict[str, Any], youtube: bool = False) -> tupl
                          "hashtags": [str(t) for t in payload.get("hashtags") or []]}, youtube)
 
 
+TIKTOK_CAPTION = "TikTok caption"
+
+
+def tiktok_credit_text(payload: dict[str, Any]) -> tuple[str, str, int]:
+    """(its name, the TikTok cross-post's caption, TikTok's limit) for a payload as the release gate reads it
+    (payload_credit_texts' reading, through publisher.tiktok_fields): the gate's tiktok_credits line (2026-12-13).
+    The exact string is checked again when the TikTok is sent (publisher.publish_tiktok)."""
+    from .publisher import TIKTOK_CAPTION_MAX, tiktok_fields, with_disclosure
+    meta = {"title": str(payload.get("title") or ""),
+            "caption": with_disclosure(str(payload.get("caption") or ""), payload)}
+    return TIKTOK_CAPTION, tiktok_fields(meta)["caption"], TIKTOK_CAPTION_MAX
+
+
 CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel request (publisher.publish_photos)
 
 
 def carousel_base(payload: dict[str, Any], final: list[str]) -> str:
     """The carousel's own caption (the Reel caption for a script without one) carrying no hashtag outside `final`:
-    the text the carousel post starts from (main.PipelineCoordinator._carousel_post) and the card shows."""
+    the text the carousel post starts from (carousel_text.post_text) and the card shows."""
     from .bait_check import strip_bait
     text = (payload.get("carousel_caption") or "").strip() or payload.get("caption", "")
     return retag(run_units(payload)(strip_bait(text)[0]), final)
@@ -341,6 +354,15 @@ def _review_carousel(payload: dict[str, Any], final: list[str], run_dir: Path | 
     at_slot = run_dir is not None and not slides and planned(run_dir)
     copy = carousel_copy(payload, final, run_dir) if slides or at_slot or payload.get("carousel_caption") else {}
     return copy, at_slot
+
+
+def _carousel_credits(payload: dict[str, Any], final: list[str], run_dir: Path | None) -> dict[str, Any] | None:
+    """carousel_text.review for the card: a reading that fails is shown as held, never left off the card."""
+    from . import carousel_text
+    try:
+        return carousel_text.review(run_dir, payload, final)
+    except Exception as exc:  # noqa: BLE001 - the card says the credits could not be read (the gate fails them too)
+        return {"held": f"The carousel's photo credits could not be worked out ({type(exc).__name__})."}
 
 
 POSTINGS = ("slot", "now", "dry_run")   # what Approve does: books a slot, posts at once, or simulates (posts nothing)
@@ -414,6 +436,9 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     copy = card_copy(meta, youtube=documentary, tiktok=tiktok)
     carousel, at_slot = ({}, False) if documentary else _review_carousel(payload, final, run_dir)
     copy.update(carousel)
+    # 2026-12-13: the carousel's photo credits as its slot composes them (carousel_text.review, the gate's reading
+    # with the topic's hashtags), shown with the texts; "then the photo credit lines" was all the card said of them
+    credited = None if documentary or not carousel else _carousel_credits(payload, final, run_dir)
     from .carousel_lazy import no_real_photo
     # QF-65c: a plan with no real photo to draw on (its every picture AI-made) is held when Approve books it
     # (PipelineCoordinator._book_followers): the card says so instead of promising slides
@@ -433,6 +458,7 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
                            "offset_minutes": config.TIKTOK_OFFSET_MINUTES}} if tiktok else {}),
             **({"carousel_at_slot": True} if at_slot else {}),
             **({"carousel_held": held} if held else {}),
+            **({"carousel_credits": credited} if credited else {}),
             **({"copy_held": held_copy} if held_copy else {}),
             **({"copy_removed": removed} if removed else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),

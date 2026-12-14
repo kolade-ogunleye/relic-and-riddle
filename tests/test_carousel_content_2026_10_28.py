@@ -342,7 +342,7 @@ def test_a_dry_run_records_alt_text_first_comment_and_facebooks_four(topic, rota
 # ---------------------------------------------------------------- 5. credits
 
 def test_every_photo_that_needs_credit_is_credited_in_the_caption(topic, rotate):
-    from main import PipelineCoordinator
+    from src import carousel_text
     slides = [str(s) for s in MultiFormatGenerator().generate_carousel_sequence(topic["photos"], ROMAN, topic["run"])]
     lines, readable = carousel_credits(slides)
     by, sa, pd = topic["images"]
@@ -350,19 +350,19 @@ def test_every_photo_that_needs_credit_is_credited_in_the_caption(topic, rotate)
     assert readable and lines == [CAROUSEL_SHARE_ALIKE, asset_attribution(by), asset_attribution(sa), CAROUSEL_ADAPTED]
     assert asset_attribution(pd) == ""                                # public domain asks for none
     payload = dict(ROMAN, caption="Reel text\n\n📷 Images via Wikimedia Commons: Artist 1 (CC BY 4.0)")
-    caption, comment = PipelineCoordinator._carousel_post(payload, slides)
+    caption, comment = carousel_text.post_text(payload, slides)
     assert caption == ROMAN["carousel_caption"] + "\n\n" + "\n".join(lines) and comment == ""
-    assert PipelineCoordinator._carousel_post(payload, slides)[0] == caption
+    assert carousel_text.post_text(payload, slides)[0] == caption
     # Slides drawn before records were kept: the Reel caption's summary line, as before.
-    assert PipelineCoordinator._carousel_post(payload)[0] == ROMAN["carousel_caption"] + \
+    assert carousel_text.post_text(payload)[0] == ROMAN["carousel_caption"] + \
         "\n\n📷 Images via Wikimedia Commons: Artist 1 (CC BY 4.0)\n📷 Photos adapted: cropped, with text added."
 
 
 def test_credits_that_do_not_fit_the_caption_go_in_the_first_comment(topic, rotate, db, monkeypatch):
-    from main import PipelineCoordinator
+    from src import carousel_text
     slides = [str(s) for s in MultiFormatGenerator().generate_carousel_sequence(topic["photos"], ROMAN, topic["run"])]
     long = dict(ROMAN, carousel_caption="Swipe through. " + "x" * 2050)
-    caption, comment = PipelineCoordinator._carousel_post(long, slides)
+    caption, comment = carousel_text.post_text(long, slides)
     assert caption == long["carousel_caption"] and comment == "\n".join(carousel_credits(slides)[0])
     db.create_run("r1", "01_topic")
     sent = []

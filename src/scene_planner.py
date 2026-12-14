@@ -767,6 +767,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     call. New calls are serial (the free tier's rule) and stop at `max_calls`; a check that cannot run stops the
     rest (the light model is down: each further try would wait out its retry) and the plan is kept."""
     from . import beat_images
+    from .image_review import line_order
     out = [Path(p) for p in scenes]
     report: Dict[str, Any] = {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "related": [],
                               "generated": [], "unshown": [], "stopped": "", "tiers": []}
@@ -840,6 +841,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             in_use = {picture_id(p) for p in out}   # a cropped copy of a placed photo is that photo
             spare = [Path(p) for p in pool if still(Path(p)) and picture_id(Path(p)) not in in_use]
             spare.sort(key=lambda p: 0 if line_beat.get(p) == k + 1 else 1)  # stable: pool order otherwise
+            # 2026-12-13 (operator): of two spare photos level on that and on the pool's own ranking, the one that
+            # is not ShareAlike is tried first (image_review.line_order); this line's choice only
+            spare = line_order(spare, _photo_entry, level=lambda p, k=k: line_beat.get(p) == k + 1)
             swapped = None
             for cand in spare[:swaps]:
                 v = verdict(cand, line)
@@ -895,7 +899,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                          and picture_id(Path(p)) not in in_use]
             # A same-kind photo under a named subject would need an on-screen "COMPARABLE EXAMPLE" label, which the
             # composer does not draw: not used for a named subject (2026-11-02, illustration panel).
-            related = related_shot(line, spare_all, cache) if visual_of[k] != NAMED_SUBJECT else None
+            related = (related_shot(line, line_order(spare_all, _photo_entry), cache)
+                       if visual_of[k] != NAMED_SUBJECT else None)
             if related is not None:
                 out[k], entry["fallback"], entry["related"] = related, "related", related.name
                 report["related"].append({"beat": k + 1, "from": pick.name, "to": related.name})

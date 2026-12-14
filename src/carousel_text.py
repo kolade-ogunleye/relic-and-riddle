@@ -1,0 +1,458 @@
+"""The carousel's caption with its photo credits: one composer for the review and the slot (2026-12-13).
+
+Operator ruling, 2026-12-13: every licensed photo (CC BY, CC BY-SA) is credited on every published surface that
+shows it, and the release gate refuses a post that lacks it. A carousel may show photos its Reel did not use, and
+their credits were composed only when the carousel posted (main.PipelineCoordinator._carousel_request, QF-126), days
+after Approve: the review showed the caption "before the photo credit lines the post adds" and the gate had no line
+for it (verification of 2026-12-13: 18 carousel-only photos, 13 of them CC BY-SA, in 11 of the 14 dev runs since
+2026-12-01; 0 credit lines in every saved carousel caption).
+
+`compose` is that slot code, moved here whole, so that the review (`review`, called by the release gate and the
+review card) and the slot run the same function on the same records:
+
+- at the slot, on the slides that post (Instagram's copy and Facebook's);
+- at review, on the slides when they are drawn (installed, or a staged drawing still bound to its plan: a dry run's
+  review drawing, a Preview carousel), else on every photo the plan may draw from (`review_photos`).
+
+What is posted is what the slot composes: a plan redrawn, a photo dropped or a record changed after the review is
+checked again there, and a carousel that fails is held (CarouselCreditHold), never posted without a credit.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+CAPTION_MAX = 2200  # Instagram's caption and comment limit
+
+
+class CarouselCreditHold(ValueError):
+    """A carousel that cannot carry the photo credits its licences ask for as it is drawn (QF-126): not posted, and
+    held (PipelineCoordinator._hold_carousel) with the hold alert's Redraw when a redraw can be made, and as a
+    carousel that will not post when it cannot (no plan to draw from). A ValueError, so every caller that refuses
+    a carousel request still does. Its message is the reason, without the action.
+
+    final: no redraw can help (the same photos ask the same credits under the caption its review approved), so it
+    is held as a carousel that will not post, whatever its plan. redraw: what a redraw does about it, said beside
+    the Redraw button when one can be made. said: the reason as the review says it, each photo by its number on the
+    photo sheet and its title, never by file name (the booking's own words stay as its notices pin them). fit: the
+    credits are complete and only too long for the caption. posters: the only pictures nothing credits are the run's
+    own diagram posters (`review` says so as a note)."""
+
+    REDRAW = "A redraw gives its slides records, so its caption credits only the photos they show"
+    RESTORE = ("Restore or correct the photo's credit record (credits.json beside the photo) first; a redraw "
+               "then credits the photo from it")
+
+    def __init__(self, reason: str, *, final: bool = False, redraw: str = "", said: str = "",
+                 fit: bool = False, posters: bool = False) -> None:
+        super().__init__(reason)
+        self.final = final
+        self.redraw = redraw or self.REDRAW
+        self.said = said or reason[:1].upper() + reason[1:] + "."
+        self.fit = fit
+        self.posters = posters
+
+
+def run_ledger(run_dir: Path) -> dict[str, Any] | None:
+    """A run folder's provenance ledger, None when it is missing or cannot be read."""
+    try:
+        data = json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def shown_slides(slides: list[str] | None) -> list[Path]:
+    """The slides whose photos a carousel's one caption credits: Instagram's and, when the run made one,
+    Facebook's copy (a carousel packaged before rc68 matched its photos apart)."""
+    slides = [Path(s) for s in slides or []]
+    if slides and (slides[0].parent.parent / "carousel_fb").is_dir():
+        slides += sorted((slides[0].parent.parent / "carousel_fb").glob("carousel_slide_*.jpg"))
+    return slides
+
+
+def _located(entry: dict[str, Any], photo: Path) -> dict[str, Any]:
+    """A photo's credit record with where the photo is (itself and what it was made from), so a reason names it by
+    its number on its topic's photo sheet (credits._credit_subjects). The credit line reads none of it."""
+    try:
+        from .lineage import source_chain
+        made_from = [str(r["path"]) for r in source_chain(photo) if r.get("path")]
+    except (OSError, ValueError, KeyError, TypeError):
+        made_from = []
+    return {**entry, "path": str(photo), "source_paths": made_from}
+
+
+def _named(records: list[dict[str, Any]]) -> list[str]:
+    """Each credit record's photo as the operator knows it: "photo 3, “title” by author" (the photo sheet's number
+    when it is one of a topic's photos here)."""
+    from .credits import _credit_subjects, asset_attribution
+    items = [{"kind": "image", "line": asset_attribution(r), "record": r} for r in records]
+    names = _credit_subjects(items)
+    return [names[id(i)] for i in items]
+
+
+def _sheet_name(photo: Path) -> str:
+    """A photo with no readable credit record, as the operator can find it: "photo 3" on its topic's sheet, else
+    "a photo" (never its file name)."""
+    from .credits import _sheet_number
+    number = _sheet_number(_located({}, photo))
+    return f"photo {number}" if number else "a photo"
+
+
+def post_text(payload: dict[str, Any], slides: list[str] | None = None, hashtags: list[str] | None = None,
+              credits: tuple[list[str], bool] | None = None) -> tuple[str, str]:
+    """(caption, first comment) for a carousel. The caption is the carousel's own text (Meta and Upload-Post
+    flag duplicate captions; older scripts without one fall back to the Reel caption), with no hashtag outside
+    `hashtags` when given (publishable.carousel_base: the topic's list, as the review card shows), then a credit line
+    for every photo the slides show whose licence asks for one (credits.asset_attribution, read from each
+    slide's record): the Reel caption's first credit line covered neither every photo nor only these
+    (platform audit, 2026-10-28). Credits that would take the caption over Instagram's 2,200 characters go
+    in the first comment instead. A slide without a record (drawn before records were kept) adds the Reel
+    caption's summary credit line, as before. `credits`: the photos' credit lines and whether every one could
+    be read, when the caller has them (compose, which also reads the run's ledger: QF-126)."""
+    from . import beat_images
+    from .multi_format import carousel_credits
+    if hashtags is not None:
+        from .publishable import carousel_base
+        base = carousel_base(payload, hashtags)
+    else:
+        base = (payload.get("carousel_caption") or "").strip() or payload.get("caption", "")
+    lines, readable = credits if credits is not None else carousel_credits(shown_slides(slides))
+    if not readable:  # some slide has no record: the Reel caption's summary line covers what it showed
+        from .credits import CREDIT_ADAPTED
+        from .multi_format import CAROUSEL_ADAPTED
+        borrowed = [ln.replace(CREDIT_ADAPTED, "") for ln in payload.get("caption", "").splitlines()
+                    if ln.startswith(beat_images.CREDIT_PREFIXES)][:1]
+        lines = ([ln for ln in lines if ln != CAROUSEL_ADAPTED] + borrowed
+                 + ([CAROUSEL_ADAPTED] if borrowed or lines else []))
+    have = {ln.strip() for ln in base.splitlines()}
+    missing = [ln for ln in lines if ln.strip() not in have]
+    if not missing:
+        return base, ""
+    block = "\n".join(missing)
+    if len(base.rstrip()) + 2 + len(block) <= CAPTION_MAX:
+        return base.rstrip() + "\n\n" + block, ""
+    comment, left = [], []
+    for ln in missing:
+        (comment if len("\n".join(comment + [ln])) <= CAPTION_MAX else left).append(ln)
+    if left:
+        log.warning("Carousel credits do not fit the caption or its first comment; %d line(s) left out: %s",
+                    len(left), "; ".join(left)[:300])
+    return base, "\n".join(comment)
+
+
+def compose(payload: dict[str, Any], hashtags: list[str], slides: list[str] | None = None, *,
+            photos: list[Path] | None = None, run_dir: Path | None = None) -> tuple[str, str]:
+    """(caption, first comment) the carousel posts: its caption base (publishable.carousel_base over `hashtags`),
+    then the photo credits. `slides`: the Instagram copy's slides (Facebook's copy is read beside them); `photos`:
+    for a carousel not drawn yet, the photos its plan may draw from, in place of slides. `run_dir`: the run's folder
+    (its ledger and recorded page ids), by default the slides' own.
+
+    QF-126: every credit a licence asks for is in the caption, or the carousel is not posted
+    (CarouselCreditHold). A shown photo is credited from its own record (credits.json beside it); one whose
+    record cannot be read (the file missing or damaged, a derived copy's lineage file gone) from the run's
+    ledger, where its record decides. When neither says what that photo asks, the carousel is held: the credits
+    of the run's other photos do not credit it (a carousel may show a photo its Reel did not use, which the
+    ledger then does not hold). When a slide has no record of what it shows, the caption credits every photo of
+    the run (_ledger_credited) or the carousel is held.
+
+    QF-126b: photo credits whose one-photo lines do not fit are written one line a licence (every photo with its
+    five parts: credits.with_compact_photo_lines), and a caption that holds them so carries them.
+
+    2026-12-13: the caption is then read as each platform's request carries it (publisher._caption_for: Facebook's
+    grid copy has its own wording), and a credit missing from either, or a text over the limit, holds it too."""
+    # A first comment is posted after the carousel and its failure does not fail the post
+    # (publisher.publish_photos), so a credit moved there could be lost with the carousel already public; lines
+    # that fit neither the caption nor the comment were left out with a log line only.
+    from .credits import (
+        asset_attribution,
+        credit_present,
+        incomplete_credit,
+        is_share_alike,
+        ledger_photo_credits,
+        with_compact_photo_lines,
+        with_page_ids,
+        withdrawn_credit,
+    )
+    from .multi_format import (
+        CAROUSEL_ADAPTED,
+        CAROUSEL_SHARE_ALIKE,
+        carousel_credits,
+        photo_credit,
+        slide_photos,
+    )
+    shown = shown_slides(slides)
+    if run_dir is None and shown:
+        run_dir = shown[0].parent.parent
+    slide_lines, readable = carousel_credits(shown) if photos is None else carousel_credits(shown, photos)
+    if photos is None:
+        photos = [photo for slide in shown for photo in slide_photos(slide)]
+    entries: list[dict[str, Any]] = []
+    from_ledger: list[dict[str, Any]] = []
+    unread: list[Path] = []
+    ledger, withdrawn, withdrawn_photos = None, [], []
+    for photo in dict.fromkeys(photos):
+        # QF-65e: a credit withdrawn since render is not credited from the ledger's older record: held
+        why = withdrawn_credit(photo)
+        if why:
+            withdrawn.append(why)
+            withdrawn_photos.append(photo)
+            continue
+        entry = photo_credit(photo)
+        if entry:
+            entries.append(_located(entry, photo))
+            continue
+        # Review of QF-126, round 2: a photo without a readable entry was skipped, and the carousel went out
+        # without its credit. The run's ledger recorded the photo when the Reel was made: its record decides.
+        if ledger is None:
+            ledger = (run_ledger(run_dir) if run_dir else None) or {}
+        try:
+            found = ledger_photo_credits(ledger, photo) if ledger else None
+        except (TypeError, AttributeError, ValueError):
+            found = None
+        if found is None:
+            unread.append(photo)
+        else:
+            from_ledger += found
+    restore = CarouselCreditHold.RESTORE
+    if withdrawn:
+        names = [f"{_sheet_name(p)} ({re.sub(r'^[^:]+: ', '', why)})"
+                 for p, why in zip(withdrawn_photos, withdrawn, strict=False)]
+        raise CarouselCreditHold(f"the credit of {len(withdrawn)} of its photos was withdrawn after the video was "
+                                 f"made, so it may not be shown ({'; '.join(withdrawn)})", redraw=restore,
+                                 said="The carousel shows a photo whose credit was withdrawn after the video was "
+                                      f"made, so it may not be shown: {'; '.join(names)}.")
+    if unread:
+        # The run's other credits are no credit for this photo, so the caption is not filled from them: held.
+        ledger_file = Path(run_dir or ".") / "provenance.json"
+        state = ("is missing" if not ledger_file.is_file()
+                 else "could not be read" if run_ledger(ledger_file.parent) is None
+                 else f"does not hold {'that photo' if len(unread) == 1 else 'those photos'} with a licence")
+        ask = "its licence asks" if len(unread) == 1 else "their licences ask"
+        raise CarouselCreditHold(
+            f"the credit record of {len(unread)} of its photos (credits.json beside the photo) cannot be read, and "
+            f"the episode's provenance record {state}, so nothing says what credit {ask}", redraw=restore,
+            posters=bool(run_dir) and all(p.name.startswith("graphic_") and Path(run_dir) in p.parents for p in unread),
+            said=f"The carousel shows {', '.join(dict.fromkeys(_sheet_name(p) for p in unread))}, whose credit "
+                 f"record cannot be read, and the episode's provenance record {state}, so nothing says what credit "
+                 f"{ask}.")
+    records = entries + from_ledger
+    names = _named(records)
+    for entry, name in zip(records, names, strict=False):
+        item = {"kind": "image", "line": asset_attribution(entry), "record": entry}
+        lacking = incomplete_credit(item, regenerate=False) if item["line"] else ""
+        if lacking:
+            from .credits import _credit_subject
+            raise CarouselCreditHold(f"the credit of a photo it shows ({_credit_subject(item)}) lacks {lacking}, "
+                                     "which its licence asks for", redraw=restore,
+                                     said=f"The carousel's credit for {name} lacks {lacking}, which its licence "
+                                          "asks for.")
+    if from_ledger:
+        notices = (CAROUSEL_SHARE_ALIKE, CAROUSEL_ADAPTED)
+        photo_lines = [ln for ln in slide_lines if ln not in notices]
+        photo_lines += [ln for ln in dict.fromkeys(asset_attribution(r) for r in from_ledger)
+                        if ln and ln not in photo_lines]
+        share_alike = CAROUSEL_SHARE_ALIKE in slide_lines or any(
+            is_share_alike(r.get("license") or "") for r in from_ledger)
+        slide_lines = (([CAROUSEL_SHARE_ALIKE] if share_alike else []) + photo_lines
+                       + ([CAROUSEL_ADAPTED] if photo_lines else []))
+    caption, comment = post_text(payload, hashtags=hashtags, credits=(slide_lines, readable))
+    # QF-126b: one-photo lines that do not fit are written in the compact form (one line a licence, each photo
+    # with its five parts), with the page ids the run's folder records; never a lookup at posting time.
+    records = with_page_ids(records, run_dir) if records else []
+    if comment and readable:
+        compacted = with_compact_photo_lines(slide_lines, records)
+        if compacted != slide_lines:
+            slide_lines = compacted
+            caption, comment = post_text(payload, hashtags=hashtags, credits=(slide_lines, readable))
+    if shown and not readable:
+        caption, comment = _ledger_credited(caption, comment, run_dir)
+    have = {ln.strip() for ln in caption.splitlines()}
+    by_line = {asset_attribution(r): r for r in records}
+    # a photo's line is in the caption as written, or as a compact line with the same five parts (credit_present)
+    outside = [ln for ln in slide_lines if ln.strip() not in have
+               and not (ln in by_line and credit_present(by_line[ln], caption))]
+    outside += [ln for ln in comment.splitlines() if ln.strip() and ln not in outside and ln.strip() not in have]
+    if outside:
+        # Review of QF-126, round 2: this carousel's review is approved and its Reel posted, so its caption
+        # cannot be edited any more, and a redraw shows the same photos: nothing makes these credits fit.
+        size = f"{len(outside)} credit line(s) of its photos ({len(chr(10).join(outside)):,} characters)"
+        used = f"({len(caption):,} of {CAPTION_MAX:,} characters used)"
+        raise CarouselCreditHold(
+            f"{size} do not fit its caption {used}. A credit its "
+            "licence asks for is never shortened, left out or moved to a comment, and the caption was approved "
+            "with its review and cannot be changed now", final=True, fit=True,
+            said=f"The carousel's photo credits do not fit its caption: {size} are left over {used}. A credit its "
+                 "licence asks for is never shortened, left out or moved to a comment.")
+    if readable:
+        _hold_unless_carried(caption, slide_lines, records)
+    return caption, comment
+
+
+def _hold_unless_carried(caption: str, lines: list[str], records: list[dict[str, Any]]) -> None:
+    """Holds the carousel unless each platform's request carries every credit line whole, within the caption limit
+    (2026-12-13): Instagram's and Facebook's texts are written from the one caption by publisher._caption_for, and
+    nothing read the credits after Facebook's own rewording (verification of 2026-12-13, section 2)."""
+    from .credits import asset_attribution, credit_present
+    from .publishable import CAROUSEL_PLATFORMS
+    from .publisher import _caption_for
+    by_line = {asset_attribution(r): r for r in records}
+    for platform in CAROUSEL_PLATFORMS:
+        text = _caption_for("carousel", caption, [platform])
+        have = {ln.strip() for ln in text.splitlines()}
+        lost = [ln for ln in lines if ln.strip() not in have
+                and not (ln in by_line and credit_present(by_line[ln], text))]
+        where = f"{platform.capitalize()}'s carousel caption"
+        if lost:
+            named = _named([by_line[ln] for ln in lost if ln in by_line])
+            what = "; ".join(named) if named else "the licence notice of its photos"
+            raise CarouselCreditHold(f"{where} would not carry {len(lost)} credit line(s) of its photos", final=True,
+                                     said=f"{where} would not carry the credit of {what}.")
+        if platform == "instagram" and len(text) > CAPTION_MAX:   # the limit compose fits the credits to
+            raise CarouselCreditHold(f"{where} is {len(text):,} characters with its credits; the platform takes "
+                                     f"{CAPTION_MAX:,}", final=True, fit=True)
+
+
+def _ledger_credited(caption: str, comment: str, run_dir: Path) -> tuple[str, str]:
+    """(caption, "") for a carousel with a slide that has no record (drawn before slide records were kept), which
+    cannot say whose photo it shows: the caption credits every photo of its run, from the run's ledger
+    (credits.required_credits: a superset of what the slides show), with the slides' own share-alike and
+    adapted notices, in place of the Reel caption's summary line it borrowed ("Images via ...: name (licence)":
+    no title, no link). Raises CarouselCreditHold when the ledger is missing or cannot be read, a credit is
+    incomplete, or the credits do not fit the caption (review of QF-126, round 1; ruled 2026-11-14: never posted
+    without). What can be done about it is said by the caller (_post_photos: a redraw, whose new slides keep
+    records, when the run has a plan to draw from).
+
+    A run folder with no ledger file is held whatever its copy says (review of QF-126, round 2, and its
+    ruling 1): the copy's own credit lines are never taken as the whole set, and a copy without one cannot
+    show that no credit is asked."""
+    from . import beat_images
+    from .credits import (
+        _credit_subject,
+        compact_credit_works,
+        incomplete_credit,
+        recorded_photos,
+        required_credits,
+        split_attribution,
+        with_compact_photo_lines,
+        withdrawn_credit,
+    )
+    from .multi_format import CAROUSEL_ADAPTED, CAROUSEL_SHARE_ALIKE
+    why = "its slides were drawn before slide records were kept, so it must credit every photo of its episode"
+    if not (run_dir / "provenance.json").is_file():
+        raise CarouselCreditHold(f"{why}, and the episode's provenance record is missing")
+    try:
+        asked = required_credits(json.loads((run_dir / "provenance.json").read_text(encoding="utf-8")), run_dir)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+        raise CarouselCreditHold(f"{why}, and the episode's provenance record could not be read "
+                                 f"({type(e).__name__})") from e
+    photos = [item for item in asked if item["kind"] == "image"]
+    withdrawn = [why for item in photos for photo in recorded_photos(item.get("record"))
+                 for why in [withdrawn_credit(photo)] if why]
+    if withdrawn:   # QF-65e: a photo of the episode whose credit was withdrawn after render
+        raise CarouselCreditHold(f"{why}, and the credit of one was withdrawn after the video was made "
+                                 f"({'; '.join(dict.fromkeys(withdrawn))})")
+    for item in photos:
+        lacking = incomplete_credit(item, regenerate=False)
+        if lacking:
+            raise CarouselCreditHold(f"{why}, and the credit of one lacks {lacking} ({_credit_subject(item)})")
+    if not photos:   # nothing in the episode asks for a photo credit
+        return caption, comment
+    body, held = split_attribution(caption)
+    held += [ln for ln in comment.splitlines() if ln.strip()]
+    notices = (CAROUSEL_SHARE_ALIKE, CAROUSEL_ADAPTED)
+    lines = ([CAROUSEL_SHARE_ALIKE] if any(i["kind"] == "share_alike" for i in asked) or CAROUSEL_SHARE_ALIKE in held
+             else []) + [item["line"] for item in photos]
+    lines += [ln for ln in held if ln not in notices and not ln.startswith(beat_images.CREDIT_PREFIXES)
+              and not compact_credit_works(ln)]   # a compact line is the pipeline's own, written again below
+    lines = list(dict.fromkeys(ln.strip() for ln in lines)) + [CAROUSEL_ADAPTED]
+    credited = body.rstrip() + chr(10) * 2 + chr(10).join(lines)
+    if len(credited) > CAPTION_MAX:   # QF-126b: the same credits, one line a licence
+        compacted = with_compact_photo_lines(lines, [item["record"] for item in photos])
+        credited = min(credited, body.rstrip() + chr(10) * 2 + chr(10).join(compacted), key=len)
+    if len(credited) > CAPTION_MAX:
+        raise CarouselCreditHold(
+            f"{why} ({len(photos)} photo credit line(s)), and with them its caption is {len(credited):,} "
+            f"characters, over the {CAPTION_MAX:,} a caption takes", fit=True)
+    return credited, ""
+
+
+# ---------------------------------------------------------------- the review's reading (2026-12-13)
+SLIDES, DRAWING, PLAN = "slides", "drawing", "plan"
+FIT_NOTE = ("Together, the credits of every photo it may show are too long for its caption; its slides show only "
+            "some of them, and it is held at its slot if theirs do not fit. Preview the carousel to check the photos "
+            "it will show.")
+# Not a missing photo credit, so never a hold of the whole post: a diagram slide shows one of the run's own graphics,
+# which has no credit record and which the ledger lookup does not find (credits.ledger_photo_credits returns None for
+# graphics/graphic_*.jpg and its redrawn copy: 3 of 3 dev drawings with a diagram slide, replay of 2026-12-13). The
+# slot has held every such carousel since QF-126; the review now says so before Approve. Open row: hand-back.
+POSTER_NOTE = ("One of its slides shows a diagram of ours, which has no credit record this check can read, so the "
+               "carousel would be held at its slot, not posted. The Reel and the Stories are not affected.")
+
+
+def review_photos(run_dir: Path, payload: dict[str, Any]) -> tuple[str, list[str], list[Path] | None] | None:
+    """What the review reads the carousel's credits from: (SLIDES, its installed slides, None); else (DRAWING, the
+    staged drawing's slides, None) while that drawing is the one its slot would post (unheld, intact and bound to
+    the plan, the photos and the drawing code as they are now: carousel_lazy.digest, the slot's own reuse rule);
+    else (PLAN, [], every photo the plan may draw from). None for a run with no carousel."""
+    from . import carousel_lazy
+    run_dir = Path(run_dir)
+    slides = carousel_lazy.drawn(run_dir)
+    if slides:
+        return SLIDES, slides, None
+    if not carousel_lazy.planned(run_dir):
+        return None
+    record = carousel_lazy.load(run_dir) or {}
+    stage = run_dir / carousel_lazy.STAGE
+    try:
+        bound = (not record.get("held") and carousel_lazy._intact(stage, record)
+                 and record.get("digest") == carousel_lazy.digest(run_dir, payload))
+    except OSError:
+        bound = False
+    if bound:
+        return DRAWING, sorted(str(p) for p in (stage / "carousel").glob(carousel_lazy.SLIDES)), None
+    try:   # every photo the plan lists, changed since or not: a credit is read from the photo's record
+        from .ai_label import is_ai_picture
+        return PLAN, [], [p for p, _ in carousel_lazy._read_plan(run_dir)[1] if not is_ai_picture(p)]
+    except carousel_lazy.CarouselHeld:
+        return None   # a plan that cannot be read is held with its own reason (carousel_lazy.plan_problem)
+
+
+def review(run_dir: Path | None, payload: dict[str, Any], hashtags: list[str]) -> dict[str, Any] | None:
+    """The carousel's credits as the review shows and gates them, from `compose` (the slot's function): {"source":
+    SLIDES, DRAWING or PLAN, "caption": the caption with its credits, "credits": its credit lines, "photos": how
+    many photos were read, and "held": why Approve is refused (CarouselCreditHold.said) or "note": the one thing
+    the slot alone can settle}. None for a run with no carousel to credit.
+
+    From the plan, every photo it may draw from is read: more than its slides will show. Each one's credit must be
+    complete (any of them may be drawn), but their lines together need not fit the caption: the slides drawn at the
+    slot show some of them, and the slot holds the carousel if those do not fit. That case is a note, never a hold:
+    nothing is missing from a post that has not been drawn."""
+    if run_dir is None:
+        return None
+    found = review_photos(Path(run_dir), payload)
+    if found is None:
+        return None
+    source, slides, photos = found
+    out: dict[str, Any] = {"source": source, "photos": len(photos) if photos is not None else None}
+    folder = Path(run_dir)
+    try:
+        caption, _ = compose(payload, hashtags, slides, photos=photos, run_dir=folder)
+    except CarouselCreditHold as hold:
+        if not (hold.posters or (hold.fit and source == PLAN)):
+            return {**out, "held": hold.said}
+        try:   # the credit lines of the photos that could be read, each complete: shown beside the note
+            from .multi_format import carousel_credits
+            lines = carousel_credits(shown_slides(slides), photos)[0]
+        except (OSError, ValueError):
+            lines = []
+        return {**out, "credits": lines, "note": POSTER_NOTE if hold.posters else FIT_NOTE}
+    from .publishable import carousel_base
+    base = carousel_base(payload, hashtags).rstrip()
+    block = caption[len(base):] if caption.startswith(base) else caption
+    return {**out, "caption": caption, "credits": [ln for ln in block.splitlines() if ln.strip()]}

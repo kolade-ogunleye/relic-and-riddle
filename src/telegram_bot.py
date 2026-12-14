@@ -980,6 +980,24 @@ def _tiktok_item(tiktok: dict[str, Any], label: Any, text: str) -> str:
     return f"TikTok, {after} after the Reel once it has posted ({who}; AI label {ai}), caption word for word: {caption}"
 
 
+def _carousel_credits_item(credits: dict[str, Any]) -> str:
+    """The card's item for the carousel's photo credits (publishable.card_record, 2026-12-13): the lines its
+    caption carries on Instagram and Facebook, word for word; what they were read from when the slides are not
+    drawn yet; or why they hold the post (the release gate's Carousel credits check blocks Approve on it)."""
+    e = html.escape
+    if credits.get("held"):
+        return "⚠️ Carousel photo credits: " + e(str(credits["held"]))
+    lines = [str(ln) for ln in credits.get("credits") or []]
+    if not lines:
+        return "Carousel photo credits: none (no photo it shows asks for one)"
+    plan = credits.get("source") == "plan"
+    said = ("Carousel photo credits, for every photo its slides may show (its caption carries those of the photos "
+            "drawn at its slot, checked again there)" if plan
+            else "Carousel photo credits, under its caption on Instagram and Facebook")
+    note = f" {e(str(credits['note']))}" if credits.get("note") else ""
+    return f"{said}, word for word: {_one_line(chr(10).join(lines))}{note}"
+
+
 def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     """Every other string Approve posts, word for word, as card list items (QF-43): the Facebook Reel title, the
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
@@ -1048,6 +1066,9 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
         items.append("Facebook carousel caption: " + (
             above if fb == ig else f"{above} with {e(changes)}" if changes
             else _one_line(fb)) + ", then the photo credit lines")
+    credits = posted.get("carousel_credits")
+    if isinstance(credits, dict) and not posted.get("carousel_held"):
+        items.append(_carousel_credits_item(credits))
     for label in sorted((k for k in copy if k.startswith("alt.")), key=lambda k: (k.split(".")[1] != "instagram",
                                                                                   int(k.rsplit(".", 1)[1]))):
         _, platform, n = label.split(".")

@@ -596,6 +596,29 @@ def credit_problems(entry: dict[str, Any], photo: str, text: str = "") -> list[s
     return out
 
 
+def credit_hold(post: dict[str, Any]) -> str:
+    """Why a drafted card may not be booked or posted for its photo's credit, or "" (operator ruling 2026-12-13: every
+    licensed photo is credited on every surface that shows it, and the gate refuses a post that lacks it). The draft
+    checked it once (make_draft); nothing read it again when the card was approved or when its slot came, although
+    its caption, which carries the credit when it does not fit the card, is kept apart from the image. The photo is
+    named as its sheet shows it. A card is a post of its own, drafted after its run is published, so this is its
+    gate: the run's release report has no line for it, and a lane that is off drafts and posts none."""
+    from . import still_layout
+    from .carousel_text import _located, _named
+    from .multi_format import photo_credit
+    d = post.get("detail") or {}
+    if not d.get("card") or not d.get("photo"):
+        return ""
+    entry = still_layout.load(Path(d["card"]))
+    if not entry:
+        return "the card's own record cannot be read, so its photo's credit cannot be checked"
+    problems = credit_problems(entry, d["photo"], d.get("text") or "")
+    if not problems:
+        return ""
+    name = _named([_located(photo_credit(Path(d["photo"])), Path(d["photo"]))])[0]
+    return f"the credit of {name} is not whole on this post: " + "; ".join(problems)
+
+
 def ai_record(path: Path) -> dict[str, Any]:
     """The card's AI label, as the publisher computes it (ai_label.assess_photos): a real photo carries none."""
     from .ai_label import assess_photos
@@ -737,7 +760,7 @@ def photo_repeat(db: Any, post: dict[str, Any]) -> str:
 
 def refuse_booking(db: Any, post: dict[str, Any]) -> str:
     """The lane hook fb_text_post.handle asks before booking an approved card: a reason refuses it."""
-    return photo_repeat(db, post)
+    return credit_hold(post) or photo_repeat(db, post)
 
 
 def plan_for(detail: dict[str, Any], post_id: int):
@@ -855,7 +878,9 @@ def publish_post(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -
         why = "the card changed since you approved it, so it was held and not posted"
         db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})
         return {"status": "failed", "error": why}
-    repeat = photo_repeat(db, post)   # round 6 (N4): another post showed its photo since it was drafted
+    # 2026-12-13: its photo's credit read again on what is sent (the card's record and this caption), then round 6
+    # (N4): another post showed its photo since it was drafted
+    repeat = credit_hold(post) or photo_repeat(db, post)
     if repeat:
         why = f"held and not posted: {repeat}"
         db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})

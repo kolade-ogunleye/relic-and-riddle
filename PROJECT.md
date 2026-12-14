@@ -83,6 +83,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/card_fields.py` | Card fields on a fact sheet (operator decision, 2026-11-03): the design cards (src/design_cards.py) draw only these, never free text, a headline or words... |
 | `src/card_ledger.py` | Every operator-facing card a run sends is kept with the run (cards.jsonl in its folder), and when the run ends each card is checked against the run's own... |
 | `src/carousel_lazy.py` | Carousels drawn only when they are previewed or take a carousel slot (QF-81). |
+| `src/carousel_text.py` | The carousel's caption with its photo credits: one composer for the review card, the release gate and the slot (2026-12-13). |
 | `src/checkpoints.py` | Atomic stage records: reuse requires matching inputs and intact outputs. |
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |

@@ -160,6 +160,7 @@ def write_release_report(run, dry_run=False):
         add("licence_credits", not unmet, unmet or (
             f"All {len(required)} required credit(s) are complete and in {' and '.join(texts)}." if required
             else "No asset of this post asks for a credit."))
+        checks.extend(surface_credit_checks(payload, data, master.parent, youtube=profile.name == "deep_dive_16x9"))
         from .audio_provenance import inspect_audio_rights, rebind_rights
         for key, kind in (("voiceover", "voice"), ("ambient_bed", "music")):
             audio = data.get(key)
@@ -266,6 +267,104 @@ def write_release_report(run, dry_run=False):
               "profile": profile.model_dump(), "status": status, "dry_run": dry_run, "checks": checks}
     _save_report(master.parent / "release_report.json", report)
     return report
+
+
+def surface_credit_checks(payload: dict, data: dict, run_dir: Path, youtube: bool = False) -> list[dict]:
+    """The credit checks of the surfaces licence_credits does not read (operator ruling 2026-12-13: every licensed
+    photo is credited on every published surface that shows it, and the gate refuses a post that lacks it; the
+    verification of that day found no line for the carousel, the cover or the TikTok caption). Each is its own
+    result line, "fail" when a credit is missing (a dry run blocks on it too); a surface the run does not have, or a
+    kind that is not posted, never blocks. `data`: the run's provenance ledger. Reads only (a replay calls it).
+
+    carousel_credits: the carousel's caption with the credits of the photos it shows, on Instagram's and Facebook's
+      copies, from the slot's own composer (carousel_text.review). A caption takes links, so each photo's line names
+      its author, title and licence with the link to its page and to its licence, beside the note of changes and,
+      for a CC BY-SA photo, the slides' own CC BY-SA 4.0 notice. The slot runs the same function on the slides that
+      post, and holds the carousel there when it fails.
+    cover_credit: the cover and grid tile carry no text (ruling R7: their credit is in the caption), so the photo on
+      them must be one the Reel's captions credit: a photo of the video (licence_credits holds its credit in every
+      text), else its own complete credit in every text. A cover with no record of its photo has no line.
+    tiktok_credits: the TikTok cross-post's own caption (publisher.tiktok_fields), while TIKTOK_POSTS is on."""
+    from . import carousel_text, config
+    from .publishable import payload_credit_texts, tiktok_credit_text
+    out: list[dict] = []
+    if youtube:   # the documentary posts no carousel, cover text of its own or TikTok
+        return out
+    try:
+        carousel = carousel_text.review(run_dir, payload, [str(t) for t in payload.get("hashtags") or []])
+    except Exception as exc:  # noqa: BLE001 - a credit that cannot be checked is a failed check, never a pass
+        carousel = {"held": f"The carousel's photo credits could not be checked ({type(exc).__name__}: {exc})."}
+    if carousel is not None:
+        seen = {carousel_text.PLAN: "every photo its plan may show", carousel_text.DRAWING: "the photos its drawn "
+                "slides show"}.get(carousel.get("source"), "the photos its slides show")
+        lines = len(carousel.get("credits") or [])
+        said = carousel.get("held") or carousel.get("note") or (
+            f"The carousel's caption carries the complete credit of {seen} on Instagram and Facebook "
+            f"({lines} credit line(s))." if lines else f"No photo the carousel shows asks for a credit ({seen}).")
+        out.append({"name": "carousel_credits", "status": "fail" if carousel.get("held") else "pass",
+                    "detail": [said] if carousel.get("held") else said, "source": carousel.get("source"),
+                    "credits": carousel.get("credits") or []})
+    texts, limits = payload_credit_texts(payload)
+    cover = cover_credit_problems(run_dir, data, texts)
+    if cover is not None:
+        out.append({"name": "cover_credit", "status": "fail" if cover else "pass",
+                    "detail": cover or "The cover's photo is one the post's captions credit, or asks for no credit."})
+    if getattr(config, "TIKTOK_POSTS", False):
+        name, text, limit = tiktok_credit_text(payload)
+        unmet = credit_reach_problems({name: text}, required_credits(data, run_dir), {name: limit})
+        out.append({"name": "tiktok_credits", "status": "fail" if unmet else "pass",
+                    "detail": unmet or "The TikTok caption carries every required credit, complete."})
+    else:
+        out.append({"name": "tiktok_credits", "status": "pass",
+                    "detail": "TikTok posts are off (TIKTOK_POSTS): none is posted, so its caption is not checked."})
+    return out
+
+
+def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> list[str] | None:
+    """Why the cover's photo is not credited by the post ([] when it is, or asks for no credit); None when the run
+    keeps no record of which photo its cover shows (still_layout.json, the cover's "hero"). The photo is found in
+    the run's ledger through its lineage (credits.ledger_photo_credits): there, licence_credits already asks every
+    text for its credit. Outside it (a cover photo the video did not use: possible, and unchecked before
+    2026-12-13; 14 of 14 dev covers were Reel photos), its own record decides: the credit must be complete and in
+    every text, with the adapted notice and, for a CC BY-SA photo, the video's licence notice. A photo neither the
+    ledger nor a credit record knows, in a folder whose record is readable, has no credit to show: a problem."""
+    from . import still_layout
+    from .carousel_text import _located, _named
+    from .credits import (ADAPTED_NOTICE, credit_carried, incomplete_credit, ledger_photo_credits,
+                          needs_attribution, withdrawn_credit)
+    from .multi_format import photo_credit
+    cover = next((p for p in (Path(run_dir) / "thumbnail_cover.jpg", Path(run_dir) / "thumbnail_profile_grid.jpg")
+                  if (still_layout.load(p) or {}).get("recipe", {}).get("hero")), None)
+    if cover is None:
+        return None
+    hero = Path(str(still_layout.load(cover)["recipe"]["hero"]))
+    try:
+        if ledger_photo_credits(data, hero) is not None:
+            return []
+    except (TypeError, AttributeError, ValueError):
+        pass
+    gone = withdrawn_credit(hero)
+    if gone:
+        return ["The cover shows a photo the video does not use, and its credit record was withdrawn or removed ("
+                + re.sub(r"^[^:]+: ", "", gone) + "), so nothing says what credit it asks."]
+    entry = photo_credit(hero)
+    if not entry or not needs_attribution(entry):
+        return []   # the operator's own photo (no record), or a licence that asks for no credit
+    record = _located(entry, hero)
+    name = _named([record])[0]
+    items = [{"kind": "image", "line": asset_attribution(record), "record": record},
+             {"kind": "adapted", "line": ADAPTED_NOTICE, "record": None}]
+    if is_share_alike(entry.get("license") or ""):
+        items.insert(0, {"kind": "share_alike", "line": SHARE_ALIKE_NOTICE, "record": None})
+    lacking = incomplete_credit(items[-2], regenerate=False)
+    if lacking:
+        return [f"The cover's credit for {name} lacks {lacking}, which its licence asks for."]
+    without = [where for where, text in texts.items() if not all(credit_carried(i, text) for i in items)]
+    if without:
+        return [f"The cover shows {name}, which the video itself does not use, so its credit ({entry.get('license')}"
+                f"{', with the CC BY-SA 4.0 notice' if len(items) == 3 else ''}) is not in {' or '.join(without)}. "
+                "A cover has no text of its own: its photo's credit goes out in the captions."]
+    return []
 
 
 def monetised_targets(deep_dive: bool) -> list[str]:
@@ -848,6 +947,8 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
+                "carousel_credits": "Carousel credits", "cover_credit": "Cover credit",
+                "tiktok_credits": "TikTok credits",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed figures disagree",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",
                 "release_report": "Release report", "youtube_thumbnail": "YouTube thumbnail",

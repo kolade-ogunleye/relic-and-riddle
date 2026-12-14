@@ -258,25 +258,34 @@ def _author(meta: dict) -> str:
         return str((meta.get(key) or {}).get("value") or "")
 
     attribution = _name(_without_notices(_plain(value("Attribution"))))
-    if attribution:
-        return attribution
     raw_artist = value("Artist")
     artist_text = _without_notices(_plain(raw_artist))
-    artist = _name(artist_text)
-    if artist:
-        return artist
-    for user in _USER_LINK.findall(raw_artist):
-        name = _name(unquote(user).replace("_", " "))
-        if name:
+    named = [attribution, _name(artist_text)]
+    named += [_name(unquote(user).replace("_", " ")) for user in _USER_LINK.findall(raw_artist)]
+    named.append(_credit_author(value("Credit")))
+    named = [name for name in named if name]
+    # 2026-12-13: the first of them a credit can print (_printed). The first one found used to win whatever it
+    # was: dev photo 7 of the Roman dodecahedra pool was recorded with a title and its author in one line as its
+    # artist ("Corbridge Roman Town Museum: The dodecahedron whose function still puzzles by Michael Garlick", 91
+    # characters; which field it came from is not recorded), the credit printed "Unknown" for it, and a later
+    # field that may name the author alone was never read (run_roman_dodecahedra_1796876756: licence_credits fails).
+    for name in named:
+        if _printed(name):
             return name
-    credited = _credit_author(value("Credit"))
-    if credited:
-        return credited
+    if named:
+        return named[0]
     # An uploader's paragraph (on one line) is kept for files that need no credit; candidates() refuses it
     # as the author of a CC BY file.
     if artist_text and not _NOT_AUTHOR.match(artist_text):
         return artist_text
     return "Unknown"
+
+
+def _printed(artist: str, categories: list | None = None) -> bool:
+    """Whether a credit prints an author for this artist text: credits.author_name, the one rule for the name a
+    credit carries (a plain name, or one a phrase states; never a title, a paragraph or a placeholder)."""
+    from .credits import author_name
+    return author_name({"artist": artist, "categories": categories or []}) != "Unknown"
 
 
 def _needs_named_author(licence: str) -> bool:
@@ -732,7 +741,11 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
         # shown on the review card and then failing the release's rights check (development, 2026-10-26;
         # audit 2026-10-28).
         artist = sanitise_credit_text(_author(meta)) or "Unknown"  # no e-mail, link, handle or hashtag kept (QF-42)
-        if _needs_named_author(licence) and (artist == "Unknown" or len(artist) > MAX_AUTHOR):
+        categories = [c for c in _plain(meta.get("Categories", {}).get("value", "")).split("|") if c][:15]
+        # 2026-12-13: "named" is what the credit will print (_printed), not any text of 150 characters or fewer: the
+        # two rules differed, so a photo passed here whose credit then read "by Unknown" (the Roman dodecahedra run).
+        if _needs_named_author(licence) and (artist == "Unknown" or len(artist) > MAX_AUTHOR
+                                             or not _printed(artist, categories)):
             log.info("Commons: skipped %s: %s needs a named author and its Artist, Attribution and Credit "
                      "name nobody", page["title"], licence)
             continue
@@ -755,7 +768,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
             **({"essential_reason": essential, "presentation": "full_image"} if essential else {}),
             # What the file says it shows: used to rank relevance and to caption it for the planner.
             "description": _plain(meta.get("ImageDescription", {}).get("value", ""))[:400],
-            "categories": [c for c in _plain(meta.get("Categories", {}).get("value", "")).split("|") if c][:15],
+            "categories": categories,
             "lat": _float(meta.get("GPSLatitude", {}).get("value")),
             "lon": _float(meta.get("GPSLongitude", {}).get("value")),
             **({"widened": page["widened"]} if page.get("widened") else {}),   # search_widened's form

@@ -279,10 +279,12 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
 
 
 def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
-    """The count lands; while the redraw builds the card, `tap(bot, panel)` runs (after the redraw's first check)."""
+    """The count lands; while the redraw builds the card, `tap(bot, panel)` runs (after the redraw's first check).
+    The count is held until the dashboard is posted (the gate, not a short delay): its end then has one redraw, the
+    listener's. A count ending while the dashboard is being posted has two, one from each caller
+    (test_cand15_followups_2026_12_07: ..._a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most)."""
     from src import control
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
-    slow_pools["delay"] = 0.6
     bot, fake = make_bot(db, monkeypatch)
     builds = {"n": 0}
 
@@ -295,7 +297,8 @@ def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
     bot.startup_card = build
     control.when_pools_counted(bot.pools_counted)
     text, buttons = build()
-    bot.show_dashboard(text, buttons)
+    bot.show_dashboard(text, buttons)   # its own check is over: the sets are still being counted
+    slow_pools["gate"].set()
     counted()
     assert builds["n"] == 2, "the count did not reach the redraw"
     return bot, fake, int(db.get_setting("telegram_dashboard_id"))

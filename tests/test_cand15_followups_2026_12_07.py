@@ -522,16 +522,20 @@ def test_review3_a_dashboard_gone_is_not_posted_again_nor_retried(db, tmp_path, 
 
 def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, monkeypatch, slow_pools):
     """R2-1 for QF-115: the startup card says "counting photo sets…"; the counted redraw's edit gets one 502. The
-    renderer's tick draws the count after REVIEWS_REDRAW_SECONDS, in place (no second dashboard)."""
+    renderer's tick draws the count after REVIEWS_REDRAW_SECONDS, in place (no second dashboard).
+
+    The count is held until the dashboard is posted (the fixture's gate, not a short delay): its end then has one
+    redraw, the listener's, and that one gets the 502. A count ending while the dashboard is being posted has two
+    (test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most, below)."""
     from test_qf115_startup_pool_count import counted, make_bot, start
 
     from src import config, notice_conditions
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
-    slow_pools["delay"] = 0.3
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
-    start(db, bot)
+    start(db, bot)               # show_dashboard's own check is over: the sets are still being counted
+    slow_pools["gate"].set()
     counted()
     dash = int(db.get_setting("telegram_dashboard_id"))
     assert "counting photo sets…" in fake.messages[dash]["text"]            # the redraw's edit failed
@@ -545,6 +549,65 @@ def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, mo
     assert "with photos ready" in fake.messages[dash]["text"]
     assert "🟢 Bot started" in fake.messages[dash]["text"]
     assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
+
+
+def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most(db, monkeypatch, slow_pools):
+    """QF-115 has two callers of the counted redraw at startup: the count's listener (the counter's thread) and
+    show_dashboard's own check after posting (the calling thread). When the count ends after the dashboard's message
+    is stored and before that check, both draw. Tolerated as it is (2026-12-14): two attempts at most, the same card,
+    in place. Here the first gets a 502 and the second follows at once, not REVIEWS_REDRAW_SECONDS later. A change
+    that makes the redraw single-flight changes what this test holds: change it knowingly.
+
+    The ordering is forced by events: the count is held by the fixture's gate until the calling thread is at its
+    check, and the check waits until the counter's thread (its listener's draw too) has ended."""
+    import time
+
+    from test_qf115_startup_pool_count import counted, make_bot, start
+
+    from src import config, control, notice_conditions
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
+    draws, between = [], {}
+    real_draw, real_check = bot.draw_counted_dashboard, bot._counted_meanwhile
+    monkeypatch.setattr(bot, "draw_counted_dashboard",
+                        lambda: draws.append(threading.current_thread().name) or real_draw())
+
+    def check(text):
+        if threading.current_thread() is threading.main_thread() and not between:
+            dash = int(db.get_setting("telegram_dashboard_id"))             # the dashboard's message is stored
+            between["counting"] = control.counting()
+            slow_pools["gate"].set()
+            counted()                                                       # the count ends; its listener has drawn
+            between.update(ended=not control.counting(), draws=list(draws), text=fake.messages[dash]["text"],
+                           retry_at=getattr(bot, "_counted_retry_at", None))
+        return real_check(text)
+    monkeypatch.setattr(bot, "_counted_meanwhile", check)
+    start(db, bot)
+    counted()
+    assert between["counting"] is True and between["ended"] is True         # the ordering this test is about
+    # the listener's draw came first: its edit got the 502, the counting line stayed and a paced retry was set
+    assert between["draws"] == ["photo-set-count"]
+    assert "counting photo sets…" in between["text"] and isinstance(between["retry_at"], float)
+    # then show_dashboard's own check drew too: two redraws, one from each caller, and no more
+    assert draws == ["photo-set-count", "MainThread"]
+    dash = int(db.get_setting("telegram_dashboard_id"))
+    counted_edits = [c for c in _edits(fake) if "with photos ready" in c[1].get("text", "")]
+    assert len(counted_edits) == 2 and {int(c[1]["message_id"]) for c in counted_edits} == {dash}
+    final = fake.messages[dash]["text"]
+    assert "📋 Queue: 3 topics · 3 with photos ready" in final and "counting photo sets…" not in final
+    assert "🟢 Bot started" in final
+    assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
+    # the paced retry's state: the second draw went through, so nothing is left to retry and the tick asks no more
+    assert getattr(bot, "_counted_retry_at", None) is None and getattr(bot, "_counted_due", False) is False
+    edits = len(_edits(fake))
+    later = time.time() + 2 * bot.REVIEWS_REDRAW_SECONDS
+    bot.layout.clock = lambda: later
+    bot.layout.tick()
+    assert len(_edits(fake)) == edits and draws == ["photo-set-count", "MainThread"]
+    assert fake.messages[dash]["text"] == final
+    assert getattr(bot, "_repost_from", None) is None
 
 
 def test_review3_qf115_a_dashboard_gone_is_not_retried(db, monkeypatch, slow_pools):

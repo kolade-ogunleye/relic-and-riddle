@@ -5,16 +5,19 @@ a post that lacks it; a photo that is not ShareAlike is preferred when fit and q
 that day found the carousel's credits composed only when it posts (18 carousel-only photos in 11 of 14 dev runs, none
 on a review card), no gate line for the carousel, the cover or the TikTok caption, and a dev run whose credit read
 "by Unknown" for an author its record names.
+
+Fix round 1 (review of 2026-12-13): one status line on the card and the credit text on its own Posts page (F1); a
+cover photo nothing knows fails (F2); a carousel fault holds the carousel and never the Reel (F4); the same checks on
+a real drawing (F5). The licence tie-break of the first round is removed (F6: it could not be confined).
 """
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import test_qf126_cc_by_credits as _qf126
 
-from src import carousel_lazy, carousel_text, commons, image_review, release
+from src import carousel_lazy, carousel_text, commons, release, review_panel
 from src.credits import ADAPTED_NOTICE, SHARE_ALIKE_NOTICE, asset_attribution
 from src.multi_format import CAROUSEL_ADAPTED, CAROUSEL_SHARE_ALIKE
 
@@ -22,6 +25,7 @@ BY_SA = "https://creativecommons.org/licenses/by-sa/4.0"
 VAULT = dict(_qf126.PHOTO)
 STAIR = {"artist": "Sam Roe", "title": "File:Stair.jpg", "license": "CC BY-SA 4.0", "attribution_required": True,
          "source_url": "https://commons.wikimedia.org/wiki/File:Stair.jpg", "license_url": BY_SA}
+GEOGRAPH = "Corbridge Roman Town Museum: The dodecahedron whose function still puzzles by Michael Garlick"
 PAYLOAD = {"carousel_caption": "Swipe through the rooms.", "carousel_slides": [{"heading": "A", "body": "B"}],
            "caption": "The Reel.", "title": "Rooms", "hashtags": []}
 
@@ -58,8 +62,9 @@ def test_a_planned_carousel_has_its_credits_at_review_from_the_slot_composer(tmp
     assert seen["caption"] == carousel_text.compose(PAYLOAD, [], photos=[run_dir / "photos" / "vault.jpg",
                                                                         run_dir / "photos" / "stair.jpg"],
                                                     run_dir=run_dir)[0]
+    assert (seen["count"], seen["photos"]) == (2, 2)
     check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "carousel_credits")
-    assert check["status"] == "pass" and check["credits"] == seen["credits"]
+    assert check["status"] == "pass" and check["credits"] == seen["credits"] and not check.get("held")
     assert "Instagram and Facebook" in check["detail"]
 
 
@@ -70,22 +75,32 @@ def test_drawn_slides_are_read_as_the_slot_reads_them(tmp_path):
     assert (seen["caption"], "") == _qf126._coordinator()._carousel_request("r1", PAYLOAD, slides)
 
 
-def test_the_gate_refuses_a_carousel_photo_without_a_complete_credit_by_its_title_not_its_file(tmp_path):
-    """A dry run blocks on "fail" (release.blocking_checks): the carousel's line is a fail, in plain words."""
+def test_a_carousel_credit_fault_holds_the_carousel_and_never_the_reel(tmp_path):
+    """Lander ruling on the review's F4: the gate runs again when a Reel is booked and at its slot. A fault in a
+    carousel photo's credit is said on the gate's line and on the card, by the photo's title and never its file, and
+    it blocks neither a dry run nor a real one: the carousel's own slot refuses it (compose, below)."""
     run_dir = _planned(tmp_path, {"vault.jpg": VAULT, "17_commons.jpg": {**STAIR, "source_url": ""}})
-    check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "carousel_credits")
-    assert check["status"] == "fail" and release.blocking_checks({"checks": [check]}, dry_run=True) == [check]
-    (said,) = check["detail"]
-    assert "“File:Stair.jpg” by Sam Roe lacks its source link, which its licence asks for" in said
-    assert "17_commons" not in said and release.plain_check("carousel_credits") == "Carousel credits"
+    lines = release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir)
+    check = _line(lines, "carousel_credits")
+    assert check["status"] == "pass" and check["held"] and check["note"]
+    assert "“File:Stair.jpg” by Sam Roe lacks its source link, which its licence asks for" in check["detail"]
+    assert "held at its slot" in check["detail"] and "the Reel is not affected" in check["detail"]
+    assert "17_commons" not in check["detail"] and release.plain_check("carousel_credits") == "Carousel credits"
+    for dry_run in (True, False):   # no new line refuses a Reel for its carousel
+        assert release.blocking_checks({"checks": lines}, dry_run=dry_run) == []
+        assert release.release_problems({"checks": lines}, dry_run) == []
+    seen = carousel_text.review(run_dir, PAYLOAD, [])
+    assert seen["fault"] == {"photo": "photo “File:Stair.jpg”", "lacks": "no source link", "more": 0}
+    with pytest.raises(carousel_text.CarouselCreditHold, match="lacks its source link"):   # the carousel's slot
+        carousel_text.compose(PAYLOAD, [], photos=[run_dir / "photos" / "17_commons.jpg"], run_dir=run_dir)
 
 
-def test_a_planned_photo_nothing_credits_is_refused_and_named_as_a_photo(tmp_path):
+def test_a_planned_photo_nothing_credits_holds_the_carousel_and_is_named_as_a_photo(tmp_path):
     run_dir = _planned(tmp_path, {"vault.jpg": VAULT, "stair.jpg": STAIR})
     (run_dir / "photos" / "credits.json").write_text(json.dumps({"images": [{**VAULT, "file": "vault.jpg"}]}),
                                                      encoding="utf-8")   # the stair's record removed since
     check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "carousel_credits")
-    assert check["status"] == "fail" and "withdrawn" in check["detail"][0] and "stair.jpg" not in check["detail"][0]
+    assert check["held"] and "withdrawn" in check["detail"] and "stair.jpg" not in check["detail"]
 
 
 def test_credits_of_the_whole_plan_that_do_not_fit_are_a_note_and_the_slot_still_holds(tmp_path):
@@ -97,6 +112,7 @@ def test_credits_of_the_whole_plan_that_do_not_fit_are_a_note_and_the_slot_still
     run_dir = _planned(tmp_path, long)
     seen = carousel_text.review(run_dir, PAYLOAD, [])
     assert "held" not in seen and seen["note"] == carousel_text.FIT_NOTE and len(seen["credits"]) == 13
+    assert seen["count"] == 12
     check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "carousel_credits")
     assert check["status"] == "pass"
     with pytest.raises(carousel_text.CarouselCreditHold, match="do not fit its caption"):
@@ -117,38 +133,185 @@ def test_a_credit_facebooks_own_wording_would_lose_holds_the_carousel(tmp_path, 
     assert carousel_text.review(run_dir, PAYLOAD, [])["held"].startswith("Facebook's carousel caption would not carry")
 
 
-def test_a_diagram_of_ours_nothing_credits_is_said_at_review_without_blocking_the_reel(tmp_path):
-    """The slot has held a carousel whose diagram slide's poster no record credits (QF-126); the review says so, as
-    a note: no photo's credit is missing, so the Reel's Approve is not refused for it."""
-    slides, run_dir = _qf126._recorded_carousel(tmp_path, {"vault.jpg": VAULT})
-    poster = run_dir / "graphics" / "graphic_scale.jpg"
-    poster.parent.mkdir()
-    poster.write_bytes(b"poster")
-    records = json.loads((run_dir / "carousel" / "still_layout.json").read_text(encoding="utf-8"))
-    records["carousel_slide_01.jpg"]["recipe"].update(photo=str(poster), archetype="diagram")
-    (run_dir / "carousel" / "still_layout.json").write_text(json.dumps(records), encoding="utf-8")
-    (run_dir / "provenance.json").write_text(json.dumps({"assets": []}), encoding="utf-8")
-    seen = carousel_text.review(run_dir, PAYLOAD, [])
-    assert seen.get("note") == carousel_text.POSTER_NOTE and "held" not in seen
-    with pytest.raises(carousel_text.CarouselCreditHold, match="cannot be read"):   # the slot, as before
-        carousel_text.compose(PAYLOAD, [], slides)
-
-
-def test_the_card_lists_the_carousels_credit_lines_word_for_word():
-    from src.telegram_bot import _also_posted
-    lines = [CAROUSEL_SHARE_ALIKE, asset_attribution(STAIR), CAROUSEL_ADAPTED]
+def _posted(credits):
     copy = {"reel.title": "T", "reel.caption": "C", "carousel.instagram": "Look.", "carousel.facebook": "Look."}
-    posted = {"copy": copy, "carousel_own": True, "carousel_at_slot": True,
-              "carousel_credits": {"source": "plan", "credits": lines}}
-    item = next(i for i in _also_posted(posted, copy) if i.startswith("Carousel photo credits"))
-    assert "every photo its slides may show" in item and "checked again there" in item
-    assert all(part in item for part in ("Sam Roe", "File:Stair.jpg", "CC BY-SA 4.0", "These slides are licensed"))
-    drawn = _also_posted({**posted, "carousel_credits": {"source": "drawing", "credits": lines}}, copy)
-    assert any(i.startswith("Carousel photo credits, under its caption on Instagram and Facebook") for i in drawn)
-    held = _also_posted({**posted, "carousel_credits": {"source": "plan", "held": "The carousel's credit lacks X."}},
-                        copy)
-    assert "⚠️ Carousel photo credits: The carousel&#x27;s credit lacks X." in held
-    assert not any("Carousel photo credits" in i for i in _also_posted({"copy": copy, "carousel_own": True}, copy))
+    return {"copy": copy, "carousel_own": True, "carousel_at_slot": True, "carousel_credits": credits}, copy
+
+
+def test_the_card_carries_one_status_line_for_the_carousels_credits():
+    """Operator ruling, 2026-12-13 (review F1): one status line on the card, the text on its own Posts page."""
+    from src.telegram_bot import _also_posted
+    lines = [CAROUSEL_SHARE_ALIKE, asset_attribution(STAIR), asset_attribution(VAULT), CAROUSEL_ADAPTED]
+
+    def status(credits):
+        items = [i for i in _also_posted(*_posted(credits)) if "Carousel photo credits" in i]
+        assert len(items) == 1
+        return items[0]
+    drawn = status({"source": "drawing", "credits": lines, "count": 2, "photos": 3})
+    assert drawn == "Carousel photo credits: 2 photos, all complete ✓ · full text on Posts"
+    assert "Sam Roe" not in drawn and "http" not in drawn                     # the text is not on the card
+    plan = status({"source": "plan", "credits": lines, "count": 7, "photos": 10})
+    assert plan == "Carousel photo credits: 7 photos, all complete ✓ (of the 10 it may show) · full text on Posts"
+    assert status({"source": "plan", "credits": [], "count": 0, "photos": 4}) == "Carousel photo credits: none asked"
+    fault = {"photo": "photo 7, “File:Corbridge Roman Town Museum”", "lacks": "no author", "more": 2}
+    held = status({"source": "plan", "held": "The carousel's credit for photo 7 ... lacks its author.",
+                   "fault": fault})
+    assert held.startswith("⚠️ Carousel photo credits: photo 7, “File:Corbridge Roman Town Museum”: no author "
+                           "and 2 more · the carousel is held at its slot, the Reel is not affected")
+    noted = status({"source": "plan", "credits": lines, "count": 2, "photos": 2, "note": carousel_text.FIT_NOTE})
+    assert "too long together for its caption" in noted
+    posted, copy = _posted(None)
+    assert not any("Carousel photo credits" in i for i in _also_posted({k: v for k, v in posted.items()
+                                                                        if k != "carousel_credits"}, copy))
+
+
+def test_the_status_line_names_the_real_fault_of_a_real_hold(tmp_path):
+    """The fields come from the hold itself (the review's F1: never parsed from its sentence): the dev run of the
+    Roman dodecahedra's case, an author the credit prints as Unknown."""
+    from src.telegram_bot import _also_posted
+    run_dir = _planned(tmp_path, {"vault.jpg": VAULT, "stair.jpg": {**STAIR, "artist": GEOGRAPH}})
+    seen = carousel_text.review(run_dir, PAYLOAD, [])
+    assert seen["fault"] == {"photo": "photo “File:Stair.jpg”", "lacks": "no author", "more": 0}
+    (item,) = [i for i in _also_posted(*_posted(seen)) if "Carousel photo credits" in i]
+    assert item.startswith("⚠️ Carousel photo credits: photo “File:Stair.jpg”: no author · the carousel is held")
+
+
+def _balanced(page):
+    """Every tag a page opens it closes, in order, and no address is left outside a link."""
+    import re
+    stack = []
+    for close, tag in re.findall(r"<(/?)(a|b|i|blockquote)\b[^>]*>", page):
+        if close:
+            assert stack and stack.pop() == tag, page
+        else:
+            stack.append(tag)
+    assert not stack, page
+    assert "http" not in re.sub(r'<a href="[^"]*">', "", page), page
+    return True
+
+
+def test_the_credit_text_is_on_its_own_posts_page_with_link_labels():
+    lines = [CAROUSEL_SHARE_ALIKE, asset_attribution(STAIR), CAROUSEL_ADAPTED]
+    (page,) = review_panel.credit_pages({"source": "slides", "credits": lines, "count": 1}, 900)
+    assert page.startswith("<b>Carousel photo credits</b> · as posted, word for word\n<blockquote expandable>")
+    assert page.endswith("</blockquote>") and _balanced(page)
+    assert '📷 These slides are licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>' \
+        in page
+    assert ('📷 Sam Roe | File:Stair.jpg | CC BY-SA 4.0 | <a href="https://commons.wikimedia.org/wiki/File:Stair.jpg">'
+            f'source</a> | <a href="{BY_SA}">licence</a>') in page
+    (plan,) = review_panel.credit_pages({"source": "plan", "credits": lines, "count": 1}, 900)
+    assert "for every photo it may show; the slot credits those drawn" in plan and "word for word" not in plan
+    held = review_panel.credit_pages({"source": "plan", "held": "The carousel's credit for photo 7 lacks X."}, 900)
+    assert "The carousel&#x27;s credit for photo 7 lacks X." in held[0] and "The Reel is not affected" in held[0]
+    assert review_panel.credit_pages({"source": "plan", "credits": []}, 900) == []
+
+
+def _twelve():
+    """The longest dev case's shape (Nazca: 12 photos in the compact one-line-a-licence form, from the plan), then
+    padded to a 2,100-character block."""
+    from src.credits import with_compact_photo_lines
+    records = [{**STAIR, "artist": f"Author {n % 4}", "title": f"File:A long descriptive photo title number {n}.jpg",
+                "source_url": f"https://commons.wikimedia.org/wiki/File:A_long_descriptive_photo_title_number_{n}%C3%B3.jpg",
+                "license": "CC BY-SA 4.0" if n % 2 else "CC BY 3.0",
+                "license_url": BY_SA if n % 2 else "https://creativecommons.org/licenses/by/3.0"} for n in range(12)]
+    one_line = [CAROUSEL_SHARE_ALIKE, *map(asset_attribution, records), CAROUSEL_ADAPTED]
+    return with_compact_photo_lines(one_line, records), one_line
+
+
+@pytest.mark.parametrize("form", ["compact", "one line a photo"])
+def test_a_long_credit_text_is_split_between_credits_within_telegrams_limits(form):
+    compact, one_line = _twelve()
+    lines = compact if form == "compact" else one_line
+    assert len("\n".join(one_line)) > 2100
+    room = review_panel.ROOM - 40
+    pages = review_panel.credit_pages({"source": "plan", "credits": lines, "count": 12, "photos": 12}, room)
+    assert len(pages) > 1 or form == "compact"   # with link labels the compact form fits one page
+    for page in pages:
+        assert review_panel.visible_len(page) <= room <= 4096   # Telegram counts what is shown
+        assert page.count("<a ") <= review_panel.CREDIT_LINKS < 100 and _balanced(page)
+    # nothing is lost: every address is a link on some page, every title is there
+    whole = "\n".join(pages)
+    for record_line in one_line[1:-1]:
+        _, title, _, source, _ = record_line.split(" | ")
+        assert html_escape(source) in whole and title[:40] in whole
+
+
+def html_escape(text):
+    import html
+    return html.escape(text, quote=True)
+
+
+def test_the_posts_tab_gets_the_status_line_and_then_the_credit_pages(monkeypatch):
+    """The panel's Posts pages: the packed blocks (with the one status line), then the credit pages untouched by
+    paginate (which would cut a link at a word)."""
+    lines = [CAROUSEL_SHARE_ALIKE, asset_attribution(STAIR), CAROUSEL_ADAPTED]
+    posted, _ = _posted({"source": "slides", "credits": lines, "count": 1, "photos": 1})
+    panel = object.__new__(review_panel.ReviewPanel)
+    monkeypatch.setattr(review_panel.ReviewPanel, "_head", lambda self, *a: "Posts 1/1", raising=False)
+    evidence = SimpleNamespace(posted=posted, report={}, hold="")
+    pages = panel._text_pages("pst", 0, 1, "T", {}, evidence)
+    assert "Carousel photo credits: 1 photo, all complete ✓ · full text on Posts" in pages[0]
+    assert "Sam Roe" not in pages[0]
+    room = review_panel.ROOM - review_panel.visible_len("Posts 1/1\nT\n\n")
+    assert pages[1:] == review_panel.credit_pages(posted["carousel_credits"], room)
+
+
+# ------------------------------------------------------------------ 1b. the same checks on a real drawing (F5)
+@pytest.fixture
+def drawing(tmp_path, monkeypatch):
+    """A run whose carousel is drawn by the code's own step: carousel_lazy.plan, then draw_for_review (the slot's
+    drawing, into the staging folder) with the real renderer; only the photo match (an LLM call) and the audit's
+    vision look are stood in."""
+    import test_carousel_1440_2026_10_28 as real
+
+    from src import config
+    from src.multi_format import MultiFormatGenerator
+    monkeypatch.setattr(config, "STILL_VISION_CHECK", False)
+    monkeypatch.setattr(MultiFormatGenerator, "_match_photos",
+                        lambda self, cards, stills, **k: [stills[i % len(stills)] for i in range(len(cards))])
+    run_dir = tmp_path / "run_drawn"
+    photos = real._photos(run_dir / "photos")
+    records = [VAULT, STAIR, {**VAULT, "license": "Public domain", "attribution_required": False,
+                              "title": "File:Free.jpg"}]
+    (run_dir / "photos" / "credits.json").write_text(json.dumps({"images": [
+        {**r, "file": p.name} for p, r in zip(photos, records, strict=True)]}), encoding="utf-8")
+    (run_dir / "provenance.json").write_text(json.dumps({"assets": []}), encoding="utf-8")
+    payload = real.signed({"title": "T", "poll": real.POLL, "carousel_slides": real.FITTING[:3],
+                           "carousel_caption": "Swipe through the rooms.", "caption": "The Reel.", "hashtags": []})
+    assert carousel_lazy.plan(run_dir, photos, payload)
+    auditor = SimpleNamespace(audit_carousel_slides=lambda folder, payload=None: {"issues": []})
+    record = carousel_lazy.draw_for_review(run_dir, payload, MultiFormatGenerator(), auditor)
+    assert record and not record.get("held"), record
+    return run_dir, payload, record
+
+
+def test_the_gate_and_the_card_read_a_drawing_as_its_slot_posts_it(drawing):
+    """The review's F5: every gate reading of the first round came from a plan. From a staged drawing bound to its
+    plan, and from the slides the slot installs, the review's text is the slot's caption, character for character."""
+    run_dir, payload, record = drawing
+    seen = carousel_text.review(run_dir, payload, [])
+    assert seen["source"] == carousel_text.DRAWING and "held" not in seen and "note" not in seen
+    assert seen["count"] == 2 and CAROUSEL_SHARE_ALIKE in seen["credits"] and CAROUSEL_ADAPTED in seen["credits"]
+    assert asset_attribution(STAIR) in seen["credits"] and asset_attribution(VAULT) in seen["credits"]
+    check = _line(release.surface_credit_checks(payload, {"assets": []}, run_dir), "carousel_credits")
+    assert check["status"] == "pass" and check["source"] == "drawing" and check["credits"] == seen["credits"]
+    (page,) = review_panel.credit_pages(seen, 900)
+    assert "as posted, word for word" in page
+    slides = carousel_lazy.install(run_dir, record)                 # what the slot does before it posts
+    installed = carousel_text.review(run_dir, payload, [])
+    assert installed["source"] == carousel_text.SLIDES
+    assert installed["caption"] == seen["caption"] == _qf126._coordinator()._carousel_request("r1", payload, slides)[0]
+
+
+def test_a_drawing_with_a_faulty_credit_holds_the_carousel_only(drawing):
+    run_dir, payload, _ = drawing
+    credits = json.loads((run_dir / "photos" / "credits.json").read_text(encoding="utf-8"))
+    credits["images"][1]["license_url"] = ""
+    (run_dir / "photos" / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    lines = release.surface_credit_checks(payload, {"assets": []}, run_dir)
+    check = _line(lines, "carousel_credits")
+    assert check["source"] == "drawing" and check["held"] and "lacks its licence link" in check["detail"]
+    assert release.blocking_checks({"checks": lines}, dry_run=False) == []
 
 
 # ------------------------------------------------------------------ 2. the cover, TikTok and the photo card
@@ -162,6 +325,8 @@ def test_a_cover_photo_the_video_does_not_use_must_be_credited_in_every_caption(
     hero = run_dir / "photos" / "stair.jpg"
     texts = {"Reel caption (Instagram)": "The Reel.", "Facebook Reel text": "The Reel."}
     assert release.cover_credit_problems(run_dir, {"assets": []}, texts) is None   # no record of the cover's photo
+    noted = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
+    assert noted["status"] == "pass" and noted["note"] and "was not checked" in noted["detail"]   # said, not silent
     _cover(run_dir, hero)
     (why,) = release.cover_credit_problems(run_dir, {"assets": []}, texts)
     assert "“File:Stair.jpg” by Sam Roe" in why and "stair.jpg" not in why and "CC BY-SA 4.0 notice" in why
@@ -185,6 +350,21 @@ def test_the_gate_has_a_cover_line_that_fails_on_an_uncredited_cover_photo(tmp_p
     _cover(run_dir, run_dir / "photos" / "stair.jpg")
     check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
     assert check["status"] == "fail" and release.plain_check("cover_credit") == "Cover credit"
+
+
+@pytest.mark.parametrize("case", ["no record", "file gone"])
+def test_a_cover_photo_nothing_knows_fails_the_cover_line(tmp_path, case):
+    """The review's F2: a cover whose photo is in neither the ledger nor a credit record passed (nothing said it
+    asks for no credit). Fail closed, as the carousel does for the same case."""
+    run_dir = _planned(tmp_path, {"vault.jpg": VAULT})
+    hero = run_dir / "elsewhere" / "unknown.jpg"   # a folder with no credit file (beside one, it reads as withdrawn)
+    hero.parent.mkdir()
+    if case == "no record":
+        hero.write_bytes(b"a photo no record names")
+    _cover(run_dir, hero)
+    check = _line(release.surface_credit_checks(PAYLOAD, {"assets": []}, run_dir), "cover_credit")
+    assert check["status"] == "fail" and "nothing says what credit the cover's photo asks" in check["detail"][0]
+    assert release.blocking_checks({"checks": [check]}, dry_run=True) == [check]
 
 
 def test_the_tiktok_line_checks_its_caption_only_while_tiktok_posts(tmp_path, monkeypatch):
@@ -224,81 +404,7 @@ def test_a_photo_card_is_refused_at_approve_and_at_its_slot_when_its_credit_is_n
     assert sent["status"] == "failed" and "held and not posted" in sent["error"] and said
 
 
-# ------------------------------------------------------------------ 3. licence as a tie-break, one line's choice only
-def _pool(*rows):
-    return [{"file": name, "license": licence, "relevance": relevance,
-             "vision_review": {"shows_topic": shows, "usable": True, "safe": True, "duplicate_of": None,
-                               "quality": quality, "depiction": "original"}}
-            for name, licence, quality, relevance, shows in rows]
-
-
-def test_of_two_level_candidates_for_a_line_the_one_that_is_not_sharealike_is_first():
-    pool = _pool(("a.jpg", "CC BY-SA 4.0", 4, 6.0, "yes"), ("b.jpg", "CC BY 4.0", 4, 6.0, "yes"),
-                 ("c.jpg", "CC BY-SA 3.0", 4, 6.0, "yes"), ("d.jpg", "Public domain", 3, 6.0, "yes"))
-    order = [im["file"] for im in image_review.line_order(pool, lambda im: im)]
-    assert order == ["b.jpg", "a.jpg", "c.jpg", "d.jpg"]     # b level with a and c; d is lower on quality: stays
-    better = _pool(("a.jpg", "CC BY-SA 4.0", 5, 6.0, "yes"), ("b.jpg", "CC BY 4.0", 4, 6.0, "yes"))
-    assert [im["file"] for im in image_review.line_order(better, lambda im: im)] == ["a.jpg", "b.jpg"]
-    # the caller's own rank keeps them apart too (a photo fetched for the line stays ahead)
-    level = image_review.line_order(pool[:2], lambda im: im, level=lambda im: im["file"] == "a.jpg")
-    assert [im["file"] for im in level] == ["a.jpg", "b.jpg"]
-    # a picture with no record ends a run: nothing moves across it
-    mixed = [pool[0], {"file": "graphic"}, pool[1]]
-    assert image_review.line_order(mixed, lambda im: im if "license" in im else None) == mixed
-
-
-def test_the_pool_order_the_cover_and_the_stories_are_taken_from_does_not_read_the_licence():
-    """Confinement (cover selection is frozen, QF-82; Story picks are ruled): usable_photos, whose order is the scene
-    sequence the cover's photo, the Stories and the carousel plan come from, is the same whatever the licences."""
-    rows = [("a.jpg", "CC BY-SA 4.0", 4, 6.0, "yes"), ("b.jpg", "CC BY 4.0", 4, 6.0, "yes"),
-            ("c.jpg", "CC BY-SA 3.0", 5, 6.0, "yes"), ("d.jpg", "CC BY 4.0", 4, 6.0, "partly"),
-            ("e.jpg", "CC BY-SA 4.0", 4, 6.0, "partly")]
-    pool = _pool(*rows)
-    blind = _pool(*[(name, "CC BY 4.0", q, r, s) for name, _, q, r, s in rows])
-    assert [im["file"] for im in image_review.usable_photos(pool)] == ["c.jpg", "a.jpg", "b.jpg", "d.jpg", "e.jpg"]
-    assert [im["file"] for im in image_review.usable_photos(blind)] == ["c.jpg", "a.jpg", "b.jpg", "d.jpg", "e.jpg"]
-
-
-def test_the_reserve_offered_against_a_repeat_puts_the_level_photo_that_is_not_sharealike_first():
-    pool = _pool(("a.jpg", "CC BY 4.0", 5, 6.0, "partly"), ("b.jpg", "CC BY 4.0", 5, 5.0, "partly"),
-                 ("c.jpg", "CC BY-SA 4.0", 3, 4.0, "partly"), ("d.jpg", "CC BY 4.0", 3, 4.0, "partly"))
-    assert [im["file"] for im in image_review.reserve_photos(pool)] == ["d.jpg", "c.jpg"]
-
-
-def test_the_per_line_repair_tries_the_level_spare_that_is_not_sharealike_first(tmp_path, monkeypatch):
-    """scene_planner.fit_to_lines, step 1: the placed photo does not show its line and two spare photos do, level on
-    tier and merit; the pool lists the ShareAlike one first. The one that is not ShareAlike is tried and placed."""
-    from PIL import Image
-
-    from src import beat_images, config, scene_planner
-    rows = {"placed.jpg": "CC BY 4.0", "hook.jpg": "CC BY 4.0", "sa.jpg": "CC BY-SA 4.0", "by.jpg": "CC BY 4.0"}
-    for n, name in enumerate(rows):
-        Image.new("RGB", (64, 64), (40 * n, 90, 120)).save(tmp_path / name)
-    entries = {n: _pool((n, lic, 4, 6.0, "yes"))[0] for n, lic in rows.items()}
-    monkeypatch.setattr(scene_planner, "_photo_entry", lambda p: entries.get(Path(p).name))
-    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
-    monkeypatch.setattr(config, "PRE_RENDER_PICTURE_FIT", True, raising=False)
-    monkeypatch.setattr(beat_images, "load_fit_cache", lambda: {})
-    monkeypatch.setattr(scene_planner, "_illustration_context",
-                        lambda beats, *a, **k: {"verdicts": [None] * len(beats)})
-    asked = []
-
-    def line_fit(photo, line, subject, cache):
-        asked.append(Path(photo).name)
-        return {"fits": Path(photo).name != "placed.jpg", "reason": "seen", "cached": False}
-    monkeypatch.setattr(beat_images, "line_fit", line_fit)
-    beats = [{"start": 0, "end": 2, "text": "The hook."}, {"start": 2, "end": 4, "text": "A carved stair."}]
-    pool = [tmp_path / n for n in rows]
-    out, report = scene_planner.fit_to_lines(beats, [pool[1], pool[0]], pool, "Stair")
-    assert asked == ["placed.jpg", "by.jpg"] and out[1].name == "by.jpg", (asked, report)
-    # a spare photo found for this very line stays ahead of a level one that was not, whatever its licence
-    asked.clear()
-    out, _ = scene_planner.fit_to_lines(beats, [pool[1], pool[0]], pool, "Stair", line_beat={pool[2]: 2})
-    assert asked == ["placed.jpg", "sa.jpg"] and out[1].name == "sa.jpg"
-
-
-# ------------------------------------------------------------------ 4. an author the credit cannot print, at intake
-GEOGRAPH = "Corbridge Roman Town Museum: The dodecahedron whose function still puzzles by Michael Garlick"
+# ------------------------------------------------------------------ 3. an author the credit cannot print, at intake
 
 
 def _page(meta):

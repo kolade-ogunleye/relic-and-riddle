@@ -184,40 +184,6 @@ def _merit(img: dict[str, Any]) -> tuple:
     return (verdict.get("depiction") == "original", verdict.get("quality") or 0, _relevance(img))
 
 
-# Operator ruling, 2026-12-13: ShareAlike photos stay allowed, and a photo that is not ShareAlike is preferred when
-# fit and quality are equal. Only where one line's picture is chosen from several (line_order: the per-line repair's
-# spare photos, scene_planner.fit_to_lines; and the reserve below): never in _merit or usable_photos, whose order is
-# also the scene sequence the cover's photo, the Stories and the carousel plan are taken from (cover selection is
-# frozen, QF-82; Story picks are ruled, 2026-12-13). Measured on the 5 dev pools on record of the runs since
-# 2026-12-01: a ShareAlike photo is level with one that is not in 2 of them (5 photos), and one pair changes places in
-# a line's spare order; usable_photos and the reserve are the same lists before and after (hand-back R2-SA-CREDIT).
-def _freer(img: dict[str, Any] | None) -> bool:
-    from .credits import is_share_alike
-    return not is_share_alike(str((img or {}).get("license") or ""))
-
-
-def line_order(photos: list, entry_of, level=None) -> list:
-    """`photos` (candidates for one line, best first) with a photo that is not ShareAlike moved before a ShareAlike
-    one wherever the two stand next to each other level on every term the order ranks by: the same tier, the same
-    _merit and the same `level(photo)` (the caller's own rank, if it has one). Nothing else moves, and a photo with
-    no record (`entry_of(photo)` is None: a graphic, a photo you supplied) ends a run of level photos."""
-    out, run, run_key = [], [], None
-
-    def flush() -> None:
-        out.extend(sorted(run, key=lambda pe: not _freer(pe[1])))   # stable: level photos keep their order
-
-    for photo in photos:
-        entry = entry_of(photo)
-        key = None if entry is None else (tier(entry), _merit(entry), level(photo) if level else None)
-        if key is None or key != run_key:
-            flush()
-            run.clear()
-            run_key = key
-        run.append((photo, entry))
-    flush()
-    return [photo for photo, _ in out]
-
-
 def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> List[Dict[str, Any]]:
     """The photos a video may use, best first: the topic's own (most relevant first), those you kept, then at
     most `context_max` context shots. Unchecked and weak photos are left out."""
@@ -255,8 +221,7 @@ def reserve_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOT
     only where a picture would otherwise be shown twice (src/scene_planner.no_repeats), never to open it or be
     animated. Readiness and approval still count at most `context_max` (Nazca, 2026-10-28: its fifth context photo
     went unused while four photos were shown twice)."""
-    ranked = sorted((im for im in images if tier(im) == "context"), key=_merit, reverse=True)[context_max:]
-    return line_order(ranked, lambda im: im)   # 2026-12-13: level on merit, the one that is not ShareAlike first
+    return sorted((im for im in images if tier(im) == "context"), key=_merit, reverse=True)[context_max:]
 
 
 # ------------------------------------------------------------------ one readiness rule, the video's

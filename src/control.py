@@ -84,9 +84,10 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
     return (intro + block + trailer, buttons) if buttons else intro + block + trailer
 
 
-def collapsible(text: str, over: int = COLLAPSE_OVER) -> str:
-    """Escaped text, in an expandable block once it is long: a card stays short until opened."""
-    escaped = html.escape(text or "")
+def collapsible(text: str, over: int = COLLAPSE_OVER, markup: bool = False) -> str:
+    """Escaped text, in an expandable block once it is long: a card stays short until opened. `markup`: the text
+    is HTML already (links with labels: the carousel's credit page, 2026-12-13), kept as it is."""
+    escaped = (text or "") if markup else html.escape(text or "")
     return f"<blockquote expandable>{escaped}</blockquote>" if len(text or "") > over else escaped
 # Set by the production launcher: where /deploy leaves its request for the release deployer, and
 # where the deployer reports what it is doing.

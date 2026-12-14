@@ -280,10 +280,14 @@ def surface_credit_checks(payload: dict, data: dict, run_dir: Path, youtube: boo
       copies, from the slot's own composer (carousel_text.review). A caption takes links, so each photo's line names
       its author, title and licence with the link to its page and to its licence, beside the note of changes and,
       for a CC BY-SA photo, the slides' own CC BY-SA 4.0 notice. The slot runs the same function on the slides that
-      post, and holds the carousel there when it fails.
+      post, and holds the carousel there when it fails. A fault here refuses the carousel only, never the Reel
+      (lander ruling on the review of 2026-12-13, F4: this gate also runs when the Reel is booked and again at its
+      slot, and a Reel fully credited itself was not held for its carousel before): the line stays "pass" for the
+      Reel and carries the fault as a note ("held": True), which the cards show; the carousel's own slot refuses it.
     cover_credit: the cover and grid tile carry no text (ruling R7: their credit is in the caption), so the photo on
       them must be one the Reel's captions credit: a photo of the video (licence_credits holds its credit in every
-      text), else its own complete credit in every text. A cover with no record of its photo has no line.
+      text), else its own complete credit in every text. The cover is the Reel's own surface: a fault blocks. A
+      cover with no record of its photo cannot be checked, which the line says as a note.
     tiktok_credits: the TikTok cross-post's own caption (publisher.tiktok_fields), while TIKTOK_POSTS is on."""
     from . import carousel_text, config
     from .publishable import payload_credit_texts, tiktok_credit_text
@@ -298,15 +302,21 @@ def surface_credit_checks(payload: dict, data: dict, run_dir: Path, youtube: boo
         seen = {carousel_text.PLAN: "every photo its plan may show", carousel_text.DRAWING: "the photos its drawn "
                 "slides show"}.get(carousel.get("source"), "the photos its slides show")
         lines = len(carousel.get("credits") or [])
-        said = carousel.get("held") or carousel.get("note") or (
-            f"The carousel's caption carries the complete credit of {seen} on Instagram and Facebook "
-            f"({lines} credit line(s))." if lines else f"No photo the carousel shows asks for a credit ({seen}).")
-        out.append({"name": "carousel_credits", "status": "fail" if carousel.get("held") else "pass",
-                    "detail": [said] if carousel.get("held") else said, "source": carousel.get("source"),
-                    "credits": carousel.get("credits") or []})
+        held = carousel.get("held")
+        said = (f"{held} The carousel is held at its slot until this is put right; the Reel is not affected."
+                if held else carousel.get("note") or (
+                    f"The carousel's caption carries the complete credit of {seen} on Instagram and Facebook "
+                    f"({lines} credit line(s))." if lines else
+                    f"No photo the carousel shows asks for a credit ({seen})."))
+        out.append({"name": "carousel_credits", "status": "pass", "detail": said, "source": carousel.get("source"),
+                    "credits": carousel.get("credits") or [],
+                    **({"held": True, "note": True} if held else {"note": True} if carousel.get("note") else {})})
     texts, limits = payload_credit_texts(payload)
     cover = cover_credit_problems(run_dir, data, texts)
-    if cover is not None:
+    if cover is None:   # nothing to read: said, never passed in silence (review of 2026-12-13, F2)
+        out.append({"name": "cover_credit", "status": "pass", "note": True, "detail":
+                    "The run keeps no record of which photo its cover shows, so the cover's credit was not checked."})
+    else:
         out.append({"name": "cover_credit", "status": "fail" if cover else "pass",
                     "detail": cover or "The cover's photo is one the post's captions credit, or asks for no credit."})
     if getattr(config, "TIKTOK_POSTS", False):
@@ -329,7 +339,7 @@ def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> l
     every text, with the adapted notice and, for a CC BY-SA photo, the video's licence notice. A photo neither the
     ledger nor a credit record knows, in a folder whose record is readable, has no credit to show: a problem."""
     from . import still_layout
-    from .carousel_text import _located, _named
+    from .carousel_text import located, named
     from .credits import (ADAPTED_NOTICE, credit_carried, incomplete_credit, ledger_photo_credits,
                           needs_attribution, withdrawn_credit)
     from .multi_format import photo_credit
@@ -348,10 +358,16 @@ def cover_credit_problems(run_dir: Path, data: dict, texts: dict[str, str]) -> l
         return ["The cover shows a photo the video does not use, and its credit record was withdrawn or removed ("
                 + re.sub(r"^[^:]+: ", "", gone) + "), so nothing says what credit it asks."]
     entry = photo_credit(hero)
-    if not entry or not needs_attribution(entry):
-        return []   # the operator's own photo (no record), or a licence that asks for no credit
-    record = _located(entry, hero)
-    name = _named([record])[0]
+    if not entry:
+        # Review of 2026-12-13, F2: this passed (a cover photo nothing knows, or a file that is gone). Neither the
+        # ledger nor a credit record says what it asks, so nothing says that it asks for none: refused, as the
+        # carousel is for the same case (carousel_text: "unread").
+        return ["The cover shows a photo that is neither one of the video's nor one with a credit record, so "
+                "nothing says what credit the cover's photo asks."]
+    if not needs_attribution(entry):
+        return []   # its own record says no credit is asked
+    record = located(entry, hero)
+    name = named([record])[0]
     items = [{"kind": "image", "line": asset_attribution(record), "record": record},
              {"kind": "adapted", "line": ADAPTED_NOTICE, "record": None}]
     if is_share_alike(entry.get("license") or ""):

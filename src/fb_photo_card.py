@@ -604,7 +604,7 @@ def credit_hold(post: dict[str, Any]) -> str:
     named as its sheet shows it. A card is a post of its own, drafted after its run is published, so this is its
     gate: the run's release report has no line for it, and a lane that is off drafts and posts none."""
     from . import still_layout
-    from .carousel_text import _located, _named
+    from .carousel_text import located, named
     from .multi_format import photo_credit
     d = post.get("detail") or {}
     if not d.get("card") or not d.get("photo"):
@@ -615,7 +615,7 @@ def credit_hold(post: dict[str, Any]) -> str:
     problems = credit_problems(entry, d["photo"], d.get("text") or "")
     if not problems:
         return ""
-    name = _named([_located(photo_credit(Path(d["photo"])), Path(d["photo"]))])[0]
+    name = named([located(photo_credit(Path(d["photo"])), Path(d["photo"]))])[0]
     return f"the credit of {name} is not whole on this post: " + "; ".join(problems)
 
 

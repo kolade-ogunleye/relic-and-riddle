@@ -981,21 +981,29 @@ def _tiktok_item(tiktok: dict[str, Any], label: Any, text: str) -> str:
 
 
 def _carousel_credits_item(credits: dict[str, Any]) -> str:
-    """The card's item for the carousel's photo credits (publishable.card_record, 2026-12-13): the lines its
-    caption carries on Instagram and Facebook, word for word; what they were read from when the slides are not
-    drawn yet; or why they hold the post (the release gate's Carousel credits check blocks Approve on it)."""
+    """The card's ONE status line for the carousel's photo credits (operator ruling 2026-12-13 on the review's F1;
+    the record is publishable.card_record's, from carousel_text.review): how many photos are credited, or the
+    first photo at fault as the photo sheet names it and what its credit lacks. The credit text itself is on the
+    Posts tab's own page (review_panel.credit_pages). A fault holds the carousel only (the review's F4)."""
     e = html.escape
     if credits.get("held"):
-        return "⚠️ Carousel photo credits: " + e(str(credits["held"]))
-    lines = [str(ln) for ln in credits.get("credits") or []]
-    if not lines:
-        return "Carousel photo credits: none (no photo it shows asks for one)"
-    plan = credits.get("source") == "plan"
-    said = ("Carousel photo credits, for every photo its slides may show (its caption carries those of the photos "
-            "drawn at its slot, checked again there)" if plan
-            else "Carousel photo credits, under its caption on Instagram and Facebook")
-    note = f" {e(str(credits['note']))}" if credits.get("note") else ""
-    return f"{said}, word for word: {_one_line(chr(10).join(lines))}{note}"
+        fault = credits.get("fault") or {}
+        what = ": ".join(str(p) for p in (fault.get("photo"), fault.get("lacks")) if p)
+        if not what:
+            from .notifications import clip
+            what = clip(str(credits["held"]), 120)
+        more = f" and {int(fault['more'])} more" if fault.get("more") else ""
+        return (f"⚠️ Carousel photo credits: {e(what)}{more} · the carousel is held at its slot, the Reel is not "
+                "affected · reason on Posts")
+    count = int(credits.get("count") or 0)
+    if not count:
+        return "Carousel photo credits: none asked"
+    line = f"Carousel photo credits: {count} photo{'s' if count != 1 else ''}, all complete ✓"
+    if credits.get("source") == "plan" and credits.get("photos"):
+        line += f" (of the {int(credits['photos'])} it may show)"
+    if credits.get("note"):
+        line += " · too long together for its caption: held at its slot if those drawn do not fit"
+    return line + " · full text on Posts"
 
 
 def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:

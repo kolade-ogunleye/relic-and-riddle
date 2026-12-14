@@ -5601,26 +5601,22 @@ CAROUSEL_SHARE_ALIKE = "📷 These slides are licensed CC BY-SA 4.0: https://cre
 CAROUSEL_ADAPTED = "📷 Photos adapted: cropped, with text added."
 
 
-def carousel_credits(slides: list[Path], photos: list[Path] | None = None) -> tuple[list[str], bool]:
+def carousel_credits(slides: list[Path]) -> tuple[list[str], bool]:
     """The credit line of every photo the slides show whose licence asks for one, in slide order, once each
     (credits.asset_attribution's format), and whether the slides could be read at all. A CC BY-SA photo makes
-    the slides an adaptation under the same licence, which they then say (as the video does). `photos`: the photos
-    of a carousel not drawn yet (its plan's, carousel_text.review_photos), in place of slides: the same lines."""
+    the slides an adaptation under the same licence, which they then say (as the video does)."""
     from .credits import asset_attribution, is_share_alike
-    lines, share_alike, readable = [], False, bool(slides) or photos is not None
-    if photos is None:
-        photos = []
-        for slide in slides:
-            if not slide_record(slide):
-                readable = False
-            photos += slide_photos(slide)
-    for photo in photos:
-        entry = photo_credit(photo)
-        line = asset_attribution(entry) if entry else ""
-        if entry and is_share_alike(entry.get("license", "")):
-            share_alike = True
-        if line and line not in lines:
-            lines.append(line)
+    lines, share_alike, readable = [], False, bool(slides)
+    for slide in slides:
+        if not slide_record(slide):
+            readable = False
+        for photo in slide_photos(slide):
+            entry = photo_credit(photo)
+            line = asset_attribution(entry) if entry else ""
+            if entry and is_share_alike(entry.get("license", "")):
+                share_alike = True
+            if line and line not in lines:
+                lines.append(line)
     # CC BY 4.0 s3(a)(1)(B): say that the photos were changed (each slide crops its photo and sets text on it)
     adapted = [CAROUSEL_ADAPTED] if lines else []
     return ([CAROUSEL_SHARE_ALIKE] if share_alike else []) + lines + adapted, readable

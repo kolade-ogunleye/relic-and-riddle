@@ -197,6 +197,66 @@ def fit_caption(caption: str) -> str:
     return out
 
 
+# ---------------------------------------------------------------- the carousel's credit text (2026-12-13)
+# Operator ruling on the review of R2-SA-CREDIT (F1): the card carries one status line; the credit text is on its own
+# Posts page, in the expandable block (control.collapsible), each address as a link with a label (the raw lines, which
+# are what posts, stay in the record), split between credits so that no page passes its room or Telegram's entities.
+CREDIT_LINKS = 90                   # Telegram parses at most 100 entities a message: the head's and the block's too
+_CREDIT_URL = re.compile(r"(?:(CC [A-Z][A-Z-]*(?: \d(?:\.\d)?)?):? )?(https?://\S+)")
+
+
+def linked_credit(line: str) -> str:
+    """A credit line as HTML: every address a link, labelled by the licence name written before it ("CC BY-SA 4.0"),
+    else "licence" for a licence's own page and "source" for the photo's."""
+    out, at = "", 0
+    for m in _CREDIT_URL.finditer(line):
+        label = m.group(1) or ("licence" if "creativecommons.org" in m.group(2) else "source")
+        out += _e(line[at:m.start()]) + f'<a href="{html.escape(m.group(2), quote=True)}">{_e(label)}</a>'
+        at = m.end()
+    return out + _e(line[at:])
+
+
+def credit_pages(credits: dict[str, Any], room: int) -> list[str]:
+    """The Posts pages of the carousel's photo credits (publishable.card_record's "carousel_credits"): a head saying
+    what the text is, then the credits, one a line, in an expandable block. A reading from installed slides or a
+    bound drawing is the text that posts; a plan's is every photo it may show. A page breaks between credits (a
+    one-licence line of many photos between its photos), never inside a link."""
+    from .control import collapsible
+    title = "<b>Carousel photo credits</b>"
+    if credits.get("held"):
+        return paginate([f"⚠️ {title}\n{_e(credits['held'])}\nThe carousel is held at its slot until this is put "
+                         "right. The Reel is not affected."], room)
+    lines = [str(ln) for ln in credits.get("credits") or [] if str(ln).strip()]
+    if not lines:
+        return []
+    head = title + (" · for every photo it may show; the slot credits those drawn"
+                    if credits.get("source") == "plan" else " · as posted, word for word")
+    if credits.get("note"):
+        head += "\n" + _e(credits["note"])
+    body_room = room - visible_len(head) - 1
+    units: list[str] = []
+    for line in lines:
+        parts, cur = line.split(" | "), ""
+        for part in parts:   # a line longer than a page: cut between its photos
+            cand = f"{cur} | {part}" if cur else part
+            if cur and visible_len(linked_credit(cand)) > body_room:
+                units.append(linked_credit(cur))
+                cur = "… " + part
+            else:
+                cur = cand
+        units.append(linked_credit(cur))
+    pages, cur = [], []
+    for unit in units:
+        cand = [*cur, unit]
+        if cur and (visible_len("\n".join(cand)) > body_room or "\n".join(cand).count("<a ") > CREDIT_LINKS):
+            pages.append(cur)
+            cur = [unit]
+        else:
+            cur = cand
+    pages.append(cur)
+    return [f"{head}\n{collapsible(chr(10).join(page), over=0, markup=True)}" for page in pages]
+
+
 def paginate(blocks: list[str], room: int) -> list[str]:
     """HTML blocks packed into pages of at most `room` visible characters, in order; a block longer than a page
     is split at a line and then at a word (its tags are those of a plain line: no block that long carries any)."""
@@ -930,7 +990,9 @@ class ReviewPanel:
             slot = _plain(_schedule_line(posted))
             if slot:
                 blocks.append(_e(slot))
-            return paginate(blocks, room)
+            credits = posted.get("carousel_credits")
+            own = isinstance(credits, dict) and not posted.get("carousel_held")
+            return paginate(blocks, room) + (credit_pages(credits, room) if own else [])
         # Checks: what blocks first, then what is open, then the Summary's other notes, then what passed (the gate's
         # own words). Every note the Summary lists is here, so its "…and N more: Checks lists them all" is true
         # (QF-219: the voice, music and video-check notes it left off were nowhere in Checks).

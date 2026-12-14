@@ -242,29 +242,36 @@ def hook_shot(stills: List[Path]) -> Optional[Path]:
     return best
 
 
-def open_on_scale(chosen: List[Path], stills: List[Path]) -> List[Path]:
+def open_on_scale(chosen: List[Path], stills: List[Path],
+                  pinned: dict[int, Path] | None = None) -> List[Path]:
     """`chosen` with the hook beat on the topic's strongest scale shot (hook_shot), when the planned opening
     is a still whose record shows less scale. A shot already placed later trades places with the opening, so
     the set of pictures (and their credits) stays the same; footage and clips at the opening already move
     and are kept. Whatever the scale evidence, the opening is a strong shot (strong_shot): a context photo or one found for a line gives way to the first strong
     still in pool order (best-first), one already placed before one that is not; none at all leaves the plan
-    alone."""
-    if not chosen or is_video(Path(chosen[0])):
+    alone. `pinned` (plan_scenes): a pinned opening stands, and a picture pinned on a later beat is never the
+    opening, since its pin puts it back there and it would be shown twice (dev run, 2026-12-13); a planned opening
+    that is one gives way like a context photo."""
+    if not chosen or is_video(Path(chosen[0])) or (pinned and 0 in pinned):
         return chosen
+    held = {picture_id(Path(p)) for k, p in (pinned or {}).items() if 0 < k < len(chosen)}
+    if held:
+        stills = [s for s in stills if picture_id(Path(s)) not in held]
+    taken = bool(held) and picture_id(Path(chosen[0])) in held
     best, why = hook_shot(stills), "the widest recorded view"
     if best is None:
-        if strong_shot(Path(chosen[0])):
+        if strong_shot(Path(chosen[0])) and not taken:
             return chosen
         strong = [s for s in stills if strong_shot(Path(s))]
         best = next((s for s in strong if s in chosen), strong[0] if strong else None)
-        why = "a Topic or Kept photo; the planned one is not"
+        why = "a Topic or Kept photo; the planned one is " + ("pinned on a later beat" if taken else "not")
         if best is None:
             return chosen
     elif Path(best) == Path(chosen[0]):
         return chosen
     else:
         current = scale_score(_photo_entry(Path(chosen[0])))
-        if current is not None and current >= scale_score(_photo_entry(best)):
+        if not taken and current is not None and current >= scale_score(_photo_entry(best)):
             return chosen
     out = list(chosen)
     if best in out:
@@ -675,7 +682,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     # The opening shows the scale at once, on a Topic or Kept photo (open_on_scale); an approved storyboard's
     # opening is the operator's and stands (a context shot there is said on the card: storyboard_opening_note).
     if notes != STORYBOARD_NOTES and stills:
-        chosen = open_on_scale(chosen, stills)
+        chosen = open_on_scale(chosen, stills, pinned)
 
     _track_footage(trace, before, chosen, "the opening shot is a photograph")
     # Footage supports the narration, never dominates it (Meta's originality rules): over the
@@ -1568,15 +1575,17 @@ def no_repeats(chosen: List[Path], stills: List[Path], reserve: Optional[List[Pa
     beyond the usual cap: Nazca showed four photos twice while its fifth context photo was never used,
     2026-10-28); with fewer photos than beats, repeats stay (hold_for_short_pool holds them instead). A picture
     is what its lineage starts from (picture_id): a cropped copy and its original are one picture.
-    `pinned`: {0-based beat index: Path} beats verified as passing in a previous pass, locked against swapping."""
+    `pinned`: {0-based beat index: Path} beats verified as passing in a previous pass, locked against swapping;
+    their pictures count as shown from the start, so a copy on any other beat is the one replaced."""
     pid = _id_memo()
-    placed = {pid(p) for p in chosen}
+    held = {pid(p) for k, p in (pinned or {}).items() if 0 <= k < len(chosen)}
+    placed = {pid(p) for p in chosen} | held
     unused: List[Path] = []
     for s in list(stills) + list(reserve or []):
         if pid(s) not in placed:
             placed.add(pid(s))   # each picture once in the unused list too
             unused.append(s)
-    seen = set()
+    seen = set(held)
     out = []
     for k, p in enumerate(chosen):
         if pinned and k in pinned:

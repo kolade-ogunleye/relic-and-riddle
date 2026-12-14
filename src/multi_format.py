@@ -5302,8 +5302,11 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     from . import refusal
     outer = refusal._LEDGER.get()   # the ledger open round this caller (the evidence board), if any
     cached = drawing_omissions(out.with_suffix(".jpg"))
+    # 2026-12-13 (F3): a drawing kept from before its lineage was written is drawn again where it can be recorded
+    recorded = (Path(str(out.with_suffix(".jpg")) + ".lineage.json").is_file()
+                or not poster.with_suffix(".mp4").is_file())
     if out.with_suffix(".jpg").is_file() and graphics.poster_current(out.with_suffix(".jpg")) and (
-            floor is None or slide_drawing(out.with_suffix(".jpg"))) and cached is not None:
+            floor is None or slide_drawing(out.with_suffix(".jpg"))) and cached is not None and recorded:
         # SYS-A-c4-4: the parts the cached drawing left out are recorded again, never dropped on a cache hit
         record_drawing_omissions(payload, cached, outer, out.with_suffix(".jpg"))
         return out.with_suffix(".jpg"), "redrawn under the active brand (cached)"
@@ -5335,6 +5338,16 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
         return None, f"the {kind} diagram could not be redrawn ({type(e).__name__})"
     if not made or not out.with_suffix(".jpg").is_file():
         return None, f"the {kind} renderer drew nothing from the signed field"
+    # 2026-12-13 (review of R2-SA-CREDIT, F3): the drawing's lineage to the run's graphic it redraws, written here
+    # by the code that drew it. Nothing recorded what a redrawn poster was, so the carousel's credit check could not
+    # tell it from a picture put there by hand and held every deck with a diagram slide (3 of 3 dev drawings; the
+    # ledger holds the graphic's .mp4). carousel_text.own_graphic_credits reads it; without it the slide stays held.
+    try:
+        from .lineage import record_derived
+        record_derived(out.with_suffix(".jpg"), [poster.with_suffix(".mp4")], "diagram_redraw", {"kind": kind})
+    except (OSError, ValueError) as e:
+        log.warning("Diagram slide: the %s drawing's lineage was not recorded (%s); its carousel will be held.",
+                    kind, e)
     rows = refusal.hold_rows(omitted)
     try:
         Path(str(out.with_suffix(".jpg")) + OMISSIONS_SIDECAR).write_text(

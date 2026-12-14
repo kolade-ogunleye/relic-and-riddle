@@ -147,6 +147,90 @@ def post_text(payload: dict[str, Any], slides: list[str] | None = None, hashtags
     return base, "\n".join(comment)
 
 
+def own_graphic_credits(ledger: dict[str, Any], run_dir: Path | None, picture: Path) -> list[dict[str, Any]] | None:
+    """The credit records a slide's picture asks for when it is one of this run's own graphics (a diagram slide shows
+    the poster of a drawing or a map), or None when nothing proves that: the carousel then stays held, as for any
+    picture nothing credits. Review of 2026-12-13, F3, and the lander's ruling on it: "ours" is never read from a
+    file's name or folder. It is proven by records our own code wrote, each checked against the files' bytes:
+
+    1. the picture is a drawing redrawn for the slide, with its lineage file (multi_format.current_poster,
+       "diagram_redraw") naming one graphic of the run; or it is the graphic's video poster, whose checksum the run's
+       plan sealed when production finished (carousel_lazy.seal_posters);
+    2. that graphic (the .mp4) is in this run's graphics folder, its bytes those of its own lineage file, which says
+       our generator drew it ("procedural_graphic", original_drawing: lineage.record_graphic);
+    3. the run's ledger holds that graphic, or a copy made from it, and its record decides: a licence that asks a
+       credit gives that credit (a graphic built on a CC BY photo is credited as the photo is); an original drawing
+       gives its reference photos' credits; a graphic over other media with no licence of its own (a map) asks for
+       none only when its rights are verified and every media file it embeds is recorded as asking for none.
+    Anything else is None."""
+    from . import carousel_lazy, lineage
+    from .credits import _file_key, _file_keys, ledger_photo_credits, sha256_file
+    picture = Path(picture)
+    if not run_dir or not ledger:
+        return None
+    try:
+        own = (Path(run_dir) / "graphics").resolve()
+        if lineage.sidecar(picture).is_file():
+            drawn = _own_record(picture)
+            sources = (drawn or {}).get("sources") or []
+            if not drawn or drawn.get("operation") != "diagram_redraw" or len(sources) != 1:
+                return None
+            graphic = Path(str(sources[0]["path"]))
+            if not sources[0].get("sha256") or sources[0]["sha256"] != sha256_file(graphic):
+                return None   # the graphic is not the one this drawing was recorded against
+        else:
+            sealed = (json.loads((Path(run_dir) / carousel_lazy.PLAN).read_text(encoding="utf-8")).get("posters")
+                      or {}).get(picture.name)
+            if picture.parent.resolve() != own or not sealed or sealed != sha256_file(picture):
+                return None
+            graphic = picture.with_suffix(".mp4")
+        if graphic.parent.resolve() != own:
+            return None
+        made = _own_record(graphic)
+        settings = (made or {}).get("settings") or {}
+        if not made or made.get("operation") != "procedural_graphic" or settings.get("original_drawing") is not True:
+            return None
+        found = ledger_photo_credits(ledger, graphic)
+        if found is not None:
+            return found
+        # in the ledger with no licence of its own: only our drawing over media that asks for no credit
+        keys, digest = _file_keys(graphic), sha256_file(graphic)
+        assets = [a for a in ledger.get("assets") or [] if isinstance(a, dict) and (
+            _file_keys(a.get("path")) & keys or (digest and a.get("sha256") == digest)
+            or keys & {_file_key(p) for p in a.get("source_paths") or []})]
+        media = {_file_key(p) for p in settings.get("media_sources") or []}
+        for asset in assets:
+            embedded = asset.get("embedded_source_credits") or []
+            free = {_file_key(c.get("path")) for c in embedded
+                    if isinstance(c, dict) and c.get("attribution_required") is False}
+            if (asset.get("rights_status") != "verified" or asset.get("license") or not embedded
+                    or len(free) != len(embedded) or not media <= free):
+                return None
+        return [] if assets else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _own_record(path: Path) -> dict[str, Any] | None:
+    """A file's lineage record when it is that file's, bytes unchanged since it was written (lineage.source_chain's
+    own test of the file; its sources are not read again here: a graphic's data files, such as the reference
+    facts, change after the run, which does not change what the graphic is), else None."""
+    from .credits import sha256_file
+    from .lineage import sidecar
+    record = json.loads(sidecar(path).read_text(encoding="utf-8"))
+    whole = isinstance(record, dict) and Path(str(record["path"])).resolve() == Path(path).resolve()
+    return record if whole and record.get("sha256") and record["sha256"] == sha256_file(Path(path)) else None
+
+
+def _redrawn(picture: Path) -> bool:
+    """Whether the picture's lineage file says it is a diagram redrawn for a slide (multi_format.current_poster)."""
+    from .lineage import sidecar
+    try:
+        return json.loads(sidecar(picture).read_text(encoding="utf-8")).get("operation") == "diagram_redraw"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _photo_lines(photos: list[Path]) -> list[str]:
     """multi_format.carousel_credits' lines for photos that are on no slide yet (a plan's): each photo's line once,
     in order, the slides' CC BY-SA 4.0 notice when one is ShareAlike and the note of changes. Written here, not as
@@ -174,12 +258,13 @@ def _plain_name(name: str) -> str:
 def compose(payload: dict[str, Any], hashtags: list[str], slides: list[str] | None = None, *,
             photos: list[Path] | None = None, run_dir: Path | None = None) -> tuple[str, str]:
     """(caption, first comment) the carousel posts: `_composed` without its records."""
-    return _composed(payload, hashtags, slides, photos=photos, run_dir=run_dir)[:2]
+    return _composed(payload, hashtags, slides, photos=photos, run_dir=run_dir)[:2]   # type: ignore[return-value]
 
 
 def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | None = None, *,
-              photos: list[Path] | None = None, run_dir: Path | None = None) -> tuple[str, str, list[dict[str, Any]]]:
-    """(caption, first comment, the credit records it carries) of the carousel's post: its caption base
+              photos: list[Path] | None = None, run_dir: Path | None = None) -> tuple:
+    """(caption, first comment, the credit records it carries, how many of its pictures are the run's own graphics:
+    own_graphic_credits) of the carousel's post: its caption base
     (publishable.carousel_base over `hashtags`), then the photo credits. `slides`: the Instagram copy's slides
     (Facebook's copy is read beside them); `photos`:
     for a carousel not drawn yet, the photos its plan may draw from, in place of slides. `run_dir`: the run's folder
@@ -228,7 +313,7 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
     entries: list[dict[str, Any]] = []
     from_ledger: list[dict[str, Any]] = []
     unread: list[Path] = []
-    ledger, withdrawn, withdrawn_photos = None, [], []
+    ledger, withdrawn, withdrawn_photos, ours = None, [], [], 0
     for photo in dict.fromkeys(photos):
         # QF-65e: a credit withdrawn since render is not credited from the ledger's older record: held
         why = withdrawn_credit(photo)
@@ -244,10 +329,15 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
         # without its credit. The run's ledger recorded the photo when the Reel was made: its record decides.
         if ledger is None:
             ledger = (run_ledger(run_dir) if run_dir else None) or {}
+        # 2026-12-13 (F3): a drawing redrawn for a slide is decided by own_graphic_credits alone, which checks every
+        # record against the files' bytes (the ledger lookup follows a lineage file without checking it)
         try:
-            found = ledger_photo_credits(ledger, photo) if ledger else None
+            found = ledger_photo_credits(ledger, photo) if ledger and not _redrawn(photo) else None
         except (TypeError, AttributeError, ValueError):
             found = None
+        if found is None:   # one of the run's own graphics, proven by its records, else unread
+            found = own_graphic_credits(ledger, run_dir, photo)
+            ours += found is not None
         if found is None:
             unread.append(photo)
         else:
@@ -270,8 +360,7 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
                  else f"does not hold {'that photo' if len(unread) == 1 else 'those photos'} with a licence")
         ask = "its licence asks" if len(unread) == 1 else "their licences ask"
         # What the slide's own record calls the picture (a description only: it stays held). A diagram slide shows
-        # one of the run's graphics, whose poster nothing credits yet (review of 2026-12-13, F3: 3 of 3 dev decks
-        # with a diagram slide are held here, on base too; its fix needs the poster's lineage and is its own row).
+        # one of the run's graphics; one whose records do not prove it (own_graphic_credits) is held here.
         diagrams = {p for slide in shown if (slide_record(slide) or {}).get("archetype") == "diagram"
                     for p in slide_photos(slide)[:1]}
         what = ["the picture of a diagram slide" if p in diagrams else _sheet_name(p) for p in unread]
@@ -334,7 +423,7 @@ def _composed(payload: dict[str, Any], hashtags: list[str], slides: list[str] | 
                  "licence asks for is never shortened, left out or moved to a comment.")
     if readable:
         _hold_unless_carried(caption, slide_lines, records)
-    return caption, comment, records
+    return caption, comment, records, ours
 
 
 def _hold_unless_carried(caption: str, lines: list[str], records: list[dict[str, Any]]) -> None:
@@ -468,7 +557,8 @@ def review(run_dir: Path | None, payload: dict[str, Any], hashtags: list[str]) -
     SLIDES, DRAWING or PLAN, "photos": how many photos were read, "count": how many of them ask for a credit,
     "caption": the caption with its credits, "credits": its credit lines as they post, and "held": why the carousel
     would not post (CarouselCreditHold.said) with "fault": {"photo", "lacks", "more"}, or "note": the one thing the
-    slot alone can settle}. None for a run with no carousel to credit.
+    slot alone can settle; "own": how many of its pictures are the run's own graphics (own_graphic_credits), which
+    ask for no credit of their own}. None for a run with no carousel to credit.
 
     From installed slides or a bound drawing this is the text the slot posts. From the plan, every photo it may draw
     from is read: more than its slides will show. Each one's credit must be complete (any of them may be drawn), but
@@ -483,7 +573,7 @@ def review(run_dir: Path | None, payload: dict[str, Any], hashtags: list[str]) -
     read = photos if photos is not None else [p for s in shown_slides(slides) for p in _slide_photos(s)]
     out: dict[str, Any] = {"source": source, "photos": len(dict.fromkeys(read))}
     try:
-        caption, _, records = _composed(payload, hashtags, slides, photos=photos, run_dir=Path(run_dir))
+        caption, _, records, ours = _composed(payload, hashtags, slides, photos=photos, run_dir=Path(run_dir))
     except CarouselCreditHold as hold:
         if not (hold.fit and source == PLAN):
             return {**out, "held": hold.said, "fault": {"photo": hold.photo, "lacks": hold.lacks, "more": hold.more}}
@@ -495,7 +585,7 @@ def review(run_dir: Path | None, payload: dict[str, Any], hashtags: list[str]) -
     base = carousel_base(payload, hashtags).rstrip()
     block = caption[len(base):] if caption.startswith(base) else caption
     return {**out, "caption": caption, "credits": [ln for ln in block.splitlines() if ln.strip()],
-            "count": len({ln for ln in map(asset_attribution, records) if ln})}
+            "count": len({ln for ln in map(asset_attribution, records) if ln}), **({"own": ours} if ours else {})}
 
 
 def _slide_photos(slide: Path) -> list[Path]:

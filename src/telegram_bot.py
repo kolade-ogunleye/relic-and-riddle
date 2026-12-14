@@ -995,10 +995,11 @@ def _carousel_credits_item(credits: dict[str, Any]) -> str:
         more = f" and {int(fault['more'])} more" if fault.get("more") else ""
         return (f"⚠️ Carousel photo credits: {e(what)}{more} · the carousel is held at its slot, the Reel is not "
                 "affected · reason on Posts")
-    count = int(credits.get("count") or 0)
+    count, own = int(credits.get("count") or 0), int(credits.get("own") or 0)
+    ours = f" · {own} diagram{'s' if own != 1 else ''} of ours, drawn for this run" if own else ""
     if not count:
-        return "Carousel photo credits: none asked"
-    line = f"Carousel photo credits: {count} photo{'s' if count != 1 else ''}, all complete ✓"
+        return "Carousel photo credits: none asked" + ours
+    line = f"Carousel photo credits: {count} photo{'s' if count != 1 else ''}, all complete ✓{ours}"
     if credits.get("source") == "plan" and credits.get("photos"):
         line += f" (of the {int(credits['photos'])} it may show)"
     if credits.get("note"):

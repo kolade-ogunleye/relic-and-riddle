@@ -227,12 +227,16 @@ def credit_pages(credits: dict[str, Any], room: int) -> list[str]:
         return paginate([f"⚠️ {title}\n{_e(credits['held'])}\nThe carousel is held at its slot until this is put "
                          "right. The Reel is not affected."], room)
     lines = [str(ln) for ln in credits.get("credits") or [] if str(ln).strip()]
-    if not lines:
+    if not lines and not credits.get("own"):
         return []
     head = title + (" · for every photo it may show; the slot credits those drawn"
                     if credits.get("source") == "plan" else " · as posted, word for word")
     if credits.get("note"):
         head += "\n" + _e(credits["note"])
+    own = int(credits.get("own") or 0)
+    if own:   # 2026-12-13 (F3): disclosed, never silent
+        head += (f"\n{own} slide picture{'s are diagrams' if own != 1 else ' is a diagram'} of ours, drawn for this "
+                 "run by our own code (its records checked): no credit of its own is asked.")
     body_room = room - visible_len(head) - 1
     units: list[str] = []
     for line in lines:
@@ -254,7 +258,7 @@ def credit_pages(credits: dict[str, Any], room: int) -> list[str]:
         else:
             cur = cand
     pages.append(cur)
-    return [f"{head}\n{collapsible(chr(10).join(page), over=0, markup=True)}" for page in pages]
+    return [f"{head}\n{collapsible(chr(10).join(page), over=0, markup=True)}" if page else head for page in pages]
 
 
 def paginate(blocks: list[str], room: int) -> list[str]:

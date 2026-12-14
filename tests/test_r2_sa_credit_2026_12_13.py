@@ -12,6 +12,7 @@ a real drawing (F5). The licence tie-break of the first round is removed (F6: it
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -315,8 +316,9 @@ def test_a_drawing_with_a_faulty_credit_holds_the_carousel_only(drawing):
 
 
 def test_a_diagram_slide_nothing_credits_is_held_and_said_as_a_diagram(tmp_path):
-    """The review's F3, not fixed here (its own row): a slide showing one of the run's diagrams is held at its slot,
-    as on base. The review now says so before Approve, as a diagram and not "a photo", and the Reel is not held."""
+    """A diagram slide whose picture no record proves to be the run's own (here: a file under a graphic's name,
+    with no lineage and no sealed checksum) is held at its slot, as on base. The review says so before Approve, as
+    a diagram and not "a photo", and the Reel is not held."""
     from src.telegram_bot import _also_posted
     slides, run_dir = _qf126._recorded_carousel(tmp_path, {"vault.jpg": VAULT})
     poster = run_dir / "graphics" / "graphic_scale.jpg"
@@ -460,3 +462,163 @@ def test_the_author_is_the_first_field_a_credit_can_print():
     assert asset_attribution(cand).startswith("📷 Michael Garlick | ")
     # a structured attribution line that is a name still comes first
     assert commons._author({"Attribution": {"value": "Jan Novak"}, "Artist": {"value": "Someone Else"}}) == "Jan Novak"
+
+
+# ------------------------------------------------------------------ 4. a diagram slide of our own (review F3)
+GEO = {"license": "Public domain", "source_url": "https://www.naturalearthdata.com/", "attribution_required": False}
+
+
+def _deck_with_diagram(tmp_path, kind="scale", asset=None, media=(), redrawn=True, seal=True):
+    """A drawn deck whose slide 1 shows a diagram of the run: graphics/graphic_<kind>.mp4 with the lineage our
+    generator writes (lineage.record_graphic), its video poster, the plan's seal of that poster, and (`redrawn`) the
+    poster redrawn for the slide with the lineage multi_format.current_poster writes. `asset`: the ledger's record
+    of the graphic (a function of the .mp4 path). Returns (slides, run folder, the picture the slide shows)."""
+    from src import lineage
+    from src.credits import sha256_file
+    slides, run_dir = _qf126._recorded_carousel(tmp_path, {"vault.jpg": VAULT})
+    graphics = run_dir / "graphics"
+    graphics.mkdir()
+    generator = tmp_path / "generator.py"
+    generator.write_text("# draws the graphic", encoding="utf-8")
+    files = []
+    for n, name in enumerate(media):
+        files.append(tmp_path / name)
+        files[-1].write_bytes(f"media {n}".encode())
+    clip = graphics / f"graphic_{kind}.mp4"
+    clip.write_bytes(b"the animation")
+    lineage.record_graphic(clip, generator, {"builder": kind}, media_sources=files)
+    poster = clip.with_suffix(".jpg")
+    poster.write_bytes(b"the video poster")
+    (run_dir / carousel_lazy.PLAN).write_text(json.dumps({"version": 2, "stills": [], "posters": {
+        poster.name: sha256_file(poster) if seal else "0" * 64}}), encoding="utf-8")
+    picture = poster
+    if redrawn:
+        picture = run_dir / "carousel_draw" / "graphics_redrawn" / "k1" / poster.name
+        picture.parent.mkdir(parents=True)
+        picture.write_bytes(b"the drawing, redrawn for the slide")
+        lineage.record_derived(picture, [clip], "diagram_redraw", {"kind": kind})
+    records = json.loads((run_dir / "carousel" / "still_layout.json").read_text(encoding="utf-8"))
+    records["carousel_slide_01.jpg"]["recipe"].update(photo=str(picture), archetype="diagram")
+    (run_dir / "carousel" / "still_layout.json").write_text(json.dumps(records), encoding="utf-8")
+    record = (asset or (lambda c: {"origin": "original_drawing", "license": None}))(clip)
+    (run_dir / "provenance.json").write_text(json.dumps({"assets": [
+        {"path": str(clip.resolve()), "sha256": sha256_file(clip), "file": clip.name, "rights_status": "verified",
+         "source_paths": [str(f.resolve()) for f in files], **record}]}), encoding="utf-8")
+    return slides, run_dir, picture
+
+
+def _held(slides):
+    with pytest.raises(carousel_text.CarouselCreditHold, match="cannot be read"):
+        carousel_text.compose(PAYLOAD, [], slides)
+    return True
+
+
+@pytest.mark.parametrize("redrawn", [True, False], ids=["redrawn for the slide", "the sealed video poster"])
+def test_a_diagram_our_code_drew_for_this_run_composes_without_a_credit_and_is_disclosed(tmp_path, redrawn):
+    """Base and the first round: held ("the credit record of 1 of its photos cannot be read"), 3 of 3 dev decks with
+    a diagram slide. Now its records prove it: the slide's picture -> the run's graphic -> the ledger."""
+    from src.telegram_bot import _also_posted
+    slides, run_dir, _ = _deck_with_diagram(tmp_path, redrawn=redrawn)
+    assert carousel_text.compose(PAYLOAD, [], slides) == ("Swipe through the rooms.", "")   # no credit line
+    seen = carousel_text.review(run_dir, PAYLOAD, [])
+    assert seen["own"] == 1 and seen["count"] == 0 and "held" not in seen
+    (item,) = [i for i in _also_posted(*_posted(seen)) if "Carousel photo credits" in i]
+    assert item == "Carousel photo credits: none asked · 1 diagram of ours, drawn for this run"
+    (page,) = review_panel.credit_pages(seen, 900)
+    assert "1 slide picture is a diagram of ours, drawn for this run by our own code" in page
+
+
+def test_a_map_over_public_domain_data_asks_for_no_credit_and_any_other_media_holds(tmp_path):
+    def over(credits):
+        return lambda clip: {"origin": "source_media", "license": None, "embedded_source_credits": credits}
+    free = [{**GEO, "path": str((tmp_path / "ok" / "land.geojson").resolve())}]
+    slides, _, _ = _deck_with_diagram(tmp_path / "ok", "map", over(free), media=["land.geojson"])
+    assert carousel_text.compose(PAYLOAD, [], slides) == ("Swipe through the rooms.", "")
+    asked = [{**GEO, "attribution_required": True, "path": str((tmp_path / "asks" / "land.geojson").resolve())}]
+    assert _held(_deck_with_diagram(tmp_path / "asks", "map", over(asked), media=["land.geojson"])[0])
+    # a media file the graphic embeds that the ledger does not record as free
+    other = [{**GEO, "path": str((tmp_path / "more" / "land.geojson").resolve())}]
+    assert _held(_deck_with_diagram(tmp_path / "more", "map", over(other), media=["land.geojson", "photo.jpg"])[0])
+    assert _held(_deck_with_diagram(tmp_path / "none", "map", over([]), media=["land.geojson"])[0])
+
+
+def test_a_graphic_built_on_a_licensed_photo_is_credited_as_the_photo_is(tmp_path):
+    """The reviewer's case (graphic_timeline, CC BY 2.0 in both Richat ledgers): never "no credit"."""
+    slides, _, _ = _deck_with_diagram(tmp_path, "timeline", lambda clip: {**STAIR, "origin": "source_media"},
+                                      media=["photo.jpg"], redrawn=False)
+    caption, _ = carousel_text.compose(PAYLOAD, [], slides)
+    assert caption.splitlines()[2:] == [CAROUSEL_SHARE_ALIKE, asset_attribution(STAIR), CAROUSEL_ADAPTED]
+
+
+def test_a_picture_under_a_graphics_name_that_no_record_proves_is_still_held(tmp_path):
+    """Never "ours" by name or folder: a third-party image put where a diagram would be stays held."""
+    # in the redrawn folder, under the graphic's name, with no lineage
+    slides, run_dir, picture = _deck_with_diagram(tmp_path / "a")
+    (picture.parent / (picture.name + ".lineage.json")).unlink()
+    assert _held(slides)
+    # in graphics/, under the poster's name, but not the bytes the plan sealed
+    slides, run_dir, picture = _deck_with_diagram(tmp_path / "b", redrawn=False)
+    picture.write_bytes(b"someone else's image")
+    assert _held(slides)
+    assert _held(_deck_with_diagram(tmp_path / "c", redrawn=False, seal=False)[0])
+
+
+def test_a_missing_or_mismatching_lineage_is_held(tmp_path):
+    from src import lineage
+    # the picture changed after its lineage was written
+    slides, _, picture = _deck_with_diagram(tmp_path / "a")
+    picture.write_bytes(b"another picture")
+    assert _held(slides)
+    # the graphic it names changed, or has no lineage of its own, or was not drawn by our generator
+    slides, run_dir, _ = _deck_with_diagram(tmp_path / "b")
+    (run_dir / "graphics" / "graphic_scale.mp4").write_bytes(b"another animation")
+    assert _held(slides)
+    slides, run_dir, _ = _deck_with_diagram(tmp_path / "c")
+    lineage.sidecar(run_dir / "graphics" / "graphic_scale.mp4").unlink()
+    assert _held(slides)
+    slides, run_dir, picture = _deck_with_diagram(tmp_path / "d")
+    clip = run_dir / "graphics" / "graphic_scale.mp4"
+    lineage.record_derived(clip, [tmp_path / "d" / "generator.py"], "upscale")
+    lineage.record_derived(picture, [clip], "diagram_redraw", {"kind": "scale"})
+    assert _held(slides)
+    # a lineage that names a file outside this run's graphics
+    slides, run_dir, picture = _deck_with_diagram(tmp_path / "e")
+    lineage.record_derived(picture, [tmp_path / "e" / "generator.py"], "diagram_redraw", {"kind": "scale"})
+    assert _held(slides)
+    # the ledger does not hold the graphic
+    slides, run_dir, _ = _deck_with_diagram(tmp_path / "g")
+    (run_dir / "provenance.json").write_text(json.dumps({"assets": []}), encoding="utf-8")
+    assert _held(slides)
+
+
+def test_the_redraw_records_the_drawings_lineage_to_the_runs_graphic(tmp_path, monkeypatch):
+    """multi_format.current_poster, the step that redraws a diagram for its slide: the drawing it saves carries its
+    lineage to the graphic it redraws (before: no record at all), and a drawing kept without one is drawn again."""
+    from PIL import Image
+
+    from src import graphics, lineage, multi_format
+    poster = tmp_path / "run" / "graphics" / "graphic_route.jpg"
+    poster.parent.mkdir(parents=True)
+    Image.new("RGB", (64, 36)).save(poster)
+    poster.with_suffix(".mp4").write_bytes(b"the animation")
+    calls = []
+
+    def render_route(spec, out, width, height):
+        calls.append(out)
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (width, height), (9, 9, 9)).save(Path(out).with_suffix(".jpg"))
+        return out
+    monkeypatch.setattr(graphics, "render_route", render_route)
+    monkeypatch.setattr(graphics, "poster_current", lambda p: Path(p).parent.parent.name == multi_format.REDRAWN_DIR)
+    stage = tmp_path / "run" / "carousel_draw"
+    drawn, why = multi_format.current_poster(stage, poster, {"route": {"stops": ["a", "b"]}})
+    assert drawn and "redrawn" in why and len(calls) == 1
+    record = json.loads(lineage.sidecar(drawn).read_text(encoding="utf-8"))
+    assert record["operation"] == "diagram_redraw"
+    assert [Path(s["path"]) for s in record["sources"]] == [poster.with_suffix(".mp4").resolve()]
+    assert lineage.source_chain(drawn)                                    # checked against the files as they are
+    assert multi_format.current_poster(stage, poster, {"route": {"stops": ["a", "b"]}})[1].endswith("(cached)")
+    assert len(calls) == 1
+    lineage.sidecar(drawn).unlink()                                       # kept from before the record existed
+    multi_format.current_poster(stage, poster, {"route": {"stops": ["a", "b"]}})
+    assert len(calls) == 2 and lineage.sidecar(drawn).is_file()

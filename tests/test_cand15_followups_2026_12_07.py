@@ -524,14 +524,16 @@ def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, mo
     """R2-1 for QF-115: the startup card says "counting photo sets…"; the counted redraw's edit gets one 502. The
     renderer's tick draws the count after REVIEWS_REDRAW_SECONDS, in place (no second dashboard).
 
-    The count is held until the dashboard is posted (the fixture's gate, not a short delay): its end then has one
-    redraw, the listener's, and that one gets the 502. A count ending while the dashboard is being posted has two
-    (test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most, below)."""
+    The count is held until the dashboard is posted (the fixture's gate and no clock: it ends only when the gate is
+    set): its end then has one redraw, the listener's, and that one gets the 502. A count ending while the dashboard
+    is being posted has two
+    (test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_exactly_twice, below)."""
     from test_qf115_startup_pool_count import counted, make_bot, start
 
     from src import config, notice_conditions
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    slow_pools["delay"] = None   # no clock: the count ends when the gate is set (the fixture sets it at its end)
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
     start(db, bot)               # show_dashboard's own check is over: the sets are still being counted
@@ -551,15 +553,16 @@ def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, mo
     assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
 
 
-def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most(db, monkeypatch, slow_pools):
+def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_exactly_twice(db, monkeypatch, slow_pools):
     """QF-115 has two callers of the counted redraw at startup: the count's listener (the counter's thread) and
     show_dashboard's own check after posting (the calling thread). When the count ends after the dashboard's message
-    is stored and before that check, both draw. Tolerated as it is (2026-12-14): two attempts at most, the same card,
-    in place. Here the first gets a 502 and the second follows at once, not REVIEWS_REDRAW_SECONDS later. A change
-    that makes the redraw single-flight changes what this test holds: change it knowingly.
+    is stored and before that check, both draw. Tolerated as it is (2026-12-14): exactly two attempts, one from each
+    caller, the same card, in place. Here the first gets a 502 and the second follows at once, not
+    REVIEWS_REDRAW_SECONDS later. This test holds today's behaviour, not a wish: a change that makes the redraw
+    single-flight (or paces the second attempt) fails it, and must update it knowingly.
 
-    The ordering is forced by events: the count is held by the fixture's gate until the calling thread is at its
-    check, and the check waits until the counter's thread (its listener's draw too) has ended."""
+    The ordering is forced by events: the count is held by the fixture's gate (no clock) until the calling thread
+    is at its check, and the check waits until the counter's thread (its listener's draw too) has ended."""
     import time
 
     from test_qf115_startup_pool_count import counted, make_bot, start
@@ -567,6 +570,7 @@ def test_review3_qf115_a_count_ending_while_the_dashboard_is_posted_is_drawn_twi
     from src import config, control, notice_conditions
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    slow_pools["delay"] = None   # no clock: the count ends when the gate is set (the fixture sets it at its end)
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
     draws, between = [], {}

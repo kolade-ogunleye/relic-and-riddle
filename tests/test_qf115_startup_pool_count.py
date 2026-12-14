@@ -54,7 +54,8 @@ def make_bot(db, monkeypatch):
 
 @pytest.fixture
 def slow_pools(monkeypatch, tmp_path):
-    """Every queued topic's set takes `delay` seconds to count (or until `gate` is set)."""
+    """Every queued topic's set takes `delay` seconds to count (or until `gate` is set). `delay` None is no clock:
+    the count ends only when the gate is set, as this fixture does at its end, a failed test's too."""
     from src import control
     monkeypatch.setattr(control, "_READY_CACHE", {})
     monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
@@ -93,10 +94,11 @@ def test_the_layout_is_posted_before_the_photo_sets_are_counted(db, monkeypatch,
     if clean:
         from src import notice_conditions
         monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    slow_pools["delay"] = None   # no clock: nothing is counted until the gate is set
     bot, fake = make_bot(db, monkeypatch)
     worker = threading.Thread(target=start, args=(db, bot), name="qf115-startup", daemon=True)
     worker.start()
-    worker.join(25)
+    worker.join(600)             # only ends a hung test (a startup that waits for the sets): returns when it is posted
     posted = fake.dashboards()
     assert not slow_pools["gate"].is_set() and slow_pools["counted"] == 0   # nothing counted yet
     assert posted and posted[0][0] == "sendMessage", "the startup dashboard waited for the photo sets"
@@ -116,7 +118,7 @@ def test_the_dashboard_line_is_drawn_again_with_the_count(db, monkeypatch, slow_
     slow_pools["delay"] = 0.6
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 600   # only ends a hung test: the loop leaves as soon as the count is drawn
     while time.monotonic() < deadline and not any("with photos ready" in t for _m, t in fake.dashboards()):
         time.sleep(0.05)
     shown = fake.dashboards()
@@ -128,7 +130,7 @@ def test_the_dashboard_line_is_drawn_again_with_the_count(db, monkeypatch, slow_
 
 
 def test_a_screen_opened_meanwhile_is_left_alone(db, monkeypatch, slow_pools):
-    slow_pools["delay"] = 0.6
+    slow_pools["delay"] = None   # no clock: the screen is opened while the sets are counted, however slow the machine
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
     mid = int(db.get_setting("telegram_dashboard_id"))
@@ -248,9 +250,10 @@ def test_the_record_keeps_only_the_pools_photos(pool, monkeypatch, tmp_path):
 
 
 # ------------------------------------------------------------------------------- round 2
-def counted(timeout=30):
+def counted(timeout=600):
     """Until the background count has ended and its listener has drawn: the counter's thread (it calls the listener
-    after the count) and any redraw thread are joined, under load too."""
+    after the count) and any redraw thread are joined, under load too. The limit only ends a hung test: it returns
+    as soon as the threads have ended, and no test's order depends on it."""
     from src import control
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and getattr(control, "_counter", None) is not None:
@@ -280,11 +283,12 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
 
 def _redraw_with_a_tap(db, monkeypatch, slow_pools, tap):
     """The count lands; while the redraw builds the card, `tap(bot, panel)` runs (after the redraw's first check).
-    The count is held until the dashboard is posted (the gate, not a short delay): its end then has one redraw, the
+    The count is held until the dashboard is posted (the gate and no clock): its end then has one redraw, the
     listener's. A count ending while the dashboard is being posted has two, one from each caller
-    (test_cand15_followups_2026_12_07: ..._a_count_ending_while_the_dashboard_is_posted_is_drawn_twice_at_most)."""
+    (test_cand15_followups_2026_12_07: ..._a_count_ending_while_the_dashboard_is_posted_is_drawn_exactly_twice)."""
     from src import control
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
+    slow_pools["delay"] = None   # no clock: the count ends when the gate is set
     bot, fake = make_bot(db, monkeypatch)
     builds = {"n": 0}
 
@@ -323,7 +327,7 @@ def test_a_tap_that_arrived_while_the_redraw_is_built_is_not_overwritten(db, mon
 def test_a_note_leading_the_dashboard_is_kept_by_the_redraw(db, monkeypatch, slow_pools):
     from src import control
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
-    slow_pools["delay"] = 2.0   # the note is drawn while the sets are being counted (6 s in all)
+    slow_pools["delay"] = None   # no clock: the note is drawn while the sets are being counted
     bot, fake = make_bot(db, monkeypatch)
     start(db, bot)
     panel = int(db.get_setting("telegram_dashboard_id"))

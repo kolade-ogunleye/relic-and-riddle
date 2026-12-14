@@ -216,7 +216,8 @@ def test_files_from_the_whole_category_must_name_the_beats_subject_before_a_look
     monkeypatch.setattr(commons, "candidates", lambda pages, kw, sa: iter([
         _cand("Derinkuyu tunnel 1", CATEGORY), _cand("Derinkuyu tunnel 2", CATEGORY),
         _cand("Derinkuyu church of St Theodore", CATEGORY), _cand("Derinkuyu stairs")]))
-    monkeypatch.setattr(commons, "download_jpeg", lambda url, dest, max_wait=30: _jpg(dest))
+    # each file its own picture: two downloads with the same bytes are one photo to the search (2026-12-13)
+    monkeypatch.setattr(commons, "download_jpeg", lambda url, dest, max_wait=30: _jpg(dest, shade=int(dest.stem[-1])))
     looked = []
     monkeypatch.setattr(beat_images, "screened_picture", lambda path, q: looked.append(path.name) or (True, "ok", path))
     items = [BeatQuery(beat=10, query="Derinkuyu church exterior", keywords=["derinkuyu", "church"])]

@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import commons
 from . import config
 from . import museum_sources
+from . import photo_pool
 from . import url_guard
 from .llm import LLMError, degenerate_reason, structured_call, task as llm_task, verdict_reason
 from .models import BeatQueries
@@ -547,6 +548,38 @@ def _topic_names(topic: Dict[str, Any]) -> List[str]:
                              loc.get("country")) if v]
 
 
+def _source_names(row: dict[str, Any]) -> set[str]:
+    """What names a photo's source: its title, its page, and its file's address without the query."""
+    return {str(v) for v in (row.get("title"), row.get("source_url"),
+                             str(row.get("download_url") or "").split("?")[0]) if v}
+
+
+def _held(topic: dict[str, Any]) -> tuple[set[str], list[dict]]:
+    """(source names, fingerprints) of the photos a line search must not bring in again: the topic's own photos the
+    video already has (image_review.usable_photos), and those the operator dropped. A second copy under a new name is
+    another picture to the planner, which may place both, and the coverage check then refuses the plan for showing a
+    photo twice (dev 2026-12-10, 45 minutes into a run). Never raises: a record or a photo that cannot be read is one
+    warning, and the search goes on as it did before this comparison (nothing held)."""
+    names, prints = set(), []
+    try:
+        from .credits import load_credits
+        from .image_review import usable_photos
+        folder = Path(config.ASSETS_DIR) / str(topic.get("id") or "")
+        record = load_credits(folder)
+        for row in usable_photos(record["images"]):
+            names |= _source_names(row)
+            prints.append(photo_pool.signature(folder / row["file"]))
+        for row in record.get("rejected_by_review") or []:
+            if row.get("operator_drop"):   # a screening's rejection is not held: the line's own look judges it again
+                names |= _source_names(row)
+                prints.append(row)
+    except Exception as e:  # noqa: BLE001 - a damaged record or file: the search as it was
+        log.warning("Line photos are not compared with the topic's own photos (%s); a copy of one may be found "
+                    "again.", str(e)[:200])
+        return set(), []
+    return names, prints
+
+
 # Photos set aside in a row before a beat's search stops: past that the search is not finding the beat's subject,
 # and each look costs time (run audit 2026-10-29: 20 in a row, about 5 minutes, for one beat).
 SET_ASIDE_IN_A_ROW = 4
@@ -565,6 +598,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
              if loc.get("latitude") and loc.get("longitude") else None)
     paths, credits = [], []
     names = _topic_names(topic)
+    held_names, held = _held(topic)
     for item in items:
         if late():
             log.info("Picture search stopped at its time budget; %d photo(s) found by then.", len(paths))
@@ -621,6 +655,9 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                     form = cand.pop("widened", "")   # the wider search that found it (commons.search_widened), if any
                     if cand["title"] in seen or cand["relevance"] <= 0:
                         continue
+                    if _source_names(cand) & held_names:   # the topic has this file already: the next one, no download
+                        log.info("Beat %d: %r is a photo the topic has; not fetched.", item.beat, cand["title"][:70])
+                        continue
                     # A file from the whole category (a wider search naming only the topic) counts as relevant on the
                     # topic's name alone: it must name the beat's own subject before a look is paid for (run audit
                     # 2026-10-29: a beat about a church set aside 20 underground photos in a row, about 5 minutes).
@@ -640,6 +677,19 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         dest = commons.stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
                     except url_guard.RefusedURL as e:  # not on its provider's hosts, or a hop inside (QF-44)
                         log.warning("Beat %d: %s not downloaded (%s).", item.beat, cand["title"][:80], e)
+                        continue
+                    # The same bytes, or the same photo by the coverage check's own test (photo_pool.duplicate_of), as
+                    # one of the topic's photos or one this search kept: the copy goes, before any look is paid for.
+                    try:
+                        mark = photo_pool.signature(dest)
+                    except (OSError, ValueError) as e:
+                        log.warning("Beat %d: %s not compared with the topic's photos (%s).", item.beat, dest.name, e)
+                        mark = {}
+                    if photo_pool.duplicate_of(mark, held):
+                        log.info("Beat %d: %r is a copy of a photo the video already has; not kept.", item.beat,
+                                 cand["title"][:70])
+                        dest.unlink(missing_ok=True)
+                        Path(str(dest) + ".quality.json").unlink(missing_ok=True)   # its download's own record
                         continue
                     # The pool screen's look (1024 px, an edge band of text cropped away and looked at again): a found
                     # photo with a label strip was set aside at 512 px, uncropped (audit 2026-10-28).
@@ -664,6 +714,7 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         continue
                     in_a_row = 0
                     seen.add(cand["title"])
+                    held.append(mark)
                     # A cropped copy is what the video uses; its original stays here, where the folder's credits.json
                     # names it and the copy's lineage points (its credit and rights resolve to the original).
                     cand.update(file=str(use), beat=item.beat, looked=why, **({"cropped_from": str(dest)} if use != dest else {}))

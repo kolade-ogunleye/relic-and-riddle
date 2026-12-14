@@ -16,6 +16,11 @@ def _cand(title, licence="CC BY 4.0"):
             "description": "Derinkuyu underground city"}  # real candidates always name the subject
 
 
+def _picture(url):
+    """Each file its own picture: two downloads with the same bytes are one photo to the search (2026-12-13)."""
+    return Image.new("RGB", (10, 10), (ord(url[-1]), 0, 0))
+
+
 def test_source_downloads_up_to_three_per_beat_and_skips_duplicates(monkeypatch, tmp_path):
     monkeypatch.setattr("src.free_llm.ready", lambda: True)
     monkeypatch.setattr(beat_images, "screened_picture", lambda path, query: (True, "shows it", path))  # the look passes
@@ -26,7 +31,7 @@ def test_source_downloads_up_to_three_per_beat_and_skips_duplicates(monkeypatch,
     pools = {"Derinkuyu stone door": [_cand("A"), _cand("B"), _cand("C")], "Derinkuyu": [_cand("A"), _cand("D")]}
     monkeypatch.setattr(beat_images.commons, "candidates", lambda pages, kw, sa: iter(pools[pages[0]]))
     monkeypatch.setattr(beat_images.commons, "download_jpeg",
-                        lambda url, dest, max_wait=30: Image.new("RGB", (10, 10)).save(dest, "PNG"))
+                        lambda url, dest, max_wait=30: _picture(url).save(dest, "PNG"))
 
     paths, credits = beat_images.source(BEATS, TOPIC, tmp_path)
 
@@ -161,7 +166,7 @@ def test_a_picture_that_does_not_show_the_subject_is_set_aside_after_a_look(monk
     monkeypatch.setattr(beat_images.commons, "search", lambda q, limit, max_wait: [q])
     monkeypatch.setattr(beat_images.commons, "candidates", lambda pages, kw, sa: iter([_cand("A"), _cand("B"), _cand("C"), _cand("D")]))
     monkeypatch.setattr(beat_images.commons, "download_jpeg",
-                        lambda url, dest, max_wait=30: Image.new("RGB", (10, 10)).save(dest, "PNG"))
+                        lambda url, dest, max_wait=30: _picture(url).save(dest, "PNG"))
     verdicts = iter([(False, "a different temple, at Pattadakal"), (True, "the monolith's courtyard")])   # A, then B; C and D unchecked
     monkeypatch.setattr(beat_images, "screened_picture", lambda path, query: (*next(verdicts, (False, beat_images.UNAVAILABLE)), path))
     with caplog.at_level(logging.DEBUG, logger="src.beat_images"):

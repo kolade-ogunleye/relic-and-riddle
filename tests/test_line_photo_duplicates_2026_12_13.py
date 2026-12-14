@@ -1,0 +1,231 @@
+"""First release, line photos (2026-12-13): a search for a line's photo never keeps a copy of a photo the video already
+has.
+
+Dev run of 2026-12-10: the search downloaded two photos the topic's pool already held (one under a museum's title in
+the pool and its Commons title in the search, the same file address). The copies had new paths, so the planner took
+them for other pictures and placed a pool photo and its copy on neighbouring lines; the coverage check, which compares
+bytes and near duplicates, refused the plan on attempt 1, about 45 minutes in ("a photo shown again").
+
+Commons, the download and the look are stubbed: no network. The pool and its record are real files in tmp_path.
+"""
+import io
+import json
+import logging
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from src import beat_images, config
+from src.models import BeatQuery
+from src.scene_planner import reel_photo_coverage
+
+TOPIC = {"id": "a_topic", "title": "A city"}
+ITEM = BeatQuery(beat=3, query="grain storage jar", keywords=["grain"])
+
+
+def _photo(seed: int, size=(96, 72), quality=90) -> bytes:
+    """A JPEG with its own structure (blocks of grey from `seed`): another seed is another picture to every hash."""
+    image = Image.new("RGB", (8, 6))
+    image.putdata([((seed * 37 + i * (seed + 11) * 53) % 256,) * 3 for i in range(48)])
+    out = io.BytesIO()
+    image.resize(size, Image.Resampling.NEAREST).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+def _row(n: int, **more) -> dict:
+    return {"file": f"{n:02d}_commons.jpg", "title": f"File:Pool {n}.jpg", "source_url": f"https://c/wiki/Pool_{n}",
+            "download_url": f"https://up/pool_{n}.jpg?utm_source=pool", "license": "CC0",
+            "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "reason": "shows it"}, **more}
+
+
+def _cand(name: str, **more) -> dict:
+    return {"title": f"File:{name}.jpg", "download_url": f"https://up/{name}.jpg?utm_source=search",
+            "source_url": f"https://c/wiki/{name}", "license": "CC0", "description": "grain jar", "categories": [],
+            "width": 2000, "height": 1500, **more}
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """A topic with two usable photos (seeds 1 and 2), and a search whose answers and downloads the test sets:
+    world.found (candidates, in order), world.bytes (file address without its query -> bytes)."""
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(config, "MUSEUM_LINE_SEARCH", False)
+    folder = tmp_path / "assets" / TOPIC["id"]
+    folder.mkdir(parents=True)
+
+    class World:
+        found: list = []
+        bytes: dict = {}
+        fetched: list = []
+        looked: list = []
+        work = tmp_path / "run" / "beat_images"
+        record = {"reviewed": True, "images": [_row(1), _row(2)]}
+
+        def save(self):
+            (folder / "credits.json").write_text(json.dumps(self.record), encoding="utf-8")
+
+        def search(self, items=(ITEM,), seen=None):
+            return beat_images._download(list(items), TOPIC, self.work, set() if seen is None else seen, "line")
+
+        def files(self):
+            return sorted(p.name for p in self.work.iterdir()) if self.work.is_dir() else []
+
+    w = World()
+    for n in (1, 2):
+        (folder / f"{n:02d}_commons.jpg").write_bytes(_photo(n))
+    w.folder = folder
+    w.save()
+    monkeypatch.setattr(beat_images.commons, "search_widened", lambda q, anchor, kw, **k: ([], [(q, 0)]))
+    monkeypatch.setattr(beat_images.commons, "candidates", lambda results, kws, sa: iter([dict(c) for c in w.found]))
+    monkeypatch.setattr(beat_images.commons, "best_first", lambda cands, kw=None, place=None: [
+        {**c, "relevance": 5.0} for c in cands])   # the search's own order
+
+    def fetch(url, dest, **k):
+        w.fetched.append(url)
+        kept = Path(dest).with_suffix(".jpg")   # a JPEG source keeps its own bytes beside the .png name (QF-13)
+        kept.write_bytes(w.bytes[url.split("?")[0]])
+        Path(str(kept) + ".quality.json").write_text("{}", encoding="utf-8")   # the download's own record
+    monkeypatch.setattr(beat_images.commons, "download_jpeg", fetch)
+
+    def screen(path, query):
+        w.looked.append(Path(path).name)
+        return True, "a storage jar for grain", Path(path)
+    monkeypatch.setattr(beat_images, "screened_picture", screen)
+    return w
+
+
+def _new(world, *names, start=10):
+    """Candidates that are no photo of the topic's, each its own picture."""
+    cands = [_cand(name) for name in names]
+    world.bytes.update({f"https://up/{name}.jpg": _photo(start + i) for i, name in enumerate(names)})
+    return cands
+
+
+def test_a_photo_the_topic_has_is_not_downloaded_again_whatever_its_title(world):
+    # the real case: the pool's record carries a museum's title, the search answers with the Commons title; the file
+    # address is the same but for its query
+    again = _cand("Another title", download_url="https://up/pool_2.jpg?utm_source=search")
+    by_title = {**_cand("x"), "title": "File:Pool 1.jpg"}
+    by_page = {**_cand("y"), "source_url": "https://c/wiki/Pool_1"}
+    world.found = [again, by_title, by_page, *_new(world, "New jar")]
+    paths, credits = world.search()
+    assert world.fetched == ["https://up/New jar.jpg?utm_source=search"]      # nothing spent on the three
+    assert [c["title"] for c in credits] == ["File:New jar.jpg"] and world.looked == ["line03_1.jpg"]
+    assert [p.name for p in paths] == ["line03_1.jpg"]                           # the line still has its photo
+
+
+def test_the_same_bytes_under_another_name_are_discarded_with_their_record(world):
+    world.found = [_cand("Mirror of pool 1"), *_new(world, "New jar")]
+    world.bytes["https://up/Mirror of pool 1.jpg"] = (world.folder / "01_commons.jpg").read_bytes()
+    paths, credits = world.search()
+    assert len(world.fetched) == 2                                              # only its bytes could tell
+    assert [c["title"] for c in credits] == ["File:New jar.jpg"] and world.looked == ["line03_1.jpg"]   # no look paid
+    assert world.files() == ["credits.json", "line03_1.jpg", "line03_1.jpg.quality.json"]   # the copy left nothing
+    assert (world.work / "line03_1.jpg").read_bytes() == world.bytes["https://up/New jar.jpg"]
+    record = json.loads((world.work / "credits.json").read_text(encoding="utf-8"))["images"]
+    assert [(r["title"], r["file"]) for r in record] == [("File:New jar.jpg", "line03_1.jpg")]
+
+
+def test_the_same_picture_at_another_size_is_the_same_photo_as_the_coverage_check_reads_it(world):
+    smaller = _photo(1, size=(80, 60), quality=70)          # pool photo 1 again, other bytes
+    assert smaller != (world.folder / "01_commons.jpg").read_bytes()
+    world.found = [_cand("Pool 1 smaller"), *_new(world, "New jar")]
+    world.bytes["https://up/Pool 1 smaller.jpg"] = smaller
+    paths, credits = world.search()
+    assert [c["title"] for c in credits] == ["File:New jar.jpg"]
+    # the check the run failed at: the topic's photos and the line's, one beat each, show no photo twice
+    scenes = [world.folder / "01_commons.jpg", world.folder / "02_commons.jpg", *paths]
+    assert not [p for p in reel_photo_coverage(scenes, [3.0] * len(scenes))["problems"] if "shown again" in p]
+
+
+def test_two_answers_with_the_same_bytes_are_one_photo_of_the_search(world):
+    world.found = [*_new(world, "Jar"), _cand("Jar reupload"), *_new(world, "Other jar", start=20)]
+    world.bytes["https://up/Jar reupload.jpg"] = world.bytes["https://up/Jar.jpg"]
+    second_line = BeatQuery(beat=5, query="grain storage jar again", keywords=["grain"])
+    paths, credits = world.search(items=(ITEM, second_line))
+    assert [(c["beat"], c["title"]) for c in credits] == [(3, "File:Jar.jpg"), (3, "File:Other jar.jpg")]
+    assert [p.name for p in paths] == ["line03_1.jpg", "line03_2.jpg"]           # and no copy for the next line
+
+
+def test_copies_ahead_of_a_new_photo_do_not_use_up_the_lines_search(world):
+    # more copies in a row than set-asides end a line's search (SET_ASIDE_IN_A_ROW), then more new photos than a line
+    # keeps: the line gets its full share, all new
+    copies = [_cand(f"Copy {i}", download_url="https://up/pool_1.jpg") for i in range(beat_images.SET_ASIDE_IN_A_ROW)]
+    mirrors = [_cand(f"Mirror {i}") for i in range(beat_images.SET_ASIDE_IN_A_ROW)]
+    world.bytes.update({f"https://up/Mirror {i}.jpg": (world.folder / "02_commons.jpg").read_bytes()
+                        for i in range(len(mirrors))})
+    world.found = [*copies, *mirrors, *_new(world, "Jar a", "Jar b", "Jar c", "Jar d")]
+    paths, credits = world.search()
+    assert [c["title"] for c in credits] == ["File:Jar a.jpg", "File:Jar b.jpg", "File:Jar c.jpg"]
+    assert [p.name for p in paths] == ["line03_1.jpg", "line03_2.jpg", "line03_3.jpg"] == world.looked
+
+
+def test_a_search_that_repeats_nothing_keeps_the_same_files_names_order_and_records(world):
+    world.found = _new(world, "Jar a", "Jar b")
+    seen = set()
+    paths, credits = world.search(seen=seen)
+    assert world.fetched == ["https://up/Jar a.jpg?utm_source=search", "https://up/Jar b.jpg?utm_source=search"]
+    assert [p.name for p in paths] == ["line03_1.jpg", "line03_2.jpg"] == world.looked
+    assert world.files() == ["credits.json", "line03_1.jpg", "line03_1.jpg.quality.json", "line03_2.jpg",
+                             "line03_2.jpg.quality.json"]
+    assert seen == {"File:Jar a.jpg", "File:Jar b.jpg"}
+    expected = [{**_cand(name), "relevance": 5.0, "file": f"line03_{i}.jpg", "beat": 3,
+                 "looked": "a storage jar for grain"} for i, name in enumerate(("Jar a", "Jar b"), 1)]
+    assert json.loads((world.work / "credits.json").read_text(encoding="utf-8")) == {"reviewed": False,
+                                                                                     "images": expected}
+    assert [{**c, "file": Path(c["file"]).name} for c in credits] == expected    # nothing added to a record
+    assert json.loads((world.folder / "credits.json").read_text(encoding="utf-8")) == world.record   # the pool's own
+
+
+def test_a_photo_the_operator_dropped_does_not_come_back_as_a_line_photo(world):
+    dropped = _row(7, operator_drop="rev-1", undo_until=0, source_sha256="", phash="", dhash="",
+                   vision_review={"reason": "dropped by the operator", "kept": False})
+    gone = _photo(7)                                         # its file left the folder with the drop
+    from src.photo_pool import signature
+    (world.work.parent / "gone.jpg").parent.mkdir(parents=True)
+    (world.work.parent / "gone.jpg").write_bytes(gone)
+    dropped.update(signature(world.work.parent / "gone.jpg"))   # the record keeps the photo's hashes
+    world.record["rejected_by_review"] = [dropped]
+    world.save()
+    world.found = [{**_cand("z"), "title": "File:Pool 7.jpg"}, _cand("Pool 7 mirror"), *_new(world, "New jar")]
+    world.bytes["https://up/Pool 7 mirror.jpg"] = gone
+    paths, credits = world.search()
+    assert world.fetched == ["https://up/Pool 7 mirror.jpg?utm_source=search",       # by its title: not even fetched
+                             "https://up/New jar.jpg?utm_source=search"]
+    assert [c["title"] for c in credits] == ["File:New jar.jpg"]
+
+
+def test_a_photo_the_screening_rejected_or_rated_weak_is_still_the_lines_own_look_to_judge(world):
+    # unchanged: such a photo is not in the video, so a line that finds it loses nothing it has, and what the screening
+    # said of it for the topic (off the subject, a file turned on its side) is not what the line's look asks
+    rejected = _row(8, vision_review={"shows_topic": "no", "usable": False, "safe": True, "reason": "another site"})
+    weak = _row(9, vision_review={"shows_topic": "no", "usable": True, "safe": True, "reason": "another site"})
+    (world.folder / "09_commons.jpg").write_bytes(_photo(9))
+    world.record["rejected_by_review"] = [rejected]
+    world.record["images"].append(weak)
+    world.save()
+    world.found = [{**_cand("r"), "title": "File:Pool 8.jpg"}, {**_cand("w"), "title": "File:Pool 9.jpg"}]
+    world.bytes.update({"https://up/r.jpg": _photo(8), "https://up/w.jpg": _photo(9)})
+    paths, credits = world.search()
+    assert [c["title"] for c in credits] == ["File:Pool 8.jpg", "File:Pool 9.jpg"] and len(world.looked) == 2
+
+
+@pytest.mark.parametrize("damage", ["record", "photo", "download"])
+def test_what_cannot_be_compared_is_one_warning_and_the_search_as_it_was(world, caplog, damage):
+    world.found = [_cand("Another title", download_url="https://up/pool_2.jpg"), *_new(world, "New jar")]
+    world.bytes["https://up/pool_2.jpg"] = (world.folder / "02_commons.jpg").read_bytes()
+    if damage == "record":
+        (world.folder / "credits.json").write_text('{"images": "none"}', encoding="utf-8")
+    elif damage == "photo":
+        (world.folder / "01_commons.jpg").write_bytes(b"not a picture")
+    else:
+        world.found = _new(world, "Jar a", "Jar b")
+        world.bytes["https://up/Jar a.jpg"] = b"not a picture"
+    with caplog.at_level(logging.WARNING, logger="src.beat_images"):
+        paths, credits = world.search()                      # does not raise
+    kept = ["Jar a", "Jar b"] if damage == "download" else ["Another title", "New jar"]
+    assert [c["title"] for c in credits] == [f"File:{k}.jpg" for k in kept]
+    assert [p.name for p in paths] == ["line03_1.jpg", "line03_2.jpg"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "compared" in warnings[0]

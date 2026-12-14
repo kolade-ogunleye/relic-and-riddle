@@ -1,9 +1,9 @@
 """
 Dev run, 13 Dec 2026: a repair pass (attempt 2) failed the photo coverage gate after a good render, "a photo shown
 again: beat 5 repeats beat 1". The check had flagged beat 1, so beat 1 was planned again and the eight passing beats
-were pinned to their pictures. The opening rule then took a pinned beat's picture for beat 1 (every Topic photo in
-the pool was pinned; the planner's own opening was a photo found for the line), and the pin put the same picture
-back on its beat: 8 distinct photos for 9 photo beats while the pool held 11.
+were pinned to their pictures. The opening rule then took a pinned beat's picture for beat 1, and the pin put the
+same picture back on its beat: 8 distinct photos for 9 photo beats while the pool held 13, two of them strong
+photos no beat used (review, 13 Dec: on that run the fix opens on one of those).
 
 With pins, the opening never takes a picture pinned on a later beat, a pinned opening stands, and a pinned picture
 counts as shown wherever else the plan put it. Without pins nothing changes.

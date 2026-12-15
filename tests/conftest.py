@@ -434,6 +434,13 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     if music.LIBRARY.exists():
         library.write_bytes(music.LIBRARY.read_bytes())
     monkeypatch.setattr(music, "LIBRARY", library)
+    # Round 10: nor does a test see, pick or move the audio this host keeps under data/music/<mood>/ (gitignored: a
+    # clean checkout has none, production has its library's). music.load_library() lists a record only when its
+    # file is there, so in production's tree a test's run picked a real track where a clean checkout bought its
+    # stubbed score (tests/test_qf68_run_cost.py failed there on the missing music cost), and a Remove decided on
+    # the copied library would have moved the real file aside. The folder a test sees is empty, as a clean
+    # checkout's: a test that wants audio makes its own and names its folder.
+    monkeypatch.setattr(music, "MUSIC_DIR", sandbox / "music")
     # QF-111: this host's own copies of tracked files (src/host_state.py): never the developer's data/host/.
     monkeypatch.setattr("src.config.HOST_STATE_DIR", sandbox / "host")
     # First release, M1: a database opened without a path (PipelineDatabase(), as the usage ledgers, the bot and the

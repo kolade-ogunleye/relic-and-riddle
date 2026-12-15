@@ -439,6 +439,10 @@ def test_all_usage_paths_write_run_id_stage_and_tts_characters_offline(tmp_path,
     monkeypatch.setattr(music, "generate_elevenlabs", fake_gen_music)
     monkeypatch.setattr(music, "ELEVENLABS_API_KEY", "test-eleven")
     monkeypatch.setattr(music, "is_configured", lambda v: bool(v))
+    # The score is bought because the library has no track to give: said here, not left to the checkout (round 10:
+    # with a host's audio under data/music/ a real library track was picked and no music cost was recorded).
+    monkeypatch.setattr(music, "MUSIC_DIR", tmp_path / "no_library_audio")
+    assert music.load_library() == []
 
     # Stub AI motion provider
     img_in = tmp_path / "anchor.png"

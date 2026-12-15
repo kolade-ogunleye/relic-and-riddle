@@ -1,5 +1,6 @@
 """First release, M1: the suite also runs in the production tree (an install window), so no test may open that
 tree's real database, or write its logs, host state or .env (tests/real_state.py, tests/conftest.py)."""
+import json
 import sqlite3
 import subprocess
 import sys
@@ -352,3 +353,20 @@ def test_the_escape_turns_only_the_sessions_comparison_into_a_report():
     assert "session.exitstatus = pytest.ExitCode.TESTS_FAILED" in failed
     untouched = source.split("def real_state_untouched", 1)[1].split("\ndef ", 1)[0]
     assert "beside_a_running_bot" not in untouched             # a test that reaches the real state still fails
+
+
+# Round 10: the host's own audio (data/music/<mood>/, gitignored). Production keeps its library's tracks there; a
+# clean checkout has none.
+
+def test_a_test_sees_none_of_the_hosts_music_audio(tmp_path_factory):
+    """music.load_library() lists a record only when its audio is under music.MUSIC_DIR. With the host's audio
+    seen, a test's run picked a real library track where a clean checkout bought its stubbed score (the run-cost
+    test failed in production's tree), and a Remove decided on the copied library would have moved a real file
+    aside (music.review_track). The folder a test sees is its own and empty (tests/conftest.py, no_repo_writes);
+    the shipped records are still read."""
+    assert music.MUSIC_DIR != config.DATA_DIR / "music"
+    assert Path(tmp_path_factory.getbasetemp()) in music.MUSIC_DIR.parents
+    shipped = json.loads((config.DATA_DIR / "music" / "library.json").read_text(encoding="utf-8"))
+    assert shipped and music.load_library() == []
+    assert [t["file"] for t in music.load_library(available_only=False)] == [t["file"] for t in shipped]
+    assert music.pick_library_track("mysterious", 30, strict=True) is None

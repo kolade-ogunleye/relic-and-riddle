@@ -1367,22 +1367,46 @@ def test_r2_evidence_corrections_keep_the_finding(richat):
         assert len(c) <= 84
 
 
+# The photo the figures below were measured on. A host keeps its own photos under the same names.
+RICHAT_GROUND_SHA256 = "4be11f17d8f9003a98501b7dd2f2a21a958a6e30841f390f33e852fcd7633c52"
+
+
 def _richat_act2_on_the_real_ground(richat, size):
     """The Richat run's act 2 chapter card planned on its busiest photo (05_commons.jpg), which is not tracked: the
-    caller skips where the photo is not in the checkout."""
+    caller skips where the photo is not in the checkout, and where another photo is there under its name (the
+    figures are this photo's: another file can neither fail the test that must pass nor pass the one expected to
+    fail)."""
+    import hashlib
     photo = ROOT / "assets" / "richat_structure_sahara_eye" / "05_commons.jpg"
     if not photo.is_file():
         pytest.skip("the run's photo is not in this checkout")
+    if hashlib.sha256(photo.read_bytes()).hexdigest() != RICHAT_GROUND_SHA256:
+        pytest.skip("a different photo is at the run's photo's name in this checkout")
     sh = copy.deepcopy(richat)
     return dc.plan_chapter_card(dc.ChapterCard(number=2, total=ACTS, title=ACT2, photo=photo,
                                                title_src=T.gate(ACT2, sh)), sh, *size)
 
 
 @pytest.mark.parametrize("size", [WIDE, TALL], ids=["16x9", "9x16"])
-def test_r2_c5_total_stands_with_its_numeral_and_reads_on_the_real_ground(richat, size):
-    """What the planner guarantees for the chapter count on the Richat run's busiest photo: it stands after its
-    numeral (Lane F cycle 2, 55082555), it is drawn on the last frame as it was planned, and neither it nor its
-    numeral is ever under 7.0."""
+def test_r2_c5_total_reads_as_its_label_on_the_real_ground(richat, size):
+    """The chapter count on the Richat run's busiest photo (05_commons.jpg). It runs only on a host that holds
+    that exact photo (_richat_act2_on_the_real_ground): no CI or rehearsal checkout does.
+
+    What must hold: the count stands after its numeral (Lane F cycle 2, 55082555, "the chapter count stands with
+    its numeral on both formats": on 16:9 it left the kicker line for the numeral's baseline, across the divider
+    from the CHAPTER label, so the type it stands with, and is read against, is its numeral on both formats); both
+    are drawn on the last frame as they were planned; and neither is under 7.0. For the count the planner
+    guarantees that (CHAPTER_TOTAL_TARGET); the numeral is planned at PLACE_TARGET (4.8) and is 8.39 or more on
+    this photo, which is measured, as this test asserted before, and not guaranteed.
+
+    The known gap (round 2's review: 9.68 against 9.85 on act 2 busy): the count's contrast within 0.1 of the type
+    it stands with, planned and drawn. Since 55082555 nothing plans the count against its numeral (it was planned
+    against the label's contrast only while it sat beside the label), so "within 0.1" held by the crop alone:
+    9.84 against 9.91 on 16:9 at freeze int 3. The corner-mark crop (cf06ce71, FX-MAPPHOTO, 2026-12-04) moved
+    this photo's window and the figures to 10.03 against 9.84 (16:9) and 8.69 against 8.39 (9:16): 0.20 and 0.30,
+    and the first install window failed on it (round 10). While either difference is over 0.1 the test is an
+    expected failure that says both figures; when the count is matched to its numeral by construction it passes,
+    with no marker to take away."""
     plan = _richat_act2_on_the_real_ground(richat, size)
     c = dict(plan.meta["_contrast"])
     assert plan.meta["anchors"]["total_placement"] == "after_numeral"
@@ -1390,31 +1414,27 @@ def test_r2_c5_total_stands_with_its_numeral_and_reads_on_the_real_ground(richat
     for part in ("total", "numeral"):
         assert abs(c[part].measure(last) - c[part].contrast) <= 0.01, part
     assert min(c["total"].contrast, c["numeral"].contrast, c["total"].measure(last), c["numeral"].measure(last)) >= 7.0
+    planned = abs(c["total"].contrast - c["numeral"].contrast)
+    drawn = abs(c["total"].measure(last) - c["numeral"].measure(last))
+    if planned > 0.1 or drawn > 0.1:
+        pytest.xfail("first release, round 10: the count is planned against 7.0 only, not against its numeral; a "
+                     "design row matches them by construction after the first post (count and numeral are "
+                     f"{planned:.2f} apart as planned and {drawn:.2f} apart as drawn; within 0.1 is the aim)")
 
 
-@pytest.mark.xfail(strict=True, reason="first release, round 10: the count is planned against 7.0 only, not against "
-                                       "its numeral; a design row matches them by construction after the first post")
-@pytest.mark.parametrize("size", [WIDE, TALL], ids=["16x9", "9x16"])
-def test_r2_c5_total_reads_as_its_label_on_the_real_ground(richat, size):
-    """Round 2 (review: 9.68 against 9.85 on act 2 busy): on the Richat run's busiest photo (05_commons.jpg) the
-    total's contrast is within 0.1 of the type it stands with, planned and drawn on the last frame.
-
-    Lane F cycle 2 (55082555, "the chapter count stands with its numeral on both formats") moved the 16:9 total off
-    the kicker line to the numeral's baseline, across the divider from the CHAPTER label (it was planned against the
-    label's contrast only while it sat beside it), so the type it stands with, and is read against, is its numeral
-    now, on both formats (freeze int 3: the label pairing measured 9.84 against 8.30 there; the numeral 9.91).
-
-    A known gap, kept on the record as a strict expected failure (round 10, after the first install window failed on
-    it): since 55082555 nothing plans the count against its numeral, so "within 0.1" held by the crop alone. The
-    corner-mark crop (cf06ce71, FX-MAPPHOTO, 2026-12-04) moved this photo's window and the figures to 10.03 against
-    9.84 (16:9) and 8.69 against 8.39 (9:16): 0.20 and 0.30. This test ran nowhere between that commit and the
-    window, because the photo is in no CI or rehearsal checkout. When the count is matched to its numeral by
-    construction this passes, the strict marker fails the suite, and the marker is removed."""
-    plan = _richat_act2_on_the_real_ground(richat, size)
-    c = dict(plan.meta["_contrast"])
-    assert abs(c["total"].contrast - c["numeral"].contrast) <= 0.1
-    last = dc.frame_at(plan, plan.frames - 1)
-    assert abs(c["total"].measure(last) - c["numeral"].measure(last)) <= 0.1
+def test_r2_c5_real_ground_is_the_runs_own_photo_and_no_other(richat, tmp_path, monkeypatch):
+    """Another file under the photo's name is not the ground the figures were measured on: skipped, saying so."""
+    import sys
+    photo = tmp_path / "assets" / "richat_structure_sahara_eye" / "05_commons.jpg"
+    photo.parent.mkdir(parents=True)
+    Image.new("RGB", (1600, 900), (120, 110, 100)).save(photo)
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    with pytest.raises(pytest.skip.Exception, match="a different photo is at the run's photo's name"):
+        _richat_act2_on_the_real_ground(richat, WIDE)
+    photo.unlink()
+    with pytest.raises(pytest.skip.Exception, match="the run's photo is not in this checkout"):
+        _richat_act2_on_the_real_ground(richat, WIDE)
+    assert len(RICHAT_GROUND_SHA256) == 64 and set(RICHAT_GROUND_SHA256) <= set("0123456789abcdef")
 
 
 # ------------------------------------------------------------------------------------------------ round 4

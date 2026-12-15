@@ -1,5 +1,5 @@
-"""The real-state guard: no code a test runs may open the checkout's own database or its .env, or write its logs
-or its host state.
+"""The real-state guard: no code a test runs may open the checkout's own database or its .env, or write its logs,
+its host state or its output folder.
 
 The suite also runs inside an install window, in the production tree (deployment/windows/
 Update-ContentReleaseTree.ps1). PipelineDatabase() opens data/pipeline.db when it is given no path, and code the
@@ -11,12 +11,21 @@ left made-up usage rows in it. tests/conftest.py now sends every default-path da
 - in the test process, an audit hook (sys.addaudithook) refuses any sqlite3.connect to, or any open, rename,
   replace, delete, re-timing or hard link of, the real database and its side files; any open of a .env file, to
   read it too (a test's settings are the code's defaults: tests/conftest.py names the checkout's .env in
-  config.ENV_FILE_SWITCH, so the application does not read it either); and any write under logs/ and
-  data/host/; and records it. The test that did it fails with the path and the code that reached it (also when
-  that code swallowed the refusal, as the usage recorders do);
-- across processes (a script a test starts is outside the hook), the session compares the database, data/host/
-  and .env at its end with its start and fails the run when one changed; a change under logs/ is reported and
-  does not fail the run (a log line of another process using the same checkout cannot be told from a test's).
+  config.ENV_FILE_SWITCH, so the application does not read it either); and any write under logs/,
+  data/host/ and output/; and records it. The test that did it fails with the path and the code that reached it
+  (also when that code swallowed the refusal, as the usage recorders and the run clean-up do);
+- across processes (a script a test starts is outside the hook), the session compares the database, data/host/,
+  output/ and .env at its end with its start and fails the run when one changed; a change under logs/ is
+  reported and does not fail the run (a log line of another process using the same checkout cannot be told from
+  a test's).
+
+output/ (round 10): the run folders a host keeps. A test's run clean-up was aimed at the checkout's real output
+folder (ops.AssetLifecycleManager's default is bound when src.ops is imported, before any fixture) and freed the
+scene clips of a real run in an install window; made-up card records were appended to real ledgers there. Under
+output/ a write is also a folder made or removed (TREE_EVENTS): the clean-up removes whole folders
+(shutil.rmtree), and a new run folder is a change as well. Nothing under output/ is refused to a reader.
+tests/conftest.py sends the application's own names for the folder to a scratch folder (send_output_folder_to),
+so the code under test does not reach for it in the first place; the refusal is what holds when some code does.
   A development checkout whose own bot is running changes its database while the tests run: BESIDE_A_BOT, set
   to that checkout's path, turns the session's comparison (and nothing else) into a report.
 
@@ -43,11 +52,15 @@ from tests.tracked_writes import WATCHED, is_write
 ROOT = Path(__file__).resolve().parent.parent
 _HERE = os.path.normcase(str(ROOT))
 DATABASE = "data/pipeline.db"
-WRITE_DIRS = ("logs", "data/host")
+OUTPUT = "output"
+WRITE_DIRS = ("logs", "data/host", OUTPUT)
 ENV_KEPT = ".env.example"   # the tracked template (tests/tracked_writes.py guards it)
 # Not in tests/tracked_writes.WATCHED: a re-timed file fails the session's comparison, and a hard link is a second
 # name for the same file that no path comparison sees.
 ALSO_WATCHED = frozenset({"os.utime", "os.link"})
+# A folder made or removed, and a link made: what a clean-up does to a run folder (shutil.rmtree announces the whole
+# removal before its first delete), and what a new run folder is.
+TREE_EVENTS = frozenset({"shutil.rmtree", "os.rmdir", "os.mkdir", "os.symlink"})
 # Set to this checkout's absolute path, the session's comparison reports a change and does not fail the run: for a
 # development checkout whose own bot is running. Any other value does nothing. The per-test refusals stay on.
 BESIDE_A_BOT = "RELIC_TESTS_BESIDE_A_RUNNING_BOT"
@@ -165,7 +178,7 @@ class Guard:
             and inner != _case(ENV_KEPT)
 
     def is_host_state(self, path: str | None) -> bool:
-        """A path under logs/ or data/host/, or a .env file (not the tracked template)."""
+        """A path under logs/, data/host/ or output/, or a .env file (not the tracked template)."""
         inner = self._inner(path) if path else None
         if not inner:
             return False
@@ -182,6 +195,18 @@ class Guard:
                 return []   # relative to an open directory (the event gives -1 or AT_FDCWD when there is none)
             named = args[:1] if event == "os.utime" else args[:2]
             return [p for p in (_norm(a) for a in named) if self.is_database(p) or self.is_host_state(p)]
+        if event in TREE_EVENTS:
+            # shutil.rmtree(path, dir_fd), os.rmdir(path, dir_fd), os.mkdir(path, mode, dir_fd),
+            # os.symlink(target, link, dir_fd): the path made or removed, unless it is relative to an open directory
+            at = 2 if event in ("os.mkdir", "os.symlink") else 1
+            if any(isinstance(fd, int) and fd >= 0 for fd in args[at:at + 1]):
+                return []
+            path = _norm(args[1] if event == "os.symlink" else args[0]) if len(args) >= at else None
+            if not (self.is_database(path) or self.is_host_state(path)):
+                return []
+            # mkdir(exist_ok=True) asks for a folder that is there (src.config does, each time it is executed):
+            # nothing changes, and the call fails or is passed over by its caller as it always was
+            return [] if event == "os.mkdir" and os.path.isdir(path) else [path]
         written = is_write(event, args)
         if event == "open" and not written:   # read only: the database and a .env file are not read either
             if not args or not _could_be_guarded(args[0]):
@@ -191,8 +216,8 @@ class Guard:
         return [p for p in (_norm(a) for a in written) if self.is_database(p) or self.is_host_state(p)]
 
     def hook(self, event: str, args: tuple) -> None:
-        if (event != "sqlite3.connect" and event not in WATCHED and event not in ALSO_WATCHED) \
-                or getattr(self._inside, "busy", False):
+        if (event != "sqlite3.connect" and event not in WATCHED and event not in ALSO_WATCHED
+                and event not in TREE_EVENTS) or getattr(self._inside, "busy", False):
             return
         self._inside.busy = True
         try:
@@ -267,20 +292,26 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _tree(folder: Path) -> dict[str, str]:
+def _tree(folder: Path, folders: bool = False) -> dict[str, str]:
+    """Every file under `folder` by its path from the folder's parent (size and modification time); with `folders`,
+    every folder under it too (by name alone: a folder's time changes with every file made in it, which the files
+    already say)."""
     found = {}
-    for directory, _, files in os.walk(folder):
+    for directory, inner, files in os.walk(folder):
         for name in files:
             path = Path(directory) / name
             found[path.relative_to(folder.parent).as_posix()] = _file(path, content=False)
+        if folders:
+            for name in inner:
+                found[(Path(directory) / name).relative_to(folder.parent).as_posix() + "/"] = "folder"
     return found
 
 
 def session_state(root: Path = ROOT) -> dict[str, dict[str, str]]:
     """What the session compares: {"fails": the database and its write-ahead log (size and SHA-256 of each; a
-    missing log and an empty one are the same: a reader leaves it empty), every file under data/host/ and .env
-    (size and modification time; .env is never read); "reported": every file under logs/}. A missing file is
-    "absent"."""
+    missing log and an empty one are the same: a reader leaves it empty), every file under data/host/ and
+    output/ and .env (size and modification time; .env is never read), and every folder under output/; "reported":
+    every file under logs/}. A missing file is "absent"."""
     root = Path(root)
     guard = _guard
     if guard is not None:
@@ -297,6 +328,7 @@ def _session_state(root: Path) -> dict[str, dict[str, str]]:
              ".env": _file(root / ".env", content=False)}
     host = _tree(root / "data" / "host")
     fails.update({"data/" + name: state for name, state in host.items()})
+    fails.update(_tree(root / OUTPUT, folders=True))
     return {"fails": fails, "reported": _tree(root / "logs")}
 
 
@@ -306,3 +338,25 @@ def changed_since(before: dict[str, str] | None, after: dict[str, str] | None) -
         return []
     return [f"{name}: {before.get(name, 'absent')} -> {after.get(name, 'absent')}"
             for name in sorted(set(before) | set(after)) if before.get(name, "absent") != after.get(name, "absent")]
+
+
+def send_output_folder_to(scratch: Path, real: Path) -> list[str]:
+    """Every name the loaded application holds for the folder `real` now names `scratch`: the OUTPUT_DIR of each
+    loaded module that has one (src.config's, and the copies main and src.ops took when they were imported), and
+    the default ops.AssetLifecycleManager was defined with, which a coordinator's run clean-up uses. Returns what
+    was re-pointed. tests/conftest.py calls it before every test: a test that executes src.config again
+    (importlib.reload) puts the real folder back for the rest of its worker's session, which is how made-up card
+    records reached real ledgers. tests/test_real_output_guard.py pins that these are all the names bound when
+    the application is imported."""
+    scratch, real, moved = Path(scratch), Path(real), []
+    for name, module in list(sys.modules.items()):
+        names = getattr(module, "__dict__", None)
+        if isinstance(names, dict) and isinstance(names.get("OUTPUT_DIR"), Path) and names["OUTPUT_DIR"] == real:
+            names["OUTPUT_DIR"] = scratch
+            moved.append(f"{name}.OUTPUT_DIR")
+    manager = getattr(sys.modules.get("src.ops"), "AssetLifecycleManager", None)
+    defaults = getattr(getattr(manager, "__init__", None), "__defaults__", None)
+    if defaults and isinstance(defaults[0], Path) and defaults[0] == real:
+        manager.__init__.__defaults__ = (scratch,) + defaults[1:]
+        moved.append("src.ops.AssetLifecycleManager's default")
+    return moved

@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT))
 # (config.ENV_FILE_SWITCH), so it is set before src is first imported; xdist workers and the child processes a
 # test starts inherit it, and a child given an application root of its own (RELIC_APP_ROOT) still reads its own.
 # What the real environment itself sets still applies (it is named in the run's header).
-ENV_FILE = Path(os.environ.get("RELIC_APP_ROOT") or ROOT).resolve() / ".env"
+APP_ROOT = Path(os.environ.get("RELIC_APP_ROOT") or ROOT).resolve()   # config.BASE_DIR, before src is imported
+ENV_FILE = APP_ROOT / ".env"
 os.environ["RELIC_IGNORE_ENV_FILE"] = str(ENV_FILE)
 _TEMPLATE = ROOT / ".env.example"
 SETTINGS_FROM_THE_ENVIRONMENT = sorted(
@@ -34,6 +35,9 @@ _TRACKED_GUARD = tracked_writes.install()
 REAL_DATABASE = PipelineDatabase.__init__.__defaults__[0]   # data/pipeline.db under the application root
 _DATABASE_INIT = PipelineDatabase.__init__
 _REAL_STATE_GUARD = real_state.install({ROOT, REAL_DATABASE.parent.parent})
+# Round 10: the application's output folder (config.OUTPUT_DIR as src/config.py defines it), where a host keeps its
+# run folders. Named here from the application root, not read from config: the session's fixture replaces that name.
+REAL_OUTPUT = APP_ROOT / real_state.OUTPUT
 
 
 def _stop_unless_the_env_file_was_skipped():
@@ -453,9 +457,10 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
 @pytest.fixture(autouse=True)
 def real_state_untouched(no_repo_writes):
     """First release, M1: a test fails when the code it ran reached for the checkout's real database (any open of
-    data/pipeline.db or its side files), or wrote under logs/ or data/host/ or a .env file. The open or write
-    itself is refused (tests/real_state.py), so the real file stays as it was; the test fails here also when the
-    code swallowed the refusal, as the usage recorders do."""
+    data/pipeline.db or its side files), or wrote under logs/ or data/host/ or a .env file; round 10: or wrote,
+    made or removed anything under output/, where a host keeps its run folders. The open, write or removal itself
+    is refused (tests/real_state.py), so the real file stays as it was; the test fails here also when the code
+    swallowed the refusal, as the usage recorders and the run clean-up do."""
     _REAL_STATE_GUARD.take()
     yield
     found = _REAL_STATE_GUARD.take()
@@ -516,7 +521,8 @@ def pytest_sessionfinish(session, exitstatus):
         sys.stderr.write("\nQF-111: the test run changed release-owned files: " + ", ".join(changed) + "\n")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     # First release, M1: a child process a test started is outside the real-state hook too. The real database, the
-    # host state and .env must be as the session found them, or the run fails with what changed; logs/ is reported.
+    # host state, the output folder (round 10) and .env must be as the session found them, or the run fails with
+    # what changed; logs/ is reported.
     before, after = session.config._real_state_before, real_state.session_state(REAL_DATABASE.parent.parent)
     written = real_state.changed_since(before["fails"], after["fails"])
     if written and real_state.beside_a_running_bot(REAL_DATABASE.parent.parent):
@@ -681,19 +687,27 @@ def idle_progress_ticker():
 def scratch_output_dir(tmp_path_factory):
     """Nothing a test makes lands in the real output folder: the card ledgers of test runs (run_f, run_x, ...)
     piled up under output/ for days (2026-10-25). Session-wide, so a bot thread that outlives its test (a
-    decision recorded from a worker pool) still writes to the scratch folder, not the real one."""
-    from src import config
+    decision recorded from a worker pool) still writes to the scratch folder, not the real one. Round 10: every
+    name the application holds for the folder goes there (real_state.send_output_folder_to), the default that
+    ops.AssetLifecycleManager was defined with among them: a coordinator's run clean-up used it, and freed the
+    scene clips of a real run when the suite ran in production's tree."""
     scratch = tmp_path_factory.mktemp("runs")
-    previous = config.OUTPUT_DIR
-    config.OUTPUT_DIR = scratch
-    main_module = sys.modules.get("main")
-    previous_main = getattr(main_module, "OUTPUT_DIR", None)
-    if main_module is not None:
-        main_module.OUTPUT_DIR = scratch
+    real_state.send_output_folder_to(scratch, REAL_OUTPUT)
     yield scratch
-    config.OUTPUT_DIR = previous
-    if main_module is not None and previous_main is not None:
-        main_module.OUTPUT_DIR = previous_main
+    real_state.send_output_folder_to(REAL_OUTPUT, scratch)
+
+
+@pytest.fixture(autouse=True)
+def output_folder_is_scratch(scratch_output_dir):
+    """Round 10: every test starts with the application's names for its output folder on the session's scratch
+    folder, whatever an earlier test on the same worker did. A test that executes src.config again
+    (importlib.reload: tests/test_rel_bait_2026_12_05.py) put the real folder back for the rest of its worker's
+    session, and the made-up review cards of the tests that followed were appended to ledgers under the real
+    output/. Only a name that holds the real folder is changed: a test's own folder (monkeypatch) stays, and
+    nothing is put back at the test's end (a thread that outlives its test still writes to the scratch folder).
+    A module imported during a test takes its name from src.config, which is already on the scratch folder."""
+    real_state.send_output_folder_to(scratch_output_dir, REAL_OUTPUT)
+    yield
 
 
 @pytest.fixture

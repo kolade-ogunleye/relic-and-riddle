@@ -279,9 +279,10 @@ jobs:
           uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$env:RUNNER_TEMP/locked.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
-      # The two deselected tests need Pillow's raqm layout, which needs a FriBiDi DLL this image lacks (the Linux
-      # shards run both): one draws a card; the other (three cases under one node id) imports main, whose
-      # src.video_composer measures a caption font at import.
+      # The deselected tests need Pillow's raqm layout, which needs a FriBiDi DLL this image lacks (the Linux
+      # shards run them all): one draws a card; the others import main, whose src.video_composer measures a caption
+      # font at import (the bot-and-daemon test, three cases under one node id, and the three of
+      # tests/test_real_output_guard.py that build a coordinator or read main's own names).
       # Beside the made-up .env too (tests/made_up_env.py; see the shards' step).
       - name: Windows paths and the suites that run through them
         run: |
@@ -293,8 +294,12 @@ jobs:
             tests/test_onedrive_backup.py tests/test_qf72_backup_freshness.py tests/test_publication_recovery.py `
             tests/test_qf93_directml_device.py tests/test_qf09_lockfile.py tests/test_maintenance.py `
             tests/test_production_reset.py tests/test_env_file_not_read.py tests/test_real_state_guard.py `
+            tests/test_real_output_guard.py `
             --deselect tests/test_backup_recovery.py::test_restore_marker_blocks_runtime_and_direct_publishers `
-            --deselect tests/test_env_file_not_read.py::test_bot_and_daemon_refuse_by_name_before_anything_else
+            --deselect tests/test_env_file_not_read.py::test_bot_and_daemon_refuse_by_name_before_anything_else `
+            --deselect tests/test_real_output_guard.py::test_a_run_cycle_whose_clean_up_is_aimed_at_a_real_output_folder_cannot_clear_it `
+            --deselect tests/test_real_output_guard.py::test_a_coordinators_own_clean_up_works_in_the_sessions_scratch_folder `
+            --deselect tests/test_real_output_guard.py::test_every_name_for_the_output_folder_is_sent_to_the_scratch_folder_and_back
           $status = $LASTEXITCODE
           python tests/made_up_env.py . --remove
           exit $status

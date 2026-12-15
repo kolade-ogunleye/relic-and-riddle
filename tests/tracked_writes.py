@@ -26,7 +26,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Bound once: a test may stub subprocess.run on the module it tests (it is the same module object).
 _run = subprocess.run
-WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+# O_TEMPORARY (Windows): the file is deleted when its handle closes, also when it was opened only to read.
+WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC | getattr(os, "O_TEMPORARY", 0)
 
 
 def _norm(path) -> str | None:
@@ -49,8 +50,14 @@ def tracked_files(root: Path = ROOT) -> set[str] | None:
     return {_norm(root / name) for name in os.fsdecode(out.stdout).split("\0") if name}
 
 
-class TrackedWriteRefused(PermissionError):
-    """Raised inside the write itself, so the tracked file is never changed."""
+class TrackedWriteRefused(OSError):
+    """Raised inside the write itself, so the tracked file is never changed.
+
+    An OSError and not a PermissionError: code that tries again on "access denied" would try a refusal again too.
+    On Windows tempfile.mkstemp and mkdtemp take the next name on a PermissionError, up to tempfile.TMP_MAX (two
+    thousand million) times, so a refused temporary file in a release-owned folder did not fail its test: it hung
+    it. Code that passes over any OSError (a ledger that must not break a run) still does; its test fails on what
+    the guard recorded."""
 
 
 def is_write(event: str, args: tuple) -> list:

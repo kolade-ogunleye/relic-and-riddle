@@ -465,8 +465,9 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
 def real_state_untouched(no_repo_writes):
     """First release, M1: a test fails when the code it ran reached for the checkout's real database (any open of
     data/pipeline.db or its side files), or wrote under logs/ or data/host/ or a .env file; round 10: or wrote,
-    made or removed anything under output/, where a host keeps its run folders. The open, write or removal itself
-    is refused (tests/real_state.py), so the real file stays as it was; the test fails here also when the code
+    made or removed anything under output/, where a host keeps its run folders; round 11: or under data/music/,
+    where it keeps its audio. The open, write or removal itself is refused (tests/real_state.py: with an OSError
+    nothing tries again), so the real file stays as it was; the test fails here also when the code
     swallowed the refusal, as the usage recorders and the run clean-up do."""
     _REAL_STATE_GUARD.take()
     yield
@@ -528,8 +529,8 @@ def pytest_sessionfinish(session, exitstatus):
         sys.stderr.write("\nQF-111: the test run changed release-owned files: " + ", ".join(changed) + "\n")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     # First release, M1: a child process a test started is outside the real-state hook too. The real database, the
-    # host state, the output folder (round 10) and .env must be as the session found them, or the run fails with
-    # what changed; logs/ is reported.
+    # host state, the output folder (round 10), the music folder (round 11) and .env must be as the session found
+    # them, or the run fails with what changed; logs/ is reported.
     before, after = session.config._real_state_before, real_state.session_state(REAL_DATABASE.parent.parent)
     written = real_state.changed_since(before["fails"], after["fails"])
     if written and real_state.beside_a_running_bot(REAL_DATABASE.parent.parent):

@@ -1,16 +1,19 @@
 """First release, M1: the suite also runs in the production tree (an install window), so no test may open that
 tree's real database, or write its logs, host state or .env (tests/real_state.py, tests/conftest.py)."""
 import json
+import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from src import audio_engine, config, db, music
 from src.db import PipelineDatabase
-from tests import real_state
+from tests import real_state, tracked_writes
 from tests.conftest import _REAL_STATE_GUARD, REAL_DATABASE, ROOT
 
 
@@ -370,3 +373,216 @@ def test_a_test_sees_none_of_the_hosts_music_audio(tmp_path_factory):
     assert shipped and music.load_library() == []
     assert [t["file"] for t in music.load_library(available_only=False)] == [t["file"] for t in shipped]
     assert music.pick_library_track("mysterious", 30, strict=True) is None
+
+
+# ------------------------------------------------------------------------------------------------ round 11
+# The review of round 10: a refusal that hung its test, a guarded folder that is a link out of the root, two routes
+# the hook did not know, and the host's music audio.
+
+def _known_to_the_guard(monkeypatch, root: Path) -> None:
+    """`root` is a root the installed guard protects (as the checkout is) until the patch is undone."""
+    monkeypatch.setattr(_REAL_STATE_GUARD, "roots",
+                        sorted([*_REAL_STATE_GUARD.roots, real_state._real(os.path.abspath(root))]))
+
+
+def _link(target: Path, link: Path) -> None:
+    """A junction (Windows) or a symbolic link naming the folder `target`; the test is skipped where none can be
+    made, or where this session cannot follow one it made (WinError 448 in an SSH session on the production VM)."""
+    try:
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("no link to a folder can be made here")
+    try:
+        os.stat(link)
+    except OSError:
+        _unlink(link)
+        pytest.skip("this session cannot follow a link it made, so no file is reachable through one")
+
+
+def _unlink(link: Path) -> None:
+    os.rmdir(link) if sys.platform == "win32" else os.unlink(link)
+
+
+def test_a_refusal_is_not_an_error_that_is_tried_again():
+    """tempfile (Windows), and the application's own atomic writers, try again on a PermissionError. A refusal is
+    an OSError that is none of the kinds anything retries; code that passes over any OSError still passes over it."""
+    for refusal in (real_state.RealStateRefused, tracked_writes.TrackedWriteRefused):
+        assert issubclass(refusal, OSError)
+        assert not issubclass(refusal, (PermissionError, FileExistsError, InterruptedError, BlockingIOError))
+
+
+def test_a_refused_temporary_file_fails_at_once(tmp_path, monkeypatch):
+    """tempfile.mkstemp(dir=<a guarded folder>) and mkdtemp, as the application's atomic writers call them
+    (src/checkpoints.py, src/lineage.py): one refusal each, raised to the caller, nothing made. While a refusal was
+    a PermissionError, Windows' tempfile took the next name up to TMP_MAX times: set small here, so this test ends
+    (and fails, on FileExistsError and the count) should a refusal ever be tried again."""
+    monkeypatch.setattr(tempfile, "TMP_MAX", 4)
+    root = tmp_path / "root"
+    (root / "output" / "run_1").mkdir(parents=True)
+    _known_to_the_guard(monkeypatch, root)
+    for make in (tempfile.mkstemp, tempfile.mkdtemp):
+        found = _refused(lambda make=make: make(dir=root / "output" / "run_1", prefix="checkpoint."))
+        assert found[0].startswith(("open output/run_1/checkpoint.", "os.mkdir output/run_1/checkpoint.")), found
+    assert not list((root / "output" / "run_1").iterdir())
+
+
+def test_a_refused_temporary_file_in_a_release_owned_folder_fails_at_once(tmp_path, monkeypatch):
+    """The same for the tracked-tree guard (tests/tracked_writes.py), on a stand-in checkout: its hook is given the
+    open that tempfile makes, as the installed one is by the interpreter."""
+    monkeypatch.setattr(tempfile, "TMP_MAX", 4)
+    owned = tmp_path / "checkout"
+    owned.mkdir()
+    monkeypatch.setattr(tracked_writes, "ignored", lambda path, root=None: False)
+    guard, opened = tracked_writes.Guard(set(), root=owned), os.open
+
+    def audited(path, flags, mode=0o777, **kwargs):
+        guard.hook("open", (path, None, flags))
+        return opened(path, flags, mode, **kwargs)
+    monkeypatch.setattr(os, "open", audited)
+    with pytest.raises(tracked_writes.TrackedWriteRefused):
+        tempfile.mkstemp(dir=owned)
+    assert len(guard.take()) == 1 and not list(owned.iterdir())
+
+
+def test_a_guarded_folder_that_is_a_link_out_of_the_root_is_still_guarded(tmp_path, monkeypatch):
+    """output/ as a junction to a folder elsewhere (a host that keeps its runs on another volume). The guard
+    compares resolved paths, and a run folder then resolves to a place outside the root: its clips could be
+    removed and its ledger appended to, unseen. The folder the link names is guarded as output/, whichever name
+    reaches it."""
+    kept = tmp_path / "another volume" / "runs"
+    run = kept / "run_stand_in_1"
+    (run / "motion").mkdir(parents=True)
+    (run / "motion" / "scene_01.mp4").write_bytes(b"a scene clip")
+    (run / "cards.jsonl").write_text('{"kind": "review"}\n', encoding="utf-8")
+    root = tmp_path / "root"
+    (root / "data").mkdir(parents=True)
+    _link(kept, root / "output")
+    try:
+        before = {p.relative_to(kept).as_posix(): p.read_bytes() for p in sorted(kept.rglob("*")) if p.is_file()}
+        guard = real_state.Guard({root})
+        through = root / "output" / "run_stand_in_1"
+        for name in (through, run):   # by the guarded name, and by the name of the place the link leads to
+            for event, args in [("shutil.rmtree", (str(name / "motion"), None)),
+                                ("os.remove", (str(name / "motion" / "scene_01.mp4"), -1)),
+                                ("open", (str(name / "cards.jsonl"), "a", 0)),
+                                ("os.mkdir", (str(name / "new"), 0o777, -1)),
+                                ("os.rename", (str(name / "cards.jsonl"), str(tmp_path / "taken.jsonl"), -1, -1)),
+                                ("sqlite3.connect", (str(name / "state.db"),))]:
+                assert guard._hits(event, args), (event, args)
+            assert guard._inner(real_state._norm(str(name / "motion"))) == "output/run_stand_in_1/motion"
+        assert guard._hits("os.rmdir", (str(root / "output"), -1))                      # the link itself
+        assert not guard._hits("open", (str(through / "cards.jsonl"), "r", 0))          # read as before
+        assert not guard._hits("open", (str(kept.parent / "other.bin"), "w", 0))        # beside the folder it names
+        with monkeypatch.context() as patch:   # the acts themselves, under the hook every test runs under
+            _known_to_the_guard(patch, root)
+            for act in (lambda: shutil.rmtree(through / "motion"),
+                        lambda: os.remove(through / "motion" / "scene_01.mp4"),
+                        lambda: open(through / "cards.jsonl", "a", encoding="utf-8"),   # noqa: SIM115
+                        lambda: os.mkdir(through / "new"),
+                        lambda: os.rename(through / "cards.jsonl", tmp_path / "taken.jsonl"),
+                        lambda: os.remove(run / "motion" / "scene_01.mp4")):
+                assert " output/run_stand_in_1" in _refused(act)[0]
+        assert {p.relative_to(kept).as_posix(): p.read_bytes()
+                for p in sorted(kept.rglob("*")) if p.is_file()} == before
+    finally:
+        _unlink(root / "output")
+
+
+def test_a_folder_that_was_plain_and_is_a_link_later_is_resolved_again(tmp_path):
+    """A folder's resolution is kept (the hook's cost). A name that was a test's own plain folder when it was first
+    written to, and is a link into a guarded folder later, is resolved again: when the link is made in this
+    process, and when a link is moved onto the name."""
+    root = tmp_path / "root"
+    (root / "output" / "run_1").mkdir(parents=True)
+    guard = real_state.Guard({root})
+    work = tmp_path / "work"
+    inside = str(work / "run_1" / "scene.bin")
+    (work / "run_1").mkdir(parents=True)
+    assert not guard._hits("open", (inside, "w", 0))          # the test's own folder: resolved, and kept
+    shutil.rmtree(work)
+    _link(root / "output", work)
+    try:
+        assert guard._hits("open", (inside, "w", 0))
+    finally:
+        _unlink(work)
+    made = tmp_path / "made under another name"
+    _link(root / "output", made)
+    try:
+        assert not guard._hits("open", (inside, "w", 0))      # no such folder now: resolved as named, and kept
+        os.rename(made, work)
+        made = work
+        assert guard._hits("open", (inside, "w", 0))
+    finally:
+        _unlink(made)
+
+
+def test_a_file_opened_to_be_deleted_when_it_is_closed_is_a_write(tmp_path, monkeypatch):
+    """os.open(path, O_RDONLY | O_TEMPORARY) reads the file and Windows deletes it when the handle closes. The flag
+    is Windows' own: elsewhere there is no such open, and nothing more counts as a write than did."""
+    flag = getattr(os, "O_TEMPORARY", 0)
+    if not flag:
+        assert tracked_writes.WRITE_FLAGS == os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+        return
+    root = tmp_path / "root"
+    clip = root / "output" / "run_1" / "scene_01.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"a scene clip")
+    assert tracked_writes.WRITE_FLAGS & flag
+    assert tracked_writes.is_write("open", (str(clip), None, os.O_RDONLY | flag)) == [str(clip)]
+    assert tracked_writes.is_write("open", (str(clip), None, os.O_RDONLY)) == []
+    assert real_state.Guard({root})._hits("open", (str(clip), None, os.O_RDONLY | flag))
+    _known_to_the_guard(monkeypatch, root)
+    found = _refused(lambda: os.close(os.open(clip, os.O_RDONLY | os.O_BINARY | flag)))
+    assert found[0].startswith("open output/run_1/scene_01.mp4")
+    assert clip.read_bytes() == b"a scene clip"
+
+
+def test_the_hosts_music_audio_cannot_be_written_moved_or_removed(tmp_path, monkeypatch):
+    """data/music/<mood>/ holds the audio a host downloaded and approved (gitignored). During a test the
+    application's name for the folder is the test's own (test_a_test_sees_none_of_the_hosts_music_audio); the
+    refusal is what holds between tests and for a name taken by value (scripts/fetch_music.py). A Remove decided
+    in a test moved a real track aside (music.review_track): that move, on a stand-in root."""
+    assert "data/music" in real_state.WRITE_DIRS and "data/music" in real_state.SESSION_DIRS
+    root = tmp_path / "root"
+    track = root / "data" / "music" / "epic" / "a_track_0a1b2c3d.mp3"
+    track.parent.mkdir(parents=True)
+    track.write_bytes(b"ID3 a track the host approved")
+    aside = root / "data" / "music" / ".removed"
+    guard = real_state.Guard({root})
+    for event, args in [("open", (str(track), "wb", 0)), ("os.remove", (str(track), -1)),
+                        ("os.replace", (str(track), str(aside / "token.audio"), -1, -1)),
+                        ("os.rename", (str(tmp_path / "new.mp3"), str(track.with_name("new.mp3")), -1, -1)),
+                        ("os.mkdir", (str(aside), 0o777, -1)), ("shutil.rmtree", (str(track.parent), None)),
+                        ("os.utime", (str(track), None, None, -1))]:
+        assert guard._hits(event, args), (event, args)
+    assert not guard._hits("open", (str(track), "rb", 0))                       # a run still reads its score
+    assert not guard._hits("os.mkdir", (str(track.parent), 0o777, -1))          # mkdir(exist_ok=True) of what is there
+    assert not guard._hits("open", (str(root / "data" / "topics.json"), "w", 0))
+    before = real_state.session_state(root)["fails"]
+    with monkeypatch.context() as patch:
+        _known_to_the_guard(patch, root)
+        assert _refused(lambda: os.replace(track, aside / "token.audio"))[0].startswith(   # announced as a rename
+            "os.rename data/music/epic/a_track_0a1b2c3d.mp3, data/music/.removed/token.audio")
+        assert _refused(track.unlink)[0].startswith("os.remove data/music/epic/a_track_0a1b2c3d.mp3")
+        assert _refused(aside.mkdir)[0].startswith("os.mkdir data/music/.removed")
+    assert track.read_bytes() == b"ID3 a track the host approved" and not aside.exists()
+    # and what a child process does there fails the run at the session's end
+    assert "data/music/epic/a_track_0a1b2c3d.mp3" in before
+    track.unlink()
+    changed = real_state.changed_since(before, real_state.session_state(root)["fails"])
+    assert [line.split(":")[0] for line in changed] == ["data/music/epic/a_track_0a1b2c3d.mp3"]
+    assert changed[0].endswith("-> absent")
+
+
+def test_the_checkouts_own_music_folder_cannot_be_written():
+    """On the checkout itself, where nothing is made: a refusal comes before the act."""
+    mood = ROOT / "data" / "music" / "a_mood_no_host_has"
+    assert not mood.exists()
+    assert _refused(mood.mkdir)[0].startswith("os.mkdir data/music/a_mood_no_host_has")
+    found = _refused(lambda: open(mood / "a_track.mp3", "wb"))   # noqa: SIM115
+    assert found[0].startswith("open data/music/a_mood_no_host_has/a_track.mp3")
+    assert not mood.exists()

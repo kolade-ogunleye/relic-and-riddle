@@ -251,7 +251,8 @@ def test_every_way_to_change_a_real_output_folder_is_recognised(tmp_path):
                ("shutil.move", (str(run), str(tmp_path / "moved"))), ("shutil.copyfile", (str(elsewhere), str(clip))),
                ("os.utime", (str(run), None, None, -1)),
                ("os.link", (str(elsewhere), str(run / "second-name"), -1, -1)),
-               ("os.symlink", (str(elsewhere), str(run / "a-link"), -1))]
+               ("os.symlink", (str(elsewhere), str(run / "a-link"), -1)),
+               ("_winapi.CreateJunction", (str(tmp_path), str(run / "a-junction")))]
     for event, args in changes:
         assert guard._hits(event, args), (event, args)
     assert {event for event, _ in changes} >= real_state.TREE_EVENTS

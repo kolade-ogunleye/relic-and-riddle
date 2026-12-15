@@ -1,5 +1,5 @@
 """The real-state guard: no code a test runs may open the checkout's own database or its .env, or write its logs,
-its host state or its output folder.
+its host state, its music audio or its output folder.
 
 The suite also runs inside an install window, in the production tree (deployment/windows/
 Update-ContentReleaseTree.ps1). PipelineDatabase() opens data/pipeline.db when it is given no path, and code the
@@ -12,17 +12,27 @@ left made-up usage rows in it. tests/conftest.py now sends every default-path da
   replace, delete, re-timing or hard link of, the real database and its side files; any open of a .env file, to
   read it too (a test's settings are the code's defaults: tests/conftest.py names the checkout's .env in
   config.ENV_FILE_SWITCH, so the application does not read it either); and any write under logs/,
-  data/host/ and output/; and records it. The test that did it fails with the path and the code that reached it
-  (also when that code swallowed the refusal, as the usage recorders and the run clean-up do);
+  data/host/, data/music/ and output/; and records it. The test that did it fails with the path and the code
+  that reached it (also when that code swallowed the refusal, as the usage recorders and the run clean-up do);
 - across processes (a script a test starts is outside the hook), the session compares the database, data/host/,
-  output/ and .env at its end with its start and fails the run when one changed; a change under logs/ is
-  reported and does not fail the run (a log line of another process using the same checkout cannot be told from
-  a test's).
+  data/music/, output/ and .env at its end with its start and fails the run when one changed; a change under
+  logs/ is reported and does not fail the run (a log line of another process using the same checkout cannot be
+  told from a test's).
 
-What the hook cannot refuse is a write made outside Python's own file calls: a native library given a path
-(cv2.imwrite, sqlite's own files beside a database it was allowed to open) and a child process (FFmpeg, a
-script). Nothing of the kind removes files; what one writes under a guarded folder is found by the session's
-comparison.
+What is prevented, and what is only detected. Prevented: a file call Python itself makes in the test process
+(the events the hook watches). Not prevented: what a native library does with a path it was given (cv2.imwrite,
+sqlite's own files beside a database it was allowed to open), and anything a child process does (FFmpeg, a
+script). A child process can remove files as well as write them: `python -m src.retention --apply` started by a
+test frees a real run's scene clips. Such a change is detected, by the session's comparison, at the end of the
+run: the run fails and names what changed, after it happened.
+
+A refusal is an OSError and not a PermissionError (RealStateRefused): it must fail its test at once, and code
+that tries again on "access denied" would try a refusal again (tempfile on Windows, two thousand million times).
+
+data/music/ (round 11): the audio a host has downloaded and approved. The application's name for the folder is
+on a per-test folder during a test (tests/conftest.py); the refusal holds between tests and for a name held by
+value (scripts/fetch_music.py). The library, rotation and Content ID records there are tracked files, which
+tests/tracked_writes.py refuses first.
 
 output/ (round 10): the run folders a host keeps. A test's run clean-up was aimed at the checkout's real output
 folder (ops.AssetLifecycleManager's default is bound when src.ops is imported, before any fixture) and freed the
@@ -35,6 +45,11 @@ so the code under test does not reach for it in the first place; the refusal is 
   to that checkout's path, turns the session's comparison (and nothing else) into a report.
 
 Paths are compared resolved (a junction, an 8.3 short name or an extended-length prefix names the same file).
+A guarded folder that is itself a link out of the root (output/ as a junction to another volume) is guarded
+where it resolves to: its contents are known by the guarded name whichever way they are reached (Guard._links).
+A folder's resolution is kept (_Folders) and forgotten when a link is made in this process or a folder is moved
+onto a name resolved before, so a folder that was plain and is a junction later is resolved again; a link made
+by a child process is outside that, as the child's writes are.
 An open that only reads is normalised only when its name could be the database's or a .env file's: the hook
 runs for every file a test opens.
 
@@ -43,7 +58,6 @@ host's own state, which git ignores.
 """
 from __future__ import annotations
 
-import functools
 import hashlib
 import os
 import sys
@@ -58,22 +72,22 @@ ROOT = Path(__file__).resolve().parent.parent
 _HERE = os.path.normcase(str(ROOT))
 DATABASE = "data/pipeline.db"
 OUTPUT = "output"
-WRITE_DIRS = ("logs", "data/host", OUTPUT)
+WRITE_DIRS = ("logs", "data/host", "data/music", OUTPUT)
+# Of WRITE_DIRS, the folders the session compares and fails on (logs/ is reported; output/ has its folders too).
+SESSION_DIRS = ("data/host", "data/music")
 ENV_KEPT = ".env.example"   # the tracked template (tests/tracked_writes.py guards it)
 # Not in tests/tracked_writes.WATCHED: a re-timed file fails the session's comparison, and a hard link is a second
 # name for the same file that no path comparison sees.
 ALSO_WATCHED = frozenset({"os.utime", "os.link"})
 # A folder made or removed, and a link made: what a clean-up does to a run folder (shutil.rmtree announces the whole
 # removal before its first delete), and what a new run folder is.
-TREE_EVENTS = frozenset({"shutil.rmtree", "os.rmdir", "os.mkdir", "os.symlink"})
+TREE_EVENTS = frozenset({"shutil.rmtree", "os.rmdir", "os.mkdir", "os.symlink", "_winapi.CreateJunction"})
+# A link made, and a path moved: after either, a name resolved before can resolve elsewhere (_Folders).
+LINK_EVENTS = frozenset({"os.symlink", "_winapi.CreateJunction"})
+MOVE_EVENTS = frozenset({"os.rename", "os.replace", "shutil.move"})
 # Set to this checkout's absolute path, the session's comparison reports a change and does not fail the run: for a
 # development checkout whose own bot is running. Any other value does nothing. The per-test refusals stay on.
 BESIDE_A_BOT = "RELIC_TESTS_BESIDE_A_RUNNING_BOT"
-
-
-@functools.lru_cache(maxsize=8192)
-def _real_folder(folder: str) -> str:
-    return _real(folder)
 
 
 # Windows' extended-length prefixes
@@ -92,6 +106,48 @@ def _real(path: str) -> str:
         return os.path.normcase(_plain(os.path.realpath(_plain(path))))
     except (OSError, ValueError):
         return os.path.normcase(path)
+
+
+class _Folders:
+    """A folder's resolved name, kept per folder as it was named (a test's many files in one folder cost one
+    resolution; resolving is the hook's whole cost). `above` holds every kept folder and each folder above one,
+    so a path moved onto such a name is known at once: what is kept is forgotten then, and when a link is made."""
+
+    def __init__(self, most: int = 8192):
+        self.most = most
+        self.kept: dict[str, str] = {}
+        self.above: set[str] = set()
+
+    def real(self, folder: str) -> str:
+        found = self.kept.get(folder)
+        if found is None:
+            found = _real(folder)
+            if len(self.kept) >= self.most:
+                self.forget()
+            self.kept[folder] = found
+            above = os.path.normcase(folder)
+            while above not in self.above:
+                self.above.add(above)
+                above = os.path.dirname(above)
+        return found
+
+    def seen(self, path) -> bool:
+        """Whether `path` names a folder resolved before, or a folder above one."""
+        try:
+            return os.path.normcase(os.path.abspath(_plain(os.fsdecode(path)))) in self.above
+        except (TypeError, ValueError):
+            return False
+
+    def forget(self) -> None:
+        self.kept.clear()
+        self.above.clear()
+
+
+_folders = _Folders()
+
+
+def _real_folder(folder: str) -> str:
+    return _folders.real(folder)
 
 
 def _norm(path) -> str | None:
@@ -146,8 +202,14 @@ def database_file(name) -> str | None:
     return _norm(text)
 
 
-class RealStateRefused(PermissionError):
-    """Raised inside the open or the write itself, so the real file is never touched."""
+class RealStateRefused(OSError):
+    """Raised inside the open or the write itself, so the real file is never touched.
+
+    An OSError and not a PermissionError: a refusal fails its test at once. On Windows tempfile.mkstemp and
+    mkdtemp take the next name on a PermissionError, up to tempfile.TMP_MAX (two thousand million) times, so a
+    refused temporary file under a guarded folder hung its test, and an install gate has no timeout. Code that
+    passes over any OSError (the usage recorders, the run clean-up) still does; its test fails on what the guard
+    recorded."""
 
 
 class Guard:
@@ -159,8 +221,31 @@ class Guard:
         self.found: list[str] = []
         self._lock = threading.Lock()
         self._inside = threading.local()
+        self._linked: tuple | None = None
+
+    def _links(self) -> list[tuple[str, str]]:
+        """The guarded folders that are links out of their place (output/ as a junction to another volume, data/
+        as one): where each resolves to, with the guarded name its contents are known by; the longest first.
+        Looked up for the roots as they are now, and again after a link is made or a folder moved (the hook)."""
+        if self._linked is None or self._linked[0] != self.roots:
+            found: dict[str, str] = {}
+            places = set()
+            for root in self.roots:
+                for name in (*WRITE_DIRS, os.path.dirname(DATABASE)):
+                    place = os.path.normcase(os.path.join(root, *name.split("/")))
+                    places.add(place)
+                    target = _real(place)
+                    if target != place:
+                        found.setdefault(target, _case(name))
+            self._linked = (list(self.roots), sorted(found.items(), key=lambda item: -len(item[0])), places)
+        return self._linked[1]
 
     def _inner(self, path: str) -> str | None:
+        for target, name in self._links():
+            if path == target:
+                return name
+            if path.startswith(target + os.sep):
+                return name + "/" + path[len(target) + 1:].replace(os.sep, "/")
         for root in self.roots:
             if path.startswith(root + os.sep):
                 inner = path[len(root) + 1:]
@@ -183,7 +268,7 @@ class Guard:
             and inner != _case(ENV_KEPT)
 
     def is_host_state(self, path: str | None) -> bool:
-        """A path under logs/, data/host/ or output/, or a .env file (not the tracked template)."""
+        """A path under logs/, data/host/, data/music/ or output/, or a .env file (not the tracked template)."""
         inner = self._inner(path) if path else None
         if not inner:
             return False
@@ -204,11 +289,12 @@ class Guard:
             return [p for p in (_norm(a) for a in named) if self.is_database(p) or self.is_host_state(p)]
         if event in TREE_EVENTS:
             # shutil.rmtree(path, dir_fd), os.rmdir(path, dir_fd), os.mkdir(path, mode, dir_fd),
-            # os.symlink(target, link, dir_fd): the path made or removed, unless it is relative to an open directory
-            at = 2 if event in ("os.mkdir", "os.symlink") else 1
+            # os.symlink(target, link, dir_fd), _winapi.CreateJunction(target, link): the path made or removed,
+            # unless it is relative to an open directory
+            at = 2 if event in ("os.mkdir", *LINK_EVENTS) else 1
             if any(isinstance(fd, int) and fd >= 0 for fd in args[at:at + 1]):
                 return []
-            path = _norm(args[1] if event == "os.symlink" else args[0]) if len(args) >= at else None
+            path = _norm(args[1] if event in LINK_EVENTS else args[0]) if len(args) >= at else None
             if not (self.is_database(path) or self.is_host_state(path)):
                 return []
             # mkdir(exist_ok=True) asks for a folder that is there (src.config does, each time it is executed):
@@ -228,7 +314,13 @@ class Guard:
             return
         self._inside.busy = True
         try:
-            hit = self._hits(event, args)
+            try:
+                hit = self._hits(event, args)
+            finally:
+                # The event comes before the act: forgotten here, the names are resolved again after it
+                if event in LINK_EVENTS or (event in MOVE_EVENTS and len(args) > 1 and self._moved_onto(args[1])):
+                    _folders.forget()
+                    self._linked = None
             if not hit:
                 return
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
@@ -241,6 +333,16 @@ class Guard:
             self._inside.busy = False
         raise RealStateRefused(f"tests may not touch {', '.join(rel)}: it is this checkout's real state, not a "
                                "test's (tests/real_state.py)")
+
+    def _moved_onto(self, path) -> bool:
+        """Whether a move's destination is a name resolved before (or a folder above one), or a guarded folder's
+        own place: a link moved there changes what those names resolve to."""
+        if _folders.seen(path):
+            return True
+        try:
+            return os.path.normcase(os.path.abspath(_plain(os.fsdecode(path)))) in (self._linked or ((), (), ()))[2]
+        except (TypeError, ValueError):
+            return False
 
     def take(self) -> list[str]:
         with self._lock:
@@ -316,9 +418,9 @@ def _tree(folder: Path, folders: bool = False) -> dict[str, str]:
 
 def session_state(root: Path = ROOT) -> dict[str, dict[str, str]]:
     """What the session compares: {"fails": the database and its write-ahead log (size and SHA-256 of each; a
-    missing log and an empty one are the same: a reader leaves it empty), every file under data/host/ and
-    output/ and .env (size and modification time; .env is never read), and every folder under output/; "reported":
-    every file under logs/}. A missing file is "absent"."""
+    missing log and an empty one are the same: a reader leaves it empty), every file under data/host/,
+    data/music/ and output/ and .env (size and modification time; .env is never read), and every folder under
+    output/; "reported": every file under logs/}. A missing file is "absent"."""
     root = Path(root)
     guard = _guard
     if guard is not None:
@@ -333,8 +435,8 @@ def _session_state(root: Path) -> dict[str, dict[str, str]]:
     fails = {DATABASE: _file(database, content=True),
              DATABASE + "-wal": "0 bytes" if wal == "absent" or wal.startswith("0 bytes") else wal,
              ".env": _file(root / ".env", content=False)}
-    host = _tree(root / "data" / "host")
-    fails.update({"data/" + name: state for name, state in host.items()})
+    for folder in SESSION_DIRS:   # each is data/<name>: _tree names a file from its folder's parent
+        fails.update({"data/" + name: state for name, state in _tree(root.joinpath(*folder.split("/"))).items()})
     fails.update(_tree(root / OUTPUT, folders=True))
     return {"fails": fails, "reported": _tree(root / "logs")}
 

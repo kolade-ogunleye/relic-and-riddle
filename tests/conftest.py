@@ -712,9 +712,12 @@ def output_folder_is_scratch(scratch_output_dir):
     session, and the made-up review cards of the tests that followed were appended to ledgers under the real
     output/. Only a name that holds the real folder is changed: a test's own folder (monkeypatch) stays, and
     nothing is put back at the test's end (a thread that outlives its test still writes to the scratch folder).
-    A module imported during a test takes its name from src.config, which is already on the scratch folder."""
+    A module imported during a test takes its name from src.config, which is already on the scratch folder.
+    Done at the test's end as well: a fixture of wider scope that the next test builds (a module's bot) runs
+    before that test's own fixtures do."""
     real_state.send_output_folder_to(scratch_output_dir, REAL_OUTPUT)
     yield
+    real_state.send_output_folder_to(scratch_output_dir, REAL_OUTPUT)
 
 
 @pytest.fixture

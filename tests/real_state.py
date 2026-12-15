@@ -19,6 +19,11 @@ left made-up usage rows in it. tests/conftest.py now sends every default-path da
   reported and does not fail the run (a log line of another process using the same checkout cannot be told from
   a test's).
 
+What the hook cannot refuse is a write made outside Python's own file calls: a native library given a path
+(cv2.imwrite, sqlite's own files beside a database it was allowed to open) and a child process (FFmpeg, a
+script). Nothing of the kind removes files; what one writes under a guarded folder is found by the session's
+comparison.
+
 output/ (round 10): the run folders a host keeps. A test's run clean-up was aimed at the checkout's real output
 folder (ops.AssetLifecycleManager's default is bound when src.ops is imported, before any fixture) and freed the
 scene clips of a real run in an install window; made-up card records were appended to real ledgers there. Under
@@ -188,8 +193,10 @@ class Guard:
 
     def _hits(self, event: str, args: tuple) -> list[str]:
         if event == "sqlite3.connect":
+            # the real database; and any database under a guarded folder (sqlite makes and writes its files itself,
+            # past the "open" event, so the connection is the one place such a write can be refused)
             path = database_file(args[0]) if args else None
-            return [path] if self.is_database(path) else []
+            return [path] if self.is_database(path) or self.is_host_state(path) else []
         if event in ALSO_WATCHED:
             if any(isinstance(fd, int) and fd >= 0 for fd in (args[3:4] if event == "os.utime" else args[2:4])):
                 return []   # relative to an open directory (the event gives -1 or AT_FDCWD when there is none)
@@ -350,7 +357,10 @@ def send_output_folder_to(scratch: Path, real: Path) -> list[str]:
     the application is imported."""
     scratch, real, moved = Path(scratch), Path(real), []
     for name, module in list(sys.modules.items()):
-        names = getattr(module, "__dict__", None)
+        try:
+            names = object.__getattribute__(module, "__dict__")   # never a lazy module's own attribute lookup
+        except (AttributeError, TypeError):
+            continue
         if isinstance(names, dict) and isinstance(names.get("OUTPUT_DIR"), Path) and names["OUTPUT_DIR"] == real:
             names["OUTPUT_DIR"] = scratch
             moved.append(f"{name}.OUTPUT_DIR")

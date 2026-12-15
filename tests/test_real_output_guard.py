@@ -218,7 +218,8 @@ def test_the_names_bound_at_import_are_the_ones_the_harness_sends_to_the_scratch
     folder at import changes this list: send it to the scratch folder too (real_state.send_output_folder_to), or
     read the folder when the code is called."""
     found = {}
-    for path in [ROOT / "main.py", *sorted((ROOT / "src").rglob("*.py")), *sorted((ROOT / "scripts").rglob("*.py"))]:
+    for path in [ROOT / "main.py", *sorted(p for folder in ("src", "scripts", "deployment")
+                                           for p in (ROOT / folder).rglob("*.py"))]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")   # a source's own escape warnings are not this test's
             at_import = _at_import(ast.parse(path.read_text(encoding="utf-8")))
@@ -295,6 +296,23 @@ def test_the_checkouts_own_output_folder_cannot_be_written_or_cleared():
     assert sorted(p.name for p in REAL_OUTPUT.iterdir()) is not None and not _REAL_STATE_GUARD.found   # and it is read
 
 
+def test_a_database_cannot_be_made_under_a_real_output_folder(tmp_path):
+    """sqlite writes its own files, past the "open" event: the connection is refused, as the real database's is."""
+    import sqlite3
+    root = tmp_path / "root"
+    _old_run(root / "output")
+    guard = real_state.Guard({root})
+    inside = root / "output" / "run_stand_in_topic_1700000000" / "state.db"
+    assert guard._hits("sqlite3.connect", (str(inside),)) and guard._hits("sqlite3.connect", (inside.as_uri(),))
+    assert guard._hits("sqlite3.connect", (str(root / "logs" / "x.db"),))
+    assert not guard._hits("sqlite3.connect", (str(tmp_path / "other.db"),))
+    assert not guard._hits("sqlite3.connect", (":memory:",))
+    made = REAL_OUTPUT / "run_that_no_host_has_1.db"
+    assert not made.exists()
+    assert _refused(lambda: sqlite3.connect(made))[0].startswith("sqlite3.connect output/run_that_no_host_has_1.db")
+    assert not made.exists()
+
+
 def test_a_clean_up_the_guard_refused_says_what_it_could_not_free_and_logs_nothing(tmp_path, monkeypatch, caplog):
     """The clean-up itself, aimed at a real folder with apply on: each removal is refused before its first delete
     (shutil.rmtree announces the folder), the code passes the refusal over as any OSError, and counts nothing."""
@@ -337,5 +355,7 @@ def test_the_session_holds_the_output_folder_it_started_with():
     assert any(name.startswith("output/") for name in real_state.session_state(ROOT)["fails"]) \
         or not any(REAL_OUTPUT.iterdir())
     fixture = source.split("def output_folder_is_scratch", 1)[1].split("\ndef ", 1)[0]
-    assert "send_output_folder_to(scratch_output_dir, REAL_OUTPUT)" in fixture
+    before, after = fixture.split("    yield\n", 1)      # at the test's start, and again at its end
+    assert "send_output_folder_to(scratch_output_dir, REAL_OUTPUT)" in before
+    assert "send_output_folder_to(scratch_output_dir, REAL_OUTPUT)" in after
     assert "autouse=True" in source.split("def output_folder_is_scratch", 1)[0].rsplit("@pytest.fixture", 1)[1]

@@ -154,6 +154,10 @@ the result of a rehearsal of the release commit (run sheet, row 2), because both
 final commit has never run on the VM, and the install is rolled back if the suite fails inside the window. What
 remains the operator's own decision is the copy of production's `.env` that the rehearsal runs beside (below).
 
+**Since the first window (2026-12-15) the rehearsal tree must hold what production's tree holds** (run folders,
+photos, caches, music audio, `data\host`): the three failures and the one loss of that window came from files a bare
+clone does not have. Section 14, "The first window", says what is copied in and what is compared afterwards.
+
 **What it answers.** How long the suite takes on the VM (section 3 has the figures), and
 whether it passes with the VM's Python, Windows build, processors, ffmpeg, FriBiDi library and map data. Two
 tests are already known to depend on files of the machine (steps 5 and 6); the rehearsal is how any other is
@@ -987,16 +991,21 @@ foreach ($list in 'keep.txt', 'untracked.txt') {
     }
 }
 "tracked files still modified: $(@(git status --porcelain --untracked-files=no).Count)"    # expect 0
-"files git still reports: $(@(git status --porcelain --untracked-files=all).Count)"          # expect 0
+"files git still reports: $(@(git status --porcelain --untracked-files=all).Count)"          # expect the files of data\host and no other
+"of them outside data\host: $(@(git status --porcelain --untracked-files=all | Where-Object { $_ -notmatch '^\?\? "?data/host/' }).Count)"    # expect 0
 ```
 
 - Nothing of production's is deleted: an untouched copy of each file goes to
   `$HOME\relic-stage\kept-original`, production's copy to `data\host`, and the tracked file back to the
   committed copy.
-- **Expect** both last lines to end in `0`.
+- **Expect** `tracked files still modified: 0` and `of them outside data\host: 0`. `files git still reports`
+  is the number of files this step put under `data\host` (85 in the first window): the tree is still at the old
+  commit, whose ignore rules do not know that folder; the release's do. The first window showed this; these
+  notes said `0` there, wrongly.
 - A warning `data\host already holds ...`: a copy was there before this step and nothing was done for that
   file. Look at it before going on.
-- **If the last line is not 0:** `git status --porcelain --untracked-files=all` lists the files. They are
+- **If the last line is not 0:** `git status --porcelain --untracked-files=all` lists the files (leave out those
+  under `data/host/`). They are
   production's own and of a kind step 7 did not list (step 7's second block was there to find them before the
   window). Set each aside in `$HOME\relic-stage\kept` as the first block of this step does (put the names in
   `other.txt` and run that block again), until the line prints `0`. Go on; tell the lander which files they were.
@@ -1195,7 +1204,9 @@ $written | Where-Object { $_ -notlike 'cache\*' }
 "files written while the suite ran that git does not track: $($written.Count), of them outside cache\: $(@($written | Where-Object { $_ -notlike 'cache\*' }).Count)"
 ```
 
-- **Expect** `usage rows written while the suite ran: 0` and `... outside cache\: 2` (or `0`), the two being
+- **Expect** `usage rows written while the suite ran: 0` and `... outside cache\: 0`. Since round 10 (section 14,
+  "The first window") no test can write or remove anything under the tree's real `output\`, and a change there
+  fails the suite. Before that the line read `2`, the two being
   `output\review\cards.jsonl` and `output\run_stone\cards.jsonl`: the third rehearsal showed that tests write
   these two records of made-up cards into the tree's own `output` folder (section 14). No run has either name,
   and nothing in the application lists a folder that holds only this file. They can stay, or be removed with
@@ -2086,6 +2097,65 @@ Get-ChildItem -LiteralPath $r\tree -Force -Filter '.env*' | Select-Object Name, 
 $skip = '\\(\.git|__pycache__|cache)\\'
 Get-ChildItem -LiteralPath $r\tree -Recurse -File -Force | Where-Object { $_.LastWriteTime -ge $started -and $_.FullName -notmatch $skip } | ForEach-Object { $_.FullName.Substring("$r\tree".Length + 1) }
 ```
+
+### The first window (2026-12-15): failed in the suite; rounds 10 to 14
+
+**What happened.** The window was opened on `3d44b603` (the third rehearsal's code, `c23aeab3`, plus notes). Steps 9
+to 11a ran as written. The suite in the production tree ended `3 failed, 16145 passed, 33 skipped` after 6 h 35 min;
+the update went back to `<previous-commit>` by itself, reinstalled the old pins from the stage and wrote
+`ready <previous-commit>`; the promotion restarted the old version. Production was stopped for 6 h 41 min; the
+scheduler was paused throughout and nothing was booked. Section 9, "The update failed", was then followed in its
+order: files back (every hash checked), the four old package versions read back, "What the suite wrote".
+
+**One loss on production.** "What the suite wrote" listed a third file outside `cache\`: `output\retention_log.jsonl`.
+A test's run-start clean-up had run against the tree's real `output\` folder with the test's own empty database, to
+which every real run folder is "no longer known": it removed `motion\`, `parallax\`, `qa_frames\`, `stage_cache\`
+and `audit\` of the one run folder that still held them (a run of 6 November that had timed out): 74 files, 78 MB.
+The master, narration, bed, captions, covers and every record of that run are intact; no other run folder held such
+folders. It cannot be restored (the newest managed backup was of 31 October). Cause:
+`AssetLifecycleManager.__init__`'s `output_dir` default is bound when `src/ops.py` is imported, so the harness's
+redirect of the output folder never reached it; 16 tests in five files reached the clean-up that way. No rehearsal
+could show it: no rehearsal tree held a real run folder.
+
+**Why the three tests failed.** None is a setting (the settings line was clean) and none is the VM: each read real,
+git-ignored files that production's tree holds and no rehearsal tree did.
+
+| Test | Cause | Shown by |
+|---|---|---|
+| `tests/test_qf68_run_cost.py::test_all_usage_paths_write_run_id_stage_and_tts_characters_offline` | With real audio under `data\music\<mood>\` (22 tracks on production) the music step picks a library track and the stubbed score is never bought | Failed the same way in the rehearsal tree with 8 tracks copied in |
+| `tests/test_freeze_cards_2026_11_04.py::test_r2_c5_total_reads_as_its_label_on_the_real_ground[16x9]` and `[9x16]` | Since `55082555` nothing plans the chapter count against its numeral; "within 0.1" held by the crop alone, and the corner-mark crop (`cf06ce71`, 2026-12-04) moved this photo's window: 0.20 and 0.30 | Identical figures on the workstation with the photo copied in; bisected to `cf06ce71` |
+
+The second was listed in section 12 as never rehearsed (row 3e) and ran nowhere after `cf06ce71`: its photo is in no
+CI or rehearsal checkout. Comparing the two test records: 36 tests existed only in the window (they are made from
+production's own run folders), 12 were skipped in every rehearsal and ran in the window, 1 passed before and failed.
+
+**What rounds 10 to 14 changed** (tests and CI only; no product code). Each round was built by one builder and
+reviewed by an independent reviewer who tried to break it; the last review is MERGE-OK with no follow-up.
+
+| Round | Change |
+|---|---|
+| 10 | The real-state guard covers the tree's real `output\`: every Python-level write, rename and removal there is refused before it happens (a refused `shutil.rmtree` removes nothing), a change found at the end of the run fails it, and every name bound to the output folder is sent to the session's scratch folder before and after each test. A test sees none of the host's music audio. |
+| 10 | The chapter count's real-photo test: what holds must pass (placement, drawn as planned, never under 7.0); the known gap to the numeral is reported as an expected failure and may not exceed 0.35. A design row after the first post matches the two by construction. |
+| 11 | A refusal fails its test at once (it was a `PermissionError`, which `tempfile` retries without end on Windows: a refused temporary file would have hung the gate). A guarded folder that is a link is still guarded. `data\music` is guarded like `output\`. The real-photo test runs only on the exact photo (by hash). The Windows CI job runs the guard's tests. |
+| 12 | A refusal names its path from its own guard's root. The two tests that start a child pytest keep it out of the system temp folder (`--confcutdir`): on Windows the child listed every entry of `%TEMP%` and failed when any folder there vanished meanwhile, which other test workers cause; reproduced 9 of 9 under churn, 0 of 3 with the fix. |
+| 13, 14 | The guard forgets its kept folder answers only when a link is removed (a plain removal no longer costs a reset). A write or removal whose path cannot be placed is refused and recorded by both guards. CI: the Windows job installs the lock through `python -m pip`. |
+
+Left for after the release, with the reviewer's evidence: a child process started by a test is only detected at
+the end of the run, not prevented (no test does it today); `assets\` and `cache\` are not guarded as `output\` now
+is; the directory-descriptor routes of POSIX; a link that is moved away leaves a stale answer (a false refusal,
+never a missed write).
+
+**What is different for the second window** (each line overrides the step it names).
+
+| Step | Difference |
+|---|---|
+| Section 1 | The rehearsal runs in a tree that holds what production's tree holds at step 11: production's `output\`, `assets\`, `cache\`, `data\music\` audio and fonts copied in (read from production, files the release tracks never overwritten), `data\host` as step 10 builds it, a copy of the database, and without the files step 10 sets aside. Every file under `output\`, `assets\`, `data\music\`, `data\host` is hashed before and compared after. A rehearsal in a bare clone does not count any more. |
+| Steps 6, 11 and section 7, SSH side | The daily account cannot read `C:\ProgramData\HNSHL\ContentRuntime\bin`. Its sessions get the same library from `$HOME\relic-stage\fribidi` (same file by hash): `$env:PATH = "$HOME\relic-stage\fribidi;" + $env:PATH`. That the worker's own folder serves the library is shown by the elevated check of step 6 and the worker log after the start, not by the SSH side. |
+| Steps 8, 9, 12, elevated window | The elevated window runs as another account than the SSH session: `$HOME` there is not the daily account's profile. Every path in a line pasted there is written whole (`<operator-home>\...`). |
+| Step 7 | Files git reports that no list holds (162 on the day: an archive folder of 569 files, 16 `.picture_text.json`, six leftovers) are set aside before step 10 with a manifest of hashes and put back after the install (the archive and the photo-check files) or left aside (the leftovers), as the lander did by hand in the first window. |
+| Step 10 | `files git still reports` is the count of `data\host` (corrected above). |
+| Step 11, the whole window | The workstation that holds the SSH session must not sleep: the session ends with it, and with it the record of the run. Keep it on mains power with sleep off for the eight hours. |
+| Step 8 | The managed backup had made no snapshot since 31 October on the day of the first window. The condition "a verified backup from after the last change" was not met then; it is the operator's to meet before the second. |
 
 ### Round 5 (2026-12-12): the third fixes review, and what the suite wrote
 

@@ -335,13 +335,16 @@ def test_a_test_that_imports_the_conftest_by_its_package_name_is_not_stopped(tmp
     config.ENV_FILE_IGNORED down. Round 7's stop stood at the file's top level and read that flag, so it stopped
     every such test (44 in CI) wherever no file of the same process had made the import at collection. The stop is
     now made once a process, from pytest_configure. A new process, so that this file's own top-level import of
-    tests.conftest does not hide it."""
+    tests.conftest does not hide it. --confcutdir: without it the child looks at every entry of every folder above
+    tmp_path, the system's temporary folder among them, and failed whenever another worker removed one meanwhile
+    (the conftest is loaded by -p, not found by that walk)."""
     inner = tmp_path / "test_imports_the_conftest_in_its_body.py"
     inner.write_text(IMPORTS_THE_CONFTEST_IN_ITS_BODY, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tests"), str(ROOT)])
     result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
-                             "--rootdir", str(tmp_path), "-c", os.devnull, str(inner)],
+                             "--rootdir", str(tmp_path), "--confcutdir", str(tmp_path), "-c", os.devnull,
+                             str(inner)],
                             check=False, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
                             errors="replace", timeout=600)
     assert result.returncode == 0 and "1 passed" in result.stdout, result.stdout[-4000:] + result.stderr[-2000:]

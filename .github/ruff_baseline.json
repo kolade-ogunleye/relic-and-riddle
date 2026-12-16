@@ -1346,7 +1346,7 @@
    "B905": 7,
    "E402": 4,
    "E501": 15,
-   "F401": 3,
+   "F401": 2,
    "W291": 2
   },
   "tests/test_freeze_int4_ledger_callers.py": {

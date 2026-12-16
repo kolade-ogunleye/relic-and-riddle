@@ -95,6 +95,8 @@ def test_a_test_starts_with_the_count_a_new_process_has(tmp_path):
     two tests run in order, in one process, under the suite's conftest."""
     inner = tmp_path / "test_count_left_behind.py"
     inner.write_text(textwrap.dedent(LEAVES_AND_FINDS), encoding="utf-8")
-    result = pytest_in_a_new_process(tmp_path, ["-p", "tests.conftest", "--rootdir", str(tmp_path), "-c", os.devnull,
-                                                str(inner)])
+    # --confcutdir: the child does not look through the folders above tmp_path (the system's temporary folder, where
+    # other workers make and remove folders meanwhile); the conftest is loaded by -p
+    result = pytest_in_a_new_process(tmp_path, ["-p", "tests.conftest", "--rootdir", str(tmp_path),
+                                                "--confcutdir", str(tmp_path), "-c", os.devnull, str(inner)])
     assert result.returncode == 0 and "2 passed" in result.stdout, result.stdout[-3000:] + result.stderr[-2000:]

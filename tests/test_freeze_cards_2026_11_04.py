@@ -1406,7 +1406,8 @@ def test_r2_c5_total_reads_as_its_label_on_the_real_ground(richat, size):
     this photo's window and the figures to 10.03 against 9.84 (16:9) and 8.69 against 8.39 (9:16): 0.20 and 0.30,
     and the first install window failed on it (round 10). While either difference is over 0.1 the test is an
     expected failure that says both figures; when the count is matched to its numeral by construction it passes,
-    with no marker to take away."""
+    with no marker to take away. The recorded gap has a ceiling that must hold: over 0.35 on either format is a
+    new regression, not the recorded gap, and fails."""
     plan = _richat_act2_on_the_real_ground(richat, size)
     c = dict(plan.meta["_contrast"])
     assert plan.meta["anchors"]["total_placement"] == "after_numeral"
@@ -1416,6 +1417,9 @@ def test_r2_c5_total_reads_as_its_label_on_the_real_ground(richat, size):
     assert min(c["total"].contrast, c["numeral"].contrast, c["total"].measure(last), c["numeral"].measure(last)) >= 7.0
     planned = abs(c["total"].contrast - c["numeral"].contrast)
     drawn = abs(c["total"].measure(last) - c["numeral"].measure(last))
+    assert max(planned, drawn) <= 0.35, (
+        f"count and numeral are {planned:.2f} apart as planned and {drawn:.2f} apart as drawn: the recorded gap is "
+        "0.20 (16:9) and 0.30 (9:16); a larger one is a new regression, not the recorded gap")
     if planned > 0.1 or drawn > 0.1:
         pytest.xfail("first release, round 10: the count is planned against 7.0 only, not against its numeral; a "
                      "design row matches them by construction after the first post (count and numeral are "

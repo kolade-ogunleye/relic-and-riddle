@@ -132,12 +132,21 @@ class Guard:
         try:
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
                      if not f.filename.endswith("tracked_writes.py") and _norm(f.filename).startswith(_norm(ROOT))]
-            rel = [os.path.relpath(p, ROOT) for p in hit]
+            rel = [self._named(p) for p in hit]
             with self._lock:
                 self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")
         finally:
             self._inside.busy = False
         raise TrackedWriteRefused(f"tests may not write {', '.join(rel)}: the release owns it (QF-111)")
+
+    def _named(self, path: str) -> str:
+        """A refused path as it is said: from this guard's own root (not the module's: a guard may be given another
+        checkout); whole where it cannot be related to that root, as a path on another drive cannot. Naming a
+        refusal never raises in its place."""
+        try:
+            return os.path.relpath(path, self.root)
+        except (OSError, TypeError, ValueError):
+            return path
 
     def take(self) -> list[str]:
         with self._lock:

@@ -586,3 +586,54 @@ def test_the_checkouts_own_music_folder_cannot_be_written():
     found = _refused(lambda: open(mood / "a_track.mp3", "wb"))   # noqa: SIM115
     assert found[0].startswith("open data/music/a_mood_no_host_has/a_track.mp3")
     assert not mood.exists()
+
+
+# ------------------------------------------------------------------------------------------------ round 12
+
+def test_a_refusal_names_its_path_from_the_guards_own_root_and_never_fails_to(tmp_path, monkeypatch):
+    """The tracked-tree guard named a refused path from the module's checkout, whatever root the guard was given:
+    with a stand-in root on another drive than the checkout (CI's Windows image keeps its temporary folder on C:
+    and the checkout on D:) os.path.relpath raised a ValueError in the refusal's place."""
+    owned = tmp_path / "checkout"
+    shipped = owned / "data" / "shipped.json"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_text("{}", encoding="utf-8")
+    if sys.platform == "win32":   # a drive that is not the temporary folder's
+        elsewhere = Path(("Y" if str(tmp_path)[:1].upper() == "Z" else "Z") + ":\\elsewhere")
+    else:
+        elsewhere = Path("/elsewhere")
+    monkeypatch.setattr(tracked_writes, "ROOT", elsewhere)
+    guard = tracked_writes.Guard({tracked_writes._norm(shipped)}, root=owned)
+    with pytest.raises(tracked_writes.TrackedWriteRefused, match="tests may not write data.shipped.json: "):
+        guard.hook("open", (str(shipped), "w", 0))
+    assert guard.take()[0].startswith("open " + os.path.join("data", "shipped.json") + " <-")
+    # and a release-owned path that cannot be related to the guard's root is named whole
+    far = tracked_writes.Guard({tracked_writes._norm(shipped)}, root=elsewhere)
+    with pytest.raises(tracked_writes.TrackedWriteRefused):
+        far.hook("os.remove", (str(shipped), -1))
+    named = far.take()[0].split(" <-")[0]
+    if sys.platform == "win32":
+        assert named == "os.remove " + tracked_writes._norm(shipped)
+    else:
+        assert named == "os.remove " + os.path.relpath(tracked_writes._norm(shipped), elsewhere)
+    assert shipped.read_text(encoding="utf-8") == "{}"
+
+
+def test_a_link_that_was_removed_and_is_a_plain_folder_now_is_resolved_again(tmp_path):
+    """The other way round from test_a_folder_that_was_plain_and_is_a_link_later_is_resolved_again: a name that was
+    a link into a guarded folder, was removed and is a test's own plain folder now. Its resolution was kept, so a
+    file in the plain folder was refused as the guarded folder's (a false refusal, never a missed write)."""
+    root = tmp_path / "root"
+    (root / "output" / "run_1").mkdir(parents=True)
+    guard = real_state.Guard({root})
+    work = tmp_path / "work"
+    inside = str(work / "run_1" / "scene.bin")
+    _link(root / "output", work)
+    try:
+        assert guard._hits("os.remove", (inside, -1))             # through the link: the guarded folder's own file
+    finally:
+        _unlink(work)
+    (work / "run_1").mkdir(parents=True)
+    assert not guard._hits("open", (inside, "w", 0))              # the test's own folder now
+    assert not guard._hits("os.remove", (inside, -1))
+    assert guard._hits("os.remove", (str(root / "output" / "run_1" / "scene.bin"), -1))

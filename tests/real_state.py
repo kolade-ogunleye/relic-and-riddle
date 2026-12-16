@@ -47,9 +47,13 @@ so the code under test does not reach for it in the first place; the refusal is 
 Paths are compared resolved (a junction, an 8.3 short name or an extended-length prefix names the same file).
 A guarded folder that is itself a link out of the root (output/ as a junction to another volume) is guarded
 where it resolves to: its contents are known by the guarded name whichever way they are reached (Guard._links).
-A folder's resolution is kept (_Folders) and forgotten when a link is made in this process or a folder is moved
-onto a name resolved before, so a folder that was plain and is a junction later is resolved again; a link made
-by a child process is outside that, as the child's writes are.
+A folder's resolution is kept (_Folders) and forgotten when a link is made in this process, a folder is moved
+onto a name resolved before, or such a name is removed, so a folder that was plain and is a junction later (or
+was a link and is plain later) is resolved again; a link made by a child process is outside that, as the child's
+writes are.
+Not recognised: a path given by a UNC loopback name of the same disk (the share localhost/C$, written with
+backslashes). It resolves to itself, so a removal through it is neither refused nor recorded; nothing is built
+for it.
 An open that only reads is normalised only when its name could be the database's or a .env file's: the hook
 runs for every file a test opens.
 
@@ -85,6 +89,8 @@ TREE_EVENTS = frozenset({"shutil.rmtree", "os.rmdir", "os.mkdir", "os.symlink", 
 # A link made, and a path moved: after either, a name resolved before can resolve elsewhere (_Folders).
 LINK_EVENTS = frozenset({"os.symlink", "_winapi.CreateJunction"})
 MOVE_EVENTS = frozenset({"os.rename", "os.replace", "shutil.move"})
+# A name removed: when it was a link, what is made there next (a plain folder) resolves to itself again.
+GONE_EVENTS = frozenset({"os.rmdir", "os.remove", "shutil.rmtree"})
 # Set to this checkout's absolute path, the session's comparison reports a change and does not fail the run: for a
 # development checkout whose own bot is running. Any other value does nothing. The per-test refusals stay on.
 BESIDE_A_BOT = "RELIC_TESTS_BESIDE_A_RUNNING_BOT"
@@ -318,7 +324,8 @@ class Guard:
                 hit = self._hits(event, args)
             finally:
                 # The event comes before the act: forgotten here, the names are resolved again after it
-                if event in LINK_EVENTS or (event in MOVE_EVENTS and len(args) > 1 and self._moved_onto(args[1])):
+                if event in LINK_EVENTS or (event in MOVE_EVENTS and len(args) > 1 and self._moved_onto(args[1])) \
+                        or (event in GONE_EVENTS and args and _folders.seen(args[0])):
                     _folders.forget()
                     self._linked = None
             if not hit:

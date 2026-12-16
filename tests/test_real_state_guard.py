@@ -733,11 +733,47 @@ def test_a_refusal_is_the_refusal_also_when_the_working_folder_is_gone(tmp_path,
                                                    guard.hook(event, args))()
             found = guard.take()
             assert len(found) == 1 and found[0].startswith(said), found
-        # a relative path cannot be placed there: it is no hit, and no error either
-        assert real_state._norm("scene.bin") is None and tracked_writes._norm("scene.bin") is None
+        # A relative path cannot be placed there, and outside Windows "../output/run_1/scene.bin" still opens from
+        # a removed working folder: a guard that cannot show the path is not its own refuses the act and records
+        # it (passing it let such writes and removals through, with nothing recorded)
         assert real_state._folders.seen("work") is False
-        state.hook("os.remove", ("scene.bin", -1))
-        state.hook("os.rename", (str(tmp_path / "a.bin"), "b.bin", -1, -1))
-        tracked.hook("open", ("scene.bin", "w", 0))
-        assert state.take() == [] and tracked.take() == []
+        for guard, refusal, acts in (
+                (state, real_state.RealStateRefused, (
+                    ("open", ("../output/run_1/new.bin", "w", 0)),
+                    ("os.remove", ("../output/run_1/scene_01.mp4", -1)),
+                    ("os.rename", (str(tmp_path / "a.bin"), "b.bin", -1, -1)),
+                    ("shutil.rmtree", ("../output/run_1", None)),
+                    ("os.mkdir", ("../output/run_2", 0o777, -1)),
+                    ("os.utime", ("../output/run_1/scene_01.mp4", None, None, -1)),
+                    ("sqlite3.connect", ("../data/pipeline.db",)),
+                    ("open", ("../.env", "r", 0)))),            # a read the guard judges: it could be the .env file
+                (tracked, tracked_writes.TrackedWriteRefused, (
+                    ("open", ("../checkout/shipped.json", "w", 0)),
+                    ("os.remove", ("shipped.json", -1)),
+                    ("shutil.copyfile", (str(shipped), "a copy.json"))))):
+            for event, args in acts:
+                with pytest.raises(refusal, match="could not be placed"):
+                    _from_a_frame_with_a_relative_name(lambda guard=guard, event=event, args=args:
+                                                       guard.hook(event, args))()
+                found = guard.take()
+                named = [a for a in args if isinstance(a, str) and not os.path.isabs(a)]
+                assert len(found) == 1, found
+                assert found[0].startswith(f"{event} {named[0]!r}, a path that could not be placed"), found
+            # a read of the same names is no write: not refused (nor is an act relative to an open directory)
+            guard.hook("open", ("../output/run_1/scene_01.mp4", "r", 0))
+            guard.hook("open", ("shipped.json", "rb", os.O_RDONLY))
+            guard.hook("os.remove", ("scene_01.mp4", 3))
+            assert guard.take() == []
     assert clip.read_bytes() == b"a scene clip" and shipped.read_text(encoding="utf-8") == "{}"
+    # with a working folder to ask, a relative path is placed and judged as it always was
+    for guard in (state, tracked):
+        guard.hook("open", ("scene.bin", "w", 0))
+        guard.hook("os.remove", (os.path.join("..", "scene.bin"), -1))
+        assert guard.take() == []
+    monkeypatch.chdir(clip.parent)
+    with pytest.raises(real_state.RealStateRefused, match="output/run_1/scene_01.mp4"):
+        state.hook("os.remove", ("scene_01.mp4", -1))
+    monkeypatch.chdir(owned)
+    with pytest.raises(tracked_writes.TrackedWriteRefused, match="shipped.json"):
+        tracked.hook("open", ("shipped.json", "w", 0))
+    assert len(state.take()) == 1 and len(tracked.take()) == 1

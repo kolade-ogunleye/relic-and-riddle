@@ -30,13 +30,35 @@ _run = subprocess.run
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC | getattr(os, "O_TEMPORARY", 0)
 
 
+class Unplaced(Exception):
+    """A path that cannot be made absolute: a relative name where the working folder cannot be asked (outside
+    Windows os.getcwd fails once that folder has been removed, while "../name" still opens from it). Nothing shows
+    such a path to be outside the checkout, so a guard that would judge it refuses it (fails closed)."""
+
+
 def _norm(path) -> str | None:
+    """The path as the guard compares it; None for what names no path (the act fails on it itself). Raises Unplaced
+    for a path that cannot be made absolute."""
     if isinstance(path, int):
         return None
     try:
-        return os.path.normcase(os.path.abspath(os.fsdecode(path)))
-    except (OSError, TypeError, ValueError):   # OSError: a relative name where the working folder has been removed
+        text = os.fsdecode(path)
+    except (TypeError, ValueError):
         return None
+    try:
+        return os.path.normcase(os.path.abspath(text))
+    except (OSError, ValueError) as error:
+        raise Unplaced(text) from error
+
+
+def _in_this_checkout(filename: str) -> bool:
+    """Whether a stack frame's file is this checkout's: by its raw name where a relative one ("<string>") cannot be
+    made absolute. Saying where a refusal came from never raises in the refusal's place."""
+    try:
+        filename = os.path.abspath(filename)
+    except (OSError, TypeError, ValueError):
+        pass
+    return os.path.normcase(filename).startswith(os.path.normcase(str(ROOT)))
 
 
 def tracked_files(root: Path = ROOT) -> set[str] | None:
@@ -122,22 +144,30 @@ class Guard:
         if event not in WATCHED or not self.active or getattr(self._inside, "busy", False):
             return
         self._inside.busy = True   # git check-ignore and formatting the stack are not watched
+        unplaced = None
         try:
             hit = [p for p in (_norm(a) for a in is_write(event, args)) if p and self.owned(p)]
+        except Unplaced as error:
+            hit, unplaced = [], str(error)
         finally:
             self._inside.busy = False
-        if not hit:
+        if not hit and unplaced is None:
             return
         self._inside.busy = True
         try:
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
-                     if not f.filename.endswith("tracked_writes.py")
-                     and (_norm(f.filename) or os.path.normcase(f.filename)).startswith(_norm(ROOT) or str(ROOT))]
+                     if not f.filename.endswith("tracked_writes.py") and _in_this_checkout(f.filename)]
             rel = [self._named(p) for p in hit]
+            said = ", ".join(rel) if unplaced is None else f"{unplaced!r}, a path that could not be placed"
             with self._lock:
-                self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")
+                self.found.append(f"{event} {said} <- {' <- '.join(reversed(stack[-6:]))}")
         finally:
             self._inside.busy = False
+        if unplaced is not None:
+            raise TrackedWriteRefused(
+                f"tests may not write {unplaced!r} ({event}): its path could not be placed (a relative name, and "
+                "the working folder cannot be asked: has it been removed?), so nothing shows the release does not "
+                "own it (QF-111)")
         raise TrackedWriteRefused(f"tests may not write {', '.join(rel)}: the release owns it (QF-111)")
 
     def _named(self, path: str) -> str:

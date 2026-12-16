@@ -71,7 +71,7 @@ import traceback
 from pathlib import Path
 from urllib.parse import unquote
 
-from tests.tracked_writes import WATCHED, is_write
+from tests.tracked_writes import WATCHED, Unplaced, is_write
 
 ROOT = Path(__file__).resolve().parent.parent
 _HERE = os.path.normcase(str(ROOT))
@@ -181,13 +181,19 @@ def _real_folder(folder: str) -> str:
 
 def _norm(path) -> str | None:
     """The path as the guard compares it: absolute, its folder resolved (links, junctions, short names; kept per
-    folder, so a test's many files in one folder cost one resolution), this platform's case rule."""
+    folder, so a test's many files in one folder cost one resolution), this platform's case rule. None for what
+    names no path (the act fails on it itself). Raises Unplaced for a path that cannot be made absolute (a relative
+    name where the working folder has been removed): the hook refuses the act then."""
     if isinstance(path, int) or path is None:
         return None
     try:
-        folder, name = os.path.split(os.path.abspath(_plain(os.fsdecode(path))))
-    except (OSError, TypeError, ValueError):   # OSError: a relative name where the working folder has been removed
+        text = _plain(os.fsdecode(path))
+    except (TypeError, ValueError):
         return None
+    try:
+        folder, name = os.path.split(os.path.abspath(text))
+    except (OSError, ValueError) as error:
+        raise Unplaced(text) from error
     return os.path.join(_real_folder(folder), os.path.normcase(name)) if name else _real_folder(folder)
 
 
@@ -353,24 +359,35 @@ class Guard:
                 and event not in TREE_EVENTS) or getattr(self._inside, "busy", False):
             return
         self._inside.busy = True
+        unplaced = None
         try:
             try:
                 hit = self._hits(event, args)
+            except Unplaced as error:
+                # Judged events only come here (a write, a removal, a folder or link made, a database opened, a
+                # read of a name that could be the database or a .env file): the act is stopped, as a hit is
+                hit, unplaced = [], str(error)
             finally:
                 # The event comes before the act: forgotten here, the names are resolved again after it
                 if event in LINK_EVENTS or (event in MOVE_EVENTS and len(args) > 1 and self._moved_onto(args[1])) \
                         or (event in GONE_EVENTS and _a_link_goes(args)):
                     _folders.forget()
                     self._linked = None
-            if not hit:
+            if not hit and unplaced is None:
                 return
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
                      if not f.filename.endswith("real_state.py") and _in_this_checkout(f.filename)]
             rel = [self._inner(p) or p for p in hit]
+            said = ", ".join(rel) if unplaced is None else f"{unplaced!r}, a path that could not be placed"
             with self._lock:
-                self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")
+                self.found.append(f"{event} {said} <- {' <- '.join(reversed(stack[-6:]))}")
         finally:
             self._inside.busy = False
+        if unplaced is not None:
+            raise RealStateRefused(
+                f"tests may not touch {unplaced!r} ({event}): its path could not be placed (a relative name, and "
+                "the working folder cannot be asked: has it been removed?), so nothing shows it is not this "
+                "checkout's real state (tests/real_state.py)")
         raise RealStateRefused(f"tests may not touch {', '.join(rel)}: it is this checkout's real state, not a "
                                "test's (tests/real_state.py)")
 

@@ -278,7 +278,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$env:RUNNER_TEMP/locked.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
+          # Through python -m: the lock pins pip itself, and on Windows pip.exe cannot replace itself when the
+          # image's pip is another version (runner image 20261213: "To modify pip, please run ... python.exe -m pip").
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
       # The deselected tests need Pillow's raqm layout, which needs a FriBiDi DLL this image lacks (the Linux
       # shards run them all): one draws a card; the others import main, whose src.video_composer measures a caption
       # font at import (the bot-and-daemon test, three cases under one node id, and the three of

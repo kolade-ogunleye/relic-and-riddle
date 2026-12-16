@@ -35,7 +35,7 @@ def _norm(path) -> str | None:
         return None
     try:
         return os.path.normcase(os.path.abspath(os.fsdecode(path)))
-    except (TypeError, ValueError):
+    except (OSError, TypeError, ValueError):   # OSError: a relative name where the working folder has been removed
         return None
 
 
@@ -131,7 +131,8 @@ class Guard:
         self._inside.busy = True
         try:
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
-                     if not f.filename.endswith("tracked_writes.py") and _norm(f.filename).startswith(_norm(ROOT))]
+                     if not f.filename.endswith("tracked_writes.py")
+                     and (_norm(f.filename) or os.path.normcase(f.filename)).startswith(_norm(ROOT) or str(ROOT))]
             rel = [self._named(p) for p in hit]
             with self._lock:
                 self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")

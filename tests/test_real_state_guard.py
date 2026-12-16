@@ -637,3 +637,107 @@ def test_a_link_that_was_removed_and_is_a_plain_folder_now_is_resolved_again(tmp
     assert not guard._hits("open", (inside, "w", 0))              # the test's own folder now
     assert not guard._hits("os.remove", (inside, -1))
     assert guard._hits("os.remove", (str(root / "output" / "run_1" / "scene.bin"), -1))
+
+
+# ------------------------------------------------------------------------------------------------ round 13
+
+def _forgets(monkeypatch) -> list:
+    """Each time the kept folder resolutions are forgotten from here on (they still are)."""
+    times, forget = [], real_state._folders.forget
+
+    def counted():
+        times.append(1)
+        forget()
+    monkeypatch.setattr(real_state._folders, "forget", counted)
+    return times
+
+
+def test_removing_a_plain_tree_forgets_nothing_and_removing_a_link_forgets_once(tmp_path, monkeypatch):
+    """Forgetting costs every later write a resolution (milliseconds each on Windows), and removing a folder's
+    files has just resolved the folder: while any removal of a name seen before forgot the lot, a clean-up of
+    3,000 folders forgot 3,000 times. Only a link's removal changes what a name resolves to."""
+    root = tmp_path / "root"
+    (root / "output" / "run_1").mkdir(parents=True)
+    work = tmp_path / "work"
+    for n in range(120):                                    # made through Python's own calls: each folder is resolved
+        (work / f"set_{n % 12:02d}" / f"folder_{n:03d}").mkdir(parents=True)
+        (work / f"set_{n % 12:02d}" / f"folder_{n:03d}" / "scene.bin").write_bytes(b"a scene clip")
+    assert real_state._folders.seen(work / "set_00" / "folder_000")
+    times = _forgets(monkeypatch)
+    shutil.rmtree(work / "set_00")
+    (work / "set_01" / "folder_001" / "scene.bin").unlink()
+    (work / "set_01" / "folder_001").rmdir()
+    assert times == []
+    link = work / "a link"
+    _link(root / "output", link)
+    del times[:]                                            # making the link forgets, as it must
+    try:
+        assert real_state.Guard({root})._hits("open", (str(link / "run_1" / "scene.bin"), "w", 0))
+        assert times == []
+    finally:
+        _unlink(link)
+    assert times == [1]
+    link.mkdir()                                            # a plain folder at the link's name: resolved again
+    assert not real_state.Guard({root})._hits("open", (str(link / "run_1" / "scene.bin"), "w", 0))
+    # a link inside a tree that is removed whole (outside Windows it is unlinked relative to an open directory)
+    inner = work / "set_02" / "an inner link"
+    _link(root / "output", inner)
+    assert real_state.Guard({root})._hits("open", (str(inner / "run_1" / "scene.bin"), "w", 0))
+    del times[:]
+    shutil.rmtree(work / "set_02")
+    assert times == [1]
+    assert (root / "output" / "run_1").is_dir()             # the link went, not what it named
+    shutil.rmtree(work)
+    assert times == [1]
+
+
+def _from_a_frame_with_a_relative_name(act):
+    """`act` called from a frame whose file name is relative, as code run by exec or runpy is ("<string>")."""
+    scope = {"act": act}
+    exec(compile("def run():\n    return act()\n", "<string>", "exec"), scope)   # noqa: S102
+    return scope["run"]
+
+
+def test_a_refusal_is_the_refusal_also_when_the_working_folder_is_gone(tmp_path, monkeypatch):
+    """Outside Windows os.path.abspath of a relative name asks os.getcwd, which raises FileNotFoundError once the
+    working folder has been removed (a test that works in a temporary folder and leaves it). The hook made a
+    relative frame name absolute to say where a refusal came from: the act was stopped, by a FileNotFoundError
+    that nothing recorded and that code passing over a missing file lets through. Simulated the same way on every
+    system: a relative name cannot be made absolute."""
+    root = tmp_path / "root"
+    clip = root / "output" / "run_1" / "scene_01.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"a scene clip")
+    owned = tmp_path / "checkout"
+    owned.mkdir()
+    shipped = owned / "shipped.json"
+    shipped.write_text("{}", encoding="utf-8")
+    state = real_state.Guard({root})
+    tracked = tracked_writes.Guard({tracked_writes._norm(shipped)}, root=owned)
+    assert state._hits("os.remove", (str(clip), -1))        # resolved while the working folder is there
+    absolute = os.path.abspath
+
+    def gone(*_):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    def abspath(path):
+        return absolute(path) if os.path.isabs(os.fsdecode(path)) else gone()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "getcwd", gone)
+        patch.setattr(os.path, "abspath", abspath)
+        for guard, refusal, event, args, said in (
+                (state, real_state.RealStateRefused, "os.remove", (str(clip), -1), "os.remove output/run_1/"),
+                (tracked, tracked_writes.TrackedWriteRefused, "open", (str(shipped), "w", 0), "open shipped.json")):
+            with pytest.raises(refusal):
+                _from_a_frame_with_a_relative_name(lambda guard=guard, event=event, args=args:
+                                                   guard.hook(event, args))()
+            found = guard.take()
+            assert len(found) == 1 and found[0].startswith(said), found
+        # a relative path cannot be placed there: it is no hit, and no error either
+        assert real_state._norm("scene.bin") is None and tracked_writes._norm("scene.bin") is None
+        assert real_state._folders.seen("work") is False
+        state.hook("os.remove", ("scene.bin", -1))
+        state.hook("os.rename", (str(tmp_path / "a.bin"), "b.bin", -1, -1))
+        tracked.hook("open", ("scene.bin", "w", 0))
+        assert state.take() == [] and tracked.take() == []
+    assert clip.read_bytes() == b"a scene clip" and shipped.read_text(encoding="utf-8") == "{}"

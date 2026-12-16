@@ -48,8 +48,8 @@ Paths are compared resolved (a junction, an 8.3 short name or an extended-length
 A guarded folder that is itself a link out of the root (output/ as a junction to another volume) is guarded
 where it resolves to: its contents are known by the guarded name whichever way they are reached (Guard._links).
 A folder's resolution is kept (_Folders) and forgotten when a link is made in this process, a folder is moved
-onto a name resolved before, or such a name is removed, so a folder that was plain and is a junction later (or
-was a link and is plain later) is resolved again; a link made by a child process is outside that, as the child's
+onto a name resolved before, or a link is removed, so a folder that was plain and is a junction later (or was a
+link and is plain later) is resolved again; a link made by a child process is outside that, as the child's
 writes are.
 Not recognised: a path given by a UNC loopback name of the same disk (the share localhost/C$, written with
 backslashes). It resolves to itself, so a removal through it is neither refused nor recorded; nothing is built
@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import sys
 import threading
 import traceback
@@ -89,8 +90,11 @@ TREE_EVENTS = frozenset({"shutil.rmtree", "os.rmdir", "os.mkdir", "os.symlink", 
 # A link made, and a path moved: after either, a name resolved before can resolve elsewhere (_Folders).
 LINK_EVENTS = frozenset({"os.symlink", "_winapi.CreateJunction"})
 MOVE_EVENTS = frozenset({"os.rename", "os.replace", "shutil.move"})
-# A name removed: when it was a link, what is made there next (a plain folder) resolves to itself again.
-GONE_EVENTS = frozenset({"os.rmdir", "os.remove", "shutil.rmtree"})
+# A name removed: when it was a link, what is made there next (a plain folder) resolves to itself again. Only a
+# link's removal counts (_a_link_goes): every other removal would forget all that is kept, and removing a folder's
+# files has just resolved the folder. shutil.rmtree is not among them: it refuses a link at its top and removes
+# the links inside through these two.
+GONE_EVENTS = frozenset({"os.rmdir", "os.remove"})
 # Set to this checkout's absolute path, the session's comparison reports a change and does not fail the run: for a
 # development checkout whose own bot is running. Any other value does nothing. The per-test refusals stay on.
 BESIDE_A_BOT = "RELIC_TESTS_BESIDE_A_RUNNING_BOT"
@@ -141,7 +145,7 @@ class _Folders:
         """Whether `path` names a folder resolved before, or a folder above one."""
         try:
             return os.path.normcase(os.path.abspath(_plain(os.fsdecode(path)))) in self.above
-        except (TypeError, ValueError):
+        except (OSError, TypeError, ValueError):
             return False
 
     def forget(self) -> None:
@@ -150,6 +154,25 @@ class _Folders:
 
 
 _folders = _Folders()
+
+
+def _a_link_goes(args: tuple) -> bool:
+    """Whether the name an os.rmdir or os.remove is about to remove is itself a link (a symbolic link, a junction):
+    asked of the name before the act. By its path, only when the name was resolved before (a link nothing was
+    reached through leaves nothing kept); relative to an open directory (shutil.rmtree outside Windows unlinks a
+    link inside a tree that way), of that directory. A name that cannot be asked is not a link: never an error
+    out of the hook."""
+    if not args:
+        return False
+    relative_to = args[1] if len(args) > 1 and isinstance(args[1], int) and args[1] >= 0 else None
+    if relative_to is None and not _folders.seen(args[0]):
+        return False
+    try:
+        found = os.lstat(args[0]) if relative_to is None else os.lstat(args[0], dir_fd=relative_to)
+    except (OSError, TypeError, ValueError, NotImplementedError):
+        return False
+    return stat.S_ISLNK(found.st_mode) or bool(
+        getattr(found, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _real_folder(folder: str) -> str:
@@ -163,9 +186,20 @@ def _norm(path) -> str | None:
         return None
     try:
         folder, name = os.path.split(os.path.abspath(_plain(os.fsdecode(path))))
-    except (TypeError, ValueError):
+    except (OSError, TypeError, ValueError):   # OSError: a relative name where the working folder has been removed
         return None
     return os.path.join(_real_folder(folder), os.path.normcase(name)) if name else _real_folder(folder)
+
+
+def _in_this_checkout(filename: str) -> bool:
+    """Whether a stack frame's file is this checkout's. A relative name ("<string>", "<frozen runpy>") is asked of
+    the working folder, which a test may have removed (os.getcwd fails then, outside Windows): by its raw name
+    then. Saying where a refusal came from never raises in the refusal's place."""
+    try:
+        filename = os.path.abspath(filename)
+    except (OSError, TypeError, ValueError):
+        pass
+    return os.path.normcase(filename).startswith(_HERE)
 
 
 def _could_be_guarded(path) -> bool:
@@ -325,14 +359,13 @@ class Guard:
             finally:
                 # The event comes before the act: forgotten here, the names are resolved again after it
                 if event in LINK_EVENTS or (event in MOVE_EVENTS and len(args) > 1 and self._moved_onto(args[1])) \
-                        or (event in GONE_EVENTS and args and _folders.seen(args[0])):
+                        or (event in GONE_EVENTS and _a_link_goes(args)):
                     _folders.forget()
                     self._linked = None
             if not hit:
                 return
             stack = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack()[:-2]
-                     if not f.filename.endswith("real_state.py")
-                     and os.path.normcase(os.path.abspath(f.filename)).startswith(_HERE)]
+                     if not f.filename.endswith("real_state.py") and _in_this_checkout(f.filename)]
             rel = [self._inner(p) or p for p in hit]
             with self._lock:
                 self.found.append(f"{event} {', '.join(rel)} <- {' <- '.join(reversed(stack[-6:]))}")
@@ -348,7 +381,7 @@ class Guard:
             return True
         try:
             return os.path.normcase(os.path.abspath(_plain(os.fsdecode(path)))) in (self._linked or ((), (), ()))[2]
-        except (TypeError, ValueError):
+        except (OSError, TypeError, ValueError):
             return False
 
     def take(self) -> list[str]:

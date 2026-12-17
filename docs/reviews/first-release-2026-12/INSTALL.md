@@ -417,7 +417,9 @@ Disk inside the window: the stage and the second worktree (1.5 GB) are already c
 adds 30 packages to production's environment and raises five (the release's packages alone take 0.9 GB installed,
 measured on the workstation; the old ones they replace are freed). The suite's temporary files go to
 `%TEMP%\pytest-of-<user>`: **3.9 GB for one full run, measured in the rehearsal**. So the window itself needs
-about 5 GB free at step 9, and step 4 asks for 8. The VM had 18.9 GB free before the first rehearsal and 11.3 GB
+about 5 GB free at step 9, and step 4 asks for 8 (not enough by itself: shadow copies of the drive took a further
+9 GB in the second window; section 14, "The second and third windows"). The VM had 18.9 GB free before the first
+rehearsal and 11.3 GB
 after it, with the 6.7 GB rehearsal folder still there: remove the rehearsal folders before the window (section
 1), which returns that space. pytest keeps the last three runs there
 and removes older ones only when a new run starts, so after a failed window delete that folder before the next
@@ -2187,6 +2189,61 @@ database and the `.env` copy, and compared afterwards.
   (`pipeline.log`, 16 December 09:15 UTC).
 - **Not the same as the window:** the rehearsal ran beside an older copy of `.env` (the suite reads neither, and
   says so in its settings line), in its own virtual environment, and under the daily account.
+
+### The second and third windows (2026-12-17): a full disk, then the release installed
+
+**The second window failed on a full disk.** It was opened on `c6c084f2` at 06:15 UTC. Steps 9 to 11a ran as
+written (591 files set aside, step 10 clean, the database copied). The suite was clean at 60% (08:05 UTC); at
+08:58 it stood at 77% with 11 failed and 12 errors, the first of them at 66%, and the drive had 0.26 GB free of the
+13.0 GB it had at 06:17 (7 MB at 09:02). A failed test means a roll-back whatever comes after, and the roll-back
+itself needs room, so with the operator's word the lander freed 2.85 GB (the rehearsal's virtual environment and
+its copies of `cache\` and `tools\`) and stopped the suite's own processes at 09:04. The update went back to
+`<previous-commit>` by itself (`ready <previous-commit>`, `update: exit 1`) and the promotion restarted the old
+version at 09:05. Production was stopped for 2 h 50 min. Section 9, "The update failed", was followed: 591 files
+back with every hash checked, production's 51 files back, the four old package versions read back, 0 usage rows.
+Of 3,156 files under `output\`, `assets\` and `data\music\`, none was gone or new and five had changed, all five
+files the update's checkout rewrites. The suite was stopped before its report, so **which tests failed is not
+recorded**; that the full disk failed them is an inference.
+
+**What filled the disk.** Measured afterwards:
+
+| Candidate | Reading | Verdict |
+|---|---|---|
+| Files created or written during the window | 3.7 GB under the profile, 3.4 GB of it the suite's temporary files; elsewhere only the event logs, which are of fixed size | Accounts for 3.7 of the 13 GB |
+| The page file | 12.3 GB allocated since the boot of 14 December; peak use since then 2.2 GB (elevated read) | Ruled out: it did not grow, and memory was never short (32 GB, fixed) |
+| Shadow copies of `C:` | 8.48 GB used, 8.96 GB allocated, 9.86 GB at most (10% of the drive); four snapshots, taken at 07:00 and 19:00 UTC; the one of 07:00 fell 43 minutes into the window | The only consumer of that size left |
+
+About 9.3 GB of the 13 GB is in no file, and shadow-copy storage is what remains: after a snapshot every block the
+suite overwrites is first copied there. This is by elimination; nobody read the storage before the second window.
+It fits the rehearsal, which ran between two snapshots (21:56 to 05:14 UTC) and used 4.6 GB, and it fits the third
+window below.
+
+**The third window installed the release.** Before it the stopped suite's temporary folders (3.4 GB) and the
+rehearsal tree (6.5 GB, with the operator's word) were removed: 13.1 GB free, and no rehearsal can run on the VM as
+it is. The elevated check read the shadow storage first (8.53 GB used, 8.96 GB allocated). The window was opened at
+09:31 UTC, between the snapshots of 07:00 and 19:00.
+
+| Step | Result |
+|---|---|
+| 9 | `Pipeline stopped.` 09:31:22 UTC |
+| Set aside, 10 | 591 files aside, 0 not as in the manifest; 0 tracked files modified, 85 files under `data\host`, 51 originals kept, 0 collisions |
+| 11a | The first start refused itself: `PIP_NO_INDEX` and `PIP_FIND_LINKS` were still set in the session from the second window (step 11b removes only `PYTEST_ADDOPTS`). Nothing had been created. Cleared, started again: database copied, integrity ok, 45 runs, 20 bookings |
+| 11b | **`16167 passed, 37 skipped, 2 xfailed` in 7:25:34**, `ready c6c084f2...` at 16:58:29 UTC, `update: exit 0`; no "REAL STATE CHANGED" line |
+| Disk | 12.7 GB free after the checkout and the packages, 7.5 GB at the lowest (read every 10 minutes) |
+| 12 | The new worker's first log line at 16:58:48 UTC; stopped for 7 h 27 min in all. The elevated window's own lines (`new worker recorded`, the probe) are the operator's to read |
+| Section 7 | Health check exit 0, `Overall: READY` (Azure Speech still rejects its key: a note on this version); 0 usage rows; 0 files written that git does not track; version `c6c084f2`, 0 tracked files modified; all 51 files under `data\host`; `scheduler_paused` true; integrity ok; no pending approval, no open booking; the start-up log 72 lines with no traceback, error or warning; `recheck_pd_bases.py` exit 0 with `Checked 0` (no stored record of that kind) |
+| First start | As rehearsed: topics 30 to 39 (15 queued), five new tables, 88 ledger rows, music records for 34 earlier runs |
+| Files back | The archive folder (569 files) and the 16 `.picture_text.json` back with every hash checked; the six leftovers stay in `$HOME\relic-stage\kept` |
+
+**What a later window does differently** (each line overrides the step it names).
+
+| Step | Difference |
+|---|---|
+| Section 3, step 4 | Free space is not judged by the suite's files alone. The elevated check of step 8 also runs `vssadmin list shadowstorage` and `vssadmin list shadows`: what the storage may still take (its maximum less what is allocated) comes off the free space, and the window is opened just after a snapshot so that none falls inside it. 13 GB free was not enough with a snapshot inside the window; 13 GB with 0.9 GB left to the storage and no snapshot inside left 7.5 GB. |
+| Step 11a | In a session that ran step 11 before, clear the two `PIP_` variables first (`Remove-Item Env:PIP_NO_INDEX, Env:PIP_FIND_LINKS`). |
+| Step 11b | `PYTEST_ADDOPTS` also carries `-vv`: with the script's `-q` the suite then prints each test's name and result as it finishes, so a failure is named even when the run is stopped before its report. The tests that start a pytest of their own pass with it (144 passed on the workstation), and the third window ran with it. |
+| Step 11c | Free space is read every 10 minutes beside the progress, with a floor (5 GB) at which the lander looks at once. |
+| Section 9 | The suite's temporary folder on this VM is `%TEMP%\pytest-of-unknown`, not `pytest-of-<user>`. After a stopped or failed suite remove the folders of that run before the next attempt (3.4 GB after the second window). |
 
 ### Round 5 (2026-12-12): the third fixes review, and what the suite wrote
 

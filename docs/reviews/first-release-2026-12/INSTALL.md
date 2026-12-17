@@ -2154,8 +2154,39 @@ never a missed write).
 | Steps 8, 9, 12, elevated window | The elevated window runs as another account than the SSH session: `$HOME` there is not the daily account's profile. Every path in a line pasted there is written whole (`<operator-home>\...`). |
 | Step 7 | Files git reports that no list holds (162 on the day: an archive folder of 569 files, 16 `.picture_text.json`, six leftovers) are set aside before step 10 with a manifest of hashes and put back after the install (the archive and the photo-check files) or left aside (the leftovers), as the lander did by hand in the first window. |
 | Step 10 | `files git still reports` is the count of `data\host` (corrected above). |
-| Step 11, the whole window | The workstation that holds the SSH session must not sleep: the session ends with it, and with it the record of the run. Keep it on mains power with sleep off for the eight hours. |
+| Step 11, the whole window | The workstation that holds the SSH session is also the machine that hosts the VM, and on a loss of mains it goes to standby within three minutes and then hibernates, by design. The suite is then frozen with the VM and continues when mains is back (the rehearsal of 15 December took 23.5 hours that way), but the SSH session is lost and production stays stopped for all that time. Open the window only with the workstation on mains, and if the session is lost read the System log (`Kernel-Power` 105, 506, 42) first. A session that is opened again has none of the old one's environment: set the library path of the row above again before any line that starts Python. |
 | Step 8 | The managed backup had made no snapshot since 31 October on the day of the first window. The condition "a verified backup from after the last change" was not met then; it is the operator's to meet before the second. |
+
+### The rehearsal in a copy of production's tree (2026-12-15 to 17): passed on the final commit
+
+The rehearsal tree was given what production's tree holds at step 11 (see "The first window", the table's first
+row): 2,677 files of `output\` (4.7 GB), production's `assets\`, `cache\`, music audio and fonts, `data\host` as
+step 10 left it (85 files), and the copy of the database from the first window. Production was only read. Before
+each run every file under `output\`, `assets\`, `data\music\`, `data\host` and `fonts\` was hashed, with the
+database and the `.env` copy, and compared afterwards.
+
+| Run | Commit | Result | Compared afterwards |
+|---|---|---|---|
+| 7 | `ac02fe27` (round 10) | `4 failed, 16156 passed, 33 skipped, 2 xfailed` in 7:16:07 | 3,246 files: 0 gone, 0 new, 0 changed; database and `.env` copy unchanged |
+| 8b | `116a82ce` (rounds 10 to 14 and these notes) | **`16167 passed, 37 skipped, 2 xfailed` in 7:18:26, exit 0** | 3,243 files: 0 gone, 0 new, 0 changed; database and `.env` copy unchanged; no "REAL STATE CHANGED" line |
+
+- **Run 7's four failures were the copy's, not the release's.** The copy step had brought in four files that
+  production's old commit tracks and the release deletes (a LUT, a duplicate corrections file, a font and its
+  licence); four tests assert they are gone. On production the update's checkout removes them, and the same four
+  tests passed in the first window. The copy now leaves out every file the old commit tracks and the release does
+  not, and `git status` in the rehearsal tree is empty. A first start of run 8 was stopped after eight minutes: the
+  new SSH session had no FriBiDi on its path (`raqm False`). Run 8b refuses to start unless `raqm` is `True`.
+- **The three tests that failed in the window** ran against the same real files that failed them there (22 music
+  tracks under `data\music\`, the Richat photo): the cost test passed, and the two chapter-count tests are the two
+  `xfailed`, as round 10 decided.
+- **The 37 skips** are the 33 of run 7 and four tests of rounds 11 to 13 about folders reached through a link, which
+  skip on this VM with "this session cannot follow a link it made" (the behaviour round 9 found: no file is
+  reachable through such a link there). They run on CI's Windows job and on the workstation.
+- **Production during the runs:** `HEAD` unchanged, scheduler paused, `output\`, `assets\` and music unchanged by
+  size and time over run 8b; over run 7 five files under `assets\` were rewritten by production's own photo fetch
+  (`pipeline.log`, 16 December 09:15 UTC).
+- **Not the same as the window:** the rehearsal ran beside an older copy of `.env` (the suite reads neither, and
+  says so in its settings line), in its own virtual environment, and under the daily account.
 
 ### Round 5 (2026-12-12): the third fixes review, and what the suite wrote
 

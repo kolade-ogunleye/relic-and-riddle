@@ -127,3 +127,49 @@ def test_the_photo_screens_name_the_photos_held_back(tmp_path):
     assert "To review" not in listing   # a review cannot clear them
     caption = control.review_caption(tmp_path / "t")
     assert "13 held back for rights (author unknown): a video may not use them." in caption
+
+
+# ---------------------------------------------------------------- review of f050d99b
+def _topics(tmp_path, ids):
+    import json
+
+    from src.db import PipelineDatabase
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": i, "title": i.title(), "hook": "h",
+                                            "location": {"name": "L", "country": "C"}} for i in ids]}),
+                    encoding="utf-8")
+    return PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+
+
+def test_an_unreviewed_set_with_enough_clean_photos_still_waits_for_review_on_every_screen(tmp_path):
+    from src import control
+    assets = tmp_path / "assets"
+    save_pool(assets / "ok", [commons(i) for i in range(1, 11)] + [unknown_author(11)], reviewed=False)
+    save_pool(assets / "held", [unknown_author(i) for i in range(1, 11)], reviewed=False)
+    db = _topics(tmp_path, ["ok", "held"])
+    listing = control.images_text(assets, db)
+    review_part, _, short_part = listing.partition("Short of")
+    assert "Ok" in review_part and "Ok" not in short_part
+    assert "Held" in short_part and "10 held back for rights (author unknown)" in short_part
+    handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=assets)
+    queue = handler("queue", "all")
+    queue = queue[0] if isinstance(queue, tuple) else queue
+    assert "🟡 Needs image review" in queue
+    assert "🟠 Short of usable photos (0 of 9) · 10 held back for rights" in queue
+    picker, _ = handler("reviewpick", "0")
+    marks = {line.split(" · ")[1]: line[0] for line in picker.splitlines() if " · " in line and "#" in line}
+    assert marks == {"Ok": "⚠", "Held": "⛔"}
+
+
+def test_the_fetch_target_counts_only_unchecked_photos_whose_rights_verify(tmp_path, monkeypatch):
+    gapped = [unknown_author(i) | {"vision_review": None} for i in range(1, 21)]
+    r = image_review.readiness(gapped)
+    assert r["unchecked"] == 20 and r["unchecked_usable"] == 0
+    save_pool(tmp_path / "t", gapped, reviewed=False)
+    ap = pipeline()
+    targets = []
+    monkeypatch.setattr(ap, "_fetch", lambda tid, assets, target=None: targets.append(target) or True)
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": "held", "kept": 0})
+    monkeypatch.setattr(image_review, "screen_unchecked", lambda *a, **k: 0)
+    assert not ap.ensure_pool({"id": "t"}, tmp_path)
+    assert targets[0] == image_review.MAX_PHOTOS   # 20 + 2 x 9 missing, capped (it was 20: none counted missing)

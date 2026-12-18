@@ -57,8 +57,9 @@ def test_only_review_dropped_photos_on_this_host_are_offered(pictures):
     command = _restore_command(pictures)
     assert command.startswith("/photos ") and " restore @" in command
     caption = sent[-1][1]
-    assert "Dropped photos" in caption and "1 tile-9.png" in caption and "a different site" in caption
-    assert "blurred" in caption and "tile-11.png" not in caption
+    assert "Dropped photos" in caption and "photo 1, Tile 9: a different site" in caption
+    assert "photo 2, Tile 10: blurred" in caption and "Tile 11" not in caption
+    assert ".png" not in caption   # photos are named by sheet number and title, never by file
     assert not (directory / "dropped_sheet.jpg").exists()   # the set's own sheet and digest are untouched
 
 
@@ -111,3 +112,19 @@ def test_the_sheet_button_opens_the_dropped_photos_through_the_bot(pictures, db,
     assert "Dropped photos" in sent[-1][1]
     assert any(" restore @" in b.get("copy_text", {}).get("text", "") for r in sent[-1][2] for b in r)
     assert not any(directory.glob("dropped_sheet*"))
+
+
+def test_restoring_a_photo_held_back_for_rights_says_so(pictures):
+    directory, handler, sent = pictures
+    record = credits.load_credits(directory, include_missing=True)
+    record["rejected_by_review"][1]["artist"] = "Unknown"   # tile 10
+    credits.save_credits(directory, record)
+    command = _restore_command(pictures)
+    assert "photo 2, Tile 10: blurred · held back for rights: author unknown" in sent[-1][1]
+    assert "photo 1, Tile 9: a different site\n" in sent[-1][1] + "\n"   # a clean one carries no mark
+    reply, _ = handler("photos", command.split(" ", 1)[1] + "2")
+    assert "Restored 1 photo to the set, kept by you." in reply
+    assert "Held back for rights, so a video may not use it: photo 2, Tile 10 (author unknown)." in reply
+    back = next(r for r in credits.load_credits(directory)["images"] if r["file"] == "tile-10.png")
+    assert back["operator_keep"] is True and image_review.tier(back) == "kept"
+    assert image_review.readiness([back])["rights_held"] == {"author unknown": 1}

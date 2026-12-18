@@ -254,7 +254,9 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     """How a pool stands against the video's rule (usable_photos >= need). `ready`: approved and enough
     usable now. `pending`: approved, short now, but its unchecked photos (screened at run start) could make
     up the difference. `short`: how many usable photos are missing. `rights_held`: the photos that would count
-    but for their rights, by reason (they never count: the release would hold the video)."""
+    but for their rights, by reason (they never count: the release would hold the video). `unchecked_usable`: the
+    unchecked photos whose rights would verify. `rights_short`: photos are held back for rights and the set is short
+    even if every such unchecked photo passes (a review cannot make it ready)."""
     from .credits import rights_gap
     counts = {t: 0 for t in TIER_LABELS}
     for im in images:
@@ -263,9 +265,10 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     reviewed = reviewed is True   # an approval is a real true, never a damaged value's truthiness
     ready = reviewed and usable >= need
     unchecked = sum(1 for im in images if tier(im) == "unchecked" and not rights_gap(im))
+    held = rights_held_back(images, context_max)
     return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
             "ready": ready, "pending": reviewed and not ready and usable + unchecked >= need,
-            "rights_held": rights_held_back(images, context_max)}
+            "rights_held": held, "unchecked_usable": unchecked, "rights_short": bool(held) and usable + unchecked < need}
 
 
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:

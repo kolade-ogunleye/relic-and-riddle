@@ -2306,6 +2306,8 @@ def restore_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
         if not numbers or any(not 1 <= n <= len(rows) for n in numbers):
             raise ValueError(f"Numbers must be between 1 and {len(rows)}.")
         chosen = {rows[n - 1]["file"] for n in numbers}
+        held = [f"{dropped_name(n, rows[n - 1])} ({rights_gap(rows[n - 1])})"
+                for n in sorted(set(numbers)) if rights_gap(rows[n - 1])]
         credits = load_credits(topic_dir, include_missing=True)
         back = {}
         for row in credits.get("rejected_by_review") or []:
@@ -2321,4 +2323,12 @@ def restore_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
         images = _present_images(topic_dir, credits["images"])
         count = len(back)
         return (f"Restored {count} photo{'s' if count != 1 else ''} to the set, kept by you. "
+                + (f"Held back for rights, so a video may not use {'it' if len(held) == 1 else 'them'}: "
+                   + "; ".join(held) + ". " if held else "")
                 + readiness_text(images) + "." + _refresh_photo_sheet(topic_dir, images))
+
+
+def dropped_name(number: int, row: dict[str, Any]) -> str:
+    """A photo on the dropped photos' sheet as the operator knows it: "photo 2, <title>", never its file name."""
+    title = str(row.get("title") or "").removeprefix("File:").rsplit(".", 1)[0]
+    return f"photo {number}, {title}" if title else f"photo {number}"

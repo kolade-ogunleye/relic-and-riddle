@@ -397,7 +397,7 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         # as approved here and failed at run start (production 2026-10-28).
         if r["ready"] or r["pending"]:
             approved += 1
-        elif reviewed or r["rights_held"]:   # photos held back for rights: a review cannot make them usable
+        elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
             from .image_review import rights_held_text
             held = rights_held_text(r["rights_held"])
             short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {held}" if held else ""))
@@ -2997,7 +2997,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     if r["pending"]:
                         return f"🟢 Ready to render · {r['unchecked']} photos get their check first"
                     held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
-                    if cr.get("reviewed") or held:
+                    if cr.get("reviewed") or r["rights_short"]:
                         return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
                                 + (f" · {held} held back for rights" if held else ""))
                     elif imgs:
@@ -4293,7 +4293,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 elif status[0]:
                     count, reviewed, r = status   # the video's count (2026-10-28)
                     mark = ("✅" if r["ready"] or r["pending"] else
-                            "⛔" if reviewed or count < MIN_SCENE_IMAGES or r["rights_held"] else "⚠️")
+                            "⛔" if reviewed or count < MIN_SCENE_IMAGES or r["rights_short"] else "⚠️")
                     sets.append((serial, t, count, mark))
             back = [[{"text": "← Pictures", "callback_data": "cimages:"}], [HOME]]
             if not sets:
@@ -4368,7 +4368,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not rows:
                 return "No photos dropped by the automatic review can be put back in this set." + title, back
             revision = dropped_revision(topic_dir, rows)
-            listed = [f"{n} {row['file']}: {(row.get('vision_review') or {}).get('reason') or 'no reason recorded'}"
+            from .credits import dropped_name, rights_gap
+            listed = [f"{dropped_name(n, row)}: "
+                      + ((row.get("vision_review") or {}).get("reason") or "no reason recorded")
+                      + (f" · held back for rights: {rights_gap(row)}" if rights_gap(row) else "")
                       for n, row in enumerate(rows, 1)]
             caption = (f"🖼 <b>Dropped photos</b> · {len(rows)}{title}\n<i>The automatic review dropped these. Copy the "
                        "restore command and add the tile numbers: each comes back as kept by you.</i>\n"

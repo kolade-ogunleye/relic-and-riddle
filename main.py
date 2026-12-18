@@ -3686,16 +3686,17 @@ class PipelineCoordinator:
             from src.script_engine import share_prompt, with_share_line
             share = share_prompt(payload)
             if payload.get("caption"):
-                payload["caption"] = with_share_line(payload["caption"], share)
+                # The caption's credits are the pipeline's own (the line below, and the render's). A regeneration
+                # starts from the last render's payload, whose credit lines generate_script hands back with the new
+                # copy (credits.restore_attribution): kept, they were counted beside the new credit line, and a
+                # caption of 2,016 characters came back at 2,319 (production, 2026-12-18). A revision of a verified
+                # script (the line-picture rewording) likewise carries the credit line already (Derinkuyu 2026-10-29).
+                from src.credits import split_attribution
+                payload["caption"] = with_share_line(split_attribution(payload["caption"])[0], share)
             if payload.get("carousel_caption"):
                 payload["carousel_caption"] = with_share_line(payload["carousel_caption"], share)
             credit = caption_credit_line(load_credits(ASSETS_DIR / tid))
-            if credit:  # CC BY images must be attributed where the work is shared
-                # The credit line replaces any earlier one (beat_images.credit_caption). A revision of a verified
-                # script (the line-picture rewording) starts from a caption that already carries it: appended
-                # again, the two blocks took an unchanged caption past 2,200 characters and the rewording of
-                # three narration lines was refused for it (production Derinkuyu, 2026-10-29).
-                payload["caption"] = beat_images.credit_caption(payload["caption"], {"images": []}, [])
+            if credit:  # CC BY images must be attributed where the work is shared (the only credit block above)
                 payload["caption"] = f"{payload['caption']}\n\n{credit}"
                 if len(payload["caption"]) > 2200:
                     passed, notes = False, "Caption plus image credits exceeds Instagram's 2,200 characters."

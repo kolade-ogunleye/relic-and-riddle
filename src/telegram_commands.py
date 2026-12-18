@@ -22,7 +22,8 @@ GROUPS = {
         ("ideas", "Topic ideas · research · waiting · unesco"),
     ],
     "Pictures and media": [
-        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · [Use the sheet to keep or drop photos.]"),
+        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · 4 restore · [Use the sheet to keep or drop photos. "
+                   "Restore puts back photos the automatic review dropped.]"),
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
         ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "
@@ -46,7 +47,8 @@ GROUPS = {
 # Telegram's own first command (sent when the chat is opened) is the Dashboard. No other aliases: the older
 # names were removed on 2026-10-25 (operator: no retired command should still be mentioned or half-work).
 ALIASES = {"start": "dashboard"}
-PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep", "upload": "upload"}
+PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep", "upload": "upload",
+               "restore": "restore"}
 
 
 def menu():
@@ -122,7 +124,8 @@ def normalise_command(command, args):
         if first in PHOTO_VERBS:  # /photos review 4
             return PHOTO_VERBS[first], rest
         if len(words) > 1 and words[1].lower() in PHOTO_VERBS:  # /photos 4 review · /photos 4 keep 2 7
-            return PHOTO_VERBS[words[1].lower()], " ".join([words[0]] + words[2:]) if words[1].lower() in ("keep", "drop", "unkeep") else words[0]
+            verb = words[1].lower()
+            return PHOTO_VERBS[verb], " ".join([words[0]] + words[2:]) if verb in ("keep", "drop", "unkeep", "restore") else words[0]
         return "image", words[0]
     elif command == "ideas":
         if first in ("research", "waiting", "unesco"):

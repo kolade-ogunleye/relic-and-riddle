@@ -34,6 +34,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "npqueueask": ("↩️", "Back to queue", "cposts:"),
     "cimages": ("🖼", "Pictures", HOME_CB), "imagepick": ("🖼", "Photo sets", "cimages:"),
     "imagehelp": ("🖼", "Topic pictures", "imagepick:0"), "review": ("🖼", "Photo set", "imagepick:0"),
+    "restore": ("🖼", "Dropped photos", "imagepick:0"),
     "reviewpick": ("🖼", "Photo sets", "cimages:"), "upload": ("📎", "Upload", "cimages:"),
     "ccov": ("🎨", "Covers", "cimages:"), "covers": ("🎨", "Covers", "cimages:"),
     "cmusic": ("🎵", "Music", HOME_CB), "musicmenu": ("🎵", "Music", HOME_CB), "mfmenu": ("🎵", "Find music", "cmusic:"),
@@ -100,7 +101,7 @@ SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
 NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
-                  "edit", "upload", "review", "pickbump", "pickdrop", "mreview", "mfmenu",
+                  "edit", "upload", "review", "restore", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno"}
 TRAIL_LIMIT = 12

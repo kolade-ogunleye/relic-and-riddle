@@ -397,8 +397,10 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         # as approved here and failed at run start (production 2026-10-28).
         if r["ready"] or r["pending"]:
             approved += 1
-        elif reviewed:
-            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable")
+        elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
+            from .image_review import rights_held_text
+            held = rights_held_text(r["rights_held"])
+            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {held}" if held else ""))
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
         else:
@@ -488,6 +490,10 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
     lines.append(f"A video can use {usable} of them: " + (
         f"{strong} Topic or Kept photo{'s' if strong != 1 else ''}, plus up to {CONTEXT_SHOTS_MAX} Context ones."
         if strong else f"no Topic or Kept photo yet, so only up to {CONTEXT_SHOTS_MAX} Context ones."))
+    if r["rights_held"]:   # the release would hold a video that shows one (production 2026-12-18)
+        from .image_review import rights_held_text
+        lines.append(html.escape(rights_held_text(r["rights_held"])) + ": a video may not use them. "
+                     "Upload or fetch photos whose author and licence are recorded.")
     # The count the run checks, and what is short (production 2026-10-28: "2 Topic, 4 Context" failed at start).
     lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
                  + html.escape(readiness_text(images)) + ".")
@@ -2990,8 +2996,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         return "🟢 Ready to render"
                     if r["pending"]:
                         return f"🟢 Ready to render · {r['unchecked']} photos get their check first"
-                    if cr.get("reviewed"):
-                        return f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+                    held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
+                    if cr.get("reviewed") or r["rights_short"]:
+                        return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
+                                + (f" · {held} held back for rights" if held else ""))
                     elif imgs:
                         return "🟡 Needs image review"
             except Exception:
@@ -3307,6 +3315,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         undos = available_photo_drops(topic_dir)
         if undos:
             buttons.append([photo_undo_button(ref, undos[0])])   # the newest Drop first
+        from .credits import review_dropped
+        dropped = len(review_dropped(topic_dir))
+        if dropped:   # row A3: the photos the automatic review dropped can be put back
+            buttons.append([{"text": f"♻️ Dropped by review ({dropped})", "callback_data": f"restore:{ref}"}])
         caption += replaced_sheet_line(topic_dir)
         sent = send_photo(topic_dir / CONTACT_SHEET, caption, [*buttons, [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}], [HOME]])
         if sent:
@@ -4280,7 +4292,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     sets.append((serial, t, None, "⚠️"))
                 elif status[0]:
                     count, reviewed, r = status   # the video's count (2026-10-28)
-                    mark = "✅" if r["ready"] or r["pending"] else "⛔" if reviewed or count < MIN_SCENE_IMAGES else "⚠️"
+                    mark = ("✅" if r["ready"] or r["pending"] else
+                            "⛔" if reviewed or count < MIN_SCENE_IMAGES or r["rights_short"] else "⚠️")
                     sets.append((serial, t, count, mark))
             back = [[{"text": "← Pictures", "callback_data": "cimages:"}], [HOME]]
             if not sets:
@@ -4332,6 +4345,46 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if revision in available_photo_drops(topic_dir):
                 back.insert(0, [photo_undo_button(ref, revision)])
             return html.escape(msg) + f"\n<b>{html.escape(set_title(topic_dir))}</b>", back
+        if command == "restore":   # the photos the automatic review dropped, back as kept by you (row A3)
+            from .credits import dropped_revision, restore_images, review_dropped
+            parts = args.split()
+            if not parts:
+                return ("<b>Dropped photos</b>\n\nOpen a photo set and tap its Dropped by review button.",
+                        [[{"text": "🖼 Photo sets", "callback_data": "imagepick:0"}], [HOME]])
+            topic_dir = _resolve_topic_dir(parts[0], assets_dir, db=db)
+            ref = topic_ref(topic_dir.name)
+            title = f"\n<b>{html.escape(set_title(topic_dir))}</b>"
+            back = [[{"text": "Open current set", "callback_data": f"review:{ref}"}], [HOME]]
+            if len(parts) > 1:
+                revision, nums = parts[1].removeprefix("@"), parts[2:]
+                if not parts[1].startswith("@") or not nums or not all(n.isdecimal() for n in nums):
+                    return "Copy the restore command from the dropped photos' sheet and add the tile numbers." + title, back
+                try:
+                    msg = restore_images(topic_dir, [int(n) for n in nums], revision)
+                except ValueError as refused:   # a changed list (StalePhotoSelection), a busy set, a wrong number
+                    msg = str(refused)
+                return html.escape(msg) + title, back
+            rows = review_dropped(topic_dir)
+            if not rows:
+                return "No photos dropped by the automatic review can be put back in this set." + title, back
+            revision = dropped_revision(topic_dir, rows)
+            from .credits import dropped_name, rights_gap
+            listed = [f"{dropped_name(n, row)}: "
+                      + ((row.get("vision_review") or {}).get("reason") or "no reason recorded")
+                      + (f" · held back for rights: {rights_gap(row)}" if rights_gap(row) else "")
+                      for n, row in enumerate(rows, 1)]
+            caption = (f"🖼 <b>Dropped photos</b> · {len(rows)}{title}\n<i>The automatic review dropped these. Copy the "
+                       "restore command and add the tile numbers: each comes back as kept by you.</i>\n"
+                       + html.escape(clip_words("\n".join(listed), 560)))
+            buttons = [[{"text": "📎 Copy restore command",
+                         "copy_text": {"text": f"/photos {ref} restore @{revision} "}}], *back]
+            if send_photo is not None:
+                import tempfile
+                with tempfile.TemporaryDirectory() as scratch:   # never in the set: its sheet's digest covers it
+                    sheet = write_contact_sheet(topic_dir, rows, path=Path(scratch) / "dropped_sheet.jpg")
+                    if send_photo(sheet, caption, buttons):
+                        return ""
+            return caption, buttons
         if command in ("phundo", "photoundo"):   # photoundo: buttons sent before the shorter name
             ref, _, revision = args.partition("@")
             topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
@@ -5174,8 +5227,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             with publication_lock(db.db_path, run_id):
                 return original_handle(command, run_id + ":" + args.partition(":")[2])
         parts = args.split()
-        valid_mutation_args = command not in {"drop", "keep", "unkeep"} or (len(parts) > 1 and parts[1].startswith("@"))
-        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and parts
+        valid_mutation_args = command not in {"drop", "keep", "unkeep", "restore"} or (len(parts) > 1 and parts[1].startswith("@"))
+        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep", "restore"} and parts
                 and valid_mutation_args):
             args = args.strip()
             ref = parts[0].split("@",1)[0]

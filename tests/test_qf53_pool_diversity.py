@@ -135,7 +135,7 @@ def _review_fixture(tmp_path, *, duplicates=False, count=6):
     for index in range(count):
         path = tmp_path / f"{index}.jpg"
         _photo(path, index + 53)
-        records.append({"file": path.name, "artist": f"Author {index}",
+        records.append({"file": path.name, "artist": f"Author {index}", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
                         "shot_class": ("wide", "interior", "detail")[index % 3]})
     if duplicates:
         data = (tmp_path / records[0]["file"]).read_bytes()

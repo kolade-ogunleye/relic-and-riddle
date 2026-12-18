@@ -226,7 +226,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     for attempt in range(passes):
         images = credits.get("images", [])
         r = readiness(images, bool(credits.get("reviewed")), need=need)
-        gap = max(0, r["need"] - r["usable"] - r["unchecked"])  # missing even if every unchecked photo passes
+        gap = max(0, r["need"] - r["usable"] - r["unchecked_usable"])  # missing even if every unchecked photo passes
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
         target = min(MAX_PHOTOS, max(TARGET_POOL, need, len(images) + 2 * gap + 2 * attempt))

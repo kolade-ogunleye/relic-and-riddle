@@ -12,7 +12,7 @@ from src.credits import load_credits, save_credits
 
 
 def photos(count):
-    return [{"file": f"{i}.jpg", "shot_class": ("wide", "interior", "detail")[i % 3],
+    return [{"file": f"{i}.jpg", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "shot_class": ("wide", "interior", "detail")[i % 3],
              "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
             for i in range(count)]
 

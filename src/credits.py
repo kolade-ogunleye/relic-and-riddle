@@ -1229,12 +1229,10 @@ def generate_provenance_ledger(
         # Identical credit records may occur in both run-local and topic credits.
         matches = list({json.dumps(c, sort_keys=True): c for c in matches}.values())
         rec = matches[0] if len(matches) == 1 else {}
-        rights_known = rights_evidence_ok(rec)
+        rights_known = not rights_gap(rec)   # the rule photo readiness counts by (image_review.usable_photos)
         requires_attribution = rec.get("attribution_required")
         if str(rec.get("license", "")).strip().lower().startswith("cc by"):
             requires_attribution = True
-            rights_known = rights_known and bool(rec.get("title") and rec.get("artist") and
-                                                  rec["artist"].strip().lower() != "unknown")
         original_drawing = False
         embedded_rights_verified = False
         from .lineage import sidecar
@@ -1508,18 +1506,41 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     """An allowed licence with its evidence: the source page, and the licence's URL. Public domain and CC0
     have no licence to link to, so their source page (where the status is documented) is the evidence;
     three public-domain Commons images were held for review for lacking a URL (production, 2026-10-23)."""
+    return not _evidence_gap(rec)
+
+
+def _evidence_gap(rec: Dict[str, Any]) -> str:
+    """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
     licence = str(rec.get("license", "") or "")
-    if not (license_allowed(licence) and rec.get("source_url")):
-        return False
+    if not license_allowed(licence):
+        return "licence not accepted"
+    if not rec.get("source_url"):
+        return "no source page"
     from .source_policy import blocked_source
     if blocked_source(rec):   # an excluded source (QF-126), whatever licence the record states
-        return False
+        return "excluded source"
     from .image_rights import rights_held
     if rights_held(rec):  # public domain needs a worldwide basis: stored, or read from the record's own evidence
-        return False
+        return "public domain not shown worldwide"
     if rec.get("provider") == "openverse" and not rec.get("license_verified_at"):
-        return False
-    return bool(rec.get("license_url")) or bool(_PUBLIC_DOMAIN.match(licence.strip()))
+        return "licence not confirmed at source"
+    if rec.get("license_url") or _PUBLIC_DOMAIN.match(licence.strip()):
+        return ""
+    return "no licence link"
+
+
+def rights_gap(rec: Dict[str, Any]) -> str:
+    """Why this photo's rights will not verify at render ("" when they will): the one rule the render's
+    rights_status (describe in generate_provenance_ledger) and photo readiness share, so a set counted ready can
+    pass the release's rights check (production 2026-12-18: 13 CC BY photos by "Unknown" made a video that could
+    never be approved). The licence's evidence (rights_evidence_ok), and for a CC BY licence the title and a named
+    author it must credit."""
+    gap = _evidence_gap(rec)
+    if gap or not str(rec.get("license", "")).strip().lower().startswith("cc by"):
+        return gap
+    if not (rec.get("artist") and str(rec["artist"]).strip().lower() != "unknown"):
+        return "author unknown"
+    return "" if rec.get("title") else "no title"
 
 
 def license_allowed(short_name: str, allow_share_alike: Optional[bool] = None) -> bool:
@@ -1827,14 +1848,18 @@ def write_contact_sheet(
     topic_dir: Path,
     images: List[Dict[str, Any]],
     storyboards: Optional[List[Dict[str, Any]]] = None,
+    *, path: Optional[Path] = None,
 ) -> Path:
-    """Grid of the set's images with tile numbers and optional storyboard beat context."""
+    """Grid of the set's images with tile numbers and optional storyboard beat context. With `path`, the photos as
+    given, numbered in that order, drawn there (the review-dropped photos' sheet: never the set's own sheet)."""
     from PIL import Image, ImageDraw
 
     from .font_engine import choose_face, plain_face
+    from .image_review import tier
     from .typography import get_font
 
-    ordered_items = sheet_order(topic_dir, images, storyboards)
+    ordered_items = sheet_order(topic_dir, images, storyboards) if path is None else [
+        dict(c, _tier=tier(c)) for c in images]
 
     cell_w, cell_h, cols = 360, 270, 4
     rows = max(1, (len(ordered_items) + cols - 1) // cols)
@@ -1889,7 +1914,7 @@ def write_contact_sheet(
             face = font_text if choose_face(snippet, font_text) is not None else plain_face(font_text)
             draw.text((x + 12, y + cell_h - banner_h // 2 - 4), snippet, font=face, fill=(241, 245, 249), anchor="lm")
 
-    path = topic_dir / CONTACT_SHEET
+    path = path or topic_dir / CONTACT_SHEET
     sheet.save(path, quality=85)
     return path
 
@@ -2240,3 +2265,60 @@ def _keep_images(topic_dir: Path, numbers: list[int], revision: str, keep: bool)
     count = len(chosen)
     return (f"{'Kept' if keep else 'Cleared the keep mark on'} {count} photo{'s' if count != 1 else ''}."
             + _refresh_photo_sheet(topic_dir, _present_images(topic_dir, images)))
+
+
+# ---------------------------------------------------------------- restore what the automatic review dropped
+# Stability release, row A3 (2026-12-18): a photo the vision review dropped was never fetched again and had no way
+# back (only an operator Drop has an Undo). /photos N restore lists them; the chosen ones return as kept by you.
+def review_dropped(topic_dir: Path) -> list[dict[str, Any]]:
+    """The rows the automatic review dropped (not an operator Drop) whose file is on this host and not in the set,
+    in stored order, each once: the numbering of the dropped photos' sheet."""
+    credits = load_credits(topic_dir, include_missing=True)
+    taken = {row.get("file") for row in credits["images"]}
+    out = []
+    for row in credits.get("rejected_by_review") or []:
+        name = row.get("file") if isinstance(row, dict) else None
+        if not name or row.get("operator_drop") or name in taken:
+            continue
+        try:
+            if not _photo_path(topic_dir, name).is_file():
+                continue
+        except ValueError:
+            continue
+        taken.add(name)
+        out.append(row)
+    return out
+
+
+def dropped_revision(topic_dir: Path, rows: list[dict[str, Any]]) -> str:
+    """The dropped photos' sheet as shown: its rows and their file bytes (a restore names this, as Keep its sheet's)."""
+    manifest = [Path(topic_dir).name, [(row, sha256_file(Path(topic_dir) / row["file"])) for row in rows]]
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def restore_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
+    """Put photos the automatic review dropped back into the set, chosen by their number on the dropped photos'
+    sheet `revision`, as kept by you: the review never drops a kept photo. The approval is left as it is."""
+    with pool_lock(topic_dir):
+        rows = review_dropped(topic_dir)
+        if not revision or revision != dropped_revision(topic_dir, rows):
+            raise StalePhotoSelection(STALE_PHOTOS)
+        if not numbers or any(not 1 <= n <= len(rows) for n in numbers):
+            raise ValueError(f"Numbers must be between 1 and {len(rows)}.")
+        chosen = {rows[n - 1]["file"] for n in numbers}
+        credits = load_credits(topic_dir, include_missing=True)
+        back = {}
+        for row in credits.get("rejected_by_review") or []:
+            if isinstance(row, dict) and row.get("file") in chosen and not row.get("operator_drop"):
+                back.setdefault(row["file"], {**row, "operator_keep": True})
+        credits["rejected_by_review"] = [row for row in credits.get("rejected_by_review") or []
+                                         if not (isinstance(row, dict) and row.get("file") in back
+                                                 and not row.get("operator_drop"))]
+        credits["images"] += list(back.values())
+        credits["photo_edit"] = revision
+        save_credits(topic_dir, credits)
+        from .image_review import readiness_text
+        images = _present_images(topic_dir, credits["images"])
+        count = len(back)
+        return (f"Restored {count} photo{'s' if count != 1 else ''} to the set, kept by you. "
+                + readiness_text(images) + "." + _refresh_photo_sheet(topic_dir, images))

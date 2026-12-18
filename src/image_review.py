@@ -186,10 +186,27 @@ def _merit(img: dict[str, Any]) -> tuple:
 
 def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> List[Dict[str, Any]]:
     """The photos a video may use, best first: the topic's own (most relevant first), those you kept, then at
-    most `context_max` context shots. Unchecked and weak photos are left out."""
+    most `context_max` context shots. Unchecked and weak photos are left out, and so are photos whose rights would
+    not verify at render (credits.rights_gap): the release holds a video that shows one (production 2026-12-18)."""
+    from .credits import rights_gap
+    return _by_tier([im for im in images if not rights_gap(im)], context_max)
+
+
+def _by_tier(images: List[Dict[str, Any]], context_max: int) -> List[Dict[str, Any]]:
     by = {t: sorted((im for im in images if tier(im) == t), key=_merit, reverse=True)
           for t in ("topic", "kept", "context")}
     return distinct_photos(by["topic"] + by["kept"] + by["context"][:context_max])
+
+
+def rights_held_back(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> Dict[str, int]:
+    """The photos that would count as usable but for their rights, by reason ({"author unknown": 13})."""
+    from .credits import rights_gap
+    held: Dict[str, int] = {}
+    for im in _by_tier(images, context_max):
+        gap = rights_gap(im)
+        if gap:
+            held[gap] = held.get(gap, 0) + 1
+    return held
 
 
 def distinct_photos(images: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -221,7 +238,9 @@ def reserve_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOT
     only where a picture would otherwise be shown twice (src/scene_planner.no_repeats), never to open it or be
     animated. Readiness and approval still count at most `context_max` (Nazca, 2026-10-28: its fifth context photo
     went unused while four photos were shown twice)."""
-    return sorted((im for im in images if tier(im) == "context"), key=_merit, reverse=True)[context_max:]
+    from .credits import rights_gap
+    return sorted((im for im in images if tier(im) == "context" and not rights_gap(im)),
+                  key=_merit, reverse=True)[context_max:]
 
 
 # ------------------------------------------------------------------ one readiness rule, the video's
@@ -234,15 +253,19 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
               context_max: int = CONTEXT_SHOTS_MAX) -> Dict[str, Any]:
     """How a pool stands against the video's rule (usable_photos >= need). `ready`: approved and enough
     usable now. `pending`: approved, short now, but its unchecked photos (screened at run start) could make
-    up the difference. `short`: how many usable photos are missing."""
+    up the difference. `short`: how many usable photos are missing. `rights_held`: the photos that would count
+    but for their rights, by reason (they never count: the release would hold the video)."""
+    from .credits import rights_gap
     counts = {t: 0 for t in TIER_LABELS}
     for im in images:
         counts[tier(im)] += 1
     usable = len(usable_photos(images, context_max))
     reviewed = reviewed is True   # an approval is a real true, never a damaged value's truthiness
     ready = reviewed and usable >= need
+    unchecked = sum(1 for im in images if tier(im) == "unchecked" and not rights_gap(im))
     return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
-            "ready": ready, "pending": reviewed and not ready and usable + counts["unchecked"] >= need}
+            "ready": ready, "pending": reviewed and not ready and usable + unchecked >= need,
+            "rights_held": rights_held_back(images, context_max)}
 
 
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
@@ -251,7 +274,8 @@ def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
 
 
 def readiness_text(images: List[Dict[str, Any]], need: int = MIN_SCENE_IMAGES) -> str:
-    """'2 topic photos, 4 context, at most 2 context count: 4 of 5 usable' (unchecked and weak ones named)."""
+    """'2 topic photos, 4 context, at most 2 context count: 4 of 5 usable' (unchecked and weak ones named, and those
+    held back for rights with the reason)."""
     r = readiness(images, need=need)
     parts = [f"{r['topic']} topic photo{'s' if r['topic'] != 1 else ''}"]
     if r["kept"]:
@@ -263,7 +287,18 @@ def readiness_text(images: List[Dict[str, Any]], need: int = MIN_SCENE_IMAGES) -
         parts.append(f"{r['unchecked']} not yet checked")
     if r["weak"]:
         parts.append(f"{r['weak']} weak")
+    if r["rights_held"]:
+        parts.append(rights_held_text(r["rights_held"]))
     return ", ".join(parts) + f": {r['usable']} of {need} usable"
+
+
+def rights_held_text(held: Dict[str, int]) -> str:
+    """'13 held back for rights (author unknown)'; with several reasons, each counted, most first ("" for none)."""
+    if not held:
+        return ""
+    reasons = (next(iter(held)) if len(held) == 1
+               else ", ".join(f"{n} {why}" for why, n in sorted(held.items(), key=lambda kv: -kv[1])))
+    return f"{sum(held.values())} held back for rights ({reasons})"
 
 
 def strong_stems(topic_dir: Path) -> Optional[set]:

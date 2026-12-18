@@ -185,7 +185,7 @@ def test_a_pool_fetched_on_this_host_is_listed_reviewed_and_never_used_unreviewe
     assets = checkout / "assets"
     topic = assets / "new_topic"
     _photos(topic, 12)
-    images = [{"file": f"{i:02d}_commons.jpg", "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
+    images = [{"file": f"{i:02d}_commons.jpg", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": {"shows_topic": "yes", "usable": True, "safe": True}}
               for i in range(1, 13)]
     credits.save_credits(topic, {"reviewed": False, "images": images})   # only in data/host/
     assert not (topic / "credits.json").exists()

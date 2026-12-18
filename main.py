@@ -115,6 +115,10 @@ PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Fac
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
+# A YouTube Short of unknown outcome is asked again (PipelineCoordinator.recheck_shorts) every SHORT_RECHECK_MINUTES, at
+# most SHORT_RECHECK_TRIES unanswered times (6 h), and never once its record is older than SHORT_RECHECK_HOURS
+SHORT_RECHECK_MINUTES, SHORT_RECHECK_TRIES, SHORT_RECHECK_HOURS = 10, 36, 72
+SHORT_RECHECK_PREFIX = "short-recheck:"   # setting per unknown Short row: {"tries": n}
 
 
 def compute_act_chapters(acts: List[Any], words: List[Dict[str, Any]], total_dur: float) -> Tuple[List[Dict[str, Any]], str, List[float]]:
@@ -2894,6 +2898,49 @@ class PipelineCoordinator:
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
         return f"▶️ YouTube Short not posted ({html.escape(str(short.get('status')))}): {html.escape(str(short.get('error') or '')[:300])}"
+
+    def recheck_shorts(self, now: Optional[datetime] = None) -> dict[str, str]:
+        """Each YouTube Short of unknown outcome asked again (stability row D: the 17 Dec Short went live after the
+        upload's poll gave up, and nothing asked again): one status read per Short per pass, never an upload
+        (MetaPublisher.recheck_short). Confirmed: its unconfirmed item closes, the receipt settles and Info has the
+        link. Failed: its item says Upload-Post's reason. A Short older than SHORT_RECHECK_HOURS is not asked; one
+        still unanswered after SHORT_RECHECK_TRIES reads is asked no more and its item says so. Each run's fault is
+        caught and logged. Returns {run_id: outcome} for what was asked."""
+        now = now or datetime.now(timezone.utc)
+        seen: dict[str, str] = {}
+        for row in self.publisher.unconfirmed_shorts():
+            run_id = row["run_id"]
+            try:
+                at = datetime.fromisoformat(row["created_at"])
+                at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+                state_key = f"{SHORT_RECHECK_PREFIX}{row['id']}"   # per unknown row: a later upload starts again
+                tries = int(json.loads(self.db.get_setting(state_key) or "{}").get("tries", 0))
+                if tries >= SHORT_RECHECK_TRIES or now - at > timedelta(hours=SHORT_RECHECK_HOURS):
+                    continue
+                out = self.publisher.recheck_short(run_id)
+                seen[run_id] = out["status"]
+                if out["status"] == "unknown" and out.get("asked", True):
+                    tries += 1
+                    self.db.set_setting(state_key, json.dumps({"tries": tries}))
+                    if tries >= SHORT_RECHECK_TRIES:
+                        _notice(self, f"⚠️ <b>YouTube Short still unconfirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>"
+                                      f"\nUpload-Post gave no final answer in {tries} checks, so I stopped asking. Check "
+                                      "YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
+                                key=f"short:{run_id}", replace=True, actions=self._episode_action(run_id))
+                elif out["status"] == "published":
+                    notifications.resolve(self.db, f"short:{run_id}")
+                    self._receipt_settled(run_id)
+                    links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values() if v)
+                    _notice(self, f"▶️ <b>YouTube Short confirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                                  f"Upload-Post now reports it posted. {links}", section="info", run=run_id)
+                elif out["status"] == "failed":
+                    _notice(self, f"❌ <b>YouTube Short failed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                                  f"{html.escape(_plain_reason(out.get('error')))}. The Reel is unaffected.",
+                            section="needs", run=run_id, key=f"short:{run_id}", replace=True,
+                            actions=self._episode_action(run_id))
+            except Exception as e:  # noqa: BLE001 - one run's fault never stops the others' check
+                log.warning("YouTube Short re-check of %s failed: %s", run_id, e)
+        return seen
 
     def retry_reel(self, run_id: str) -> str:
         """Re-sends a Reel only to the platform(s) it did not reach, under its own request key (operator,
@@ -9722,6 +9769,15 @@ def main(argv=None) -> int:
             drain_manual_queue()   # a queue held by a pause, an install or the daily run starts once that ends
 
         scheduler.add_job(reconcile_runs, "interval", minutes=10, max_instances=1, coalesce=True)
+
+        def recheck_shorts():
+            # A YouTube Short of unknown outcome asked again (status only, never an upload): stability row D
+            try:
+                coordinator.recheck_shorts()
+            except Exception as e:  # noqa: BLE001 - the next pass asks again
+                log.warning("YouTube Short re-check failed: %s", e)
+
+        scheduler.add_job(recheck_shorts, "interval", minutes=SHORT_RECHECK_MINUTES, max_instances=1, coalesce=True)
 
         def pick_up_credentials():
             # A key the operator adds to .env is used without a restart where the code reads it at each use

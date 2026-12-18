@@ -143,7 +143,7 @@ def spool_bytes(spool):
 
 def test_snapshot_needs_about_one_archive_of_disk_not_two(monkeypatch, tmp_path):
     """Stability row E: the plain snapshot.zip and snapshot.enc used to sit side by side (about 2 x payload)."""
-    from src.backup_snapshot import snapshot_files
+    from src.backup_snapshot import SPACE_RESERVE, check_free_space, snapshot_files
     root, source_db = large_recovery_root(tmp_path)
     spool = tmp_path / "spool"
     samples, database = [], [0]
@@ -168,6 +168,8 @@ def test_snapshot_needs_about_one_archive_of_disk_not_two(monkeypatch, tmp_path)
 
     try:
         files = sum(path.stat().st_size for _, path in snapshot_files(root))
+        spool.mkdir()
+        estimate = check_free_space(spool, root, root / "data" / "pipeline.db") - SPACE_RESERVE
         monkeypatch.setattr(Path, "stat", stat)
         monkeypatch.setattr(Path, "unlink", unlink)
         create_snapshot(root, spool, os.urandom(32), environment="production")
@@ -180,6 +182,7 @@ def test_snapshot_needs_about_one_archive_of_disk_not_two(monkeypatch, tmp_path)
     assert not any("snapshot.zip" in names for _, names in samples)
     assert peak <= 1.02 * payload + database[0] + 1024 * 1024, (peak, payload)
     assert peak <= 1.1 * payload, (peak, payload)
+    assert peak <= estimate, (peak, estimate)  # the free-space check never under-asks
 
 
 def test_snapshot_refuses_before_writing_when_the_disk_is_short(monkeypatch, tmp_path):
@@ -339,6 +342,174 @@ def test_snapshot_with_a_damaged_archive_fails_and_leaves_no_staging(monkeypatch
     finally:
         source_db.close()
     assert not list((tmp_path / "spool").iterdir())
+
+
+def test_an_interrupted_snapshot_leaves_no_staging_folder(monkeypatch, tmp_path):
+    """Ctrl+C (or any BaseException) mid-archive used to leave .staging-*/ with a plaintext database copy."""
+    root, source_db = large_recovery_root(tmp_path, megabytes=3)
+    spool = tmp_path / "spool"
+    real_open = Path.open
+
+    def interrupting_open(self, mode="r", *args, **kwargs):
+        if self.name == "clip_1.mp4" and "r" in mode:
+            raise KeyboardInterrupt
+        return real_open(self, mode, *args, **kwargs)
+
+    try:
+        monkeypatch.setattr(Path, "open", interrupting_open)
+        with pytest.raises(KeyboardInterrupt):
+            create_snapshot(root, spool, os.urandom(32), environment="production")
+    finally:
+        monkeypatch.undo()
+        source_db.close()
+    assert not list(spool.iterdir())
+
+
+def _staging(spool, name, age_hours):
+    import time
+    folder = spool / name
+    folder.mkdir(parents=True)
+    (folder / "database.db").write_bytes(b"plaintext copy")
+    (folder / "snapshot.enc").write_bytes(b"partial")
+    when = time.time() - age_hours * 3600
+    for path in (folder / "database.db", folder / "snapshot.enc", folder):
+        os.utime(path, (when, when))
+    return folder
+
+
+def test_a_stale_staging_folder_is_swept_and_a_live_one_kept(tmp_path):
+    import time
+    root, source_db = recovery_root(tmp_path)
+    spool = tmp_path / "spool"
+    stale = _staging(spool, ".staging-killed", age_hours=13)
+    live = _staging(spool, ".staging-running", age_hours=0)
+    # An old folder that a running snapshot is still writing into: its newest file is fresh.
+    writing = _staging(spool, ".staging-slow", age_hours=13)
+    os.utime(writing / "snapshot.enc", (time.time(), time.time()))
+    try:
+        job = create_snapshot(root, spool, os.urandom(32), environment="production")
+    finally:
+        source_db.close()
+    assert not stale.exists()
+    assert live.is_dir() and writing.is_dir() and Path(job["directory"]).is_dir()
+
+
+class _FullDisk:
+    """A file that takes `limit` bytes, then fails like a full disk (part of the last write lands first)."""
+
+    def __init__(self, real, limit):
+        self.real, self.limit, self.total = real, limit, 0
+
+    def write(self, data):
+        if self.total + len(data) > self.limit:
+            self.real.write(data[:self.limit - self.total])
+            self.total = self.limit
+            raise OSError(28, "No space left on device")
+        self.total += len(data)
+        return self.real.write(data)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.real.close()
+
+
+def test_disk_full_mid_archive_empties_the_spool_and_the_partial_archive_never_reads(monkeypatch, tmp_path):
+    import shutil
+    from src import backup_snapshot
+    from src.backup_crypto import EncryptedReader, EncryptedWriter
+    root, source_db = large_recovery_root(tmp_path, megabytes=3)
+    spool, partial, contexts = tmp_path / "spool", tmp_path / "partial.enc", []
+    real_rmtree = shutil.rmtree
+
+    class FullDiskWriter(EncryptedWriter):
+        def __init__(self, target, key, *, context):
+            super().__init__(target, key, context=context)
+            self._dest = _FullDisk(self._dest, 2 * 1024 * 1024 + 5000)
+            contexts.append(context)
+
+    def keep_partial(path, *args, **kwargs):  # the partial archive, as the failed run left it
+        if (Path(path) / "snapshot.enc").exists():
+            shutil.copyfile(Path(path) / "snapshot.enc", partial)
+        return real_rmtree(path, *args, **kwargs)
+
+    key = os.urandom(32)
+    try:
+        monkeypatch.setattr(backup_snapshot, "EncryptedWriter", FullDiskWriter)
+        monkeypatch.setattr(backup_snapshot.shutil, "rmtree", keep_partial)
+        with pytest.raises(OSError):
+            create_snapshot(root, spool, key, environment="production")
+    finally:
+        monkeypatch.undo()
+        source_db.close()
+    assert not list(spool.iterdir())
+    assert partial.stat().st_size == 10 + 2 * 1024 * 1024 + 5000  # MAGIC, then what fit
+    with pytest.raises(BackupError):
+        decrypt_file(partial, tmp_path / "plain", key, context=contexts[0])
+    with pytest.raises(BackupError):
+        with EncryptedReader(partial, key, context=contexts[0]) as stream:
+            stream.read()
+
+
+def test_writer_never_finishes_an_archive_after_a_failed_frame(tmp_path):
+    from src.backup_crypto import BLOCK, EncryptedReader, EncryptedWriter
+    target, key = tmp_path / "snapshot.enc", os.urandom(32)
+    writer = EncryptedWriter(target, key, context="a")
+    real = writer._dest
+    writer._dest = _FullDisk(real, 10 + 100)  # fails partway through the first frame
+    with pytest.raises(OSError):
+        writer.write(os.urandom(BLOCK))
+    writer._dest = real  # the disk has room again: close must still not write the end frame
+    with pytest.raises(OSError):
+        writer.write(b"more")
+    writer.close()
+    for read in (lambda: decrypt_file(target, tmp_path / "plain", key, context="a"),
+                 lambda: EncryptedReader(target, key, context="a").read()):
+        with pytest.raises(BackupError):
+            read()
+
+
+def test_reader_rejects_a_bad_whence_and_use_after_close(tmp_path):
+    from src.backup_crypto import EncryptedReader
+    plain, encrypted, key = tmp_path / "plain", tmp_path / "snapshot.enc", os.urandom(32)
+    plain.write_bytes(b"abcdef")
+    encrypt_file(plain, encrypted, key, context="a")
+    stream = EncryptedReader(encrypted, key, context="a")
+    for whence in (-1, 3):
+        with pytest.raises(ValueError):
+            stream.seek(0, whence)
+    assert stream.read(3) == b"abc"
+    stream.close()
+    with pytest.raises(ValueError):
+        stream.seek(0)
+    with pytest.raises(ValueError):
+        stream.read(1)
+
+
+def test_database_only_copy_goes_through_the_free_space_check(monkeypatch, tmp_path):
+    from collections import namedtuple
+    from src import backup_snapshot
+    root, source_db = large_recovery_root(tmp_path, megabytes=3)
+    spool = tmp_path / "spool"
+    usage = namedtuple("usage", "total used free")
+    try:
+        monkeypatch.setattr(backup_snapshot.shutil, "disk_usage", lambda _path: usage(10 ** 12, 0, 1024))
+        with pytest.raises(BackupError, match=r"needs [\d,]+ MB"):
+            create_snapshot(root, spool, os.urandom(32), environment="production", database_only=True)
+        # The estimate for a database-only copy leaves the media out.
+        monkeypatch.undo()
+        spool.mkdir(exist_ok=True)
+        database_only = backup_snapshot.check_free_space(spool, root, root / "data" / "pipeline.db",
+                                                         database_only=True)
+        full = backup_snapshot.check_free_space(spool, root, root / "data" / "pipeline.db")
+        assert full - database_only >= 3 * 1024 * 1024
+    finally:
+        source_db.close()
+    assert not list(spool.iterdir())
 
 
 def test_windows_path_relocation_is_host_independent():

@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import time
 import uuid
 import zipfile
 from contextlib import closing
@@ -23,6 +24,8 @@ ROOT_FILES = ("main.py", "requirements.txt", ".env.example", "README.md")
 SKIP_PARTS = {"__pycache__", ".git", ".venv", ".pytest_cache", "publication_locks", "stage_cache"}
 # Left free beyond a snapshot's own need, for the pipeline sharing the drive and for the job record.
 SPACE_RESERVE = 256 * 1024 * 1024
+# A staging folder with nothing changed for this long was left by a killed snapshot (one takes minutes).
+STALE_STAGING_SECONDS = 12 * 3600
 
 
 def now():
@@ -130,6 +133,27 @@ def check_free_space(spool, root, db_path, *, excluded=(), database_only=False):
     return needed
 
 
+def sweep_stale_staging(spool):
+    """Remove the .staging-* folders a killed snapshot left behind: they can hold a plaintext database copy.
+
+    Snapshots into one spool are not all serialised (the worker's cycle lock does not cover a manual `backupctl
+    snapshot`), so a folder counts as abandoned only when neither it nor anything in it has changed for
+    STALE_STAGING_SECONDS. Links are never followed or removed; a folder that cannot be removed is left."""
+    cutoff = time.time() - STALE_STAGING_SECONDS
+    for folder in spool.glob(".staging-*"):
+        try:
+            info = folder.lstat()
+            linked = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            if linked or not stat.S_ISDIR(info.st_mode):
+                continue
+            newest = max([info.st_mtime] + [os.lstat(os.path.join(parent, name)).st_mtime
+                                            for parent, folders, files in os.walk(folder) for name in folders + files])
+        except OSError:
+            continue
+        if newest < cutoff:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def create_snapshot(root, spool, key, *, environment, excluded=(), database_only=False):
     """A full recovery archive, or (database_only) an archive of the same format holding only data/pipeline.db."""
     import hashlib
@@ -145,6 +169,7 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
         if spool == captured or captured in spool.parents:
             raise BackupError("Backup spool must be outside captured data/media/code directories")
     spool.mkdir(parents=True, exist_ok=True)
+    sweep_stale_staging(spool)
     check_free_space(spool, root, db_path, excluded=excluded, database_only=database_only)
     snapshot_id = environment + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:12]
     staging = Path(tempfile.mkdtemp(dir=spool, prefix=".staging-"))
@@ -194,7 +219,7 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
         atomic_json(staging / "job.json", record)
         os.replace(staging, final)
         return record | {"directory": str(final)}
-    except Exception:
+    except BaseException:  # An interrupt too: staging holds a plaintext database copy.
         shutil.rmtree(staging)
         raise
 

@@ -131,25 +131,29 @@ class EncryptedWriter:
 
     Same bytes layout decrypt_file has always read: MAGIC, then a frame [length][nonce][AES-GCM(block, aad = context
     NUL index)] per full 1 MiB block, the last partial block, and an authenticated empty end frame written by a
-    clean close. Leaving the `with` block on an exception closes the file without the end frame, so a partial
-    archive always fails authentication."""
+    clean close. Leaving the `with` block on an exception, or any failed frame write (a full disk), closes the file
+    without the end frame, so a partial archive always fails authentication."""
 
     def __init__(self, target, key, *, context):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         self._cipher, self._context = AESGCM(key), context
-        self._buffer, self._index, self._written = bytearray(), 0, 0
+        self._buffer, self._index, self._written, self._failed = bytearray(), 0, 0, False
         self._dest = Path(target).open("xb")
         self._dest.write(MAGIC)
 
     def _frame(self, block):
+        self._failed = True  # Until the whole frame is written: a frame cut short ends the archive for good.
         nonce = os.urandom(12)
         encrypted = self._cipher.encrypt(nonce, bytes(block), _aad(self._context, self._index))
         self._dest.write(struct.pack(">I", len(encrypted)) + nonce + encrypted)
         self._index += 1
+        self._failed = False
 
     def write(self, data):
         if self._dest.closed:
             raise ValueError("write to a closed encrypted archive")
+        if self._failed:
+            raise OSError("Encrypted archive is incomplete after a failed write")
         before = len(self._buffer)
         self._buffer += data
         added = len(self._buffer) - before
@@ -169,6 +173,8 @@ class EncryptedWriter:
         if self._dest.closed:
             return
         with self._dest:
+            if self._failed:
+                return
             if self._buffer:
                 self._frame(self._buffer)
             self._frame(b"")  # Authenticated terminator detects truncation at a chunk boundary.
@@ -232,10 +238,18 @@ class EncryptedReader(io.RawIOBase):
     def seekable(self):
         return True
 
+    def _check_open(self):
+        if self.closed:
+            raise ValueError("I/O operation on a closed encrypted archive")
+
     def tell(self):
+        self._check_open()
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
+        self._check_open()
+        if whence not in (io.SEEK_SET, io.SEEK_CUR, io.SEEK_END):
+            raise ValueError(f"Invalid whence ({whence!r}) for an encrypted archive")
         position = offset + (0, self._pos, self.length)[whence]
         if position < 0:
             raise OSError("Negative seek position in encrypted archive")
@@ -243,6 +257,7 @@ class EncryptedReader(io.RawIOBase):
         return position
 
     def readinto(self, buffer):
+        self._check_open()
         view, done = memoryview(buffer).cast("B"), 0
         while done < len(view) and self._pos < self.length:
             index, offset = divmod(self._pos, BLOCK)

@@ -162,6 +162,7 @@ def _distinct_pool(tmp_path, n, start=1):
         f = f"{i:02d}_commons.jpg"
         Image.fromarray(np.random.default_rng(i).integers(0, 256, (48, 64, 3), dtype=np.uint8)).save(tmp_path / f)
         credits["images"].append({"file": f, "title": f"File:Kailasa {i}.jpg", "license": "CC0",
+                                  "source_url": f"https://commons.wikimedia.org/wiki/File:Kailasa_{i}.jpg",
                                   "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3]})
     path.write_text(json.dumps(credits), encoding="utf-8")
     return credits

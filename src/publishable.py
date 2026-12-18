@@ -299,6 +299,15 @@ def payload_credit_texts(payload: dict[str, Any], youtube: bool = False) -> tupl
                          "hashtags": [str(t) for t in payload.get("hashtags") or []]}, youtube)
 
 
+def envelope_credit_texts(payload: dict[str, Any], topic: dict[str, Any] | None = None,
+                          youtube: bool = False) -> tuple[dict[str, str], dict[str, int]]:
+    """credit_texts for the envelope `payload` makes (envelope_metadata: the posting clean-up applied), the strings
+    publisher.MetaPublisher.build_envelope checks at the slot. The release gate reads them at review time, so a credit
+    a clean-up step loses holds the run there and not after Approve (production, 2026-12-18). Without `topic` (the
+    gate has no topic record) the hashtags are not placed; no credit is read from them."""
+    return credit_texts(envelope_metadata({"title": "", "caption": "", **payload}, topic), youtube)
+
+
 CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel request (publisher.publish_photos)
 
 

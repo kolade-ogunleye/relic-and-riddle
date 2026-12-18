@@ -124,6 +124,223 @@ def test_unsafe_archive_paths_are_rejected_before_extraction(tmp_path):
     assert not (tmp_path / "escape").exists()
 
 
+def large_recovery_root(tmp_path, megabytes=12):
+    """recovery_root plus incompressible media: P is dominated by files, as on a real spool."""
+    root, db = recovery_root(tmp_path)
+    for index in range(3):
+        (root / "output" / "run_a" / f"clip_{index}.mp4").write_bytes(os.urandom(megabytes * 1024 * 1024 // 3 + index))
+    return root, db
+
+
+def spool_bytes(spool):
+    total, names = 0, set()
+    for folder, _, files in os.walk(spool):
+        for name in files:
+            total += os.path.getsize(os.path.join(folder, name))
+            names.add(name)
+    return total, names
+
+
+def test_snapshot_needs_about_one_archive_of_disk_not_two(monkeypatch, tmp_path):
+    """Stability row E: the plain snapshot.zip and snapshot.enc used to sit side by side (about 2 x payload)."""
+    from src.backup_snapshot import snapshot_files
+    root, source_db = large_recovery_root(tmp_path)
+    spool = tmp_path / "spool"
+    samples, database = [], [0]
+    real_stat, real_unlink = Path.stat, Path.unlink
+
+    def sample():
+        if os.path.isdir(spool):
+            total, names = spool_bytes(spool)
+            samples.append((total, names))
+            for folder, _, files in os.walk(spool):
+                if "database.db" in files:
+                    database[0] = max(database[0], os.path.getsize(os.path.join(folder, "database.db")))
+
+    def stat(self, *args, **kwargs):  # sampled after every source file (the capture loop stats each one twice)
+        result = real_stat(self, *args, **kwargs)
+        sample()
+        return result
+
+    def unlink(self, *args, **kwargs):  # sampled before each staging file is removed (the old peak)
+        sample()
+        return real_unlink(self, *args, **kwargs)
+
+    try:
+        files = sum(path.stat().st_size for _, path in snapshot_files(root))
+        monkeypatch.setattr(Path, "stat", stat)
+        monkeypatch.setattr(Path, "unlink", unlink)
+        create_snapshot(root, spool, os.urandom(32), environment="production")
+        monkeypatch.undo()
+    finally:
+        source_db.close()
+    payload = files + database[0]
+    peak = max(total for total, _ in samples)
+    assert database[0] and payload > 12 * 1024 * 1024
+    assert not any("snapshot.zip" in names for _, names in samples)
+    assert peak <= 1.02 * payload + database[0] + 1024 * 1024, (peak, payload)
+    assert peak <= 1.1 * payload, (peak, payload)
+
+
+def test_snapshot_refuses_before_writing_when_the_disk_is_short(monkeypatch, tmp_path):
+    import shutil
+    from collections import namedtuple
+    from src import backup_snapshot
+    from src.backup_snapshot import snapshot_files
+    root, source_db = large_recovery_root(tmp_path, megabytes=3)
+    spool = tmp_path / "spool"
+    try:
+        payload = sum(path.stat().st_size for _, path in snapshot_files(root))
+        usage = namedtuple("usage", "total used free")
+        monkeypatch.setattr(backup_snapshot.shutil, "disk_usage", lambda _path: usage(10 ** 12, 0, payload - 1))
+        with pytest.raises(BackupError, match=r"needs [\d,]+ MB.* [\d,]+ MB free") as refused:
+            create_snapshot(root, spool, os.urandom(32), environment="production")
+        monkeypatch.setattr(backup_snapshot.shutil, "disk_usage", shutil.disk_usage)
+    finally:
+        source_db.close()
+    assert f"{(payload - 1) / 2 ** 20:,.0f} MB free" in str(refused.value)
+    assert spool_bytes(spool) == (0, set()) and not list(spool.iterdir())
+
+
+def test_snapshot_still_refuses_a_file_that_changes_during_capture(monkeypatch, tmp_path):
+    root, source_db = recovery_root(tmp_path)
+    spool = tmp_path / "spool"
+    real_open = Path.open
+
+    def growing_open(self, mode="r", *args, **kwargs):
+        stream = real_open(self, mode, *args, **kwargs)
+        if self.name == "a_master.mp4" and "r" in mode:
+            with open(self, "ab") as writer:
+                writer.write(b"more")
+        return stream
+
+    try:
+        monkeypatch.setattr(Path, "open", growing_open)
+        with pytest.raises(BackupError, match="changed while being captured"):
+            create_snapshot(root, spool, os.urandom(32), environment="production")
+    finally:
+        monkeypatch.undo()
+        source_db.close()
+    assert not list(spool.iterdir())
+
+
+def test_new_archive_restores_byte_identical_through_the_existing_restore(tmp_path):
+    from src.backup_snapshot import snapshot_files
+    root, source_db = large_recovery_root(tmp_path, megabytes=3)
+    try:
+        key = os.urandom(32)
+        job = create_snapshot(root, tmp_path / "spool", key, environment="production")
+        destination = tmp_path / "restored"
+        report = restore_snapshot(Path(job["directory"]) / "snapshot.enc", destination, key,
+                                  snapshot_id=job["snapshot_id"], relocate=False)
+        assert report["checksums_verified"] == job["file_count"] and report["database_integrity"] == "ok"
+        for name, path in snapshot_files(root):
+            restored = destination / (".recovery/main.original.py" if name == "main.py" else name)
+            assert restored.read_bytes() == path.read_bytes(), name
+        with sqlite3.connect(destination / "data" / "pipeline.db") as db:
+            assert db.execute("SELECT SUM(cost_usd) FROM llm_usage").fetchone()[0] == 2.75
+    finally:
+        source_db.close()
+
+
+BASE_ARCHIVE = Path(__file__).parent / "fixtures" / "stab_backup_base_archive"
+
+
+def test_archive_written_by_the_previous_release_still_restores(tmp_path):
+    """snapshot.enc was made by the release before streaming encryption (plain zip, then encrypt_file)."""
+    snapshot_id = json.loads((BASE_ARCHIVE / "snapshot.json").read_text())["snapshot_id"]
+    destination = tmp_path / "restored"
+    report = restore_snapshot(BASE_ARCHIVE / "snapshot.enc", destination, bytes(range(32)),
+                              snapshot_id=snapshot_id, relocate=False)
+    assert report["checksums_verified"] == 4 and report["database_integrity"] == "ok"
+    assert (destination / "assets" / "topic" / "photo.jpg").read_bytes() == bytes(range(256)) * 64
+    assert (destination / "output" / "run_a" / "a_master.mp4").read_bytes() == b"video" * 1000
+    assert (destination / ".recovery" / "main.original.py").read_bytes() == b"# application code\n"
+    with sqlite3.connect(destination / "data" / "pipeline.db") as db:
+        assert db.execute("SELECT status FROM runs").fetchone()[0] == "published"
+
+
+def test_streaming_reader_verifies_the_previous_release_archive():
+    from src.backup_crypto import EncryptedReader
+    from src.backup_snapshot import verify_archive
+    snapshot_id = json.loads((BASE_ARCHIVE / "snapshot.json").read_text())["snapshot_id"]
+    with EncryptedReader(BASE_ARCHIVE / "snapshot.enc", bytes(range(32)), context=snapshot_id) as stream:
+        assert len(verify_archive(stream, expected_snapshot=snapshot_id)["files"]) == 4
+
+
+@pytest.mark.parametrize("size", [0, 1, 1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1, 3 * 1024 * 1024])
+def test_streaming_writer_keeps_the_frame_layout_and_reads_back(tmp_path, size):
+    import struct
+    from src.backup_crypto import BLOCK, MAGIC, EncryptedReader, EncryptedWriter
+    plain, encrypted, output = (tmp_path / name for name in ("plain", "snapshot.enc", "output"))
+    data = os.urandom(size)
+    plain.write_bytes(data)
+    key = os.urandom(32)
+    with EncryptedWriter(encrypted, key, context="snapshot-a") as stream:
+        for start in range(0, size, 300001):  # odd-sized writes cross frame boundaries
+            assert stream.write(data[start:start + 300001]) == len(data[start:start + 300001])
+        assert stream.tell() == size
+    blob, offset, lengths = encrypted.read_bytes(), len(MAGIC), []
+    assert blob.startswith(MAGIC)
+    while offset < len(blob):
+        lengths.append(struct.unpack(">I", blob[offset:offset + 4])[0])
+        offset += 16 + lengths[-1]
+    full, last = divmod(size, BLOCK)
+    assert lengths == [BLOCK + 16] * full + ([last + 16] if last else []) + [16]
+    decrypt_file(encrypted, output, key, context="snapshot-a")
+    assert output.read_bytes() == data
+    # encrypt_file shares the writer: same layout from a file source.
+    encrypt_file(plain, tmp_path / "copy.enc", key, context="snapshot-a")
+    assert (tmp_path / "copy.enc").stat().st_size == len(blob)
+    with EncryptedReader(encrypted, key, context="snapshot-a") as stream:
+        assert stream.read() == data
+        stream.seek(max(size - 5, 0))
+        assert stream.read(10) == data[max(size - 5, 0):]
+        assert stream.seek(0, 2) == size
+
+
+@pytest.mark.parametrize("damage", ["flip", "cut", "swap"])
+def test_streaming_reader_rejects_damaged_archives(tmp_path, damage):
+    from src.backup_crypto import BLOCK, MAGIC, EncryptedReader
+    plain, encrypted = tmp_path / "plain", tmp_path / "snapshot.enc"
+    plain.write_bytes(os.urandom(3 * BLOCK + 7))
+    key = os.urandom(32)
+    encrypt_file(plain, encrypted, key, context="snapshot-a")
+    blob, frame = encrypted.read_bytes(), BLOCK + 32
+    start = len(MAGIC)
+    if damage == "flip":
+        blob = blob[:start + frame + 100] + bytes([blob[start + frame + 100] ^ 1]) + blob[start + frame + 101:]
+    elif damage == "cut":
+        blob = blob[:start + 2 * frame]  # cut at a frame boundary: the end frame and later frames lost
+    else:
+        first, second = blob[start:start + frame], blob[start + frame:start + 2 * frame]
+        blob = blob[:start] + second + first + blob[start + 2 * frame:]
+    encrypted.write_bytes(blob)
+    with pytest.raises(BackupError, match="authentication|incomplete|Invalid"):
+        with EncryptedReader(encrypted, key, context="snapshot-a") as stream:
+            stream.read()
+
+
+def test_snapshot_with_a_damaged_archive_fails_and_leaves_no_staging(monkeypatch, tmp_path):
+    from src import backup_snapshot
+    root, source_db = recovery_root(tmp_path)
+    real_reader = backup_snapshot.EncryptedReader
+
+    def damaging_reader(path, *args, **kwargs):
+        blob = bytearray(Path(path).read_bytes())
+        blob[40] ^= 1
+        Path(path).write_bytes(bytes(blob))
+        return real_reader(path, *args, **kwargs)
+
+    try:
+        monkeypatch.setattr(backup_snapshot, "EncryptedReader", damaging_reader)
+        with pytest.raises(BackupError, match="authentication"):
+            create_snapshot(root, tmp_path / "spool", os.urandom(32), environment="production")
+    finally:
+        source_db.close()
+    assert not list((tmp_path / "spool").iterdir())
+
+
 def test_windows_path_relocation_is_host_independent():
     value = {r"C:\old\production\assets\a.jpg": {"path": r"C:\old\production\output\a.mp4"},
              "unrelated": r"C:\old\production-other\secret.txt"}

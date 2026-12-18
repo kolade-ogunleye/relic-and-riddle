@@ -2,7 +2,9 @@
 import base64
 import csv
 import hashlib
+import io
 import os
+import shutil
 import subprocess
 import tempfile
 import struct
@@ -112,21 +114,152 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+FRAME = 4 + 12 + 16  # length field, nonce and GCM tag around each block
+
+
+def _aad(context, index):
+    return context.encode("utf-8") + b"\x00" + struct.pack(">Q", index)
+
+
+def encrypted_size(plain_size):
+    """Exact size of the encrypted file for `plain_size` bytes: full blocks, a last partial one, the end frame."""
+    return len(MAGIC) + plain_size + (-(-plain_size // BLOCK) + 1) * FRAME
+
+
+class EncryptedWriter:
+    """A write-only, unseekable file that encrypts as it is written, so no plaintext copy ever reaches the disk.
+
+    Same bytes layout decrypt_file has always read: MAGIC, then a frame [length][nonce][AES-GCM(block, aad = context
+    NUL index)] per full 1 MiB block, the last partial block, and an authenticated empty end frame written by a
+    clean close. Leaving the `with` block on an exception closes the file without the end frame, so a partial
+    archive always fails authentication."""
+
+    def __init__(self, target, key, *, context):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        self._cipher, self._context = AESGCM(key), context
+        self._buffer, self._index, self._written = bytearray(), 0, 0
+        self._dest = Path(target).open("xb")
+        self._dest.write(MAGIC)
+
+    def _frame(self, block):
+        nonce = os.urandom(12)
+        encrypted = self._cipher.encrypt(nonce, bytes(block), _aad(self._context, self._index))
+        self._dest.write(struct.pack(">I", len(encrypted)) + nonce + encrypted)
+        self._index += 1
+
+    def write(self, data):
+        if self._dest.closed:
+            raise ValueError("write to a closed encrypted archive")
+        before = len(self._buffer)
+        self._buffer += data
+        added = len(self._buffer) - before
+        self._written += added
+        while len(self._buffer) >= BLOCK:
+            self._frame(self._buffer[:BLOCK])
+            del self._buffer[:BLOCK]
+        return added
+
+    def tell(self):
+        return self._written
+
+    def flush(self):
+        self._dest.flush()
+
+    def close(self):
+        if self._dest.closed:
+            return
+        with self._dest:
+            if self._buffer:
+                self._frame(self._buffer)
+            self._frame(b"")  # Authenticated terminator detects truncation at a chunk boundary.
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, traceback):
+        if kind is None:
+            self.close()
+        else:
+            self._dest.close()
+
+
+class EncryptedReader(io.RawIOBase):
+    """A read-only, seekable view of an encrypted archive that never writes the plaintext: every frame before the
+    last data frame is full, so frame i starts at a known offset. Checks the end frame on open; one decrypted frame
+    is cached. Built for archives of this layout (EncryptedWriter, encrypt_file); restores use decrypt_file."""
+
+    def __init__(self, source, key, *, context):
+        super().__init__()
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        self._cipher, self._context = AESGCM(key), context
+        self._src = Path(source).open("rb")
+        try:
+            if self._src.read(len(MAGIC)) != MAGIC:
+                raise BackupError("Unsupported encrypted backup format")
+            body = os.fstat(self._src.fileno()).st_size - len(MAGIC) - FRAME
+            self._full, last = divmod(body, BLOCK + FRAME) if body >= 0 else (0, -1)
+            if not (last == 0 or last > FRAME):
+                raise BackupError("Encrypted backup is incomplete")
+            self._last = last - FRAME if last else 0
+            self.length, self._pos, self._cached = self._full * BLOCK + self._last, 0, (None, b"")
+            self._block(self._full + bool(self._last))  # The end frame.
+        except BaseException:
+            self._src.close()
+            raise
+
+    def _block(self, index):
+        if self._cached[0] == index:
+            return self._cached[1]
+        from cryptography.exceptions import InvalidTag
+        size = BLOCK if index < self._full else self._last if index == self._full else 0
+        offset = len(MAGIC) + min(index, self._full) * (BLOCK + FRAME)
+        if index > self._full:  # The end frame, after a partial last block.
+            offset += self._last + FRAME
+        self._src.seek(offset)
+        frame = self._src.read(FRAME + size)
+        if len(frame) != FRAME + size or struct.unpack(">I", frame[:4])[0] != size + 16:
+            raise BackupError("Invalid encrypted chunk size")
+        try:
+            block = self._cipher.decrypt(frame[4:16], frame[16:], _aad(self._context, index))
+        except InvalidTag:
+            raise BackupError("Backup authentication failed: wrong key, wrong snapshot, or corrupted data") from None
+        self._cached = (index, block)
+        return block
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        position = offset + (0, self._pos, self.length)[whence]
+        if position < 0:
+            raise OSError("Negative seek position in encrypted archive")
+        self._pos = position
+        return position
+
+    def readinto(self, buffer):
+        view, done = memoryview(buffer).cast("B"), 0
+        while done < len(view) and self._pos < self.length:
+            index, offset = divmod(self._pos, BLOCK)
+            chunk = self._block(index)[offset:offset + len(view) - done]
+            view[done:done + len(chunk)] = chunk
+            done += len(chunk)
+            self._pos += len(chunk)
+        return done
+
+    def close(self):
+        self._src.close()
+        super().close()
+
+
 def encrypt_file(source, target, key, *, context):
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    cipher = AESGCM(key)
-    with Path(source).open("rb") as src, Path(target).open("xb") as dest:
-        dest.write(MAGIC)
-        index = 0
-        while True:
-            block = src.read(BLOCK)
-            nonce = os.urandom(12)
-            aad = context.encode("utf-8") + b"\x00" + struct.pack(">Q", index)
-            encrypted = cipher.encrypt(nonce, block, aad)
-            dest.write(struct.pack(">I", len(encrypted)) + nonce + encrypted)
-            index += 1
-            if not block:  # Authenticated terminator detects truncation at a chunk boundary.
-                break
+    with Path(source).open("rb") as src, EncryptedWriter(target, key, context=context) as dest:
+        shutil.copyfileobj(src, dest, BLOCK)
 
 
 def decrypt_file(source, target, key, *, context):

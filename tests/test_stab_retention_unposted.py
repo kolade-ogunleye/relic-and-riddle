@@ -208,6 +208,40 @@ def test_b1_a_run_that_can_still_post_keeps_the_clips_its_ai_label_traces(db, tm
     assert _left(run) == ["motion", "parallax"]
 
 
+@pytest.mark.parametrize("short", [None, "failed", "published", "unknown"])
+def test_b1_a_published_reel_whose_short_can_still_be_posted_keeps_its_clips(db, tmp_path, monkeypatch, short):
+    """Post Short now builds the Short's envelope from the published Reel's master, tracing its scene clips: freed 7
+    days after the Reel posted, its Short would go up with the AI label on."""
+    from src import ai_label, config
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)
+    out = tmp_path / "output"
+    run = _traced_run(db, out, "run_p", "published")
+    db.record_approval("run_p", "t1")
+    db.update_approval_decision("run_p", "approved", decided_by="card")
+    db.record_publication("t1", "run_p", "instagram", "published", {"post_urls": {"instagram": "x"}})
+    if short:
+        db.record_publication("t1", "run_p", "youtube-shorts", short, {})
+    _ended(db, "run_p")
+    before = ai_label.assess_video(run / "topic_master.mp4", {}, setting=False)
+    free_run_intermediates(out, db, 7)
+    can_post = short in (None, "failed")
+    assert _left(run) == (["motion", "parallax"] if can_post else [])
+    if can_post:
+        assert ai_label.assess_video(run / "topic_master.mp4", {}, setting=False) == before and before["on"] is False
+
+
+def test_b1_with_shorts_off_a_published_reel_is_freed_as_before(db, tmp_path, monkeypatch):
+    from src import config
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
+    out = tmp_path / "output"
+    run = _traced_run(db, out, "run_p", "published")
+    db.record_approval("run_p", "t1")
+    db.update_approval_decision("run_p", "approved", decided_by="card")
+    _ended(db, "run_p")
+    free_run_intermediates(out, db, 7)
+    assert _left(run) == []
+
+
 def test_b1_a_run_that_cannot_post_any_more_is_freed(db, tmp_path):
     out = tmp_path / "output"
     run = _traced_run(db, out, "run_c", "cancelled")
@@ -232,7 +266,7 @@ def _link(kind, link, target):
         os.symlink(target, link, target_is_directory=True)
 
 
-@pytest.mark.parametrize("kind", ["junction", "symlink"])
+@pytest.mark.parametrize("kind", ["junction", "symlink"])   # a junction needs no privilege: it always runs on Windows
 def test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through(db, tmp_path, kind):
     if kind == "junction" and os.name != "nt":
         pytest.skip("junctions are a Windows feature")

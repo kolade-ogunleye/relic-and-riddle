@@ -56,7 +56,9 @@ BEING_MADE = ("producing", "pending", "started")   # a later run still being mad
 # The scene clips (and their .lineage.json records, kept beside them) the AI label traces through the master's
 # .composition.json (ai_label.assess_video): a missing clip is "unknown", which turns the AI label on. Kept for a run
 # that can still be approved or posted: a timed-out review (Resend reopens it; `review approve` accepts it) and a Reel
-# a retry can still send (posting_view.reel_failed_platforms). Every other status that can post is never freed.
+# a retry can still send (posting_view.reel_failed_platforms), and a Reel whose YouTube Short "Post Short now" can still
+# send (main.PipelineCoordinator.post_youtube_short: an approved master, no Short posted or of unknown outcome,
+# YOUTUBE_SHORTS on; build_envelope traces the clips). Every other status that can post is never freed.
 POSTABLE_KEEPS = ("motion", "parallax")
 RESENDABLE_STATUSES = ("timeout",)
 REEL_RETRIES = 2   # main.PipelineCoordinator._retry_reel_locked: no third retry
@@ -96,6 +98,13 @@ def still_postable(db) -> set[str]:
         found = {r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status IN (%s)" % ",".join(
             "?" * len(RESENDABLE_STATUSES)), RESENDABLE_STATUSES).fetchall()}
         sent = [r[0] for r in conn.execute("SELECT DISTINCT run_id FROM publications").fetchall()]
+        from . import config
+        if config.YOUTUBE_SHORTS:
+            found |= {r[0] for r in conn.execute(
+                "SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE a.decision = 'approved' "
+                "AND COALESCE(r.master_video_path, '') != '' AND NOT EXISTS (SELECT 1 FROM publications p WHERE "
+                "p.run_id = r.run_id AND p.channel = 'youtube-shorts' AND p.status IN ('published', 'unknown'))"
+            ).fetchall()}
     from .posting_view import reel_failed_platforms
     for run_id in sent:
         try:

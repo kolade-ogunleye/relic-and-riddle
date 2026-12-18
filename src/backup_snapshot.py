@@ -9,17 +9,23 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import time
 import uuid
 import zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from .backup_crypto import BackupError, BLOCK, encrypt_file, decrypt_file, key_id, sha256_file
+from .backup_crypto import (BackupError, BLOCK, EncryptedReader, EncryptedWriter, decrypt_file, encrypted_size,
+                            key_id, sha256_file)
 
 DIRECTORIES = ("src", "scripts", "data", "assets", "fonts", "output")
 ROOT_FILES = ("main.py", "requirements.txt", ".env.example", "README.md")
 SKIP_PARTS = {"__pycache__", ".git", ".venv", ".pytest_cache", "publication_locks", "stage_cache"}
+# Left free beyond a snapshot's own need, for the pipeline sharing the drive and for the job record.
+SPACE_RESERVE = 256 * 1024 * 1024
+# A staging folder with nothing changed for this long was left by a killed snapshot (one takes minutes).
+STALE_STAGING_SECONDS = 12 * 3600
 
 
 def now():
@@ -100,6 +106,54 @@ def database_profile(path):
     return {"schema_sha256": hashlib.sha256(json.dumps(schema).encode("utf-8")).hexdigest(), "table_rows": rows}
 
 
+def _size(path):
+    try:
+        return path.stat().st_size
+    except OSError:  # Removed since the listing: it adds nothing.
+        return 0
+
+
+def _megabytes(value):
+    return f"{value / 2 ** 20:,.0f} MB"
+
+
+def check_free_space(spool, root, db_path, *, excluded=(), database_only=False):
+    """Refuse, before anything is written, a snapshot the spool's drive cannot hold: the private database copy plus
+    the encrypted archive (every source file, the copy again, generous per-entry zip and manifest overhead) and a
+    reserve. Returns the estimate."""
+    database = _size(db_path) + _size(db_path.with_name(db_path.name + "-wal"))
+    entries = [] if database_only else [(name, _size(path)) for name, path in snapshot_files(root, excluded=excluded)]
+    entries.append(("data/pipeline.db", database))
+    archive = sum(size + 512 + 8 * len(name) for name, size in entries) + 64 * 1024
+    needed = database + encrypted_size(archive) + SPACE_RESERVE
+    free = shutil.disk_usage(spool).free
+    if free < needed:
+        raise BackupError(f"Not enough free disk space for the backup snapshot: it needs {_megabytes(needed)}, "
+                          f"the spool's drive has {_megabytes(free)} free; nothing was written")
+    return needed
+
+
+def sweep_stale_staging(spool):
+    """Remove the .staging-* folders a killed snapshot left behind: they can hold a plaintext database copy.
+
+    Snapshots into one spool are not all serialised (the worker's cycle lock does not cover a manual `backupctl
+    snapshot`), so a folder counts as abandoned only when neither it nor anything in it has changed for
+    STALE_STAGING_SECONDS. Links are never followed or removed; a folder that cannot be removed is left."""
+    cutoff = time.time() - STALE_STAGING_SECONDS
+    for folder in spool.glob(".staging-*"):
+        try:
+            info = folder.lstat()
+            linked = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            if linked or not stat.S_ISDIR(info.st_mode):
+                continue
+            newest = max([info.st_mtime] + [os.lstat(os.path.join(parent, name)).st_mtime
+                                            for parent, folders, files in os.walk(folder) for name in folders + files])
+        except OSError:
+            continue
+        if newest < cutoff:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def create_snapshot(root, spool, key, *, environment, excluded=(), database_only=False):
     """A full recovery archive, or (database_only) an archive of the same format holding only data/pipeline.db."""
     import hashlib
@@ -115,6 +169,8 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
         if spool == captured or captured in spool.parents:
             raise BackupError("Backup spool must be outside captured data/media/code directories")
     spool.mkdir(parents=True, exist_ok=True)
+    sweep_stale_staging(spool)
+    check_free_space(spool, root, db_path, excluded=excluded, database_only=database_only)
     snapshot_id = environment + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:12]
     staging = Path(tempfile.mkdtemp(dir=spool, prefix=".staging-"))
     final = spool / snapshot_id
@@ -133,8 +189,10 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
         profile = database_profile(staging / "database.db") if database_only else None
         files = [] if database_only else list(snapshot_files(root, excluded=excluded))
         files.append(("data/pipeline.db", staging / "database.db"))
-        archive = staging / "snapshot.zip"
-        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED, allowZip64=True) as bundle:
+        encrypted = staging / "snapshot.enc"
+        # Encrypted as it is written: no plaintext snapshot.zip, so the spool holds the archive once, not twice.
+        with EncryptedWriter(encrypted, key, context=snapshot_id) as stream, \
+                zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as bundle:
             for name, source in files:
                 before = source.stat()
                 digest, size = hashlib.sha256(), 0
@@ -149,10 +207,8 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
                 manifest["files"].append({"path": name, "size": size, "sha256": digest.hexdigest()})
             manifest["captured_at"] = now()
             bundle.writestr("backup-manifest.json", json.dumps(manifest, indent=2))
-        verify_archive(archive, expected_snapshot=snapshot_id)
-        encrypted = staging / "snapshot.enc"
-        encrypt_file(archive, encrypted, key, context=snapshot_id)
-        archive.unlink()
+        with EncryptedReader(encrypted, key, context=snapshot_id) as stream:
+            verify_archive(stream, expected_snapshot=snapshot_id)
         (staging / "database.db").unlink()
         record = {"schema": 1, "snapshot_id": snapshot_id, "environment": environment,
                   "created_at": manifest["created_at"], "state": "staged", "key_id": key_id(key),
@@ -163,7 +219,7 @@ def create_snapshot(root, spool, key, *, environment, excluded=(), database_only
         atomic_json(staging / "job.json", record)
         os.replace(staging, final)
         return record | {"directory": str(final)}
-    except Exception:
+    except BaseException:  # An interrupt too: staging holds a plaintext database copy.
         shutil.rmtree(staging)
         raise
 

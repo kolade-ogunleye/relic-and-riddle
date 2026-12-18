@@ -761,7 +761,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
       3.5 [Phase 2.5]: era-matched generative gap art, synthesized and quarantined pre-render;
       4. the previous beat's still, held (it was judged right for its own line, and is not itself held),
          so the shot carries on rather than a picture of something else being asserted under the line;
-    otherwise the pick stays.
+    otherwise the pick stays. In a Reel, before a hold the plan gate would refuse (_hold_refused), every unused photo
+    not yet asked about for the line is asked (within `max_calls`), and one that shows it is placed.
 
     With config.PICTURE_CASCADE (2026-11-02, src/picture_coverage.py) the steps follow the fixed cascade: after the
     related (same-kind) photo and the reserve, a detail crop of one of the topic's strongest approved photos on a
@@ -848,6 +849,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             spare = [Path(p) for p in pool if still(Path(p)) and picture_id(Path(p)) not in in_use]
             spare.sort(key=lambda p: 0 if line_beat.get(p) == k + 1 else 1)  # stable: pool order otherwise
             swapped = None
+            tried = {picture_id(c) for c in spare[:swaps]}   # asked about for this line (see the refused hold below)
             for cand in spare[:swaps]:
                 v = verdict(cand, line)
                 if v is None:
@@ -918,6 +920,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 # 10/11 showed one picture each): a reserve photo that shows the line, else one of our graphics not
                 # yet on screen (a map, numbers, a scale), within the graphics caps.
                 spare_reserve = [Path(p) for p in reserve or [] if still(Path(p)) and picture_id(Path(p)) not in in_use]
+                tried |= {picture_id(c) for c in spare_reserve[:swaps]}
                 found = None
                 for cand in spare_reserve[:swaps]:
                     v = verdict(cand, line)
@@ -992,6 +995,34 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 target = prev
             else:
                 target = out[0] if still(out[0]) else None
+            # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: beat 7 held beat
+            # 6's photo for 9.0 s while photos of the set no look had been asked about stayed unused). Before it, every
+            # unused photo not yet asked about for this line is asked, within the run's looks (max_calls); one judged
+            # to show the line is placed, as step 1 places one.
+            if (target is not None and not report["stopped"]
+                    and _hold_refused(out, durations, k, Path(target), pool, reserve)):
+                found = None
+                for cand in [Path(p) for p in list(pool) + list(reserve or [])]:
+                    source = picture_id(cand)
+                    if source in in_use or source in tried or _shot_kind(cand) != "photo" or not cand.is_file():
+                        continue
+                    tried.add(source)
+                    v = verdict(cand, line)
+                    if v is None:
+                        if report["stopped"]:
+                            break
+                        continue
+                    if v["fits"]:
+                        found = cand
+                        break
+                if found is not None:
+                    out[k], fits_at[k] = found, True
+                    report["swapped"].append({"beat": k + 1, "from": pick.name, "to": found.name,
+                                              "refused_hold": True})
+                    tiered(k, "exact", found, cascade=False)
+                    log.info("Beat %d: %s swapped in, it shows the line (holding %s would be refused by the Reel gate).",
+                             k + 1, found.name, Path(target).name)
+                    continue
             if (target is not None and line_beat.get(Path(pick)) == k + 1
                     and _hold_refused(out, durations, k, Path(target), pool, reserve) and _distinct_pick(out, k)):
                 entry["fallback"] = "kept"

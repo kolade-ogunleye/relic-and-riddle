@@ -34,7 +34,9 @@ def _pool(folder: Path, entries) -> list:
     images = []
     for i, (name, shows, relevance, reason) in enumerate(entries):
         _jpg(folder / name, (20 + 9 * i, 100, 140 - 5 * i))
-        images.append({"file": name, "title": f"File:{name}", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "relevance": relevance, "width": 2400, "height": 1800,
+        images.append({"file": name, "title": f"File:{name}", "license": "CC0",
+                       "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "relevance": relevance,
+                       "width": 2400, "height": 1800,
                        "vision_review": {"shows_topic": shows, "usable": True, "safe": True, "duplicate_of": None,
                                          "reason": reason, "kept": True}})
     (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": images}), encoding="utf-8")

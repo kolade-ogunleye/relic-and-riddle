@@ -150,7 +150,8 @@ def test_b_a_run_whose_re_render_or_new_version_is_queued_is_untouched(db, tmp_p
     for run_id in ("run_a", "run_b"):
         _make(db, out, run_id + "2", "t1" if run_id == "run_a" else "t2", "published")   # made since
     control.queue_manual_run(db, {"content_format": "reel", "resume": "run_a"})
-    control.queue_manual_run(db, {"content_format": "reel", "extra": ["--regenerate-from", "run_b", "--topic-id", "t2"]})
+    control.queue_manual_run(db, {"content_format": "reel",
+                                  "extra": ["--regenerate-from", "run_b", "--topic-id", "t2"]})
     free_run_intermediates(out, db, 7)
     assert _left(failed) == sorted(SCRATCH) and _left(rejected) == sorted(SCRATCH)
 

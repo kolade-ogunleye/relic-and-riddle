@@ -58,7 +58,8 @@ def test_every_photo_reviewed_in_twelve_image_batches_at_768(monkeypatch, tmp_pa
 
 def test_original_precedes_higher_relevance_reconstruction():
     def record(name, depiction, quality, relevance):
-        return {"file": name, "relevance": relevance, "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": {
+        return {"file": name, "relevance": relevance, "license": "CC0",
+                "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": {
             "shows_topic": "yes", "usable": True, "safe": True, "quality": quality, "depiction": depiction}}
     reconstruction = record("reconstruction.jpg", "reconstruction", 5, 1000)
     original = record("fragment.jpg", "original", 3, 1)

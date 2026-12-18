@@ -64,8 +64,8 @@ class PublishUnknown(Exception):
     """May or may not have been published; do not fail over. `request_id` and `last_status`: the key Upload-Post's
     status endpoint knows the upload by and its last answer, when the poll ran out of time (a later re-check asks
     the same key: MetaPublisher.recheck_short)."""
-    request_id: Optional[str] = None
-    last_status: Optional[str] = None
+    request_id: str | None = None
+    last_status: str | None = None
 
 
 SHORT_CHANNEL = "youtube-shorts"
@@ -490,7 +490,7 @@ class UploadPostPublisher:
         except ValueError:
             return {"raw": resp.text[:500]}
 
-    def _status(self, request_id: str) -> Dict[str, Any]:
+    def _status(self, request_id: str) -> dict[str, Any]:
         """One GET of Upload-Post's status endpoint for an upload (it sends nothing); raises RequestException."""
         body = self._json(requests.get(f"{self.base_url}/uploadposts/status", headers=self._headers(),
                                        params={"request_id": request_id}, timeout=30))
@@ -510,11 +510,12 @@ class UploadPostPublisher:
             log.info("Upload-Post status: %s (%s/%s)", status, last.get("completed"), last.get("total"))
             if status in ("completed", "failed"):
                 return self._summarize(last.get("results", []), last)
-        error = PublishUnknown(f"Upload-Post did not finish within {self.poll_timeout:.0f}s (last: {last.get('status')})")
+        error = PublishUnknown(f"Upload-Post did not finish within {self.poll_timeout:.0f}s "
+                               f"(last: {last.get('status')})")
         error.request_id, error.last_status = request_id, last.get("status")
         raise error
 
-    def upload_status(self, request_id: str) -> Optional[Dict[str, Any]]:
+    def upload_status(self, request_id: str) -> dict[str, Any] | None:
         """A later read of an upload's outcome (stability row D): the one status GET _poll makes, never an upload.
         Its answer is read as _poll reads it: "completed" or "failed" gives the outcome (_summarize: published, or
         PublishFailed with Upload-Post's own reason); any other status, an answer whose results cannot be read (no
@@ -559,7 +560,7 @@ class UploadPostPublisher:
         raise PublishFailed(f"Upload-Post reported no successful platform: {raw}")
 
 
-def _status_reason(body: Dict[str, Any]) -> str:
+def _status_reason(body: dict[str, Any]) -> str:
     """Upload-Post's own words for a failed upload: each platform's error, else the answer's message."""
     results = body.get("results") or []
     if isinstance(results, dict):
@@ -1256,7 +1257,7 @@ class MetaPublisher:
                                         if isinstance(meta, dict) and meta.get("caption") else None)
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
 
-    def unconfirmed_shorts(self) -> List[Dict[str, Any]]:
+    def unconfirmed_shorts(self) -> list[dict[str, Any]]:
         """The Short rows a re-check is for: each run's newest Short row when it is "unknown" and no Short of the run
         is published, oldest first."""
         with self.db._conn() as conn:
@@ -1267,7 +1268,7 @@ class MetaPublisher:
                 "AND r.status = 'published') ORDER BY p.id", (SHORT_CHANNEL,)).fetchall()
         return [dict(r) for r in rows]
 
-    def recheck_short(self, run_id: str) -> Dict[str, Any]:
+    def recheck_short(self, run_id: str) -> dict[str, Any]:
         """Asks Upload-Post again how a Short of unknown outcome ended (stability row D: the 17 Dec Short went live
         after the poll had given up). One status GET, never an upload; only while the run's newest Short row is
         "unknown" and none is published. Its answer "completed" adds a "published" row (its link, confirmed_by
@@ -1316,7 +1317,7 @@ class MetaPublisher:
         content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"], caption=said.get("caption"))
         return {"status": "published", "post_urls": urls, "link_note": note}
 
-    def rechecked_shorts(self) -> List[str]:
+    def rechecked_shorts(self) -> list[str]:
         """The runs whose newest Short row is a "published" row the status re-check wrote: their notices are settled
         again until they are (main.PipelineCoordinator.recheck_shorts)."""
         with self.db._conn() as conn:

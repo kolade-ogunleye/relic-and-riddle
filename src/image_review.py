@@ -220,16 +220,16 @@ def usable_photos(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS
     return _by_tier([im for im in images if not rights_gap(im)], context_max)
 
 
-def _by_tier(images: List[Dict[str, Any]], context_max: int) -> List[Dict[str, Any]]:
+def _by_tier(images: list[dict[str, Any]], context_max: int) -> list[dict[str, Any]]:
     by = {t: sorted((im for im in images if tier(im) == t), key=_merit, reverse=True)
           for t in ("topic", "kept", "context")}
     return distinct_photos(by["topic"] + by["kept"] + by["context"][:context_max])
 
 
-def rights_held_back(images: List[Dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> Dict[str, int]:
+def rights_held_back(images: list[dict[str, Any]], context_max: int = CONTEXT_SHOTS_MAX) -> dict[str, int]:
     """The photos that would count as usable but for their rights, by reason ({"author unknown": 13})."""
     from .credits import rights_gap
-    held: Dict[str, int] = {}
+    held: dict[str, int] = {}
     for im in _by_tier(images, context_max):
         gap = rights_gap(im)
         if gap:
@@ -296,7 +296,8 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     held = rights_held_back(images, context_max)
     return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
             "ready": ready, "pending": reviewed and not ready and usable + unchecked >= need,
-            "rights_held": held, "unchecked_usable": unchecked, "rights_short": bool(held) and usable + unchecked < need}
+            "rights_held": held, "unchecked_usable": unchecked,
+            "rights_short": bool(held) and usable + unchecked < need}
 
 
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
@@ -323,7 +324,7 @@ def readiness_text(images: List[Dict[str, Any]], need: int = MIN_SCENE_IMAGES) -
     return ", ".join(parts) + f": {r['usable']} of {need} usable"
 
 
-def rights_held_text(held: Dict[str, int]) -> str:
+def rights_held_text(held: dict[str, int]) -> str:
     """'13 held back for rights (author unknown)'; with several reasons, each counted, most first ("" for none)."""
     if not held:
         return ""
@@ -386,7 +387,9 @@ def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
             if row is None or tier(row) != "unchecked" or photo_identity(topic_dir, [row])[0][:2] not in seen:
                 continue   # dropped, changed or screened meanwhile
             v = by_index.get(i)
-            row["vision_review"] = (_stamped(v, photo_identity(topic_dir, [row])[0][1]) if v else {"reason": "no verdict returned"}) | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False}
+            row["vision_review"] = (
+                (_stamped(v, photo_identity(topic_dir, [row])[0][1]) if v else {"reason": "no verdict returned"})
+                | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False})
             screened.append(row)
         if not screened:
             return 0
@@ -473,7 +476,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
             # A photo you kept (/keep) stays whatever the model says: a re-review dropped kept photos and marked
             # them rejected, so a refill would never fetch them again (review, 2026-10-25).
             ok = bool(img.get("operator_keep")) or bool(v and _accepted(v))
-            img["vision_review"] = (_stamped(v, img.get("source_sha256")) if v else {"reason": "no verdict returned"}) | {"kept": ok}
+            img["vision_review"] = ((_stamped(v, img.get("source_sha256")) if v else {"reason": "no verdict returned"})
+                                    | {"kept": ok})
         else:   # judged before: its stored verdict decides, as it did then
             ok = bool(img.get("operator_keep")) or _stored_ok(img)
         (kept if ok else dropped).append(img)
@@ -533,7 +537,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                            review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
-                                            holds + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
+                                            holds + ([] if video_ready(kept)
+                                                     else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=current.get("rejected_by_review", []) + dropped)
             save_credits(topic_dir, current)

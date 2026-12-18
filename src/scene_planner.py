@@ -1026,7 +1026,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     report["swapped"].append({"beat": k + 1, "from": pick.name, "to": found.name,
                                               "refused_hold": True})
                     tiered(k, "exact", found, cascade=False)
-                    log.info("Beat %d: %s swapped in, it shows the line (holding %s would be refused by the Reel gate).",
+                    log.info("Beat %d: %s swapped in, it shows the line "
+                             "(holding %s would be refused by the Reel gate).",
                              k + 1, found.name, Path(target).name)
                     continue
             if (target is not None and line_beat.get(Path(pick)) == k + 1

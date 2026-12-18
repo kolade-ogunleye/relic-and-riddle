@@ -4358,7 +4358,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if len(parts) > 1:
                 revision, nums = parts[1].removeprefix("@"), parts[2:]
                 if not parts[1].startswith("@") or not nums or not all(n.isdecimal() for n in nums):
-                    return "Copy the restore command from the dropped photos' sheet and add the tile numbers." + title, back
+                    return ("Copy the restore command from the dropped photos' sheet and add the tile numbers."
+                            + title, back)
                 try:
                     msg = restore_images(topic_dir, [int(n) for n in nums], revision)
                 except ValueError as refused:   # a changed list (StalePhotoSelection), a busy set, a wrong number
@@ -5227,7 +5228,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             with publication_lock(db.db_path, run_id):
                 return original_handle(command, run_id + ":" + args.partition(":")[2])
         parts = args.split()
-        valid_mutation_args = command not in {"drop", "keep", "unkeep", "restore"} or (len(parts) > 1 and parts[1].startswith("@"))
+        valid_mutation_args = (command not in {"drop", "keep", "unkeep", "restore"}
+                               or (len(parts) > 1 and parts[1].startswith("@")))
         if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep", "restore"} and parts
                 and valid_mutation_args):
             args = args.strip()

@@ -95,8 +95,9 @@ def still_postable(db) -> set[str]:
     if db is None:
         return set()
     with db._conn() as conn:
-        found = {r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status IN (%s)" % ",".join(
-            "?" * len(RESENDABLE_STATUSES)), RESENDABLE_STATUSES).fetchall()}
+        found = {r[0] for r in conn.execute(
+            f"SELECT run_id FROM runs WHERE status IN ({','.join('?' * len(RESENDABLE_STATUSES))})",
+            RESENDABLE_STATUSES).fetchall()}
         sent = [r[0] for r in conn.execute("SELECT DISTINCT run_id FROM publications").fetchall()]
         from . import config
         if config.YOUTUBE_SHORTS:
@@ -196,7 +197,8 @@ def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7,
     """Frees the intermediate files of ended runs older than `retention_days` (ended_at; a folder with no run record
     by its modification time); a protected run (protected_runs) is skipped whatever its age, one that can still be
     made again keeps what that reuses (remake_reuses) and one that can still be posted its scene clips
-    (still_postable). A run folder that is a link or junction, or lies outside `output_dir`, is skipped. Returns counts and, per run, what was (or would be) removed."""
+    (still_postable). A run folder that is a link or junction, or lies outside `output_dir`, is skipped. Returns
+    counts and, per run, what was (or would be) removed."""
     output_dir = Path(output_dir)
     protected = protected_runs(db)
     reused = remake_reuses(db, output_dir)

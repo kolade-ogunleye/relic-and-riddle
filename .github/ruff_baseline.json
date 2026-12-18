@@ -508,7 +508,7 @@
    "E501": 5
   },
   "src/image_review.py": {
-   "E501": 14,
+   "E501": 11,
    "UP006": 31,
    "UP017": 1,
    "UP035": 2,
@@ -844,7 +844,7 @@
    "UP045": 62
   },
   "src/telegram_commands.py": {
-   "E501": 6
+   "E501": 4
   },
   "src/telegram_images.py": {
    "E501": 1

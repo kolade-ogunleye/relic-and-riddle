@@ -46,7 +46,9 @@ def _topic_dir(tmp_path, n=6, reviewed=False, credited=None, verdict="yes"):
     Image.new("RGB", (40, 40)).save(d / "contact_sheet.jpg")
     files = [f"{i:02d}_commons.jpg" for i in range(n if credited is None else credited)]
     seen = {"shows_topic": verdict, "usable": True, "safe": True} if verdict else {}
-    save_credits(d, {"reviewed": reviewed, "images": [{"file": f, "title": f, "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": seen} for f in files]})
+    save_credits(d, {"reviewed": reviewed, "images": [
+        {"file": f, "title": f, "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
+         "vision_review": seen} for f in files]})
     return d
 
 

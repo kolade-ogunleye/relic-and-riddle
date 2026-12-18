@@ -35,7 +35,8 @@ def _pool(d, tiers, start=1, **extra):
         # Source diversity is valid; these tests isolate topic/context readiness.
         pixels = np.random.default_rng(i).integers(0, 256, (48, 64, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(d / f)
-        im = {"file": f, "title": f"File:Photo {i}.jpg", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "relevance": i,
+        im = {"file": f, "title": f"File:Photo {i}.jpg", "license": "CC0",
+              "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "relevance": i,
               "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3]}
         if t in VERDICT:
             im["vision_review"] = dict(VERDICT[t])

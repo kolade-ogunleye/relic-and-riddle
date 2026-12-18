@@ -2900,7 +2900,7 @@ class PipelineCoordinator:
                     + html.escape(voice_licence.recovery(resend=False)))
         return f"▶️ YouTube Short not posted ({html.escape(str(short.get('status')))}): {html.escape(str(short.get('error') or '')[:300])}"
 
-    def recheck_shorts(self, now: Optional[datetime] = None) -> dict[str, str]:
+    def recheck_shorts(self, now: datetime | None = None) -> dict[str, str]:
         """Each YouTube Short of unknown outcome asked again (stability row D: the 17 Dec Short went live after the
         upload's poll gave up, and nothing asked again): one status read per Short per pass, never an upload
         (MetaPublisher.recheck_short). Confirmed: its unconfirmed item closes, the receipt settles and Info has the
@@ -2909,13 +2909,13 @@ class PipelineCoordinator:
         SHORT_RECHECK_TRIES reads is asked no more and its item says so. A Short the re-check confirmed whose notices
         are still open (a fault after its row) has them settled on a later pass. Each run's fault is caught and
         logged. Returns {run_id: outcome} for what was asked."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         seen: dict[str, str] = {}
         for row in self.publisher.unconfirmed_shorts():
             run_id = row["run_id"]
             try:
                 at = datetime.fromisoformat(row["created_at"])
-                at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+                at = at if at.tzinfo else at.replace(tzinfo=UTC)
                 state_key = f"{SHORT_RECHECK_PREFIX}{row['id']}"   # per unknown row: a later upload starts again
                 tries = int(json.loads(self.db.get_setting(state_key) or "{}").get("tries", 0))
                 if tries >= SHORT_RECHECK_TRIES or now - at > timedelta(hours=SHORT_RECHECK_HOURS):
@@ -2930,9 +2930,10 @@ class PipelineCoordinator:
                 if out["status"] == "unknown" and out.get("asked", True) is False:
                     self.db.set_setting(state_key, json.dumps({"tries": tries}))   # nothing was asked: not counted
                 elif out["status"] == "unknown" and tries + 1 >= SHORT_RECHECK_TRIES:
-                    _notice(self, f"⚠️ <b>YouTube Short still unconfirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>"
-                                  f"\nUpload-Post gave no final answer in {tries + 1} checks, so I stopped asking. Check "
-                                  "YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
+                    _notice(self, "⚠️ <b>YouTube Short still unconfirmed</b>\n"
+                                  f"<b>{html.escape(self.db.run_label(run_id))}</b>"
+                                  f"\nUpload-Post gave no final answer in {tries + 1} checks, so I stopped asking. "
+                                  "Check YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
                             key=f"short:{run_id}", replace=True, actions=self._episode_action(run_id))
                 elif out["status"] == "published":
                     self._short_confirmed(run_id, out)
@@ -2946,7 +2947,8 @@ class PipelineCoordinator:
         for run_id in self.publisher.rechecked_shorts():   # confirmed, its notices left open by a fault: settled now
             try:
                 posted = notifications.open_item(self.db, f"posted:{run_id}")
-                if notifications.has_open(self.db, f"short:{run_id}") or (posted or {}).get("section") == notifications.NEEDS:
+                if (notifications.has_open(self.db, f"short:{run_id}")
+                        or (posted or {}).get("section") == notifications.NEEDS):
                     notifications.resolve(self.db, f"short:{run_id}")
                     self._receipt_settled(run_id)
             except Exception as e:  # noqa: BLE001
@@ -7881,8 +7883,9 @@ def batch_owns(db, run_id: str | None) -> bool:
     restart resumed the batch episode's review, and its approval never continued the batch). The batch's episode is
     recorded when its launch ends or hands its review over (note_batch_episode); a new version of it (Regenerate,
     Make again) is a run made from it or from one of its versions (version_of), never any later run of its topic (a
-    Make again of an older run of the topic is not the batch's). With no record for this batch (a review from before the record), the batch's episode is
-    the newest run, started after the batch. Never a forgotten batch's (older than BATCH_MAX_HOURS: batch_expired),
+    Make again of an older run of the topic is not the batch's). With no record for this batch (a review from before
+    the record), the batch's episode is the newest run, started after the batch. Never a forgotten batch's (older
+    than BATCH_MAX_HOURS: batch_expired),
     nor a run from before the batch began: rejecting a 2-day-old Richat card started a forgotten batch's last episode
     (production, 2026-10-28)."""
     if not run_id or _batch_remaining(db) <= 0 or batch_expired(db):
@@ -7940,8 +7943,9 @@ BATCH_LIVE_RUNS = (None, "", "pending", "producing", "pending_approval", "handed
 def batch_live(db) -> bool:
     """Whether something will still move the /produce batch on: its next episode queued, no episode recorded yet (the
     first is being made) or one already stepped (its next is being made), or the episode's newest version (it, or a run
-    made from it: descends_from) being made, under review or queued again. A batch whose episode's newest version ended without
-    moving it (a new version that failed before this release: production, 2026-12-18) is not live; unsure is live."""
+    made from it: descends_from) being made, under review or queued again. A batch whose episode's newest version
+    ended without moving it (a new version that failed before this release: production, 2026-12-18) is not live;
+    unsure is live."""
     try:
         if any(entry.get("batch") for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")):
             return True

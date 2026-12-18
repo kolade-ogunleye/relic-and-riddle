@@ -103,7 +103,8 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
     from src.credits import save_credits
     n_ready = max(6, config.MIN_SCENE_IMAGES)
     ok = {"shows_topic": "yes", "usable": True, "safe": True, "quality": 3, "depiction": "original"}
-    imgs1 = [{"file": f"img{i}.jpg", "title": f"T{i}", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": dict(ok)}
+    imgs1 = [{"file": f"img{i}.jpg", "title": f"T{i}", "license": "CC0",
+              "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg", "vision_review": dict(ok)}
              for i in range(n_ready)]
     for i in range(n_ready):
         (d1 / f"img{i}.jpg").write_text(f"dummy {i}")

@@ -3,7 +3,7 @@ Short was live, the poll had given up on "retryable" after 900 s, nothing asked 
 read-only re-check (the status endpoint only, never an upload) settles the Short when Upload-Post answers. The HTTP
 client is faked throughout: no network."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -169,7 +169,7 @@ def test_an_unanswered_short_is_asked_a_bounded_number_of_times_then_said_once(d
 
 
 def test_a_short_older_than_the_window_is_not_asked(db, monkeypatch, tmp_path):
-    _run_with_unknown_short(db, tmp_path, at=datetime.now(timezone.utc) - timedelta(hours=main.SHORT_RECHECK_HOURS + 1))
+    _run_with_unknown_short(db, tmp_path, at=datetime.now(UTC) - timedelta(hours=main.SHORT_RECHECK_HOURS + 1))
     http = Http(monkeypatch, {"status": "completed", "results": [{"platform": "youtube", "success": True,
                                                                   "post_url": SHORT_URL}]})
     notes = []

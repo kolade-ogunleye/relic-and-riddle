@@ -1528,7 +1528,7 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     return not _evidence_gap(rec)
 
 
-def _evidence_gap(rec: Dict[str, Any]) -> str:
+def _evidence_gap(rec: dict[str, Any]) -> str:
     """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
     licence = str(rec.get("license", "") or "")
     if not license_allowed(licence):
@@ -1548,7 +1548,7 @@ def _evidence_gap(rec: Dict[str, Any]) -> str:
     return "no licence link"
 
 
-def rights_gap(rec: Dict[str, Any]) -> str:
+def rights_gap(rec: dict[str, Any]) -> str:
     """Why this photo's rights will not verify at render ("" when they will): the one rule the render's
     rights_status (describe in generate_provenance_ledger) and photo readiness share, so a set counted ready can
     pass the release's rights check (production 2026-12-18: 13 CC BY photos by "Unknown" made a video that could
@@ -1867,7 +1867,7 @@ def write_contact_sheet(
     topic_dir: Path,
     images: List[Dict[str, Any]],
     storyboards: Optional[List[Dict[str, Any]]] = None,
-    *, path: Optional[Path] = None,
+    *, path: Path | None = None,
 ) -> Path:
     """Grid of the set's images with tile numbers and optional storyboard beat context. With `path`, the photos as
     given, numbered in that order, drawn there (the review-dropped photos' sheet: never the set's own sheet)."""

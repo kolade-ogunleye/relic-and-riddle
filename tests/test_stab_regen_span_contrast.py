@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 from PIL import Image
 
 from src import brand, graphics

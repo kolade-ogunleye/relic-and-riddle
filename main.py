@@ -44,8 +44,8 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty, short_title
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
-from src.control import (queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id, queued_run_ids,
-                         queued_wait_text, remove_manual_run)
+from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
+                         queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
@@ -7706,8 +7706,9 @@ _BATCH_LOCK = threading.Lock()   # one /produce at a time decides, reserves and 
 
 def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str | None]) -> str:
     """/produce N in either launcher (QF-174): a batch is reserved only when it is accepted. A run in progress, or a
-    batch still with episodes to start, refuses the new one and leaves the batch that is running as it was (a refusal
-    zeroed its remaining count); two requests at once reserve one batch (the second finds the first busy)."""
+    batch still with episodes to start and one that will move it on (batch_live), refuses the new one and leaves the
+    batch that is running as it was (a refusal zeroed its remaining count); two requests at once reserve one batch
+    (the second finds the first busy). A batch nothing will move on any more is replaced, and the reply says so."""
     if not 1 <= n <= BATCH_LIMIT:
         return notifications.Outcome(f"⚠️ /produce takes 1 to {BATCH_LIMIT} episodes; nothing was started.", done=False)
     with _BATCH_LOCK:
@@ -7715,7 +7716,8 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
             left = int(db.get_setting("produce_remaining") or 0)
         except (TypeError, ValueError):
             left = 0
-        if left > 0 and not batch_expired(db):
+        replaced = left > 0 and not batch_expired(db)
+        if replaced and batch_live(db):
             return notifications.Outcome(f"A batch is already in progress: {left} more episode(s) to start, each after "
                                          "your review decision. Nothing new was started.", done=False)
         reason = busy()
@@ -7736,8 +7738,11 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
     notifications.resolve(db, "batch-stopped")   # P-03: a new batch is under way: the stopped one's item is answered
+    if replaced:
+        log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
     return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-            f"your decision. {started}")
+            f"your decision. {started}" + (f" It replaces the earlier batch ({left} left), which had no episode "
+                                           "in progress any more." if replaced else ""))
 
 
 def batch_expired(db) -> bool:
@@ -7826,6 +7831,41 @@ def batch_owns(db, run_id: str | None) -> bool:
         return False
     made, started = (t if t.tzinfo else t.replace(tzinfo=UTC) for t in (made, started))
     return newest["run_id"] == run_id and made >= started
+
+
+BATCH_LIVE_RUNS = (None, "", "pending", "producing", "pending_approval", "regenerate", "handed_off", "approved")
+
+
+def batch_live(db) -> bool:
+    """Whether something will still move the /produce batch on: its next episode queued, no episode recorded yet (the
+    first is being made) or one already stepped (its next is being made), or the episode's newest version being made,
+    under review, asked again (Regenerate) or queued again. A batch whose episode's newest version ended without
+    moving it (a new version that failed before this release: production, 2026-12-18) is not live; unsure is live."""
+    try:
+        if any(entry.get("batch") for entry in json.loads(db.get_setting(MANUAL_QUEUE_KEY) or "[]")):
+            return True
+        record = _batch_setting(db, BATCH_EPISODE_KEY)
+        if not record or record.get("done"):
+            return True
+        with db._conn() as conn:
+            first = conn.execute("SELECT rowid FROM runs WHERE run_id = ?", (record.get("run_id"),)).fetchone()
+            versions = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? AND rowid >= ? ORDER BY rowid "
+                                    "DESC", (record.get("topic"), first["rowid"])).fetchall() if first else []
+    except (AttributeError, TypeError, ValueError, sqlite3.Error):
+        return True
+    remade = set(queued_run_ids(db))
+    return not versions or versions[0]["status"] in BATCH_LIVE_RUNS or any(v["run_id"] in remade for v in versions)
+
+
+def launch_run_id(db, result: dict[str, Any], since: float, batch: bool, extra: list[str] | None,
+                  resume: str | None) -> str | None:
+    """The run a worker's outcome is about: the one its result names; else, for a batch's launch or a new version or
+    Re-render, the run it made (a failed worker's result names none), or the run it was to make again when it failed
+    before making one. A /produce episode's new version that failed then moves the batch on (production 2026-12-18:
+    only a batch launch's run was looked up, and the batch waited for good); batch_step decides whether it is the
+    batch's."""
+    remade = queued_run_id({"extra": extra, "resume": resume})
+    return result.get("run_id") or ((run_made_since(db, since) if batch or remade else None) or remade)
 
 
 def failure_signature(error: str, own: tuple = ()) -> str:
@@ -9301,7 +9341,7 @@ def main(argv=None) -> int:
                     Path(result_path).unlink(missing_ok=True)
                     status = ("timed_out" if stopped else "crashed" if cleared or (rc != 0 and not result)
                               else result.get("status") or "ended")
-                    run_id = result.get("run_id") or (run_made_since(db, started_at) if batch else None)
+                    run_id = launch_run_id(db, result, started_at, batch, extra, resume)
                     if result.get("handed_off") and run_id:
                         handed_off = run_id
                         if batch or batch_owns(db, run_id):
@@ -9615,7 +9655,7 @@ def main(argv=None) -> int:
                 run_lock.release()
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
-                        made = result.get("run_id") or (run_made_since(coordinator.db, run_started) if batch else None)
+                        made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)
                         continue_batch(status, run_id=made, batch=batch, error=result.get("error"))
                 except Exception as e:
                     log.warning("Batch continuation failed: %s", e)

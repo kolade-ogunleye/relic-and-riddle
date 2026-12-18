@@ -508,7 +508,7 @@
    "E501": 5
   },
   "src/image_review.py": {
-   "E501": 16,
+   "E501": 14,
    "UP006": 31,
    "UP017": 1,
    "UP035": 2,
@@ -1911,7 +1911,7 @@
    "E501": 1
   },
   "tests/test_qf53_pool_diversity.py": {
-   "W291": 2
+   "W291": 1
   },
   "tests/test_qf54a_photo_search.py": {
    "E501": 1

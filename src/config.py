@@ -774,6 +774,7 @@ MIN_SCENE_IMAGES = 9
 PHOTO_POOL_REFRESH_DAYS = 90
 PHOTO_POOL_REFRESH_BELOW = 12
 PHOTO_POOL_FETCH_PASSES = 3
+PHOTO_POOL_RETRY_HOURS = 24   # an automatic search that added no photo is not made again sooner (asset_pipeline)
 REEL_PHOTO_HOLD_MAX = 6.0
 # Local AI upscaler for low-resolution stills (https://github.com/xinntao/Real-ESRGAN, portable Vulkan build).
 REALESRGAN_BIN = os.getenv("REALESRGAN_BIN", str(BASE_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"))

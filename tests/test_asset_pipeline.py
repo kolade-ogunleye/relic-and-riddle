@@ -62,3 +62,92 @@ def test_empty_pool_is_fetched_then_reviewed_and_unready_topics_skipped(monkeypa
     monkeypatch.setattr(ir, "review_pool", review)
     chosen = ap.first_ready([{"id": "thin"}, {"id": "good"}], tmp_path)
     assert chosen == {"id": "good"} and fetched == ["thin", "good"]
+
+
+def _no_model(monkeypatch, calls):
+    import src.image_review as ir
+
+    def model(*a, **k):
+        calls.append("model")
+        raise AssertionError("the vision model was asked")
+    monkeypatch.setattr(ir.free_llm, "call", model)
+
+
+def test_a_run_start_neither_fetches_nor_reviews_a_ready_vision_approved_set(monkeypatch, tmp_path):
+    # Production 2026-12-17: a vision-approved set of 9-11 photos with no fetch on record (refresh_due) was searched
+    # and fully re-judged at each run start, and lost the approval of the topic the run was about to make.
+    ap = _real()
+    _credits(tmp_path / "t1", 9, reviewed=True, reviewed_by="vision")
+    record = json.loads((tmp_path / "t1" / "credits.json").read_text(encoding="utf-8"))
+    record.pop("pool_fetched_at")
+    (tmp_path / "t1" / "credits.json").write_text(json.dumps(record), encoding="utf-8")
+    from src.credits import load_credits
+    assert ap.refresh_due(load_credits(tmp_path / "t1"))
+    calls = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: calls.append("fetch"))
+    _no_model(monkeypatch, calls)
+    import src.image_review as ir
+    monkeypatch.setattr(ir, "review_pool", lambda *a, **k: calls.append("review"))
+    assert ap.first_ready([{"id": "t1"}], tmp_path) == {"id": "t1"}
+    assert ap.ensure_pool({"id": "t1"}, tmp_path)
+    assert calls == []
+    assert load_credits(tmp_path / "t1")["reviewed"] is True
+
+
+def test_the_nightly_refresh_of_a_ready_set_never_removes_a_usable_photo(monkeypatch, tmp_path):
+    ap = _real()
+    d = tmp_path / "t1"
+    _credits(d, 11, reviewed=True, reviewed_by="vision")
+    record = json.loads((d / "credits.json").read_text(encoding="utf-8"))
+    record.pop("pool_fetched_at")
+    (d / "credits.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def fetch(cmd, **k):   # adds 2 photos and clears the approval, as the fetcher does
+        data = json.loads((d / "credits.json").read_text(encoding="utf-8"))
+        for i in (12, 13):
+            pixels = np.random.default_rng(100 + i).integers(0, 256, (48, 64, 3), dtype=np.uint8)
+            Image.fromarray(pixels).save(d / f"{i:02d}_commons.jpg")
+            data["images"].append({"file": f"{i:02d}_commons.jpg", "shot_class": "wide"})
+        data["reviewed"] = False
+        (d / "credits.json").write_text(json.dumps(data), encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(ap.subprocess, "run", fetch)
+    import src.image_review as ir
+    sent = []
+
+    def reject_all(system, content, schema, **kwargs):
+        count = sum(1 for item in content if item.get("type") == "text" and item["text"].startswith("Photo "))
+        sent.append(count)
+        return ir.PoolReview(verdicts=[ir.PhotoVerdict(index=i, shows_topic="no", usable=True, safe=True, quality=3,
+                                                       depiction="original", reason="r") for i in range(1, count + 1)])
+    monkeypatch.setattr(ir.free_llm, "call", reject_all)
+    assert ap.ensure_pool({"id": "t1"}, tmp_path, refresh=True)
+    from src.credits import load_credits
+    after = load_credits(d)
+    assert sent == [2] and after["reviewed"] is True and after["pool_fetch_added"] == 2
+    assert ir.readiness(after["images"])["usable"] == 11
+
+
+def test_a_fetch_that_adds_nothing_is_not_reviewed_and_not_repeated_within_a_day(monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    from src.credits import load_credits, save_credits
+    ap = _real()
+    d = tmp_path / "t1"
+    _credits(d, 5)                                        # judged, short of 9: not ready
+    record = json.loads((d / "credits.json").read_text(encoding="utf-8"))
+    record.pop("pool_fetched_at")
+    (d / "credits.json").write_text(json.dumps(record), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: calls.append("fetch") or SimpleNamespace(returncode=0))
+    _no_model(monkeypatch, calls)
+    assert not ap.ensure_pool({"id": "t1"}, tmp_path)
+    assert calls == ["fetch"]                             # one pass (not 3), and no vision call
+    assert load_credits(d)["pool_fetch_added"] == 0
+    assert not ap.ensure_pool({"id": "t1"}, tmp_path)    # within 24 h: not searched again
+    assert calls == ["fetch"]
+    record = load_credits(d)
+    record["pool_fetched_at"] = (datetime.now(UTC) - timedelta(hours=24, minutes=1)).isoformat()
+    save_credits(d, record)
+    assert not ap.ensure_pool({"id": "t1"}, tmp_path)    # a day later: searched again
+    assert calls == ["fetch", "fetch"]

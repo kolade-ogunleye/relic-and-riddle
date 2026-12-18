@@ -172,15 +172,19 @@ def test_changed_pixels_trigger_a_fresh_review(monkeypatch, tmp_path):
     from src import image_review
     records = _review_fixture(tmp_path, count=9)   # QF-58: an approval needs nine distinct photos
     calls = []
-    verdicts = image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original", 
-        index=i + 1, shows_topic="yes", usable=True, safe=True, reason="Looks good",
-        shot_class=record["shot_class"]) for i, record in enumerate(records)])
-    monkeypatch.setattr(image_review.free_llm, "call", lambda *a, **k: calls.append(1) or verdicts)
+
+    def call(system, content, schema, **kwargs):   # one verdict per photo sent
+        sent = [item for item in content if item.get("type") == "text" and item["text"].startswith("Photo ")]
+        calls.append(len(sent))
+        return image_review.PoolReview(verdicts=[image_review.PhotoVerdict(quality=3, depiction="original",
+            index=i + 1, shows_topic="yes", usable=True, safe=True, reason="Looks good",
+            shot_class=records[i]["shot_class"]) for i in range(len(sent))])
+    monkeypatch.setattr(image_review.free_llm, "call", call)
     topic = {"id": "fixture", "title": "Temple"}
     assert image_review.review_pool(topic, tmp_path)["status"] == "approved"
     _photo(tmp_path / records[0]["file"], 900)
     image_review.review_pool(topic, tmp_path)
-    assert len(calls) == 2
+    assert calls == [9, 1]   # the changed photo's verdict no longer fits its bytes: it alone is judged again
 
 
 def test_a_refill_never_moves_the_pools_own_photos_for_a_quota(tmp_path):

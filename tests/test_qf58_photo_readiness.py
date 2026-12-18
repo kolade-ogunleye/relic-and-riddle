@@ -295,9 +295,10 @@ def test_a_small_pool_with_no_recorded_fetch_is_searched_once_and_recorded(tmp_p
     fetched = []
     monkeypatch.setattr(ap, "_fetch", lambda *args: fetched.append(args) or True)
     monkeypatch.setattr(image_review, "review_pool", lambda *args: {"status": "approved", "kept": 9})
-    assert ap.ensure_pool({"id": "topic"}, tmp_path)        # nothing new found: ready at the floor
+    assert ap.ensure_pool({"id": "topic"}, tmp_path) and fetched == []   # a run start uses a ready set as it is
+    assert ap.ensure_pool({"id": "topic"}, tmp_path, refresh=True)        # nightly: finds nothing, ready at the floor
     assert len(fetched) == 1 and ap.fetched_recently(load_credits(folder))
-    assert ap.ensure_pool({"id": "topic"}, tmp_path) and len(fetched) == 1
+    assert ap.ensure_pool({"id": "topic"}, tmp_path, refresh=True) and len(fetched) == 1
 
 
 def test_unknown_shot_classes_never_meet_the_variety_target():

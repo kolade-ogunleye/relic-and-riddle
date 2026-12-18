@@ -1434,6 +1434,25 @@ def is_attribution_line(line: str) -> bool:
             or bool(_CREDIT_SHAPE.match(line.strip())) or bool(_COMPACT_SHAPE.match(line.strip())))
 
 
+def is_credit_line(line: str) -> bool:
+    """A credit line by its shape, never by its emoji alone (a writer's "🎵 Sound on for the drums." is copy): a
+    per-item credit (asset_attribution's pipes, or the compact form), the caption's summary credit line, a footage or
+    music credit, or the adapted / share-alike notice."""
+    from .beat_images import CREDIT_PREFIXES
+    from .footage import CREDIT_PREFIX as FOOTAGE_PREFIX
+    s = line.strip()
+    return (s in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE) or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
+            or bool(_CREDIT_SHAPE.match(s)) or bool(_COMPACT_SHAPE.match(s)))
+
+
+def without_credit_lines(text: str) -> str:
+    """`text` without its credit lines (is_credit_line), blank runs closed up; unchanged when it has none."""
+    lines = (text or "").splitlines()
+    if not any(is_credit_line(x) for x in lines):
+        return text or ""
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(x for x in lines if not is_credit_line(x))).rstrip()
+
+
 def split_attribution(text: str) -> tuple:
     """(the text without the pipeline's credit lines, those lines in order). The writer, the copy edit and the
     caption's length and emoji checks see only the copy someone wrote: the credits are the pipeline's, and their

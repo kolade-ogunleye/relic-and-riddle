@@ -5581,15 +5581,19 @@ def _plan_thin(rest: Image.Image, xy: tuple[float, float], text: str, font: Free
 def _plan_gated(rest: Image.Image, xy: tuple[float, float], text: str, font: FreeTypeFont, fills: Sequence,
                 anchor: str = "ls", track: float = 0) -> TextPlate:
     """_plan_thin in the first of `fills` (a tier's colour, then the lighter tiers above it) whose plate reaches the
-    text gate (brand.TEXT_CONTRAST, 4.5) on `rest`; the last fill's plate where none does (its record shows it).
+    placement target (brand.PLACE_TARGET, 4.8: the margin over the 4.5 text gate that the encode and the grade take)
+    on `rest`; the last fill's plate where none does (its record shows it).
     Freeze cycle 3 (lane A, stress item 12): a 9:16 timeline span in STONE on a bright hero planned 4.09-4.14 with its
-    halo at its deepest and was accepted under the gate; a lighter tier is the one move left that keeps it."""
+    halo at its deepest and was accepted under the gate; a lighter tier is the one move left that keeps it.
+    Production 2026-12-18: a span planned in STONE just over 4.5 measured 4.46 on the graded frame (dev records lose
+    up to 0.13 from plan to graded), so a tier is taken only with the placement margin; STONE_LT reaches 5.86 even on
+    the brightest ground timeline_backdrop makes (a white photo)."""
     plate = None
     for fill in fills:
         plate = _plan_thin(rest, xy, text, font, fill, anchor, halo_px=None, track=track)
-        if plate.contrast is None or plate.contrast >= brand.TEXT_CONTRAST:
+        if plate.contrast is None or plate.contrast >= brand.PLACE_TARGET:
             if fill != fills[0]:
-                log.info("Text %r set in a lighter tier %s to reach %.1f:1 (%.2f).", text, fill, brand.TEXT_CONTRAST,
+                log.info("Text %r set in a lighter tier %s to reach %.1f:1 (%.2f).", text, fill, brand.PLACE_TARGET,
                          plate.contrast or 0.0)
             return plate
     return plate

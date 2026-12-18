@@ -61,7 +61,32 @@ class PublishFailed(Exception):
 
 
 class PublishUnknown(Exception):
-    """May or may not have been published; do not fail over."""
+    """May or may not have been published; do not fail over. `request_id` and `last_status`: the key Upload-Post's
+    status endpoint knows the upload by and its last answer, when the poll ran out of time (a later re-check asks
+    the same key: MetaPublisher.recheck_short)."""
+    request_id: Optional[str] = None
+    last_status: Optional[str] = None
+
+
+SHORT_CHANNEL = "youtube-shorts"
+RECHECK_BY = "status-recheck"   # confirmed_by of a Short row the status re-check wrote (MetaPublisher.recheck_short)
+YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+
+
+def _youtube_url(url: Any) -> bool:
+    """Whether a link Upload-Post gave is a YouTube address (https or http, a YouTube host)."""
+    from urllib.parse import urlparse
+    try:
+        parts = urlparse(str(url or ""))
+    except ValueError:
+        return False
+    return parts.scheme in ("https", "http") and (parts.hostname or "").lower() in YOUTUBE_HOSTS
+
+
+def short_request_id(run_id: str) -> str:
+    """The Short's request key, sent as request_id and Idempotency-Key (its own: the Reel's would return the Reel's
+    upload). Audience metrics look the Short up by the same key (audience.targets)."""
+    return run_id + ":youtube-short"
 
 
 def _now() -> str:
@@ -211,7 +236,7 @@ class UploadPostPublisher:
         if not self.configured():
             raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
         meta, media = envelope["metadata"], envelope["media"]
-        key = envelope["run_id"] + ":youtube-short"
+        key = short_request_id(envelope["run_id"])
         short = youtube_short_fields(meta)
         data: List[Tuple[str, str]] = [
             ("user", self.user), ("platform[]", "youtube"),
@@ -465,15 +490,19 @@ class UploadPostPublisher:
         except ValueError:
             return {"raw": resp.text[:500]}
 
+    def _status(self, request_id: str) -> Dict[str, Any]:
+        """One GET of Upload-Post's status endpoint for an upload (it sends nothing); raises RequestException."""
+        body = self._json(requests.get(f"{self.base_url}/uploadposts/status", headers=self._headers(),
+                                       params={"request_id": request_id}, timeout=30))
+        return body if isinstance(body, dict) else {}
+
     def _poll(self, request_id: str) -> Dict[str, Any]:
         deadline = time.monotonic() + self.poll_timeout
         last: Dict[str, Any] = {}
         while time.monotonic() < deadline:
             time.sleep(self.poll_interval)
             try:
-                resp = requests.get(f"{self.base_url}/uploadposts/status", headers=self._headers(),
-                                    params={"request_id": request_id}, timeout=30)
-                last = self._json(resp)
+                last = self._status(request_id)
             except requests.RequestException as e:
                 log.warning("Upload-Post status poll failed: %s", e)
                 continue
@@ -481,7 +510,32 @@ class UploadPostPublisher:
             log.info("Upload-Post status: %s (%s/%s)", status, last.get("completed"), last.get("total"))
             if status in ("completed", "failed"):
                 return self._summarize(last.get("results", []), last)
-        raise PublishUnknown(f"Upload-Post did not finish within {self.poll_timeout:.0f}s (last: {last.get('status')})")
+        error = PublishUnknown(f"Upload-Post did not finish within {self.poll_timeout:.0f}s (last: {last.get('status')})")
+        error.request_id, error.last_status = request_id, last.get("status")
+        raise error
+
+    def upload_status(self, request_id: str) -> Optional[Dict[str, Any]]:
+        """A later read of an upload's outcome (stability row D): the one status GET _poll makes, never an upload.
+        Its answer is read as _poll reads it: "completed" or "failed" gives the outcome (_summarize: published, or
+        PublishFailed with Upload-Post's own reason); any other status, an answer whose results cannot be read (no
+        platform, not records) or no answer gives None (still unknown)."""
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        try:
+            body = self._status(request_id)
+        except requests.RequestException as e:
+            log.warning("Upload-Post status re-check of %s failed: %s", request_id, e)
+            return None
+        log.info("Upload-Post status re-check of %s: %s", request_id, body.get("status"))
+        if body.get("status") not in ("completed", "failed"):
+            return None
+        try:
+            return self._summarize(body.get("results") or [], body)
+        except PublishFailed as e:
+            raise PublishFailed(f"Upload-Post reports the upload {body.get('status')}: {_status_reason(body)}") from e
+        except (KeyError, TypeError, AttributeError, ValueError) as e:   # a malformed answer is no answer
+            log.warning("Upload-Post status re-check of %s: its answer could not be read (%r)", request_id, e)
+            return None
 
     @staticmethod
     def _summarize(results: Any, raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -503,6 +557,16 @@ class UploadPostPublisher:
             error.ok = {r["platform"]: r.get("post_url") or r.get("url") for r in live}  # type: ignore[attr-defined]
             raise error
         raise PublishFailed(f"Upload-Post reported no successful platform: {raw}")
+
+
+def _status_reason(body: Dict[str, Any]) -> str:
+    """Upload-Post's own words for a failed upload: each platform's error, else the answer's message."""
+    results = body.get("results") or []
+    if isinstance(results, dict):
+        results = [{"platform": k, **v} for k, v in results.items() if isinstance(v, dict)]
+    said = [f"{r.get('platform', '?')}: {r.get('error') or r.get('message') or r.get('detail')}"
+            for r in results if isinstance(r, dict) and (r.get("error") or r.get("message") or r.get("detail"))]
+    return ("; ".join(said) or str(body.get("error") or body.get("message") or "no reason given"))[:300]
 
 
 class InstagramGraphPublisher:
@@ -1057,8 +1121,9 @@ class MetaPublisher:
                           **more)
         return note
 
-    def voice_posted_confirmed(self, run_id: str, what: str = "Reel") -> str:
-        """The operator confirmed that an upload of unknown outcome did go up (main.confirm_posted). When the
+    def voice_posted_confirmed(self, run_id: str, what: str = "Reel", by: str = "operator") -> str:
+        """The operator (or the status re-check: `by`) confirmed that an upload of unknown outcome did go up
+        (main.confirm_posted, recheck_short). When the
         run's voice is not licensed and the switch is off (the only way such an upload was allowed), the post is
         recorded and noted as voice_posted does; else "". The record is read again: the gate's own finding was
         made in a process that may have ended since."""
@@ -1071,7 +1136,7 @@ class MetaPublisher:
             return ""
         provider = record.get("provider", "unknown")
         return self.voice_posted(run_id, what, {"why": unreadable or f"{provider}: {basis}", "provider": provider},
-                                 confirmed_by="operator")
+                                 confirmed_by=by)
 
     def publish_reel(self, envelope: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
         if not dry_run:
@@ -1168,7 +1233,17 @@ class MetaPublisher:
             self.db.record_publication(tid, run_id, "youtube-shorts", "failed", {"error": str(e)})
             return {"status": "failed", "error": str(e)}
         except PublishUnknown as e:
-            self.db.record_publication(tid, run_id, "youtube-shorts", "unknown", {"error": str(e)})
+            # The key its status is asked by later (recheck_short), its last status and what it said (the ledger's
+            # caption once it is confirmed)
+            meta = envelope.get("metadata")
+            try:
+                caption = (youtube_short_fields(meta)["description"]
+                           if isinstance(meta, dict) and meta.get("caption") else None)
+            except Exception:   # noqa: BLE001 - the unknown outcome is recorded whatever its caption
+                caption = None
+            self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
+                "error": str(e), "request_id": e.request_id or short_request_id(run_id), "last_status": e.last_status,
+                "caption": caption})
             return {"status": "unknown", "error": str(e)}
         # No thumbnail request follows (QF-83): the Shorts feed shows a frame of the video, which only the YouTube
         # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
@@ -1180,6 +1255,84 @@ class MetaPublisher:
                                         caption=youtube_short_fields(meta)["description"]
                                         if isinstance(meta, dict) and meta.get("caption") else None)
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
+
+    def unconfirmed_shorts(self) -> List[Dict[str, Any]]:
+        """The Short rows a re-check is for: each run's newest Short row when it is "unknown" and no Short of the run
+        is published, oldest first."""
+        with self.db._conn() as conn:
+            rows = conn.execute(
+                "SELECT p.* FROM publications p WHERE p.channel = ? AND p.status = 'unknown' "
+                "AND p.id = (SELECT MAX(q.id) FROM publications q WHERE q.run_id = p.run_id AND q.channel = p.channel) "
+                "AND NOT EXISTS (SELECT 1 FROM publications r WHERE r.run_id = p.run_id AND r.channel = p.channel "
+                "AND r.status = 'published') ORDER BY p.id", (SHORT_CHANNEL,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def recheck_short(self, run_id: str) -> Dict[str, Any]:
+        """Asks Upload-Post again how a Short of unknown outcome ended (stability row D: the 17 Dec Short went live
+        after the poll had given up). One status GET, never an upload; only while the run's newest Short row is
+        "unknown" and none is published. Its answer "completed" adds a "published" row (its link, confirmed_by
+        "status-recheck"), recorded as the upload's own success is; "failed" adds a "failed" row with Upload-Post's
+        reason; anything else changes nothing ({"status": "unknown"}). A row written before request ids were kept is
+        asked by short_request_id(run_id), the key every Short upload sends."""
+        rows = [p for p in self.db.list_publications(run_id) if p.get("channel") == SHORT_CHANNEL]
+        if not rows or rows[-1].get("status") != "unknown" or any(p.get("status") == "published" for p in rows):
+            return {"status": "settled"}
+        if (config.BASE_DIR / ".restore-isolated").exists():
+            return {"status": "unknown", "asked": False, "error": "isolated recovery copy: nothing is asked"}
+        asker = next((p for p in self.publishers if hasattr(p, "upload_status")), None)
+        if asker is None or not asker.configured():
+            return {"status": "unknown", "asked": False, "error": "Upload-Post is not configured"}
+        row = rows[-1]
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            said = {}
+        said = said if isinstance(said, dict) else {}
+        request_id = said.get("request_id") or short_request_id(run_id)
+        try:
+            res = asker.upload_status(request_id)
+        except PublishFailed as e:
+            self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "failed",
+                                       {"error": str(e), "request_id": request_id, "confirmed_by": RECHECK_BY})
+            return {"status": "failed", "error": str(e)}
+        except PublishUnknown as e:   # a partial answer (one platform: not expected): left for the operator
+            return {"status": "unknown", "error": str(e)}
+        if res is None:
+            return {"status": "unknown"}
+        # Only a YouTube address is kept as the Short's link; anything else is dropped and said (link_note)
+        urls = {k: v for k, v in (res.get("post_urls") or {}).items() if _youtube_url(v)}
+        given = [v for v in (res.get("post_urls") or {}).values() if v]
+        note = "" if urls else ("Upload-Post gave a link that is not a YouTube address; it was not kept" if given
+                                else "Upload-Post gave no link")
+        self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "published",
+                                   dict(res, post_urls=urls, request_id=request_id, confirmed_by=RECHECK_BY,
+                                        **({"link_note": note} if note else {})))
+        # The row stands; what follows it is best-effort, each on its own (a later pass settles the notices)
+        try:
+            self.voice_posted_confirmed(run_id, "YouTube Short", by=RECHECK_BY)   # QF-127, as on its upload
+        except Exception as e:  # noqa: BLE001
+            log.warning("The confirmed Short of %s: its voice note could not be recorded: %s", run_id, e)
+        from . import content_ledger   # never raises (it logs)
+        content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"], caption=said.get("caption"))
+        return {"status": "published", "post_urls": urls, "link_note": note}
+
+    def rechecked_shorts(self) -> List[str]:
+        """The runs whose newest Short row is a "published" row the status re-check wrote: their notices are settled
+        again until they are (main.PipelineCoordinator.recheck_shorts)."""
+        with self.db._conn() as conn:
+            rows = conn.execute(
+                "SELECT p.run_id, p.response_payload_json FROM publications p WHERE p.channel = ? "
+                "AND p.status = 'published' AND p.response_payload_json LIKE ? "
+                "AND p.id = (SELECT MAX(q.id) FROM publications q WHERE q.run_id = p.run_id AND q.channel = p.channel) "
+                "ORDER BY p.id", (SHORT_CHANNEL, f"%{RECHECK_BY}%")).fetchall()
+        out = []
+        for run_id, payload in rows:
+            try:
+                if json.loads(payload or "{}").get("confirmed_by") == RECHECK_BY:
+                    out.append(run_id)
+            except (ValueError, AttributeError):
+                continue
+        return out
 
     def publish_text(self, run_id: str, topic_id: str, text: str, key: str, dry_run: bool = False) -> dict[str, Any]:
         """A Facebook text post (QF-151, src/fb_text_post.py) via Upload-Post's upload_text, recorded as channel

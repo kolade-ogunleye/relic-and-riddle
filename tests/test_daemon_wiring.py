@@ -447,3 +447,14 @@ def test_a_decided_run_is_not_reported_as_a_failed_worker(monkeypatch, status, c
             return {"status": status}
     monkeypatch.setattr(main, "PipelineCoordinator", FakeCoordinator)
     assert main.main(["run", "--dry-run"]) == code
+
+
+def test_the_daemon_rechecks_unconfirmed_youtube_shorts(daemon_env, monkeypatch):
+    # Stability row D: a Short of unknown outcome is asked again on a cadence (status only, never an upload)
+    main.main(["daemon", "--time", "07:00"])
+    jobs = [(f, t, k) for f, t, k in FakeScheduler.instances[-1].jobs if getattr(f, "__name__", "") == "recheck_shorts"]
+    assert len(jobs) == 1
+    _, trigger, kwargs = jobs[0]
+    assert trigger == "interval" and kwargs.get("minutes") == main.SHORT_RECHECK_MINUTES
+    assert kwargs.get("max_instances") == 1 and kwargs.get("coalesce") is True
+    jobs[0][0]()   # a coordinator that cannot re-check: logged, never raised into the scheduler

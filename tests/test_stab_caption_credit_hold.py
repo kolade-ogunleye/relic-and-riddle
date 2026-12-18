@@ -176,3 +176,18 @@ def test_the_gate_holds_a_run_whose_credit_the_posting_clean_up_loses(tmp_path, 
     with pytest.raises(ReleaseBlocked, match="Not posted: a licence credit is missing from the text to be") as slot:
         _envelope(db, monkeypatch, run)
     assert detail.removeprefix(lead) in str(slot.value)   # the same reason, at review time
+
+
+def test_a_crlf_caption_keeps_its_line_endings_where_the_cut_is():
+    """A caption written with CRLF keeps CRLF on the line a sentence was cut from (review nit 3): the cut line no
+    longer loses its CR while every other line keeps one."""
+    text = "A stair goes down. Tell us in the comments!\r\nIt is old.\r\n" + NOTICE + "\r\n"
+    out, _ = strip_bait(text)
+    assert out == "A stair goes down.\r\nIt is old.\r\n" + NOTICE + "\r\n"
+
+
+def test_an_envelope_with_no_tags_record_is_built():
+    """A payload whose tags are stored as null builds its envelope (review nit 5): the release gate's posted-text
+    check cannot fail with a TypeError where the stored-copy check passed."""
+    meta = publishable.envelope_metadata({"title": "", "caption": "A stair goes down.", "tags": None}, None)
+    assert meta["tags"] == []

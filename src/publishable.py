@@ -185,7 +185,7 @@ def envelope_metadata(payload: dict[str, Any], topic: dict[str, Any] | None,
         "youtube_title": retag(units(payload.get("youtube_title", "")), final),
         "description": (with_disclosure(retag(units(unbait(payload.get("description", ""))), final), payload)
                         if payload.get("description") else ""),
-        "tags": list(payload.get("tags", [])),
+        "tags": list(payload.get("tags") or []),
     }
 
 

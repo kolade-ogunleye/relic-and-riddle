@@ -259,9 +259,10 @@ def _cut_line(text: str, a: int, b: int, keep: str) -> str:
     lines = text.split("\n")
     i = text.count("\n", 0, a)
     at = a - (text.rfind("\n", 0, a) + 1)
+    end = "\r" if lines[i].endswith("\r") else ""   # a CRLF line keeps its CR: the text's line endings stay as written
     line = re.sub(r"[ \t]{2,}", " ", lines[i][:at] + keep + lines[i][at + b - a:]).strip()
     if re.search(r"[\w#]", line):
-        lines[i] = line
+        lines[i] = line + end
     else:
         del lines[i]   # lines[i] is now the line that was below it
         if i < len(lines) and not lines[i].strip() and (i == 0 or not lines[i - 1].strip()):

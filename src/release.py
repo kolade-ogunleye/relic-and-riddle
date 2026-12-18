@@ -153,10 +153,17 @@ def write_release_report(run, dry_run=False):
         # QF-126: every credit a licence asks for, complete, in the text each platform receives, within its limit.
         # image_attribution above passes a credit found in the caption OR the description, and a Reel posts no
         # description; nothing checked the music credit's links, or that a 5,000-character cut kept the credits.
-        from .publishable import payload_credit_texts
+        from .publishable import envelope_credit_texts, payload_credit_texts
         required = required_credits(data, master.parent)
         texts, limits = payload_credit_texts(payload, youtube=profile.name == "deep_dive_16x9")
         unmet = credit_reach_problems(texts, required, limits)
+        if not unmet:
+            # ... and in the text as it is posted: the same copy after the posting clean-up, through the publisher's
+            # own chain. The slot checks that text (build_envelope), so a credit the clean-up lost passed here and
+            # was refused after Approve (production, 2026-12-18); it is held here, with the slot's reason.
+            posted, _ = envelope_credit_texts(payload, youtube=profile.name == "deep_dive_16x9")
+            unmet = ["A licence credit is missing from the text to be posted: " + p
+                     for p in credit_reach_problems(posted, required, limits)]
         add("licence_credits", not unmet, unmet or (
             f"All {len(required)} required credit(s) are complete and in {' and '.join(texts)}." if required
             else "No asset of this post asks for a credit."))

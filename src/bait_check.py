@@ -174,9 +174,13 @@ def bait_phrases(text: str, shouting: bool = True, platform: str | None = None) 
 
 
 # A sentence ends after . ! ? or an ellipsis, any closing quote or bracket and any emoji that decorates it, or at a
-# line's end; a credit or hashtag line is never part of one (it is a line of its own).
-_SENTENCE = re.compile(r"[^\n]*?(?:[.!?…]+[\"'”’)]*(?:\s*[" + _EMOJI + r"][︎️‍\U0001F3FB-\U0001F3FF]*)*(?=\s|$)|$)",
-                       re.M)
+# line's end; a credit or hashtag line is never part of one (it is a line of its own). The emoji is one on the
+# sentence's own line: the space before it is never a line break (as str.splitlines reads one, which is how the credit
+# checks read lines), or the sentence took the opening 📷 or 🎬 of a credit line below it, and removing the sentence
+# posted that credit without it (production, 2026-12-18: approved, then refused at its slot for a missing credit).
+_INLINE_SPACE = r"[^\S\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]"
+_SENTENCE = re.compile(r"[^\n]*?(?:[.!?…]+[\"'”’)]*(?:" + _INLINE_SPACE + r"*[" + _EMOJI
+                       + r"][︎️‍\U0001F3FB-\U0001F3FF]*)*(?=\s|$)|$)", re.M)
 
 
 def _sentences(text: str) -> list[tuple[int, int]]:
@@ -201,7 +205,8 @@ def strip_bait(text: str, shouting: bool = True, platform: str | None = None) ->
     one whose ask is a lead-in to a question keeps the question ("Tell us in the comments: who built it?" -> "Who
     built it?"); excessive marks are collapsed ("!!!" -> "!"). Never emptied: when nothing else would remain, the
     text is returned as it was, with its bait, for the one-edit path. Shouting in capitals is never rewritten here
-    (the right case of a word is the writer's call); it is returned as remaining."""
+    (the right case of a word is the writer's call); it is returned as remaining. A removal changes the line the
+    sentence is on and no other (_cut_line): the lines around it are returned byte for byte."""
     if not text:
         return text, []
     original = text
@@ -230,7 +235,7 @@ def strip_bait(text: str, shouting: bool = True, platform: str | None = None) ->
         if cut is None:
             break
         (a, b), keep = cut
-        candidate = _tidy_cut(out[:a] + keep + out[b:])
+        candidate = _cut_line(out, a, b, keep)
         if not _has_words(candidate):
             break
         out = candidate
@@ -246,18 +251,25 @@ def _has_words(text: str) -> bool:
                for ln in lines)
 
 
-def _tidy_cut(text: str) -> str:
-    """Spacing after a removed sentence: no doubled spaces, no line left holding only an emoji or punctuation, at
-    most one blank line in a row, none at either end."""
-    lines = []
-    for line in text.split("\n"):
-        tidy = re.sub(r"[ \t]{2,}", " ", line).strip()
-        if tidy and not re.search(r"[\w#]", tidy):   # a lone emoji or mark the removed sentence left
-            tidy = ""
-            if lines and lines[-1] == "":
-                continue
-        lines.append(tidy)
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+def _cut_line(text: str, a: int, b: int, keep: str) -> str:
+    """`text` with the sentence at [a, b) replaced by `keep`. Only the sentence's own line changes; every other line
+    (a credit line, a licence notice, the hashtags) is returned byte for byte. The cut ends at the line's end; the
+    line is left with no doubled or outer spaces; a line left holding only an emoji or punctuation goes, and with it
+    one blank line beside it that would then be doubled or at an end of the text."""
+    lines = text.split("\n")
+    i = text.count("\n", 0, a)
+    at = a - (text.rfind("\n", 0, a) + 1)
+    end = "\r" if lines[i].endswith("\r") else ""   # a CRLF line keeps its CR: the text's line endings stay as written
+    line = re.sub(r"[ \t]{2,}", " ", lines[i][:at] + keep + lines[i][at + b - a:]).strip()
+    if re.search(r"[\w#]", line):
+        lines[i] = line + end
+    else:
+        del lines[i]   # lines[i] is now the line that was below it
+        if i < len(lines) and not lines[i].strip() and (i == 0 or not lines[i - 1].strip()):
+            del lines[i]
+        elif i == len(lines) and i and not lines[i - 1].strip():
+            del lines[i - 1]
+    return "\n".join(lines)
 
 
 def removed_sentences(text: str, platform: str | None = None) -> list[dict[str, str]]:

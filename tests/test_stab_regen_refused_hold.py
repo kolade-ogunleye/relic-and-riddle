@@ -91,9 +91,10 @@ def test_the_wider_search_stays_within_the_runs_looks(tmp_path, monkeypatch):
     pool = photos(tmp_path / "topic", 13)
     asked = looks(monkeypatch, {pool[12].name})
     out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run",
-                                             max_calls=9)   # 6 picks + 3 swaps: none left for the wider search
-    assert len(asked) == 9 and report["stopped"].startswith("call budget")
-    assert out[6] != pool[12]
+                                             max_calls=9)   # 8 picks + 1 swap: none left for the wider search
+    # The search declines the looks the later beats need (they are judged), rather than spending them and stopping.
+    assert len(asked) == 9 and report["judged"] == 9
+    assert out[6] != pool[12] and {8, 9} <= set(report["fits"])
 
 
 def test_a_landscape_video_also_takes_an_unused_photo_that_shows_the_line(tmp_path, monkeypatch):

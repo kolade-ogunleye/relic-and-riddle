@@ -754,12 +754,14 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     graphic is placed by the words it declares, src/graphic_match.py), and AI motion (made after this).
     A picture that does not show what its line says is repaired, in order:
       1. another unused still from `pool` (what the planner chose from) that does show it, the photos found
-         for that line first (`line_beat`: still -> 1-based beat it was fetched for), at most `swaps` tried; then
-         every other unused photo of the pool and the `reserve` not yet asked about for the line, within the run's
-         looks less one per later photo beat (_search_unused): a real photo shown wins over any derived or drawn one;
+         for that line first (`line_beat`: still -> 1-based beat it was fetched for), at most `swaps` tried, each
+         look while one stays for every later photo beat; (named subject) a reference image fit to show;
       2. one of our unplaced graphics whose declared words the line says, within the graphics caps;
+      2.5 every other unused photo of the pool and the `reserve` not yet asked about for the line, while 1 + `swaps`
+         looks stay for every later photo beat (_search_unused): a real photo judged to show the line wins over any
+         photo chosen without a look and any derived or drawn picture (the steps below);
       3. where the previous shot would be held (4): one of our graphics not yet on screen (within the caps), so one
-         picture is not shown over two lines (the reserve photos were asked about in 1);
+         picture is not shown over two lines (the reserve photos were asked about in 2.5);
       3.5 [Phase 2.5]: era-matched generative gap art, synthesized and quarantined pre-render;
       4. the previous beat's still, held (it was judged right for its own line, and is not itself held),
          so the shot carries on rather than a picture of something else being asserted under the line;
@@ -833,6 +835,20 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
         report["cached" if v["cached"] else "judged"] += 1
         return v
 
+    def guarded(k: int, each: int):
+        """verdict for a look beyond beat k's own: a new look is taken only while the run keeps `each` for every
+        later photo beat still to be judged (its line said over a still); a cached verdict costs nothing. With the
+        run's looks all spent, verdict says so (the checks stop), as before."""
+        later = sum(1 for j in range(k + 1, min(len(out), len(beats)))
+                    if (beats[j].get("text") or "").strip() and still(out[j]))
+        limit = max_calls - later * each
+
+        def look(p: Path, line: str) -> dict[str, Any] | None:
+            if limit <= report["judged"] < max_calls and beat_images.fit_key(_digest(p), line) not in cache:
+                return None
+            return verdict(p, line)
+        return look
+
     try:
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
@@ -854,8 +870,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             spare.sort(key=lambda p: 0 if line_beat.get(p) == k + 1 else 1)  # stable: pool order otherwise
             swapped = None
             tried = {picture_id(c) for c in spare[:swaps]}   # asked about for this line (_search_unused skips them)
+            spare_look = guarded(k, 1)   # one look kept for each later photo beat's own picture
             for cand in spare[:swaps]:
-                v = verdict(cand, line)
+                v = spare_look(cand, line)
                 if v is None:
                     if report["stopped"]:
                         break
@@ -863,23 +880,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 if v["fits"]:
                     swapped = cand
                     break
-            wider = False
-            if swapped is None and not report["stopped"]:
-                # Then every other unused photo of the set and the reserve not yet asked about for this line, before
-                # any derived or drawn picture (a crop, film, the map, a graphic, an illustration) and before a held
-                # shot: a real photo judged to show the line wins (production 2026-12-18: a 9.0 s hold the Reel gate
-                # refused stopped the run while photos no look had been asked about stayed unused). Within the run's
-                # looks (max_calls) less one for each photo beat still to be judged, so a fruitless search never
-                # leaves a later beat unjudged; a cached verdict costs nothing.
-                swapped = _search_unused(k, line, out, beats, pool, reserve, in_use, tried, max_calls, report,
-                                         verdict, still, cache)
-                wider = swapped is not None
             if swapped is not None:
                 out[k], fits_at[k] = swapped, True
-                from_reserve = wider and swapped not in [Path(p) for p in pool]
-                report["swapped"].append({"beat": k + 1, "from": pick.name, "to": swapped.name,
-                                          **({"wider": True} if wider else {}),
-                                          **({"reserve": True} if from_reserve else {})})
+                report["swapped"].append({"beat": k + 1, "from": pick.name, "to": swapped.name})
                 tiered(k, "exact", swapped, cascade=False)
                 log.info("Beat %d: %s swapped in, it shows the line.", k + 1, swapped.name)
                 continue
@@ -890,7 +893,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # thing that is fit to show (size, no text or watermark, it shows what the line says) is SHOWN, as the
             # exact tier: a reference fit for the screen is never redrawn.
             if named and work_dir is not None:
-                shown = _show_reference(k, line, out, pool, topic, ictx, report, verdict, in_use, Path(work_dir))
+                shown = _show_reference(k, line, out, pool, topic, ictx, report, spare_look, in_use, Path(work_dir))
                 if shown is not None:
                     out[k], fits_at[k] = shown, True
                     report["swapped"].append({"beat": k + 1, "from": pick.name, "to": shown.name, "reference": True})
@@ -913,6 +916,22 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     tiered(k, graphic_tier(Path(graphic)), Path(graphic))
                     log.info("Beat %d: our %s graphic placed, it says what the line says.", k + 1, Path(graphic).stem)
                     continue
+            # 2.5 every other unused photo of the set and the reserve not yet asked about for this line, before any
+            # photo chosen without a look, derived or drawn picture (a related photo, a crop, film, the map, a filler
+            # graphic, an illustration) and before a held shot: a real photo judged to show the line wins (production
+            # 2026-12-18: a 9.0 s hold the Reel gate refused stopped the run while photos no look had been asked about
+            # stayed unused). A new look only while the run keeps 1 + `swaps` for every later photo beat, so a
+            # fruitless search never starves a later beat (cached verdicts are read whatever is left).
+            found = _search_unused(line, pool, reserve, in_use, tried, report, guarded(k, 1 + swaps))
+            if found is not None:
+                out[k], fits_at[k] = found, True
+                report["swapped"].append({"beat": k + 1, "from": pick.name, "to": found.name, "wider": True,
+                                          **({"reserve": True} if found not in [Path(p) for p in pool] else {})})
+                tiered(k, "exact", found, cascade=False)
+                log.info("Beat %d: %s swapped in, it shows the line.", k + 1, found.name)
+                continue
+            if report["stopped"]:
+                break
             entry = {"beat": k + 1, "line": line, "picture": pick.name, "reason": first["reason"], "fallback": "kept"}
             # Never the unrelated pick (production Derinkuyu, 2026-10-29: "and food supplies" over a painted stone
             # panel, "individual sections" over a dark rock close-up): an unused photo whose recorded descriptions
@@ -1002,7 +1021,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                                       "instead_of": Path(target).name})
                 log.info("Beat %d: no picture shows its line; %s stays (holding %s would be refused by the Reel gate).",
                          k + 1, pick.name, Path(target).name)
-            elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache)) is not None:
+            elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache,
+                                                             subject)) is not None:
                 # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: 9.0 s,
                 # a repeat). In its place, a general view of the topic's own site or object, declared as one:
                 # never a detail, a repeat, another object of its kind, or (for a named subject) an inside view that
@@ -1082,28 +1102,21 @@ def _distinct_pick(out: list[Path], k: int) -> bool:
     return all(picture_id(Path(p)) != source for j, p in enumerate(out) if j != k)
 
 
-def _search_unused(k: int, line: str, out: list[Path], beats: list[dict[str, Any]], pool: list[Path],
-                   reserve: list[Path] | None, in_use: set, tried: set, max_calls: int, report: dict[str, Any],
-                   verdict, still, cache: dict[str, Any]) -> Path | None:
+def _search_unused(line: str, pool: list[Path], reserve: list[Path] | None, in_use: set, tried: set,
+                   report: dict[str, Any], look) -> Path | None:
     """The first unused photo of `pool` then `reserve` (no crop, graphic, film or illustration) not yet asked about for
-    beat k's line (`tried`, which it extends) that the look judges to show it. New looks stop while the run keeps one
-    for each later photo beat still to be judged (its line said over a still): only cached verdicts are read then."""
-    from . import beat_images
-    later = sum(1 for j in range(k + 1, min(len(out), len(beats)))
-                if (beats[j].get("text") or "").strip() and still(out[j]))
-    looks = max_calls - later
+    the line (`tried`, which it extends) that `look` (fit_to_lines' guarded verdict) judges to show it; None when none
+    does, the look declines (no look left for this search) or the checks stopped."""
     for cand in [Path(p) for p in list(pool) + list(reserve or [])]:
         source = picture_id(cand)
         if source in in_use or source in tried or _shot_kind(cand) != "photo" or not cand.is_file():
             continue
-        if looks <= report["judged"] < max_calls and beat_images.fit_key(_digest(cand), line) not in cache:
-            continue   # the looks left are the later beats': only cached verdicts are read (none left: verdict stops)
-        tried.add(source)
-        v = verdict(cand, line)
+        v = look(cand, line)
         if v is None:
             if report["stopped"]:
                 return None
             continue
+        tried.add(source)
         if v["fits"]:
             return cand
     return None
@@ -1114,15 +1127,57 @@ def _search_unused(k: int, line: str, out: list[Path], beats: list[dict[str, Any
 # description and what the photo review saw decide; a recorded class, where there is one, comes first.
 _DETAIL_VIEW = re.compile(r"\b(close.?ups?|details?|detailed|fragments?|inscriptions?|lettering|texture|macro|panels?|"
                           r"reliefs?|carvings?|sculptures?|statues?|statuettes?|figurines?|specimens?|artefacts?|"
-                          r"artifacts?|displays?|displayed|exhibits?)\b", re.IGNORECASE)
-_INSIDE_VIEW = re.compile(r"\b(interior|inside|indoors?|chambers?|corridors?|ceilings?|crypts?|rooms?|halls?|passages?|"
-                          r"tunnels?|niches?|caverns?|vaults?|chapels?|naves?|sanctuar(?:y|ies))\b", re.IGNORECASE)
-_OUTSIDE_VIEW = re.compile(r"\b(exterior|outside|street.?level|entrance building|aerial|from above|overhead|"
-                           r"high.?angle|elevated|satellite|panoram\w*|overview|general view|wide (?:view|shot)|"
-                           r"landscape|surroundings)\b", re.IGNORECASE)
+                          r"artifacts?|displays?|displayed|exhibits?|exhibitions?|mosaics?|friezes?|niches?)\b",
+                          re.IGNORECASE)
+_INSIDE_WORDS = (r"(?:interior|inside|indoors?|chambers?|corridors?|ceilings?|crypts?|rooms?|halls?|passages?|tunnels?|"
+                 r"caverns?|vaults?|chapels?|naves?|sanctuar(?:y|ies))")
+_INSIDE_VIEW = re.compile(rf"\b{_INSIDE_WORDS}\b", re.IGNORECASE)
+# "a stone disc in an underground chamber", "the oracle hole inside the Oracle Chamber": the place a thing is in, which
+# is not a view of that place unless what is in it is a view or a space itself ("a passage inside", "view into the
+# hall"); and "interior" as an adjective of a thing ("the interior hollowing" of a cup).
+_IN_PLACE = re.compile(rf"\b(?P<head>[\w'-]+)\s+(?:inside\b|(?:in|within)\s+(?:(?:the|a|an|its)\s+)?"
+                       rf"(?:[\w'.-]+\s+){{0,3}}?{_INSIDE_WORDS}\b)", re.IGNORECASE)
+_SPACE_HEAD = re.compile(rf"^(?:views?|shots?|photographs?|photos?|images?|perspectives?|looking|seen|taken|"
+                         rf"galler(?:y|ies)|levels?|storeys?|floors?|caves?|mines?|spaces?|walkways?|{_INSIDE_WORDS})$", re.IGNORECASE)
+_THING_INTERIOR = re.compile(r"\b(?:the|with|an|its)\s+interior\s+(?!(?:views?|shots?|of|perspective|photograph|photo|"
+                             r"image)\b)[a-z]", re.IGNORECASE)
+# Seen from outside: the outside itself, or the whole of the place. An angle alone (aerial, overhead, elevated) is not
+# the whole: "aerial photograph of the famous Hummingbird geoglyph", "elevated view showing the monolithic elephant",
+# "high-angle view of a museum skull" show one thing; it counts with a word for the whole beside it.
+_OUTSIDE_VIEW = re.compile(r"\b(exterior|outside|street.?level|entrance building|satellite|panoram(?!io)\w*|overview|"
+                           r"general view|(?:wide|broad)(?:[\s-]angle)?\s+(?:\w+\s+)?(?:view|shot)|landscape|"
+                           r"surroundings)\b", re.IGNORECASE)
+_ANGLE_VIEW = re.compile(r"\b(aerial|from above|overhead|high.?angle|elevated|top.?down|bird'?s.?eye)\b", re.IGNORECASE)
+_WHOLE_VIEW = re.compile(r"\b(wide|broad|whole|entire|overall|site|layout|area|complex|grounds)\b", re.IGNORECASE)
+# The open country around: never an inside view, whatever else it names ("the river valley along the corridor").
+_OPEN_COUNTRY = re.compile(r"\b(landscape|satellite|terrain)\b", re.IGNORECASE)
 # A plan or scale model of the whole: never taken for the thing a line names (a diagram or section may be the thing).
 _PLAN_VIEW = re.compile(r"\b(plan|floor.?plan|site plan|ground plan|layout|scale model|maquette)\b", re.IGNORECASE)
 STAND_IN_TIERS = ("topic", "kept")   # image_review tiers of the topic's own photos (never context or a line's find)
+# Words of an archive title that name no feature of their own: how, from where or of what whole a picture was taken,
+# and the archive's own file words. A title left with any other word once these and the topic's own name are taken out
+# names something of the site ("Nazca Lines Hummingbird", "Pantheon, Roma", "the mausoleum of Mohammed Adil Shah").
+_VIEW_TITLE_WORDS = frozenset({
+    "file", "jpg", "jpeg", "png", "tif", "tiff", "panoramio", "commons", "wikimedia", "photo", "photograph", "image",
+    "picture", "view", "views", "exterior", "interior", "aerial", "panorama", "panoramic", "overview", "general",
+    "wide", "seen", "from", "above", "north", "south", "east", "west", "side", "front", "back", "rear", "plan", "plans",
+    "model",
+    "scale", "layout", "ground", "floor", "site", "area", "complex", "grounds", "main", "whole", "entire",
+    "overall", "outside", "landscape", "surroundings", "archaeological", "excavation", "ruin", "ruins", "remains",
+    "level", "levels", "diagram", "section", "map", "entrance", "entry", "enter"})
+
+
+def _inside(text: str) -> bool:
+    """Whether a record's text says the photo is a view inside a place (_INSIDE_VIEW), not counting a place a thing is
+    in (_IN_PLACE with a head that is no view or space) or "interior" said of a thing (_THING_INTERIOR)."""
+    text = _IN_PLACE.sub(lambda m: m.group(0) if _SPACE_HEAD.match(m.group("head")) else " ", text)
+    return bool(_INSIDE_VIEW.search(_THING_INTERIOR.sub(" ", text)))
+
+
+def _outside(text: str) -> bool:
+    """Whether a record's text says the photo is seen from outside or shows the whole: an outside word, or an angle
+    with a word for the whole."""
+    return bool(_OUTSIDE_VIEW.search(text) or (_ANGLE_VIEW.search(text) and _WHOLE_VIEW.search(text)))
 
 
 def _stand_in_view(entry: dict[str, Any]) -> str:
@@ -1130,8 +1185,9 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     detail or display word anywhere in it (its archive title and description, what the photo review saw) makes it a
     detail. Then its recorded shot class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide
     view is exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the
-    archive title (an archive's long description says what the object is, not how it was photographed): a view
-    described from outside and not inside, then a plan or scale model, then one described inside. Nothing: unknown."""
+    archive title (an archive's long description says what the object is, not how it was photographed): open country
+    (a landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
+    plan or scale model, then one described inside. Nothing: unknown."""
     from .photo_pool import shot_class
     v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
     seen = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked")))
@@ -1141,10 +1197,10 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
         return "detail"
     recorded = shot_class(entry)
     for text in (seen, title):
-        inside = bool(_INSIDE_VIEW.search(text))
+        inside = _inside(text)
         if recorded in ("wide", "interior"):
             return "exterior" if recorded == "wide" and not inside else "interior"
-        if _OUTSIDE_VIEW.search(text) and not inside:
+        if _OPEN_COUNTRY.search(text) or (_outside(text) and not inside):
             return "exterior"
         if _PLAN_VIEW.search(text):
             return "plan"
@@ -1153,8 +1209,34 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _same_word(a: str, b: str) -> bool:
+    """One word, allowing for another language's or an archive's spelling of it ("Hypogaeums", "hypogeum")."""
+    return a == b or (min(len(a), len(b)) >= 5 and a[:5] == b[:5])
+
+
+def _names_a_feature(entry: dict[str, Any], line: str, subject: str) -> bool:
+    """Whether a photo's own record names something of the site that a named-subject line could take it for (B1,
+    2026-12-18 review: "the Monkey" over the Hummingbird, "the Baths of Caracalla" over the Pantheon, "the facade of
+    the Holy of Holies" over the modern entrance facade): (a) its title or what the photo review saw shares a word
+    with what the line names beyond the topic's own name, (b) its archive title, less the topic's name and the
+    words of how a view was taken (_VIEW_TITLE_WORDS), still names something, or (c) it is an exterior view only by
+    its recorded shot class, with no word in what was seen (else its title) for a view of the whole from outside."""
+    own = subject_words(subject)
+    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    title = str(entry.get("title") or "")
+    recorded = subject_words(" ".join((title, str(v.get("reason") or ""), str(entry.get("looked") or ""))))
+    named = [w for w in subject_words(line) if not any(_same_word(w, o) for o in own)]
+    if any(_same_word(w, r) for w in named for r in recorded):
+        return True
+    seen = str(v.get("reason") or entry.get("looked") or "")
+    if _stand_in_view(entry) == "exterior" and not (_outside(seen or title) or _OPEN_COUNTRY.search(seen or title)):
+        return True   # (c) a recorded wide class alone: "frontal view of the southern Colossus" is one of two
+    rest = [w for w in subject_words(title) if w not in _VIEW_TITLE_WORDS and not any(_same_word(w, o) for o in own)]
+    return bool(rest)
+
+
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
-              visual: str | None, cache: dict[str, Any] | None) -> Path | None:
+              visual: str | None, cache: dict[str, Any] | None, subject: str = "") -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
     held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
     usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
@@ -1162,15 +1244,18 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     - a kind-of-thing or abstract line: an exterior or interior view of the topic's own (image review tier topic or
       kept);
     - a named subject, or a line of unknown class: only an exterior view of the topic's own, or a plan or scale model
-      of the whole (topic, kept or context: a museum's model of the site); never an inside view or a detail that
-      could pass for the very thing named.
+      of the whole (topic, kept or context: a museum's model of the site), whose record names no feature of the site
+      (_names_a_feature, with `subject` the topic's title); never an inside view, a detail or another named feature
+      that could pass for the very thing named.
     A photo whose record says neither (unknown) is never one. Chosen with no call: one no look judged wrong for this
-    line first, then the one whose recorded descriptions name the most of what the line names, then the planner's
-    order (beat k's pick, the pool, the reserve)."""
+    line first; then, for a kind-of-thing line, the one whose recorded descriptions name the most of what the line
+    names, for a named subject a plan or model before a view, then the widest by its record (scale_score); then the
+    planner's order (beat k's pick, the pool, the reserve)."""
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
-    allowed = {"exterior", "interior"} if visual in (KIND_OF_THING, ABSTRACT) else {"exterior", "plan"}
+    kind = visual in (KIND_OF_THING, ABSTRACT)
+    allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
     words = subject_words(line)
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}
     best: tuple | None = None
@@ -1184,10 +1269,13 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             continue
         view = _stand_in_view(entry)
         own = tier(entry) in STAND_IN_TIERS or (view == "plan" and tier(entry) == "context")
-        if view not in allowed or not own:
+        if view not in allowed or not own or (not kind and _names_a_feature(entry, line, subject)):
             continue
-        text = _known_text(cand, cache)
-        rank = (_judged_wrong(cand, line, cache), -len(words & graphic_match.tokens(text)), order)
+        if kind:
+            closest: tuple = (-len(words & graphic_match.tokens(_known_text(cand, cache))),)
+        else:
+            closest = (view != "plan", -(scale_score(entry) or 0.0))
+        rank = (_judged_wrong(cand, line, cache), *closest, order)
         if best is None or rank < best[0]:
             best = (rank, cand)
     return best[1] if best else None
@@ -2349,16 +2437,27 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
     return beats, scenes, durations, where, report
 
 
-def declared_stand_ins(fit: dict[str, Any] | None, findings: list[Any]) -> set[int]:
-    """The beats (1-based) a declared stand-in fills (fit["stand_in"]) whose every video-check finding (rows with
-    .beat and .issue) says only that the very thing named is not shown (video_qa.stand_in_gap): that is what the
-    stand-in declares, so the finding does not withdraw its photo from a re-plan. Any other finding counts as usual."""
+def stand_in_beats(fit: dict[str, Any] | None, scenes: list[Path]) -> set[int]:
+    """The beats (1-based) that still show the declared stand-in fit["stand_in"] put there: a row whose beat's picture
+    in `scenes` (the plan as rendered, after any hold or re-plan) is not that photo or a copy of it declares nothing."""
+    beats = set()
+    for row in (fit or {}).get("stand_in") or []:
+        b = row.get("beat") if isinstance(row, dict) else None
+        if isinstance(b, int) and 0 < b <= len(scenes) and row.get("to") in photo_names(Path(scenes[b - 1])):
+            beats.add(b)
+    return beats
+
+
+def declared_stand_ins(fit: dict[str, Any] | None, findings: list[Any], scenes: list[Path]) -> set[int]:
+    """The beats (1-based) still showing a declared stand-in (stand_in_beats) whose every video-check finding (rows
+    with .beat and .issue) the judge marked as only that the very thing named is not shown (video_qa.stand_in_gap):
+    that is what the stand-in declares, so the finding does not withdraw its photo from a re-plan. Any other finding
+    counts as usual."""
     from .video_qa import stand_in_gap
-    beats = {r.get("beat") for r in (fit or {}).get("stand_in") or [] if isinstance(r, dict)}
     said: dict[int, list[str]] = {}
     for f in findings or []:
         said.setdefault(getattr(f, "beat", None), []).append(str(getattr(f, "issue", "") or ""))
-    return {b for b in beats if said.get(b) and all(stand_in_gap(t) for t in said[b])}
+    return {b for b in stand_in_beats(fit, scenes) if said.get(b) and all(stand_in_gap(t) for t in said[b])}
 
 
 def withdrawals(planned: List[Path], wrong_beats: List[int], candidates: List[Path], floor: int = 3) -> set:

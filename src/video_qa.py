@@ -298,11 +298,17 @@ _WRONG_SUBJECT = re.compile(
     r"\bshow(s|n|ing)?\b[^.;]{1,80}?,?\s+not\s+(the|a|an|its)\b)",
     re.IGNORECASE)
 # On a declared stand-in (a general view of the documentary's own site in place of a matching photo, said on the card:
-# scene_planner._stand_in) "shows X rather than Y" is what was declared; what still blocks there is a wrong or invented
-# subject named outright, a picture that could be taken for the very thing named, or any text in it.
+# scene_planner._stand_in) a finding the judge marks as only that gap (STAND_IN_PREFIX, as the prompt asks) is what was
+# declared; what still blocks there, prefix or not, is a wrong or invented subject named outright, a picture that could
+# be taken for the very thing named ("a viewer could take it for the Monkey", "appears to be", "resembles", "presenting
+# it as"), any text in it, or a picture carried on from another beat ("continues showing the entrance building from
+# beat 6").
 _STAND_IN_BLOCK = re.compile(
-    "(" + _WRONG_NAMED + r"|mistak\w*\s+for|taken for|pass(es|ed)?\s+(off\s+)?(as|for)|confus\w*\s+with|"
-    r"looks? like (the|it is)|\btext\b)", re.IGNORECASE)
+    "(" + _WRONG_NAMED + r"|mistak\w*\s+for|tak(e|es|en|ing)\b[^.;]{0,40}?\bfor\b|pass(es|ed)?\s+(off\s+)?(as|for)|"
+    r"confus\w*\s+with|looks? like (the|it is)|appears?\s+to\s+be|resembl\w*|present\w*\b[^.;]{0,40}?\bas\b|"
+    r"\btext\b)", re.IGNORECASE)
+_STAND_IN_REPEAT = re.compile(r"\bcontinu\w*\s+(to\s+)?show|\bfrom beat\s*\d+|"
+                              r"\b(previous|earlier|prior|preceding) beat", re.IGNORECASE)
 STAND_IN_PREFIX = "Declared stand-in:"
 _PICTURE_DEFECT = re.compile(
     r"(watermark|logo|cut off|truncat|overlap|illegib|unreadable|caption|subtitle|text in|printed text|placard|label|"
@@ -319,14 +325,18 @@ def coverage_warning(issue: str) -> bool:
 
 
 def stand_in_gap(issue: str) -> bool:
-    """True when a finding on a declared stand-in says only that it does not show the very thing its line names
-    (worded as the judge was asked, STAND_IN_PREFIX, or as it words such findings: "shows X rather than Y", "does not
-    show"): never a wrong or invented subject named outright, a picture that could be taken for the thing named, any
-    text or defect of the picture, or a repeat. Used only for beats the plan declared (tier STAND_IN)."""
+    """True when a finding on a declared stand-in says only that it does not show the very thing its line names: only
+    one the judge marked so (STAND_IN_PREFIX, as the prompt asks), and never one that also names a wrong or invented
+    subject, a picture that could be taken for the thing named, any text or defect of the picture, or a repeat. A
+    finding without the prefix ("shows a model of the Antikythera Mechanism rather than a medieval clock") is the
+    judge's own and blocks as on any beat; a judge that never uses the prefix leaves every stand-in to block. Used only
+    for beats the plan declared (tier STAND_IN)."""
     from .beat_images import repeat_finding
     text = " ".join(str(issue or "").split())
-    said = text.lower().startswith(STAND_IN_PREFIX.lower()) or bool(_NOT_SHOWN.search(text))
-    return said and not (_STAND_IN_BLOCK.search(text) or _PICTURE_DEFECT.search(text) or repeat_finding(text))
+    if not text.lower().startswith(STAND_IN_PREFIX.lower()):
+        return False
+    return not (_STAND_IN_BLOCK.search(text) or _PICTURE_DEFECT.search(text) or repeat_finding(text)
+                or _STAND_IN_REPEAT.search(text))
 
 
 COVERAGE_CEILING_BEATS = 2       # more downgraded beats than this, and they all block again

@@ -22,6 +22,7 @@ from src.picture_coverage import KIND_OF_THING, NAMED_SUBJECT
 # Production 2026-12-18, beat 7 (the line as it was voiced).
 LINE = "Sunlight during the winter solstice illuminated the facade of the Holy of Holies from the."
 STORES = "Families kept their livestock and food supplies far below."
+SUBJECT = "The Ħal Saflieni Hypogeum"     # the topic's title (fit_to_lines' subject)
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +114,7 @@ def beats_for(line: str, visual: str | None, n: int = 9, k: int = 6, seconds: fl
 
 
 def fit(tmp_path, pool, line, visual):
-    return scene_planner.fit_to_lines(beats_for(line, visual), list(pool[:9]), pool, "the site",
+    return scene_planner.fit_to_lines(beats_for(line, visual), list(pool[:9]), pool, SUBJECT,
                                       work_dir=tmp_path / "run")
 
 
@@ -127,13 +128,52 @@ def test_the_view_is_read_from_production_records_without_a_shot_class(tmp_path)
     assert views["Model of the Ħal-Saflieni Hypogeum.jpg"] == "plan"
     assert views["Hal Saflieni Hypogeum – Wall paintings in the Oracle Chamber.jpg"] == "detail"
     assert views["Hal Saflieni Museum.jpeg"] == "detail"
-    assert views["Hal Saflieni Hypogeum – Middle Level – The Holy of Holies.jpg"] == "interior"
+    assert views["Hal Saflieni Hypogeum – Middle Level – The Decorated Chamber.jpg"] == "interior"
+    assert views["Hal Saflieni Hypogeum – Oracle Chamber – The Oracle Hole.jpg"] == "detail"     # a niche, a hole
     assert views["Hal Saflieni Hypogeum – Upper Level.jpg"] == "unknown"      # nothing says: never a stand-in
     # an archive's long description says what the object is, not how it was photographed
     cup = {"title": "File:British Museum The Lycurgus Cup 04.jpg",
            "description": "Lit from inside, the glass glows red.",
            "vision_review": {"reason": "Sharp and well-lit side view showing a youth throwing a stone."}}
     assert scene_planner._stand_in_view(cup) == "unknown"
+
+
+@pytest.mark.parametrize("title, seen, view", [
+    # production 18 Dec 2026 records the review found misread (title, the photo review's reason, the view)
+    ("Top view of the famed Lycurgus Cup in the British Museum.jpg",
+     "Top view looking into the Lycurgus Cup, showing the interior hollowing and dichroic glass effect.", "unknown"),
+    ("Front of 4th century CE Roman Lycurgus Cup, British Museum.jpg",
+     "Good view of King Lycurgus entrapped in the grapevine with interior red transmission.", "unknown"),
+    ("Reconstructed Amber Room IMG 6182 20.jpg",
+     "Florentine mosaic within amber frame and corner table in the reconstructed Amber Room.", "detail"),
+    ("Operator-supplied image", "Shows a circular carved stone disc in an underground chamber.", "unknown"),
+    ("Great Wall of Gorgan - panoramio (1).jpg",
+     "Shows the regional landscape and river valley context along the corridor of the defensive wall.", "exterior"),
+    ("Odesa-Catacombs of Moldovanka-inside-5", "Clear museum exhibition of World War II partisan relics inside the "
+                                               "catacombs", "detail"),
+    ("Nasca - Colibri - kolibřík - panoramio.jpg",
+     "Clear, well-framed aerial photograph of the famous Hummingbird geoglyph.", "unknown"),
+    ("Nasca - Astronaut - panoramio.jpg",
+     "Clear, centered aerial view of the hillside geoglyph known as the Astronaut.", "unknown"),
+    ("Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (7).jpg", "Elevated view showing the life-sized "
+     "monolithic elephant and the vertical rock cliff of the excavation pit.", "unknown"),
+    ("A human skull showing signs of Trepanning.jpg",
+     "High-angle view of a museum skull from New Ireland displaying multiple trepanned holes.", "unknown"),
+    # read right before and after
+    ("The archaeological site of Göbekli Tepe - main excavation area.png",
+     "Aerial archaeological view showing the layout of the circular enclosures in the main excavation area.",
+     "exterior"),
+    ("Interior of Gol Gumbaz building in Vijaypura, Karnataka 04.jpg",
+     "Wide interior view of the tomb chamber and interlocking vaulting arches", "interior"),
+    ("Salzbergwerk Wieliczka-38-Kirche-2014-gje.jpg",
+     "Underground wooden chapel chamber in the Wieliczka mine complex.",
+     "interior"),
+    ("Pantheon (Rome) - Dome interior (11640909363).jpg",
+     "Wide view of the Pantheon interior showing the walls and the springing concrete dome.", "interior"),
+])
+def test_production_records_misread_before_are_read_as_what_they_show(title, seen, view):
+    entry = {"title": f"File:{title}", "description": "", "vision_review": {"shows_topic": "yes", "reason": seen}}
+    assert scene_planner._stand_in_view(entry) == view
 
 
 # ------------------------------------------------------------------ the production shape, replayed
@@ -149,17 +189,18 @@ def test_hal_shape_with_no_photo_of_the_line_a_declared_general_view_stands_in(t
     pool = make_set(tmp_path / "topic", HYPOGEUM)
     asked = looks(monkeypatch, LINE, set())
     beats = beats_for(LINE, NAMED_SUBJECT)
-    out, report = scene_planner.fit_to_lines(beats, list(pool[:9]), pool, "the site", work_dir=tmp_path / "run")
-    # Before: beat 6's photo held over beat 7 (a repeat, 9.0 s) and the gate stopped the run. Now: the entrance
-    # building (exterior, its record names the facade the line names); never the Holy of Holies interior (no rights),
-    # the lettering, the Upper Level (its record says no view), or the model (context, no rights).
-    assert out[6] == pool[ENTRANCE]
-    assert report["stand_in"] == [{"beat": 7, "from": pool[6].name, "to": pool[ENTRANCE].name,
+    out, report = scene_planner.fit_to_lines(beats, list(pool[:9]), pool, SUBJECT, work_dir=tmp_path / "run")
+    # Before: beat 6's photo held over beat 7 (a repeat, 9.0 s) and the gate stopped the run. Now: the site plan. Never
+    # the entrance building (its record names a facade, the very word the line names: a viewer could take the modern
+    # facade for the Holy of Holies'), the Holy of Holies interior (no rights), the lettering, the Upper Level (its
+    # record says no view), or the model (context, no rights).
+    assert out[6] == pool[PLAN]
+    assert report["stand_in"] == [{"beat": 7, "from": pool[6].name, "to": pool[PLAN].name,
                                    "instead_of": pool[5].name}]
     assert report["held"] == [] and 7 not in report["fits"]
-    assert {"beat": 7, "tier": "stand_in", "to": pool[ENTRANCE].name, "cascade": True} in report["tiers"]
+    assert {"beat": 7, "tier": "stand_in", "to": pool[PLAN].name, "cascade": True} in report["tiers"]
     [entry] = report["unshown"]
-    assert entry["fallback"] == "stand_in" and entry["filled_by"] == pool[ENTRANCE].name
+    assert entry["fallback"] == "stand_in" and entry["filled_by"] == pool[PLAN].name
     gate = scene_planner.reel_photo_coverage(out, [4.5] * 9)
     assert gate["ok"], gate["problems"]
     for name in (p.name for p in pool[9:]):          # every unused photo was asked about first
@@ -172,13 +213,71 @@ def test_hal_shape_with_no_photo_of_the_line_a_declared_general_view_stands_in(t
     assert picture_coverage.cascade_beats({"beats": rows}) == {7: "stand_in"}
 
 
-def test_a_named_subject_takes_the_site_plan_when_no_exterior_view_is_left(tmp_path, monkeypatch):
-    records = [r if i != ENTRANCE else ("Hal Saflieni Hypogeum – Side chamber.jpg", "A side chamber.", "yes", True)
+def test_a_named_subject_takes_an_exterior_view_that_names_nothing_of_the_site(tmp_path, monkeypatch):
+    records = [r if i != PLAN else ("Hal Saflieni Hypogeum – Side chamber.jpg", "A side chamber.", "yes", True)
                for i, r in enumerate(HYPOGEUM)]
     pool = make_set(tmp_path / "topic", records)
-    looks(monkeypatch, LINE, set())
-    out, report = fit(tmp_path, pool, LINE, NAMED_SUBJECT)
-    assert out[6] == pool[PLAN] and report["stand_in"][0]["to"] == pool[PLAN].name
+    looks(monkeypatch, STORES, set())
+    out, report = fit(tmp_path, pool, STORES, NAMED_SUBJECT)
+    assert out[6] == pool[ENTRANCE] and report["stand_in"][0]["to"] == pool[ENTRANCE].name
+
+
+# Production records, 18 Dec 2026 (title, the photo review's reason): one named feature of a site in place of another.
+NAZCA = [("Nasca - Colibri - kolibřík - panoramio.jpg",
+          "Clear, well-framed aerial photograph of the famous Hummingbird geoglyph."),
+         ("Nazca Lines Hummingbird.jpg",
+          "Wide aerial view showing the Hummingbird geoglyph together with adjacent trapezoid lines."),
+         ("Nasca - Triangulos - panoramio.jpg",
+          "Clear aerial view showing prominent trapezoidal and geometric geoglyphs in the Nazca plain."),
+         ("Nasca - Astronaut - panoramio.jpg",
+          "Clear, centered aerial view of the hillside geoglyph known as the Astronaut.")]
+ROME = [("Pantheon, Roma, LZ, IT.jpg",
+         "Exterior view of the Pantheon in Rome, though tourists in the foreground are prominent."),
+        ("Pantheon (31480247997).jpg",
+         "Shows the exterior of the Pantheon, the world's largest unreinforced concrete dome.")]
+GOBEKLI = [("Göbekli Tepe (5).jpg",
+            "Clear wide shot of the excavated enclosures and T-pillars beneath the protective canopy."),
+           ("Göbekli Tepe (3).jpg", "Overhead view into an excavated enclosure showing central T-pillars, surrounding "
+                                    "wall pillars, and a stone basin."),
+           ("The archaeological site of Göbekli Tepe - main excavation area.png",
+            "Aerial archaeological view showing the layout of the circular enclosures in the main excavation area.")]
+
+
+def _named_stand_in(tmp_path, records, line, subject):
+    pool = make_set(tmp_path / "topic",
+                    [("Hero.jpg", "Hero.", "yes", True)] + [(t, r, "yes", True) for t, r in records])
+    return pool, scene_planner._stand_in(1, line, [pool[0], pool[0]], pool[1:], [], NAMED_SUBJECT, None, subject)
+
+
+@pytest.mark.parametrize("records, line, subject", [
+    (NAZCA, "Few visitors ever see the Monkey from the ground.", "The Nazca Lines Runway Paradox"),
+    (NAZCA, "The Spider is drawn with a single unbroken line.", "The Nazca Lines Runway Paradox"),
+    (ROME, "The Baths of Caracalla still stand after eighteen centuries.", "Roman Self-Healing Concrete"),
+    (ROME, "Trajan's Market was built with the same mix.", "Roman Self-Healing Concrete"),
+])
+def test_a_named_subject_never_gets_another_named_feature_of_the_same_site(tmp_path, records, line, subject):
+    """On fff5c5f6 the Monkey took the Hummingbird and the Baths of Caracalla the Pantheon (review, 2026-12-18)."""
+    _, got = _named_stand_in(tmp_path, records, line, subject)
+    assert got is None
+
+
+def test_a_recorded_wide_class_alone_is_no_general_view_for_a_named_subject():
+    """Production's own copy (host records, 18 Dec 2026): the photo review classed one colossus of two as "wide"."""
+    line, subject = "The statues were cut from a single block of quartzite.", "The Singing Colossi of Memnon"
+    one = {"title": "File:Colossi of Memnon R01.jpg", "vision_review": {
+        "reason": "Clear, well-composed frontal view of the southern Colossus of Memnon.", "shot_class": "wide"}}
+    both = {"title": "File:Colossi of Memnon R02.jpg", "vision_review": {
+        "reason": "Sharp, modern wide shot showing both the southern and northern colossi.", "shot_class": "wide"}}
+    assert scene_planner._stand_in_view(one) == "exterior"
+    assert scene_planner._names_a_feature(one, line, subject)
+    assert not scene_planner._names_a_feature(both, line, subject)
+    assert scene_planner._names_a_feature(both, "The northern colossus sang at dawn.", subject)
+
+
+def test_a_named_subject_takes_a_general_view_whose_record_names_nothing_the_line_names(tmp_path):
+    pool, got = _named_stand_in(tmp_path, GOBEKLI[1:], "The Vulture Stone holds a vulture and a scorpion.",
+                                "Göbekli Tepe Enclosure D")
+    assert got == pool[2]      # the aerial layout; never the enclosure with a stone basin (the line names a stone)
 
 
 def test_a_named_subject_never_gets_an_inside_view_a_detail_or_an_unread_photo(tmp_path, monkeypatch):
@@ -285,11 +384,25 @@ def _graded(issue: str, coverage: dict, beat: int = 7, severity: str = "major") 
     return video_qa.coverage_severity([{"beat": beat, "severity": severity, "issue": issue}], coverage)[0]
 
 
-def test_a_declared_stand_in_said_to_show_something_rather_than_the_line_is_a_warning():
-    for issue in (MODEL_RATHER, f"{video_qa.STAND_IN_PREFIX} the entrance building, not the Holy of Holies facade.",
-                  "The picture shows the entrance building instead of the Holy of Holies facade."):
+def test_a_declared_stand_in_the_judge_marks_as_only_that_gap_is_a_warning():
+    for issue in (f"{video_qa.STAND_IN_PREFIX} the entrance building, not the Holy of Holies facade.",
+                  f"{video_qa.STAND_IN_PREFIX} shows the site plan rather than the Holy of Holies facade."):
         row = _graded(issue, _coverage("stand_in", NAMED_SUBJECT))
         assert row["severity"] == "info" and row["warning"] is True and row["tier"] == "stand_in", issue
+
+
+@pytest.mark.parametrize("issue", [
+    MODEL_RATHER,                      # production wording with no prefix: the judge's own finding (fff5c5f6: info)
+    "Shows the Hummingbird geoglyph rather than the Monkey geoglyph named in the narration.",
+    "The picture shows the entrance building instead of the Holy of Holies facade.",
+    f"{video_qa.STAND_IN_PREFIX} shows a T-pillar enclosure; a viewer could take it for the Vulture Stone.",
+    f"{video_qa.STAND_IN_PREFIX} the enclosure appears to be the Vulture Stone rather than a general view.",
+    f"{video_qa.STAND_IN_PREFIX} the pillar resembles the Vulture Stone rather than the line's carving.",
+    f"{video_qa.STAND_IN_PREFIX} presenting the Pantheon as the Baths of Caracalla rather than a general view.",
+    f"{video_qa.STAND_IN_PREFIX} continues showing the entrance building from beat 6 rather than the facade.",
+])
+def test_a_finding_without_the_mark_or_with_a_wrong_or_misleading_picture_blocks_a_stand_in(issue):
+    assert _graded(issue, _coverage("stand_in", NAMED_SUBJECT))["severity"] == "major"
 
 
 @pytest.mark.parametrize("issue", [
@@ -310,21 +423,69 @@ def test_undeclared_beats_are_graded_as_before():
     assert _graded(MODEL_RATHER, _coverage("stand_in", NAMED_SUBJECT), severity="critical")["severity"] == "critical"
 
 
+GAP = f"{video_qa.STAND_IN_PREFIX} shows the site plan rather than the Holy of Holies facade."
+
+
 def test_the_downgrade_cap_holds_for_stand_ins():
-    rows = video_qa.coverage_severity([{"beat": b, "severity": "major", "issue": MODEL_RATHER} for b in (3, 5, 7)],
+    rows = video_qa.coverage_severity([{"beat": b, "severity": "major", "issue": GAP} for b in (3, 5, 7)],
                                       _coverage("stand_in", NAMED_SUBJECT, beats=(3, 5, 7)))
     assert all(r["severity"] == "major" and r["coverage_ceiling"] for r in rows)
 
 
-def test_a_stand_in_said_only_not_to_show_the_thing_is_not_withdrawn_from_the_re_plan():
-    fit_report = {"stand_in": [{"beat": 7, "to": "13_commons.jpg"}]}
+def test_a_stand_in_the_judge_marks_as_only_that_gap_is_not_withdrawn_from_the_re_plan(tmp_path):
+    scenes = [tmp_path / f"{i:02d}_commons.jpg" for i in range(1, 10)]
+    fit_report = {"stand_in": [{"beat": 7, "to": "07_commons.jpg"}]}
     finding = lambda beat, text: SimpleNamespace(beat=beat, issue=text)   # noqa: E731
-    assert scene_planner.declared_stand_ins(fit_report, [finding(7, MODEL_RATHER)]) == {7}
-    assert scene_planner.declared_stand_ins(fit_report, [finding(7, MODEL_RATHER), finding(7, TEXT_PANEL)]) == set()
-    assert scene_planner.declared_stand_ins(fit_report, [finding(5, MODEL_RATHER)]) == set()
-    assert scene_planner.declared_stand_ins({}, [finding(7, MODEL_RATHER)]) == set()
+    assert scene_planner.declared_stand_ins(fit_report, [finding(7, GAP)], scenes) == {7}
+    assert scene_planner.declared_stand_ins(fit_report, [finding(7, GAP), finding(7, TEXT_PANEL)], scenes) == set()
+    assert scene_planner.declared_stand_ins(fit_report, [finding(7, MODEL_RATHER)], scenes) == set()
+    assert scene_planner.declared_stand_ins(fit_report, [finding(5, GAP)], scenes) == set()
+    assert scene_planner.declared_stand_ins({}, [finding(7, GAP)], scenes) == set()
 
 
-def test_renumbering_keeps_the_stand_in_record():
+def test_a_stand_in_counts_only_while_its_beat_still_shows_it_after_a_remap(tmp_path):
+    """A hold or re-plan renumbers the beats and may put another picture where the stand-in was: the judge is told and
+    the withdrawal guard spares only a beat that still shows it (on fff5c5f6 any row's beat number was taken)."""
     report = {"stand_in": [{"beat": 3, "to": "x.jpg"}], "unshown": [], "tiers": []}
-    assert scene_planner.remap_beats(report, [0, 1, 1, 2])["stand_in"] == [{"beat": 2, "to": "x.jpg"}]
+    moved = scene_planner.remap_beats(report, [0, 1, 1, 2])
+    assert moved["stand_in"] == [{"beat": 2, "to": "x.jpg"}]
+    assert scene_planner.stand_in_beats(moved, [tmp_path / "a.jpg", tmp_path / "x.jpg", tmp_path / "c.jpg"]) == {2}
+    replaced = [tmp_path / "a.jpg", tmp_path / "y.jpg", tmp_path / "c.jpg"]
+    assert scene_planner.stand_in_beats(moved, replaced) == set()
+    assert scene_planner.declared_stand_ins(moved, [SimpleNamespace(beat=2, issue=GAP)], replaced) == set()
+    assert scene_planner.stand_in_beats(report, [tmp_path / "a.jpg"]) == set()         # a beat past the end
+
+
+# ------------------------------------------------------------------ the run's looks
+@pytest.mark.parametrize("width, height", [(1080, 1920), (1920, 1080)])
+@pytest.mark.parametrize("found", [True, False])
+def test_fruitless_beats_never_leave_a_later_beat_unjudged(tmp_path, monkeypatch, width, height, found):
+    """12 beats; nothing shows beats 2-4. Later beats either have a photo found for their very line (found) or show
+    nothing at all. On fff5c5f6 the searches of the fruitless beats spent the looks: in a Reel beats 6-12 were never
+    judged (found), in 16:9 beats 9-12 (nothing found)."""
+    monkeypatch.setattr(config, "VIDEO_WIDTH", width)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", height)
+    records = [(f"Site photo {i + 1}.jpg", "A carved chamber inside the site.", "yes", True) for i in range(32)]
+    paths = make_set(tmp_path / "topic", records)
+    beats = [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": f"Line number {i + 1} says thing {i + 1}."}
+             for i in range(12)]
+    line_beat, fits = {}, set()
+    if found:
+        for k in range(4, 12):
+            line_beat[paths[12 + k - 4]] = k + 1
+            fits.add((paths[12 + k - 4].name, beats[k]["text"]))
+    asked = set()
+
+    def look(path, query, size=512, ask=None):
+        line = next((b["text"] for b in beats if b["text"] in str(query)), "")
+        asked.add((Path(path).name, line))
+        ok = (Path(path).name, line) in fits
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    out, report = scene_planner.fit_to_lines(beats, list(paths[:12]), list(paths), "the site", line_beat=line_beat,
+                                             max_calls=30, swaps=3, work_dir=tmp_path / "run")
+    assert report["judged"] <= 30
+    for k in range(1, 12):                       # every photo beat's own picture was judged
+        assert (paths[k].name, beats[k]["text"]) in asked, k + 1
+    if found:
+        assert report["fits"] == list(range(5, 13)) and not report["stopped"]

@@ -4938,8 +4938,9 @@ class PipelineCoordinator:
             t0 = time.perf_counter()
             qa_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             with stage_context("checks"):
-                # a declared stand-in is said as one beside its frame (src/scene_planner._stand_in)
-                stand_ins = {r["beat"] for r in fit_report.get("stand_in") or [] if isinstance(r.get("beat"), int)}
+                # a declared stand-in still on its beat is said as one beside its frame (src/scene_planner._stand_in)
+                from src.scene_planner import stand_in_beats
+                stand_ins = stand_in_beats(fit_report, scenes)
                 fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir,
                                              scenes, stand_ins)
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
@@ -5029,7 +5030,7 @@ class PipelineCoordinator:
             # repeats (it was right where first used: Nazca, 2026-10-28), and only while 3 distinct stills stay,
             # counted with the photos the gap search just found.
             # A declared stand-in said only not to show the very thing named stays offered: that is what it declares.
-            standing = declared_stand_ins(fit_report, beat_images.picture_findings(qa))
+            standing = declared_stand_ins(fit_report, beat_images.picture_findings(qa), shown_scenes)
             flagged = withdrawals(planned, [b for b in beat_images.wrong_subject_beats(qa) if b not in standing],
                                   candidates)
             if flagged:

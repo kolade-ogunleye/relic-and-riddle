@@ -4,10 +4,12 @@ src/retention.py
 What may be freed from disk, and the supported clean-up command (QF-110, with QF-100's prepared-image caches).
 
 A run's intermediate files (its scene clips in parallax/ and motion/, QA frames, stage cache, audit frames and loose
-scratch) are freed only for a run that is finished: published, rejected or archived, or no longer known to the
-pipeline (a folder without a run record cannot be reviewed, booked or posted). A run with a live booking (pending,
-waiting, blocked, or one whose outcome is unknown), an open review, or any other status (being made, failed and
-resumable, a dry run, scheduled) is never touched by any clean-up. Masters, narration, music bed, captions, covers,
+scratch) are freed only for a run that is never posted any more: published, rejected, archived, sent back to
+Regenerate, timed out (its review, or its making), failed or cancelled, or no longer known to the pipeline (a folder
+without a run record cannot be reviewed, booked or posted). What making it again reuses stays while it can still be
+made again (REMAKE_REUSES). A run with a live booking (pending, waiting, blocked, or one whose outcome is unknown), an
+open review, a Re-render or new version queued, or any other status (being made, a dry run, scheduled, approved) is
+never touched by any clean-up. Masters, narration, music bed, captions, covers,
 Stories, carousel slides, provenance and every rights record are never freed, for any run: they are what the release
 gate checks and what a dispute needs.
 
@@ -34,7 +36,16 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-FREEABLE_STATUSES = ("published", "rejected", "archived")
+# Never posted any more (production 2026-12-18: only the first three were, and 33 runs ended unposted kept 2.8 GB of
+# intermediates on a drive with 7 GB free). A timed-out review can be sent again, from its kept files only.
+FREEABLE_STATUSES = ("published", "rejected", "archived", "regenerate", "timeout", "failed", "timed_out", "cancelled")
+# What making a run again reuses from its folder, kept until a later run of its topic has ended: a failed run's
+# Re-render resumes in place from its checkpoints and clips (once its script passed the fact check:
+# resume_points.worth_resuming); a rejected one's Make again is a regeneration that carries its paid motion clips over
+# (main.PipelineCoordinator._previous_motion_dirs; voice, bed and script are kept files).
+REMAKE_REUSES = {"failed": ("motion", "parallax", "stage_cache"), "timed_out": ("motion", "parallax", "stage_cache"),
+                 "rejected": ("motion",), "regenerate": ("motion",)}
+BEING_MADE = ("producing", "pending", "started")   # a later run still being made has not replaced this one yet
 LIVE_BOOKINGS = ("pending", "waiting", "blocked", "unknown", "posting")   # posting: QF-69b
 # An explicit allowlist (QF-110 review 1): these folders, and loose files whose name ENDS in ".tmp". Nothing is
 # matched by a name pattern: the old pre-run purge's "*temp*" matched every file of a topic named "...temple..."
@@ -58,7 +69,33 @@ def protected_runs(db) -> set[str]:
                      if r[1] not in FREEABLE_STATUSES}
         protected |= {r[0] for r in conn.execute("SELECT run_id FROM approvals WHERE decision = 'pending'").fetchall()}
     protected |= {p["run_id"] for p in db.list_scheduled_posts(LIVE_BOOKINGS)}
+    from .control import queued_run_ids
+    protected |= set(queued_run_ids(db))   # its Re-render or new version waits for the run slot
     return protected
+
+
+def remake_reuses(db, output_dir: Path) -> dict[str, tuple]:
+    """{run_id: the intermediates making it again reuses} for every run that can still be made again: no later run of
+    its topic has ended (resume refuses once the topic was made again; a regeneration in progress still reads it)."""
+    if db is None:
+        return {}
+    from .resume_points import worth_resuming
+    with db._conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT rowid, run_id, topic_id, status, master_video_path FROM runs "
+                                              "ORDER BY rowid").fetchall()]
+    last_ended: dict = {}
+    for r in rows:
+        if r["status"] not in BEING_MADE:
+            last_ended[r["topic_id"]] = r["rowid"]
+    out = {}
+    for r in rows:
+        keep = REMAKE_REUSES.get(r["status"])
+        if not keep or last_ended.get(r["topic_id"]) != r["rowid"]:
+            continue
+        if (r["master_video_path"] if r["status"] in ("rejected", "regenerate")
+                else worth_resuming(Path(output_dir) / r["run_id"], r)):
+            out[r["run_id"]] = keep
+    return out
 
 
 def _scratch(run_dir: Path) -> Iterable[Path]:
@@ -89,9 +126,11 @@ def _log(output_dir: Path, entry: dict[str, Any]) -> None:
 
 def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7, apply: bool = True) -> dict[str, Any]:
     """Frees the intermediate files of finished runs whose folder is older than `retention_days`; a protected run
-    (protected_runs) is skipped whatever its age. Returns counts and, per run, what was (or would be) removed."""
+    (protected_runs) is skipped whatever its age, and one that can still be made again keeps what that reuses
+    (remake_reuses). Returns counts and, per run, what was (or would be) removed."""
     output_dir = Path(output_dir)
     protected = protected_runs(db)
+    reused = remake_reuses(db, output_dir)
     cutoff = time.time() - retention_days * 86400
     runs, files, size, kept = [], 0, 0, 0
     for run_dir in sorted(output_dir.iterdir()) if output_dir.is_dir() else []:
@@ -103,7 +142,7 @@ def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7,
         if run_dir.stat().st_mtime >= cutoff:
             continue
         removed, run_files, run_bytes = [], 0, 0
-        for target in list(_scratch(run_dir)):
+        for target in [t for t in _scratch(run_dir) if t.name not in reused.get(run_dir.name, ())]:
             try:
                 n, b = _size(target)
                 folder = target.is_dir()

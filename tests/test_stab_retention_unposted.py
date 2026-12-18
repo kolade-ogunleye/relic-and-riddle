@@ -267,10 +267,14 @@ def _link(kind, link, target):
         os.symlink(target, link, target_is_directory=True)
 
 
-@pytest.mark.parametrize("kind", ["junction", "symlink"])   # a junction needs no privilege: it always runs on Windows
+# Each platform proves its own link kinds and nothing skips (a skip counts against CI's baseline, as
+# tests/test_qf75_windows_paths.py): a junction exists only on Windows, where it needs no privilege; the windows-latest
+# job runs this file.
+LINK_KINDS = ["junction", "symlink"] if os.name == "nt" else ["symlink"]
+
+
+@pytest.mark.parametrize("kind", LINK_KINDS)
 def test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through(db, tmp_path, kind):
-    if kind == "junction" and os.name != "nt":
-        pytest.skip("junctions are a Windows feature")
     out = tmp_path / "output"
     elsewhere = _folder(tmp_path / "elsewhere", "run_x")            # another checkout's run folder
     out.mkdir()
@@ -285,10 +289,8 @@ def test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through(db, tmp_path, k
     assert _left(elsewhere) == sorted(SCRATCH) and result["runs"] == []
 
 
-def test_s1_an_intermediate_that_is_a_junction_is_not_followed(db, tmp_path):
-    if os.name != "nt":
-        pytest.skip("junctions are a Windows feature")
-    import _winapi
+def test_s1_an_intermediate_that_is_a_link_is_not_followed(db, tmp_path):
+    """A junction on Windows, a symbolic link elsewhere: what it points at is never emptied."""
     out = tmp_path / "output"
     run = _make(db, out, "run_j", "t1", "published")
     target = tmp_path / "shared_cache"
@@ -296,6 +298,6 @@ def test_s1_an_intermediate_that_is_a_junction_is_not_followed(db, tmp_path):
     (target / "keep.mp4").write_bytes(b"x")
     import shutil
     shutil.rmtree(run / "stage_cache")
-    _winapi.CreateJunction(str(target), str(run / "stage_cache"))
+    _link(LINK_KINDS[0], run / "stage_cache", target)
     free_run_intermediates(out, db, 7)
     assert (target / "keep.mp4").is_file()

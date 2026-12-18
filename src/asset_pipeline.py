@@ -128,12 +128,13 @@ def fetched_recently(credits: dict, now=None) -> bool:
 
 def searched_empty_recently(credits: dict, now=None) -> bool:
     """The last recorded search added no photo and is younger than PHOTO_POOL_RETRY_HOURS: it is not made again before
-    then (production 2026-12-18: each run start and the daily run searched every thin topic again). The bot's Fetch
-    is not held by this."""
+    then (production 2026-12-18: each run start and the daily run searched every thin topic again). A stamp in the
+    future (a clock that moved) holds nothing. The bot's Fetch is not held by this."""
     from . import config
     fetched, added = _fetched_at(credits), credits.get("pool_fetch_added")
-    return (type(added) is int and added == 0 and fetched is not None
-            and (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS))
+    if type(added) is not int or added != 0 or fetched is None:
+        return False
+    return timedelta(0) <= (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS)
 
 
 def shot_quotas_met(images: list[dict]) -> bool:

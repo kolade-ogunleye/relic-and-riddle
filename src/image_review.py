@@ -131,6 +131,14 @@ def _stored_ok(img: dict[str, Any]) -> bool:
             and v.get("duplicate_of") is None)
 
 
+HELD_ASIDE = "approval hold"   # a reserve's reason: a new photo that would have brought a hold (not offered back)
+
+
+def _standing(credits: dict[str, Any], photos: list[dict[str, Any]]) -> bool:
+    """The set the review approved still stands on `photos` (the kept photos it held before): ready, with no hold."""
+    return credits.get("reviewed_by") == "vision" and video_ready(photos) and not photo_pool.assess(photos)["holds"]
+
+
 @llm_task("image_review")
 def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
@@ -412,7 +420,8 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                 # photos stay unchecked, and no video uses an unchecked photo (tier).
                 present = load_credits(topic_dir)["images"]
                 photo_pool.refresh(topic_dir, present)
-                standing = current.get("reviewed_by") == "vision" and video_ready([im for im in present if _judged(im)])
+                standing = _standing(current, [im for im in present if _judged(im)
+                                               and (im.get("operator_keep") or _stored_ok(im))])
                 current.update(reviewed=standing, review_note=(
                     "Photo review unavailable; approved on the photos reviewed before, the new ones stay unchecked"
                     if standing else "Photo review incomplete or unavailable; all photos retained for review"))
@@ -443,13 +452,25 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     kept.sort(key=lambda im: (id(im) in new, merit(im)))
     kept, reserve = photo_pool.deduplicated(kept)
     kept.sort(key=merit)
+    # A set the review approved stays approved while the photos it held before still make it ready with no hold: a
+    # new photo that would bring a hold (the resolution floor, a duplicate, no hashes) is set aside as a reserve, so
+    # it is never used, and said in the note.
+    accepted, aside = [im for im in kept if id(im) not in new], []
+    if _standing(credits, accepted):
+        for im in [im for im in kept if id(im) in new]:
+            brought = photo_pool.assess(accepted + [im])["holds"]
+            if brought:
+                aside.append({**im, "reserve_reason": f"{HELD_ASIDE}: " + "; ".join(brought)})
+            else:
+                accepted.append(im)
+        kept = [im for im in kept if any(im is a for a in accepted)]
+        reserve += aside
     diversity = photo_pool.assess(kept)
-    # A set the review approved stays approved while the photos reviewed before still make it ready: a hold the new
-    # photos bring is reported as a notice, not applied.
-    standing = credits.get("reviewed_by") == "vision" and video_ready([im for im in kept if id(im) not in new])
-    holds = [] if standing else diversity["holds"]
+    holds = diversity["holds"]
     approved = video_ready(kept) and not holds
-    notices = [p for p in diversity["problems"] if p not in holds]
+    notices = [p for p in diversity["problems"] if p not in holds] + (
+        [f"{len(aside)} new photo(s) set aside ({'; '.join(sorted({a['reserve_reason'] for a in aside}))})"]
+        if aside else [])
     usable_note = readiness_text(kept)
     summary = {"topic": topic["id"], "status": "approved" if approved else "held", "kept": len(kept),
                "readiness": usable_note,

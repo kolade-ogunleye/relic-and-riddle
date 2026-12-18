@@ -151,3 +151,17 @@ def test_a_fetch_that_adds_nothing_is_not_reviewed_and_not_repeated_within_a_day
     save_credits(d, record)
     assert not ap.ensure_pool({"id": "t1"}, tmp_path)    # a day later: searched again
     assert calls == ["fetch", "fetch"]
+
+
+def test_an_empty_search_is_retried_each_night_and_a_future_stamp_holds_nothing():
+    from datetime import timedelta
+    ap = _real()
+    now = datetime(2026, 12, 19, 3, 0, tzinfo=UTC)
+
+    def record(ago):
+        return {"pool_fetch_added": 0, "pool_fetched_at": (now - ago).isoformat()}
+    assert ap.searched_empty_recently(record(timedelta(hours=3)), now)               # the 06:00 run after 03:00
+    # The 03:00 pass reached the topic at 03:40 last night and its fetch ended at 04:10: 22 h 50 min ago.
+    assert not ap.searched_empty_recently(record(timedelta(hours=22, minutes=50)), now)
+    assert not ap.searched_empty_recently(record(-timedelta(hours=2)), now)          # clock skew: not recent
+    assert not ap.searched_empty_recently({**record(timedelta(hours=1)), "pool_fetch_added": 3}, now)

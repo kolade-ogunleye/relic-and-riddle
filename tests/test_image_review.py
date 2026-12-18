@@ -280,6 +280,49 @@ def test_an_approved_set_stays_approved_when_the_review_of_its_new_photos_cannot
     assert after["reviewed"] is True and r["usable"] == 9 and r["unchecked"] == 1 and r["ready"]
 
 
+def _approved_nine_then(tmp_path, monkeypatch, sent, add):
+    """A vision-approved set of 9, then `add(credits)` changes the record as a fetch would (clearing the approval)."""
+    _distinct_pool(tmp_path, 9)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    assert image_review.review_pool(TOPIC, tmp_path)["status"] == "approved"
+    credits = load_credits(tmp_path)
+    add(credits)
+    credits["reviewed"] = False
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    return image_review.review_pool(TOPIC, tmp_path), load_credits(tmp_path)
+
+
+def test_new_photos_under_the_resolution_floor_are_set_aside_not_used(monkeypatch, tmp_path):
+    # Review of the standing approval: two new photos with a 1100 px crop broke the crop budget, yet became usable.
+    sent = []
+
+    def add(credits):
+        for row in _distinct_pool(tmp_path, 2, start=10)["images"][-2:]:
+            credits["images"].append({**row, "vertical_crop_width": 1100})
+    summary, after = _approved_nine_then(tmp_path, monkeypatch, sent, add)
+    assert sent == [9, 2] and summary["status"] == "approved" and after["reviewed"] is True
+    assert {im["file"] for im in after["images"]} == {f"{i:02d}_commons.jpg" for i in range(1, 10)}
+    assert image_review.readiness(after["images"])["usable"] == 9
+    aside = [r for r in after["diversity_reserve"] if r["file"] in ("10_commons.jpg", "11_commons.jpg")]
+    assert len(aside) == 2 and all(r["reserve_reason"].startswith(image_review.HELD_ASIDE) for r in aside)
+    assert "crop budget" in after["review_note"] and "2 new photo(s) set aside" in after["review_note"]
+
+
+def test_a_new_protected_duplicate_is_set_aside_not_used(monkeypatch, tmp_path):
+    sent = []
+
+    def add(credits):
+        credits["images"][0]["operator_keep"] = True
+        (tmp_path / "10_commons.jpg").write_bytes((tmp_path / credits["images"][0]["file"]).read_bytes())
+        credits["images"].append({"file": "10_commons.jpg", "title": "File:Kailasa 10.jpg", "license": "CC0",
+                                  "artist": "Photographer 10", "presentation": "full_image"})
+    summary, after = _approved_nine_then(tmp_path, monkeypatch, sent, add)
+    assert sent == [9, 1] and after["reviewed"] is True
+    assert "10_commons.jpg" not in {im["file"] for im in after["images"]} and len(after["images"]) == 9
+    assert [r["reserve_reason"] for r in after["diversity_reserve"] if r["file"] == "10_commons.jpg"][0].startswith(
+        image_review.HELD_ASIDE + ": Near-duplicate")
+
+
 def test_removing_photos_keeps_an_approved_set_approved(tmp_path):
     imgs = _pool(tmp_path, 11)
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": True, "images": imgs}), encoding="utf-8")

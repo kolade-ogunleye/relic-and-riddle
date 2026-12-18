@@ -87,3 +87,17 @@ def test_a_regenerated_caption_carries_one_credit_block(db, tmp_path, curated_pa
     assert [x for x in block if x in photo_lines] == photo_lines                 # N lines, once each, in order
     assert block.count(credits.ADAPTED_NOTICE) == 1
     assert len(rendered) <= 2200 and abs(len(rendered) - len(original)) < 200    # the original's length class
+
+
+def test_only_credit_shaped_lines_leave_the_caption(db, tmp_path, curated_payload, monkeypatch):
+    """A writer's line that merely opens with a credit emoji is copy, kept; a credit line is the pipeline's."""
+    tid = db.list_all_topics()[0]["id"]
+    monkeypatch.setattr(main, "ASSETS_DIR", tmp_path / "assets")   # no credits.json: no credit line is added
+    drums = "🎵 Sound on for the drums."
+    credit = credits.asset_attribution(_images()[0])
+    previous = {**curated_payload, "caption": curated_payload["caption"].rstrip() + f"\n\n{drums}\n\n{credit}"}
+    out = _coordinator(db, previous, tid)._write_and_check_script(
+        {"id": tid, "title": "T"}, "run_regen", tmp_path, dry_run=True, initial_payload=previous,
+        initial_notes="The human reviewer sent it back.")
+    assert drums in out["caption"].splitlines() and credit not in out["caption"]
+    assert credits.is_credit_line(credit) and not credits.is_credit_line(drums)

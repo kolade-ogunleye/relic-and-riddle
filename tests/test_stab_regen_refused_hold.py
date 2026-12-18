@@ -128,3 +128,38 @@ def test_a_regenerated_script_is_held_to_the_same_photos_as_the_first_draft(worl
     assert len(world.revisions) == 1 and prevoice.MODERN in world.revisions[0]["notes"]
     assert "Pantheon" in world.revisions[0]["notes"]               # toward what the same photos show
     assert out[prevoice_lines.STAGE]["rewritten"] == [prevoice.MODERN]
+
+
+def test_a_fruitless_search_leaves_a_look_for_every_later_photo_beat(tmp_path, monkeypatch):
+    """Review probe: 40 photos, a 9-beat Reel, beat 3's line shown by none: the search for it stops short of the
+    run's looks, so beat 6's wrong pick is still judged and repaired (a photo shows its line)."""
+    pool = photos(tmp_path / "topic", 40)
+    plan = pool[:9]
+    wrong = "Wexmor plandish trevolk quaster."
+
+    def look(path, query, size=512, ask=None):
+        if UNSHOWN in str(query):
+            ok = False
+        elif wrong in str(query):
+            ok = Path(path).name == pool[9].name
+        else:
+            ok = True
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    beats = beats_for(9, 2)
+    beats[5]["text"] = wrong
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "halls", work_dir=tmp_path / "run")
+    assert out[5] == pool[9] and {"beat": 6, "from": plan[5].name, "to": pool[9].name} in report["swapped"]
+    assert 6 in report["fits"] and report["held"][0]["beat"] == 3        # beat 3 still held, as ruled
+
+
+def test_a_photo_that_shows_the_line_wins_over_a_matched_pick_judged_wrong(tmp_path, monkeypatch):
+    """The search runs before QF-58b's "kept" step: a pick the planner matched to the line, but the look judged
+    wrong, gives way to an unused photo the look judged right (the ruling keeps a matched pick only instead of a
+    hold)."""
+    pool = photos(tmp_path / "topic", 13)
+    looks(monkeypatch, {pool[12].name})
+    out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run",
+                                             line_beat={pool[6]: 7})
+    assert out[6] == pool[12] and not report.get("kept")
+    assert report["swapped"][-1]["refused_hold"] is True

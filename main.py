@@ -3691,8 +3691,8 @@ class PipelineCoordinator:
                 # copy (credits.restore_attribution): kept, they were counted beside the new credit line, and a
                 # caption of 2,016 characters came back at 2,319 (production, 2026-12-18). A revision of a verified
                 # script (the line-picture rewording) likewise carries the credit line already (Derinkuyu 2026-10-29).
-                from src.credits import split_attribution
-                payload["caption"] = with_share_line(split_attribution(payload["caption"])[0], share)
+                from src.credits import without_credit_lines   # credit-shaped lines only, never a writer's 🎵 line
+                payload["caption"] = with_share_line(without_credit_lines(payload["caption"]), share)
             if payload.get("carousel_caption"):
                 payload["carousel_caption"] = with_share_line(payload["carousel_caption"], share)
             credit = caption_credit_line(load_credits(ASSETS_DIR / tid))

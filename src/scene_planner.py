@@ -997,15 +997,21 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 target = out[0] if still(out[0]) else None
             # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: beat 7 held beat
             # 6's photo for 9.0 s while photos of the set no look had been asked about stayed unused). Before it, every
-            # unused photo not yet asked about for this line is asked, within the run's looks (max_calls); one judged
-            # to show the line is placed, as step 1 places one.
+            # unused photo not yet asked about for this line is asked, within the run's looks (max_calls) less one for
+            # each photo beat still to be judged (a fruitless search never leaves a later beat unjudged); a cached
+            # verdict costs nothing. One judged to show the line is placed, as step 1 places one.
             if (target is not None and not report["stopped"]
                     and _hold_refused(out, durations, k, Path(target), pool, reserve)):
+                later = sum(1 for j in range(k + 1, min(len(out), len(beats)))
+                            if (beats[j].get("text") or "").strip() and still(out[j]))
+                looks = max_calls - later
                 found = None
                 for cand in [Path(p) for p in list(pool) + list(reserve or [])]:
                     source = picture_id(cand)
                     if source in in_use or source in tried or _shot_kind(cand) != "photo" or not cand.is_file():
                         continue
+                    if report["judged"] >= looks and beat_images.fit_key(_digest(cand), line) not in cache:
+                        continue   # no new look left for this search: only cached verdicts are read
                     tried.add(source)
                     v = verdict(cand, line)
                     if v is None:

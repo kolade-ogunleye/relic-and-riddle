@@ -13,7 +13,8 @@ whatever stood under it was flagged. Two halves:
    (TIERS): the exact photo, a photo of the same kind, a detail crop (punch-in) of one of the topic's strongest
    approved photos on a region not already shown, archive film, the locator map when the line names a place, one of
    our designed graphics, and last a labelled reconstruction (the existing image_gen path and its cap). Holding the
-   previous shot (HELD) is what is left when nothing in the cascade could fill the beat.
+   previous shot (HELD) is what is left when nothing in the cascade could fill the beat; in a Reel, where the plan
+   gate would refuse that hold, a declared stand-in (STAND_IN: a general view of the topic's own site) takes it.
 
 The cascade follows the line's planned visual class (2026-11-02, illustration panel; src/scene_planner.fit_to_lines):
 - named_subject: the exact photo, then a detail crop or archive film of the same subject, then a labelled
@@ -57,7 +58,10 @@ ARCHIVE_FILM = "archive_film"
 MAP = "map"
 GRAPHIC = "graphic"
 RECONSTRUCTION = "reconstruction"
-TIERS = (EXACT, SAME_KIND, DETAIL_CROP, ARCHIVE_FILM, MAP, GRAPHIC, RECONSTRUCTION)
+# In a Reel, where nothing above filled the beat and the held shot would be refused by the plan gate: a general view of
+# the topic's own site or object, declared as one (src/scene_planner._stand_in, 2026-12-18).
+STAND_IN = "stand_in"
+TIERS = (EXACT, SAME_KIND, DETAIL_CROP, ARCHIVE_FILM, MAP, GRAPHIC, RECONSTRUCTION, STAND_IN)
 LOWER_TIERS = TIERS[1:]
 HELD = "held"            # beyond the cascade: the previous shot held on
 UNJUDGED = "unjudged"    # a still the planner placed that no look judged against its line (the hook, a stopped check)

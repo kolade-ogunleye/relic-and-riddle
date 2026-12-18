@@ -4773,7 +4773,7 @@ class PipelineCoordinator:
                              f"beats: {len(held['merged'])} held over two or more lines, {len(held['repeats'])} repeated, "
                              f"{len(reserve_used)} reserve context photo(s) used", source="scene_plan")
             payload["picture_fit"] = {k: fit_report.get(k) for k in ("judged", "cached", "swapped", "graphic", "generated", "held",
-                                                                      "unshown", "stopped")}
+                                                                      "unshown", "stopped", "stand_in")}
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
             from src import picture_coverage
@@ -5003,7 +5003,7 @@ class PipelineCoordinator:
             gaps = beat_images.mismatched_beats(qa)
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
-            from src.scene_planner import original_beats, renumber_feedback, withdrawals
+            from src.scene_planner import declared_stand_ins, original_beats, renumber_feedback, withdrawals
             feedback = renumber_feedback(feedback, where, origin)
             if gaps:
                 gap_paths, gap_credits = beat_images.source_gaps(
@@ -5025,7 +5025,10 @@ class PipelineCoordinator:
             # car", the re-plan moved the car to beat 6 (Nazca, 2026-10-25). Never for a finding that a picture
             # repeats (it was right where first used: Nazca, 2026-10-28), and only while 3 distinct stills stay,
             # counted with the photos the gap search just found.
-            flagged = withdrawals(planned, beat_images.wrong_subject_beats(qa), candidates)
+            # A declared stand-in said only not to show the very thing named stays offered: that is what it declares.
+            standing = declared_stand_ins(fit_report, beat_images.picture_findings(qa))
+            flagged = withdrawals(planned, [b for b in beat_images.wrong_subject_beats(qa) if b not in standing],
+                                  candidates)
             if flagged:
                 candidates = [c for c in candidates if c not in flagged]
                 feedback += "\nThe picture(s) flagged above are no longer offered; choose among the others."

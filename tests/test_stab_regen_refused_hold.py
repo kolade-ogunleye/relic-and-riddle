@@ -72,7 +72,7 @@ def test_a_refused_hold_takes_an_unused_photo_that_shows_the_line(tmp_path, monk
     beats = beats_for(9, 6)
     out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "halls", work_dir=tmp_path / "run")
     assert out[6] == pool[12] and report["held"] == [] and report["unshown"] == []
-    assert report["swapped"][-1] == {"beat": 7, "from": plan[6].name, "to": pool[12].name, "refused_hold": True}
+    assert report["swapped"][-1] == {"beat": 7, "from": plan[6].name, "to": pool[12].name, "wider": True}
     assert 7 in report["fits"]
     gate = scene_planner.reel_photo_coverage(out, [4.5] * 9)
     assert gate["ok"], gate["problems"]               # no repeat, no still over 6 s
@@ -96,13 +96,19 @@ def test_the_wider_search_stays_within_the_runs_looks(tmp_path, monkeypatch):
     assert out[6] != pool[12]
 
 
-def test_a_landscape_video_keeps_its_held_shot(tmp_path, monkeypatch):
+def test_a_landscape_video_also_takes_an_unused_photo_that_shows_the_line(tmp_path, monkeypatch):
+    """Stand-in lane (2026-12-18): the search of every unused photo is part of step 1 in either shape (a real photo
+    shown wins over a derived or drawn one, gate or no gate); with none, 16:9 keeps its held shot (no gate there)."""
     monkeypatch.setattr(config, "VIDEO_WIDTH", 1920)
     monkeypatch.setattr(config, "VIDEO_HEIGHT", 1080)
     pool = photos(tmp_path / "topic", 13)
     looks(monkeypatch, {pool[12].name})
     out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run")
-    assert out[6] == pool[5] and report["held"][-1]["beat"] == 7     # no gate in 16:9: unchanged
+    assert out[6] == pool[12] and report["held"] == []
+    monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache2" / "picture_fit.json")   # no cached verdict
+    looks(monkeypatch, set())
+    out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run")
+    assert out[6] == pool[5] and report["held"][-1]["beat"] == 7
 
 
 # ------------------------------------------------------------------ the regenerated script's picture constraint
@@ -162,4 +168,4 @@ def test_a_photo_that_shows_the_line_wins_over_a_matched_pick_judged_wrong(tmp_p
     out, report = scene_planner.fit_to_lines(beats_for(9, 6), list(pool[:9]), pool, "halls", work_dir=tmp_path / "run",
                                              line_beat={pool[6]: 7})
     assert out[6] == pool[12] and not report.get("kept")
-    assert report["swapped"][-1]["refused_hold"] is True
+    assert report["swapped"][-1]["wider"] is True

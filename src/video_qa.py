@@ -311,14 +311,15 @@ COVERAGE_CEILING_SHARE = 0.25    # or more than this share of the runtime
 def _downgradable(row: dict[str, Any], tier: str, planned: str | None) -> bool:
     """Whether a finding on a cascade-filled beat may become a warning (2026-11-02, QA lead): never a critical one;
     never on the illustration tier (a generated picture that still does not show its line failed to generate);
-    on a named-subject line only when a detail crop or archive film of the same subject filled it; and only a
-    finding that says the very thing named is not shown (coverage_warning)."""
+    on a named-subject line only when a detail crop or archive film of the same subject filled it, or a declared
+    stand-in (a general view of the topic's own site, never an inside view or detail: scene_planner._stand_in); and
+    only a finding that says the very thing named is not shown (coverage_warning)."""
     from . import picture_coverage as pc
     if row.get("severity") not in ("minor", "major"):
         return False
     if tier == pc.RECONSTRUCTION:
         return False
-    if planned == pc.NAMED_SUBJECT and tier not in (pc.DETAIL_CROP, pc.ARCHIVE_FILM):
+    if planned == pc.NAMED_SUBJECT and tier not in (pc.DETAIL_CROP, pc.ARCHIVE_FILM, pc.STAND_IN):
         return False
     return coverage_warning(str(row.get("issue") or ""))
 

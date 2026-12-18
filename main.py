@@ -4938,7 +4938,10 @@ class PipelineCoordinator:
             t0 = time.perf_counter()
             qa_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             with stage_context("checks"):
-                fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir, scenes)
+                # a declared stand-in is said as one beside its frame (src/scene_planner._stand_in)
+                stand_ins = {r["beat"] for r in fit_report.get("stand_in") or [] if isinstance(r.get("beat"), int)}
+                fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir,
+                                             scenes, stand_ins)
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
             try:
                 timeline_cuts = []

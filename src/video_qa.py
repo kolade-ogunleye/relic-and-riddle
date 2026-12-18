@@ -51,6 +51,11 @@ then as minor); a slow camera move or AI motion on a still photo; an old photo's
 They never excuse a real defect: still report a picture that does not match or contradicts the narration, an
 upside-down or mirrored picture, a placard, label or printed text in the picture, captions cut off or overlapping,
 watermarks and glitches.
+A beat marked as a declared stand-in is a general view of the documentary's own site or subject, put there because no
+photo shows what its line names, and the review card says so. If its only problem is that it does not show the very
+thing the line names, begin that issue with "Declared stand-in:". Report as usual, without those words, a picture of a
+different place or object, one a viewer could take for the very thing the line names, text in the picture, a defect
+or a repeat.
 If everything is fine, return no issues."""
 
 
@@ -279,17 +284,26 @@ _NOT_SHOWN = re.compile(
     r"(does ?n[o']t (show|depict|match|feature|include)|not (show|depict|match)|no (photo|image|picture|footage|visual)s? of|"
     r"instead of|rather than|generic|not (the|a) (specific|actual|named)|only (shows|a detail|part)|lacks?|missing|absent|"
     r"not visible|isn't visible|mismatch|unrelated to the specific|cannot see|can't see|not pictured)", re.IGNORECASE)
-_WRONG_SUBJECT = re.compile(
-    r"(contradict|wrong|incorrect|misleading|mislabel|invent|fabricat|fake|anachronis|modern (car|vehicle|building|"
+_WRONG_NAMED = (
+    r"contradict|wrong|incorrect|misleading|mislabel|invent|fabricat|fake|anachronis|modern (car|vehicle|building|"
     r"city|road|highway|street|tourist|people|person|sign|structure)|different (site|place|building|temple|object|"
     r"era|period|country|city|monument|subject|civili[sz]ation)|another (site|place|building|temple|object|country|"
-    r"city|monument|civili[sz]ation)|unrelated (site|place|building|object|subject)|irrelevant|offensive|misrepresent|"
+    r"city|monument|civili[sz]ation)|unrelated (site|place|building|object|subject)|irrelevant|offensive|misrepresent")
+_WRONG_SUBJECT = re.compile(
+    "(" + _WRONG_NAMED + "|"
     # "shows X instead of / rather than Y" names a different subject on screen (2026-11-02, QA lead); "an
     # illustration rather than a photo" is about the medium, not the subject, and is left to the rules above.
     r"(instead of|rather than)(?!\s+(an?\s+|the\s+)?(real\s+|actual\s+|authentic\s+|genuine\s+)?"
     r"(photo|photograph|picture|image|footage)s?\b)|"
     r"\bshow(s|n|ing)?\b[^.;]{1,80}?,?\s+not\s+(the|a|an|its)\b)",
     re.IGNORECASE)
+# On a declared stand-in (a general view of the documentary's own site in place of a matching photo, said on the card:
+# scene_planner._stand_in) "shows X rather than Y" is what was declared; what still blocks there is a wrong or invented
+# subject named outright, a picture that could be taken for the very thing named, or any text in it.
+_STAND_IN_BLOCK = re.compile(
+    "(" + _WRONG_NAMED + r"|mistak\w*\s+for|taken for|pass(es|ed)?\s+(off\s+)?(as|for)|confus\w*\s+with|"
+    r"looks? like (the|it is)|\btext\b)", re.IGNORECASE)
+STAND_IN_PREFIX = "Declared stand-in:"
 _PICTURE_DEFECT = re.compile(
     r"(watermark|logo|cut off|truncat|overlap|illegib|unreadable|caption|subtitle|text in|printed text|placard|label|"
     r"glitch|artefact|artifact|stretch|blank|black frame|upside|mirrored|pixelat|low[- ]res|blurry|nudity|injur|"
@@ -304,6 +318,17 @@ def coverage_warning(issue: str) -> bool:
     return bool(_NOT_SHOWN.search(text) and not _WRONG_SUBJECT.search(text) and not _PICTURE_DEFECT.search(text))
 
 
+def stand_in_gap(issue: str) -> bool:
+    """True when a finding on a declared stand-in says only that it does not show the very thing its line names
+    (worded as the judge was asked, STAND_IN_PREFIX, or as it words such findings: "shows X rather than Y", "does not
+    show"): never a wrong or invented subject named outright, a picture that could be taken for the thing named, any
+    text or defect of the picture, or a repeat. Used only for beats the plan declared (tier STAND_IN)."""
+    from .beat_images import repeat_finding
+    text = " ".join(str(issue or "").split())
+    said = text.lower().startswith(STAND_IN_PREFIX.lower()) or bool(_NOT_SHOWN.search(text))
+    return said and not (_STAND_IN_BLOCK.search(text) or _PICTURE_DEFECT.search(text) or repeat_finding(text))
+
+
 COVERAGE_CEILING_BEATS = 2       # more downgraded beats than this, and they all block again
 COVERAGE_CEILING_SHARE = 0.25    # or more than this share of the runtime
 
@@ -311,15 +336,17 @@ COVERAGE_CEILING_SHARE = 0.25    # or more than this share of the runtime
 def _downgradable(row: dict[str, Any], tier: str, planned: str | None) -> bool:
     """Whether a finding on a cascade-filled beat may become a warning (2026-11-02, QA lead): never a critical one;
     never on the illustration tier (a generated picture that still does not show its line failed to generate);
-    on a named-subject line only when a detail crop or archive film of the same subject filled it, or a declared
-    stand-in (a general view of the topic's own site, never an inside view or detail: scene_planner._stand_in); and
-    only a finding that says the very thing named is not shown (coverage_warning)."""
+    on a declared stand-in only a finding that it does not show the thing named (stand_in_gap: the declaration
+    reached the judge, review_render); on a named-subject line only when a detail crop or archive film of the same
+    subject filled it; and only a finding that says the very thing named is not shown (coverage_warning)."""
     from . import picture_coverage as pc
     if row.get("severity") not in ("minor", "major"):
         return False
     if tier == pc.RECONSTRUCTION:
         return False
-    if planned == pc.NAMED_SUBJECT and tier not in (pc.DETAIL_CROP, pc.ARCHIVE_FILM, pc.STAND_IN):
+    if tier == pc.STAND_IN:
+        return stand_in_gap(str(row.get("issue") or ""))
+    if planned == pc.NAMED_SUBJECT and tier not in (pc.DETAIL_CROP, pc.ARCHIVE_FILM):
         return False
     return coverage_warning(str(row.get("issue") or ""))
 
@@ -460,16 +487,25 @@ def sample_time(start: float, end: float) -> float:
     return max((start + end) / 2, start + SAMPLE_AT * (end - start))
 
 
-def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None) -> str:
-    """The words that go with beat i's frame: how its picture was made, and the narration spoken."""
+STAND_IN_TAG = (" [a declared stand-in: a general view of the documentary's own site or subject, shown because no "
+                "photo shows what this line names; the review card says so]")
+
+
+def beat_prompt(i: int, beat: Dict[str, Any], assets: Optional[List[Any]] = None,
+                stand_ins: set[int] | None = None) -> str:
+    """The words that go with beat i's frame: how its picture was made (a declared stand-in said as one), and the
+    narration spoken."""
     tag = beat_tag(assets[i - 1]) if assets and i <= len(assets) else ""
+    if stand_ins and i in stand_ins:
+        tag += STAND_IN_TAG
     return f"Beat {i}{tag} narration: \"{beat['text']}\""
 
 
 @llm_task("video_qa")
 def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_dir: Path,
-                  assets: Optional[List[Any]] = None) -> Optional[QAReport]:
-    """Returns the QA report, or None if Claude is unavailable or the check fails."""
+                  assets: Optional[List[Any]] = None, stand_ins: set[int] | None = None) -> Optional[QAReport]:
+    """Returns the QA report, or None if Claude is unavailable or the check fails. `stand_ins`: the 1-based beats the
+    plan filled with a declared stand-in (scene_planner._stand_in), said as such beside their frames."""
     if not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
     try:
@@ -480,7 +516,7 @@ def review_render(video: Path, beats: List[Dict[str, Any]], cover: Path, work_di
         frames = extract_frames(video, times, work_dir / "qa_frames")
         content: List[dict] = []
         for i, (frame, beat) in enumerate(zip(frames, beats), 1):
-            content += [{"type": "text", "text": beat_prompt(i, beat, assets)}, image_block(frame, 768)]
+            content += [{"type": "text", "text": beat_prompt(i, beat, assets, stand_ins)}, image_block(frame, 768)]
         manifest_path = video.with_suffix(".composition.json")
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

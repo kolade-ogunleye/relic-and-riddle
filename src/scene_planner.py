@@ -1109,33 +1109,68 @@ def _search_unused(k: int, line: str, out: list[Path], beats: list[dict[str, Any
     return None
 
 
-# What a stand-in for a named subject may never be: a view inside, or a detail, that could pass for the very thing
-# named (the words src/photo_pool.provisional_shot_class reads as interior or detail, and a few more of the same).
+# What a photo's own record says it shows, for a stand-in (_stand_in_view). Production records carry no shot class
+# (every verdict predates the field and a judged photo is never sent again; 2026-12-18), so its archive title and
+# description and what the photo review saw decide; a recorded class, where there is one, comes first.
+_DETAIL_VIEW = re.compile(r"\b(close.?ups?|details?|detailed|fragments?|inscriptions?|lettering|texture|macro|panels?|"
+                          r"reliefs?|carvings?|sculptures?|statues?|statuettes?|figurines?|specimens?|artefacts?|"
+                          r"artifacts?|displays?|displayed|exhibits?)\b", re.IGNORECASE)
 _INSIDE_VIEW = re.compile(r"\b(interior|inside|indoors?|chambers?|corridors?|ceilings?|crypts?|rooms?|halls?|passages?|"
-                          r"tunnels?|niches?|detail|close.?up|inscriptions?|carvings?|reliefs?|fragments?|texture)\b",
-                          re.IGNORECASE)
-# A plan, section or model of the whole: never taken for the thing a line names.
-_PLAN_VIEW = re.compile(r"\b(plan|floor.?plan|layout|diagram|cross.?section|section drawing|scale model|model)\b",
-                        re.IGNORECASE)
+                          r"tunnels?|niches?|caverns?|vaults?|chapels?|naves?|sanctuar(?:y|ies))\b", re.IGNORECASE)
+_OUTSIDE_VIEW = re.compile(r"\b(exterior|outside|street.?level|entrance building|aerial|from above|overhead|"
+                           r"high.?angle|elevated|satellite|panoram\w*|overview|general view|wide (?:view|shot)|"
+                           r"landscape|surroundings)\b", re.IGNORECASE)
+# A plan or scale model of the whole: never taken for the thing a line names (a diagram or section may be the thing).
+_PLAN_VIEW = re.compile(r"\b(plan|floor.?plan|site plan|ground plan|layout|scale model|maquette)\b", re.IGNORECASE)
 STAND_IN_TIERS = ("topic", "kept")   # image_review tiers of the topic's own photos (never context or a line's find)
+
+
+def _stand_in_view(entry: dict[str, Any]) -> str:
+    """"detail", "plan", "exterior", "interior" or "unknown": the view a photo's own record says it is. A close-up,
+    detail or display word anywhere in it (its archive title and description, what the photo review saw) makes it a
+    detail. Then its recorded shot class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide
+    view is exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the
+    archive title (an archive's long description says what the object is, not how it was photographed): a view
+    described from outside and not inside, then a plan or scale model, then one described inside. Nothing: unknown."""
+    from .photo_pool import shot_class
+    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    seen = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked")))
+    title = str(entry.get("title") or "")
+    described = " ".join((seen, title, str(entry.get("description") or "")))
+    if shot_class(entry) == "detail" or _DETAIL_VIEW.search(described):
+        return "detail"
+    recorded = shot_class(entry)
+    for text in (seen, title):
+        inside = bool(_INSIDE_VIEW.search(text))
+        if recorded in ("wide", "interior"):
+            return "exterior" if recorded == "wide" and not inside else "interior"
+        if _OUTSIDE_VIEW.search(text) and not inside:
+            return "exterior"
+        if _PLAN_VIEW.search(text):
+            return "plan"
+        if inside:
+            return "interior"
+    return "unknown"
 
 
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
               visual: str | None, cache: dict[str, Any] | None) -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
-    held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo of the topic's own (image
-    review tier topic or kept, no rights gap: what usable_photos offers), never a detail crop, never one another beat
-    shows (beat k's own pick may stay as one). Its recorded shot class (photo_pool.shot_class) decides:
-    - a kind-of-thing or abstract line: a wide or interior view;
-    - a named subject, or a line of unknown class: a wide view no record describes as inside or a detail, or a plan
-      or model of the whole (never anything that could pass for the very thing named).
-    Chosen with no call: one no look judged wrong for this line first, then the one whose recorded descriptions name
-    the most of what the line names, then the planner's order (beat k's pick, the pool, the reserve)."""
+    held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
+    usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
+    The view its own record says it is (_stand_in_view) decides:
+    - a kind-of-thing or abstract line: an exterior or interior view of the topic's own (image review tier topic or
+      kept);
+    - a named subject, or a line of unknown class: only an exterior view of the topic's own, or a plan or scale model
+      of the whole (topic, kept or context: a museum's model of the site); never an inside view or a detail that
+      could pass for the very thing named.
+    A photo whose record says neither (unknown) is never one. Chosen with no call: one no look judged wrong for this
+    line first, then the one whose recorded descriptions name the most of what the line names, then the planner's
+    order (beat k's pick, the pool, the reserve)."""
     from .credits import rights_gap
     from .image_review import tier
-    from .photo_pool import shot_class
     from .picture_coverage import ABSTRACT, KIND_OF_THING
-    broad = visual in (KIND_OF_THING, ABSTRACT)
+    allowed = {"exterior", "interior"} if visual in (KIND_OF_THING, ABSTRACT) else {"exterior", "plan"}
     words = subject_words(line)
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}
     best: tuple | None = None
@@ -1145,16 +1180,13 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             continue
         shown.add(source)   # each photo once
         entry = _photo_entry(cand)
-        if not entry or tier(entry) not in STAND_IN_TIERS or rights_gap(entry):
+        if not entry or rights_gap(entry):
             continue
-        kind, text = shot_class(entry), _known_text(cand, cache)
-        if broad:
-            fit = kind in ("wide", "interior")
-        else:
-            fit = ((kind == "wide" and not _INSIDE_VIEW.search(text))
-                   or (kind != "detail" and bool(_PLAN_VIEW.search(text))))
-        if not fit:
+        view = _stand_in_view(entry)
+        own = tier(entry) in STAND_IN_TIERS or (view == "plan" and tier(entry) == "context")
+        if view not in allowed or not own:
             continue
+        text = _known_text(cand, cache)
         rank = (_judged_wrong(cand, line, cache), -len(words & graphic_match.tokens(text)), order)
         if best is None or rank < best[0]:
             best = (rank, cand)
@@ -2319,14 +2351,14 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
 
 def declared_stand_ins(fit: dict[str, Any] | None, findings: list[Any]) -> set[int]:
     """The beats (1-based) a declared stand-in fills (fit["stand_in"]) whose every video-check finding (rows with
-    .beat and .issue) says only that the very thing named is not shown (video_qa.coverage_warning): that is what the
+    .beat and .issue) says only that the very thing named is not shown (video_qa.stand_in_gap): that is what the
     stand-in declares, so the finding does not withdraw its photo from a re-plan. Any other finding counts as usual."""
-    from .video_qa import coverage_warning
+    from .video_qa import stand_in_gap
     beats = {r.get("beat") for r in (fit or {}).get("stand_in") or [] if isinstance(r, dict)}
     said: dict[int, list[str]] = {}
     for f in findings or []:
         said.setdefault(getattr(f, "beat", None), []).append(str(getattr(f, "issue", "") or ""))
-    return {b for b in beats if said.get(b) and all(coverage_warning(t) for t in said[b])}
+    return {b for b in beats if said.get(b) and all(stand_in_gap(t) for t in said[b])}
 
 
 def withdrawals(planned: List[Path], wrong_beats: List[int], candidates: List[Path], floor: int = 3) -> set:

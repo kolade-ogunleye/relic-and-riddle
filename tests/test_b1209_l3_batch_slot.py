@@ -254,6 +254,7 @@ def test_2_a_regenerated_episode_still_moves_the_batch(db):
     assert main.batch_step(db, "regenerate", Said(), run_id="run_60") is False   # waits for the new version
     _run(db, "run_61", t2)                                              # some other topic's run
     _run(db, "run_62", t1)                                              # the new version of the episode
+    main.record_version(db, "run_62", {"from_run": "run_60"})           # as its worker records it
     assert not main.batch_owns(db, "run_61") and main.batch_owns(db, "run_62")
     assert main.batch_step(db, "simulated", Said(), run_id="run_62") is True
 

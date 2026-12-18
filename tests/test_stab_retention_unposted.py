@@ -3,11 +3,12 @@
 Production's log said "Purged 0 intermediate files (0.00 MB) of 0 finished run(s); 33 pending run(s) left
 untouched": only published, rejected and archived runs were "finished", so a run sent back to Regenerate, timed out,
 failed or cancelled kept its scene clips and QA frames for good (regenerate 1.9 GB, timeout 0.7 GB, failed 0.2 GB),
-on a drive with 7 GB free. Those runs are never posted any more; what making one again reuses is kept while it can
-still be made again."""
+on a drive with 7 GB free. What making one again reuses is kept while it can still be made again, and a run that can
+still be approved or posted (a timed-out review, a Reel a retry can send) keeps the scene clips its AI label traces."""
 import json
 import os
 import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -45,10 +46,18 @@ def _folder(out, run_id, resumable=True):
     return run
 
 
+def _ended(db, run_id, days=30):
+    """Its status changed `days` ago (the age the clean-up goes by)."""
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?",
+                     ((datetime.now(UTC) - timedelta(days=days)).isoformat(), run_id))
+
+
 def _make(db, out, run_id, topic, status, master=True, resumable=True):
     run = _folder(out, run_id, resumable)
     db.create_run(run_id, topic)
     db.update_run(run_id, status, master_video_path=str(run / "topic_master.mp4") if master else None)
+    _ended(db, run_id)
     return run
 
 
@@ -61,7 +70,7 @@ EXPECTED_KEPT = {
     "published": [],                                            # unchanged: all freed
     "rejected": ["motion"],                                     # Make again carries its paid motion clips over
     "regenerate": ["motion"],                                   # sent back, its new version not made yet: the same
-    "timeout": [],                                              # never made again; a Resend needs only kept files
+    "timeout": ["motion", "parallax"],                          # Resend can reopen it: its AI label traces these
     "cancelled": [],
     "failed": ["motion", "parallax", "stage_cache"],            # Re-render resumes from its checkpoints and clips
     "timed_out": ["motion", "parallax", "stage_cache"],
@@ -83,6 +92,7 @@ def test_which_files_each_status_keeps(db, tmp_path):
         assert all((run / name).is_file() for name in KEPT), status   # masters, narration, records: always kept
     freed = {r["run"]: r["removed"] for r in result["runs"]}
     assert freed["run_failed"] == ["render.tmp", "qa_frames/", "audit/"]
+    assert freed["run_timeout"] == ["render.tmp", "qa_frames/", "stage_cache/", "audit/"]
     assert "run_pending_approval" not in freed and result["protected"] == 6
 
 
@@ -92,13 +102,14 @@ def test_a_rejected_run_made_again_since_is_freed_like_a_finished_run(db, tmp_pa
     rejected = _make(db, out, "run_a", "t1", "rejected")
     _make(db, out, "run_b", "t1", "published")                      # its topic was made again and posted
     free_run_intermediates(out, db, 7)
+    # Make again on run_a is still allowed and would buy its motion clips again: an accepted cost
     assert _left(rejected) == [] and all((rejected / name).is_file() for name in KEPT)
 
 
 def test_a_rejected_run_younger_than_the_age_rule_is_left(db, tmp_path):
     out = tmp_path / "output"
     run = _make(db, out, "run_a", "t1", "rejected")
-    _old(run, days=2)
+    _ended(db, "run_a", days=2)                                     # its folder is old; it was rejected 2 days ago
     assert free_run_intermediates(out, db, 7)["runs"] == [] and _left(run) == sorted(SCRATCH)
 
 
@@ -109,7 +120,6 @@ def test_a_regenerated_run_keeps_its_clips_while_its_new_version_is_being_made(d
     free_run_intermediates(out, db, 7)
     assert _left(source) == ["motion"]
     db.update_run("run_b", "failed")                                # it ended: run_a is not made again any more
-    _old(source)                                                    # (the first clean-up touched its folder)
     free_run_intermediates(out, db, 7)
     assert _left(source) == []
 
@@ -121,7 +131,6 @@ def test_b_a_failed_run_keeps_what_re_render_reuses_until_it_cannot_be_re_render
     free_run_intermediates(out, db, 7)
     assert _left(failed) == ["motion", "parallax", "stage_cache"]
     _make(db, out, "run_b", "t1", "rejected")                       # the topic was made again: resume refuses now
-    _old(failed)
     free_run_intermediates(out, db, 7)
     assert _left(failed) == []
 
@@ -166,3 +175,92 @@ def test_c_an_ended_run_with_a_live_booking_or_an_open_review_is_untouched(db, t
     db.record_approval("run_b", "t2", 5)                            # a Resend reopened its review
     free_run_intermediates(out, db, 7)
     assert _left(booked) == sorted(SCRATCH) and _left(reviewed) == sorted(SCRATCH)
+
+
+# ------------------------------------------------------------------------------- B1: the AI label after a clean-up
+def _traced_run(db, out, run_id, status):
+    """A real-photo run: its master's composition names one parallax clip whose record reaches a photo."""
+    run = _make(db, out, run_id, "t1", status)
+    photo = out.parent / "photo.png"
+    photo.write_bytes(b"png")
+    clip = run / "parallax" / "scene_01.mp4"
+    (run / "parallax" / "scene_01.mp4.lineage.json").write_text(json.dumps(
+        {"operation": "procedural_graphic", "sources": [{"path": str(photo)}]}), encoding="utf-8")
+    (run / "topic_master.composition.json").write_text(json.dumps({"scenes": [str(clip)]}), encoding="utf-8")
+    return run
+
+
+@pytest.mark.parametrize("status", ["timeout", "failed"])
+def test_b1_a_run_that_can_still_post_keeps_the_clips_its_ai_label_traces(db, tmp_path, status, monkeypatch):
+    """Reviewer's probe: after the clean-up a timed-out real-photo run read "scene_01.mp4 is missing", and its Reel
+    would have been posted with the AI label on. A failed upload a Retry Reel can still send is the same case."""
+    from src import ai_label, posting_view
+    out = tmp_path / "output"
+    run = _traced_run(db, out, "run_t", status)
+    _make(db, out, "run_t2", "t1", "published")                     # made since: nothing kept for a remake
+    if status == "failed":
+        db.record_publication("t1", "run_t", "instagram", "failed", {"failed": {"instagram": "HTTP 500"}})
+        monkeypatch.setattr(posting_view, "reel_targets", lambda: ["instagram"])
+    before = ai_label.assess_video(run / "topic_master.mp4", {}, setting=False)
+    free_run_intermediates(out, db, 7)
+    after = ai_label.assess_video(run / "topic_master.mp4", {}, setting=False)
+    assert before["on"] is False and after == before
+    assert _left(run) == ["motion", "parallax"]
+
+
+def test_b1_a_run_that_cannot_post_any_more_is_freed(db, tmp_path):
+    out = tmp_path / "output"
+    run = _traced_run(db, out, "run_c", "cancelled")
+    free_run_intermediates(out, db, 7)
+    assert _left(run) == []
+
+
+def test_a_folder_without_a_run_record_goes_by_its_own_age(db, tmp_path):
+    out = tmp_path / "output"
+    old, young = _folder(out, "run_old"), _folder(out, "run_young")
+    _old(young, days=2)
+    free_run_intermediates(out, db, 7)
+    assert _left(old) == [] and _left(young) == sorted(SCRATCH)
+
+
+# ------------------------------------------------------------------------------- S1: links and junctions
+def _link(kind, link, target):
+    if kind == "junction":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+@pytest.mark.parametrize("kind", ["junction", "symlink"])
+def test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through(db, tmp_path, kind):
+    if kind == "junction" and os.name != "nt":
+        pytest.skip("junctions are a Windows feature")
+    out = tmp_path / "output"
+    elsewhere = _folder(tmp_path / "elsewhere", "run_x")            # another checkout's run folder
+    out.mkdir()
+    try:
+        _link(kind, out / "run_x", elsewhere)
+    except OSError as e:
+        pytest.skip(f"cannot create a {kind} here: {e}")
+    db.create_run("run_x", "t1")
+    db.update_run("run_x", "published")
+    _ended(db, "run_x")
+    result = free_run_intermediates(out, db, 7)
+    assert _left(elsewhere) == sorted(SCRATCH) and result["runs"] == []
+
+
+def test_s1_an_intermediate_that_is_a_junction_is_not_followed(db, tmp_path):
+    if os.name != "nt":
+        pytest.skip("junctions are a Windows feature")
+    import _winapi
+    out = tmp_path / "output"
+    run = _make(db, out, "run_j", "t1", "published")
+    target = tmp_path / "shared_cache"
+    target.mkdir()
+    (target / "keep.mp4").write_bytes(b"x")
+    import shutil
+    shutil.rmtree(run / "stage_cache")
+    _winapi.CreateJunction(str(target), str(run / "stage_cache"))
+    free_run_intermediates(out, db, 7)
+    assert (target / "keep.mp4").is_file()

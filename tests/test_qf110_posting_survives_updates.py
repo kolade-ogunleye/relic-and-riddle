@@ -353,6 +353,13 @@ def _old(path):
     os.utime(path, (old, old))
 
 
+def _ended_long_ago(db, run_id):
+    """Its status changed 30 days ago: the clean-up's age is from the run's record (updated_at)."""
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?",
+                     ((datetime.now(UTC) - timedelta(days=30)).isoformat(), run_id))
+
+
 def test_cleanup_never_touches_a_pending_run(db, tmp_path):
     from src.ops import AssetLifecycleManager
     out = tmp_path / "output"
@@ -364,6 +371,7 @@ def test_cleanup_never_touches_a_pending_run(db, tmp_path):
         _old(out / rid)
         db.create_run(rid, "01_topic")
         db.update_run(rid, status)
+        _ended_long_ago(db, rid)
     db.add_scheduled_post("run_booked", "reel", datetime.now(UTC).isoformat(), [])
     db.record_approval("run_review", "01_topic", 5)
     result = AssetLifecycleManager(output_dir=out, db=db).purge_intermediate_assets()
@@ -679,6 +687,7 @@ def test_cleanup_never_deletes_a_temple_topics_master(db, tmp_path):
     _old(run)
     db.create_run(run.name, "01_topic")
     db.update_run(run.name, "published")
+    _ended_long_ago(db, run.name)
     free_run_intermediates(out, db, 7)
     assert all((run / name).is_file() for name in kept)
     assert not (run / "parallax").exists() and not (run / "render.tmp").exists()

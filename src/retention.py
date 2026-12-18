@@ -7,11 +7,15 @@ A run's intermediate files (its scene clips in parallax/ and motion/, QA frames,
 scratch) are freed only for a run that is never posted any more: published, rejected, archived, sent back to
 Regenerate, timed out (its review, or its making), failed or cancelled, or no longer known to the pipeline (a folder
 without a run record cannot be reviewed, booked or posted). What making it again reuses stays while it can still be
-made again (REMAKE_REUSES). A run with a live booking (pending, waiting, blocked, or one whose outcome is unknown), an
+made again (REMAKE_REUSES), and a run that can still be approved or posted keeps its scene clips (POSTABLE_KEEPS). A
+run with a live booking (pending, waiting, blocked, or one whose outcome is unknown), an
 open review, a Re-render or new version queued, or any other status (being made, a dry run, scheduled, approved) is
 never touched by any clean-up. Masters, narration, music bed, captions, covers,
 Stories, carousel slides, provenance and every rights record are never freed, for any run: they are what the release
 gate checks and what a dispute needs.
+
+A run's age is from when its status last changed (runs.updated_at); a folder with no run record goes by its own
+modification time. A run folder, or an intermediate, that is a link or junction is never cleaned through.
 
 Production lost the scene clips of 49 of 51 runs, a booked one among them, to the pre-run purge, which removed them
 from every run folder older than 7 days whatever its state, without saying which (2026-11-09).
@@ -28,6 +32,7 @@ Every removal is logged by run and written to <output>/retention_log.jsonl.
 import json
 import logging
 import shutil
+import stat
 import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -36,16 +41,25 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# Never posted any more (production 2026-12-18: only the first three were, and 33 runs ended unposted kept 2.8 GB of
-# intermediates on a drive with 7 GB free). A timed-out review can be sent again, from its kept files only.
+# Ended (production 2026-12-18: only the first three were freed, and 33 runs ended unposted kept 2.8 GB of
+# intermediates on a drive with 7 GB free). A timed-out review can still be sent again and approved: it keeps its
+# scene clips (POSTABLE_KEEPS).
 FREEABLE_STATUSES = ("published", "rejected", "archived", "regenerate", "timeout", "failed", "timed_out", "cancelled")
-# What making a run again reuses from its folder, kept until a later run of its topic has ended: a failed run's
+# What making a run again reuses from its folder, kept until a later run of its topic has ended (after that a Make
+# again of the older run is still allowed and buys its clips again: an accepted cost): a failed run's
 # Re-render resumes in place from its checkpoints and clips (once its script passed the fact check:
 # resume_points.worth_resuming); a rejected one's Make again is a regeneration that carries its paid motion clips over
 # (main.PipelineCoordinator._previous_motion_dirs; voice, bed and script are kept files).
 REMAKE_REUSES = {"failed": ("motion", "parallax", "stage_cache"), "timed_out": ("motion", "parallax", "stage_cache"),
                  "rejected": ("motion",), "regenerate": ("motion",)}
 BEING_MADE = ("producing", "pending", "started")   # a later run still being made has not replaced this one yet
+# The scene clips (and their .lineage.json records, kept beside them) the AI label traces through the master's
+# .composition.json (ai_label.assess_video): a missing clip is "unknown", which turns the AI label on. Kept for a run
+# that can still be approved or posted: a timed-out review (Resend reopens it; `review approve` accepts it) and a Reel
+# a retry can still send (posting_view.reel_failed_platforms). Every other status that can post is never freed.
+POSTABLE_KEEPS = ("motion", "parallax")
+RESENDABLE_STATUSES = ("timeout",)
+REEL_RETRIES = 2   # main.PipelineCoordinator._retry_reel_locked: no third retry
 LIVE_BOOKINGS = ("pending", "waiting", "blocked", "unknown", "posting")   # posting: QF-69b
 # An explicit allowlist (QF-110 review 1): these folders, and loose files whose name ENDS in ".tmp". Nothing is
 # matched by a name pattern: the old pre-run purge's "*temp*" matched every file of a topic named "...temple..."
@@ -72,6 +86,49 @@ def protected_runs(db) -> set[str]:
     from .control import queued_run_ids
     protected |= set(queued_run_ids(db))   # its Re-render or new version waits for the run slot
     return protected
+
+
+def still_postable(db) -> set[str]:
+    """The ended runs that can still be approved or posted (POSTABLE_KEEPS)."""
+    if db is None:
+        return set()
+    with db._conn() as conn:
+        found = {r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status IN (%s)" % ",".join(
+            "?" * len(RESENDABLE_STATUSES)), RESENDABLE_STATUSES).fetchall()}
+        sent = [r[0] for r in conn.execute("SELECT DISTINCT run_id FROM publications").fetchall()]
+    from .posting_view import reel_failed_platforms
+    for run_id in sent:
+        try:
+            platforms, retries = reel_failed_platforms(db, run_id)
+        except Exception:  # noqa: BLE001 - unsure: its clips are kept
+            platforms, retries = ["?"], 0
+        if platforms and retries < REEL_RETRIES:
+            found.add(run_id)
+    return found
+
+
+def ended_at(db) -> dict[str, float]:
+    """{run_id: when its status last changed (epoch seconds)}, from runs.updated_at."""
+    if db is None:
+        return {}
+    out = {}
+    with db._conn() as conn:
+        for run_id, at in conn.execute("SELECT run_id, updated_at FROM runs").fetchall():
+            try:
+                when = datetime.fromisoformat(str(at))
+            except (TypeError, ValueError):
+                continue
+            out[run_id] = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+    return out
+
+
+def _linked(path: Path) -> bool:
+    """A symlink, a junction or any other reparse point: cleaning through it deletes its target's files."""
+    try:
+        attributes = getattr(path.lstat(), "st_file_attributes", 0)
+    except OSError:
+        return True
+    return path.is_symlink() or bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def remake_reuses(db, output_dir: Path) -> dict[str, tuple]:
@@ -101,11 +158,13 @@ def remake_reuses(db, output_dir: Path) -> dict[str, tuple]:
 def _scratch(run_dir: Path) -> Iterable[Path]:
     """The run folder's intermediates, by explicit name: the SCRATCH_DIRS folders, and root files ending ".tmp"."""
     for f in sorted(run_dir.iterdir()):
+        if _linked(f):
+            continue
         if f.is_file() and f.name.endswith(SCRATCH_SUFFIX) and not f.name[:-len(SCRATCH_SUFFIX)].endswith(KEPT_SUFFIXES):
             yield f
     for name in SCRATCH_DIRS:
         d = run_dir / name
-        if d.is_dir() and not d.is_symlink():
+        if d.is_dir() and not _linked(d):
             yield d
 
 
@@ -125,12 +184,16 @@ def _log(output_dir: Path, entry: dict[str, Any]) -> None:
 
 
 def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7, apply: bool = True) -> dict[str, Any]:
-    """Frees the intermediate files of finished runs whose folder is older than `retention_days`; a protected run
-    (protected_runs) is skipped whatever its age, and one that can still be made again keeps what that reuses
-    (remake_reuses). Returns counts and, per run, what was (or would be) removed."""
+    """Frees the intermediate files of ended runs older than `retention_days` (ended_at; a folder with no run record
+    by its modification time); a protected run (protected_runs) is skipped whatever its age, one that can still be
+    made again keeps what that reuses (remake_reuses) and one that can still be posted its scene clips
+    (still_postable). A run folder that is a link or junction, or lies outside `output_dir`, is skipped. Returns counts and, per run, what was (or would be) removed."""
     output_dir = Path(output_dir)
     protected = protected_runs(db)
     reused = remake_reuses(db, output_dir)
+    postable = still_postable(db)
+    ended = ended_at(db)
+    root = output_dir.resolve() if output_dir.is_dir() else output_dir
     cutoff = time.time() - retention_days * 86400
     runs, files, size, kept = [], 0, 0, 0
     for run_dir in sorted(output_dir.iterdir()) if output_dir.is_dir() else []:
@@ -139,10 +202,15 @@ def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7,
         if run_dir.name in protected:
             kept += 1
             continue
-        if run_dir.stat().st_mtime >= cutoff:
+        if _linked(run_dir) or run_dir.resolve().parent != root:
+            log.warning("Not cleaned: %s is a link or junction, or lies outside %s.", run_dir.name, output_dir)
+            kept += 1
             continue
+        if ended.get(run_dir.name, run_dir.stat().st_mtime) >= cutoff:
+            continue
+        keep = set(reused.get(run_dir.name, ())) | (set(POSTABLE_KEEPS) if run_dir.name in postable else set())
         removed, run_files, run_bytes = [], 0, 0
-        for target in [t for t in _scratch(run_dir) if t.name not in reused.get(run_dir.name, ())]:
+        for target in [t for t in _scratch(run_dir) if t.name not in keep]:
             try:
                 n, b = _size(target)
                 folder = target.is_dir()

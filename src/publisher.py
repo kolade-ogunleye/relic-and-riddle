@@ -69,6 +69,18 @@ class PublishUnknown(Exception):
 
 
 SHORT_CHANNEL = "youtube-shorts"
+RECHECK_BY = "status-recheck"   # confirmed_by of a Short row the status re-check wrote (MetaPublisher.recheck_short)
+YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+
+
+def _youtube_url(url: Any) -> bool:
+    """Whether a link Upload-Post gave is a YouTube address (https or http, a YouTube host)."""
+    from urllib.parse import urlparse
+    try:
+        parts = urlparse(str(url or ""))
+    except ValueError:
+        return False
+    return parts.scheme in ("https", "http") and (parts.hostname or "").lower() in YOUTUBE_HOSTS
 
 
 def short_request_id(run_id: str) -> str:
@@ -505,8 +517,8 @@ class UploadPostPublisher:
     def upload_status(self, request_id: str) -> Optional[Dict[str, Any]]:
         """A later read of an upload's outcome (stability row D): the one status GET _poll makes, never an upload.
         Its answer is read as _poll reads it: "completed" or "failed" gives the outcome (_summarize: published, or
-        PublishFailed with Upload-Post's own reason); any other status, an unreadable answer or no answer gives None
-        (still unknown)."""
+        PublishFailed with Upload-Post's own reason); any other status, an answer whose results cannot be read (no
+        platform, not records) or no answer gives None (still unknown)."""
         if not self.configured():
             raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
         try:
@@ -521,6 +533,9 @@ class UploadPostPublisher:
             return self._summarize(body.get("results") or [], body)
         except PublishFailed as e:
             raise PublishFailed(f"Upload-Post reports the upload {body.get('status')}: {_status_reason(body)}") from e
+        except (KeyError, TypeError, AttributeError, ValueError) as e:   # a malformed answer is no answer
+            log.warning("Upload-Post status re-check of %s: its answer could not be read (%r)", request_id, e)
+            return None
 
     @staticmethod
     def _summarize(results: Any, raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -1278,18 +1293,46 @@ class MetaPublisher:
             res = asker.upload_status(request_id)
         except PublishFailed as e:
             self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "failed",
-                                       {"error": str(e), "request_id": request_id, "confirmed_by": "status-recheck"})
+                                       {"error": str(e), "request_id": request_id, "confirmed_by": RECHECK_BY})
             return {"status": "failed", "error": str(e)}
         except PublishUnknown as e:   # a partial answer (one platform: not expected): left for the operator
             return {"status": "unknown", "error": str(e)}
         if res is None:
             return {"status": "unknown"}
+        # Only a YouTube address is kept as the Short's link; anything else is dropped and said (link_note)
+        urls = {k: v for k, v in (res.get("post_urls") or {}).items() if _youtube_url(v)}
+        given = [v for v in (res.get("post_urls") or {}).values() if v]
+        note = "" if urls else ("Upload-Post gave a link that is not a YouTube address; it was not kept" if given
+                                else "Upload-Post gave no link")
         self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "published",
-                                   dict(res, request_id=request_id, confirmed_by="status-recheck"))
-        self.voice_posted_confirmed(run_id, "YouTube Short", by="status-recheck")   # QF-127, as on its upload
-        from . import content_ledger
+                                   dict(res, post_urls=urls, request_id=request_id, confirmed_by=RECHECK_BY,
+                                        **({"link_note": note} if note else {})))
+        # The row stands; what follows it is best-effort, each on its own (a later pass settles the notices)
+        try:
+            self.voice_posted_confirmed(run_id, "YouTube Short", by=RECHECK_BY)   # QF-127, as on its upload
+        except Exception as e:  # noqa: BLE001
+            log.warning("The confirmed Short of %s: its voice note could not be recorded: %s", run_id, e)
+        from . import content_ledger   # never raises (it logs)
         content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"], caption=said.get("caption"))
-        return {"status": "published", "post_urls": res.get("post_urls") or {}}
+        return {"status": "published", "post_urls": urls, "link_note": note}
+
+    def rechecked_shorts(self) -> List[str]:
+        """The runs whose newest Short row is a "published" row the status re-check wrote: their notices are settled
+        again until they are (main.PipelineCoordinator.recheck_shorts)."""
+        with self.db._conn() as conn:
+            rows = conn.execute(
+                "SELECT p.run_id, p.response_payload_json FROM publications p WHERE p.channel = ? "
+                "AND p.status = 'published' AND p.response_payload_json LIKE ? "
+                "AND p.id = (SELECT MAX(q.id) FROM publications q WHERE q.run_id = p.run_id AND q.channel = p.channel) "
+                "ORDER BY p.id", (SHORT_CHANNEL, f"%{RECHECK_BY}%")).fetchall()
+        out = []
+        for run_id, payload in rows:
+            try:
+                if json.loads(payload or "{}").get("confirmed_by") == RECHECK_BY:
+                    out.append(run_id)
+            except (ValueError, AttributeError):
+                continue
+        return out
 
     def publish_text(self, run_id: str, topic_id: str, text: str, key: str, dry_run: bool = False) -> dict[str, Any]:
         """A Facebook text post (QF-151, src/fb_text_post.py) via Upload-Post's upload_text, recorded as channel

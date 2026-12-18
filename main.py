@@ -2903,9 +2903,11 @@ class PipelineCoordinator:
         """Each YouTube Short of unknown outcome asked again (stability row D: the 17 Dec Short went live after the
         upload's poll gave up, and nothing asked again): one status read per Short per pass, never an upload
         (MetaPublisher.recheck_short). Confirmed: its unconfirmed item closes, the receipt settles and Info has the
-        link. Failed: its item says Upload-Post's reason. A Short older than SHORT_RECHECK_HOURS is not asked; one
-        still unanswered after SHORT_RECHECK_TRIES reads is asked no more and its item says so. Each run's fault is
-        caught and logged. Returns {run_id: outcome} for what was asked."""
+        link. Failed: its item says Upload-Post's reason. A Short older than SHORT_RECHECK_HOURS is not asked; each
+        read is counted before it is made (a read that raises counts too), and one still unanswered after
+        SHORT_RECHECK_TRIES reads is asked no more and its item says so. A Short the re-check confirmed whose notices
+        are still open (a fault after its row) has them settled on a later pass. Each run's fault is caught and
+        logged. Returns {run_id: outcome} for what was asked."""
         now = now or datetime.now(timezone.utc)
         seen: dict[str, str] = {}
         for row in self.publisher.unconfirmed_shorts():
@@ -2917,22 +2919,22 @@ class PipelineCoordinator:
                 tries = int(json.loads(self.db.get_setting(state_key) or "{}").get("tries", 0))
                 if tries >= SHORT_RECHECK_TRIES or now - at > timedelta(hours=SHORT_RECHECK_HOURS):
                     continue
-                out = self.publisher.recheck_short(run_id)
+                self.db.set_setting(state_key, json.dumps({"tries": tries + 1}))   # counted before it is asked
+                try:
+                    out = self.publisher.recheck_short(run_id)
+                except Exception as e:  # noqa: BLE001 - a read that raised is a read with no answer
+                    log.warning("YouTube Short re-check of %s failed: %s", run_id, e)
+                    out = {"status": "unknown"}
                 seen[run_id] = out["status"]
-                if out["status"] == "unknown" and out.get("asked", True):
-                    tries += 1
-                    self.db.set_setting(state_key, json.dumps({"tries": tries}))
-                    if tries >= SHORT_RECHECK_TRIES:
-                        _notice(self, f"⚠️ <b>YouTube Short still unconfirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>"
-                                      f"\nUpload-Post gave no final answer in {tries} checks, so I stopped asking. Check "
-                                      "YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
-                                key=f"short:{run_id}", replace=True, actions=self._episode_action(run_id))
+                if out["status"] == "unknown" and out.get("asked", True) is False:
+                    self.db.set_setting(state_key, json.dumps({"tries": tries}))   # nothing was asked: not counted
+                elif out["status"] == "unknown" and tries + 1 >= SHORT_RECHECK_TRIES:
+                    _notice(self, f"⚠️ <b>YouTube Short still unconfirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>"
+                                  f"\nUpload-Post gave no final answer in {tries + 1} checks, so I stopped asking. Check "
+                                  "YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
+                            key=f"short:{run_id}", replace=True, actions=self._episode_action(run_id))
                 elif out["status"] == "published":
-                    notifications.resolve(self.db, f"short:{run_id}")
-                    self._receipt_settled(run_id)
-                    links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values() if v)
-                    _notice(self, f"▶️ <b>YouTube Short confirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                                  f"Upload-Post now reports it posted. {links}", section="info", run=run_id)
+                    self._short_confirmed(run_id, out)
                 elif out["status"] == "failed":
                     _notice(self, f"❌ <b>YouTube Short failed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                                   f"{html.escape(_plain_reason(out.get('error')))}. The Reel is unaffected.",
@@ -2940,7 +2942,31 @@ class PipelineCoordinator:
                             actions=self._episode_action(run_id))
             except Exception as e:  # noqa: BLE001 - one run's fault never stops the others' check
                 log.warning("YouTube Short re-check of %s failed: %s", run_id, e)
+        for run_id in self.publisher.rechecked_shorts():   # confirmed, its notices left open by a fault: settled now
+            try:
+                posted = notifications.open_item(self.db, f"posted:{run_id}")
+                if notifications.has_open(self.db, f"short:{run_id}") or (posted or {}).get("section") == notifications.NEEDS:
+                    notifications.resolve(self.db, f"short:{run_id}")
+                    self._receipt_settled(run_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("The confirmed Short of %s: its notices could not be settled: %s", run_id, e)
         return seen
+
+    def _short_confirmed(self, run_id: str, out: dict[str, Any]) -> None:
+        """A Short the status re-check confirmed: its unconfirmed item closes, the receipt settles, Info says so with
+        its link (or that there is none). Each step on its own: the row stands, and a later pass settles the rest."""
+        for step in (lambda: notifications.resolve(self.db, f"short:{run_id}"), lambda: self._receipt_settled(run_id)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                log.warning("The confirmed Short of %s: a follow-up failed: %s", run_id, e)
+        links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values() if v)
+        said = links or f"{html.escape(out.get('link_note') or 'Upload-Post gave no link')}: find it in YouTube Studio."
+        try:
+            _notice(self, f"▶️ <b>YouTube Short confirmed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                          f"Upload-Post now reports it posted. {said}", section="info", run=run_id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("The confirmed Short of %s: its message could not be sent: %s", run_id, e)
 
     def retry_reel(self, run_id: str) -> str:
         """Re-sends a Reel only to the platform(s) it did not reach, under its own request key (operator,

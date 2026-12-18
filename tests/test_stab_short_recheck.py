@@ -198,9 +198,102 @@ def test_without_upload_post_nothing_is_asked(db, monkeypatch, tmp_path):
     assert notes == []   # nothing was asked, so no "stopped asking" either
 
 
-def test_one_runs_fault_does_not_stop_the_pass(db, monkeypatch, tmp_path):
+def test_a_read_that_raises_is_counted_and_the_limit_holds(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "SHORT_RECHECK_TRIES", 3)
     _run_with_unknown_short(db, tmp_path)
     Http(monkeypatch, {"status": "retryable"})
+    notes, calls = [], []
+    coord = _coordinator(db, notes)
+
+    def boom(run_id):
+        calls.append(run_id)
+        raise RuntimeError("boom")
+    monkeypatch.setattr(coord.publisher, "recheck_short", boom)
+    for _ in range(5):
+        assert coord.recheck_shorts() in ({RUN: "unknown"}, {})   # logged, never raised
+    assert len(calls) == 3 and len([t for t, _ in notes if "still unconfirmed" in t]) == 1
+
+
+# ------------------------------------------------------------------ review follow-ups (lander, 409726b9)
+@pytest.mark.parametrize("results", [[{"success": True, "post_url": SHORT_URL}],   # no platform: KeyError
+                                     ["youtube", "ok"]])                            # not records: AttributeError
+def test_a_malformed_completed_answer_is_no_answer_and_the_limit_holds(db, monkeypatch, tmp_path, results):
+    monkeypatch.setattr(main, "SHORT_RECHECK_TRIES", 3)
+    _run_with_unknown_short(db, tmp_path)
+    http = Http(monkeypatch, {"status": "completed", "results": results})
+    notes = []
+    coord = _coordinator(db, notes)
+    for _ in range(5):
+        coord.recheck_shorts()
+    assert len(http.gets) == 3 and [s for s, _ in _shorts(db)] == ["unknown"] and http.posts == []
+    assert len([t for t, _ in notes if "still unconfirmed" in t]) == 1
+
+
+def test_a_voice_note_fault_after_the_row_still_settles_the_notices(db, monkeypatch, tmp_path):
+    _run_with_unknown_short(db, tmp_path)
+    Http(monkeypatch, {"status": "completed", "results": [{"platform": "youtube", "success": True,
+                                                           "post_url": SHORT_URL}]})
+    notes = []
+    coord = _coordinator(db, notes)
+    monkeypatch.setattr(coord.publisher, "voice_posted_confirmed",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("audit down")))
+    assert coord.recheck_shorts() == {RUN: "published"}
+    assert [s for s, _ in _shorts(db)] == ["unknown", "published"]
+    assert notifications.open_item(db, f"short:{RUN}") is None
+    assert notifications.open_item(db, f"posted:{RUN}")["section"] == notifications.INFO
+    assert any("YouTube Short confirmed" in t for t, _ in notes)
+
+
+def test_notices_left_open_by_a_fault_after_the_row_are_settled_on_a_later_pass(db, monkeypatch, tmp_path):
+    _run_with_unknown_short(db, tmp_path)
+    http = Http(monkeypatch, {"status": "completed", "results": [{"platform": "youtube", "success": True,
+                                                                  "post_url": SHORT_URL}]})
     coord = _coordinator(db, [])
-    monkeypatch.setattr(coord.publisher, "recheck_short", lambda run_id: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert coord.recheck_shorts() == {}   # logged, not raised
+    with monkeypatch.context() as m:
+        m.setattr(coord, "_short_confirmed", lambda *a: (_ for _ in ()).throw(RuntimeError("panel down")))
+        m.setattr(coord.publisher, "rechecked_shorts", lambda: [])   # the same pass's sweep is out too
+        coord.recheck_shorts()
+    assert [s for s, _ in _shorts(db)] == ["unknown", "published"]
+    assert notifications.open_item(db, f"short:{RUN}") is not None   # left open by the fault
+    coord.recheck_shorts()
+    assert len(http.gets) == 1 and http.posts == []   # settled from the row: not asked again
+    assert notifications.open_item(db, f"short:{RUN}") is None
+    assert notifications.open_item(db, f"posted:{RUN}")["section"] == notifications.INFO
+
+
+@pytest.mark.parametrize("url, kept", [
+    (SHORT_URL, True), ("https://youtu.be/abcDEF12345", True), ("https://m.youtube.com/shorts/abcDEF12345", True),
+    ("https://youtube.com.example.org/shorts/abcDEF12345", False), ("https://example.org/watch?v=abcDEF12345", False),
+    ("javascript:alert(1)", False), (None, False)])
+def test_only_a_youtube_link_is_kept_and_a_missing_one_is_said(db, monkeypatch, tmp_path, url, kept):
+    _run_with_unknown_short(db, tmp_path)
+    Http(monkeypatch, {"status": "completed", "results": [{"platform": "youtube", "success": True,
+                                                           **({"post_url": url} if url else {})}]})
+    notes = []
+    assert _coordinator(db, notes).recheck_shorts() == {RUN: "published"}
+    (_, row), = [r for r in _shorts(db) if r[0] == "published"]
+    said = next(t for t, _ in notes if "YouTube Short confirmed" in t)
+    if kept:
+        assert row["post_urls"] == {"youtube": url} and "link_note" not in row and url in said
+    else:
+        assert row["post_urls"] == {} and (not url or url not in said)
+        assert row["link_note"] == ("Upload-Post gave a link that is not a YouTube address; it was not kept" if url
+                                    else "Upload-Post gave no link")
+        assert row["link_note"] in said and "YouTube Studio" in said
+
+
+def test_an_isolated_recovery_copy_asks_nothing_and_counts_nothing(db, monkeypatch, tmp_path):
+    from src import config
+    monkeypatch.setattr(main, "SHORT_RECHECK_TRIES", 2)
+    _run_with_unknown_short(db, tmp_path)
+    (tmp_path / ".restore-isolated").write_text("x")
+    monkeypatch.setattr(config, "BASE_DIR", tmp_path)
+    http = Http(monkeypatch, {"status": "completed", "results": [{"platform": "youtube", "success": True,
+                                                                  "post_url": SHORT_URL}]})
+    notes = []
+    coord = _coordinator(db, notes)
+    for _ in range(4):
+        coord.recheck_shorts()
+    row_id = next(p["id"] for p in db.list_publications(RUN) if p["channel"] == "youtube-shorts")
+    assert http.gets == [] and http.posts == [] and notes == [] and [s for s, _ in _shorts(db)] == ["unknown"]
+    assert json.loads(db.get_setting(f"{main.SHORT_RECHECK_PREFIX}{row_id}") or "{}").get("tries", 0) == 0

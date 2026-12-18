@@ -121,7 +121,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         old_reserve = credits.get("diversity_reserve", [])
         rejected_titles = {c.get("title") for c in credits.get("rejected_by_review", [])}
         known_files = {c["file"] for c in images}
+        # A reserve the review set aside for a hold (image_review.HELD_ASIDE) would bring that hold back.
         reusable = [c for c in old_reserve if c.get("reserve_reason") != "near duplicate"
+                    and not str(c.get("reserve_reason") or "").startswith("approval hold")
                     and c.get("title") not in rejected_titles and c.get("file") not in known_files
                     and (topic_dir / c.get("file", "")).is_file()]
         photo_pool.refresh(topic_dir, reusable)

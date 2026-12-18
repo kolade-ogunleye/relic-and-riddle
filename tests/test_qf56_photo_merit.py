@@ -150,7 +150,9 @@ def test_model_schema_requires_quality_and_depiction():
                                   quality=6, depiction="original")
 
 
-def test_old_auto_review_is_refreshed_to_get_merit_fields(monkeypatch, tmp_path):
+def test_old_auto_review_keeps_its_verdicts_unless_forced(monkeypatch, tmp_path):
+    # Stability 2026-12-18: re-reviewing every set without merit fields reopened every shipped set to a model that
+    # does not repeat itself; an old verdict stands, and the operator's forced review still adds the fields.
     from src import photo_pool
     records = make_pool(tmp_path, 6)
     photo_pool.refresh(tmp_path, records)
@@ -161,6 +163,8 @@ def test_old_auto_review_is_refreshed_to_get_merit_fields(monkeypatch, tmp_path)
     calls = []
     monkeypatch.setattr(image_review.free_llm, "call", lambda *a, **k: calls.append(1) or accept_batch(*a, **k))
     image_review.review_pool({"id": "fixture"}, tmp_path)
+    assert not calls
+    image_review.review_pool({"id": "fixture"}, tmp_path, force=True)
     assert calls and all(record["vision_review"].get("quality") for record in load_credits(tmp_path)["images"])
 
 

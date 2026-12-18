@@ -127,14 +127,17 @@ def test_a_legacy_comma_fingerprint_is_not_sent_back_to_the_model(tmp_path, monk
     assert "unchanged since last review" in result["status"]
 
 
-def test_a_legacy_fingerprint_with_a_changed_file_list_is_reviewed(tmp_path, monkeypatch):
+def test_a_legacy_fingerprint_with_a_changed_file_list_keeps_every_stored_verdict(tmp_path, monkeypatch):
+    # Stability 2026-12-18: a changed set no longer sends the photos that hold a verdict; only a forced review does.
     from src import image_review
     topic_dir = tmp_path / "t"
     _pool(topic_dir, "00_commons.jpg,01_commons.jpg")
     calls = []
-    monkeypatch.setattr(image_review, "_verdicts", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(image_review, "_verdicts", lambda topic, d, images, **k: calls.append(len(images)))
     image_review.review_pool({"id": "t", "title": "t"}, topic_dir)
-    assert calls
+    assert calls == []
+    image_review.review_pool({"id": "t", "title": "t"}, topic_dir, force=True)
+    assert calls == [6]
 
 
 def test_operator_approval_stands_with_a_diversity_notice(tmp_path):

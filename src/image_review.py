@@ -111,6 +111,34 @@ def _accepted(verdict: PhotoVerdict) -> bool:
     return verdict.shows_topic in ("yes", "partly") and verdict.usable and verdict.safe and not verdict.duplicate_of
 
 
+# A verdict belongs to the photo it was given to (production 2026-12-17: each automatic review sent the whole set to a
+# model that does not repeat itself and replaced every verdict, so one set went from 16 photos to 4 in three passes).
+def _stamped(verdict: PhotoVerdict, digest: str | None) -> dict[str, Any]:
+    """The verdict as stored, with the SHA-256 of the bytes it judged."""
+    return verdict.model_dump() | ({"sha256": digest} if digest else {})
+
+
+def _judged(img: dict[str, Any]) -> bool:
+    """The photo holds a verdict for its current bytes (one stored before verdicts carried a hash counts too)."""
+    v = img.get("vision_review")
+    return isinstance(v, dict) and "shows_topic" in v and v.get("sha256") in (None, img.get("source_sha256"))
+
+
+def _stored_ok(img: dict[str, Any]) -> bool:
+    """_accepted, read from a stored verdict (only a real true clears a photo, as tier() reads it)."""
+    v = img["vision_review"]
+    return (v.get("shows_topic") in ("yes", "partly") and v.get("usable") is True and v.get("safe") is True
+            and v.get("duplicate_of") is None)
+
+
+HELD_ASIDE = "approval hold"   # a reserve's reason: a new photo that would have brought a hold (not offered back)
+
+
+def _standing(credits: dict[str, Any], photos: list[dict[str, Any]]) -> bool:
+    """The set the review approved still stands on `photos` (the kept photos it held before): ready, with no hold."""
+    return credits.get("reviewed_by") == "vision" and video_ready(photos) and not photo_pool.assess(photos)["holds"]
+
+
 @llm_task("image_review")
 def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
@@ -320,7 +348,7 @@ def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
             if row is None or tier(row) != "unchecked" or photo_identity(topic_dir, [row])[0][:2] not in seen:
                 continue   # dropped, changed or screened meanwhile
             v = by_index.get(i)
-            row["vision_review"] = (v.model_dump() if v else {"reason": "no verdict returned"}) | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False}
+            row["vision_review"] = (_stamped(v, photo_identity(topic_dir, [row])[0][1]) if v else {"reason": "no verdict returned"}) | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False}
             screened.append(row)
         if not screened:
             return 0
@@ -356,9 +384,11 @@ def fingerprint_matches(recorded: str, images: list[dict[str, Any]]) -> bool:
 
 def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, force: bool = False) -> Dict[str, Any]:
     """Reviews the pool and (with apply) records verdicts, drops failing photos from the pool record
-    (files stay on disk) and approves the pool on merit. Returns a summary. A pool unchanged since its
-    last review (no photo added or removed) is not sent again unless forced: the verdict would repeat,
-    and each review spends free vision quota on every photo."""
+    (files stay on disk) and approves the pool on merit. Returns a summary. Only the photos without a verdict for
+    their current bytes are sent (_judged): a photo judged before keeps its verdict and is kept or dropped by it, so
+    an automatic pass never overturns an earlier one, and a set with no new photo costs no vision call. `force` (the
+    operator's `main.py assets review --topic-id`) sends every photo again. A set with nothing to send that is approved,
+    or unchanged since its last review, is left as it is."""
     try:
         credits = load_credits(topic_dir)
     except PHOTO_RECORD_ERRORS as exc:   # a damaged record: said, and no vision quota spent on it (TG-G4 N3b)
@@ -366,51 +396,81 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     if _human_decided(credits):
         return {"topic": topic["id"], "status": "operator decision stands", "kept": len(credits["images"])}
     photo_pool.refresh(topic_dir, credits["images"])
-    if not force and credits.get("review_fingerprint") and \
-            fingerprint_matches(credits["review_fingerprint"], credits.get("images", [])) and \
-            all((im.get("vision_review") or {}).get("quality") and (im.get("vision_review") or {}).get("depiction")
-                for im in credits.get("images", [])):
-        # An approval made before 2026-10-28 counted yes + partly; the video's rule decides what is said now.
-        status = "approved" if video_ready(credits.get("images", []), credits.get("reviewed")) else "held"
-        return {"topic": topic["id"], "status": f"{status} (unchanged since last review)", "kept": len(credits.get("images", [])),
-                "readiness": readiness_text(credits.get("images", []))}
     images = credits["images"]
+    fresh = list(images) if force else [im for im in images if not _judged(im)]
+    if not fresh and images and (credits.get("reviewed") is True
+                                 or fingerprint_matches(credits.get("review_fingerprint") or "", images)):
+        # An approval made before 2026-10-28 counted yes + partly; the video's rule decides what is said now.
+        status = "approved" if video_ready(images, credits.get("reviewed")) else "held"
+        return {"topic": topic["id"], "status": f"{status} (unchanged since last review)", "kept": len(images),
+                "readiness": readiness_text(images)}
     if not images:
         return {"topic": topic["id"], "status": "no photos", "kept": 0}
     reviewed_set = photo_identity(topic_dir, images)
-    by_index = _verdicts(topic, topic_dir, images, cross_batch=False)
+    by_index = _verdicts(topic, topic_dir, fresh, cross_batch=False) if fresh else {}
     changed = {"topic": topic["id"], "status": "photo set changed during the review; not applied", "kept": 0}
     if by_index is None:
-        log.warning("Photo review for %s could not run; pool stays unapproved.", topic["id"])
+        log.warning("Photo review for %s could not run; its new photos stay unchecked.", topic["id"])
         if apply:
             with pool_lock(topic_dir):
                 current = load_credits(topic_dir, include_missing=True)
                 if _human_decided(current):
                     return {"topic": topic["id"], "status": "operator decision stands", "kept": len(images)}
-                current.update(reviewed=False, review_note="Photo review incomplete or unavailable; all photos retained for review")
+                # A set the review approved stays approved while its reviewed photos still make it ready: the new
+                # photos stay unchecked, and no video uses an unchecked photo (tier).
+                present = load_credits(topic_dir)["images"]
+                photo_pool.refresh(topic_dir, present)
+                standing = _standing(current, [im for im in present if _judged(im)
+                                               and (im.get("operator_keep") or _stored_ok(im))])
+                current.update(reviewed=standing, review_note=(
+                    "Photo review unavailable; approved on the photos reviewed before, the new ones stay unchecked"
+                    if standing else "Photo review incomplete or unavailable; all photos retained for review"))
                 save_credits(topic_dir, current)
         return {"topic": topic["id"], "status": "review unavailable", "kept": 0}
+    new = {id(img): by_index.get(i) for i, img in enumerate(fresh, 1)}
     kept, dropped = [], []
-    for i, img in enumerate(images, 1):
-        v = by_index.get(i)
-        # A photo you kept (/keep) stays whatever the model says: a re-review dropped kept photos and marked
-        # them rejected, so a refill would never fetch them again (review, 2026-10-25).
-        ok = bool(img.get("operator_keep")) or bool(v and v.shows_topic in ("yes", "partly") and v.usable and v.safe and not v.duplicate_of)
-        img["vision_review"] = (v.model_dump() if v else {"reason": "no verdict returned"}) | {"kept": ok}
+    for img in images:
+        if id(img) in new:
+            v = new[id(img)]
+            # A photo you kept (/keep) stays whatever the model says: a re-review dropped kept photos and marked
+            # them rejected, so a refill would never fetch them again (review, 2026-10-25).
+            ok = bool(img.get("operator_keep")) or bool(v and _accepted(v))
+            img["vision_review"] = (_stamped(v, img.get("source_sha256")) if v else {"reason": "no verdict returned"}) | {"kept": ok}
+        else:   # judged before: its stored verdict decides, as it did then
+            ok = bool(img.get("operator_keep")) or _stored_ok(img)
         (kept if ok else dropped).append(img)
+
     # Photos that show the topic itself come first, then context; crowded ones (blurred faces) last.
-    kept.sort(key=lambda im: (im["vision_review"].get("depiction") != "original",
-                              im["vision_review"].get("people_prominent", False),
-                              -(im["vision_review"].get("quality") or 0),
-                              0 if im["vision_review"].get("shows_topic") == "yes" else 1))
+    def merit(im):
+        return (im["vision_review"].get("depiction") != "original", im["vision_review"].get("people_prominent", False),
+                -(im["vision_review"].get("quality") or 0), 0 if im["vision_review"].get("shows_topic") == "yes" else 1)
     # Approved only when the video could use the kept photos (Topic + Kept + at most CONTEXT_SHOTS_MAX
     # Context): yes + partly >= 5 approved pools the video then refused (production 2026-10-28).
     # Near duplicates leave the pool; no photo leaves it for an author or shot-class quota (those are fetch quotas,
-    # reported here: operator decision QF-53b-author-cap).
+    # reported here: operator decision QF-53b-author-cap). The photos the set already held are matched first, so a
+    # new near duplicate never displaces one of them.
+    kept.sort(key=lambda im: (id(im) in new, merit(im)))
     kept, reserve = photo_pool.deduplicated(kept)
+    kept.sort(key=merit)
+    # A set the review approved stays approved while the photos it held before still make it ready with no hold: a
+    # new photo that would bring a hold (the resolution floor, a duplicate, no hashes) is set aside as a reserve, so
+    # it is never used, and said in the note.
+    accepted, aside = [im for im in kept if id(im) not in new], []
+    if _standing(credits, accepted):
+        for im in [im for im in kept if id(im) in new]:
+            brought = photo_pool.assess(accepted + [im])["holds"]
+            if brought:
+                aside.append({**im, "reserve_reason": f"{HELD_ASIDE}: " + "; ".join(brought)})
+            else:
+                accepted.append(im)
+        kept = [im for im in kept if any(im is a for a in accepted)]
+        reserve += aside
     diversity = photo_pool.assess(kept)
-    approved = video_ready(kept) and not diversity["holds"]
-    notices = [p for p in diversity["problems"] if p not in diversity["holds"]]
+    holds = diversity["holds"]
+    approved = video_ready(kept) and not holds
+    notices = [p for p in diversity["problems"] if p not in holds] + (
+        [f"{len(aside)} new photo(s) set aside ({'; '.join(sorted({a['reserve_reason'] for a in aside}))})"]
+        if aside else [])
     usable_note = readiness_text(kept)
     summary = {"topic": topic["id"], "status": "approved" if approved else "held", "kept": len(kept),
                "readiness": usable_note,
@@ -435,7 +495,7 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                            review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
                                         f"{len(images)} ({usable_note})"
                                         + ("" if approved else "; held: " + "; ".join(
-                                            diversity["holds"] + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
+                                            holds + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
                                         + ("; diversity notice: " + "; ".join(notices) if notices else "")),
                            rejected_by_review=current.get("rejected_by_review", []) + dropped)
             save_credits(topic_dir, current)

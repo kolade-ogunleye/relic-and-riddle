@@ -126,6 +126,17 @@ def fetched_recently(credits: dict, now=None) -> bool:
     return fetched is not None and (now or datetime.now(UTC)) - fetched < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
+def searched_empty_recently(credits: dict, now=None) -> bool:
+    """The last recorded search added no photo and is younger than PHOTO_POOL_RETRY_HOURS: it is not made again before
+    then (production 2026-12-18: each run start and the daily run searched every thin topic again). A stamp in the
+    future (a clock that moved) holds nothing. The bot's Fetch is not held by this."""
+    from . import config
+    fetched, added = _fetched_at(credits), credits.get("pool_fetch_added")
+    if type(added) is not int or added != 0 or fetched is None:
+        return False
+    return timedelta(0) <= (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS)
+
+
 def shot_quotas_met(images: list[dict]) -> bool:
     """The fetch target for shot variety: at least three verified shot classes among the usable photos and none
     over half of them. "unknown" is not a class. A target only: a pool that misses it stays ready."""
@@ -141,11 +152,11 @@ def shot_quotas_met(images: list[dict]) -> bool:
     return max(known.values()) <= (len(usable) + 1) // 2
 
 
-def ensure_pool(topic: dict[str, Any], assets_dir: Path | None = None, beats=None) -> bool:
+def ensure_pool(topic: dict[str, Any], assets_dir: Path | None = None, beats=None, refresh: bool = False) -> bool:
     """See _ensure_pool. A pool another writer holds (a fetch, a screening) is not ready now: the topic is passed
     over, never the run failed (TG-G3 review R3: PoolBusy failed the scheduled run's topic selection)."""
     try:
-        return _ensure_pool(topic, assets_dir, beats)
+        return _ensure_pool(topic, assets_dir, beats, refresh)
     except PoolBusy:
         log.info("Photo pool for %s: its photos are being fetched or checked right now; passed over.", topic["id"])
         return False
@@ -160,19 +171,21 @@ def pool_busy(folder: Path) -> bool:
         return True
 
 
-def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats=None) -> bool:
+def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats=None, refresh: bool = False) -> bool:
     """True when the topic has a pool the video can use, screening, fetching and reviewing it first if needed.
     A pool short of usable photos is topped up, not only an empty or thinned one: an approved pool of 2 Topic
     + 4 Context counted as ready and was never refilled (production 2026-10-28).
 
     QF-58: the floor is required_photos(beats), at least MIN_SCENE_IMAGES distinct usable photos (one per photo
-    beat when the narration's beats are given). A small automatic pool is searched again when refresh_due. Up to
-    PHOTO_POOL_FETCH_PASSES fetch/review passes run while the pool is short or its shot classes miss
-    shot_quotas_met, stopping at the first pass that adds nothing. Shot quotas are a fetch target only
+    beat when the narration's beats are given). A ready pool is used as it is; with `refresh` (the nightly pass) a
+    small automatic one is searched again when refresh_due. Up to PHOTO_POOL_FETCH_PASSES fetch/review passes run
+    while the pool is short or its shot classes miss shot_quotas_met, stopping at the first pass whose fetch adds no
+    photo. Shot quotas are a fetch target only
     (decisions/QF-58-gate.md): a pool at the floor stays ready without them. A pool at the floor that was fetched
     within the refresh period is not searched again for more beats or for quotas (that search found what there is),
     so the run-start cost is at most one bounded refill per refresh period. A pool still short after a search within
-    the period gets one search per call, not PHOTO_POOL_FETCH_PASSES. A human decision is never refetched."""
+    the period gets one search per call, not PHOTO_POOL_FETCH_PASSES, and none within PHOTO_POOL_RETRY_HOURS of a
+    search that added nothing (searched_empty_recently). A human decision is never refetched."""
     from . import config
     from .image_review import (
         MAX_PHOTOS,
@@ -188,7 +201,10 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     need = required_photos(beats)
 
     def settled() -> bool:
-        if pool_ready(tid, assets_dir, beats) and (credits.get("reviewed_by") == "operator" or not refresh_due(credits)):
+        # A run start never searches or re-reviews a ready set (production 2026-12-17: a vision-approved set of 9-11
+        # photos was searched and re-judged at each run start and lost the approval of the topic it was to make).
+        if pool_ready(tid, assets_dir, beats) and (not refresh or credits.get("reviewed_by") == "operator"
+                                                   or not refresh_due(credits)):
             return True
         return pool_ready(tid, assets_dir) and not refresh_due(credits) and fetched_recently(credits)
 
@@ -212,20 +228,25 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         r = readiness(images, bool(credits.get("reviewed")), need=need)
         gap = max(0, r["need"] - r["usable"] - r["unchecked"])  # missing even if every unchecked photo passes
         before = {image.get("source_sha256") or image.get("file") for image in images}
+        added: set = set()
         target = min(MAX_PHOTOS, max(TARGET_POOL, need, len(images) + 2 * gap + 2 * attempt))
-        if len(images) < target or refresh_due(credits) or gap or not shot_quotas_met(images):
+        if (len(images) < target or refresh_due(credits) or gap or not shot_quotas_met(images)) \
+                and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
-            # run start for a pool that is ready.
+            # run start for a pool that is ready; with it, how many photos it added.
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL else None)
             if fetched:   # only a search that was not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
                     credits = _load_pool(folder)
+                    added = {image.get("source_sha256") or image.get("file") for image in credits.get("images", [])} - before
                     credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
+                    credits["pool_fetch_added"] = len(added)
                     save_credits(folder, credits)
             else:
                 credits = _load_pool(folder)
+        # Only photos without a verdict are sent (image_review.review_pool): a pass that added none asks no model.
         summary = review_pool(topic, folder)
         log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],
                  not_ready_reason(tid, assets_dir))
@@ -233,8 +254,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         images = credits.get("images", [])
         if pool_ready(tid, assets_dir, beats) and shot_quotas_met(images):
             return True
-        if {image.get("source_sha256") or image.get("file") for image in images} == before:
-            log.info("The fetch/review added no photos for %s; stopping the refill.", tid)
+        if not added:
+            log.info("No fetch added photos for %s; stopping the refill.", tid)
             break
     if not pool_ready(tid, assets_dir, beats):
         return False

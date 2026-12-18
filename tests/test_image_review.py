@@ -153,6 +153,176 @@ def test_a_kept_photo_is_used_and_stories_use_only_strong_ones(tmp_path):
     assert image_review.only_strong(paths, stems) == [paths[0], paths[2]]          # prepared copies keep the stem
 
 
+def _distinct_pool(tmp_path, n, start=1):
+    """n photos of distinct noise (no two are near duplicates), no verdicts, appended to the record."""
+    import numpy as np
+    path = tmp_path / "credits.json"
+    credits = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"reviewed": False, "images": []}
+    for i in range(start, start + n):
+        f = f"{i:02d}_commons.jpg"
+        Image.fromarray(np.random.default_rng(i).integers(0, 256, (48, 64, 3), dtype=np.uint8)).save(tmp_path / f)
+        credits["images"].append({"file": f, "title": f"File:Kailasa {i}.jpg", "license": "CC0",
+                                  "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3]})
+    path.write_text(json.dumps(credits), encoding="utf-8")
+    return credits
+
+
+def _model(answer, sent):
+    """A vision model stub: records how many photos each call was shown and answers each with answer(call number)."""
+    def call(system, content, schema, **kwargs):
+        count = sum(1 for item in content if item.get("type") == "text" and item["text"].startswith("Photo "))
+        sent.append(count)
+        return _verdicts({i: answer(len(sent)) for i in range(1, count + 1)})
+    return call
+
+
+GOOD = {"shows_topic": "yes", "usable": True, "safe": True}
+BAD = {"shows_topic": "no", "usable": True, "safe": True}
+
+
+def _stored(tmp_path):
+    return {im["file"]: json.dumps(im["vision_review"], sort_keys=True) for im in load_credits(tmp_path)["images"]}
+
+
+def test_an_automatic_review_sends_only_new_photos_and_keeps_every_stored_verdict(monkeypatch, tmp_path):
+    # Production 2026-12-17: a 16-photo set plus a fetch of 9 went to 4 usable in three passes: each automatic
+    # review re-sent the whole set to a model that does not repeat itself and replaced every verdict.
+    sent = []
+    _distinct_pool(tmp_path, 16)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    assert image_review.review_pool(TOPIC, tmp_path)["status"] == "approved" and sent == [12, 4]
+    before = _stored(tmp_path)
+    assert all(json.loads(v)["sha256"] for v in before.values())           # each verdict names the bytes it judged
+    credits = _distinct_pool(tmp_path, 9, start=17)                           # a fetch adds 9 (and clears the approval)
+    credits["reviewed"] = False
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    sent.clear()
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: BAD, sent))   # the model now rejects all
+    summary = image_review.review_pool(TOPIC, tmp_path)
+    after = load_credits(tmp_path)
+    assert sent == [9]                                                       # only the 9 new photos were sent
+    assert {f: v for f, v in _stored(tmp_path).items() if f in before} == before   # 16 verdicts byte-identical
+    assert len(after["images"]) == 16 and summary["status"] == "approved" and after["reviewed"] is True
+    assert len(after["rejected_by_review"]) == 9
+
+
+def test_a_model_that_flips_cannot_erode_a_set_over_three_passes(monkeypatch, tmp_path):
+    # The 17 Dec sequence: three passes, each adding photos, against a model whose verdict flips on every call.
+    sent = []
+    _distinct_pool(tmp_path, 12)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD if n % 2 else BAD, sent))
+    image_review.review_pool(TOPIC, tmp_path)
+    kept_after_first = {im["file"] for im in load_credits(tmp_path)["images"]}
+    assert len(kept_after_first) == 12
+    for start in (13, 16, 19):
+        _distinct_pool(tmp_path, 3, start=start)
+        image_review.review_pool(TOPIC, tmp_path)
+    assert kept_after_first <= {im["file"] for im in load_credits(tmp_path)["images"]}
+    assert sent == [12, 3, 3, 3]
+
+
+def test_a_forced_review_still_sends_every_photo(monkeypatch, tmp_path):
+    sent = []
+    _distinct_pool(tmp_path, 10)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    image_review.review_pool(TOPIC, tmp_path)
+    image_review.review_pool(TOPIC, tmp_path)
+    assert sent == [10]
+    image_review.review_pool(TOPIC, tmp_path, force=True)
+    assert sent == [10, 10]
+
+
+def test_a_photo_whose_bytes_changed_is_judged_again(monkeypatch, tmp_path):
+    import numpy as np
+    sent = []
+    _distinct_pool(tmp_path, 10)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    image_review.review_pool(TOPIC, tmp_path)
+    pixels = np.random.default_rng(99).integers(0, 256, (48, 64, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(tmp_path / "03_commons.jpg")
+    credits = load_credits(tmp_path)
+    credits["reviewed"] = False
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    image_review.review_pool(TOPIC, tmp_path)
+    assert sent == [10, 1]
+
+
+def test_screening_stamps_the_judged_bytes(monkeypatch, tmp_path):
+    sent = []
+    _distinct_pool(tmp_path, 2)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    assert image_review.screen_unchecked(TOPIC, tmp_path) == 2
+    from src.credits import sha256_file
+    assert all(im["vision_review"]["sha256"] == sha256_file(tmp_path / im["file"])
+               for im in load_credits(tmp_path)["images"])
+    credits = load_credits(tmp_path)
+    credits["review_fingerprint"] = "an earlier set"
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    image_review.review_pool(TOPIC, tmp_path)                                  # screened photos are not sent again
+    assert sent == [2]
+
+
+def test_an_approved_set_stays_approved_when_the_review_of_its_new_photos_cannot_run(monkeypatch, tmp_path):
+    sent = []
+    _distinct_pool(tmp_path, 9)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    assert image_review.review_pool(TOPIC, tmp_path)["status"] == "approved"
+    credits = _distinct_pool(tmp_path, 1, start=10)                           # the fetch adds one, clears the approval
+    credits["reviewed"] = False
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+
+    def down(*a, **k):
+        raise LLMError("quota")
+    monkeypatch.setattr(image_review.free_llm, "call", down)
+    assert image_review.review_pool(TOPIC, tmp_path)["status"] == "review unavailable"
+    after = load_credits(tmp_path)
+    r = image_review.readiness(after["images"], after["reviewed"])
+    assert after["reviewed"] is True and r["usable"] == 9 and r["unchecked"] == 1 and r["ready"]
+
+
+def _approved_nine_then(tmp_path, monkeypatch, sent, add):
+    """A vision-approved set of 9, then `add(credits)` changes the record as a fetch would (clearing the approval)."""
+    _distinct_pool(tmp_path, 9)
+    monkeypatch.setattr(image_review.free_llm, "call", _model(lambda n: GOOD, sent))
+    assert image_review.review_pool(TOPIC, tmp_path)["status"] == "approved"
+    credits = load_credits(tmp_path)
+    add(credits)
+    credits["reviewed"] = False
+    (tmp_path / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    return image_review.review_pool(TOPIC, tmp_path), load_credits(tmp_path)
+
+
+def test_new_photos_under_the_resolution_floor_are_set_aside_not_used(monkeypatch, tmp_path):
+    # Review of the standing approval: two new photos with a 1100 px crop broke the crop budget, yet became usable.
+    sent = []
+
+    def add(credits):
+        for row in _distinct_pool(tmp_path, 2, start=10)["images"][-2:]:
+            credits["images"].append({**row, "vertical_crop_width": 1100})
+    summary, after = _approved_nine_then(tmp_path, monkeypatch, sent, add)
+    assert sent == [9, 2] and summary["status"] == "approved" and after["reviewed"] is True
+    assert {im["file"] for im in after["images"]} == {f"{i:02d}_commons.jpg" for i in range(1, 10)}
+    assert image_review.readiness(after["images"])["usable"] == 9
+    aside = [r for r in after["diversity_reserve"] if r["file"] in ("10_commons.jpg", "11_commons.jpg")]
+    assert len(aside) == 2 and all(r["reserve_reason"].startswith(image_review.HELD_ASIDE) for r in aside)
+    assert "crop budget" in after["review_note"] and "2 new photo(s) set aside" in after["review_note"]
+
+
+def test_a_new_protected_duplicate_is_set_aside_not_used(monkeypatch, tmp_path):
+    sent = []
+
+    def add(credits):
+        credits["images"][0]["operator_keep"] = True
+        (tmp_path / "10_commons.jpg").write_bytes((tmp_path / credits["images"][0]["file"]).read_bytes())
+        credits["images"].append({"file": "10_commons.jpg", "title": "File:Kailasa 10.jpg", "license": "CC0",
+                                  "artist": "Photographer 10", "presentation": "full_image"})
+    summary, after = _approved_nine_then(tmp_path, monkeypatch, sent, add)
+    assert sent == [9, 1] and after["reviewed"] is True
+    assert "10_commons.jpg" not in {im["file"] for im in after["images"]} and len(after["images"]) == 9
+    assert [r["reserve_reason"] for r in after["diversity_reserve"] if r["file"] == "10_commons.jpg"][0].startswith(
+        image_review.HELD_ASIDE + ": Near-duplicate")
+
+
 def test_removing_photos_keeps_an_approved_set_approved(tmp_path):
     imgs = _pool(tmp_path, 11)
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": True, "images": imgs}), encoding="utf-8")

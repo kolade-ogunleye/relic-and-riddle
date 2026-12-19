@@ -83,3 +83,39 @@ def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
     (render,) = _render_buttons(buttons)
     h(*render["callback_data"].split(":", 1))
     assert started == [["--topic-id", ready["id"]]]
+
+
+# ------------------------------------------------------------------------------------------------ i4 carousel key area
+def _stack(monkeypatch, floor):
+    import logging
+
+    from PIL import Image
+
+    from src import multi_format as mf
+    gen = mf.MultiFormatGenerator()
+    mf._render_state.key_floor = floor
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    mf.log.addHandler(handler)
+    try:
+        gen._slide_text(Image.new("RGB", (1440, 1800)), None, 1440, 1800, "EXTREME DEPTHS",
+                        "By one estimate, the city reaches approximately 280 feet (85 meters) deep.",
+                        stat="APPROXIMATELY 280 FT DEEP", full=False, b_lines=3, h_spec=(84, 52),
+                        figure_floor=4)
+    finally:
+        mf.log.removeHandler(handler)
+        mf._render_state.key_floor = None
+    return [r for r in records if r.levelname == "WARNING" and "taller than the key area" in r.getMessage()]
+
+
+def test_i4_a_stack_inside_the_key_area_is_not_called_taller_than_it_when_only_the_photo_zone_gives_way(monkeypatch):
+    """Dev Derinkuyu 2026-12-18, slide 4 (real copy): its stack lay 585 px inside the key area; the photo zone's band
+    edge (the key floor) was what it did not clear, and the zone gave way. Four warnings said the text was taller."""
+    assert _stack(monkeypatch, 1080) == []          # the band edge at 1440 wide: the zone gives way, no warning
+
+
+def test_i4_a_stack_taller_than_the_key_area_is_still_reported(monkeypatch):
+    from src import multi_format as mf
+    monkeypatch.setattr(mf.MultiFormatGenerator, "KEY_TOP", 1100)   # a key area this stack cannot fit
+    assert _stack(monkeypatch, None) != []

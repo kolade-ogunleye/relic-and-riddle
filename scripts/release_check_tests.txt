@@ -13,6 +13,7 @@ tests/test_real_state_guard.py
 tests/test_real_output_guard.py
 tests/test_qf111_runtime_never_writes_tracked.py
 tests/test_stab_retention_unposted.py
+tests/test_rc81_untrusted_junction.py
 tests/test_production_reset.py
 tests/test_maintenance.py
 

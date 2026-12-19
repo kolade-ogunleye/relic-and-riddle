@@ -174,14 +174,45 @@ def _scratch(run_dir: Path) -> Iterable[Path]:
             yield f
     for name in SCRATCH_DIRS:
         d = run_dir / name
-        if d.is_dir() and not _linked(d):
+        if not _linked(d) and _is_dir(d):   # the link check first: it reads the entry itself, never through it
             yield d
+
+
+def _is_dir(path: Path) -> bool:
+    """Path.is_dir() that follows nothing it cannot: Windows' Redirection Guard refuses to traverse a junction the
+    process does not trust (WinError 448), and Path.is_dir() raises that instead of answering. Unreadable = not a
+    folder to clean."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _files(folder: Path) -> Iterable[Path]:
+    """Every regular file under `folder`, never through a link or junction. Path.rglob() is not enough: before
+    Python 3.12 it walks into a junction (it is no symlink there), and on Windows with Redirection Guard that walk
+    raises WinError 448 (see _is_dir)."""
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return
+    for p in entries:
+        if _linked(p):
+            continue
+        if _is_dir(p):
+            yield from _files(p)
+        else:
+            try:
+                if p.is_file():
+                    yield p
+            except OSError:
+                continue
 
 
 def _size(path: Path) -> tuple:
     if path.is_file():
         return 1, path.stat().st_size
-    files = [f for f in path.rglob("*") if f.is_file()]
+    files = list(_files(path))
     return len(files), sum(f.stat().st_size for f in files)
 
 
@@ -208,12 +239,15 @@ def free_run_intermediates(output_dir: Path, db=None, retention_days: float = 7,
     cutoff = time.time() - retention_days * 86400
     runs, files, size, kept = [], 0, 0, 0
     for run_dir in sorted(output_dir.iterdir()) if output_dir.is_dir() else []:
-        if not (run_dir.is_dir() and run_dir.name.startswith("run_")):
+        if not run_dir.name.startswith("run_"):
+            continue
+        linked = _linked(run_dir)   # before any check that follows the entry (see _is_dir)
+        if not (linked or _is_dir(run_dir)):
             continue
         if run_dir.name in protected:
             kept += 1
             continue
-        if _linked(run_dir) or run_dir.resolve().parent != root:
+        if linked or run_dir.resolve().parent != root:
             log.warning("Not cleaned: %s is a link or junction, or lies outside %s.", run_dir.name, output_dir)
             kept += 1
             continue
@@ -291,9 +325,7 @@ def free_caches(cache_dir: Path, output_dir: Path, days: float, apply: bool = Tr
     for name in CACHE_DIRS:
         folder = Path(cache_dir) / name
         n = size = kept = 0
-        for f in sorted(folder.rglob("*")) if folder.is_dir() else []:
-            if not f.is_file():
-                continue
+        for f in _files(folder) if not _linked(folder) and _is_dir(folder) else []:
             if str(f.resolve()).casefold() in referenced or f.stat().st_mtime >= cutoff:
                 kept += 1
                 continue

@@ -42,6 +42,19 @@ def sha256_file(path: Optional[Path]) -> str:
     return h.hexdigest()
 
 
+def text_sha256s(path) -> set:
+    """A text file's SHA-256 as it is, with its Windows line endings made Unix ones, and the other way round (empty
+    when it cannot be read). For a recorded hash of a tracked TEXT file: production's tree keeps files checked out
+    with CRLF before the repository kept LF (2026-10-24), so a raw hash recorded on an LF checkout differs there
+    (rc57 and rc58 rolled back, 2026-10-27; r3 Windows CI: the font licence notices). Never for binaries."""
+    try:
+        raw = Path(path).read_bytes()
+    except (OSError, TypeError):
+        return set()
+    lf = raw.replace(b"\r\n", b"\n")
+    return {hashlib.sha256(v).hexdigest() for v in (raw, lf, lf.replace(b"\n", b"\r\n"))}
+
+
 def needs_attribution(record) -> bool:
     """A CC BY / BY-SA licence always requires attribution, whatever the source recorded (Openverse entries leave
     attribution_required unset; the rc68 review found a BY-SA carousel posted with no author line, 2026-10-28)."""

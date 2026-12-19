@@ -145,6 +145,140 @@ upscaling failed. See [the acceptance record](runtime-acceptance.md). The
 Derinkuyu image pool, actual configured-provider generation, Telegram defects and
 human acceptance are separate gates. See the reconciliation register for status.
 
+## Windows CI (production's conditions)
+
+The `windows` job of `.github/workflows/tests.yml` runs the full test collection
+on `windows-latest` as `WINDOWS_SHARDS` parallel jobs. Each job collects the whole
+suite and runs the units `scripts/ci_shards.py` plans for it, using Windows' own
+timings and skip baselines in `.github/ci_shard_timings_windows.json`. The `test`
+check then proves that the Windows shards ran every collected test exactly once
+and skipped no more than that baseline, as it does for the Linux shards. The lint
+gate lets both skip baselines shrink only. Shard 1 also runs the link cases as an
+administrator (below), the launcher adapter's tests and the Pester suites under
+pwsh and Windows PowerShell 5.1. The workflow's token can only read the
+repository (`permissions: contents: read`), and no checkout keeps it
+(`persist-credentials: false`).
+
+This job runs the full suite under the in-window check's conditions, in a tree
+with production's mix of line endings. Installs check less, and in other trees. From
+rc80, an install runs `release_check`'s pinned tests (`scripts/release_check.py`,
+`TESTS_STEP_DROPS`), not the full suite. The deployer's check beside production
+runs in a fresh `git worktree add` tree
+(`Invoke-ContentReleaseDeployer.ps1`, line 211), which is all LF, so the CRLF mix
+applies to this check only.
+
+Windows skips beyond Linux's: five `tests/test_real_state_guard.py` cases skip
+because Redirection Guard refuses the junction they make ("this session cannot
+follow a link it made"), as on the VM. The `[symlink]` case of
+`test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through` skips because an
+account that is no administrator cannot make a symbolic link, as on the VM. The
+rest are the same missing-data skips as on Linux. Shard 1 runs those six cases
+again as the runner's administrator, with the guard on. The guard trusts an
+administrator's junction, as it trusts one the operator makes in an elevated
+session on the VM. Each of the six must run and pass. Any skip fails the step.
+Their results are kept apart from the exactly-once proof. Until rc81's
+`src/retention.py` fix lands, the job fails on the same retention junction cases
+that stopped rc80's release check on the VM.
+
+Planning: with `-n 4` a shard's wall time is about its load divided by four, but
+never less than its longest unit, which one worker runs alone. `plan` places each
+unit where that cost rises least. The `brand_system_r4` group's tests share one
+session render, and each test's row holds the render or the wait for it, so the
+group's longest row is its wall time. Windows shard 1 carries a fixed 420 seconds
+(`WINDOWS_RESERVE`) for its link cases, launcher tests and Pester steps.
+`--dist worksteal` gives each worker one run of the shard's tests in order and
+steals only from a run's end, so the Windows plan (`--worksteal-order`) puts the
+shard's four heaviest tests at the head of the four workers' runs. They start at
+once on different workers. Before this (run 50467970418), the Linux shards took
+16 to 30 minutes and the Windows shards 19 to 36 minutes. Shard 1 took 44
+minutes, because its 910 and 861 second tests ran one after the other on one
+worker. `--dist load` with the heaviest tests first was tried and was slower: the
+Windows shards ran 1.2 to 2.5 times their load divided by four (run 50477689278).
+With this plan the Windows shards took at most 34.5 minutes and the Linux shards
+at most 32.1 (run 50486762476). `worksteal_order` copies xdist's split
+arithmetic and relies on pytest keeping the order of its arguments. A change in
+either only costs time, never coverage, because verify still checks every unit.
+This fragility is accepted: re-measure the shards after an xdist or pytest
+upgrade.
+
+What the job reproduces from production. The VM's settings were read from the VM
+on 2026-12-19 (daily user's session, read-only):
+
+- Python 3.11.9, run from a `.venv`, so `sys.executable` is the venv launcher.
+- Production's line endings. Its tree was checked out with CRLF before
+  `.gitattributes` made every text file LF (7573960b, 2026-10-24), and git rewrites
+  a file only when its content changes. So the text files unchanged since that
+  commit's parent are still CRLF there (68 today, including six `src/` modules
+  and three launcher libraries), and the rest are LF.
+  `.github/windows-ci/production_crlf.py` names exactly those files and has git
+  write them CRLF through the clone's own `.git/info/attributes`, so `git status`
+  stays clean. A first run made every text file CRLF (run 50457059412). It found
+  one CRLF-sensitive check, the font licence hash (fixed). Its other CRLF failures
+  were tests that assert bytes git writes LF in production's tree too.
+- The application in a real folder, `C:\Users\rrci.LAB\relic-and-riddle`, a copy
+  of the checkout and not a link, so `src.config.BASE_DIR` is that path. The job
+  checks this before the suite. The VM's profile is `C:\Users\<user>.LAB` (a dot,
+  no space), and its `output\` and `cache\` are real folders. The CI folder
+  matches that name rather than adding a space, because the job's own commands
+  and `TEMP` name it. `TEMP` is under the same folder.
+- An account that is no administrator, with Redirection Guard (WinError 448)
+  enforced. The collection and the suite run as a Basic User
+  (`.github/windows-ci/as_basic_user.py`: `runas /trustlevel:0x20000`, so
+  `BUILTIN\Administrators` is deny-only in the token). A `.pth` file in the venv
+  loads `.github/windows-ci/rr_redirection_guard.py` into every interpreter, also
+  one started with `-I` or with its own `PYTHONPATH`. With `RR_REDIRECTION_GUARD=1`
+  it turns on `ProcessRedirectionTrustPolicy`, reads it back and stops the process
+  if it is off. As a pytest plugin it checks again in every xdist worker. A path
+  through a junction that such an account made is then refused, as on the VM
+  (rc80's release check). The job checks, before the suite, that the Basic User is
+  deny-only, that an `-I` interpreter has the guard and that the guard refuses a
+  junction. Developer Mode is off (the VM has no `AllowDevelopmentWithoutDevLicense`
+  value), so the Basic User cannot make a symbolic link either. The runner's
+  image allows it, and pytest's own `pytest-current` link then failed every shard
+  at exit with WinError 448 (run 50463810401).
+- The VM's system time zone, UTC, and `DEFAULT_TIMEZONE=America/Edmonton`, the
+  operator's zone, which production takes from its settings alone. `TZ` stays
+  unset, because the Windows C runtime cannot parse an IANA name. The suite never
+  reads `.env`, so the job sets `DEFAULT_TIMEZONE` in the environment. Tests that
+  assumed the operator shares the audience's zone now say so.
+- UTF-8 mode off (`PYTHONUTF8` is not set on the VM), no `PYTHONIOENCODING` and
+  code page 1252 (the VM's ANSI code page; its OEM code page is 437), so a
+  redirected stdout starts as cp1252. A process that imports `src.config` (the
+  bot, the daemon, the release check and every pytest session, through
+  `tests/conftest.py`) then switches its stdout and stderr to UTF-8, on the VM
+  as here.
+- Long paths off (`LongPathsEnabled=0` on the VM).
+- A code tree that is read-only to the test run. The job adds a deny-write ACE
+  for the runner's account, sets `PYTHONDONTWRITEBYTECODE=1` and passes
+  `-p no:cacheprovider`, as `Invoke-ContentReleaseVerification` does. The
+  runtime's own folders (`cache/`, `output/`, `logs/`) stay writable, as they
+  are to the pipeline account. The deny entry is set through .NET, because
+  `icacls /deny` adds SYNCHRONIZE and then refuses every open.
+- FFmpeg 8.1 (BtbN win64 GPL build from the Linux build's release), MSYS2
+  FriBiDi 1.0.18 for raqm, the YuNet model and the map data, each pinned by
+  SHA-256.
+
+What it cannot reproduce:
+
+- The gMSA identities (`LAB\rr-pipeline$`, `LAB\rr-backup$`, `LAB\rr-deploy$`),
+  their ACLs and profiles, Session 0 and the scheduled-task launcher. The Basic
+  User has the runner's own user SID, so git sees it as the checkout's owner, and
+  it keeps that account's privileges that are not tied to the Administrators
+  group. The deny ACE covers writes only.
+- Redirection Guard outside Python. The guard is set per process, and the job
+  sets it in Python processes only. The launcher adapter's tests and the Pester
+  suites run as the runner's administrator without it. This is accepted (r3
+  review L2).
+- The domain, Wazuh and the lab's network policy.
+- A CRLF file that production changed by hand. The mix is modelled from git
+  history, not read from the VM.
+- The VM's six logical processors, its GPU (NVENC, DirectML, Vulkan) and its disk
+  space.
+- A serial run. The job uses `-n 4` with xdist, while the launcher runs pytest
+  serially.
+- Production's `.env` (the job uses `tests/made_up_env.py`), its database and
+  its usage records.
+
 ## Promoting a release (application-owned procedure)
 
 With the lab handoff complete (lab PR #60), release promotion is the application's procedure.

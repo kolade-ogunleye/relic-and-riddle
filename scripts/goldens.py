@@ -89,7 +89,8 @@ TOLERANCE = {"level": 24, "share_max": 0.0005, "peak": 96, "block": 16, "block_b
 # The environment a golden render sees: what the OS, Python and ffmpeg need to run, nothing a setting could read.
 ENV_KEEP = ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME",
             "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "LANG", "LC_ALL", "XDG_RUNTIME_DIR",
-            "FONTCONFIG_FILE", "FONTCONFIG_PATH")
+            "FONTCONFIG_FILE", "FONTCONFIG_PATH",
+            "RR_REDIRECTION_GUARD")   # CI only (r3): the Windows shards' Redirection Guard reaches the render too
 
 _PILLOW_LIBS = ("freetype2", "raqm", "fribidi", "harfbuzz", "libjpeg_turbo", "zlib", "littlecms2", "webp")
 _PACKAGES = ("pillow", "numpy", "opencv-python-headless", "skia-python", "uharfbuzz", "fonttools", "scipy")

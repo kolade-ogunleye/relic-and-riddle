@@ -112,6 +112,9 @@ def setup(db, monkeypatch):
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
     monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
+    # The slots below are read in the audience's zone: an operator elsewhere (DEFAULT_TIMEZONE in the real
+    # environment, America/Edmonton in r3's Windows CI) sees their own time first (post_schedule.fmt)
+    monkeypatch.setattr(config, "TIMEZONE", config.POST_TIMEZONE)
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr("src.fact_sheet.load", lambda topic_id, max_age_days=0: json.loads(json.dumps(SHEET)))
     return db

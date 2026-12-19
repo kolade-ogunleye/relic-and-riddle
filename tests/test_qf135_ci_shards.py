@@ -94,6 +94,93 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     assert len(cache) == 1 and "hashFiles('uv.lock', '.github/workflows/tests.yml')" in cache[0]
 
 
+def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
+    """r3: production is Windows, and failures reached it that CI never saw. The windows job is a matrix of
+    WINDOWS_SHARDS jobs that each collect the whole suite and run the units the same plan assigns them (Windows' own
+    timings and skip baselines), under production's conditions (docs/deployment.md, "Windows CI"); the `test` job
+    proves the Windows shards ran the full collection exactly once, as it does for the Linux shards."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    count = int(re.search(r"^env:\n(?:  .*\n)*?  WINDOWS_SHARDS: (\d+)$", text, re.MULTILINE).group(1))
+    assert count >= 2
+    windows = _job("windows")
+    assert re.search(r"^    runs-on: windows-latest$", windows, re.MULTILINE)
+    assert re.search(r"^    needs: geodata$", windows, re.MULTILINE)
+    assert re.search(r"^        shard: \[(.*)\]$", windows, re.MULTILINE).group(1) == ", ".join(
+        str(i) for i in range(1, count + 1))
+    assert re.search(r"^      fail-fast: false$", windows, re.MULTILINE)
+    steps = _steps(windows)
+    body = "\n".join(steps)
+    for condition in (
+            'python-version: "3.11.9"',                                   # production's interpreter
+            "python -m venv (Join-Path $env:RR_WORK '.venv')",
+            "RR_PYTHON: 'C:\\Users\\rrci.LAB\\relic-and-riddle\\.venv\\Scripts\\python.exe'",   # the VM's profile name
+            "path: ${{ env.RR_WORK }}\\.venv",
+            "python .github/windows-ci/production_crlf.py $env:LF_BASE",   # production's CRLF files
+            "LF_BASE: 1bc8d1bce12ef3e43740ffd35efa0436aed2e8ce",            # the parent of the eol=lf commit
+            "robocopy $env:GITHUB_WORKSPACE $env:RR_WORK /E",             # a real folder, as the VM's (review M1)
+            "c.BASE_DIR", "|$env:RR_WORK|$env:RR_WORK\"",                     # the application's own folder
+            "Set-TimeZone -Id 'UTC'", "LongPathsEnabled -Value 0",        # the VM's, read there on 2026-12-19
+            "chcp 1252", "|cp1252|cp1252|",                               # UTF-8 mode off, the ANSI code page
+            "'None', 'Deny')", "RemoveAccessRuleAll($deny)", 'PYTHONDONTWRITEBYTECODE: "1"',   # read-only tree
+            "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
+            "--reserve $env:WINDOWS_RESERVE --worksteal-order",           # review L5
+            "-- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist worksteal",
+            "FRIBIDI_DLL_SHA256",
+            "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true",
+            "-- $env:RR_PYTHON .github/windows-ci/redirection_probe.py",  # production's Redirection Guard
+            "(Join-Path $site 'rr_redirection_guard.pth') -Value 'import rr_redirection_guard'",
+            "& $env:RR_PYTHON -I -c \"import rr_redirection_guard as g",      # in every interpreter, -I too (L1)
+            "'S-1-5-32-544\\s+Group used for deny only'",                 # as an account that is no administrator
+            "-Name AllowDevelopmentWithoutDevLicense -Value 0"):           # which cannot make a symbolic link
+        assert condition in body or condition in windows, condition
+    test_step = next(s for s in steps if "Test suite, this Windows shard's units" in s)
+    collect = test_step.index("-m pytest -p no:cacheprovider -p rr_redirection_guard --collect-only")
+    assert test_step.index("RR_REDIRECTION_GUARD = '1'") < collect
+    assert "$env:PYTHONPATH" not in windows                    # the guard does not hang on a replaceable variable
+    for run in ("--collect-only", "-n 4 --dist worksteal"):    # the collection and the suite run as the Basic User
+        line = next(x for x in test_step.splitlines() if run in x)
+        assert line.strip().startswith("& $env:RR_PYTHON .github/windows-ci/as_basic_user.py "), line
+    basic_user = (ROOT / ".github" / "windows-ci" / "as_basic_user.py").read_text(encoding="utf-8")
+    assert '"runas", "/trustlevel:0x20000"' in basic_user
+    guard = (ROOT / ".github" / "windows-ci" / "rr_redirection_guard.py").read_text(encoding="utf-8")
+    assert "_POLICY = 16" in guard and "os._exit(3)" in guard   # enforced, or the process stops
+    assert "GetProcessMitigationPolicy" in guard and "def pytest_sessionstart" in guard   # read back in each worker
+    assert "    if not wanted():\n        pytest.exit(" in guard            # the plugin without the variable stops
+    assert "GetEncoding(1252)" not in windows                            # pytest's stdout is UTF-8 (src.config)
+    assert '"RR_REDIRECTION_GUARD")' in (ROOT / "scripts" / "goldens.py").read_text(encoding="utf-8")
+    # The link cases the Basic User skips run as the administrator on shard 1, each required to run (review M2).
+    links = next(s for s in steps if "Link cases as an administrator" in s)
+    assert _if(links) == "${{ !cancelled() && matrix.shard == 1 }}" and "require_ran.py $junit @cases" in links
+    assert "admin-links" in links and "as_basic_user" not in links and "-rs" in links
+    for case in ("test_a_path_is_recognised_however_it_is_spelled",
+                 "test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through[symlink]"):
+        assert case in links
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "\npermissions:\n  contents: read\n" in text and '\n  WINDOWS_RESERVE: "1:420"\n' in text
+    assert text.count("persist-credentials: false") == text.count("actions/checkout@v4") == 5   # review L6
+    assert "DEFAULT_TIMEZONE: America/Edmonton" in windows and 'PYTHONUTF8: "0"' in windows
+    assert "--deselect" not in windows and "--ignore" not in windows and " -k " not in windows   # nothing left out
+    assert "git config --global" not in windows
+    for step in steps:   # the environment and the suite run on every Windows shard
+        if step is links:
+            continue
+        if any(k in step for k in ("pytest", "pip install", "sha256sum", "Set-TimeZone", "production_crlf")):
+            assert _if(step) is None, step
+    once = [s for s in steps if "Invoke-Pester" in s or "unittest discover" in s]   # administrator steps (L2)
+    assert len(once) == 3 and all(_if(s) == "matrix.shard == 1" for s in once)
+    assert any("shell: powershell" in s for s in once)                # Windows PowerShell 5.1, production's shell
+    upload = [s for s in steps if "actions/upload-artifact" in s]
+    assert len(upload) == 1 and _if(upload[0]) == "always()" and "name: windows-shard-${{ matrix.shard }}" in upload[0]
+    test = _job("test")
+    assert 'test "${{ needs.windows.result }}" = "success"' in test
+    verify = [s for s in _steps(test) if "--timings .github/ci_shard_timings_windows.json" in s]
+    assert verify and '--shards "$WINDOWS_SHARDS"' in verify[0] and _if(verify[0]) == "always()"
+    assert '--reserve "$WINDOWS_RESERVE"' in verify[0]             # re-planned as the shards planned
+    assert "python scripts/ci_shards.py verify" in verify[0]
+    timings = json.loads((ROOT / ".github" / "ci_shard_timings_windows.json").read_text(encoding="utf-8"))
+    assert "skipped" in timings["suite"] and timings["files"]
+
+
 def _ids(files):
     return [f"{f}::test_{n}" for f, count in files.items() for n in range(count)]
 
@@ -140,6 +227,59 @@ def test_a_file_heavier_than_part_of_a_shard_is_split_by_test_id():
     # As a whole file the same suite could not balance: one shard would carry 800 of 808 s.
     whole = cs.plan(ids, 4, timings, split_fraction=10.0)
     assert "tests/test_big.py" in [u for us in whole for u in us]
+
+
+def test_a_shard_is_costed_by_its_wall_time_so_a_long_unit_takes_no_more_than_the_remainder():
+    """r3 review L5: with -n 4 a shard's wall time is max(load / 4, its longest unit), not its load. A test longer than
+    a quarter of a shard's share keeps its shard to itself until the others reach it, and a shard whose job runs other
+    work after the suite (the Windows shard 1's Pester steps) is planned with those seconds already on it."""
+    cs = _cs()
+    files = [f"tests/test_f{n:02d}.py" for n in range(25)]
+    ids = _ids({"tests/test_long.py": 1} | {f: 2 for f in files})
+    timings = _timings({"tests/test_long.py": {"seconds": 200.0, "skipped": 0}}
+                       | {f: {"seconds": 40.0, "skipped": 0} for f in files})
+    long_test = "tests/test_long.py::test_0"
+    plan = cs.plan(ids, 4, timings)
+    own = cs.owners(ids, plan)
+    assert plan[own[long_test] - 1] == [long_test]                  # 200 s of wall alone; the files share the rest
+    assert all(len(us) >= 8 for k, us in enumerate(plan, 1) if k != own[long_test])
+    # Costed by load alone (one worker), the long test's shard also took files up to the share (300 s).
+    old = cs.plan(ids, 4, timings, workers=1)
+    assert len(old[cs.owners(ids, old)[long_test] - 1]) > 1
+    # Seconds reserved on shard 1 keep units off it.
+    even = _ids({f"tests/test_e{n}.py": 1 for n in range(8)})
+    flat = _timings({f"tests/test_e{n}.py": {"seconds": 100.0, "skipped": 0} for n in range(8)})
+    assert [len(us) for us in cs.plan(even, 2, flat)] == [4, 4]
+    assert [len(us) for us in cs.plan(even, 2, flat, reserved={1: 50.0})] == [3, 5]
+    assert cs.shard_loads(even, 2, flat, reserved={1: 50.0}) == [300.0, 500.0]   # walls 150 and 125
+
+
+def test_a_together_group_is_costed_by_its_longest_test_and_its_tests_open_the_workers_runs():
+    """The together group's tests run beside each other: the group weighs its rows' sum as load and its longest row
+    as wall time. Under --dist worksteal each worker takes one contiguous, equal-count run of the collected tests and
+    steals only from a run's end, so the shard's heaviest single tests are placed to open different workers' runs
+    (r3 review L5; run 50467970418 ran the group's two longest tests one after the other on one worker)."""
+    cs = _cs()
+    ids = _ids({"tests/test_big.py": 6, "tests/test_s1.py": 2, "tests/test_s2.py": 2})
+    tests = {"tests/test_big.py::test_0": 300.0, "tests/test_big.py::test_1": 280.0, "tests/test_big.py::test_2": 9.0}
+    timings = _timings({"tests/test_big.py": {"seconds": 600.0, "skipped": 0},
+                        "tests/test_s1.py": {"seconds": 20.0, "skipped": 0},
+                        "tests/test_s2.py": {"seconds": 30.0, "skipped": 0}}, tests)
+    group = frozenset({"tests/test_big.py::test_0", "tests/test_big.py::test_1"})
+    plan = cs.plan(ids, 2, timings, together=(group,))
+    own = cs.owners(ids, plan)
+    k = own["tests/test_big.py::test_0"]
+    assert own["tests/test_big.py::test_1"] == k
+    assert sorted(cs.worksteal_order(plan[k - 1], ids, timings)) == plan[k - 1]   # the same units, reordered
+
+    shard = _ids({"tests/test_s1.py": 3, "tests/test_s2.py": 3, "tests/test_s3.py": 3, "tests/test_s4.py": 3})
+    heavy = ["tests/test_big.py::test_0", "tests/test_big.py::test_1"]
+    order = cs.worksteal_order(sorted(heavy + [f"tests/test_s{n}.py" for n in range(1, 5)]), heavy + shard, timings,
+                               workers=2)
+    items = [i for u in order for i in (heavy + shard) if i == u or cs.file_of(i) == u]
+    assert len(items) == 14
+    assert items[0] == heavy[0] and items[14 // 2] == heavy[1]    # each opens one worker's run of 7
+    assert [u for u in order if u not in heavy] == sorted(u for u in order if u not in heavy)
 
 
 def test_the_junit_key_is_pytests_own():

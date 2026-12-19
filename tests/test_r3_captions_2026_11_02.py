@@ -384,8 +384,10 @@ def _libass_pick(fonts, fontname, tmp_path):
         f"Style: T,{fontname},40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n"
         "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         "Dialogue: 0,0:00:00.00,0:00:01.00,T,,0,0,0,,Test\n", encoding="utf-8")
+    def arg(path):   # a filter argument, escaped as compose_video does (a Windows drive's colon ends an option)
+        return "'" + str(Path(path).resolve()).replace("\\", "/").replace(":", "\\:") + "'"
     res = subprocess.run(["ffmpeg", "-v", "trace", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=1", "-vf",
-                          f"subtitles={ass}:fontsdir={fonts.resolve()}", "-frames:v", "1", str(tmp_path / "p.png")],
+                          f"subtitles={arg(ass)}:fontsdir={arg(fonts)}", "-frames:v", "1", str(tmp_path / "p.png")],
                          capture_output=True, text=True, timeout=60, check=False)
     picks = re.findall(r"fontselect: \(([^,]+), \d+, \d+\) -> ([^,]+),", res.stderr)
     if not picks:
@@ -398,7 +400,11 @@ def test_libass_font_problems_agrees_with_libass(tmp_path, fontname):
     from src.video_composer import libass_font_problems
     fonts = Path("fonts").resolve()
     picked = _libass_pick(fonts, fontname, tmp_path)
-    bundled = not picked.startswith("/") or picked.startswith(str(fonts))   # memory fonts log their name only
+    # libass logs a font file's path, or only a name: a bundled (memory) font's, or on Windows (DirectWrite) any
+    # system font's ("Arial-BoldMT"), so a name counts as bundled only when a bundled face has it
+    from fontTools.ttLib import TTFont
+    names = {TTFont(f, lazy=True)["name"].getDebugName(i) for f in fonts.glob("*.[ot]tf") for i in (1, 4, 6)}
+    bundled = picked.startswith(str(fonts)) or picked in names
     named = not any("no bundled font" in p for p in libass_font_problems(fonts, [(fontname, 400)]))
     assert bundled == named
 

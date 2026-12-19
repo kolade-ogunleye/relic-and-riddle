@@ -54,6 +54,8 @@ BASELINE = ROOT / ".github" / "ruff_baseline.json"
 LEGACY = ROOT / ".github" / "pyright_legacy.txt"
 PYRIGHT_SCOPE = ("src/", "scripts/")
 PYRIGHT_FILES = ("main.py",)
+# The shard timings whose skip baselines only ratchet down (scripts/ci_shards.py): the Linux shards', the Windows'.
+TIMINGS_FILES = ("ci_shard_timings.json", "ci_shard_timings_windows.json")
 
 
 def ruff_findings(root: Path = ROOT, config: Path | None = None) -> list[dict]:
@@ -301,17 +303,19 @@ def gate(landing: str, pr_base: str = "", before: str = "", strict: bool = False
         print(f"no {landing} here: comparing the working tree with HEAD")
     print(f"comparing with {base} ({git('log', '-1', '--format=%h %s', base, cwd=root)})")
     problems = since(base, root)
-    old_timings = git("show", f"{base}:.github/ci_shard_timings.json", cwd=root)
-    if old_timings is not None:
+    for name in TIMINGS_FILES:   # r3: the Windows shards' baselines ratchet like the Linux shards'
+        old_timings = git("show", f"{base}:.github/{name}", cwd=root)
+        if old_timings is None:
+            continue
         with tempfile.TemporaryDirectory(prefix="lint-timings-") as tmp:
             old = Path(tmp) / "old_timings.json"
             old.write_text(old_timings + "\n", encoding="utf-8")
             result = subprocess.run([sys.executable, str(root / "scripts" / "ci_shards.py"), "ratchet", "--old",
-                                     str(old), "--timings", str(root / ".github" / "ci_shard_timings.json")],
+                                     str(old), "--timings", str(root / ".github" / name)],
                                     cwd=root, capture_output=True, text=True)
-            print(result.stdout.strip())
+            print(f"{name}: {result.stdout.strip()}")
             if result.returncode:
-                problems.append("a skip baseline grew (scripts/ci_shards.py ratchet, above)")
+                problems.append(f"a skip baseline grew in .github/{name} (scripts/ci_shards.py ratchet, above)")
     return problems
 
 

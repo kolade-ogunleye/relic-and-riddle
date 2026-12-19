@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageChops, ImageStat
 
 from . import free_llm, hold_advice
-from .credits import sha256_file
+from .credits import sha256_file, text_sha256s
 from .config import TARGET_LUFS, TARGET_TRUE_PEAK, VIDEO_WIDTH, VIDEO_HEIGHT
 from .graphics import LayoutConstraintSolver
 from .llm import LLMError, claude_available, image_block, structured_call, task as llm_task
@@ -815,7 +815,7 @@ def _repository_record_problem(path: Path, expected: str, data: dict[str, Any], 
             return f"the font licence record's entry for {name} has changed"
         lic_recorded = recorded.get(licence.name)
         # the entry must still name the licence text recorded with the video, and that text must still be it
-        if not lic_recorded or not licence.is_file() or entry.get("license_sha256") != sha256_file(licence) \
+        if not lic_recorded or not licence.is_file() or entry.get("license_sha256") not in text_sha256s(licence) \
                 or not same_licence_text(licence, lic_recorded):
             return f"the font licence record's entry for {name} has changed"
     return ""

@@ -13,7 +13,9 @@ check) then verifies, from the jobs' artifacts:
 
 Sub-commands (standard library only; the aggregate job installs nothing):
   plan    --collected FILE --shard I --shards N [--timings FILE]       print shard I's units, one per line
+          [--reserve SHARD:SECONDS ...] [--worksteal-order]
   verify  --artifacts DIR --shards N [--timings FILE] [--refresh FILE]  check the shards' artifacts (exit 1 on any)
+          [--reserve SHARD:SECONDS ...]                                 (the same --reserve as the plan's)
   refresh --artifacts DIR [DIR ...] --out FILE [--label RUN ...]        timings from one or more runs' results
   ratchet --old FILE [--timings FILE]                                   exit 1 when a skip baseline grew (QF-75)
 
@@ -45,6 +47,8 @@ FILES = "files.txt"           # per-shard artifact: the units the shard ran (pyt
 XPASS = "xfail-marked test passes unexpectedly"
 SPLIT_FRACTION = 0.2          # a file heavier than this part of one shard's load is split into its test ids
 TEST_ROW_SECONDS = 2.0        # refresh keeps a row for every test at least this long (mean over the runs)
+WORKERS = 4                   # pytest-xdist workers per shard (-n 4): a shard's wall time is about its load / WORKERS,
+                              # but never less than its longest unit, which one worker runs alone (r3 review L5)
 # Tests that share one session-scoped fixture made once per pytest session (and once per shard under xdist, through a
 # file lock): split into single ids over several shards, each shard would pay it again. Each group is one unit, so
 # its tests run in one shard. ci1 round 4: the brand_system_r4 observer tests share one render of every surface.
@@ -120,14 +124,20 @@ def weights_per_test(ids: list[str], timings: dict) -> dict[str, float]:
 
 
 def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPLIT_FRACTION,
-         together: tuple[frozenset[str], ...] = TOGETHER) -> list[list[str]]:
+         together: tuple[frozenset[str], ...] = TOGETHER, workers: int = WORKERS,
+         reserved: dict[int, float] | None = None) -> list[list[str]]:
     """The units each shard runs: a whole test file, or one test id of a file heavier than `split_fraction` of one
     shard's share (so no shard is bounded by one file). Longest processing time first: units by weight (ties by
-    name) onto the least-loaded shard (ties by index). Deterministic for a given collection and timings; every
-    collected test is in exactly one unit of exactly one shard. The ids of a split file that share a `together`
-    group are placed as one unit (their summed weight), all on the same shard."""
+    name), each onto the shard whose expected wall time it raises least far (ties by index). A shard's expected wall
+    time is max(its load / `workers`, its longest unit) plus its `reserved` seconds (shard number -> seconds of other
+    work the shard's job runs after the suite, e.g. the Windows shard 1's Pester steps). A unit's own longest part is
+    its longest test: xdist spreads a file's tests over the workers, and the tests of a `together` group (the ids of
+    a split file that share one session render, placed as one unit with their summed weight on one shard) run beside
+    each other, each test's row holding the render or its wait for it. Deterministic for a given collection and
+    timings; every collected test is in exactly one unit of exactly one shard."""
     if shards < 1:
         raise ValueError("shards must be >= 1")
+    reserved = reserved or {}
     ids = sorted(ids)   # the collection's order does not change the plan (float sums included)
     w = weights_per_test(ids, timings)
     members: dict[str, list[str]] = {}
@@ -137,6 +147,7 @@ def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPL
     share = sum(file_w.values()) / shards
     group_of = {i: g for g, group in enumerate(together) for i in group}
     units: dict[str, float] = {}
+    longest: dict[str, float] = {}           # a unit's longest test
     grouped: dict[str, list[str]] = {}       # a together unit's key -> its test ids
     for f, fw in file_w.items():
         if shards > 1 and fw > split_fraction * share:
@@ -144,18 +155,60 @@ def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPL
                 if i in group_of:
                     key = f"together {group_of[i]}"
                     units[key] = units.get(key, 0.0) + w[i]
+                    longest[key] = max(longest.get(key, 0.0), w[i])
                     grouped.setdefault(key, []).append(i)
                 else:
-                    units[i] = w[i]
+                    units[i] = longest[i] = w[i]
         else:
             units[f] = fw
-    loads = [0.0] * shards
+            longest[f] = max(w[i] for i in members[f])
+    loads, spans = [0.0] * shards, [0.0] * shards
+    extra = [float(reserved.get(j + 1, 0.0)) for j in range(shards)]
+
+    def wall(j: int, load: float, span: float) -> float:
+        return max(load / workers, span) + extra[j]
+
     out: list[list[str]] = [[] for _ in range(shards)]
     for u in sorted(units, key=lambda u: (-units[u], u)):
-        k = min(range(shards), key=lambda j: (loads[j], j))
+        k = min(range(shards), key=lambda j: (wall(j, loads[j] + units[u], max(spans[j], longest[u])), j))
         out[k].extend(grouped.get(u, [u]))
         loads[k] += units[u]
+        spans[k] = max(spans[k], longest[u])
     return [sorted(us) for us in out]
+
+
+def worksteal_order(units: list[str], ids: list[str], timings: dict, workers: int = WORKERS) -> list[str]:
+    """A shard's units in the order its pytest gets them under `--dist worksteal`, which hands each worker one
+    contiguous, equal-count run of the collected tests and steals only from a run's end: the shard's `workers`
+    heaviest single tests each open one worker's run, so they start at once on different workers (the together
+    group's tests, which share one render, then run beside each other); the other units keep their name order. Before
+    this, the Windows shard 1 ran its group's 910 and 861 s tests one after the other on one worker (run
+    50467970418); `--dist load` with the heaviest first ran the Windows shards 1.2 to 2.5 times their load / 4
+    (run 50477689278)."""
+    w = weights_per_test(ids, timings)
+    count: Counter = Counter()
+    weight: Counter = Counter()
+    for i in ids:
+        for key in (i, file_of(i)):
+            count[key] += 1
+            weight[key] += w[i]
+    present = [u for u in units if count[u]]
+    heads = sorted((u for u in present if "::" in u), key=lambda u: (-weight[u], u))[:workers]
+    rest = sorted(u for u in present if u not in heads)
+    starts, pos, left = [], 0, sum(count[u] for u in present)
+    for k in range(workers):              # xdist's split: worker k gets len(pending) // (workers - k) of what is left
+        starts.append(pos)
+        size = left // (workers - k)
+        pos, left = pos + size, left - size
+    out: list[str] = []
+    placed = 0
+    for u in rest:
+        while placed < len(heads) and placed < len(starts) and sum(count[x] for x in out) >= starts[placed]:
+            out.append(heads[placed])
+            placed += 1
+        out.append(u)
+    out.extend(heads[placed:])
+    return out + [u for u in units if not count[u]]
 
 
 def owners(ids: list[str], shard_units: list[list[str]]) -> dict[str, int]:
@@ -164,9 +217,9 @@ def owners(ids: list[str], shard_units: list[list[str]]) -> dict[str, int]:
     return {i: unit_shard.get(i, unit_shard.get(file_of(i), 0)) for i in ids}
 
 
-def shard_loads(ids: list[str], shards: int, timings: dict) -> list[float]:
+def shard_loads(ids: list[str], shards: int, timings: dict, reserved: dict[int, float] | None = None) -> list[float]:
     w = weights_per_test(ids, timings)
-    own = owners(ids, plan(ids, shards, timings))
+    own = owners(ids, plan(ids, shards, timings, reserved=reserved))
     loads = [0.0] * shards
     for i in ids:
         loads[own[i] - 1] += w[i]
@@ -186,7 +239,8 @@ def read_junit(path: Path) -> list[dict]:
     return cases
 
 
-def verify(artifacts: Path, shards: int, timings: dict, suite_baseline: int | None = None) -> list[str]:
+def verify(artifacts: Path, shards: int, timings: dict, suite_baseline: int | None = None,
+           reserved: dict[int, float] | None = None) -> list[str]:
     """Every problem found in the shards' artifacts (artifacts/shard-<i>/{collected.txt,junit.xml,files.txt})."""
     problems: list[str] = []
     dirs = {i: artifacts / f"shard-{i}" for i in range(1, shards + 1)}
@@ -213,7 +267,7 @@ def verify(artifacts: Path, shards: int, timings: dict, suite_baseline: int | No
             only_i, only_1 = sorted(set(ids) - set(full)), sorted(set(full) - set(ids))
             problems.append(f"shard {i} collected a different suite from shard 1: "
                             f"{len(only_i)} only in shard {i} {only_i[:5]}, {len(only_1)} only in shard 1 {only_1[:5]}")
-    expected_units = plan(full, shards, timings)
+    expected_units = plan(full, shards, timings, reserved=reserved)
     own = owners(full, expected_units)
     expected = Counter(junit_key(i) for i in full)
     key_id = {junit_key(i): i for i in full}
@@ -223,7 +277,7 @@ def verify(artifacts: Path, shards: int, timings: dict, suite_baseline: int | No
     skip_reasons: dict[str, list[str]] = {}
     for i, d in dirs.items():
         ran = [line.strip() for line in (d / FILES).read_text(encoding="utf-8").splitlines() if line.strip()]
-        if ran != expected_units[i - 1]:
+        if sorted(ran) != expected_units[i - 1]:   # in any order (worksteal_order): exactly the planned units
             problems.append(f"shard {i} ran units {ran[:3]}... ({len(ran)}) but the plan assigns "
                             f"{expected_units[i - 1][:3]}... ({len(expected_units[i - 1])})")
         for case in read_junit(d / JUNIT):
@@ -338,6 +392,11 @@ def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
+def _reserve(text: str) -> tuple[int, float]:
+    shard, _, seconds = text.partition(":")
+    return int(shard), float(seconds)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -346,11 +405,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--shard", type=int, required=True)
     p.add_argument("--shards", type=int, required=True)
     p.add_argument("--timings", type=Path, default=TIMINGS)
+    p.add_argument("--reserve", type=_reserve, action="append", default=[],
+                   help="SHARD:SECONDS of other work that shard's job runs after the suite (repeatable)")
+    p.add_argument("--worksteal-order", action="store_true",
+                   help="print the units with the heaviest tests opening the workers' runs (for --dist worksteal)")
     v = sub.add_parser("verify")
     v.add_argument("--artifacts", type=Path, required=True)
     v.add_argument("--shards", type=int, required=True)
     v.add_argument("--timings", type=Path, default=TIMINGS)
     v.add_argument("--refresh", type=Path, help="also write the timings these results measure to this file")
+    v.add_argument("--reserve", type=_reserve, action="append", default=[], help="as plan's")
     r = sub.add_parser("refresh")
     r.add_argument("--artifacts", type=Path, nargs="+", required=True, help="one shard-artifact folder per run")
     r.add_argument("--out", type=Path, required=True)
@@ -379,18 +443,20 @@ def main(argv: list[str] | None = None) -> int:
         if not ids:
             print("no test ids in the collection", file=sys.stderr)
             return 1
-        print("\n".join(plan(ids, args.shards, timings)[args.shard - 1]))
+        units = plan(ids, args.shards, timings, reserved=dict(args.reserve))[args.shard - 1]
+        print("\n".join(worksteal_order(units, ids, timings) if args.worksteal_order else units))
         return 0
     if args.refresh:
         write_json(args.refresh, refresh([args.artifacts]))
     baseline = load_suite_baseline(args.timings)
-    problems = verify(args.artifacts, args.shards, timings, baseline)
+    reserved = dict(args.reserve)
+    problems = verify(args.artifacts, args.shards, timings, baseline, reserved)
     if baseline is None:
         problems.append(f"{args.timings} holds no suite skip baseline (\"suite\": {{\"skipped\": n}})")
     full = read_ids((args.artifacts / "shard-1" / COLLECTED).read_text(encoding="utf-8")) \
         if (args.artifacts / "shard-1" / COLLECTED).is_file() else []
     if full:
-        loads = shard_loads(full, args.shards, timings)
+        loads = shard_loads(full, args.shards, timings, reserved)
         print(f"{len(full)} collected tests in {len({file_of(i) for i in full})} files; planned seconds per shard: "
               + ", ".join(f"{x:.0f}" for x in loads))
     for problem in problems:

@@ -8479,10 +8479,22 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
     if receipt.get("outcome") == "deployed":
         text = (f"🚀 <b>Release {tag} is running</b> (was {html.escape(str(receipt.get('previous') or 'unknown'))}). "
                 "It was signed, passed the tests on this machine and was installed while production was idle.")
-    elif receipt.get("outcome") in ("rolled_back", "rejected"):
+    elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
+        # A check that could not finish (its time limit, free disk) is no verdict on the release: the deployer
+        # tries it again later, or pauses it after six such tries until /deploy (R3, 2026-12-18). Only a receipt
+        # without "retry" is a refusal.
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
-        text = (f"⚠️ <b>Release {tag} was not installed</b>: {html.escape(str(receipt.get('reason') or 'its checks failed')[:400])}. "
-                f"Production {where} {running}; the release won't be retried.")
+        reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
+        if not receipt.get("retry"):
+            after = "the release won't be retried."
+        elif receipt.get("paused"):
+            after = (f"its check could not finish {receipt.get('attempt')} times, so the release is paused, not refused: "
+                     "/deploy tries it again, and a newer signed release replaces it.")
+        else:
+            after = (f"its check could not finish (try {receipt.get('attempt')} of {receipt.get('attempts_max')}), "
+                     "so the release is not refused: it is tried again later, once production is idle.")
+        head = "is paused" if receipt.get("outcome") == "paused" else "was not installed"
+        text = f"⚠️ <b>Release {tag} {head}</b>: {reason}. Production {where} {running}; {after}"
     else:
         return None
     db.set_setting("release_announced", key)

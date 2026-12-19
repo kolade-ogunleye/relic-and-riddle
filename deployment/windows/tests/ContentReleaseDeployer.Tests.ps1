@@ -337,7 +337,9 @@ Describe 'Release check, not the whole suite (production ran it for 7 h 27 min)'
         $retry | Should -BeLessThan $refuse
         $branch = $deployer.Substring($retry, $deployer.IndexOf('if ($suite.ExitCode -ne 0) {', $retry) - $retry)
         $branch | Should -Match 'exit 0'
-        $branch | Should -Not -Match 'Add-Rejected|Write-Receipt|precheckPath'
+        $branch | Should -Not -Match 'Add-Rejected|precheckPath'
+        # its only receipt is the operator's notice when the sixth try in 24 hours pauses the tag (R3)
+        @([regex]::Matches($branch, 'Write-Receipt [^\r\n]*')).Value | Should -Be @("Write-Receipt -Tag `$tag -Outcome 'paused' -Previous `$current -Running `$current -Reason `$why -Retry `$again")
     }
 
     It 'the deployer''s check beside production is the release check with a 25-minute backstop, never pytest' {
@@ -487,5 +489,486 @@ Describe 'Helpers' {
     It 'passes arguments with spaces and quotes to native commands intact' {
         $r = Invoke-ContentNative -FilePath $env:ComSpec -ArgumentList @('/d', '/c', 'echo', 'a b')
         $r.Stdout.Trim() | Should -Be '"a b"'
+    }
+}
+
+Describe 'A check that could not finish is tried again later, never refused (R3)' {
+    BeforeAll {
+        $script:retryTag = 'v1.0.0-rc2'
+        $script:retryCommit = 'c' * 40
+        function New-RetryFile { Join-Path $TestDrive "retry-$([guid]::NewGuid().ToString('n')).json" }
+    }
+
+    It 'waits 15, 30, then 60 minutes after each try, read back from the file as a later run does' {
+        $path = New-RetryFile
+        $start = [datetime]::new(2026, 12, 18, 12, 0, 0, [DateTimeKind]::Utc)
+        $now = $start
+        $expected = @(15, 30, 60, 60, 60)
+        for ($i = 0; $i -lt $expected.Count; $i++) {
+            $r = Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason "try $($i + 1)" -NowUtc $now
+            $r.Attempts | Should -Be ($i + 1)
+            $r.Paused | Should -BeFalse
+            $r.NextAtUtc | Should -Be $now.AddMinutes($expected[$i])
+            # a later run knows only the file
+            $read = Read-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit
+            $read.Attempts | Should -Be ($i + 1)
+            $read.NextAtUtc | Should -Be $now.AddMinutes($expected[$i])
+            $read.Paused | Should -BeFalse
+            $read.Reason | Should -Be "try $($i + 1)"
+            $now = $read.NextAtUtc.AddMinutes(1)
+        }
+    }
+
+    It 'pauses the tag at the sixth try within 24 hours, and it stays paused until cleared; nothing is refused' {
+        $path = New-RetryFile
+        $now = [datetime]::new(2026, 12, 18, 0, 0, 0, [DateTimeKind]::Utc)
+        for ($i = 1; $i -le 6; $i++) {
+            $r = Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason 'limit' -NowUtc $now.AddHours($i)
+        }
+        $r.Attempts | Should -Be 6
+        $r.MaxAttempts | Should -Be 6
+        $r.Paused | Should -BeTrue
+        $read = Read-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit
+        $read.Paused | Should -BeTrue
+        $read.PausedAtUtc | Should -Be $now.AddHours(6)
+        # a pause is not undone by time: the operator's /deploy (or a newer release) moves it on
+        (Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason 'limit' -NowUtc $now.AddDays(3)).Paused | Should -BeTrue
+        Clear-ContentReleaseRetry -Path $path -Tag $script:retryTag
+        Read-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit | Should -BeNullOrEmpty
+    }
+
+    It 'counts only the tries of the last 24 hours' {
+        $path = New-RetryFile
+        $now = [datetime]::new(2026, 12, 18, 0, 0, 0, [DateTimeKind]::Utc)
+        for ($i = 0; $i -lt 5; $i++) {
+            Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason 'limit' -NowUtc $now.AddHours($i) | Out-Null
+        }
+        $r = Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason 'limit' -NowUtc $now.AddHours(26)
+        $r.Paused | Should -BeFalse
+        $r.Attempts | Should -Be 3          # the tries at +3 h and +4 h, and this one
+        $r.NextAtUtc | Should -Be $now.AddHours(26).AddMinutes(60)
+    }
+
+    It 'keeps each tag apart and ignores a record made for another commit' {
+        $path = New-RetryFile
+        Add-ContentReleaseRetry -Path $path -Tag 'v1.0.0-rc3' -Commit ('d' * 40) -Reason 'other' | Out-Null
+        Add-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit $script:retryCommit -Reason 'limit' | Out-Null
+        Read-ContentReleaseRetry -Path $path -Tag $script:retryTag -Commit ('e' * 40) | Should -BeNullOrEmpty
+        Clear-ContentReleaseRetry -Path $path -Tag $script:retryTag
+        (Read-ContentReleaseRetry -Path $path -Tag 'v1.0.0-rc3' -Commit ('d' * 40)).Attempts | Should -Be 1
+        Read-ContentReleaseRetry -Path (New-RetryFile) -Tag $script:retryTag -Commit $script:retryCommit | Should -BeNullOrEmpty
+    }
+
+    It 'reads the window''s verdict: <Name>' -TestCases @(
+        @{ Name = 'passed'; Verdict = @{ Passed = $true; ExitCode = 0; Detail = 'the release check passed' }; Expected = 'passed' }
+        @{ Name = 'a step failed (exit 1)'; Verdict = @{ Passed = $false; ExitCode = 1; Detail = 'the release check failed (exit 1); see verify-x.stdout.log' }; Expected = 'refuse' }
+        @{ Name = 'a usage error (exit 2)'; Verdict = @{ Passed = $false; ExitCode = 2; Detail = 'the release check failed (exit 2); see verify-x.stdout.log' }; Expected = 'refuse' }
+        @{ Name = 'its time limit or free disk (exit 3)'; Verdict = @{ Passed = $false; ExitCode = 3; Detail = 'the release check failed (exit 3); see verify-x.stdout.log' }; Expected = 'retry' }
+        @{ Name = 'the launcher''s 25-minute stop'; Verdict = @{ Passed = $false; ExitCode = $null; Detail = 'the release check exceeded 25 minutes' }; Expected = 'retry' }
+        @{ Name = 'no release check in the tree'; Verdict = @{ Passed = $false; ExitCode = $null; Detail = 'the release has no release check (scripts\release_check.py)' }; Expected = 'refuse' }
+        @{ Name = 'the tree at another commit'; Verdict = @{ Passed = $false; ExitCode = $null; Detail = "the tree is at $('b' * 40), not $('a' * 40)" }; Expected = 'refuse' }
+        @{ Name = 'a check that could not start'; Verdict = @{ Passed = $false; ExitCode = $null; Detail = 'verification could not run: python missing' }; Expected = 'refuse' }
+    ) {
+        param($Name, $Verdict, $Expected)
+        Resolve-ContentWindowVerdict -Verdict ([pscustomobject]$Verdict) | Should -Be $Expected
+    }
+
+    It 'reads no verdict within the deployer''s 30 minutes as a check that could not finish' {
+        Resolve-ContentWindowVerdict -Verdict $null | Should -Be 'retry'
+    }
+}
+
+Describe 'The launcher''s verdicts, as the deployer reads them (R3)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1')
+        $script:vApp = Join-Path $TestDrive 'vapp'
+        New-Item -ItemType Directory -Path (Join-Path $script:vApp '.git'), (Join-Path $script:vApp 'scripts') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:vApp 'scripts/release_check.py') -Value 'raise SystemExit(0)' -Encoding ASCII
+        $script:vCommit = 'f' * 40
+        Set-Content -LiteralPath (Join-Path $script:vApp '.git/HEAD') -Value $script:vCommit
+        $script:vLogs = Join-Path $TestDrive 'vlogs'
+        New-Item -ItemType Directory -Path $script:vLogs -Force | Out-Null
+        $script:exitPython = Join-Path $TestDrive 'exit-python.cmd'
+        Set-Content -LiteralPath $script:exitPython -Value '@exit /b %FAKE_VERIFY_EXIT%' -Encoding ASCII
+        $script:slowPython = Join-Path $TestDrive 'slow-verify-python.cmd'
+        Set-Content -LiteralPath $script:slowPython -Value '@ping -n 30 127.0.0.1 >nul' -Encoding ASCII
+        function Get-VerdictThroughHold([scriptblock]$Verify) {
+            # the launcher's own hold loop writes Hold.json; the deployer reads it back with Read-ContentJson
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $p = @{ HoldPath = Join-Path $dir 'Pipeline.hold'; StopPath = Join-Path $dir 'Pipeline.stop'
+                    VerifyPath = Join-Path $dir 'Pipeline.verify'; StatePath = Join-Path $dir 'Hold.json' }
+            Set-Content -LiteralPath $p.HoldPath -Value 'v1.0.0-rc2'
+            Set-Content -LiteralPath $p.VerifyPath -Value $script:vCommit
+            $hold = $p.HoldPath
+            $state = $p.StatePath
+            $box = @{}
+            $alert = { $box.seen = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json; Remove-Item $hold }.GetNewClosure()
+            Wait-ContentReleaseHold @p -Verify $Verify -Alert $alert -AlertAfterMinutes 0 -PollSeconds 0.05 | Out-Null
+            return $box.seen
+        }
+    }
+
+    It 'exit <Code> from the launcher''s check is <Expected>' -TestCases @(@{ Code = 1; Expected = 'refuse' }, @{ Code = 3; Expected = 'retry' }) {
+        param($Code, $Expected)
+        $env:FAKE_VERIFY_EXIT = [string]$Code
+        try {
+            $verdict = Get-VerdictThroughHold {
+                param($c) Invoke-ContentReleaseVerification -Python $script:exitPython -AppRoot $script:vApp -LogDirectory $script:vLogs -Commit $c
+            }
+        } finally { Remove-Item Env:FAKE_VERIFY_EXIT }
+        $verdict.State | Should -Be 'verified'
+        $verdict.ExitCode | Should -Be $Code
+        Resolve-ContentWindowVerdict -Verdict $verdict | Should -Be $Expected
+    }
+
+    It 'the launcher''s own backstop stop is a check that could not finish' {
+        $verdict = Get-VerdictThroughHold {
+            param($c) Invoke-ContentReleaseVerification -Python $script:slowPython -AppRoot $script:vApp -LogDirectory $script:vLogs -Commit $c -TimeoutMinutes 0
+        }
+        $verdict.Detail | Should -Be 'the release check exceeded 0 minutes'
+        Resolve-ContentWindowVerdict -Verdict $verdict | Should -Be 'retry'
+        # the same words at the default 25 minutes
+        Resolve-ContentWindowVerdict -Verdict ([pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = $verdict.Detail -replace '\b0\b', '25' }) |
+            Should -Be 'retry'
+    }
+}
+
+Describe 'The deployer run end to end beside a stand-in launcher (R3)' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1')   # the launcher's own record writer
+        $script:shell = (Get-Process -Id $PID).Path                             # pwsh 7 or Windows PowerShell 5.1, as this run
+        $script:basePython = (Get-Command python -ErrorAction SilentlyContinue).Source
+        if ($env:QF_PYTHON) { $script:basePython = $env:QF_PYTHON }
+        $script:venv = Join-Path $TestDrive 'venv-template'
+        & $script:basePython -m venv --without-pip $script:venv
+        $script:operatorKey = New-SigningKey 'operator'
+        $script:intruderKey = New-SigningKey 'intruder'
+        $script:deployerSource = Join-Path $PSScriptRoot '../Invoke-ContentReleaseDeployer.ps1'
+        $script:libSource = Join-Path $PSScriptRoot '../lib/ContentReleaseDeployer.ps1'
+
+        function New-DeployerFixture([string]$SignWith = 'operator') {
+            # ContentRuntime\tools\deploy as installed, the running release v1.0.0-rc1 and a signed candidate v1.0.0-rc2.
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $deploy = Join-Path $root 'tools/deploy'
+            foreach ($dir in 'tools/deploy/lib', 'logs/Deploy', 'logs/Pipeline', 'logs/Backup', 'control', 'staging') {
+                New-Item -ItemType Directory -Path (Join-Path $root $dir) -Force | Out-Null
+            }
+            # The script as installed, less its two host guards (this machine is not CONTENTCLIENTWI and this account is
+            # not LAB\rr-deploy$), and with the event log written to a file instead of this machine's Application log.
+            $text = Get-Content -LiteralPath $script:deployerSource -Raw
+            $hostGuard = "if (`$env:COMPUTERNAME -ne 'CONTENTCLIENTWI') { throw 'The release deployer is restricted to CONTENTCLIENTWI.' }"
+            $identityGuard = "if (`$identity -ine 'LAB\rr-deploy$') { throw 'Release deployer identity mismatch.' }"
+            ([regex]::Matches($text, [regex]::Escape($hostGuard))).Count | Should -Be 1
+            ([regex]::Matches($text, [regex]::Escape($identityGuard))).Count | Should -Be 1
+            $stub = 'function Write-EventLog { param($LogName, $Source, $EventId, $EntryType, $Message) Add-Content -LiteralPath $env:FAKE_EVENT_LOG -Value "$EventId $Message" -Encoding UTF8 }'
+            $text = $text.Replace($hostGuard, $stub).Replace($identityGuard, '')
+            Set-Content -LiteralPath (Join-Path $deploy 'Invoke-ContentReleaseDeployer.ps1') -Value $text -Encoding UTF8
+            Copy-Item -LiteralPath $script:libSource -Destination (Join-Path $deploy 'lib/ContentReleaseDeployer.ps1')
+            Copy-Item -LiteralPath (New-Signers 'operator' $script:operatorKey) -Destination (Join-Path $deploy 'allowed_signers')
+            Set-Content -LiteralPath (Join-Path $deploy 'github_known_hosts') -Value '' -Encoding ASCII
+
+            $app = New-Repository
+            Copy-Item -LiteralPath $script:venv -Destination (Join-Path $app '.venv') -Recurse
+            New-Item -ItemType Directory -Path (Join-Path $app 'scripts') | Out-Null
+            Set-Content -LiteralPath (Join-Path $app 'scripts/release_gate.py') -Encoding ASCII -Value @(
+                'import json, os, sys'
+                'busy = os.environ.get("FAKE_GATE_BUSY", "")'
+                'print(json.dumps({"idle": not busy, "reasons": [busy] if busy else []}))'
+                'sys.exit(1 if busy else 0)'
+            )
+            $previous = Commit -Dir $app -Message 'running release'
+            Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $app -Arguments @('tag', 'v1.0.0-rc1')) 'tag' | Out-Null
+            Set-Content -LiteralPath (Join-Path $app 'scripts/release_check.py') -Encoding ASCII -Value @(
+                'import os, sys'
+                'with open(os.environ["FAKE_CHECK_LOG"], "a", encoding="ascii") as log:'
+                '    log.write(" ".join(sys.argv[1:]) + "\n")'
+                'code = int(os.environ.get("FAKE_CHECK_EXIT", "0"))'
+                'if code == 3:'
+                '    print(os.environ.get("FAKE_CHECK_SAYS", "FAIL disk: 1.0 GB free, 5 GB needed; refused to start"))'
+                'sys.exit(code)'
+            )
+            $target = Commit -Dir $app -Message 'candidate release'
+            $key = if ($SignWith -eq 'operator') { $script:operatorKey } else { $script:intruderKey }
+            New-SignedTag -Dir $app -Tag 'v1.0.0-rc2' -Key $key
+            Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $app -Arguments @('checkout', '--quiet', '--detach', $previous)) 'running' | Out-Null
+
+            $settings = [ordered]@{ git = $script:git; ssh = 'ssh'; repository = $app; signer = 'operator'; check_minutes = 0 }
+            $settings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'deploy.json') -Encoding UTF8
+            [ordered]@{ app_root = $app } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'launch.json') -Encoding UTF8
+            $logs = Join-Path $root 'logs/Deploy'
+            [pscustomobject]@{
+                Root = $root; App = $app; Script = (Join-Path $deploy 'Invoke-ContentReleaseDeployer.ps1')
+                Previous = $previous; Target = $target; Tag = 'v1.0.0-rc2'
+                Retry = Join-Path $logs 'retry.json'; Rejected = Join-Path $logs 'rejected.json'; Status = Join-Path $logs 'status.json'
+                Precheck = Join-Path $logs 'precheck-v1.0.0-rc2.json'; Receipt = Join-Path $root 'control/release.json'
+                Hold = Join-Path $root 'control/Pipeline.hold'; Verify = Join-Path $root 'control/Pipeline.verify'
+                HoldState = Join-Path $root 'logs/Pipeline/Hold.json'; Request = Join-Path $root 'logs/Pipeline/deploy.request'
+                Backup = Join-Path $root 'logs/Backup/Run.pid.json'
+                CheckLog = Join-Path $root 'check-runs.txt'; EventLog = Join-Path $root 'events.txt'
+            }
+        }
+
+        function Invoke-TestDeployer($Fixture, [hashtable]$Environment = @{}, $Verdict = $null) {
+            # One run of the deployer as the task starts it. While it runs, this process plays the launcher: it confirms
+            # a hold and, given $Verdict, answers the verification request with it (logs\Pipeline\Hold.json).
+            $info = [Diagnostics.ProcessStartInfo]::new($script:shell)
+            $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $Fixture.Script + '"'
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $values = @{ FAKE_CHECK_LOG = $Fixture.CheckLog; FAKE_EVENT_LOG = $Fixture.EventLog; FAKE_CHECK_EXIT = '0'; FAKE_GATE_BUSY = '' }
+            foreach ($name in $Environment.Keys) { $values[$name] = $Environment[$name] }
+            foreach ($name in $values.Keys) {
+                if ($values[$name] -eq '') { $info.EnvironmentVariables.Remove($name) } else { $info.EnvironmentVariables[$name] = [string]$values[$name] }
+            }
+            $process = [Diagnostics.Process]::Start($info)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $deadline = [datetime]::UtcNow.AddMinutes(4)
+            $held = $false; $answered = $false; $holdSeen = $false
+            while (-not $process.WaitForExit(100)) {
+                if ([datetime]::UtcNow -gt $deadline) {
+                    & "$env:SystemRoot/System32/taskkill.exe" /PID $process.Id /T /F | Out-Null
+                    throw 'The deployer did not finish within 4 minutes.'
+                }
+                if (Test-Path -LiteralPath $Fixture.Hold) {
+                    $holdSeen = $true
+                    if (-not $held) { Write-ContentHoldState -Path $Fixture.HoldState -State held; $held = $true }
+                    $request = Get-ContentVerifyRequest -Path $Fixture.Verify
+                    if ($request -and $Verdict -and -not $answered) {
+                        Write-ContentHoldState -Path $Fixture.HoldState -State verified -Commit $request -Passed ([bool]$Verdict.Passed) `
+                            -ExitCode $Verdict.ExitCode -Detail $Verdict.Detail
+                        $answered = $true
+                    }
+                } elseif ($held) {
+                    Write-ContentHoldState -Path $Fixture.HoldState -State resumed
+                    $held = $false
+                }
+            }
+            $process.WaitForExit()
+            [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdout.Result + $stderr.Result; HoldSeen = $holdSeen }
+        }
+
+        function Get-CheckRuns($Fixture) {
+            if (-not (Test-Path -LiteralPath $Fixture.CheckLog)) { return 0 }
+            return @(Get-Content -LiteralPath $Fixture.CheckLog | Where-Object { $_ }).Count
+        }
+        function Get-Head($Fixture) { (Invoke-ContentGit -Git $script:git -App $Fixture.App -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() }
+        function Get-RejectedTags($Fixture) {
+            $data = Read-ContentJson -Path $Fixture.Rejected
+            if (-not $data) { return @() }
+            return @($data.PSObject.Properties.Name)
+        }
+        function Set-RetryRecord($Fixture, [datetime[]]$Failures, [datetime]$NextAt, [switch]$Paused) {
+            # what earlier runs left: the tries that could not finish and when the next may start
+            $data = [ordered]@{}
+            $data[$Fixture.Tag] = [ordered]@{
+                commit = $Fixture.Target; failures = @($Failures | ForEach-Object { $_.ToString('o') }); next_at = $NextAt.ToString('o')
+                paused_at = $(if ($Paused) { $Failures[-1].ToString('o') } else { $null }); reason = 'its release check could not finish (earlier run)' }
+            Write-ContentJson -Path $Fixture.Retry -Value $data
+        }
+        function Set-PrecheckPassed($Fixture) {
+            Write-ContentJson -Path $Fixture.Precheck -Value ([ordered]@{ tag = $Fixture.Tag; commit = $Fixture.Target; passed = $true; at = [datetime]::UtcNow.ToString('o') })
+        }
+    }
+
+    It 'beside production, a check that could not finish waits 15 minutes across runs, then is tried again only once production is idle' {
+        # exit 3 is a disk stop or the check's own time limit alike (scripts/release_check.py EXIT_NOT_FINISHED)
+        $f = New-DeployerFixture
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        $run.ExitCode | Should -Be 0
+        Get-CheckRuns $f | Should -Be 1
+        $retry = Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target
+        $retry.Attempts | Should -Be 1
+        ($retry.NextAtUtc - [datetime]::UtcNow).TotalMinutes | Should -BeGreaterThan 13
+        ($retry.NextAtUtc - [datetime]::UtcNow).TotalMinutes | Should -BeLessOrEqual 15
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+        Test-Path -LiteralPath $f.Receipt | Should -BeFalse     # a single try that could not finish is no news for Telegram
+        (Read-ContentJson -Path $f.Status).Status | Should -Match 'Not refused: try 1 of 6'
+
+        # the next run, two minutes later: the wait holds, read back from the file
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        $run.ExitCode | Should -Be 0
+        Get-CheckRuns $f | Should -Be 1
+        (Read-ContentJson -Path $f.Status).Status | Should -Match 'tried again after \d\d:\d\d UTC'
+
+        # 16 minutes on, production busy: still not tried
+        $past = [datetime]::UtcNow.AddMinutes(-16)
+        Set-RetryRecord $f -Failures @($past) -NextAt $past.AddMinutes(15)
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3'; FAKE_GATE_BUSY = 'a run is in flight' }
+        $run.ExitCode | Should -Be 0
+        Get-CheckRuns $f | Should -Be 1
+        (Read-ContentJson -Path $f.Status).Status | Should -Be "$($f.Tag) is checked again once production is idle; waiting for production to be idle: a run is in flight"
+        $run.HoldSeen | Should -BeFalse
+
+        # idle: the second try runs, and the next wait is 30 minutes
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        Get-CheckRuns $f | Should -Be 2
+        $retry = Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target
+        $retry.Attempts | Should -Be 2
+        ($retry.NextAtUtc - [datetime]::UtcNow).TotalMinutes | Should -BeGreaterThan 28
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+    }
+
+    It 'the sixth try within 24 hours pauses the tag with a receipt and an event for the operator, never a refusal; /deploy tries it again' {
+        $f = New-DeployerFixture
+        $now = [datetime]::UtcNow
+        Set-RetryRecord $f -Failures @(5, 4, 3, 2, 1 | ForEach-Object { $now.AddHours(-$_) }) -NextAt $now.AddMinutes(-1)
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        $run.ExitCode | Should -Be 0
+        Get-CheckRuns $f | Should -Be 1
+        $receipt = Read-ContentJson -Path $f.Receipt
+        $receipt.outcome | Should -Be 'paused'
+        $receipt.tag | Should -Be $f.Tag
+        $receipt.running | Should -Be 'v1.0.0-rc1'
+        $receipt.retry | Should -BeTrue
+        $receipt.paused | Should -BeTrue
+        $receipt.attempt | Should -Be 6
+        (Get-Content -LiteralPath $f.EventLog -Raw) | Should -Match "5011 Release $([regex]::Escape($f.Tag)) paused: .*not refused: /deploy tries it again"
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+        (Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target).Paused | Should -BeTrue
+
+        # paused: later runs leave it alone and say so
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        Get-CheckRuns $f | Should -Be 1
+        (Read-ContentJson -Path $f.Status).Status | Should -Match "^$([regex]::Escape($f.Tag)) is paused after 6 tries"
+
+        # the operator's /deploy tries it again at once, counting afresh
+        [ordered]@{ at = [datetime]::UtcNow.ToString('o'); by = 'telegram' } | ConvertTo-Json | Set-Content -LiteralPath $f.Request -Encoding UTF8
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        Get-CheckRuns $f | Should -Be 2
+        $retry = Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target
+        $retry.Attempts | Should -Be 1
+        $retry.Paused | Should -BeFalse
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+    }
+
+    It 'inside the window, <Name> returns to the previous release and leaves the tag to be tried again' -TestCases @(
+        @{ Name = 'a disk or time-limit stop (exit 3)'; Verdict = @{ Passed = $false; ExitCode = 3; Detail = 'the release check failed (exit 3); see verify-x.stdout.log' } }
+        @{ Name = 'the launcher''s 25-minute stop'; Verdict = @{ Passed = $false; ExitCode = $null; Detail = 'the release check exceeded 25 minutes' } }
+    ) {
+        param($Name, $Verdict)
+        $f = New-DeployerFixture
+        $run = Invoke-TestDeployer $f -Verdict $Verdict          # passes beside production, then fails to finish in the window
+        $run.HoldSeen | Should -BeTrue
+        $run.ExitCode | Should -Be 0
+        Get-Head $f | Should -Be $f.Previous
+        Test-Path -LiteralPath $f.Hold | Should -BeFalse
+        Test-Path -LiteralPath $f.Verify | Should -BeFalse
+        (Read-ContentJson -Path (Join-Path $f.Root 'logs/Deploy/state.json')).phase | Should -Be 'done'
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+        $receipt = Read-ContentJson -Path $f.Receipt
+        $receipt.outcome | Should -Be 'rolled_back'
+        $receipt.running | Should -Be 'v1.0.0-rc1'
+        $receipt.retry | Should -BeTrue
+        $receipt.paused | Should -BeFalse
+        $receipt.attempt | Should -Be 1
+        (Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target).Attempts | Should -Be 1
+        (Get-Content -LiteralPath $f.EventLog -Raw) | Should -Match '5011 Release v1\.0\.0-rc2 was not installed and production is back on v1\.0\.0-rc1: .*Not refused: try 1 of 6'
+
+        # the next run does not hold production again before the wait is over
+        $run = Invoke-TestDeployer $f -Verdict $Verdict
+        $run.HoldSeen | Should -BeFalse
+        Get-Head $f | Should -Be $f.Previous
+        (Read-ContentJson -Path $f.Status).Status | Should -Match 'tried again after'
+    }
+
+    It 'a failed check (exit 1) inside the window still rolls back and refuses the tag, as before' {
+        $f = New-DeployerFixture
+        $run = Invoke-TestDeployer $f -Verdict @{ Passed = $false; ExitCode = 1; Detail = 'the release check failed (exit 1); see verify-x.stdout.log' }
+        $run.HoldSeen | Should -BeTrue
+        $run.ExitCode | Should -Be 1
+        Get-Head $f | Should -Be $f.Previous
+        Test-Path -LiteralPath $f.Hold | Should -BeFalse
+        Get-RejectedTags $f | Should -Contain $f.Tag
+        $receipt = Read-ContentJson -Path $f.Receipt
+        $receipt.outcome | Should -Be 'rolled_back'
+        $receipt.reason | Should -Match 'failed \(exit 1\)'
+        @($receipt.PSObject.Properties.Name) | Should -Not -Contain 'retry'
+        # refused for good: the next run does not look at it again
+        $run = Invoke-TestDeployer $f -Verdict @{ Passed = $true; ExitCode = 0; Detail = 'the release check passed' }
+        $run.HoldSeen | Should -BeFalse
+        (Read-ContentJson -Path $f.Status).Status | Should -Be 'Up to date on v1.0.0-rc1.'
+    }
+
+    It 'a failed check (exit 1) beside production refuses the tag at once, as before, and drops its tries' {
+        $f = New-DeployerFixture
+        $past = [datetime]::UtcNow.AddHours(-1)
+        Set-RetryRecord $f -Failures @($past) -NextAt $past.AddMinutes(15)
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '1' }
+        $run.ExitCode | Should -Be 1
+        $run.HoldSeen | Should -BeFalse
+        Get-RejectedTags $f | Should -Contain $f.Tag
+        (Read-ContentJson -Path $f.Receipt).outcome | Should -Be 'rejected'
+        Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target | Should -BeNullOrEmpty
+    }
+
+    It 'the signature comes first: a tag signed by another key is refused at once, whatever retry record it has' {
+        $f = New-DeployerFixture -SignWith 'intruder'
+        Set-RetryRecord $f -Failures @([datetime]::UtcNow.AddMinutes(-1)) -NextAt ([datetime]::UtcNow.AddMinutes(14))
+        $run = Invoke-TestDeployer $f
+        $run.ExitCode | Should -Be 1
+        Get-CheckRuns $f | Should -Be 0
+        Get-RejectedTags $f | Should -Contain $f.Tag
+        $receipt = Read-ContentJson -Path $f.Receipt
+        $receipt.outcome | Should -Be 'rejected'
+        $receipt.reason | Should -Be "$($f.Tag) has no valid signature from operator"
+    }
+
+    It 'the idle gate still decides the window for a tag tried again: <Name>' -TestCases @(
+        @{ Name = 'a run in flight'; Gate = 'a run is in flight'; Backup = $false; Status = 'is ready; waiting for production to be idle: a run is in flight' }
+        @{ Name = 'a backup running'; Gate = ''; Backup = $true; Status = 'is ready; waiting for the backup to finish.' }
+    ) {
+        param($Name, $Gate, $Backup, $Status)
+        $f = New-DeployerFixture
+        Set-PrecheckPassed $f
+        $past = [datetime]::UtcNow.AddMinutes(-20)
+        Set-RetryRecord $f -Failures @($past) -NextAt $past.AddMinutes(15)     # its wait is over
+        if ($Backup) { [ordered]@{ Completed = $false; WorkerPid = $PID } | ConvertTo-Json | Set-Content -LiteralPath $f.Backup -Encoding UTF8 }
+        $run = Invoke-TestDeployer $f @{ FAKE_GATE_BUSY = $Gate } -Verdict @{ Passed = $false; ExitCode = 3; Detail = 'x' }
+        $run.ExitCode | Should -Be 0
+        $run.HoldSeen | Should -BeFalse
+        Get-Head $f | Should -Be $f.Previous
+        (Read-ContentJson -Path $f.Status).Status | Should -Be "$($f.Tag) $Status"
+    }
+}
+
+Describe 'Signer, idle gate and rollback unchanged by the retry (R3)' {
+    BeforeAll {
+        $script:deployerText = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Invoke-ContentReleaseDeployer.ps1') -Raw) -replace "`r`n", "`n"
+    }
+
+    It 'checks the signature against the installed signer list before anything else about the tag' {
+        $signature = $script:deployerText.IndexOf('$signature = Test-ContentReleaseSignature -Git $git -App $app -Tag $tag -SignersFile (Join-Path $PSScriptRoot ''allowed_signers'')')
+        $signature | Should -BeGreaterThan 0
+        $script:deployerText | Should -Match ([regex]::Escape("-Signer ([string]`$settings.signer)"))
+        $script:deployerText.IndexOf('Read-ContentReleaseRetry') | Should -BeGreaterThan $signature
+        $script:deployerText.IndexOf('Invoke-ContentReleaseCheck') | Should -BeGreaterThan $signature
+        $script:deployerText | Should -Match ([regex]::Escape("if (-not `$signature.Valid) {`n        Add-Rejected -Tag `$tag -Reason `$signature.Detail"))
+    }
+
+    It 'asks the running release''s gate, with the same arguments and limit, and the backup, before every hold' {
+        $script:deployerText | Should -Match ([regex]::Escape("`$gateScript = Join-Path `$app 'scripts\release_gate.py'"))
+        $script:deployerText | Should -Match ([regex]::Escape("Invoke-ContentNative -FilePath `$python -ArgumentList @('-I', `$gateScript, '--db', (Join-Path `$app 'data\pipeline.db'))"))
+        $script:deployerText | Should -Match ([regex]::Escape("-WorkingDirectory `$app -TimeoutSeconds 60"))
+        $script:deployerText | Should -Match ([regex]::Escape("if (`$backup -and -not `$backup.Completed -and (Get-Process -Id `$backup.WorkerPid -ErrorAction SilentlyContinue))"))
+        # one gate check guards the window, after the check beside production and before the hold
+        $window = $script:deployerText.IndexOf('$state = [ordered]@{ phase = ''holding''')
+        $gate = $script:deployerText.LastIndexOf('$busy = Get-ProductionBusy', $window)
+        $gate | Should -BeGreaterThan $script:deployerText.IndexOf('if ($suite.ExitCode -ne 0) {')
+        $script:deployerText.Substring($gate, $window - $gate) | Should -Match 'if \(\$busy\) \{ Set-Status "\$tag is ready; waiting for \$busy" \$tag; exit 0 \}'
+    }
+
+    It 'every way out of the window after the update goes through Restore-Previous, whose restore is unchanged' {
+        $script:deployerText | Should -Match ([regex]::Escape("if (`$head -ne `$State.previous) { [void](Update-ContentTree -Git `$git -App `$app -Target `$State.previous -Python `$python) }"))
+        $script:deployerText | Should -Match ([regex]::Escape("Write-Event 5001 ""Release `$(`$State.tag) failed and the previous release could not be restored; the pipeline stays held. `$_"""))
+        $script:deployerText | Should -Match ([regex]::Escape("catch { Restore-Previous `$state ""updating the tree failed: `$_""; exit 1 }"))
+        $script:deployerText | Should -Match ([regex]::Escape("Restore-Previous `$state 'the daemon did not start on the new release'"))
+        $script:deployerText | Should -Match ([regex]::Escape("Restore-Previous `$state 'the daemon stopped within 3 minutes of starting on the new release'"))
+        # only the window's "could not finish" verdict takes -Retry
+        @([regex]::Matches($script:deployerText, 'Restore-Previous [^\n]*-Retry')).Count | Should -Be 1
+        $script:deployerText | Should -Match ([regex]::Escape("if (`$outcome -ne 'passed') { Restore-Previous `$state ""on this machine under the pipeline account, `$(`$verdict.Detail)""; exit 1 }"))
     }
 }

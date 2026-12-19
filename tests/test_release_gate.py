@@ -112,6 +112,35 @@ def test_the_daemon_reports_the_deployers_outcome_once(db, monkeypatch, tmp_path
     assert len(sent) == 1 and expected in sent[0] and "rc10" in sent[0]
 
 
+@pytest.mark.parametrize("outcome, extra, expected, absent", [
+    # a refusal, as before: no "retry" in the receipt
+    ("rolled_back", {}, ["was not installed", "is back on v1.0.0-rc9", "won't be retried"], ["tried again", "paused"]),
+    # the window's check could not finish: rolled back, not refused (R3)
+    ("rolled_back", {"retry": True, "attempt": 2, "attempts_max": 6, "paused": False},
+     ["was not installed", "is back on v1.0.0-rc9", "try 2 of 6", "not refused", "tried again later"], ["won't be retried"]),
+    # the sixth try that could not finish, inside the window: paused until /deploy
+    ("rolled_back", {"retry": True, "attempt": 6, "attempts_max": 6, "paused": True},
+     ["is back on v1.0.0-rc9", "6 times", "paused, not refused", "/deploy tries it again"], ["won't be retried"]),
+    # the sixth beside production: nothing was installed, production never stopped
+    ("paused", {"retry": True, "attempt": 6, "attempts_max": 6, "paused": True},
+     ["Release v1.0.0-rc10 is paused", "stays on v1.0.0-rc9", "/deploy tries it again"], ["won't be retried", "was not installed"]),
+])
+def test_a_check_that_could_not_finish_is_announced_as_tried_again_not_refused(db, monkeypatch, tmp_path, outcome, extra,
+                                                                                expected, absent):
+    receipt = tmp_path / "release.json"
+    receipt.write_text(json.dumps({"tag": "v1.0.0-rc10", "outcome": outcome, "previous": "v1.0.0-rc9", "running": "v1.0.0-rc9",
+                                   "reason": "the release check could not finish (exit 3)", "at": "2026-12-18T18:00:00Z",
+                                   **extra}), encoding="utf-8")
+    monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+    sent = []
+    main.announce_release(db, SimpleNamespace(notify=lambda text, *a, **k: sent.append(text)))
+    assert len(sent) == 1
+    for words in expected:
+        assert words in sent[0]
+    for words in absent:
+        assert words not in sent[0]
+
+
 def test_no_receipt_means_no_announcement(db, monkeypatch):
     monkeypatch.delenv(main.RELEASE_RECEIPT_ENV, raising=False)
     sent = []

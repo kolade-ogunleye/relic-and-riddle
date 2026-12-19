@@ -791,6 +791,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     max_calls = int(getattr(config, "PICTURE_FIT_MAX_CALLS", 30) if max_calls is None else max_calls)
     swaps = int(getattr(config, "PICTURE_FIT_SWAPS", 3) if swaps is None else swaps)
     line_beat = {Path(k): v for k, v in (line_beat or {}).items()}
+    where = (topic or {}).get("location") if isinstance((topic or {}).get("location"), dict) else {}
+    # the topic's city, region and country, for a stand-in (_names_another)
+    places = " ".join(str(where.get(f) or "") for f in ("city", "region", "country"))
     durations = list(durations or [b.get("end", 0) - b.get("start", 0) for b in beats])
     cache = beat_images.load_fit_cache()
     fits_at: Dict[int, bool] = {}   # beat index -> its final picture was judged right for its line
@@ -838,16 +841,20 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
 
     def guarded(k: int, slack: int = 0):
         """verdict for a look beyond beat k's own: a new look is taken only while the run keeps one for every later
-        photo beat (its line said over a still) whose own picture has no cached verdict, so every later beat is still
-        judged (08b5e5be's allowance), and one more for a later beat with an unused photo fetched for its very line
-        (`line_beat`), its first swap, and `slack` looks in all for the later beats' repairs; a cached verdict costs
-        nothing. With the run's looks all spent, verdict says so (the checks stop), as before."""
+        photo beat (its line said over a still) not already judged to fit, so every later beat is still judged or
+        repaired (08b5e5be's allowance: its own look, or its first swap when a cached verdict already found its
+        picture wrong, as on a second pass), one more for a later beat with an unused photo fetched for its very line
+        (`line_beat`), and `slack` looks in all for the later beats' repairs; only a cached fit needs nothing. A cached
+        verdict costs nothing. With the run's looks all spent, verdict says so (the checks stop), as before."""
         in_use = {picture_id(p) for p in out}
         fetched = {n for p, n in line_beat.items() if picture_id(p) not in in_use}
         later = 0
         for j in range(k + 1, min(len(out), len(beats))):
             said = (beats[j].get("text") or "").strip()
-            if said and still(out[j]) and beat_images.fit_key(_digest(out[j]), said) not in cache:
+            if not (said and still(out[j])):
+                continue
+            hit = cache.get(beat_images.fit_key(_digest(out[j]), said))
+            if not (isinstance(hit, dict) and hit.get("fits")):
                 later += 1 + (j + 1 in fetched)
         limit = max_calls - later - (slack if later else 0)
 
@@ -1031,7 +1038,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 log.info("Beat %d: no picture shows its line; %s stays (holding %s would be refused by the Reel gate).",
                          k + 1, pick.name, Path(target).name)
             elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache,
-                                                             subject)) is not None:
+                                                             subject, places)) is not None:
                 # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: 9.0 s,
                 # a repeat). In its place, a general view of the topic's own site or object, declared as one:
                 # never a detail, a repeat, another object of its kind, or (for a named subject) an inside view that
@@ -1259,6 +1266,62 @@ def _record_text(entry: dict[str, Any]) -> str:
     return " ".join((str(entry.get("title") or ""), str(v.get("reason") or ""), str(entry.get("looked") or "")))
 
 
+_PLACE_WORDS = re.compile(r"\b(?:in|at|near|from|by)\s+((?:[A-Z][\w'’.-]*(?:,\s*|\s+|$))+)")
+_SENTENCE_START = re.compile(r"(?:^|[.!?:;–—(\[]\s*|\s-\s)$")
+
+
+def _proper_names(text: str) -> list[str]:
+    """The capitalized words of a record or line that are not the first of a sentence, without the place or person
+    after in/at/near/from/by ("the Pantheon in Rome", "by Richard Ellis", "in Vijaypura, Karnataka"), as words
+    (_words); a letter before a hyphen ("T-pillars") is no name."""
+    text = _PLACE_WORDS.sub(" ", str(text or ""))
+    out: list[str] = []
+    for m in re.finditer(r"[^\W\d_][\w'’-]*", text):
+        word = m.group(0)
+        if not word[0].isupper() or re.match(r"^[^\W\d_]-", word) or _SENTENCE_START.search(text[:m.start()]):
+            continue
+        out += sorted(_words(re.sub(r"['’]s$", "", word)) - _VIEW_TITLE_WORDS)
+    return out
+
+
+_SHORT_WORDS = frozenset({"the", "and", "its", "for", "how", "why", "who", "what", "was", "are", "not", "but", "all"})
+
+
+def _names_topic(text: str, subject: str) -> bool:
+    """Whether a record's text names the topic itself: two of the words of its title (or its one word), not one
+    adjective it shares with others ("Roman" in "buildings from Roman antiquity" is not Roman concrete)."""
+    name = {t for t in graphic_match.tokens(subject.replace("-", " "))
+            if (len(t) > 3 or (len(t) == 3 and t not in _SHORT_WORDS)) and t[0].isalpha() and t not in _RELATED_STOP}
+    said = graphic_match.tokens(str(text or "").replace("-", " "))
+    hits = sum(1 for n in name if any(_same_word(w, n) or (len(n) > 3 and n in w) for w in said))   # "Göbeklitepe"
+    return hits >= min(2, len(name)) if name else True
+
+
+def _names_another(entry: dict[str, Any], line: str, subject: str, places: str = "") -> bool:
+    """For a kind-of-thing line (2026-12-18 ruling): whether a photo's record says it shows another named structure or
+    feature. Its names beyond the topic's own (its title `subject`, the topic's city, region and country `places`):
+    the capitalized words of what the photo review saw (else its archive description, _proper_names) and what its
+    archive title still names (_title_names). Refused when the record names such a thing and does not name the topic
+    itself (_names_topic: the Pantheon "from Roman antiquity" for Roman concrete), or when the review says it shows a
+    named thing and the line names a thing of its own that is not that one (the Hummingbird for the Monkey). A place
+    or a person after "in"/"by", file and processing words and the words of a view never count."""
+    own = _words(subject) | _words(places)
+
+    def theirs(words) -> list[str]:
+        return [w for w in words if not any(_same_word(w, o) for o in own)]
+    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    seen = str(v.get("reason") or entry.get("looked") or "")
+    description = str(entry.get("description") or "")
+    shows = theirs(_proper_names(seen or description))
+    other = shows + _title_names(entry, " ".join((subject, places)))
+    if not other:
+        return False
+    if not _names_topic(" ".join((str(entry.get("title") or ""), seen, description)), subject):
+        return True
+    line_says = theirs(_proper_names(line))
+    return bool(shows and line_says) and not all(any(_same_word(w, x) for x in line_says) for w in shows)
+
+
 def _other_front(entry: dict[str, Any], line: str, subject: str) -> bool:
     """Whether the line names the front of a building (_FRONT_WORDS) and the photo's record names one too."""
     return bool(_FRONT_WORDS & set(line_names(line, subject)) and _FRONT_WORDS & _words(_record_text(entry)))
@@ -1287,14 +1350,16 @@ def _names_a_feature(entry: dict[str, Any], line: str, subject: str) -> bool:
 
 
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
-              visual: str | None, cache: dict[str, Any] | None, subject: str = "") -> Path | None:
+              visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "") -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
     held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
     usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
     The view its own record says it is (_stand_in_view) decides:
     - a kind-of-thing or abstract line: an exterior or interior view of the topic's own (image review tier topic or
-      kept) whose archive title names no structure of its own (_title_names: never the Pantheon for a harbour line
-      of a topic that is not one site), and no front of a building when the line names one (_other_front);
+      kept) that its record does not say shows another named structure or feature (_names_another, with `places` the
+      topic's city, region and country: never the Pantheon for a harbour line of a topic that is not one site, never
+      the Hummingbird for a line naming the Monkey), and no front of a building when the line names one
+      (_other_front);
     - a named subject, or a line of unknown class: only an exterior view of the topic's own, or a plan or scale model
       of the whole (topic, kept or context: a museum's model of the site), whose record names no feature of the site
       (_names_a_feature, with `subject` the topic's title); never an inside view, a detail or another named feature
@@ -1325,7 +1390,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
         if view not in allowed or not own or _TEXT_IN_PICTURE.search(
                 _record_text(entry) + " " + str(entry.get("description") or "")):
             continue
-        if (_title_names(entry, subject) or _other_front(entry, line, subject)) if kind \
+        if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \
                 else _names_a_feature(entry, line, subject):
             continue
         if kind:

@@ -67,8 +67,9 @@ HYPOGEUM = [
     ("Malta 04 Hypogeum Hal Saflieni.jpg",
      "Historic interior photograph showing the rock-cut 'Holy of Holies' chamber inside the Hypogeum.", "yes", False),
     ("Hal Saflieni Museum.jpeg", "Cropped shot composed almost entirely of lettering on a wall.", "yes", True),
-    ("Plan des Hypogaeums von Hal Saflieni.png",
-     "Site plan and layout diagram of the three subterranean levels of the hypogeum.", "yes", True),
+    ("Plan des Hypogaeums von Hal Saflieni.png",              # production's description names its legend
+     "Site plan and layout diagram of the three subterranean levels of the hypogeum.", "yes", True,
+     "Plan des Hypogaeums von Hal Saflieni (deutsche Legende)"),
     ("Hypogeum enter.JPG", "Exterior facade and entrance building to the Hal Saflieni Hypogeum.", "yes", True),
     ("Saflieni Paola.jpg", "Street-level entrance facade of the Hal Saflieni Hypogeum site.", "yes", False),
     ("Model of the Ħal-Saflieni Hypogeum.jpg",
@@ -76,18 +77,21 @@ HYPOGEUM = [
     ("Hal Saflieni Hypogeum – Oracle Chamber.jpg", "Shows the oracle chamber's carved walls.", "yes", True),
 ]
 ENTRANCE, PLAN = 12, 11
+# the same set with a plan whose record says nothing of text in it
+CLEAN_PLAN = [r if i != PLAN else r[:4] for i, r in enumerate(HYPOGEUM)]
 
 
 def make_set(folder: Path, records, size=(60, 100)) -> list[Path]:
-    """Photos with production-shaped credits (no shot class)."""
+    """Photos with production-shaped credits (no shot class); a record's fifth field is its archive description (else
+    the title's stem)."""
     folder.mkdir(parents=True, exist_ok=True)
     paths, images = [], []
-    for index, (title, seen, shows, clean) in enumerate(records):
+    for index, (title, seen, shows, clean, *described) in enumerate(records):
         name = f"{index + 1:02d}_commons.jpg"
         pixels = np.random.default_rng(index).integers(0, 256, (*size, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(folder / name, "JPEG")
         paths.append(folder / name)
-        images.append({"file": name, "title": f"File:{title}", "description": Path(title).stem,
+        images.append({"file": name, "title": f"File:{title}", "description": (described or [Path(title).stem])[0],
                        "license": "CC0" if clean else "CC BY-SA 4.0",
                        "artist": "A. Photographer" if clean else "Unknown",
                        "source_url": f"https://example.org/{name}",
@@ -125,7 +129,7 @@ def fit(tmp_path, pool, line, visual, subject=SUBJECT):
 def test_the_view_is_read_from_production_records_without_a_shot_class(tmp_path):
     views = {title: scene_planner._stand_in_view({"title": f"File:{title}", "description": Path(title).stem,
                                                   "vision_review": {"shows_topic": shows, "reason": seen}})
-             for title, seen, shows, _ in HYPOGEUM}
+             for title, seen, shows, *_ in HYPOGEUM}
     assert views["Hypogeum enter.JPG"] == "exterior" and views["Saflieni Paola.jpg"] == "exterior"
     assert views["Plan des Hypogaeums von Hal Saflieni.png"] == "plan"
     assert views["Model of the Ħal-Saflieni Hypogeum.jpg"] == "plan"
@@ -188,15 +192,29 @@ def test_hal_shape_a_photo_that_shows_the_line_is_placed_first(tmp_path, monkeyp
     assert scene_planner.reel_photo_coverage(out, [4.5] * 9)["ok"]
 
 
-def test_hal_shape_with_no_photo_of_the_line_a_declared_general_view_stands_in(tmp_path, monkeypatch):
+def test_hal_shape_on_production_records_with_no_photo_of_the_line_the_shot_is_held_and_the_gate_decides(
+        tmp_path, monkeypatch):
+    """Production's own records (H1, 2026-12-18): every unused photo is asked about first; no general view may stand
+    in (the plan's description names its legend, the entrance building's record names a facade, the very word the
+    line names), so the shot is held as ruled and the gate decides."""
     pool = make_set(tmp_path / "topic", HYPOGEUM)
+    asked = looks(monkeypatch, LINE, set())
+    out, report = fit(tmp_path, pool, LINE, NAMED_SUBJECT)
+    assert not report.get("stand_in") and report["held"][-1]["beat"] == 7
+    for name in (p.name for p in pool[9:]):
+        assert name in asked
+    assert not scene_planner.reel_photo_coverage(out, [4.5] * 9)["ok"]
+
+
+def test_hal_shape_with_a_clean_site_plan_it_stands_in_declared(tmp_path, monkeypatch):
+    pool = make_set(tmp_path / "topic", CLEAN_PLAN)
     asked = looks(monkeypatch, LINE, set())
     beats = beats_for(LINE, NAMED_SUBJECT)
     out, report = scene_planner.fit_to_lines(beats, list(pool[:9]), pool, SUBJECT, work_dir=tmp_path / "run")
-    # Before: beat 6's photo held over beat 7 (a repeat, 9.0 s) and the gate stopped the run. Now: the site plan. Never
-    # the entrance building (its record names a facade, the very word the line names: a viewer could take the modern
-    # facade for the Holy of Holies'), the Holy of Holies interior (no rights), the lettering, the Upper Level (its
-    # record says no view), or the model (context, no rights).
+    # Before: beat 6's photo held over beat 7 (a repeat, 9.0 s) and the gate stopped the run. With a plan whose record
+    # says nothing of text in it: the plan. Never the entrance building (its record names a facade), the Holy of
+    # Holies interior (no rights), the lettering, the Upper Level (its record says no view), or the model (context,
+    # no rights).
     assert out[6] == pool[PLAN]
     assert report["stand_in"] == [{"beat": 7, "from": pool[6].name, "to": pool[PLAN].name,
                                    "instead_of": pool[5].name, "names": NAMES}]
@@ -531,19 +549,6 @@ def test_a_graded_stand_in_sends_no_gap_to_the_repair_loop(tmp_path):
 
 
 # ------------------------------------------------------------------ 2026-12-18 rulings on candidates
-def test_a_stand_in_never_has_text_its_record_mentions(tmp_path, monkeypatch):
-    """M1: a stand-in gets no look, so a plan whose archive description says it carries a legend is never one."""
-    records = [r if i != PLAN else (r[0], r[1], r[2], r[3]) for i, r in enumerate(HYPOGEUM)]
-    pool = make_set(tmp_path / "topic", records)
-    credits = json.loads((pool[0].parent / "credits.json").read_text(encoding="utf-8"))
-    credits["images"][PLAN]["description"] = "Plan des Hypogaeums von Hal Saflieni (deutsche Legende)"
-    (pool[0].parent / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
-    scene_planner._folder_credits.cache_clear()
-    looks(monkeypatch, LINE, set())
-    out, report = fit(tmp_path, pool, LINE, NAMED_SUBJECT)
-    assert not report.get("stand_in") and report["held"][-1]["beat"] == 7     # held: the gate decides
-
-
 @pytest.mark.parametrize("line", [
     "The carved doorway of the Holy of Holies mimics a temple front.",
     "Its porch faces the rising sun.",
@@ -600,3 +605,92 @@ def test_an_early_beat_still_finds_the_photo_that_shows_its_line_in_a_long_reel(
     out, report = scene_planner.fit_to_lines(beats, list(pool[:n]), pool, "the site", work_dir=tmp_path / "run")
     assert out[k] == shower and k + 1 in report["fits"] and not report.get("stand_in")
     assert set(range(2, n + 1)) <= set(report["fits"])          # every later beat judged
+
+
+@pytest.mark.parametrize("width, height", [(1080, 1920), (1920, 1080)])
+def test_a_second_pass_still_repairs_the_later_beats(tmp_path, monkeypatch, width, height):
+    """N2 (review, 2026-12-18): on a second pass every pick has a cached verdict, most of them "does not fit". 34ca5040
+    kept nothing back for a later beat with any cached verdict, so beats 2-4 spent all the looks and beats 5-12 kept
+    their wrong picks although a photo had been fetched for each of their lines. Only a cached fit needs nothing."""
+    monkeypatch.setattr(config, "VIDEO_WIDTH", width)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", height)
+    n = 12
+    paths = make_set(tmp_path / "topic", [(f"Site photo {i + 1}.jpg", "A carved chamber inside the site.", "yes", True)
+                                          for i in range(n + 4 + 8 + 8)])
+    beats = [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": f"Line number {i + 1} says thing {i + 1}."}
+             for i in range(n)]
+    scenes, spare, fetched, other = paths[:n], paths[n:n + 4], paths[n + 4:n + 12], paths[n + 12:]
+    fits = {(fetched[k - 4].name, beats[k]["text"]) for k in range(4, n)}
+
+    def look(path, query, size=512, ask=None):
+        line = next((b["text"] for b in beats if b["text"] in str(query)), "")
+        ok = (Path(path).name, line) in fits
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    scene_planner.fit_to_lines(beats, list(scenes), list(scenes) + spare, "the site", work_dir=tmp_path / "run1")
+    line_beat = {fetched[k - 4]: k + 1 for k in range(4, n)}
+    out, report = scene_planner.fit_to_lines(beats, list(scenes), list(scenes) + spare + other + fetched, "the site",
+                                             line_beat=line_beat, work_dir=tmp_path / "run2")
+    assert report["fits"] == list(range(5, 13)) and [out[k] for k in range(4, n)] == fetched
+
+
+# Production records, 18 Dec 2026 (host copies where production has one): the topic's own site views a kind-of-thing
+# line may take, and the named structures it may not. (title, the photo review's reason, description)
+OWN_VIEWS = [
+    ("The Kailasa Temple Monolith", "India",
+     "Kailasa Temple Cave 16 Hindu Cave Ellora Caves India - panoramio (4).jpg",
+     "Broad view of the monolithic structures, pillars, and rock-cut pit of the Kailasa temple complex.",
+     "Kailasa Temple Cave 16 Hindu Cave Ellora Caves India"),
+    ("The Kailasa Temple Monolith", "India", "Ellora Caves, India, Kailash Temple, Majestic Interior.jpg",
+     "Shows the opposite corridor view of the plinth elephants and rock-cut galleries.",
+     "Kailasanatha temple is a megalith carved out of one single basalt rock."),
+    ("The Wieliczka Underground Salt Cathedral", "Poland", "Wieliczka, St Kingas Chapel (6467348331).jpg",
+     "Elevated view of St. Kinga's Chapel with its salt crystal chandeliers.", "Wieliczka, St Kinga's Chapel"),
+    ("The Wieliczka Underground Salt Cathedral", "Poland", "Salzbergwerk Wieliczka-38-Kirche-2014-gje.jpg",
+     "Underground wooden chapel chamber in the Wieliczka mine complex.", "Wieliczka salt mine in Poland"),
+    ("The Whispering Gallery of Gol Gumbaz", "Karnataka India",
+     "Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 01.jpg",
+     "Front exterior view of Gol Gumbaz mausoleum", ""),
+    ("The Amber Room Heist", "Russia", "Russland - St. Petersburg - Das Bernsteinzimmer - Panorama.jpg",
+     "Panoramic view of the reconstructed Amber Room.", ""),
+    ("Göbekli Tepe: The 11,000-Year-Old Sanctuary", "Turkey", "Göbeklitepe Ören Yeri 2023.jpg",
+     "Exterior wide view of the modern tensile membrane canopy covering the excavation site.", ""),
+    ("The Hypogeum of Hal Saflieni", "Malta", "Hal Saflieni Hypogeum – Middle Level – The Central Chamber.jpg",
+     "Clear view of the carved architectural features in the Central Chamber.",
+     "Hal Saflieni Hypogeum – Middle Level – The Central Chamber"),
+]
+OTHER_STRUCTURES = [
+    ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
+     "Pantheon (Rome) - Dome interior (11640909363).jpg",
+     "View looking through the monumental bronze entrance doors toward the illuminated concrete dome.",
+     "Pantheon (Rome) - Dome interior"),
+    ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
+     "Pantheon Rome, from a series depicting (reconstructed) buildings from Roman antiquity.jpg",
+     "16th-century engraving depicting the exterior structure and dome of the Pantheon.", "ca. 1530-50, Engraving"),
+]
+KIND_LINE = "Workers shaped every surface by hand."
+
+
+def _record(title, seen, description):
+    return {"title": f"File:{title}", "description": description, "vision_review": {"reason": seen}}
+
+
+@pytest.mark.parametrize("subject, places, title, seen, description", OWN_VIEWS)
+def test_a_kind_of_thing_line_may_take_the_topics_own_site_view(subject, places, title, seen, description):
+    """T1 (review, 2026-12-18): 34ca5040 refused these for their titles' place, person, foreign and file words."""
+    assert not scene_planner._names_another(_record(title, seen, description), KIND_LINE, subject, places)
+
+
+@pytest.mark.parametrize("subject, places, title, seen, description", OTHER_STRUCTURES)
+def test_a_kind_of_thing_line_never_takes_another_named_structure(subject, places, title, seen, description):
+    assert scene_planner._names_another(_record(title, seen, description), KIND_LINE, subject, places)
+
+
+def test_a_line_naming_one_feature_never_takes_another_named_one():
+    hummingbird = _record("Nazca Lines Hummingbird.jpg",
+                          "Wide aerial view showing the Hummingbird geoglyph together with adjacent trapezoid lines.",
+                          "Nazca Lines, hummingbird")
+    assert scene_planner._names_another(hummingbird, "Few visitors ever see the Monkey from the ground.",
+                                        "The Nazca Lines", "Nazca Peru")
+    assert not scene_planner._names_another(hummingbird, "The Hummingbird's beak points to the solstice sunrise.",
+                                            "The Nazca Lines", "Nazca Peru")

@@ -770,8 +770,15 @@ def replaced_runs(db, run_ids) -> dict[str, str]:
         return {}
 
 
+POSTING_RUNS = ("publishing", "published", "publish_unknown")
+# a run whose own posting is under way, done or of unknown outcome (N1): its items are about its live state on the
+# platforms (a Short to check in Studio, "posted with problems", a TikTok not booked, a text post or photo card,
+# an upload of unknown outcome), never about its render, so no newer run replaces them
+
+
 def _replaced(conn, run_ids) -> dict[str, str]:
-    """replaced_runs on an open connection (_retain's, within its write)."""
+    """replaced_runs on an open connection (_retain's, within its write). A run in a posting state (POSTING_RUNS)
+    is never replaced (N1)."""
     ids = sorted({str(r) for r in run_ids if r})
     states = usable_run_states()
     out: dict[str, str] = {}
@@ -779,11 +786,11 @@ def _replaced(conn, run_ids) -> dict[str, str]:
         for k in range(0, len(ids), 500):
             chunk = ids[k:k + 500]
             rows = conn.execute(
-                "SELECT o.run_id, (SELECT n.run_id FROM runs n WHERE n.topic_id = o.topic_id AND n.created_at > "
-                f"o.created_at AND n.status IN ({','.join('?' * len(states))}) ORDER BY n.created_at DESC, "
-                f"n.run_id DESC LIMIT 1) FROM runs o WHERE o.run_id IN ({','.join('?' * len(chunk))})",
-                (*states, *chunk)).fetchall()
-            out.update({str(a): str(b) for a, b in rows if b})
+                "SELECT o.run_id, o.status, (SELECT n.run_id FROM runs n WHERE n.topic_id = o.topic_id AND "
+                f"n.created_at > o.created_at AND n.status IN ({','.join('?' * len(states))}) ORDER BY "
+                f"n.created_at DESC, n.run_id DESC LIMIT 1) FROM runs o WHERE o.run_id IN "
+                f"({','.join('?' * len(chunk))})", (*states, *chunk)).fetchall()
+            out.update({str(a): str(b) for a, own, b in rows if b and own not in POSTING_RUNS})
     except sqlite3.Error:
         return {}
     return out
@@ -791,13 +798,15 @@ def _replaced(conn, run_ids) -> dict[str, str]:
 
 OUTCOME_KEYS = ("post-failed:", "unconfirmed:", "cond:unconfirmed:", "cond:notposted:", "cond:booking-unknown:")
 # a publication outcome's item (M1, L4): "Did it post?", "Not posted", a post that failed, a carousel without a slot.
-# Its subject is the old run's live state on a platform, not its render, so no newer run replaces it.
+# Its subject is the old run's live state on a platform, not its render, so no newer run replaces it. Every other
+# item about a run's posting is spared by its run's own state (POSTING_RUNS, N1); these keys stay for the bookings'.
 
 
 def replaced_by(item: dict[str, Any], snap: dict[str, Any]) -> str | None:
     """The run that replaced the item's run (operator rule, 2026-12-19), from the draw's snapshot, or None. The rule
     moves only a Needs-you item about a render: never one with a deadline or a booked slot it holds up (timed, as
-    H2 keeps them out of Later), never a publication outcome (OUTCOME_KEYS), never the reviews waiting (M1)."""
+    H2 keeps them out of Later), never a publication outcome (OUTCOME_KEYS), never the reviews waiting (M1), never
+    one whose own run is posting, posted or of unknown outcome (POSTING_RUNS, N1: absent from the snapshot)."""
     newer = (snap.get("gone") or {}).get(str(item.get("run_id") or "")) if item.get("section") == NEEDS else None
     if not newer:
         return None

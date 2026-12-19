@@ -1419,3 +1419,45 @@ def test_l7_a_replaced_item_takes_no_room_from_info_nor_from_restore(db, monkeyp
     db.update_run("run_b", "failed")                                                 # back in Needs you: full
     n.close(db, kept[0], n.DISMISSED)
     assert n.restore(db, kept[0]) == n.PANEL_FULL
+
+
+# ====================================================================== round 4 re-review (N1, N2)
+@pytest.mark.parametrize("key, title, own", [
+    ("short:run_a", "Short not confirmed", "published"),              # the Short re-post rule's case
+    ("short:run_a", "Short not confirmed", "publishing"),
+    ("tiktok-not-booked:run_a", "TikTok not booked", "published"),
+    ("posted:run_a", "Posted with problems", "published"),
+    ("fbtext:5", "Text post not posted", "published"),                # a lane item with no booking left
+    ("fbphoto:6", "Photo card not posted", "published"),
+    ("fail:run_a", "Upload outcome unknown", "publish_unknown"),      # the worker deadline's own notice
+], ids=["short", "short-publishing", "tiktok-not-booked", "posted-with-problems", "fbtext", "fbphoto",
+        "fail-publish-unknown"])
+def test_n1_an_item_whose_own_run_is_posting_or_posted_is_never_replaced(db, key, title, own):
+    """N1: an item about a run whose own posting is under way, done or of unknown outcome is about its live state on
+    the platforms, whatever its key: it stays in Needs you while a newer published run of its topic exists. A render's
+    item of a run that never posted is still replaced (the control)."""
+    n = notes()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_x", "failed", "2026-12-12T10:00:00+00:00"),
+                      ("run_a", own, "2026-12-13T10:00:00+00:00"),
+                      ("run_b", "published", "2026-12-14T10:00:00+00:00")])
+    item = n.post(db, n.NEEDS, key, title, "x", emoji="⚠️", subject="Lycurgus Cup", run="run_a", now=T0)
+    control = n.post(db, n.NEEDS, "fail:run_x", "Run failed", "x", emoji="❌", subject="Lycurgus Cup", run="run_x",
+                     now=T0 + 1)
+    st = n.panel_items(db, NOW)
+    assert [i["id"] for i in st["needs"]] == [item["id"]]
+    assert [i["id"] for i in st["info"] if i.get("replaced_by")] == [control["id"]]
+    assert n.needs_count(db, NOW) == 1 and _agree(db, NOW) == 1
+    assert item["id"] in {p["id"] for p in n.pending_pushes(db)}
+
+
+def test_n2_one_tick_draws_and_rings_from_one_snapshot(db, monkeypatch):
+    """N2: a tick's draw and push alert share one read of the runs, so the alert's count is the pin's."""
+    from src import notifications
+    _derinkuyu(db, time.time())
+    bot, _ = make_bot(db, monkeypatch)
+    bot.layout.ensure()
+    real, calls = notifications.snapshot, []
+    monkeypatch.setattr(notifications, "snapshot", lambda *a, **kw: calls.append(1) or real(*a, **kw))
+    assert bot.layout.tick(force=True)
+    assert len(calls) == 1, calls                                                 # not one for each

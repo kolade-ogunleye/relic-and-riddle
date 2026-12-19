@@ -50,7 +50,8 @@ def test_review_and_undo_clock_times_carry_the_label():
                           ("src/review_panel.py", r"Review closes \{show\(closes, '%H:%M %Z'\)\}"),
                           ("src/layout_repost.py", r"Bot stopped \{show\(now, '%H:%M %Z'\)\}"),
                           ("src/control.py", r"Last heartbeat \{html.escape\(show\(at, '%a %H:%M %Z'\)\)\}"),
-                          ("src/telegram_bot.py", r"started \{show_time\(None, '%H:%M %Z'\)\}")):
+                          ("src/telegram_bot.py", r"started \{show_time\(None, '%H:%M %Z'\)\}"),
+                          ("src/control.py", r'show_time\(a.get\("created_at"\), "%d %b %H:%M %Z"\)')):   # Alerts, L-e
         assert re.search(pattern, (root / path).read_text(encoding="utf-8")), (path, pattern)
 
 
@@ -106,3 +107,15 @@ def test_the_setting_is_documented_and_read_in_config():
     root = Path(__file__).resolve().parent.parent
     assert "TIMEZONE_LABEL=" in (root / ".env.example").read_text(encoding="utf-8")
     assert 'TIMEZONE_LABEL = os.getenv("TIMEZONE_LABEL"' in (root / "src/config.py").read_text(encoding="utf-8")
+
+
+def test_the_alerts_screens_sent_stamp_says_its_zone(db, monkeypatch):
+    """Review round 2 (L-e): "sent DD Mon HH:MM" on the Alerts screen is a clock time the operator reads."""
+    import re
+    from src import control
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
+    db.record_alert("⚠️ A fixture alert")
+    text = control.make_command_handler(db, lambda: None, lambda: "")("alerts", "")
+    text = text[0] if isinstance(text, tuple) else text
+    assert re.search(r"sent \d\d [A-Z][a-z]{2} \d\d:\d\d (ABT|MST|MDT)", text), text

@@ -5084,7 +5084,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 grouped.append({"first": first, "rest": rest, "count": 1, "alert": a})
             for g in grouped:
                 a = g["alert"]
-                ts = show_time(a.get("created_at"), "%d %b %H:%M") if a.get("created_at") else ""
+                ts = show_time(a.get("created_at"), "%d %b %H:%M %Z") if a.get("created_at") else ""   # zone: L-e
                 note = " · removed from chat" if a.get("purged") else ""
                 times = f" · {g['count']} times" if g["count"] > 1 else ""
                 # Each its own look (operator, 2026-10-25: the whole line was bold): what happened in plain words

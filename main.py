@@ -8484,13 +8484,37 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
     if db.get_setting("release_announced") == key:
         return None
     tag, running = html.escape(str(receipt.get("tag"))), html.escape(str(receipt.get("running") or ""))
+    quiet = False
     if receipt.get("outcome") == "deployed":
         text = (f"🚀 <b>Release {tag} is running</b> (was {html.escape(str(receipt.get('previous') or 'unknown'))}). "
                 "It was signed, passed the tests on this machine and was installed while production was idle.")
-    elif receipt.get("outcome") in ("rolled_back", "rejected"):
+    elif receipt.get("outcome") == "rolled_back" and receipt.get("retry") and not receipt.get("paused"):
+        # A window try that could not finish is no verdict on the release (R3): one short line, and the chat is not
+        # cleared (review L4). The pause and every refusal keep their full notice.
+        from src.local_time import show_labelled
+        when = show_labelled(receipt["next_at"]) if receipt.get("next_at") else "its next check"
+        if receipt.get("interrupted"):   # a restart or power loss cut the deployment short; no check ran to a stop
+            text = (f"↩️ Release {tag} was interrupted (a restart or a power loss) and rolled back to {running}; "
+                    f"trying again after {html.escape(when)}.")
+        else:
+            text = (f"↩️ Release {tag} could not finish its check here and was rolled back to {running}; "
+                    f"tried again after {html.escape(when)}.")
+        quiet = True
+    elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
+        # Only a receipt without "retry" is a refusal. "paused": the deployer's check could not finish 6 times in a
+        # row beside production, or twice in the window; it waits for /deploy or a newer signed release (R3).
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
-        text = (f"⚠️ <b>Release {tag} was not installed</b>: {html.escape(str(receipt.get('reason') or 'its checks failed')[:400])}. "
-                f"Production {where} {running}; the release won't be retried.")
+        reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
+        if receipt.get("retry") and receipt.get("unrecorded"):
+            after = ("its try could not be recorded, so the release is paused, not refused: /deploy tries it again, "
+                     "and a newer signed release replaces it.")
+        elif receipt.get("retry"):
+            after = (f"its check could not finish {receipt.get('attempt')} times in a row, so the release is paused, "
+                     "not refused: /deploy tries it again, and a newer signed release replaces it.")
+        else:
+            after = "the release won't be retried."
+        head = "is paused" if receipt.get("outcome") == "paused" else "was not installed"
+        text = f"⚠️ <b>Release {tag} {head}</b>: {reason}. Production {where} {running}; {after}"
     else:
         return None
     db.set_setting("release_announced", key)
@@ -8504,7 +8528,7 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
                          + ". Start them again from their screens.")
         except Exception as e:
             log.debug("Could not list interrupted jobs: %s", e)
-    if startup and receipt.get("outcome") in ("deployed", "rolled_back") and hasattr(bot, "clear_chat"):
+    if startup and not quiet and receipt.get("outcome") in ("deployed", "rolled_back") and hasattr(bot, "clear_chat"):
         try:
             bot.clear_chat()
         except Exception as e:  # a clear never stops the daemon starting

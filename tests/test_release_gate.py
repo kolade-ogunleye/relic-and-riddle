@@ -112,6 +112,87 @@ def test_the_daemon_reports_the_deployers_outcome_once(db, monkeypatch, tmp_path
     assert len(sent) == 1 and expected in sent[0] and "rc10" in sent[0]
 
 
+@pytest.mark.parametrize("outcome, extra, expected, absent", [
+    # a refusal, as before: no "retry" in the receipt
+    ("rolled_back", {}, ["was not installed", "is back on v1.0.0-rc9", "won't be retried"], ["tried again", "paused"]),
+    # a window try that could not finish: one short line with the next try in the operator's zone (R3 review L4)
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
+                     "next_at": "2026-12-18T18:15:00Z"},
+     ["could not finish its check here and was rolled back to v1.0.0-rc9", "tried again after 12:15 ABT"],
+     ["won't be retried", "was not installed", "<b>", "interrupted"]),
+    # a window try a restart or power loss cut short: says so, not "could not finish its check" (R3 review R2-L2)
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
+                     "interrupted": "holding", "next_at": "2026-12-18T18:15:00Z"},
+     ["was interrupted (a restart or a power loss) and rolled back to v1.0.0-rc9", "trying again after 12:15 ABT"],
+     ["could not finish its check", "won't be retried", "<b>"]),
+    # a window try that could not be recorded: paused fail-safe, in full (R3 review R2-L1)
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": True, "unrecorded": True},
+     ["was not installed", "is back on v1.0.0-rc9", "could not be recorded", "paused, not refused", "/deploy tries it again"],
+     ["won't be retried", "1 times"]),
+    # the second window try that could not finish: paused until /deploy, in full
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 2, "attempts_max": 2, "paused": True},
+     ["was not installed", "is back on v1.0.0-rc9", "2 times in a row", "paused, not refused", "/deploy tries it again"],
+     ["won't be retried"]),
+    # the sixth beside production: nothing was installed, production never stopped
+    ("paused", {"retry": True, "where": "beside", "attempt": 6, "attempts_max": 6, "paused": True},
+     ["Release v1.0.0-rc10 is paused", "stays on v1.0.0-rc9", "6 times in a row", "/deploy tries it again"],
+     ["won't be retried", "was not installed"]),
+])
+def test_a_check_that_could_not_finish_is_announced_as_tried_again_not_refused(db, monkeypatch, tmp_path, outcome, extra,
+                                                                                expected, absent):
+    from src import config
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    receipt = tmp_path / "release.json"
+    receipt.write_text(json.dumps({"tag": "v1.0.0-rc10", "outcome": outcome, "previous": "v1.0.0-rc9", "running": "v1.0.0-rc9",
+                                   "reason": "the release check could not finish (exit 3)", "at": "2026-12-18T18:00:00Z",
+                                   **extra}), encoding="utf-8")
+    monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+    sent = []
+    main.announce_release(db, SimpleNamespace(notify=lambda text, *a, **k: sent.append(text)))
+    assert len(sent) == 1
+    for words in expected:
+        assert words in sent[0]
+    for words in absent:
+        assert words not in sent[0]
+
+
+@pytest.mark.parametrize("extra, cleared", [
+    ({}, True),                                                                            # a refusal: as before
+    ({"retry": True, "where": "window", "attempt": 2, "attempts_max": 2, "paused": True}, True),   # the pause: as before
+    ({"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
+      "next_at": "2026-12-18T18:15:00Z"}, False),                                         # a try: the chat is kept
+])
+def test_a_window_try_that_could_not_finish_does_not_clear_the_chat_at_startup(db, monkeypatch, tmp_path, extra, cleared):
+    receipt = tmp_path / "release.json"
+    receipt.write_text(json.dumps({"tag": "v1.0.0-rc10", "outcome": "rolled_back", "previous": "v1.0.0-rc9",
+                                   "running": "v1.0.0-rc9", "reason": "x", "at": "2026-12-18T18:00:00Z", **extra}),
+                       encoding="utf-8")
+    monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+    calls = []
+    bot = SimpleNamespace(notify=lambda text, *a, **k: calls.append(("notify", text)),
+                          clear_chat=lambda: calls.append(("clear", None)))
+    returned = main.announce_release(db, bot, startup=True)
+    assert (("clear", None) in calls) is cleared
+    if cleared:
+        assert returned                       # shown at the top of the dashboard panel, as before
+    else:
+        assert returned is None and [kind for kind, _ in calls] == ["notify"]
+
+
+def test_deploy_shows_a_waiting_tags_next_try_in_the_operators_zone_beside_utc(db, monkeypatch, tmp_path):
+    from src import config, control
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    request, status = tmp_path / "deploy.request", tmp_path / "status.json"
+    status.write_text(json.dumps({"Status": "v1.0.0-rc10 could not finish its release check (1 tries in a row; last: x); "
+                                            "tried again after 18:15 UTC, once production is idle.",
+                                  "Tag": "v1.0.0-rc10", "NextAtUtc": "2026-12-18T18:15:00.0000000Z"}), encoding="utf-8")
+    monkeypatch.setenv(control.DEPLOY_REQUEST_ENV, str(request))
+    monkeypatch.setenv(control.DEPLOY_STATUS_ENV, str(status))
+    assert "tried again after 18:15 UTC (12:15 ABT), once production is idle" in control.request_deploy(db)
+    monkeypatch.setattr(config, "TIMEZONE", "Europe/London")    # a zone without a label of the operator's: its own
+    assert "18:15 UTC (18:15 GMT)" in control.request_deploy(db)
+
+
 def test_no_receipt_means_no_announcement(db, monkeypatch):
     monkeypatch.delenv(main.RELEASE_RECEIPT_ENV, raising=False)
     sent = []

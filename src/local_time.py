@@ -29,3 +29,17 @@ def show(value=None, fmt: str = "%d %b %H:%M %Z") -> str:
         return local(value).strftime(fmt)
     except (TypeError, ValueError, OverflowError):
         return str(value or "")
+
+
+# What the operator calls a zone, where the time zone database's abbreviation is not it: Alberta has kept UTC-6 all
+# year since 1 Nov 2026 and calls it Alberta Time (ABT); tzdata 2026e prints "CST" for America/Edmonton.
+ZONE_LABELS = {"America/Edmonton": "ABT"}
+
+
+def show_labelled(value=None, fmt: str = "%H:%M") -> str:
+    """A stored time in the operator's zone with the zone's name as the operator says it, e.g. "08:35 ABT"."""
+    try:
+        moment = local(value)
+    except (TypeError, ValueError, OverflowError):
+        return str(value or "")
+    return f"{moment.strftime(fmt)} {ZONE_LABELS.get(config.TIMEZONE) or moment.strftime('%Z')}"

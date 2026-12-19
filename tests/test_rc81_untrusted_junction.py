@@ -131,3 +131,40 @@ def test_the_cache_clean_up_never_walks_into_an_untrusted_link(tmp_path, kind, r
     result = free_caches(cache, out, 7)
     assert (target / "keep.png").is_file() and not old.exists()
     assert result["folders"][retention.CACHE_DIRS[0]]["freed"] == 1
+
+
+@pytest.mark.parametrize("status", ["failed", "timeout"])
+@pytest.mark.parametrize("kind", LINK_KINDS)
+def test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up(db, tmp_path, kind, status,
+                                                                          redirection_guard):
+    """Review M1: remake_reuses asked worth_resuming (which follows the folder) about the topic's latest run; through
+    a junction that raised 448 and stopped the whole clean-up, and with it every run start (main.py's pre-run purge)."""
+    out = tmp_path / "output"
+    out.mkdir()
+    elsewhere = _folder(tmp_path / "elsewhere", "run_x")
+    _linkable(kind, out / "run_x", elsewhere)
+    db.create_run("run_x", "t1")
+    db.update_run("run_x", status)
+    _ended(db, "run_x")
+    other = _make(db, out, "run_y", "t2", "published")
+    free_run_intermediates(out, db, 7)
+    assert _left(elsewhere) == sorted(SCRATCH) and _left(other) == []
+
+
+@pytest.mark.parametrize("kind", LINK_KINDS)
+def test_the_cache_is_left_whole_when_a_run_folder_is_a_link(tmp_path, kind, redirection_guard, caplog):
+    """Review M2: what a linked run folder references cannot be read without following it, so no cache entry can be
+    called unused: nothing is freed (fail-safe) and the log says why."""
+    cache, out = tmp_path / "cache", tmp_path / "output"
+    out.mkdir()
+    folder = cache / retention.CACHE_DIRS[0]
+    folder.mkdir(parents=True)
+    old = folder / "old.png"
+    old.write_bytes(b"x")
+    then = time.time() - 30 * 86400
+    os.utime(old, (then, then))
+    _linkable(kind, out / "run_x", _folder(tmp_path / "elsewhere", "run_x"))
+    with caplog.at_level("WARNING"):
+        result = free_caches(cache, out, 7)
+    assert old.exists() and result["folders"] == {}
+    assert "Cache not cleaned" in caplog.text

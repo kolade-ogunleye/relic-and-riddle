@@ -159,8 +159,11 @@ def remake_reuses(db, output_dir: Path) -> dict[str, tuple]:
         keep = REMAKE_REUSES.get(r["status"])
         if not keep or last_ended.get(r["topic_id"]) != r["rowid"]:
             continue
+        run_dir = Path(output_dir) / r["run_id"]
+        if r["status"] not in ("rejected", "regenerate") and _linked(run_dir):
+            continue    # worth_resuming follows the folder, so never through a link (see _is_dir): kept whole
         if (r["master_video_path"] if r["status"] in ("rejected", "regenerate")
-                else worth_resuming(Path(output_dir) / r["run_id"], r)):
+                else worth_resuming(run_dir, r)):
             out[r["run_id"]] = keep
     return out
 
@@ -290,12 +293,23 @@ def _paths_in(value, found: set[str]) -> None:
             _paths_in(v, found)
 
 
-def referenced_files(output_dir: Path) -> set[str]:
+def referenced_files(output_dir: Path) -> set[str] | None:
     """Every file a run folder's provenance, lineage or carousel plan names (resolved, case-folded), the lineage
     records' own sources included: a cache entry named here belongs to a kept run and is never freed (a carousel
-    plan's photos are drawn at its slot, days after the run: QF-81)."""
+    plan's photos are drawn at its slot, days after the run: QF-81). None when a run folder is a link or junction:
+    what it references cannot be read without following it (see _is_dir), so no cache entry can be called unused."""
     found: set[str] = set()
-    ledgers = [*Path(output_dir).glob("run_*/provenance.json"), *Path(output_dir).glob("run_*/carousel_plan.json")]
+    ledgers = []
+    try:
+        entries = sorted(Path(output_dir).iterdir()) if _is_dir(Path(output_dir)) else []
+    except OSError:
+        return None
+    for run_dir in entries:
+        if not run_dir.name.startswith("run_"):
+            continue
+        if _linked(run_dir):
+            return None
+        ledgers += [run_dir / "provenance.json", run_dir / "carousel_plan.json"]
     for ledger in ledgers:
         try:
             _paths_in(json.loads(ledger.read_text(encoding="utf-8")), found)
@@ -320,16 +334,27 @@ def free_caches(cache_dir: Path, output_dir: Path, days: float, apply: bool = Tr
     """Frees prepared-image cache entries (CACHE_DIRS) that no run folder references and that have not changed for
     `days`. Returns counts per folder."""
     referenced = referenced_files(output_dir)
-    cutoff = time.time() - days * 86400
     out: dict[str, Any] = {"applied": apply, "folders": {}}
+    if referenced is None:
+        log.warning("Cache not cleaned: a run folder in %s is a link or junction, so what it uses cannot be read.",
+                    output_dir)
+        return out
+    cutoff = time.time() - days * 86400
     for name in CACHE_DIRS:
         folder = Path(cache_dir) / name
         n = size = kept = 0
+        if _linked(folder):
+            log.warning("Cache folder not cleaned: %s is a link or junction.", folder)
         for f in _files(folder) if not _linked(folder) and _is_dir(folder) else []:
-            if str(f.resolve()).casefold() in referenced or f.stat().st_mtime >= cutoff:
+            try:
+                if str(f.resolve()).casefold() in referenced or f.stat().st_mtime >= cutoff:
+                    kept += 1
+                    continue
+                b = f.stat().st_size
+            except OSError as e:
+                log.warning("Could not check %s: %s", f, e)
                 kept += 1
                 continue
-            b = f.stat().st_size
             try:
                 if apply:
                     f.unlink()

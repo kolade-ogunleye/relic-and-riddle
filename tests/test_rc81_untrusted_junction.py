@@ -133,7 +133,7 @@ def test_the_cache_clean_up_never_walks_into_an_untrusted_link(tmp_path, kind, r
     assert result["folders"][retention.CACHE_DIRS[0]]["freed"] == 1
 
 
-@pytest.mark.parametrize("status", ["failed", "timeout"])
+@pytest.mark.parametrize("status", ["failed", "timed_out"])
 @pytest.mark.parametrize("kind", LINK_KINDS)
 def test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up(db, tmp_path, kind, status,
                                                                           redirection_guard):
@@ -168,3 +168,12 @@ def test_the_cache_is_left_whole_when_a_run_folder_is_a_link(tmp_path, kind, red
         result = free_caches(cache, out, 7)
     assert old.exists() and result["folders"] == {}
     assert "Cache not cleaned" in caplog.text
+
+
+def test_a_missing_cache_folder_is_not_reported_as_a_link(tmp_path, caplog):
+    """Review R2-2: _linked is True for an entry it cannot read, so a cache/ without its folders logged four false
+    "is a link or junction" warnings on every pass."""
+    (tmp_path / "output").mkdir()
+    with caplog.at_level("WARNING"):
+        free_caches(tmp_path / "cache", tmp_path / "output", 7)
+    assert "link or junction" not in caplog.text

@@ -31,6 +31,7 @@ Every removal is logged by run and written to <output>/retention_log.jsonl.
 
 import json
 import logging
+import os
 import shutil
 import stat
 import time
@@ -343,7 +344,7 @@ def free_caches(cache_dir: Path, output_dir: Path, days: float, apply: bool = Tr
     for name in CACHE_DIRS:
         folder = Path(cache_dir) / name
         n = size = kept = 0
-        if _linked(folder):
+        if os.path.lexists(folder) and _linked(folder):   # a missing folder is no link
             log.warning("Cache folder not cleaned: %s is a link or junction.", folder)
         for f in _files(folder) if not _linked(folder) and _is_dir(folder) else []:
             try:

@@ -1239,7 +1239,7 @@ class MetaPublisher:
         metadata = publishable.envelope_metadata(script_payload,
                                                  publishable.topic_for(self.db, script_payload["topic_id"]),
                                                  ai_label=label)
-        publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"])
+        publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"], payload=script_payload)
         # QF-126: the strings as they are sent must carry every credit the run's licences ask for, whole; a post
         # whose credits do not fit is not sent (the release gate reads the same before the hashtags are final).
         ledger = Path(video_path).parent / "provenance.json"

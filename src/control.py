@@ -1209,8 +1209,11 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     pending, timed_out = reviews_waiting(db)
     waiting = [(p, "") for p in pending] + [(r, " · timed out") for r in timed_out]
     lines.append(f"• Waiting for your review: {len(waiting)}")
+    from .review_evidence import MADE_BEFORE_NOTE, made_before_release
     for p, note in waiting[:3]:
-        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}{note}")
+        # r5: a card an earlier release wrote says so here too, as its card does
+        stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, p["run_id"]) else ""
+        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}{note}{stale}")
     if len(waiting) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
         lines.append(f"   <i>…and {len(waiting) - 3} more in Reviews</i>")
     upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
@@ -4194,7 +4197,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                   "its card then has the decision buttons"]
                     else:
                         lines.append("")
-                lines.append(f"{n}. {html.escape(db.run_label(run_id))}")
+                from .review_evidence import MADE_BEFORE_NOTE, made_before_release
+                stale = f" · {MADE_BEFORE_NOTE}" if made_before_release(db, run_id) else ""   # r5: as its card says
+                lines.append(f"{n}. {html.escape(db.run_label(run_id))}{stale}")
             from .review_panel import STATE, has_delivery_manifest
             from .telegram_state import get_record
             panel = config.TELEGRAM_CLEAN_CHAT and db.get_telegram_card("layout:review")

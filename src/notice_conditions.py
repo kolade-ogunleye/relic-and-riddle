@@ -82,9 +82,15 @@ def _reviews(db) -> list[dict[str, Any]]:
         closing = sorted(((_approval_closes(db, p["run_id"], now) or float("inf")), str(p["run_id"]), p)
                          for p in pending)
         first_at, _, first = closing[0]
-        names = [e(db.run_label(p["run_id"])) for _, _, p in closing[:3]]
+        from .review_evidence import MADE_BEFORE_NOTE, made_before_release
+        # r5: a card an earlier release wrote is named so here, as its card names it
+        stale = {p["run_id"] for _, _, p in closing[:3] if made_before_release(db, p["run_id"])}
+        names = [e(db.run_label(p["run_id"])) + (f" · {MADE_BEFORE_NOTE}" if p["run_id"] in stale else "")
+                 for _, _, p in closing[:3]]
         if len(pending) == 1:   # its title is the item's subject already: said once (D-01)
             body = f"Closes at {e(closes_text(first_at))}." if first_at != float("inf") else "Waiting for you."
+            if stale:
+                body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
         else:
             body = (f"{names[0]} closes first, at {e(closes_text(first_at))}." if first_at != float("inf")
                     else f"{names[0]} is waiting.")
@@ -116,10 +122,13 @@ def _timed_out(db) -> list[dict[str, Any]]:
     if timed_out and len(timed_out) == 1 and _panel(db):
         # The clean chat's review panel (UI-01e, mock-up 3): the one review that timed out, with Resend for review
         run_id = timed_out[0]["run_id"]
+        from .review_evidence import made_before_release
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "title": "Review timed out",
                     "subject": db.run_name(run_id), "run": run_id, "count": 1,
                     "body": "No decision came within the review window, so nothing was posted. The render is kept: "
-                            "Resend for review brings its card back, with its decision buttons.",
+                            "Resend for review brings its card back, with its decision buttons."
+                            + ("\nIts card was made before this release: Resend makes it again with the text this "
+                               "release posts." if made_before_release(db, run_id) else ""),
                     "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
     elif timed_out:
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "run": "",

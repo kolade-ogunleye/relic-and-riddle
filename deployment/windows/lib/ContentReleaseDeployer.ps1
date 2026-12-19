@@ -47,9 +47,12 @@ function Invoke-ContentNative {
 function Invoke-ContentReleaseCheck {
     # The release check of a checked-out tree (scripts/release_check.py), the one entry point the elevated procedure
     # (Update-ContentReleaseTree.ps1) and the launcher (runtime/lib/ContentReleaseHold.ps1) run as well, never the whole
-    # suite: that took 7 h 27 min on the VM. The check stops itself after 20 minutes; $TimeoutSeconds is the backstop
-    # for one that cannot (Invoke-ContentNative stops its process tree and throws). A tree without the check (a release
-    # from before it) fails, by name: its whole suite cannot finish within any limit this deployer has.
+    # suite: that took 7 h 27 min on the VM. Returns ExitCode, Stdout, Stderr and Retry. Retry is true when the check
+    # could not finish here, which is no verdict on the release: it stopped at its own 20-minute limit or found too
+    # little free disk (exit 3), or it outlived $TimeoutSeconds, the backstop for a check that cannot stop itself (its
+    # process tree is stopped). The deployer tries such a release again later. A check that ran and failed (exit 1),
+    # or a tree without the check (a release from before it: its whole suite cannot finish within any limit this
+    # deployer has), is a verdict: Retry is false and the release is refused.
     param(
         [Parameter(Mandatory)][string]$Python,
         [Parameter(Mandatory)][string]$Tree,
@@ -60,10 +63,15 @@ function Invoke-ContentReleaseCheck {
     )
     $check = Join-Path $Tree 'scripts\release_check.py'
     if (-not (Test-Path -LiteralPath $check)) {
-        return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'This release has no release check (scripts\release_check.py).' }
+        return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'This release has no release check (scripts\release_check.py).'; Retry = $false }
     }
-    Invoke-ContentNative -FilePath $Python -ArgumentList (@($check) + $Arguments) -WorkingDirectory $Tree `
-        -Environment $Environment -RemoveEnvironment $RemoveEnvironment -TimeoutSeconds $TimeoutSeconds
+    try {
+        $r = Invoke-ContentNative -FilePath $Python -ArgumentList (@($check) + $Arguments) -WorkingDirectory $Tree `
+            -Environment $Environment -RemoveEnvironment $RemoveEnvironment -TimeoutSeconds $TimeoutSeconds
+    } catch {
+        return [pscustomobject]@{ ExitCode = $null; Stdout = ''; Stderr = "The release check did not finish: $_"; Retry = $true }
+    }
+    [pscustomobject]@{ ExitCode = $r.ExitCode; Stdout = $r.Stdout; Stderr = $r.Stderr; Retry = ($r.ExitCode -eq 3) }
 }
 
 function ConvertTo-ContentReleaseVersion {

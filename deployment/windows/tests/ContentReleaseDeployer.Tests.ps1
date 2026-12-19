@@ -298,13 +298,14 @@ Describe 'Release check, not the whole suite (production ran it for 7 h 27 min)'
     }
 
     It 'runs the tree''s scripts\release_check.py with the arguments given and returns its exit code' -TestCases @(
-        @{ Code = 0 }, @{ Code = 1 }
+        @{ Code = 0; Retry = $false }, @{ Code = 1; Retry = $false }, @{ Code = 3; Retry = $true }
     ) {
-        param($Code)
+        param($Code, $Retry)
         $env:FAKE_CHECK_EXIT = [string]$Code
         try { $r = Invoke-ContentReleaseCheck -Python $script:fake -Tree $script:tree -Arguments @('--beside-production') }
         finally { Remove-Item Env:FAKE_CHECK_EXIT }
         $r.ExitCode | Should -Be $Code
+        $r.Retry | Should -Be $Retry      # 3: the check could not finish here (its limit, free disk): tried again later
         $called = (Get-Content -LiteralPath (Join-Path $TestDrive 'check-args.txt') -Raw).Trim()
         $called | Should -BeLike '*scripts\release_check.py --beside-production'
         $called | Should -Not -Match 'pytest'
@@ -315,13 +316,28 @@ Describe 'Release check, not the whole suite (production ran it for 7 h 27 min)'
         $r = Invoke-ContentReleaseCheck -Python $script:fake -Tree $script:tree
         $r.ExitCode | Should -Not -Be 0
         $r.Stderr | Should -Match 'no release check'
+        $r.Retry | Should -BeFalse        # a verdict: refused, not tried again
         Test-Path -LiteralPath (Join-Path $TestDrive 'check-args.txt') | Should -BeFalse
     }
 
-    It 'stops a check that outlives its time limit' {
+    It 'stops a check that outlives its backstop and asks for another try, never a refusal' {
         $slow = Join-Path $TestDrive 'slow-python.cmd'
         Set-Content -LiteralPath $slow -Value '@ping -n 30 127.0.0.1 >nul' -Encoding ASCII
-        { Invoke-ContentReleaseCheck -Python $slow -Tree $script:tree -TimeoutSeconds 1 } | Should -Throw '*exceeded 1 seconds*'
+        $r = Invoke-ContentReleaseCheck -Python $slow -Tree $script:tree -TimeoutSeconds 1
+        $r.Retry | Should -BeTrue
+        $r.ExitCode | Should -BeNullOrEmpty
+        $r.Stderr | Should -Match 'exceeded 1 seconds'
+    }
+
+    It 'the deployer refuses a release only on a verdict: a check that could not finish is tried again' {
+        $deployer = Read-Text 'Invoke-ContentReleaseDeployer.ps1'
+        $retry = $deployer.IndexOf('if ($suite.Retry) {')
+        $retry | Should -BeGreaterThan 0
+        $refuse = $deployer.IndexOf('Add-Rejected -Tag $tag -Reason $reason', $retry)
+        $retry | Should -BeLessThan $refuse
+        $branch = $deployer.Substring($retry, $deployer.IndexOf('if ($suite.ExitCode -ne 0) {', $retry) - $retry)
+        $branch | Should -Match 'exit 0'
+        $branch | Should -Not -Match 'Add-Rejected|Write-Receipt|precheckPath'
     }
 
     It 'the deployer''s check beside production is the release check with a 25-minute backstop, never pytest' {
@@ -391,6 +407,9 @@ Describe 'The elevated procedure returns to the previous commit when the release
         Set-Content -LiteralPath (Join-Path $script:app '.gitignore') -Value @('.venv/', 'tools/') -Encoding ASCII
         Set-Content -LiteralPath (Join-Path $script:app 'requirements.lock') -Value '# nothing to install' -Encoding ASCII
         Set-Check -Dir $script:app -Exit 0
+        # the release's own copy of the procedure, which the script checks it is (an older copy runs the whole suite)
+        New-Item -ItemType Directory -Path (Join-Path $script:app 'deployment/windows') -Force | Out-Null
+        Copy-Item -LiteralPath $script:update -Destination (Join-Path $script:app 'deployment/windows/Update-ContentReleaseTree.ps1')
         $script:previous = Commit -Dir $script:app -Message 'running release'
         # the venv python the script runs (.venv\Scripts\python.exe), with the base interpreter's pip
         & $script:basePython -m venv --system-site-packages --without-pip (Join-Path $script:app '.venv')
@@ -406,6 +425,45 @@ Describe 'The elevated procedure returns to the previous commit when the release
         (Get-Content -LiteralPath (Join-Path $script:root 'check-ran.txt') -Raw) | Should -Match 'scripts[\\/]release_check\.py$'
         (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:previous
         (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be "ready $($script:previous)"
+    }
+
+    It 'refuses, changing nothing and signalling the previous commit, when it is not the release''s own copy' {
+        Add-Content -LiteralPath (Join-Path $script:app 'deployment/windows/Update-ContentReleaseTree.ps1') -Value '# a later edit'
+        $target = Commit -Dir $script:app -Message 'release whose procedure differs from the copy run'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('checkout', '--quiet', '--detach', $script:previous)) 'running' | Out-Null
+        Invoke-Update -App $script:app -Commit $target
+        $LASTEXITCODE | Should -Be 1
+        Test-Path -LiteralPath (Join-Path $script:root 'check-ran.txt') | Should -BeFalse
+        (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:previous
+        (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be "ready $($script:previous)"
+    }
+
+    It 'refuses a release without scripts/release_check.py before anything changes' {
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rm', '--quiet', 'scripts/release_check.py')) 'rm' | Out-Null
+        $target = Commit -Dir $script:app -Message 'release without the release check'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('checkout', '--quiet', '--detach', $script:previous)) 'running' | Out-Null
+        Invoke-Update -App $script:app -Commit $target
+        $LASTEXITCODE | Should -Be 1
+        Test-Path -LiteralPath (Join-Path $script:root 'check-ran.txt') | Should -BeFalse
+        (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:previous
+        (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be "ready $($script:previous)"
+    }
+
+    It '-VerifyOnly answers before production is stopped and changes nothing' {
+        Set-Content -LiteralPath $script:flag -Value 'running' -Encoding ASCII     # no "stopped": not needed
+        Set-Content -LiteralPath (Join-Path $script:app 'code.py') -Value 'x = 1' -Encoding ASCII
+        $good = Commit -Dir $script:app -Message 'release with its own procedure and check'
+        Add-Content -LiteralPath (Join-Path $script:app 'deployment/windows/Update-ContentReleaseTree.ps1') -Value '# a later edit'
+        $other = Commit -Dir $script:app -Message 'release whose procedure differs'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('checkout', '--quiet', '--detach', $script:previous)) 'running' | Out-Null
+        foreach ($case in @(@{ Commit = $good; Exit = 0 }, @{ Commit = $other; Exit = 1 })) {
+            Push-Location $TestDrive
+            try { & $script:update -Commit $case.Commit -App $script:app -HandoffFlag $script:flag -VerifyOnly *>&1 | Out-Null } finally { Pop-Location }
+            $LASTEXITCODE | Should -Be $case.Exit
+        }
+        Test-Path -LiteralPath (Join-Path $script:root 'check-ran.txt') | Should -BeFalse
+        (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:previous
+        (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be 'running'
     }
 
     It 'signals the release once its release check passes' {

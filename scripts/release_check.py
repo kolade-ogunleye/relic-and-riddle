@@ -20,15 +20,19 @@ Steps, in order; each must pass, and the first failure ends the check:
             settings the daemon cannot start without present. A failure names the setting and the code line that
             read it, never a value: the check reads settings only through the application's own loader and prints
             no value, no file content and no exception message that could hold one                              (b)
-  imports   every module under src/ and main.py imported, with the same settings                                  (a)(b)
   native    ffmpeg/ffprobe (scripts/check_ffmpeg.py), Pillow's raqm layout with FriBiDi, every font of
-            fonts/license_evidence.json opening with raqm, and the upscaler model (tools/MANIFEST.json, sha256)   (a)
+            fonts/license_evidence.json opening with raqm, and the upscaler model and every file tools/MANIFEST.json
+            marks required (sha256). Before the imports: a missing FriBiDi is named here, not as the KeyError
+            src/font_engine.py raises when src.video_composer measures a font at import                        (a)
+  imports   every module under src/ and main.py imported, with the same settings                                  (a)(b)
   tests     the pinned tests of scripts/release_check_tests.txt: settings isolation, the real-state guard
             (junctions, the real database and folders), Windows paths, locks and ACLs, the backup, the runtime
-            contract and the release gate. One pytest process, its temporary folder removed afterwards         (b)(c)
+            contract and the release gate. One pytest process, its temporary folder removed afterwards, run without
+            the variables the production launcher sets for the daemon (RELIC_ENVIRONMENT, RELIC_APP_ROOT, the
+            deploy and receipt paths: TESTS_STEP_DROPS), as the suite runs on CI and in development          (b)(c)
 
 --beside-production (the release deployer's check, in a worktree beside the running production): leaves out the
-settings and the model, which are production's tree's own files (the deployer's account is denied .env); the
+settings and the models, which are production's tree's own files (the deployer's account is denied .env); the
 launcher runs the whole check again, with them, under LAB\\rr-pipeline$ inside the window.
 
 What it does not run is the rest of the suite (about 16,000 tests: rendering, captions, maps, Telegram, review,
@@ -39,7 +43,9 @@ and NVENC when the pipeline starts, and Promote-ContentRelease.ps1 runs scripts/
 
     python scripts/release_check.py [--beside-production] [--min-free-gb 5] [--time-limit-minutes 20]
 
-Exit status 0 when every step passed, 1 otherwise. No network, no provider call, no write outside the temporary
+Exit status 0 when every step passed; 1 when a step failed (the release is refused); 3 when the check could not
+finish here (too little free disk, or the time limit reached: the deployer tries again later instead of refusing the
+release). No network, no provider call, no write outside the temporary
 folder it removes (and the folders src/config.py creates under the application root, as at every start).
 """
 from __future__ import annotations
@@ -64,7 +70,14 @@ PINNED = CODE_ROOT / "scripts" / "release_check_tests.txt"
 MIN_FREE_GB = 5.0          # src/ops.PreFlightHealthChecker's own minimum: the pipeline does not start below it
 TIME_LIMIT_MINUTES = 20.0
 UPSCALER_MODEL = "tools/models/realesrgan_x4plus.onnx"
-STAGES = ("settings", "imports", "native", "tests")
+STAGES = ("settings", "native", "imports", "tests")
+EXIT_FAILED = 1        # a step failed: the release is refused
+EXIT_NOT_FINISHED = 3  # the check could not finish here (disk, time limit): not a verdict on the release
+# Set by the production launcher (deployment/windows/runtime/Start-ContentVmWorkload.ps1) for the daemon, never by a
+# test session. The tests step runs without them, as the suite does on CI and in development: with
+# RELIC_ENVIRONMENT=Production a test of src/maintenance.py met that module's production refusal (review M1).
+TESTS_STEP_DROPS = ("RELIC_ENVIRONMENT", "RELIC_APP_ROOT", "RELIC_RELEASE_RECEIPT", "RELIC_DEPLOY_REQUEST",
+                    "RELIC_DEPLOY_STATUS", "HNSHL_CONTENT_LAUNCHER_PID")
 # A setting read on a code line: os.getenv("X"), os.environ.get("X"), config._positive_minutes("X", ...)
 _SETTING = re.compile(r"""(?:\bos\.getenv|\bos\.environ\.get|\b_positive_minutes)\(\s*["']([A-Z][A-Z0-9_]*)["']""")
 
@@ -133,24 +146,12 @@ def disk_problems(paths: list[Path], min_free_gb: float) -> tuple[list[str], lis
 # --- settings (b) -------------------------------------------------------------------------------------------------
 
 def missing_settings(config) -> list[str]:
-    """The settings the daemon cannot start without, by name only (the offline part of
-    src/ops.PreFlightHealthChecker.check_live_credentials; the voice plan it asks ElevenLabs about is checked by the
-    pre-flight when the daemon starts)."""
+    """The settings the daemon cannot start without, by name only: the pre-flight's own offline list
+    (src/ops.PreFlightHealthChecker.offline_missing, which check_live_credentials starts from, so the two cannot drift)
+    and a voice key. Which voice plan is licensed is asked of ElevenLabs by the pre-flight when the daemon starts."""
+    from src.ops import PreFlightHealthChecker
     ok = config.is_configured
-    missing = []
-    if config.SCRIPT_ENGINE == "claude" and not ok(config.ANTHROPIC_API_KEY):
-        missing.append("ANTHROPIC_API_KEY (SCRIPT_ENGINE=claude)")
-    if config.SCRIPT_ENGINE != "claude" and not ok(config.GEMINI_FREE_API_KEY):
-        missing.append("GEMINI_FREE_API_KEY")
-    if not ok(config.TELEGRAM_BOT_TOKEN):
-        missing.append("TELEGRAM_BOT_TOKEN")
-    if not ok(config.TELEGRAM_CHAT_ID):
-        missing.append("TELEGRAM_CHAT_ID")
-    if not config.TELEGRAM_APPROVER_IDS:
-        missing.append("TELEGRAM_APPROVER_IDS")
-    if not ((ok(config.UPLOAD_POST_API_KEY) and ok(config.UPLOAD_POST_USER))
-            or (ok(config.META_ACCESS_TOKEN) and ok(config.META_IG_ACCOUNT_ID))):
-        missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID)")
+    missing = PreFlightHealthChecker.offline_missing()
     if not (ok(config.ELEVENLABS_API_KEY) or (ok(config.AZURE_SPEECH_KEY) and ok(config.AZURE_SPEECH_REGION))):
         missing.append("a voice (ELEVENLABS_API_KEY, or AZURE_SPEECH_KEY+AZURE_SPEECH_REGION)")
     return missing
@@ -254,14 +255,19 @@ def font_problems(code_root: Path) -> list[str]:
 
 
 def model_problems(code_root: Path, app_root: Path) -> list[str]:
+    """The upscaler model and every file tools/MANIFEST.json marks required (the face detector tools/yunet.onnx, for
+    the privacy blur), each present under the application root with its recorded sha256."""
     files = json.loads((code_root / "tools" / "MANIFEST.json").read_text(encoding="utf-8"))["files"]
-    entry = next(f for f in files if f["file"] == UPSCALER_MODEL)
-    path = app_root / UPSCALER_MODEL
-    if not path.is_file():
-        return [f"upscaler model missing: {UPSCALER_MODEL} (docs/upscaler.md)"]
-    if _sha256(path) != entry["sha256"]:
-        return [f"upscaler model differs from tools/MANIFEST.json: {UPSCALER_MODEL}"]
-    return []
+    problems = []
+    for entry in files:
+        if entry["file"] != UPSCALER_MODEL and not entry.get("required"):
+            continue
+        path = app_root / entry["file"]
+        if not path.is_file():
+            problems.append(f"missing: {entry['file']} (tools/MANIFEST.json)")
+        elif _sha256(path) != entry["sha256"]:
+            problems.append(f"differs from tools/MANIFEST.json: {entry['file']}")
+    return problems
 
 
 def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> int:
@@ -280,7 +286,7 @@ def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> in
     from PIL import features
     print(f"native: ffmpeg/ffprobe {check_ffmpeg.RELEASE[0]}.{check_ffmpeg.RELEASE[1]} with the libraries and "
           f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open"
-          + ("" if beside_production else "; upscaler model verified"))
+          + ("" if beside_production else "; upscaler model and required tools/ files verified"))
     return 0
 
 
@@ -309,9 +315,11 @@ def tests_command(entries: list[str], basetemp: Path) -> list[str]:
 
 # --- the check ----------------------------------------------------------------------------------------------------
 
-def run_bounded(command: list[str], cwd: Path, env: dict[str, str], deadline: float) -> tuple[int | None, str]:
+def run_bounded(command: list[str], cwd: Path, env: dict[str, str], deadline: float,
+                drain_seconds: float = 30.0) -> tuple[int | None, str]:
     """(exit code, output) of `command`; (None, output so far) when it outlives `deadline` (time.monotonic()), and
-    then its whole process tree is stopped (a test's children included)."""
+    then its whole process tree is stopped (a test's children included). The output is read for at most
+    drain_seconds after that: a detached grandchild that still holds the pipe cannot hold the check past its limit."""
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
     try:
@@ -326,19 +334,39 @@ def run_bounded(command: list[str], cwd: Path, env: dict[str, str], deadline: fl
             except OSError:
                 pass
         process.kill()
-        output, _ = process.communicate()
-        return None, output
+        try:
+            output, _ = process.communicate(timeout=drain_seconds)
+        except subprocess.TimeoutExpired:
+            output = "(the output could not be read: a process the step started still holds it)"
+        return None, output or ""
 
 
-def _child_environment() -> dict[str, str]:
+def _child_environment(environment=None) -> dict[str, str]:
     # The pipeline account cannot write the code tree; the steps' output is read back as UTF-8.
-    return dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    return dict(os.environ if environment is None else environment, PYTHONDONTWRITEBYTECODE="1",
+                PYTHONIOENCODING="utf-8")
+
+
+def tests_environment(environment=None) -> dict[str, str]:
+    """The tests step's environment: this process's, without what the production launcher sets for the daemon
+    (TESTS_STEP_DROPS and any RELIC_DEPLOY* path). The settings and imports steps keep production's."""
+    env = _child_environment(environment)
+    for name in list(env):
+        if name.upper() in TESTS_STEP_DROPS or name.upper().startswith("RELIC_DEPLOY"):
+            del env[name]
+    return env
+
+
+def run_tests_step(entries: list[str], code_root: Path, scratch: Path, deadline: float,
+                   environment=None) -> tuple[int | None, str]:
+    """The pinned tests, one serial pytest process in the tree, with tests_environment()."""
+    return run_bounded(tests_command(entries, scratch / "pytest"), code_root, tests_environment(environment), deadline)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The release check production runs instead of the whole suite.")
     parser.add_argument("--beside-production", action="store_true",
-                        help="the deployer's check in a worktree beside production: no settings, no model")
+                        help="the deployer's check in a worktree beside production: no settings, no models")
     parser.add_argument("--app-root", type=Path, default=CODE_ROOT,
                         help="the application root whose settings and model are checked (default: this tree)")
     parser.add_argument("--min-free-gb", type=float, default=MIN_FREE_GB)
@@ -368,11 +396,11 @@ def main(argv: list[str] | None = None) -> int:
     mode = "beside production" if args.beside_production else "in the install window"
     print(f"Release check ({mode}) of {code_root}, at most {args.time_limit_minutes:g} minutes", flush=True)
 
-    def finish(passed: bool, why: str = "") -> int:
+    def finish(passed: bool, why: str = "", finished: bool = True) -> int:
         took = time.monotonic() - started
-        print(f"Release check {'passed' if passed else 'FAILED'} in {took:.0f} s" + (f": {why}" if why else ""),
-              flush=True)
-        return 0 if passed else 1
+        verdict = "passed" if passed else "FAILED" if finished else "DID NOT FINISH"
+        print(f"Release check {verdict} in {took:.0f} s" + (f": {why}" if why else ""), flush=True)
+        return 0 if passed else EXIT_FAILED if finished else EXIT_NOT_FINISHED
 
     problems, notes = disk_problems([app_root, Path(tempfile.gettempdir())], args.min_free_gb)
     for note in notes:
@@ -380,9 +408,9 @@ def main(argv: list[str] | None = None) -> int:
     if problems:
         for p in problems:
             print(f"FAIL disk: {p}", flush=True)
-        return finish(False, "refused to start: too little free disk")
+        return finish(False, "refused to start: too little free disk", finished=False)
 
-    entries = pinned_tests()
+    entries = pinned_tests(code_root / "scripts" / "release_check_tests.txt")
     problems = pinned_problems(code_root, entries)
     if problems:
         for p in problems:
@@ -394,16 +422,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for stage in stages:
             step_started = time.monotonic()
-            if stage == "tests":   # the session's own environment, as the suite had (its conftest sets the rest)
-                command = tests_command(entries, scratch / "pytest")
+            if stage == "tests":
+                code, output = run_tests_step(entries, code_root, scratch, deadline)
             else:
                 command = [sys.executable, str(Path(__file__).resolve()), "--stage", stage, "--app-root", str(app_root),
                            "--code-root", str(code_root)] + (["--beside-production"] if args.beside_production else [])
-            code, output = run_bounded(command, code_root, _child_environment(), deadline)
+                code, output = run_bounded(command, code_root, _child_environment(), deadline)
             print(output.rstrip(), flush=True)
             took = time.monotonic() - step_started
             if code is None:
-                return finish(False, f"the {stage} step was stopped at the {args.time_limit_minutes:g}-minute limit")
+                return finish(False, f"the {stage} step was stopped at the {args.time_limit_minutes:g}-minute limit",
+                              finished=False)
             if code != 0:
                 return finish(False, f"the {stage} step failed (exit {code}, {took:.0f} s)")
             print(f"-- {stage}: passed in {took:.0f} s", flush=True)

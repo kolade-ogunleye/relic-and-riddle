@@ -16,7 +16,9 @@ lists each one with who can close it and how.
 runs the release check (`scripts/release_check.py`, at most 20 minutes; `docs/deployment.md`, "The release check")
 instead of the whole suite in the window. Where this document says the suite runs in the window, takes 7 to 9 hours,
 needs `-WaitMinutes 720` or leaves 3.9 GB of temporary files, that holds for this first release's procedure only;
-the window of a later release is under an hour and `-WaitMinutes 60` covers it.
+the window of a later release is under an hour and `-WaitMinutes 60` covers it. Run the release's own copy of the update script: the
+copies from this release (the running tree's, `relic-release`, `relic-stage\scripts`) still run the whole suite
+(`docs/deployment.md`, "Which copy of the update script").
 
 How this document is laid out: the run sheet below is the operator's front page; sections 0 to 9 are the
 procedure; sections 10 to 14 are decisions, findings and the record of what was rehearsed; appendix A holds the

@@ -156,7 +156,8 @@ stop file, waits for the operator's SSH session to update the tree (`ready <comm
 legacy tasks after exporting their definitions (`-KeepLegacyTasks` leaves them registered and disabled
 instead), and runs the focused probe under
 `LAB\rr-pipeline$` (`-PaidVoice` adds one short licensed voice sample per provider). During
-the wait the SSH session runs `deployment/windows/Update-ContentReleaseTree.ps1 -Commit <tag>`:
+the wait the SSH session runs **the release's own** `Update-ContentReleaseTree.ps1 -Commit <tag>` (below, "Which copy
+of the update script"):
 it checks out the release, installs its hashed `requirements.lock` offline from the staged wheels
 (`--require-hashes --no-deps --only-binary=:all: --no-index`; a missing or mismatched wheel stops the update, there is
 no PyPI fallback, QF-76), places
@@ -172,6 +173,28 @@ and rolls it back):
 | Added by | Wheel | Notes |
 | --- | --- | --- |
 | rc-openai (the OpenAI model tier) | `openai-3.58.0-py3-none-any.whl` | pure Python; its dependencies were already locked. The tier stays off until `OPENAI_FALLBACK`, `OPENAI_API_KEY` and `OPENAI_MONTHLY_BUDGET_USD` are set in that host's own `.env` |
+
+**Which copy of the update script.** Run the copy of `Update-ContentReleaseTree.ps1` from the commit being
+installed, refreshed into `<operator-home>\relic-stage\scripts` before the window. Every older copy on the VM (the
+running tree's `deployment\windows`, `<operator-home>\relic-release`, an earlier `relic-stage\scripts`) runs the whole
+suite instead of the release check: about 7.5 hours with production stopped, past `Promote-ContentRelease.ps1`'s
+wait, with the disk risk of 17 Dec. Checking the release out part-way through does not help: PowerShell keeps the
+copy it started. Before production is stopped, with the release already fetched into the tree (the staged bundle):
+
+```powershell
+$commit = '<release commit or tag>'
+New-Item -ItemType Directory -Force "$HOME\relic-stage\scripts" | Out-Null
+git -C "$HOME\relic-and-riddle" show "${commit}:deployment/windows/Update-ContentReleaseTree.ps1" |
+    Set-Content -Encoding ASCII "$HOME\relic-stage\scripts\Update-ContentReleaseTree.ps1"
+Select-String -Quiet release_check "$HOME\relic-stage\scripts\Update-ContentReleaseTree.ps1"   # must print True
+& "$HOME\relic-stage\scripts\Update-ContentReleaseTree.ps1" -Commit $commit -VerifyOnly       # must end "Ready: ..."
+```
+
+Do not stop production unless both say so. In the window run
+`& "$HOME\relic-stage\scripts\Update-ContentReleaseTree.ps1" -Commit $commit`. The script makes the same check
+itself: except with `-Rollback`, it refuses (changing nothing and signalling the previous commit) unless it is the
+target commit's own copy and that commit has `scripts/release_check.py`. A copy from before this check cannot refuse:
+that is why the two lines above come first.
 
 Production data files
 the release does not change (fact sheets, credits, music usage) keep their local changes. Since
@@ -203,17 +226,21 @@ development test, both before the operator signs.
 `scripts/release_check.py` runs instead, the one entry point of all three places an install is checked:
 `Update-ContentReleaseTree.ps1` (the elevated procedure), the release deployer's check beside production
 (`--beside-production`) and the launcher's check inside the deployer's window under `LAB\rr-pipeline$`. It stops
-itself after 20 minutes; it took 89 seconds on the development workstation (18 Dec 2026), which ran the whole
+itself after 20 minutes. On the development workstation (18 Dec 2026) it took 89 to 93 seconds when the machine was
+otherwise quiet and 185 to 323 seconds under load from other jobs (the review's runs); that workstation ran the whole
 suite 2.4 to 2.9 times faster than the VM (`docs/reviews/first-release-2026-12/INSTALL.md`, section 3), so expect
-about 4 to 5 minutes on the VM (not yet measured there). In order, the first failure ending it:
+about 4 minutes on the VM with production stopped and up to about 15 beside a production render (not yet measured
+there: read the step timings it prints in the first window). Exit status 1 is a verdict (a step failed: the release
+is refused); 3 means it could not finish here (too little free disk, or its time limit), which the deployer retries
+later instead of refusing the tag. In order, the first failure ending it:
 
 | Step | What | Production failure it covers |
 | --- | --- | --- |
 | disk | 5 GB free on the application's volume and the temporary folder's, before anything runs (the pipeline's own pre-flight minimum) | disk exhaustion |
-| settings | `src/config.py` loaded as production loads it (the application root's `.env`, `RELIC_ENVIRONMENT=production`), every setting parsing, the settings the daemon cannot start without present; a failure names the setting and the code line, never a value | production's own settings |
-| imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`) |
-| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the upscaler model's SHA-256 (`tools/MANIFEST.json`) | a missing native library or file |
-| tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
+| settings | `src/config.py` loaded as production loads it (the application root's `.env`, `RELIC_ENVIRONMENT=production`), every setting parsing, and the pre-flight's own offline list of settings the daemon cannot start without (`PreFlightHealthChecker.offline_missing`) plus a voice key; a failure names the setting and the code line, never a value | production's own settings |
+| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the SHA-256 of the upscaler model and of every file `tools/MANIFEST.json` marks required (`tools/yunet.onnx`, the privacy blur's face detector). Before the imports, so a missing FriBiDi is named here | a missing native library or file |
+| imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`: named by the code line that refuses it) |
+| tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards, without the variables the launcher sets for the daemon (`RELIC_ENVIRONMENT`, `RELIC_APP_ROOT`, the deploy and receipt paths), as the suite runs on CI: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
 
 `--beside-production` leaves out the settings and the model, which are the production tree's own (the deployer's
 account is denied `.env`); the launcher's check repeats them inside the window. What the check does not run is the
@@ -261,7 +288,9 @@ follows its candidates). It installs it only when:
 1. the annotated tag carries an SSH signature from the pinned signer (anything else is refused
    and never retried);
 2. the release's release check (`scripts/release_check.py --beside-production`, at most 20 minutes, stopped
-   at 25; see "The release check" above) passes in a worktree beside production (once per
+   at 25; see "The release check" above) passes in a worktree beside production; a check that could not finish
+   (its limit, too little free disk, the backstop) is tried again at the next check, and only a step that ran and
+   failed refuses the tag (once per
    candidate commit: the pass is remembered in `logs\Deploy\precheck-<tag>.json`, so a release
    waiting for production to be idle is not checked again every time). A release from before the release check
    is refused here: its whole suite cannot finish within the deployer's limits;

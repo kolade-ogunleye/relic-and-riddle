@@ -221,6 +221,11 @@ try {
         } finally {
             [void](Invoke-ContentGit -Git $git -App $app -Arguments @('worktree', 'remove', '--force', $tree))
         }
+        if ($suite.Retry) {
+            # Not a verdict on the release (its time limit, free disk, or the backstop): no refusal, checked again later.
+            Set-Status "$tag could not finish its release check beside production (exit $($suite.ExitCode)); will try again. See logs\Deploy\precheck-$tag.log" $tag
+            exit 0
+        }
         if ($suite.ExitCode -ne 0) {
             $reason = "its release check failed beside production (exit $($suite.ExitCode)); see logs\Deploy\precheck-$tag.log"
             Add-Rejected -Tag $tag -Reason $reason

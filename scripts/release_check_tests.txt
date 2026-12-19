@@ -2,7 +2,8 @@
 # line, from the repository root; "#" starts a comment). They are the ones whose answer can differ on production's
 # machine, account and settings; everything else is the code's behaviour, proved by CI and the development test
 # before a release is signed. tests/test_release_check.py fails when an entry names a file this release lacks.
-# Measured on the development workstation: about 1 minute serially (docs/deployment.md has the window's figures).
+# Measured on the development workstation: 75 s serially when quiet, 145 to 265 s under load (docs/deployment.md
+# has the window's figures). The step runs without the variables the production launcher sets for the daemon.
 
 # (b) production's own settings: a test session never reads the tree's .env
 tests/test_env_file_not_read.py

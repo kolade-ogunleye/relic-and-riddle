@@ -23,8 +23,15 @@ replaces the whole test suite, which took 7 h 27 min here with production stoppe
 once filled the disk. It refuses to start below 5 GB free, loads this host's settings through
 src/config.py without printing a value, imports every module, checks ffmpeg, FriBiDi, the fonts and
 the model, and runs the pinned tests of scripts/release_check_tests.txt; it stops itself after
-20 minutes (about 1.5 minutes on the development workstation). The whole suite runs on CI and in the
+20 minutes (1.5 to 5.5 minutes on the development workstation). The whole suite runs on CI and in the
 development test before a release is signed.
+
+Run the release's own copy of this script. A copy from an earlier release (the running tree's, or one
+kept in relic-release or relic-stage\scripts) runs the whole suite instead, and PowerShell keeps the
+copy it started with even after the checkout. So, except with -Rollback, this script refuses (and
+signals the previous commit) unless it is the target commit's own Update-ContentReleaseTree.ps1 and that
+commit has scripts/release_check.py. -VerifyOnly makes the same two checks and nothing else, before
+production is stopped (no hand-off flag needed; the release must already be fetched into the tree).
 
 Rollback: the same procedure with the earlier tag and -Rollback. The target must be an ancestor of
 the running commit. A release that has requirements.lock installs from it exactly as above; a
@@ -40,7 +47,8 @@ param(
     [string]$Stage = "$HOME\relic-stage",
     [string]$HandoffFlag = "$HOME\relic-promote.flag",
     [string]$ModelSha256 = '1dd781a70b7e849b473bf8cdb801f8cf1abfc42438de313048227691a854a3d3',
-    [switch]$Rollback
+    [switch]$Rollback,
+    [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
 function Write-Step($text) { Write-Host ("[{0:HH:mm:ss}] {1}" -f (Get-Date), $text) }
@@ -49,15 +57,41 @@ function Invoke-Native([scriptblock]$Call, [string]$What) {
     if ($LASTEXITCODE) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 
-if (-not ((Get-Content -LiteralPath $HandoffFlag -TotalCount 1 -ErrorAction SilentlyContinue) -match '^stopped')) {
+$self = $PSCommandPath
+function Get-ReleaseCopyProblem([string]$Target) {
+    # $null when this copy is the target release's own script and the release has its release check.
+    $script = 'deployment/windows/Update-ContentReleaseTree.ps1'
+    if (-not (git ls-tree --name-only $Target -- scripts/release_check.py)) {
+        return "the release $Target has no scripts/release_check.py, so this procedure would not check it"
+    }
+    $theirs = if (git ls-tree --name-only $Target -- $script) { (git show "${Target}:$script") -join "`n" } else { '' }
+    $own = (Get-Content -LiteralPath $self -Raw) -replace "`r`n", "`n"
+    if ($own.TrimEnd() -ne $theirs.TrimEnd()) {
+        return "$self is not the release's own Update-ContentReleaseTree.ps1 (an older copy runs the whole suite); copy the release's ($Target`:$script) and run that"
+    }
+    return $null
+}
+
+if (-not $VerifyOnly -and -not ((Get-Content -LiteralPath $HandoffFlag -TotalCount 1 -ErrorAction SilentlyContinue) -match '^stopped')) {
     throw 'The pipeline is not stopped (no "stopped" in the hand-off flag); run Promote-ContentRelease.ps1 first.'
 }
 Set-Location $App
 $python = Join-Path $App '.venv\Scripts\python.exe'
 $previous = (git rev-parse HEAD).Trim()
 $target = (git rev-parse "$Commit^{commit}").Trim()
+if ($VerifyOnly) {
+    $problem = Get-ReleaseCopyProblem $target
+    if ($problem) { Write-Warning "Not ready: $problem."; exit 1 }
+    Write-Step "Ready: this is $target's own Update-ContentReleaseTree.ps1 and the release has its release check. Nothing was changed."
+    exit 0
+}
 Write-Step "Updating $previous -> $target"
 try {
+    if (-not $Rollback) {
+        # Before anything changes: an older copy of this script would run the whole suite (7 h 27 min here).
+        $problem = Get-ReleaseCopyProblem $target
+        if ($problem) { throw $problem }
+    }
     # A rollback must go to an earlier commit; only then may it reach a release from before the hashed lock.
     git merge-base --is-ancestor $target $previous
     $earlier = ($LASTEXITCODE -eq 0)

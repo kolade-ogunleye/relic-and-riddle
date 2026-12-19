@@ -209,22 +209,7 @@ class PreFlightHealthChecker:
     def check_live_credentials(self, dry_run: bool = False) -> Tuple[bool, str]:
         """Everything an unattended production cycle needs. The voice: a real run needs one recorded as commercially
         licensed (QF-127); a dry run (`dry_run`) is voiced by any configured voice, as it always was."""
-        missing = []
-        if config.SCRIPT_ENGINE == "claude" and not is_configured(config.ANTHROPIC_API_KEY):
-            missing.append("ANTHROPIC_API_KEY (script writing + fact checking)")
-        if config.SCRIPT_ENGINE != "claude" and not is_configured(config.GEMINI_FREE_API_KEY):
-            missing.append("GEMINI_FREE_API_KEY (free script writing + fact checking)")
-        if not (is_configured(config.TELEGRAM_BOT_TOKEN) and is_configured(config.TELEGRAM_CHAT_ID)):
-            missing.append("TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID (human approval)")
-        elif config.TELEGRAM_CHAT_ID.strip() == config.TELEGRAM_BOT_TOKEN.split(":")[0]:
-            missing.append("a correct TELEGRAM_CHAT_ID: it is set to the bot's own ID; use your personal "
-                           "numeric user ID (from @userinfobot) and send /start to the bot")
-        if not config.TELEGRAM_APPROVER_IDS:
-            missing.append("TELEGRAM_APPROVER_IDS (at least one person's numeric Telegram user ID, not the bot's ID)")
-        upload_post = is_configured(config.UPLOAD_POST_API_KEY) and is_configured(config.UPLOAD_POST_USER)
-        graph = is_configured(config.META_ACCESS_TOKEN) and is_configured(config.META_IG_ACCOUNT_ID)
-        if not (upload_post or graph):
-            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID)")
+        missing = self.offline_missing()
         # QF-127: a configured Azure key is not a licence. For a real run Azure counts only on a paid tier the
         # operator declared; a dry run takes the key as its test voice.
         from . import voice_licence
@@ -242,6 +227,29 @@ class PreFlightHealthChecker:
         if missing:
             return False, "Missing: " + "; ".join(missing)
         return True, "Script, approval and publishing credentials configured"
+
+    @staticmethod
+    def offline_missing() -> list[str]:
+        """The settings check_live_credentials requires that are read from the settings alone (no request): the script
+        engine's key, Telegram and its approvers, a publisher. scripts/release_check.py refuses an install on the same
+        list, so the two cannot drift. Names only, never a value."""
+        missing = []
+        if config.SCRIPT_ENGINE == "claude" and not is_configured(config.ANTHROPIC_API_KEY):
+            missing.append("ANTHROPIC_API_KEY (script writing + fact checking)")
+        if config.SCRIPT_ENGINE != "claude" and not is_configured(config.GEMINI_FREE_API_KEY):
+            missing.append("GEMINI_FREE_API_KEY (free script writing + fact checking)")
+        if not (is_configured(config.TELEGRAM_BOT_TOKEN) and is_configured(config.TELEGRAM_CHAT_ID)):
+            missing.append("TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID (human approval)")
+        elif config.TELEGRAM_CHAT_ID.strip() == config.TELEGRAM_BOT_TOKEN.split(":")[0]:
+            missing.append("a correct TELEGRAM_CHAT_ID: it is set to the bot's own ID; use your personal "
+                           "numeric user ID (from @userinfobot) and send /start to the bot")
+        if not config.TELEGRAM_APPROVER_IDS:
+            missing.append("TELEGRAM_APPROVER_IDS (at least one person's numeric Telegram user ID, not the bot's ID)")
+        upload_post = is_configured(config.UPLOAD_POST_API_KEY) and is_configured(config.UPLOAD_POST_USER)
+        graph = is_configured(config.META_ACCESS_TOKEN) and is_configured(config.META_IG_ACCOUNT_ID)
+        if not (upload_post or graph):
+            missing.append("a publisher (UPLOAD_POST_API_KEY+UPLOAD_POST_USER or META_ACCESS_TOKEN+META_IG_ACCOUNT_ID)")
+        return missing
 
     @staticmethod
     def narrator_problems() -> list[str]:

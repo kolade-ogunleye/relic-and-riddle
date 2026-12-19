@@ -260,3 +260,33 @@ def test_checkers_read_the_heading_context_outside_the_checked_copy(monkeypatch)
     for prompt in prompts:
         assert "The city goes down many levels." in prompt and "f_cons: The ring formed through erosion" in prompt
         assert trace_check.HEADING_CONTEXT_NOTE in prompt
+
+
+def test_the_writers_own_chapter_list_never_shows_a_heading_that_did_not_pass(tmp_path):
+    # dev dry run 1797722421_long: the writer's description repeated its chapter list, act 4's failed heading with it
+    source, target = _files(tmp_path)
+    titles = [*DERINKUYU[:3], "Regional Linkages and Final Abandonment", DERINKUYU[4]]
+    payload = {"acts": _acts(titles)}
+
+    def trace(probe, sheet):
+        bad = probe["title"] in (titles[3], DERINKUYU[1])
+        return (not bad, 50 if bad else 100,
+                [{"claim": probe["title"], "where": "title", "fact_ids": ["f_cons"], "claim_type": "domain_fact",
+                  "verdict": "overstated" if bad else "traced"}], "mock")
+
+    def retitle(act, facts, failed, why):
+        return ("Later Refuge and Final Abandonment", []) if act["act_number"] == 4 else ("", [])
+
+    card_composition.check_chapter_fields(payload, source, target, trace=trace, evidence=_evidence_ok,
+                                          retitle=retitle)
+    description = ("A look at the ring.\n\nChapters:\n- Act 1: The Stone Iceberg\n"
+                   "- Act 2: Subterranean Architecture and Engineering\n0:43 Act 3 - Origins and Byzantine Expansion\n"
+                   "4. Regional linkages and final abandonment.\n"
+                   "Regional Linkages and Final Abandonment shaped the city's last centuries.")
+    got = card_composition.shown_description(description, target).split("\n")
+    assert got[3] == "- Act 1: The Stone Iceberg"
+    assert got[4] == "- Act 2: " + card_composition.NEUTRAL_CHAPTER_LABEL
+    assert got[5] == "0:43 Act 3 - Origins and Byzantine Expansion"
+    assert got[6] == "4. Later Refuge and Final Abandonment"
+    assert got[7].startswith("Regional Linkages and Final Abandonment shaped")   # prose is the final check's
+    assert card_composition.shown_description(description, None) == description

@@ -773,3 +773,38 @@ def gated_chapters(chapters: list[dict], sheet_path) -> list[dict]:
         return []
     shown = _verified_gates(sheet_path)
     return [c for c in chapters if c.get("act_number") in shown and _same_line(shown[c["act_number"]], c.get("title", ""))]
+
+
+# A chapter-list line in a description: an optional bullet, timestamp and "Act 4:" / "Chapter 4 -" / "4." label,
+# then the heading as the whole rest of the line (prose that only contains the words is never matched).
+_LIST_LINE = re.compile(r"^(\s*(?:[-*\u2022]\s*)?(?:\d{1,2}:\d{2}(?::\d{2})?\s*(?:[-\u2013\u2014]\s*)?)?"
+                        r"(?:(?:act|chapter|part)\s+\d{1,2}\s*[:.\-\u2013\u2014]?\s*|\d{1,2}[.)]\s+)?)(.+?)\s*$",
+                        re.IGNORECASE)
+
+
+def shown_description(text: str, sheet_path) -> str:
+    """doc-S1: the writer's description with each chapter-list line whose heading the gate did not pass (dropped,
+    or replaced by its retitle) reading as the chapter list shows it: the retitle, or NEUTRAL_CHAPTER_LABEL. The
+    writer's own copy of the chapter list never shows a heading that did not pass; prose is left to the final copy
+    check. No chapter sheet: unchanged."""
+    if sheet_path is None or not text:
+        return text
+    try:
+        outcomes = json.loads(Path(sheet_path).read_text(encoding="utf-8")).get("chapter_outcomes") or []
+    except (OSError, ValueError, TypeError):
+        return text
+    shown = _verified_gates(sheet_path)
+    replace_with = {}
+    for outcome in outcomes:
+        authored = str(outcome.get("authored_title") or "").strip()
+        title = shown.get(outcome.get("number")) or NEUTRAL_CHAPTER_LABEL
+        if authored and not _same_line(authored, title):
+            replace_with[_normal(authored)] = title
+    if not replace_with:
+        return text
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        m = _LIST_LINE.match(line)
+        if m and _normal(m.group(2).rstrip(" .")) in replace_with:   # the whole rest of the line is the heading
+            lines[i] = m.group(1) + replace_with[_normal(m.group(2).rstrip(" ."))]
+    return "\n".join(lines)

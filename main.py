@@ -1545,8 +1545,9 @@ class PipelineCoordinator:
                 chapters, chapter_text, cue_timestamps = compute_act_chapters(
                     card_composition.chapter_acts(deep_dive_pkg.acts, chapter_sheet), words, vo_dur)
                 payload["chapters"] = chapters
-                payload["description"] = f"{deep_dive_pkg.description}\n\n{chapter_text}"
-                payload["caption"] = f"{deep_dive_pkg.title}\n\n{deep_dive_pkg.description}\n\n{chapter_text}"
+                description = card_composition.shown_description(deep_dive_pkg.description, chapter_sheet)
+                payload["description"] = f"{description}\n\n{chapter_text}"
+                payload["caption"] = f"{deep_dive_pkg.title}\n\n{description}\n\n{chapter_text}"
                 (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 self.db.update_run(run_id, "producing", script_payload=payload)
 

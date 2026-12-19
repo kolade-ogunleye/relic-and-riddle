@@ -159,8 +159,8 @@ pwsh and Windows PowerShell 5.1. The workflow's token can only read the
 repository (`permissions: contents: read`), and no checkout keeps it
 (`persist-credentials: false`).
 
-This job is the in-window check: it runs the full suite in a tree with
-production's mix of line endings. Installs check less, and in other trees. From
+This job runs the full suite under the in-window check's conditions, in a tree
+with production's mix of line endings. Installs check less, and in other trees. From
 rc80, an install runs `release_check`'s pinned tests (`scripts/release_check.py`,
 `TESTS_STEP_DROPS`), not the full suite. The deployer's check beside production
 runs in a fresh `git worktree add` tree
@@ -194,6 +194,12 @@ once on different workers. Before this (run 50467970418), the Linux shards took
 minutes, because its 910 and 861 second tests ran one after the other on one
 worker. `--dist load` with the heaviest tests first was tried and was slower: the
 Windows shards ran 1.2 to 2.5 times their load divided by four (run 50477689278).
+With this plan the Windows shards took at most 34.5 minutes and the Linux shards
+at most 32.1 (run 50486762476). `worksteal_order` copies xdist's split
+arithmetic and relies on pytest keeping the order of its arguments. A change in
+either only costs time, never coverage, because verify still checks every unit.
+This fragility is accepted: re-measure the shards after an xdist or pytest
+upgrade.
 
 What the job reproduces from production. The VM's settings were read from the VM
 on 2026-12-19 (daily user's session, read-only):
@@ -237,7 +243,10 @@ on 2026-12-19 (daily user's session, read-only):
   assumed the operator shares the audience's zone now say so.
 - UTF-8 mode off (`PYTHONUTF8` is not set on the VM), no `PYTHONIOENCODING` and
   code page 1252 (the VM's ANSI code page; its OEM code page is 437), so a
-  redirected stdout is cp1252, as in the launcher's logs.
+  redirected stdout starts as cp1252. A process that imports `src.config` (the
+  bot, the daemon, the release check and every pytest session, through
+  `tests/conftest.py`) then switches its stdout and stderr to UTF-8, on the VM
+  as here.
 - Long paths off (`LongPathsEnabled=0` on the VM).
 - A code tree that is read-only to the test run. The job adds a deny-write ACE
   for the runner's account, sets `PYTHONDONTWRITEBYTECODE=1` and passes

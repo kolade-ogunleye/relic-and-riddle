@@ -145,6 +145,9 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
     guard = (ROOT / ".github" / "windows-ci" / "rr_redirection_guard.py").read_text(encoding="utf-8")
     assert "_POLICY = 16" in guard and "os._exit(3)" in guard   # enforced, or the process stops
     assert "GetProcessMitigationPolicy" in guard and "def pytest_sessionstart" in guard   # read back in each worker
+    assert "    if not wanted():\n        pytest.exit(" in guard            # the plugin without the variable stops
+    assert "GetEncoding(1252)" not in windows                            # pytest's stdout is UTF-8 (src.config)
+    assert '"RR_REDIRECTION_GUARD")' in (ROOT / "scripts" / "goldens.py").read_text(encoding="utf-8")
     # The link cases the Basic User skips run as the administrator on shard 1, each required to run (review M2).
     links = next(s for s in steps if "Link cases as an administrator" in s)
     assert _if(links) == "${{ !cancelled() && matrix.shard == 1 }}" and "require_ran.py $junit @cases" in links

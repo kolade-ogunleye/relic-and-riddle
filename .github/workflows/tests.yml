@@ -307,7 +307,8 @@ jobs:
       # POSIX form; the VM's system zone is UTC (set below).
       DEFAULT_TIMEZONE: America/Edmonton
       # Production's processes run with UTF-8 mode off and no PYTHONIOENCODING (an empty value is ignored), so a
-      # redirected stdout is the ANSI code page, cp1252: a character outside it fails the write, as there.
+      # redirected stdout starts as the ANSI code page, cp1252, as there. A process that imports src.config (the
+      # bot, the daemon, every pytest session through tests/conftest.py) then switches its stdout to UTF-8.
       PYTHONUTF8: "0"
       PYTHONIOENCODING: ""
       FFMPEG_WIN_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-win64-gpl-8.1.zip
@@ -514,8 +515,7 @@ jobs:
             $collected = Join-Path $out 'collected.txt'
             & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $collected --stderr (Join-Path $out 'collect.err') --timeout 20 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -p rr_redirection_guard --collect-only -q
             if ($LASTEXITCODE) { Get-Content $collected -Tail 40; throw "collection failed ($LASTEXITCODE)" }
-            # written in cp1252 (a redirected stdout, as production's logs); the aggregate check reads UTF-8
-            [IO.File]::WriteAllText($collected, [IO.File]::ReadAllText($collected, [Text.Encoding]::GetEncoding(1252)))
+            # UTF-8, as the plan and the aggregate check read it: pytest imports src.config, which switches stdout to UTF-8
             Get-Content (Join-Path $out 'collected.txt') -Tail 1
             & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json --reserve $env:WINDOWS_RESERVE --worksteal-order | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
             if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }

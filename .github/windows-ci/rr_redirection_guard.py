@@ -10,8 +10,9 @@ RR_REDIRECTION_GUARD=1 in the environment it turns on ProcessRedirectionTrustPol
 the policy back and stops the process (status 3) unless it holds. The guard refuses only a junction made by an
 account that is no administrator, so the suite runs as a Basic User (as_basic_user.py).
 
-As a pytest plugin (-p rr_redirection_guard) it checks the policy again at each session's start, in every xdist
-worker too, and stops the run if the guard is off.
+As a pytest plugin (-p rr_redirection_guard, which only the Windows job passes) it checks the policy again at each
+session's start, in every xdist worker too, and stops the run if the guard is off or RR_REDIRECTION_GUARD=1 is
+missing: a step that lost the variable fails rather than running unguarded.
 """
 import os
 import sys
@@ -53,8 +54,12 @@ def enforce() -> None:
 
 
 def pytest_sessionstart(session):
-    if wanted() and not enforced():
-        import pytest
+    import pytest
+
+    if not wanted():
+        pytest.exit("-p rr_redirection_guard without RR_REDIRECTION_GUARD=1 on Windows: the guard is not asked for",
+                    returncode=3)
+    if not enforced():
         pytest.exit("Redirection Guard is off in this process (RR_REDIRECTION_GUARD=1)", returncode=3)
 
 

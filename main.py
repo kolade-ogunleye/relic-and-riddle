@@ -2873,6 +2873,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if not run.get("master_video_path"):
             return "▶️ That run has no rendered Reel."
+        dry = self._short_dry(run_id)   # review round 2 (L-a): as every other Short action, before any call
+        if dry:
+            return dry
         shorts = [p for p in self.db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
         if any(p.get("status") == "published" for p in shorts):
             return "▶️ The YouTube Short is already posted."
@@ -2945,13 +2948,13 @@ class PipelineCoordinator:
     def youtube_short_live(self, run_id: str, link: str | None = None) -> str:
         """✅ It's on YouTube (or the check screen answered with the Short's link): recorded posted by you, with an
         ↩️ Undo for notifications.UNDO_SECONDS (review round 1, M1: as Dismiss all info's); after that it is final."""
-        from src.posting_view import SHORT_BUSY, SHORT_UNDO_PREFIX
+        from src.posting_view import SHORT_UNDO_PREFIX, short_busy
         dry = self._short_dry(run_id)
         if dry:
             return dry
         out = self.publisher.settle_short(run_id, link)
         if out["status"] == "busy":
-            return SHORT_BUSY
+            return short_busy(out)
         if out["status"] == "refused":
             return (f"▶️ Nothing was recorded: {html.escape(out['error'])}. Reply with the Short's YouTube link, or "
                     "tap ✅ It's on YouTube.")
@@ -2968,7 +2971,7 @@ class PipelineCoordinator:
     def undo_youtube_short(self, run_id: str, token: str) -> str:
         """↩️ Undo of "It's on YouTube", within notifications.UNDO_SECONDS and only its own answer (its token): the
         Short waits for 🔎 Check YouTube Short again (MetaPublisher.unsettle_short) and its Needs-you item is back."""
-        from src.posting_view import SHORT_BUSY, SHORT_UNDO_PREFIX
+        from src.posting_view import SHORT_UNDO_PREFIX, short_busy
         try:
             record = json.loads(self.db.get_setting(SHORT_UNDO_PREFIX + run_id) or "null")
         except ValueError:
@@ -2982,10 +2985,19 @@ class PipelineCoordinator:
             return "▶️ Too late to undo: the YouTube Short stays recorded as on YouTube."
         out = self.publisher.unsettle_short(run_id, int(record.get("row") or 0))
         if out["status"] == "busy":
-            return SHORT_BUSY
+            return short_busy(out)
         if out["status"] != "undone":
             return "▶️ Nothing changed: the YouTube Short's record moved on since."
         self.db.set_setting(SHORT_UNDO_PREFIX + run_id, json.dumps({"undone": token}))
+        try:   # L-c: the receipt _receipt_settled moved to Info ("every part it missed is now posted") goes back
+            posted = notifications.open_item(self.db, f"posted:{run_id}")
+            if posted and posted.get("section") == notifications.INFO and posted.get("title") == "Posted":
+                notifications.post(self.db, notifications.NEEDS, f"posted:{run_id}", "Posted, its Short unconfirmed",
+                                   "Its YouTube Short is unconfirmed again: you undid “It's on YouTube”. See its "
+                                   "YouTube Short item.", emoji="⚠️", subject=self.db.run_label(run_id), run=run_id,
+                                   replace=True, actions=self._episode_action(run_id))
+        except Exception as e:  # noqa: BLE001 - the Short's own Needs-you item below says it
+            log.warning("The undone Short of %s: its receipt could not be moved back: %s", run_id, e)
         try:
             _notice(self, "⚠️ <b>YouTube Short unconfirmed</b>\n"
                           f"<b>{html.escape(self.db.run_label(run_id))}</b>\nYou undid “It's on YouTube”. Check "
@@ -3018,8 +3030,8 @@ class PipelineCoordinator:
             links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
             return f"▶️ Nothing was sent: Upload-Post's records show it on YouTube. {links}"
         if out.get("status") == "busy":
-            from src.posting_view import SHORT_BUSY
-            return SHORT_BUSY
+            from src.posting_view import short_busy
+            return short_busy(out)
         if out.get("status") == "look_again":   # H1: Upload-Post's record stands; nothing was sent
             note = html.escape(str(out.get("note") or "Upload-Post's record says it may be up"))
             return (f"▶️ Nothing was sent: {note}. Look in YouTube Studio again, then tap 🔎 Check YouTube Short; "
@@ -3038,8 +3050,16 @@ class PipelineCoordinator:
         if out.get("status") == "blocked_unlicensed":
             return (f"▶️ YouTube Short {html.escape(str(out.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
-        return (f"▶️ YouTube Short not posted by {how} ({html.escape(str(out.get('status')))}): "
-                f"{html.escape(str(out.get('error') or '')[:300])}")
+        reason = html.escape(_plain_reason(out.get("error"))[:300])
+        if out.get("status") == "failed" and out.get("refused"):   # the retry request itself: nothing was re-sent
+            return f"▶️ Nothing was sent: Upload-Post refused the retry ({reason})."
+        if out.get("status") == "failed":
+            # Review round 2 (N4), the ruling's words: Upload-Post's "failed" is not YouTube refusing it (17 Dec)
+            said = "its retry" if out.get("how") == "retry" else "the new upload"
+            return (f"▶️ Upload-Post says {said} failed ({reason}). That is not YouTube refusing it (on 17 Dec a "
+                    "Short it called failed was live): look in YouTube Studio before you answer, then tap 🔎 Check "
+                    "YouTube Short.")
+        return (f"▶️ YouTube Short not sent by {how} ({html.escape(str(out.get('status')))}): {reason}")
 
     def _short_actions(self, run_id: str) -> list[dict[str, str]]:
         """A Short notice's buttons: 🔎 Check YouTube Short while it waits for it (ruling 2026-12-19), and its

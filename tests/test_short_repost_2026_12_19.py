@@ -498,16 +498,26 @@ def test_two_taps_at_once_send_exactly_one_post(db, short, monkeypatch, tmp_path
     for t in threads:
         t.join(30)
     assert len(api.posts) == 1 and len(said) == 2
-    assert any("Already in progress" in x or "already settled" in x for x in said)
+    assert any("has not finished; try again after" in x or "already settled" in x for x in said)
     assert [s for s, _ in _shorts(db)].count("published") == 1
 
 
-def test_a_check_while_another_action_runs_answers_already_in_progress(db, short, monkeypatch, tmp_path):
+def test_a_check_while_another_action_runs_answers_when_it_started_and_when_to_try_again(
+        db, short, monkeypatch, tmp_path):
+    """Review round 2 (L-b): its holder may have died, so the answer says when it started and when the lease ends,
+    in the operator's zone, never that it "is running"."""
+    import time
+    from src.local_time import show
     api = Api(monkeypatch)
-    db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, json.dumps({"owner": "other", "until": 9e12}))
+    started = time.time() - 120
+    until = started + publisher.SHORT_LEASE_SECONDS
+    db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, json.dumps({"owner": "other", "started": started,
+                                                                   "until": until}))
     handler = _handler(db, _coordinator(db, tmp_path))
     text, _ = handler("shfind", db.run_key(RUN))
-    assert "Already in progress" in text and api.gets == []
+    assert (f"An action on this Short started at {show(started, '%H:%M %Z')} and has not finished; try again after "
+            f"{show(until, '%H:%M %Z')}. Nothing was sent.") in text
+    assert "is running" not in text and api.gets == []
     db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, json.dumps({"owner": "other", "until": 1.0}))   # expired
     text, _ = handler("shfind", db.run_key(RUN))
     assert "YouTube Short not found" in text
@@ -614,3 +624,186 @@ def test_published_bookkeeping_is_once_only(db, short, monkeypatch, tmp_path):
     with db._conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM content_ledger WHERE run_id = ? AND platform = 'youtube-short'",
                             (RUN,)).fetchone()[0] == 1
+
+
+# ------------------------------------------------------------------ review round 2 (N1-N4, L-a, L-b, L-c)
+def _raw(code, text):
+    return SimpleNamespace(status_code=code, json=lambda: (_ for _ in ()).throw(ValueError("not json")), text=text)
+
+
+ERROR_PAGES = {"502 page": lambda: _raw(502, "<html>Bad gateway</html>"),
+               "429": lambda: Api._answer(429, {"success": False, "message": "Too many requests"}),
+               "500": lambda: Api._answer(500, {"success": False, "error": "internal"})}
+
+
+def _failing_for(api, monkeypatch, rid, page):
+    get = api.get
+
+    def failing(url, headers=None, params=None, timeout=None):
+        if (params or {}).get("request_id") == rid:
+            return page()
+        return get(url, headers=headers, params=params, timeout=timeout)
+    monkeypatch.setattr(publisher.requests, "get", failing)
+
+
+@pytest.mark.parametrize("page", list(ERROR_PAGES))
+def test_an_error_page_while_the_original_still_uploads_withholds_not_there(db, short, monkeypatch, tmp_path, page):
+    """N1 (probe P1c): the original is still processing at Upload-Post, whose gateway answers an error page. That is
+    no answer: Not there is withheld, and the tap sends nothing (it made an upload under :2 before)."""
+    api = Api(monkeypatch, status={FIRST: {"status": "processing", "results": []}})
+    _failing_for(api, monkeypatch, FIRST, ERROR_PAGES[page])
+    coord = _coordinator(db, tmp_path)
+    text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
+    assert "not confirmed" in text and "could not be asked" in text
+    assert not any("shnot:" in (b.get("callback_data") or "") for b in _buttons(rows))
+    assert "Nothing was sent" in coord.repost_youtube_short(RUN) and api.posts == []
+
+
+@pytest.mark.parametrize("page", list(ERROR_PAGES))
+def test_an_error_page_at_the_tap_sends_nothing(db, short, monkeypatch, tmp_path, page):
+    """N1 (probe P1): the check screen read a failed original and offered Not there; at the tap Upload-Post answers
+    an error page. Nothing is uploaded or retried."""
+    api = Api(monkeypatch)
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    token = _not_there(rows)
+    _failing_for(api, monkeypatch, FIRST, ERROR_PAGES[page])
+    text, _ = handler(*token.split(":", 1))
+    assert "Nothing was sent" in text and api.posts == []
+    assert [s for s, _ in _shorts(db)] == ["unknown"]
+
+
+def test_an_error_answer_is_never_no_platform_result(db, short, monkeypatch, tmp_path):
+    """N1 (probe P1b): a 429 on every lookup is not "asked", not complete, and never root_empty."""
+    api = Api(monkeypatch)
+    _failing_for(api, monkeypatch, FIRST, ERROR_PAGES["429"])
+    found = _coordinator(db, tmp_path).publisher.find_short(RUN)
+    assert found["status"] == "not_found" and found["asked"] is False
+    assert found["complete"] is False and found["root_empty"] is False
+
+
+def test_the_documented_404_is_upload_posts_no_such_upload(db, short, monkeypatch, tmp_path):
+    """The status endpoint's documented "no such upload" (HTTP 404, status not_found) is an answer: the original
+    holds no platform result, so Not there goes straight to one fresh upload."""
+    api = Api(monkeypatch)
+    _failing_for(api, monkeypatch, FIRST, lambda: Api._answer(404, {
+        "request_id": FIRST, "status": "not_found", "message": "No upload request found with this ID"}))
+    coord = _coordinator(db, tmp_path)
+    found = coord.publisher.find_short(RUN)
+    assert found["root_empty"] is True and found["complete"] is True
+    handler = _handler(db, coord)
+    _, rows = handler("shfind", db.run_key(RUN))
+    handler(*_not_there(rows).split(":", 1))
+    assert api.posts == [("upload", FIRST + ":2")]
+
+
+def test_a_request_that_could_not_be_read_withholds_not_there(db, short, monkeypatch, tmp_path):
+    """N2 (probe P3): a failed retry R1 answers, the original's history and status both time out. The original, the
+    one Upload-Post retries, was never read: not complete, so Check again, never Not there."""
+    db.record_publication(short, RUN, "youtube-shorts", "failed",
+                          {"error": "quota", "request_id": "up-retry-2", "retry_of": FIRST})
+    api = Api(monkeypatch, status={"up-retry-2": {"status": "failed", "results": [
+        {"platform": "youtube", "success": False, "error": "quota"}]}})
+    get = api.get
+
+    def partial(url, headers=None, params=None, timeout=None):
+        if (params or {}).get("request_id") == FIRST:
+            raise publisher.requests.ConnectionError("reset")
+        return get(url, headers=headers, params=params, timeout=timeout)
+    monkeypatch.setattr(publisher.requests, "get", partial)
+    coord = _coordinator(db, tmp_path)
+    found = coord.publisher.find_short(RUN)
+    assert found["complete"] is False and "could not be asked about 1 of the 2 uploads" in found["note"]
+    text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
+    assert "🔎 Check again" in _offered(rows) and not any("shnot:" in (b.get("callback_data") or "")
+                                                          for b in _buttons(rows))
+    assert "Nothing was sent" in coord.repost_youtube_short(RUN) and api.posts == []
+
+
+def test_after_an_undo_following_a_retry_not_there_retries_the_original(db, short, monkeypatch, tmp_path):
+    """N3 (probe P4): the retry R1's row names its original; "It's on YouTube" and its Undo keep that, so the next Not
+    there retries the original upload, never R1."""
+    db.record_publication(short, RUN, "youtube-shorts", "unknown",
+                          {"error": "poll", "request_id": "up-retry-2", "retry_of": FIRST})
+    api = Api(monkeypatch, status={"up-retry-2": {"status": "failed", "results": [
+        {"platform": "youtube", "success": False, "error": "x"}]}},
+        retry=(200, {"success": True, "request_id": "up-retry-9"}))
+    coord = _coordinator(db, tmp_path)
+    handler = _handler(db, coord)
+    _, rows = handler("shlive", db.run_key(RUN))
+    assert _shorts(db)[-1][1]["retry_of"] == FIRST
+    handler(*_undo(rows).split(":", 1))
+    assert _shorts(db)[-1][1]["retry_of"] == FIRST and coord.publisher.short_root(RUN) == FIRST
+    _, rows = handler("shfind", db.run_key(RUN))
+    handler(*_not_there(rows).split(":", 1))
+    assert api.posts == [("retry", FIRST)]
+
+
+def test_the_root_follows_a_retry_id_back_to_its_original(db, short):
+    """N3: a row carrying a retry's id alone (written before rows kept retry_of) still leads to the original."""
+    db.record_publication(short, RUN, "youtube-shorts", "unknown",
+                          {"error": "poll", "request_id": "up-retry-2", "retry_of": FIRST})
+    db.record_publication(short, RUN, "youtube-shorts", "unknown", {"error": "x", "request_id": "up-retry-2"})
+    assert MetaPublisher(db=db, publishers=[]).short_root(RUN) == FIRST
+
+
+def test_a_failed_retry_is_told_in_the_rulings_words_and_the_next_check_lists_the_attempts(
+        db, short, monkeypatch, tmp_path):
+    """N4 (probe P5): Upload-Post's "failed" is not YouTube refusing it (17 Dec). The reply never says "not posted";
+    the next check screen lists each attempt sent, with its time in the operator's zone and Upload-Post's last word.
+    Not there is offered again (decision 2) and retries the original again."""
+    import re
+    api = Api(monkeypatch, retry=(200, {"success": True, "request_id": "up-retry-1"}),
+              upload_status={"status": "failed", "results": [{"platform": "youtube", "success": False,
+                                                              "error": "retryable"}]})
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    said, _ = handler(*_not_there(rows).split(":", 1))
+    assert "Upload-Post says its retry failed" in said and "look in YouTube Studio before you answer" in said
+    assert "not posted" not in said
+    api.retry = (200, {"success": True, "request_id": "up-retry-2"})
+    api.status[FIRST] = {"status": "failed", "results": [{"platform": "youtube", "success": False,
+                                                          "retried_in": {"request_id": "up-retry-1",
+                                                                         "success": False}}]}
+    text, rows = handler("shfind", db.run_key(RUN))
+    stamp = r"\d\d [A-Z][a-z]{2} \d\d:\d\d [A-Z]{2,5}"
+    assert re.search(rf"Sent twice: upload {stamp} \(unknown, retryable\); retry {stamp} \(failed\)\.", text), text
+    assert "That is not YouTube refusing it" in text
+    handler(*_not_there(rows).split(":", 1))
+    assert api.posts == [("retry", FIRST), ("retry", FIRST)]
+
+
+def test_a_refused_retry_says_nothing_was_sent(db, short, monkeypatch, tmp_path):
+    api = Api(monkeypatch, retry=(400, {"success": False, "error": "bad request"}))
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    said, _ = handler(*_not_there(rows).split(":", 1))
+    assert "Nothing was sent: Upload-Post refused the retry" in said and api.posts == [("retry", FIRST)]
+
+
+def test_the_lease_outlasts_the_longest_short_action():
+    """L-b (probe P6): lookup, upload, poll and its last read, with a margin; at least 2,100 s."""
+    longest = (publisher.LOOKUP_BUDGET + publisher.UPLOAD_TIMEOUT + publisher.UPLOAD_POLL_TIMEOUT
+               + publisher.STATUS_GET_TIMEOUT)
+    assert publisher.SHORT_LEASE_SECONDS >= max(2100.0, longest + 60)
+    assert UploadPostPublisher(api_key="k", user="u").poll_timeout == publisher.UPLOAD_POLL_TIMEOUT
+
+
+def test_an_undo_moves_the_posted_receipt_back_too(db, short, monkeypatch, tmp_path):
+    """L-c: "Every part it missed is now posted" (Info) never stands beside the Short's unconfirmed item."""
+    Api(monkeypatch)
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shlive", db.run_key(RUN))
+    notifications.post(db, notifications.INFO, f"posted:{RUN}", "Posted",
+                       "Every part it missed is now posted. Posting has its links.", run=RUN, replace=True)
+    handler(*_undo(rows).split(":", 1))
+    item = notifications.open_item(db, f"posted:{RUN}")
+    assert item["section"] == notifications.NEEDS and "unconfirmed again" in item["body"]
+
+
+def test_post_short_now_refuses_on_a_dry_run_service(db, short, monkeypatch, tmp_path):
+    """L-a: Post Short now refuses before any call, as every other Short action."""
+    monkeypatch.setattr(config, "BOT_RUNS_DRY", True, raising=False)
+    api = Api(monkeypatch)
+    assert "Nothing was asked or sent" in _coordinator(db, tmp_path).post_youtube_short(RUN)
+    assert api.gets == [] and api.posts == []

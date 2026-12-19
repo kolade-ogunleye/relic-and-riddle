@@ -156,6 +156,15 @@ and skipped no more than that baseline, as it does for the Linux shards. The lin
 gate lets both skip baselines shrink only. Shard 1 also runs the launcher
 adapter's tests and the Pester suites under pwsh and Windows PowerShell 5.1.
 
+Windows skips beyond Linux's: five `tests/test_real_state_guard.py` cases skip
+because Redirection Guard refuses the junction they make ("this session cannot
+follow a link it made"), as on the VM. The `[symlink]` case of
+`test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through` skips because an
+account that is no administrator cannot make a symbolic link, as on the VM. The
+rest are the same missing-data skips as on Linux. Until rc81's `src/retention.py`
+fix lands, the job fails on the same retention junction cases that stopped
+rc80's release check on the VM.
+
 What the job reproduces from production:
 
 - Python 3.11.9, run from a `.venv`, so `sys.executable` is the venv launcher.

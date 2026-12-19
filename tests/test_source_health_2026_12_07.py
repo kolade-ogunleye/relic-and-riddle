@@ -146,7 +146,9 @@ def test_one_fetch_asks_a_challenged_source_exactly_once(museum_http, challenge,
     # a run's line search keeps its wall-clock rest, an hour after a challenge: asking again restarts LoC's block
     assert museum_sources.cached_search("nazca lines aerial", ["nazca"], sources=("loc",)) == []
     rest = museum_sources._down_until["loc"] - museum_sources.time.monotonic()
-    assert museum_sources.DOWN_SECONDS < rest <= museum_sources.CHALLENGE_SECONDS
+    # (monotonic() + S) - monotonic() is S plus a rounding error when the clock has not ticked between the two
+    # reads (Windows' clock ticks every 15.6 ms; r3 Windows CI read 3600.0000000000005)
+    assert museum_sources.DOWN_SECONDS < rest <= museum_sources.CHALLENGE_SECONDS + 1e-6
 
 
 def test_a_failed_source_rests_for_the_whole_fetch_while_the_others_are_still_asked(museum_http, monkeypatch):

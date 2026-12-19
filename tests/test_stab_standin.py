@@ -23,6 +23,9 @@ from src.picture_coverage import KIND_OF_THING, NAMED_SUBJECT
 LINE = "Sunlight during the winter solstice illuminated the facade of the Holy of Holies from the."
 STORES = "Families kept their livestock and food supplies far below."
 SUBJECT = "The Ħal Saflieni Hypogeum"     # the topic's title (fit_to_lines' subject)
+DEEP = "Derinkuyu Underground City"
+# what the Hal line names beyond the topic's own name (scene_planner.line_names), recorded with the stand-in
+NAMES = ["facade", "holie", "holy", "illuminated", "solstice", "sunlight", "winter"]
 
 
 @pytest.fixture(autouse=True)
@@ -113,8 +116,8 @@ def beats_for(line: str, visual: str | None, n: int = 9, k: int = 6, seconds: fl
     return out
 
 
-def fit(tmp_path, pool, line, visual):
-    return scene_planner.fit_to_lines(beats_for(line, visual), list(pool[:9]), pool, SUBJECT,
+def fit(tmp_path, pool, line, visual, subject=SUBJECT):
+    return scene_planner.fit_to_lines(beats_for(line, visual), list(pool[:9]), pool, subject,
                                       work_dir=tmp_path / "run")
 
 
@@ -196,7 +199,7 @@ def test_hal_shape_with_no_photo_of_the_line_a_declared_general_view_stands_in(t
     # record says no view), or the model (context, no rights).
     assert out[6] == pool[PLAN]
     assert report["stand_in"] == [{"beat": 7, "from": pool[6].name, "to": pool[PLAN].name,
-                                   "instead_of": pool[5].name}]
+                                   "instead_of": pool[5].name, "names": NAMES}]
     assert report["held"] == [] and 7 not in report["fits"]
     assert {"beat": 7, "tier": "stand_in", "to": pool[PLAN].name, "cascade": True} in report["tiers"]
     [entry] = report["unshown"]
@@ -322,7 +325,7 @@ DEEP_CITY = [
 def test_a_kind_of_thing_line_gets_an_inside_view_of_the_site_never_a_detail(tmp_path, monkeypatch):
     pool = make_set(tmp_path / "topic", DEEP_CITY)
     looks(monkeypatch, STORES, set())
-    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING)
+    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING, DEEP)
     assert out[6] == pool[12]                       # the carved chamber: not the details, not the context booth
     assert report["stand_in"][0]["to"] == pool[12].name and report["unshown"][0]["fallback"] == "stand_in"
     assert scene_planner.reel_photo_coverage(out, [4.5] * 9)["ok"]
@@ -331,7 +334,7 @@ def test_a_kind_of_thing_line_gets_an_inside_view_of_the_site_never_a_detail(tmp
 def test_only_details_and_unread_photos_left_means_no_stand_in(tmp_path, monkeypatch):
     pool = make_set(tmp_path / "topic", DEEP_CITY[:12])
     looks(monkeypatch, STORES, set())
-    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING)
+    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING, DEEP)
     assert not report.get("stand_in") and report["held"][-1]["beat"] == 7
 
 
@@ -351,7 +354,7 @@ def test_a_photo_that_shows_the_line_comes_before_a_detail_crop(tmp_path, monkey
     monkeypatch.setattr(config, "DETAIL_CROP_MIN_WIDTH", 10)
     pool = make_set(tmp_path / "topic", DEEP_CITY, size=(300, 400))
     looks(monkeypatch, STORES, {pool[12].name})
-    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING)
+    out, report = fit(tmp_path, pool, STORES, KIND_OF_THING, DEEP)
     assert out[6] == pool[12] and 7 in report["fits"]
     assert report["swapped"][-1] == {"beat": 7, "from": pool[6].name, "to": pool[12].name, "wider": True}
     assert not [t for t in report["tiers"] if t["tier"] == "detail_crop"]
@@ -372,11 +375,12 @@ def test_the_declaration_reaches_the_judge_for_the_declared_beat_only():
     assert video_qa.STAND_IN_PREFIX in video_qa.SYSTEM
 
 
-def _coverage(tier: str, planned: str | None, beats=(7,)) -> dict:
+def _coverage(tier: str, planned: str | None, beats=(7,), names=NAMES) -> dict:
     rows = [{"beat": i, "seconds": 4.5, "tier": "exact", "cascade": False, "planned_visual": None}
             for i in range(1, 13)]
     for b in beats:
-        rows[b - 1] = {"beat": b, "seconds": 4.5, "tier": tier, "cascade": tier != "exact", "planned_visual": planned}
+        rows[b - 1] = {"beat": b, "seconds": 4.5, "tier": tier, "cascade": tier != "exact", "planned_visual": planned,
+                       **({"stand_in_names": names} if tier == "stand_in" and names is not None else {})}
     return {"beats": rows}
 
 
@@ -384,11 +388,27 @@ def _graded(issue: str, coverage: dict, beat: int = 7, severity: str = "major") 
     return video_qa.coverage_severity([{"beat": beat, "severity": severity, "issue": issue}], coverage)[0]
 
 
-def test_a_declared_stand_in_the_judge_marks_as_only_that_gap_is_a_warning():
-    for issue in (f"{video_qa.STAND_IN_PREFIX} the entrance building, not the Holy of Holies facade.",
-                  f"{video_qa.STAND_IN_PREFIX} shows the site plan rather than the Holy of Holies facade."):
-        row = _graded(issue, _coverage("stand_in", NAMED_SUBJECT))
-        assert row["severity"] == "info" and row["warning"] is True and row["tier"] == "stand_in", issue
+GAP = f"{video_qa.STAND_IN_PREFIX} a site plan of the hypogeum's three levels, a general view."
+
+
+def test_a_declared_stand_in_the_judge_marks_as_only_what_it_shows_is_a_warning():
+    row = _graded(GAP, _coverage("stand_in", NAMED_SUBJECT))
+    assert row["severity"] == "info" and row["warning"] is True and row["tier"] == "stand_in"
+    # no names recorded with the stand-in (an older record): nothing to check the finding against, so it blocks
+    assert _graded(GAP, _coverage("stand_in", NAMED_SUBJECT, names=None))["severity"] == "major"
+
+
+@pytest.mark.parametrize("issue", [
+    # M2 (2026-12-18 ruling): a marked finding that compares or names what the line names still blocks
+    f"{video_qa.STAND_IN_PREFIX} a general view; a viewer might think this is the Monkey.",
+    f"{video_qa.STAND_IN_PREFIX} a general view of the plain rather than the Monkey.",
+    f"{video_qa.STAND_IN_PREFIX} a frontal view of a colossus, not the southern colossus.",
+    f"{video_qa.STAND_IN_PREFIX} a general view of the site; the line is about the winter solstice.",
+    f"{video_qa.STAND_IN_PREFIX} a site plan with a printed legend.",
+    f"{video_qa.STAND_IN_PREFIX} a general view, its label in German.",
+])
+def test_a_marked_finding_that_compares_names_or_sees_text_still_blocks(issue):
+    assert _graded(issue, _coverage("stand_in", NAMED_SUBJECT))["severity"] == "major"
 
 
 @pytest.mark.parametrize("issue", [
@@ -423,9 +443,6 @@ def test_undeclared_beats_are_graded_as_before():
     assert _graded(MODEL_RATHER, _coverage("stand_in", NAMED_SUBJECT), severity="critical")["severity"] == "critical"
 
 
-GAP = f"{video_qa.STAND_IN_PREFIX} shows the site plan rather than the Holy of Holies facade."
-
-
 def test_the_downgrade_cap_holds_for_stand_ins():
     rows = video_qa.coverage_severity([{"beat": b, "severity": "major", "issue": GAP} for b in (3, 5, 7)],
                                       _coverage("stand_in", NAMED_SUBJECT, beats=(3, 5, 7)))
@@ -434,9 +451,11 @@ def test_the_downgrade_cap_holds_for_stand_ins():
 
 def test_a_stand_in_the_judge_marks_as_only_that_gap_is_not_withdrawn_from_the_re_plan(tmp_path):
     scenes = [tmp_path / f"{i:02d}_commons.jpg" for i in range(1, 10)]
-    fit_report = {"stand_in": [{"beat": 7, "to": "07_commons.jpg"}]}
+    fit_report = {"stand_in": [{"beat": 7, "to": "07_commons.jpg", "names": NAMES}]}
     finding = lambda beat, text: SimpleNamespace(beat=beat, issue=text)   # noqa: E731
     assert scene_planner.declared_stand_ins(fit_report, [finding(7, GAP)], scenes) == {7}
+    assert scene_planner.declared_stand_ins({"stand_in": [{"beat": 7, "to": "07_commons.jpg"}]},
+                                            [finding(7, GAP)], scenes) == set()     # no names recorded
     assert scene_planner.declared_stand_ins(fit_report, [finding(7, GAP), finding(7, TEXT_PANEL)], scenes) == set()
     assert scene_planner.declared_stand_ins(fit_report, [finding(7, MODEL_RATHER)], scenes) == set()
     assert scene_planner.declared_stand_ins(fit_report, [finding(5, GAP)], scenes) == set()
@@ -446,9 +465,9 @@ def test_a_stand_in_the_judge_marks_as_only_that_gap_is_not_withdrawn_from_the_r
 def test_a_stand_in_counts_only_while_its_beat_still_shows_it_after_a_remap(tmp_path):
     """A hold or re-plan renumbers the beats and may put another picture where the stand-in was: the judge is told and
     the withdrawal guard spares only a beat that still shows it (on fff5c5f6 any row's beat number was taken)."""
-    report = {"stand_in": [{"beat": 3, "to": "x.jpg"}], "unshown": [], "tiers": []}
+    report = {"stand_in": [{"beat": 3, "to": "x.jpg", "names": NAMES}], "unshown": [], "tiers": []}
     moved = scene_planner.remap_beats(report, [0, 1, 1, 2])
-    assert moved["stand_in"] == [{"beat": 2, "to": "x.jpg"}]
+    assert moved["stand_in"] == [{"beat": 2, "to": "x.jpg", "names": NAMES}]
     assert scene_planner.stand_in_beats(moved, [tmp_path / "a.jpg", tmp_path / "x.jpg", tmp_path / "c.jpg"]) == {2}
     replaced = [tmp_path / "a.jpg", tmp_path / "y.jpg", tmp_path / "c.jpg"]
     assert scene_planner.stand_in_beats(moved, replaced) == set()
@@ -489,3 +508,95 @@ def test_fruitless_beats_never_leave_a_later_beat_unjudged(tmp_path, monkeypatch
         assert (paths[k].name, beats[k]["text"]) in asked, k + 1
     if found:
         assert report["fits"] == list(range(5, 13)) and not report["stopped"]
+
+
+# ------------------------------------------------------------------ the repair loop (M4)
+def test_a_graded_stand_in_sends_no_gap_to_the_repair_loop(tmp_path):
+    """A declared stand-in the check graded as one is no gap: no gap search, withdrawal or re-plan for it. Any other
+    finding, and every finding on an undeclared beat, reaches the loop as before."""
+    from src import beat_images
+    from src.models import QAIssue, QAReport
+    scenes = [tmp_path / f"{i:02d}_commons.jpg" for i in range(1, 10)]
+    fit_report = {"stand_in": [{"beat": 7, "to": "07_commons.jpg", "names": NAMES}]}
+    wrong = "The picture shows a modern car park instead of the burial chamber the narration describes."
+    qa = QAReport(summary="", issues=[QAIssue(beat=7, severity="major", issue=GAP),
+                                      QAIssue(beat=4, severity="major", issue=wrong)])
+    fixed = scene_planner.without_declared(qa, fit_report, scenes)
+    assert beat_images.mismatched_beats(fixed) == [4] and "Beat 7" not in beat_images.picture_issues(fixed)
+    assert len(qa.issues) == 2                                             # the card and the release gate keep it
+    blocked = QAReport(summary="", issues=[QAIssue(beat=7, severity="major", issue=MODEL_RATHER)])
+    assert scene_planner.without_declared(blocked, fit_report, scenes) == blocked
+    assert scene_planner.without_declared(qa, {}, scenes) == qa            # nothing declared: exactly as before
+    assert scene_planner.without_declared(None, fit_report, scenes) is None
+
+
+# ------------------------------------------------------------------ 2026-12-18 rulings on candidates
+def test_a_stand_in_never_has_text_its_record_mentions(tmp_path, monkeypatch):
+    """M1: a stand-in gets no look, so a plan whose archive description says it carries a legend is never one."""
+    records = [r if i != PLAN else (r[0], r[1], r[2], r[3]) for i, r in enumerate(HYPOGEUM)]
+    pool = make_set(tmp_path / "topic", records)
+    credits = json.loads((pool[0].parent / "credits.json").read_text(encoding="utf-8"))
+    credits["images"][PLAN]["description"] = "Plan des Hypogaeums von Hal Saflieni (deutsche Legende)"
+    (pool[0].parent / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    scene_planner._folder_credits.cache_clear()
+    looks(monkeypatch, LINE, set())
+    out, report = fit(tmp_path, pool, LINE, NAMED_SUBJECT)
+    assert not report.get("stand_in") and report["held"][-1]["beat"] == 7     # held: the gate decides
+
+
+@pytest.mark.parametrize("line", [
+    "The carved doorway of the Holy of Holies mimics a temple front.",
+    "Its porch faces the rising sun.",
+])
+@pytest.mark.parametrize("visual", [NAMED_SUBJECT, KIND_OF_THING])
+def test_a_line_naming_a_front_never_takes_another_front(tmp_path, visual, line):
+    pool = make_set(tmp_path / "topic", [("Hero.jpg", "Hero.", "yes", True), HYPOGEUM[ENTRANCE][:2] + ("yes", True)])
+    assert scene_planner._stand_in(1, line, [pool[0], pool[0]], pool[1:], [], visual, None, SUBJECT) is None
+    other = "The rock was cut by hand over many generations."
+    if visual == NAMED_SUBJECT:     # the same view is a stand-in for a line that names no front
+        assert scene_planner._stand_in(1, other, [pool[0], pool[0]], pool[1:], [], visual, None, SUBJECT) == pool[1]
+
+
+def test_a_hyphenated_word_names_its_parts(tmp_path):
+    """"Pillar 43" refuses "T-pillars" views (Göbekli 01/05) and keeps the aerial layout."""
+    pool, got = _named_stand_in(tmp_path, GOBEKLI[:1] + GOBEKLI[2:], "Pillar 43, the Vulture Stone, shows a vulture "
+                                "holding a disc.", "Göbekli Tepe Enclosure D")
+    assert got == pool[2]
+
+
+ROMAN_SET = [("Pantheon, Roma, LZ, IT.jpg",
+              "Exterior view of the Pantheon in Rome, though tourists in the foreground are prominent.", "yes", True),
+             ("Rome-Pantheon-Interieur1.jpg",
+              "Wide view of the Pantheon interior showing the walls and the springing concrete dome.", "yes", True)]
+GOL_SET = [("Interior of Gol Gumbaz building in Vijaypura, Karnataka 04.jpg",
+            "Wide interior view of the tomb chamber and interlocking vaulting arches", "yes", True)]
+
+
+def test_a_kind_of_thing_line_never_gets_a_different_named_structure(tmp_path):
+    """M3: a harbour line of Roman concrete (a topic that is not one site) never takes the Pantheon; a topic's own
+    site views, where a title only says where it was taken, still stand in."""
+    pool = make_set(tmp_path / "rome", [("Hero.jpg", "Hero.", "yes", True)] + ROMAN_SET)
+    line = "Roman harbour piers have stood in seawater for two thousand years."
+    assert scene_planner._stand_in(1, line, [pool[0], pool[0]], pool[1:], [], KIND_OF_THING, None,
+                                   "The Mystery of Roman Self-Healing Concrete") is None
+    pool = make_set(tmp_path / "gol", [("Hero.jpg", "Hero.", "yes", True)] + GOL_SET)
+    assert scene_planner._stand_in(1, "Sound carries around the gallery.", [pool[0], pool[0]], pool[1:], [],
+                                   KIND_OF_THING, None, "The Whispering Gallery of Gol Gumbaz") == pool[1]
+
+
+@pytest.mark.parametrize("n, k", [(10, 2), (11, 2), (11, 4), (13, 6)])
+def test_an_early_beat_still_finds_the_photo_that_shows_its_line_in_a_long_reel(tmp_path, monkeypatch, n, k):
+    """N1 (review, 2026-12-18): c5176c55 kept 1 + swaps looks for every later photo beat, so in a 10-13 beat Reel an
+    early beat's search never asked about the photo that shows its line (held, the gate stopped the run; or Hal's
+    plan stood in) with half the run's looks unspent. One look per later beat (08b5e5be) and `swaps` in all."""
+    records = [(f"Site photo {i + 1}.jpg", "A carved chamber inside the site.", "yes", True) for i in range(n + 8)]
+    pool = make_set(tmp_path / "topic", records)
+    line = "The engineers tuned the gallery deliberately."
+    beats = [{"start": 4.5 * i, "end": 4.5 * (i + 1), "text": f"Line for beat {i + 1} about the dome."}
+             for i in range(n)]
+    beats[k] = {**beats[k], "text": line, "visual": KIND_OF_THING}
+    shower = pool[n + 3 + 2]                       # past the first `swaps` unused photos
+    looks(monkeypatch, line, {shower.name})
+    out, report = scene_planner.fit_to_lines(beats, list(pool[:n]), pool, "the site", work_dir=tmp_path / "run")
+    assert out[k] == shower and k + 1 in report["fits"] and not report.get("stand_in")
+    assert set(range(2, n + 1)) <= set(report["fits"])          # every later beat judged

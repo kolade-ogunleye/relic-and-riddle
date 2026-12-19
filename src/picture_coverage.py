@@ -506,6 +506,11 @@ def coverage(beats: list[dict[str, Any]], scenes: list[Path], fit: dict[str, Any
             row["illustration_skipped"] = passed_over[i]
         if i in unshown_refs:
             row["references_not_shown"] = unshown_refs[i]
+        if tier == STAND_IN:   # what its line names, for the video check's grading (video_qa.stand_in_gap)
+            said = next((r.get("names") for r in fit.get("stand_in") or [] if isinstance(r, dict)
+                         and r.get("beat") == i and r.get("to") == name and isinstance(r.get("names"), list)), None)
+            if said is not None:
+                row["stand_in_names"] = list(said)
         out.append(row)
     return out
 

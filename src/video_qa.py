@@ -53,9 +53,10 @@ upside-down or mirrored picture, a placard, label or printed text in the picture
 watermarks and glitches.
 A beat marked as a declared stand-in is a general view of the documentary's own site or subject, put there because no
 photo shows what its line names, and the review card says so. If its only problem is that it does not show the very
-thing the line names, begin that issue with "Declared stand-in:". Report as usual, without those words, a picture of a
-different place or object, one a viewer could take for the very thing the line names, text in the picture, a defect
-or a repeat.
+thing the line names, write that issue as "Declared stand-in:" followed only by what the picture shows (for example
+"Declared stand-in: a general view of the site."), without naming what the line names or comparing the two. Report as
+usual, without those words, a picture of a different place or object, one a viewer could take for the very thing the
+line names, text in the picture, a defect or a repeat.
 If everything is fine, return no issues."""
 
 
@@ -306,7 +307,11 @@ _WRONG_SUBJECT = re.compile(
 _STAND_IN_BLOCK = re.compile(
     "(" + _WRONG_NAMED + r"|mistak\w*\s+for|tak(e|es|en|ing)\b[^.;]{0,40}?\bfor\b|pass(es|ed)?\s+(off\s+)?(as|for)|"
     r"confus\w*\s+with|looks? like (the|it is)|appears?\s+to\s+be|resembl\w*|present\w*\b[^.;]{0,40}?\bas\b|"
-    r"\btext\b)", re.IGNORECASE)
+    r"\btexts?\b|legende?s?|labels?|captions?|lettering)", re.IGNORECASE)
+# A marked finding that compares the picture with something else or says what it is not still blocks, however it is
+# phrased: "rather than the Monkey", "not the southern colossus", "a viewer might think", "could be taken for".
+_STAND_IN_CLAIM = re.compile(r"\bnot\b|n't\b|\bnor\b|\bmight\b|\bthink\b|\bthought\b|rather than|instead of|"
+                             r"\btaken?\b|\bmistak\w*", re.IGNORECASE)
 _STAND_IN_REPEAT = re.compile(r"\bcontinu\w*\s+(to\s+)?show|\bfrom beat\s*\d+|"
                               r"\b(previous|earlier|prior|preceding) beat", re.IGNORECASE)
 STAND_IN_PREFIX = "Declared stand-in:"
@@ -324,38 +329,42 @@ def coverage_warning(issue: str) -> bool:
     return bool(_NOT_SHOWN.search(text) and not _WRONG_SUBJECT.search(text) and not _PICTURE_DEFECT.search(text))
 
 
-def stand_in_gap(issue: str) -> bool:
-    """True when a finding on a declared stand-in says only that it does not show the very thing its line names: only
-    one the judge marked so (STAND_IN_PREFIX, as the prompt asks), and never one that also names a wrong or invented
-    subject, a picture that could be taken for the thing named, any text or defect of the picture, or a repeat. A
-    finding without the prefix ("shows a model of the Antikythera Mechanism rather than a medieval clock") is the
-    judge's own and blocks as on any beat; a judge that never uses the prefix leaves every stand-in to block. Used only
-    for beats the plan declared (tier STAND_IN)."""
+def stand_in_gap(issue: str, names: list[str] | None) -> bool:
+    """True when a finding on a declared stand-in says only what the general view shows, as the prompt asks: marked
+    STAND_IN_PREFIX, naming none of `names` (what its line names beyond the topic's own name, recorded with the
+    stand-in: scene_planner.line_names), saying nothing of what the picture is not or might be taken for
+    (_STAND_IN_CLAIM), and no wrong or invented subject, text, defect or repeat. A finding without the prefix ("shows a
+    model of the Antikythera Mechanism rather than a medieval clock") is the judge's own and blocks as on any beat; a
+    judge that never uses the prefix, or a stand-in with no recorded names (None), leaves every finding to block. Used
+    only for beats the plan declared (tier STAND_IN)."""
     from .beat_images import repeat_finding
+    from .scene_planner import _same_word, _words
     text = " ".join(str(issue or "").split())
-    if not text.lower().startswith(STAND_IN_PREFIX.lower()):
+    if names is None or not text.lower().startswith(STAND_IN_PREFIX.lower()):
         return False
-    return not (_STAND_IN_BLOCK.search(text) or _PICTURE_DEFECT.search(text) or repeat_finding(text)
-                or _STAND_IN_REPEAT.search(text))
+    if any(_same_word(w, n) for w in _words(text) for n in names):
+        return False
+    return not (_STAND_IN_BLOCK.search(text) or _STAND_IN_CLAIM.search(text) or _PICTURE_DEFECT.search(text)
+                or repeat_finding(text) or _STAND_IN_REPEAT.search(text))
 
 
 COVERAGE_CEILING_BEATS = 2       # more downgraded beats than this, and they all block again
 COVERAGE_CEILING_SHARE = 0.25    # or more than this share of the runtime
 
 
-def _downgradable(row: dict[str, Any], tier: str, planned: str | None) -> bool:
+def _downgradable(row: dict[str, Any], tier: str, planned: str | None, names: list[str] | None = None) -> bool:
     """Whether a finding on a cascade-filled beat may become a warning (2026-11-02, QA lead): never a critical one;
     never on the illustration tier (a generated picture that still does not show its line failed to generate);
-    on a declared stand-in only a finding that it does not show the thing named (stand_in_gap: the declaration
-    reached the judge, review_render); on a named-subject line only when a detail crop or archive film of the same
-    subject filled it; and only a finding that says the very thing named is not shown (coverage_warning)."""
+    on a declared stand-in only a finding that says only what the general view shows (stand_in_gap, with `names`
+    the coverage row's stand_in_names: the declaration reached the judge, review_render); on a named-subject line
+    only when a detail crop or archive film of the same subject filled it; and only a finding that says the very thing named is not shown (coverage_warning)."""
     from . import picture_coverage as pc
     if row.get("severity") not in ("minor", "major"):
         return False
     if tier == pc.RECONSTRUCTION:
         return False
     if tier == pc.STAND_IN:
-        return stand_in_gap(str(row.get("issue") or ""))
+        return stand_in_gap(str(row.get("issue") or ""), names)
     if planned == pc.NAMED_SUBJECT and tier not in (pc.DETAIL_CROP, pc.ARCHIVE_FILM):
         return False
     return coverage_warning(str(row.get("issue") or ""))
@@ -387,7 +396,8 @@ def coverage_severity(issues: list[dict[str, Any]], coverage: dict[str, Any] | N
             continue
         beat = row.get("beat") if isinstance(row.get("beat"), int) else None
         tier = lower.get(beat) if beat is not None else None
-        if tier and _downgradable(row, tier, (meta.get(beat) or {}).get("planned_visual")):
+        info = meta.get(beat) or {}
+        if tier and _downgradable(row, tier, info.get("planned_visual"), info.get("stand_in_names")):
             row = {**row, "severity": "info", "warning": True, "was": row["severity"], "tier": tier,
                    "issue": COVERAGE_WARNING.format(tier=tier.replace("_", " ")) + str(row.get("issue") or "")}
             downgraded.add(beat)

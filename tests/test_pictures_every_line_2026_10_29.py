@@ -318,9 +318,10 @@ def _beats(*lines):
 def test_an_unrelated_pick_gives_way_to_a_related_shot_from_what_is_known(fit):
     p = fit.p
     # Stand-in lane (2026-12-18): step 1 now asks about every unused photo while the run has looks to spare; here the
-    # last one is kept for beat 4, so the stable is not asked about and the related tier reads what is known (with a
-    # look to spare, the stable is asked first, and a photo a look judged wrong is never the related one, as below).
-    beats = _beats(HOOK, SHAFT, STORES, SHAFT)
+    # last one is kept for beat 4 (its own line, not yet judged), so the stable is not asked about and the related tier
+    # reads what is known (with a look to spare, the stable is asked first, and a photo a look judged wrong is never
+    # the related one, as below).
+    beats = _beats(HOOK, SHAFT, STORES, "Its shafts reach down eight levels.")
     out, report = scene_planner.fit_to_lines(beats, [p("hook.jpg"), p("shaft.jpg"), p("panel.jpg"), p("shaft.jpg")],
                                              [p(n) for n in ("hook.jpg", "shaft.jpg", "panel.jpg", "rock.jpg", "stable.jpg")],
                                              "A rock-cut city", swaps=1, max_calls=4)

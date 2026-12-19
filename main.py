@@ -4989,8 +4989,11 @@ class PipelineCoordinator:
                 qa_pool.shutdown(wait=True)
             timer.record(f"qa_attempt{attempt}", time.perf_counter() - t0)
             # Self-healing: picture mismatches from the video check and the audit's repairable scene
-            # defects go back to the scene planner for up to two corrected renders (three passes).
-            feedback = "\n".join(f for f in (beat_images.picture_issues(qa),
+            # defects go back to the scene planner for up to two corrected renders (three passes). A declared
+            # stand-in the check graded as one is no gap to repair (src/scene_planner.without_declared).
+            from src.scene_planner import without_declared
+            fix_qa = without_declared(qa, fit_report, scenes)
+            feedback = "\n".join(f for f in (beat_images.picture_issues(fix_qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:
                 break
@@ -4999,20 +5002,20 @@ class PipelineCoordinator:
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
             # one of our graphics goes to the re-plan like a photo's; the planner locks a graphic to the beat that names
             # it, so the re-plan may leave that span as it was (then D-16b withdraws a graphic with a major finding).
-            repair_spans = graphic_repair.flags(beat_images.picture_findings(qa), planned, durations)
+            repair_spans = graphic_repair.flags(beat_images.picture_findings(fix_qa), planned, durations)
             repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence, relevance and privacy steps as the first search).
-            gaps = beat_images.mismatched_beats(qa)
+            gaps = beat_images.mismatched_beats(fix_qa)
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
-            from src.scene_planner import declared_stand_ins, original_beats, renumber_feedback, withdrawals
+            from src.scene_planner import original_beats, renumber_feedback, withdrawals
             feedback = renumber_feedback(feedback, where, origin)
             if gaps:
                 gap_paths, gap_credits = beat_images.source_gaps(
                     beats, gaps, topic, run_dir / "beat_images", seen={c.get("title") for c in beat_credits},
-                    notes=beat_images.picture_issues(qa))
+                    notes=beat_images.picture_issues(fix_qa))
                 for cred, safe in zip(gap_credits, privacy.anonymize_all([prepared_still(p) for p in gap_paths])):
                     cred["upscaled"] = str(safe)
                 lines_of = original_beats([c["beat"] for c in gap_credits], where, origin)
@@ -5029,16 +5032,14 @@ class PipelineCoordinator:
             # car", the re-plan moved the car to beat 6 (Nazca, 2026-10-25). Never for a finding that a picture
             # repeats (it was right where first used: Nazca, 2026-10-28), and only while 3 distinct stills stay,
             # counted with the photos the gap search just found.
-            # A declared stand-in said only not to show the very thing named stays offered: that is what it declares.
-            standing = declared_stand_ins(fit_report, beat_images.picture_findings(qa), shown_scenes)
-            flagged = withdrawals(planned, [b for b in beat_images.wrong_subject_beats(qa) if b not in standing],
-                                  candidates)
+            # A declared stand-in graded as one stays offered (fix_qa): that is what it declares.
+            flagged = withdrawals(planned, beat_images.wrong_subject_beats(fix_qa), candidates)
             if flagged:
                 candidates = [c for c in candidates if c not in flagged]
                 feedback += "\nThe picture(s) flagged above are no longer offered; choose among the others."
                 payload["self_healing_actions"][-1]["withdrawn"] = sorted({Path(f).name for f in flagged})
             # Hard-pin verified beats that fit their line, were not flagged by QA, and are not gap beats
-            wrong_beats = set(beat_images.wrong_subject_beats(qa)) | set(gaps or [])
+            wrong_beats = set(beat_images.wrong_subject_beats(fix_qa)) | set(gaps or [])
             fit_mismatches = set(fit_report.get("mismatches", [])) if hasattr(fit_report, "get") else set()
             disqualified_beats = wrong_beats | fit_mismatches
             if planned:

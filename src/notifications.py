@@ -294,11 +294,18 @@ def _retain(conn, now: float) -> None:
 
 
 def pending_pushes(db) -> list[dict[str, Any]]:
-    """Open items waiting for their push alert."""
+    """Open items waiting for their push alert. An item a newer run replaced (replaced_runs) never rings: its alert
+    is cleared, so it does not ring either if it comes back."""
     ensure(db)
     with db._conn() as conn:
         rows = conn.execute("SELECT * FROM notifications WHERE push_pending = 1 AND state = 'open' ORDER BY id").fetchall()
-    return [_row(r) for r in rows]
+    items = [_row(r) for r in rows]
+    gone = replaced_runs(db, [i.get("run_id") for i in items if i["section"] == NEEDS])
+    quiet = [i["id"] for i in items if i["section"] == NEEDS and str(i.get("run_id") or "") in gone]
+    if quiet:
+        with db._conn() as conn:
+            conn.executemany("UPDATE notifications SET push_pending = 0 WHERE id = ?", [(i,) for i in quiet])
+    return [i for i in items if i["id"] not in quiet]
 
 
 def clear_pushes(db, ids: Sequence[int]) -> None:
@@ -726,6 +733,49 @@ def refusal(item: dict[str, Any], slots: dict[str, float], now: float) -> str:
     if slot and not item.get("due_at"):
         return f"Its run is booked for {due_text(slot, now, short=True)}: it stays in Needs you."
     return "It has a deadline: it stays in Needs you."
+
+
+USABLE_RUNS = ("pending_approval", "approved", "scheduled", "publishing", "published", "publish_unknown")
+
+
+def usable_run_states() -> tuple[str, ...]:
+    """The run statuses (src/db.py) in which a newer run of a topic replaces an older run's items: waiting for review,
+    approved, booked, posting, posted or its outcome unknown. A dry run's "simulated" counts off production only
+    (production has no dry run). Failed, rejected, regenerate, timeout, cancelled and producing never replace."""
+    from . import config
+    return USABLE_RUNS + (() if config.RELIC_ENVIRONMENT == "production" else ("simulated",))
+
+
+def replaced_runs(db, run_ids) -> dict[str, str]:
+    """{run_id: the newest newer run of the same topic in a usable state} for each of `run_ids` some newer run
+    replaced (operator rule, 2026-12-19). Read live from the runs table at each draw, as the slots are, so nothing is
+    stored: once that newer run fails, is rejected or cancelled, the older run is not replaced any more and its item
+    is back in Needs you. Empty for no run ids, or when the runs cannot be read."""
+    ids = sorted({str(r) for r in run_ids if r})
+    if not ids:
+        return {}
+    states = usable_run_states()
+    out: dict[str, str] = {}
+    try:
+        with db._conn() as conn:
+            for k in range(0, len(ids), 500):
+                chunk = ids[k:k + 500]
+                rows = conn.execute(
+                    "SELECT o.run_id, (SELECT n.run_id FROM runs n WHERE n.topic_id = o.topic_id AND n.created_at > "
+                    f"o.created_at AND n.status IN ({','.join('?' * len(states))}) ORDER BY n.created_at DESC, "
+                    f"n.run_id DESC LIMIT 1) FROM runs o WHERE o.run_id IN ({','.join('?' * len(chunk))})",
+                    (*states, *chunk)).fetchall()
+                out.update({str(a): str(b) for a, b in rows if b})
+    except sqlite3.Error:
+        return {}
+    return out
+
+
+def _run_number(db, run_id: str) -> str:
+    try:
+        return str(db.run_key(run_id))
+    except Exception:  # noqa: BLE001 - a run with no number shows its id
+        return str(run_id)
 
 
 def upcoming_slots(db) -> dict[str, float]:
@@ -1296,6 +1346,8 @@ def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None
     how many it holds: "(3)"."""
     now = time.time() if now is None else now
     first = entry[0]
+    if first.get("replaced_by"):
+        return replaced_line(n, first)
     due = first.get("due_at")
     icon = DUE_MARK if due else first.get("emoji") or ""
     lead = f"{n}. " + (f"{icon} " if icon else "")
@@ -1320,6 +1372,28 @@ def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None
     else:
         text = _fit(room, [title], [title])
     return html.escape(lead + text + tail)
+
+
+def replaced_line(n: Any, item: dict[str, Any]) -> str:
+    """An Info line for an item a newer run replaced: "<title> · replaced by run <N>" where it fits whole; else its
+    subject with it or with the shorter "→ run <N>": whole, then cut at words to two content words, then to one (never
+    the title cut: every timeout has the same one); within LIST_LINE units."""
+    lead = f"{n}. " + (f"{item['emoji']} " if item.get("emoji") else "")
+    width = LIST_LINE - tg_len(lead)
+    said, short = f" · replaced by run {item['replaced_by']}", f" · → run {item['replaced_by']}"
+    title, subject = " ".join(str(item["title"]).split()), " ".join(str(item.get("subject") or "").split())
+    if tg_len(title + said) <= width:
+        return html.escape(lead + title + said)
+    for name, rest, least in ((subject, said, 9), (subject, short, 9), (subject, said, 2), (subject, short, 2),
+                              (subject, said, 1), (subject, short, 1), (title, short, 1)):
+        if not name:   # least 9: the subject whole; then cut to two words at least, then to one
+            continue
+        if tg_len(name + rest) <= width:
+            return html.escape(lead + name + rest)
+        cut = words_within(name, lambda t, rest=rest: tg_len(t + rest) <= width, least=least) if least < 9 else ""
+        if cut:
+            return html.escape(lead + cut + rest)
+    return html.escape(lead + said[3:])
 
 
 def circled(k: int) -> str:
@@ -1425,32 +1499,36 @@ def shown_items(db) -> list[dict[str, Any]]:
 
 
 def needs_count(db, now: float | None = None) -> int:
-    """Open Needs-you items not parked by Later: the panel's "N need you", the push alert's count, and the count that,
-    when it rises, brings the panel back to the top. A timed item (a deadline, a booked slot it blocks, the reviews
-    condition) is never parked (H2)."""
+    """Open Needs-you items not parked by Later and not replaced by a newer run of their topic: the panel's "N need
+    you", the push alert's count, and the count that, when it rises, brings the panel back to the top. The same test
+    the panel draws with (is_parked, replaced_runs), so the header, the alert and the pin always agree. A timed item
+    (a deadline, a booked slot it blocks, the reviews condition) is never parked (H2)."""
     ensure(db)
     now = time.time() if now is None else now
-    base = ("SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs' AND (parked_until IS NULL "
-            "OR parked_until <= ? OR due_at IS NOT NULL OR slot_at IS NOT NULL OR dedupe_key = ?")
-    with db._conn() as conn:
-        try:
-            return conn.execute(base + " OR run_id IN (SELECT run_id FROM scheduled_posts WHERE status IN "
-                                       "('pending', 'waiting') AND due_at IS NOT NULL))",
-                                (now, REVIEWS_KEY)).fetchone()[0]
-        except sqlite3.Error:   # no bookings to read: the slots then do not count
-            return conn.execute(base + ")", (now, REVIEWS_KEY)).fetchone()[0]
+    items = [i for i in open_items(db) if i["section"] == NEEDS]
+    if not items:
+        return 0
+    slots = upcoming_slots(db)
+    gone = replaced_runs(db, [i.get("run_id") for i in items])
+    return sum(1 for i in items if not is_parked(i, now, slots) and str(i.get("run_id") or "") not in gone)
 
 
 def panel_items(db, now: float, items: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The open items as the panel sorts them: Needs you in its order (rank) and as entries (groups merged), the
-    info items newest first, and the parked ones (Later) soonest back first."""
+    info items newest first (with the Needs-you items a newer run of their topic replaced: "replaced_by", its run's
+    number), and the parked ones (Later) soonest back first."""
     items = shown_items(db) if items is None else list(items)
     slots = upcoming_slots(db) if any(i["section"] == NEEDS for i in items) else {}
     unpark_timed(db, items, now, slots)
+    gone = replaced_runs(db, [i.get("run_id") for i in items if i["section"] == NEEDS])
+    for item in items:   # replaced by a newer run of its topic: shown in Info, with its own buttons, until it is not
+        newer = gone.get(str(item.get("run_id") or "")) if item["section"] == NEEDS else None
+        item["replaced_by"] = _run_number(db, newer) if newer else None
     later = sorted((i for i in items if is_parked(i, now, slots)), key=lambda i: (float(i["parked_until"]), i["id"]))
-    needs = sorted((i for i in items if i["section"] == NEEDS and not is_parked(i, now, slots)),
-                   key=lambda i: rank(i, slots))
-    info = [i for i in items if i["section"] == INFO and not is_parked(i, now, slots)]
+    needs = sorted((i for i in items if i["section"] == NEEDS and not i["replaced_by"]
+                    and not is_parked(i, now, slots)), key=lambda i: rank(i, slots))
+    info = sorted((i for i in items if (i["section"] == INFO or i["replaced_by"]) and not is_parked(i, now, slots)),
+                  key=lambda i: (-float(i["updated_at"]), -int(i["id"])))
     return {"needs": needs, "info": info, "later": later, "entries": entries(needs), "slots": slots}
 
 
@@ -1491,8 +1569,9 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
         if item and item["state"] == OPEN:
             if is_parked(item, now):
                 return _later_page(st, now)
-            if item["section"] == INFO:
-                return _info_item(db, item, st, state, now, run_key)
+            shown = next((i for i in st["info"] if i["id"] == item["id"]), None)
+            if item["section"] == INFO or (shown and shown.get("replaced_by")):
+                return _info_item(db, shown or item, st, state, now, run_key)
         elif item and not state.get("advanced"):
             return _gone_page(item, run_key)
         else:
@@ -1708,11 +1787,41 @@ def member_line(k: int, item: dict[str, Any], now: float, run_key=None) -> str:
 GROUP_ROOM = 5   # a group page's members a page (M2: the page fits one phone screen, every member its own Open)
 
 
+SCREEN_LINES = 30   # one phone screen: the default view's budget, and a group page's with its members' own buttons
+
+
+def screen_lines(text: str, rows: Sequence[Sequence[dict[str, str]]]) -> int:
+    """The phone lines a message with no quote takes: PHONE_COLS units a line, each line wrapped on its own (a blank
+    line is one), and two a button row (the tests' phone measure)."""
+    return sum(max(1, -(-tg_len(ln) // PHONE_COLS)) for ln in plain(text).split("\n")) + 2 * len(rows)
+
+
+def _group_inline(st, entry, head: str, now, run_key) -> tuple[str, list[list[dict[str, str]]]] | None:
+    """A group's page with each member's own buttons (operator, 2026-12-19): the members' lines, then each member's
+    buttons in its order, each label led by its number (① Resend for review), packed at most 4 a row; ← Back. None
+    when that would not fit one phone screen (SCREEN_LINES), for the numbered list with ① Open."""
+    text = head + "\n".join(member_line(k, i, now, run_key) for k, i in enumerate(entry, 1))
+    rows: list[list[dict[str, str]]] = []
+    for k, item in enumerate(entry, 1):
+        own = _item_rows(item, prefix=f"{circled(k)} ", park=not timed(item, st["slots"]))
+        rows += pack([b for row in own for b in row])
+    rows.append([{"text": "← Back", "callback_data": "np:1"}])
+    return (text, rows) if screen_lines(text, rows) <= SCREEN_LINES else None
+
+
 def _group_page(st, entry, state, now, run_key, checked):
     """A group's page (a merged Also waiting line, or 📂 All k): the members about one subject, most urgent first,
-    one line each with its own Open (4 a row), GROUP_ROOM a page with ◀ ▶; no member is ever left without its button.
-    Each Open shows that member by itself, with its own buttons and ← Group."""
+    one line each. With each member's own buttons where the page fits one phone screen (_group_inline); else one
+    "① Open" each (4 a row), GROUP_ROOM a page with ◀ ▶, no member ever left without its button, each Open showing
+    that member by itself, with its own buttons and ← Group."""
     first, ref = entry[0], group_ref(group_key(entry[0]))
+    name = str(first.get("subject") or "")
+    whole = f" · {len(entry)} items"
+    title = words_within(name, lambda t: tg_len("📂 " + t + whole) <= HEADING_ROOM) or clip(name, 30)
+    inline = _group_inline(st, entry, f"📂 <b>{html.escape(title)}</b>{whole}\n"
+                           f"{needs_header(len(st['needs']), checked)}\n\n", now, run_key)
+    if inline:
+        return inline
     last = max(1, -(-len(entry) // GROUP_ROOM))
     page = min(max(1, int(state.get("page") or 1)), last)
     shown = list(enumerate(entry, 1))[(page - 1) * GROUP_ROOM:page * GROUP_ROOM]
@@ -1766,8 +1875,9 @@ def _info_page(db, st, state, now):
     pager = arrows(page, last, lambda p: f"np:i{p}")
     if pager:
         rows.append(pager)
-    rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(info)}"},
-                 {"text": "← Back", "callback_data": "np:1"}])
+    real = [i for i in info if i["section"] == INFO]   # a replaced Needs-you item is never dismissed in bulk
+    rows.append(([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(real)}"}] if real else [])
+                + [{"text": "← Back", "callback_data": "np:1"}])
     return text, rows
 
 
@@ -1779,15 +1889,27 @@ def _info_item(db, item, st, state, now, run_key):
     k = next((n for n, i in enumerate(info) if i["id"] == item["id"]), 0)
     block, part, count = _open_item(item, int(state.get("part") or 1), now, run_key)
     said, undo = _last_line(db, now)
-    text = (_heading(item, run_key, NOTE_LIMIT) + "\n\n" + block
-            + (f"\n\n{said}" if said else ""))
+    heading = _heading(item, run_key, NOTE_LIMIT)
+    if item.get("replaced_by"):   # its own buttons stay; it is back in Needs you if the newer run does not go on
+        newer = f" · {kind_word(item)} · replaced by run {item['replaced_by']}"
+        lead = (item["emoji"] + " ") if item.get("emoji") else ""
+        subject = " ".join(str(item.get("subject") or "").split())
+        name = subject if tg_len(lead + subject + newer) <= HEADING_ROOM else words_within(
+            subject, lambda t: tg_len(lead + t + newer) <= HEADING_ROOM)
+        heading = (html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(newer) if name else
+                   _heading(item, run_key, HEADING_ROOM - tg_len(newer[len(f" · {kind_word(item)}"):]))
+                   + html.escape(newer[len(f" · {kind_word(item)}"):]))
+        block = (f"<i>Run {html.escape(str(item['replaced_by']))}, a newer run of this topic, replaced it: it is back "
+                 "in Needs you if that run fails, is rejected or cancelled.</i>\n" + block)
+    text = heading + "\n\n" + block + (f"\n\n{said}" if said else "")
     steps = _steps(item, part, count)
     nav = [{"text": "← Info", "callback_data": f"np:i{k // INFO_ROOM + 1}"}]
     if k > 0:
         nav.insert(0, {"text": "◀", "callback_data": f"n:{info[k - 1]['id']}"})
     if k + 1 < len(info):
         nav.append({"text": "▶", "callback_data": f"n:{info[k + 1]['id']}"})
-    return text, _item_rows(item) + ([steps] if steps else []) + [nav + ([undo] if undo else [])]
+    own = _item_rows(item, park=not item.get("replaced_by"))
+    return text, own + ([steps] if steps else []) + [nav + ([undo] if undo else [])]
 
 
 def _later_page(st, now):

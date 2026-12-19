@@ -376,7 +376,8 @@ def test_p6_the_migration_adds_the_columns_to_an_existing_table_and_keeps_its_ro
 def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for_all(db, monkeypatch):
     """Grill 6, M1, M2: items about one subject are one entry. Its most urgent member speaks for it: open with its
     own buttons when the entry is on top ("(+1)" in the pin strip), or as its line under Also waiting. 📂 All 2 (or
-    the line's number) opens the group's page: a line and an Open per member; each opens by itself, ← Group back."""
+    the line's number) opens the group's page: a line per member and, as it fits one screen, each member's own
+    buttons led by its number (round 3); a member opened by itself (Open, where the page is too long) has ← Group."""
     n = notes()
     a = n.post(db, n.NEEDS, "photos-set:claw", "Photo sets not ready", "3 of 9 usable.", emoji="🖼",
                subject="Claw of Archimedes", actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}], now=T0)
@@ -395,8 +396,11 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     text, rows = render(db, time.time())
     assert lines_of(text)[0] == "📂 Claw of Archimedes · 2 items"
     assert lines_of(text)[3:] == ["① 🖼 Photos not ready", "② 🖼 Photo sets not ready"]
-    assert cbs(rows) == [f"n:{b['id']}:o", f"n:{a['id']}:o", "np:1"]
-    tap(bot, f"n:{a['id']}:o")
+    ref_a, ref_b = (n.action_ref(n.get(db, i["id"])["actions"][0]) for i in (a, b))
+    assert cbs(rows) == [f"n:{b['id']}:{ref_b}", f"n:{b['id']}:x", f"n:{b['id']}:l",
+                         f"n:{a['id']}:{ref_a}", f"n:{a['id']}:x", f"n:{a['id']}:l", "np:1"]
+    assert labels(rows)[:3] == ["① Back to the queue", "① Dismiss", "① Later"]
+    tap(bot, f"n:{a['id']}:o")                                       # Open, as a long group's page offers it
     text, rows = render(db, time.time())
     assert n.plain(text).startswith("🖼 Photo sets not ready · Claw of Archimedes\n🔔 3 need you")   # alone: no (+1)
     assert "3 of 9 usable." in n.plain(text) and "Not started." not in n.plain(text)
@@ -938,3 +942,258 @@ def test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leave
     st = n.panel_items(db, T0 + 7)
     assert [i["id"] for i in st["needs"]] == [item["id"]] and st["later"] == []
     assert n.needs_count(db, T0 + 7) == 1
+
+
+# ====================================================================== round 3 (operator, 2026-12-19)
+# A Needs-you item whose run a newer run of the same topic replaced (in a usable state) is shown in Info, live from the
+# runs table; group pages show each member's own buttons where the page fits one phone screen.
+TIMED_OUT = ("No decision came within the review window, so nothing was posted. The render is kept: Resend for "
+             "review brings its card back, with its decision buttons.")
+FAILED = ("Nothing was posted. Re-render continues from where it stopped, keeping the fact-checked script and the "
+          "paid voice.")
+
+
+def _resend(k):
+    return [{"text": "Resend for review", "callback_data": f"resend:{k}"},
+            {"text": "Details", "callback_data": f"chist:{k}"}]
+
+
+def _rerender(k):
+    return [{"text": "Re-render", "callback_data": f"rerender:{k}"}, {"text": "Details", "callback_data": f"chist:{k}"}]
+
+
+def _runs(db, topic, specs):
+    """Runs of one topic, oldest first: (run_id, status, created_at as written)."""
+    for run_id, status, at in specs:
+        db.create_run(run_id, topic)
+        db.update_run(run_id, status)
+        with db._conn() as conn:
+            conn.execute("UPDATE runs SET created_at = ? WHERE run_id = ?", (at, run_id))
+
+
+def _topics(db, k):
+    return [t["id"] for t in db.list_all_topics()[:k]]
+
+
+def _derinkuyu(db, now):
+    """Dev, 18 Dec: run 73 waits for review; the timed-out runs 68 and 72 of the same topic were replaced."""
+    n = notes()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_d66", "regenerate", "2026-12-09T11:06:39+00:00"),
+                      ("run_d67", "simulated", "2026-12-09T14:14:50+00:00"),
+                      ("run_d68", "pending_approval", "2026-12-13T16:58:56+00:00"),
+                      ("run_d72", "pending_approval", "2026-12-14T07:28:48+00:00"),
+                      ("run_d73", "pending_approval", "2026-12-19T00:13:30+00:00")])
+    subject = "Underground City of Derinkuyu"
+    ids = {"d68": n.post(db, n.NEEDS, "fail:run_d68", "Review timed out", TIMED_OUT, emoji="⏰", subject=subject,
+                         run="run_d68", actions=_resend(68), now=now - 5 * 86400)["id"],
+           "d72": n.post(db, n.NEEDS, "fail:run_d72", "Review timed out", TIMED_OUT, emoji="⏰", subject=subject,
+                         run="run_d72", actions=_resend(72), now=now - 4 * 86400)["id"],
+           "d73": n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "Closes at Sat 19 Dec 07:09 CST.",
+                         emoji="🎬", subject=subject, run="run_d73", due_at=now + 11 * HOUR, now=now - 7200,
+                         actions=[{"text": "🎬 Reviews", "callback_data": "creviews:"}])["id"]}
+    return ids
+
+
+def _dodecahedra_and_toxic(db, now):
+    """Dev, 18 Dec: Roman Dodecahedra's newest run 91 failed, so its timed-out run 87 stays (and the older failed
+    75 is replaced by 87); Toxic Rivers' failed 81, 85, 89 are replaced by the timed-out 106, which stays with 105."""
+    n = notes()
+    dodec, toxic = _topics(db, 3)[1:]
+    _runs(db, dodec, [("run_r75", "failed", "2026-12-09T19:57:22+00:00"),
+                      ("run_r87", "pending_approval", "2026-12-10T04:25:56+00:00"),
+                      ("run_r91", "failed", "2026-12-11T02:49:24+00:00")])
+    _runs(db, toxic, [("run_t81", "failed", "2026-12-09T22:03:26+00:00"),
+                      ("run_t85", "failed", "2026-12-10T05:06:26+00:00"),
+                      ("run_t89", "failed", "2026-12-10T23:04:44+00:00"),
+                      ("run_t106", "pending_approval", "2026-12-11T00:53:56+00:00"),
+                      ("run_t108", "regenerate", "2026-12-13T23:25:01+00:00"),
+                      ("run_t105", "failed", "2026-12-14T03:32:04+00:00")])
+    ids = {}
+    for key, title, emoji, subject, acts, age in (
+            ("r75", "Test run failed", "❌", "Roman Dodecahedra", _rerender(59), 9),
+            ("r87", "Review timed out", "⏰", "Roman Dodecahedra", _resend(62), 8),
+            ("r91", "Test run failed", "❌", "Roman Dodecahedra", _rerender(66), 7),
+            ("t81", "Test run failed", "❌", "Toxic Rivers of China’s First Emperor", _rerender(1), 9),
+            ("t85", "Test run failed", "❌", "Toxic Rivers of China’s First Emperor", _rerender(2), 8.5),
+            ("t89", "Test run failed", "❌", "Toxic Rivers of China’s First Emperor", _rerender(3), 8.2),
+            ("t106", "Review timed out", "⏰", "Toxic Rivers of China’s First Emperor", _resend(65), 8),
+            ("t105", "Test run failed", "❌", "Toxic Rivers of China’s First Emperor", _rerender(71), 4)):
+        ids[key] = n.post(db, n.NEEDS, f"fail:run_{key}", title, TIMED_OUT if "timed" in title else FAILED,
+                          emoji=emoji, subject=subject, run=f"run_{key}", actions=acts, now=now - age * 86400)["id"]
+    return ids
+
+
+def _agree(db, now):
+    """The header, needs_count, the push alert's count and the open entry all say the same."""
+    from src.telegram_layout import alert_text
+    n = notes()
+    text, _ = render(db, now)
+    count = n.needs_count(db, now)
+    assert lines_of(text)[1].startswith(f"🔔 {count} need") or (count == 0 and "Nothing needs you" in text), text
+    st = n.panel_items(db, now)
+    assert len(st["needs"]) == count
+    waiting = n.pending_pushes(db)
+    assert not {i["id"] for i in waiting} & {i["id"] for i in st["info"] if i.get("replaced_by")}
+    if len(waiting) > 1:
+        assert alert_text(waiting, count).startswith(f"🔔 {max(count, len(waiting))} ")
+    return count
+
+
+def test_rr_derinkuyu_the_replaced_timeouts_move_to_info_and_no_group_remains(db, monkeypatch):
+    n = notes()
+    now = time.time()
+    ids = _derinkuyu(db, now)
+    st = n.panel_items(db, now)
+    assert [i["id"] for i in st["needs"]] == [ids["d73"]]                     # the review alone: no group
+    assert {i["id"] for i in st["info"]} == {ids["d68"], ids["d72"]}
+    assert _agree(db, now) == 1
+    head = lines_of(render(db, now)[0])[0]
+    assert "(+" not in head and head.startswith("🎬 ")
+    key = db.run_key("run_d73")
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, "np:i1")
+    info = n.plain(render(db, time.time())[0])
+    assert info.count(f"replaced by run {key}") + info.count(f"→ run {key}") == 2, info
+    assert all(n.tg_len(ln) <= n.LIST_LINE for ln in info.splitlines()[2:])
+    assert "Dismiss all info" not in labels(render(db, time.time())[1])        # Needs you is never cleared in bulk
+    tap(bot, f"n:{ids['d68']}")                                                  # its own page, its own buttons
+    text, rows = render(db, time.time())
+    head = n.plain(text).split("\n")[0]   # its subject (cut at words), kind and the run that replaced it
+    assert head.startswith("⏰ Underground") and head.endswith(f" · timed out · replaced by run {key}")
+    assert n.tg_len(head) <= n.HEADING_ROOM
+    assert f"Run {key}, a newer run of this topic, replaced it" in n.plain(text)
+    own = [b["callback_data"] for row in rows for b in row if b["callback_data"].startswith(f"n:{ids['d68']}:")]
+    assert labels([[b for row in rows for b in row if b["callback_data"] in own]]) == [
+        "Resend for review", "Details", "Dismiss"]                               # kept and reachable, no Later
+    for item in ids.values():
+        row = n.get(db, item)
+        assert row["state"] == n.OPEN                                            # never closed
+
+
+def test_rr_dodecahedra_stays_when_the_newest_run_failed_and_toxic_keeps_its_live_two(db):
+    n = notes()
+    now = time.time()
+    ids = _dodecahedra_and_toxic(db, now)
+    st = n.panel_items(db, now)
+    needs = {i["id"] for i in st["needs"]}
+    assert needs == {ids["r87"], ids["r91"], ids["t106"], ids["t105"]}
+    assert {i["id"]: i["replaced_by"] for i in st["info"]} == {
+        ids["r75"]: db.run_key("run_r87"), ids["t81"]: db.run_key("run_t106"), ids["t85"]: db.run_key("run_t106"),
+        ids["t89"]: db.run_key("run_t106")}
+    assert [len(e) for e in st["entries"]] == [2, 2]                            # two groups of two
+    assert _agree(db, now) == 4
+
+
+@pytest.mark.parametrize("status", ["failed", "rejected", "cancelled", "regenerate", "timeout"])
+def test_rr_a_newer_run_that_does_not_go_on_brings_the_old_item_back_at_once(db, status):
+    n = notes()
+    now = time.time()
+    ids = _derinkuyu(db, now)
+    before = {i: n.get(db, i) for i in ids.values()}
+    rev = n.revision(db)
+    assert _agree(db, now) == 1
+    db.update_run("run_d73", status)
+    st = n.panel_items(db, now + 1)
+    assert ids["d72"] in {i["id"] for i in st["needs"]}                         # back, counted again
+    assert {i["id"]: i["replaced_by"] for i in st["info"]} == {ids["d68"]: db.run_key("run_d72")}   # 72 replaces 68
+    assert _agree(db, now + 1) == 2
+    for item, row in before.items():
+        after = n.get(db, item)
+        assert (after["created_at"], after["updated_at"], after["state"]) == (
+            row["created_at"], row["updated_at"], row["state"])                 # nothing written
+    assert n.revision(db) == rev                                                # nothing rings or moves for it
+
+
+def test_rr_a_replaced_item_never_rings(db):
+    n = notes()
+    now = time.time()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_a", "pending_approval", "2026-12-13T10:00:00+00:00"),
+                      ("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
+    old = n.post(db, n.NEEDS, "fail:run_a", "Review timed out", TIMED_OUT, emoji="⏰", subject="X", run="run_a",
+                 now=now)
+    assert n.get(db, old["id"])["push_pending"]
+    assert all(p["id"] != old["id"] for p in n.pending_pushes(db))
+    assert not n.get(db, old["id"])["push_pending"]                               # it never rings later either
+
+
+@pytest.mark.parametrize("environment, moved", [("development", True), ("production", False)])
+def test_rr_a_dry_runs_simulated_run_replaces_off_production_only(db, monkeypatch, environment, moved):
+    from src import config
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", environment)
+    n = notes()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_a", "pending_approval", "2026-12-13T10:00:00+00:00"),
+                      ("run_b", "simulated", "2026-12-14T10:00:00+00:00")])
+    item = n.post(db, n.NEEDS, "fail:run_a", "Review timed out", TIMED_OUT, emoji="⏰", subject="X", run="run_a")
+    assert (item["id"] not in {i["id"] for i in n.panel_items(db, time.time())["needs"]}) is moved
+
+
+def test_rr_an_item_with_no_run_or_an_unknown_run_is_never_replaced(db):
+    n = notes()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
+    a = n.post(db, n.NEEDS, "backups", "Backups need attention", "x")
+    b = n.post(db, n.NEEDS, "fail:gone", "Run failed", "x", subject="X", run="run_not_in_runs")
+    assert {i["id"] for i in n.panel_items(db, time.time())["needs"]} == {a["id"], b["id"]}
+    assert _agree(db, time.time()) == 2
+
+
+# ------------------------------------------------------------------ group pages: each member's own buttons
+@pytest.mark.parametrize("group", ["Roman Dodecahedra", "Toxic Rivers"])
+def test_rg_a_real_two_member_group_shows_each_members_own_buttons_and_fits(db, monkeypatch, group):
+    n = notes()
+    n.set_checks(db, True)
+    now = time.time()
+    ids = _dodecahedra_and_toxic(db, now)
+    entry = next(e for e in n.panel_items(db, now)["entries"] if str(e[0]["subject"]).startswith(group))
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, f"np:g{n.group_ref(n.group_key(entry[0]))}")
+    text, rows = render(db, time.time())
+    assert phone_height(text, rows) <= 30, (phone_height(text, rows), text)
+    assert all(len(row) <= 4 and all(len(b["text"]) <= 28 for b in row) for row in rows)
+    assert not any(cb.endswith(":o") for cb in cbs(rows))                       # no detour through Open
+    for k, member in enumerate(entry, 1):
+        mine = [b for row in rows for b in row if b["callback_data"].startswith(f"n:{member['id']}:")]
+        verbs = [a["text"] for a in member["actions"]] + ["Dismiss", "Later"]
+        assert [b["text"] for b in mine] == [f"{n.circled(k)} {v}" for v in verbs]   # every verb, its own number
+        assert lines_of(text)[2 + k].startswith(n.circled(k))
+    assert ids  # (the shapes are the dev ones)
+
+
+def test_rg_an_inline_button_acts_on_its_own_member(db, monkeypatch):
+    n = notes()
+    now = time.time()
+    ids = _dodecahedra_and_toxic(db, now)
+    entry = next(e for e in n.panel_items(db, now)["entries"] if str(e[0]["subject"]).startswith("Toxic"))
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, f"np:g{n.group_ref(n.group_key(entry[0]))}")
+    _, rows = render(db, time.time())
+    second = entry[1]["id"]
+    dismiss = next(b for row in rows for b in row if b["text"] == f"{n.circled(2)} Dismiss")
+    assert dismiss["callback_data"] == f"n:{second}:x"
+    tap(bot, dismiss["callback_data"])
+    assert n.get(db, second)["state"] == n.DISMISSED and n.get(db, entry[0]["id"])["state"] == n.OPEN
+    assert ids
+
+
+def test_rg_a_group_too_long_for_one_screen_falls_back_to_the_numbered_list(db, monkeypatch):
+    n = notes()
+    long = "Rejected, can be made again"
+    for k in range(6):
+        n.post(db, n.NEEDS, f"long:{k}", long, FAILED, emoji="🔁", subject="The Cup That Shifts from Green to Red",
+               actions=[{"text": "🔁 Make it again with notes", "callback_data": f"regen:{k}"},
+                        {"text": "Read the reviewer's notes", "callback_data": f"notes:{k}"}], now=T0 + k)
+    entry = n.panel_items(db, time.time())["entries"][0]
+    bot, _ = make_bot(db, monkeypatch)
+    ref = n.group_ref(n.group_key(entry[0]))
+    seen = []
+    for page in (1, 2):                                                       # five a page, ◀ ▶
+        tap(bot, f"np:g{ref}" + ("" if page == 1 else str(page)))
+        text, rows = render(db, time.time())
+        assert phone_height(text, rows) <= 30
+        seen += [int(cb.split(":")[1]) for cb in cbs(rows) if cb.endswith(":o")]
+    assert seen == [i["id"] for i in entry]                                  # every member its Open, in order
+    inline = n._group_inline(n.panel_items(db, time.time()), entry, "📂 x\n🔔 6 need you\n\n", time.time(), None)
+    assert inline is None

@@ -3,7 +3,7 @@
 usage: python render_panel.py <code root> <db copy | fixture:N | fixture:prod> <out file> <now epoch> [sync|-] [view]
 
 view: "group:<subject>" (its 📂 page), "item:<title subject>" (opened by its number) or "alone:<title subject>"
-(a group member opened alone, as its group page's Open shows it).
+(a group member opened alone, as its group page's Open shows it) or "info" (the info list).
 
 `sync` runs one condition scan first (as the deployed bot does within 20 s of its start), on the work copy only.
 The report: phone height (the tests' measure: 32 units a line, a folded quote 3 lines, a button row 2 lines), text
@@ -57,6 +57,8 @@ if view.startswith("group:"):   # the group page of the subject, as its "📂 Al
     st = n.panel_items(db, now)
     entry = next(e for e in st["entries"] if view[6:].casefold() in str(e[0].get("subject") or "").casefold())
     n.open_list(db, "g" + n.group_ref(n.group_key(entry[0])))
+elif view == "info":   # the info list, as ℹ️ Info opens it
+    n.set_view(db, 1, kind="info", tapped=now)
 elif view.startswith(("item:", "alone:")):  # an item opened by its number, or alone from its group's page (Open)
     said = view.split(":", 1)[1]
     item = next(i for i in n.open_items(db) if said in i["title"] + " " + str(i.get("subject") or ""))

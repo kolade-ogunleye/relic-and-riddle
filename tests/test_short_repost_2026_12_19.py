@@ -574,10 +574,12 @@ def test_the_undo_is_registered_as_every_short_button_is():
 
 
 # ------------------------------------------------------------------ dry runs (L6) and bookkeeping (L7)
-@pytest.mark.parametrize("why", ["config", "recorded", "simulated"])
+@pytest.mark.parametrize("why", ["config", "recorded", "simulated", "process"])
 def test_a_dry_run_service_refuses_every_short_action_before_any_call(db, short, monkeypatch, tmp_path, why):
     if why == "config":
         monkeypatch.setattr(config, "BOT_RUNS_DRY", True, raising=False)
+    elif why == "process":   # the bot's or daemon's own mode (only_promoted), whatever the database recorded
+        monkeypatch.setattr(main.PipelineCoordinator, "only_promoted", True, raising=False)
     elif why == "recorded":
         db.set_setting(control.RUNS_DRY_KEY, "true")
     else:

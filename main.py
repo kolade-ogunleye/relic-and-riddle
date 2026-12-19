@@ -2932,15 +2932,19 @@ class PipelineCoordinator:
         return short_check_screen(self.db, run_id, found)
 
     def _short_dry(self, run_id: str) -> str | None:
-        """Why no Short action may reach Upload-Post for this run (review round 1, L6), checked before any network
-        call: a service whose runs are dry runs (control.runs_are_dry: BOT_RUNS_DRY, or the mode its bot or daemon
-        recorded), unless you promoted this run with Post for real (it posts for real, as _may_post lets it); or a
-        Short of the run recorded "simulated" (a dry run's)."""
+        """Why no Short action may reach Upload-Post for this run (review round 1, L6; round 2, L-a: Post Short now
+        too), checked before any network call: this process's runs are dry runs and you did not promote this run with
+        Post for real (the rule _may_post keeps for every post: a promoted run posts for real, so its Short is checked
+        as on a live service); or a Short of the run recorded "simulated" (a dry run's). The process's mode is its
+        own (only_promoted: BOT_RUNS_DRY in the bot, --dry-run in the daemon), else the mode recorded on the database
+        (control.runs_are_dry)."""
         from src.control import runs_are_dry
         shorts = [p.get("status") for p in self.db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
         if "simulated" in shorts:
             return "▶️ Nothing was asked or sent: this YouTube Short was a dry run's (simulated)."
-        if runs_are_dry(self.db) and not self.db.get_setting(PROMOTED_PREFIX + run_id):
+        mode = getattr(self, "only_promoted", None)
+        dry = mode if isinstance(mode, bool) else runs_are_dry(self.db)
+        if dry and not self.db.get_setting(PROMOTED_PREFIX + run_id):
             return ("▶️ Nothing was asked or sent: this service runs dry runs, and this run was not promoted with "
                     "Post for real.")
         return None

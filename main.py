@@ -89,6 +89,12 @@ class TopicOnHold(ValueError):
     """A named topic on an editorial hold (QF-73): the run is refused before its run row."""
 
 
+class ResumeRefused(ValueError):
+    """A Re-render refused before it starts (resume_run: an unknown run, a state that cannot be resumed, its topic
+    made again since, its folder gone). Any other error is the started run's failure (review round 2, N4: a
+    LayoutError was listed as "did not start" and said as "Re-render not started")."""
+
+
 PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
 
 
@@ -2305,16 +2311,16 @@ class PipelineCoordinator:
         """
         run = self.db.get_run(run_id)
         if not run:
-            raise ValueError(f"Unknown run '{run_id}'.")
+            raise ResumeRefused(f"Unknown run '{run_id}'.")
         if run["status"] not in ("failed", "timed_out", "producing"):
-            raise ValueError(f"Run status '{run['status']}' can't be resumed.")
+            raise ResumeRefused(f"Run status '{run['status']}' can't be resumed.")
         newer = self.db.newer_run(run_id)
         if newer:   # RC-LLMFAIL M3: the topic was made again since; resuming this run would make it twice
             notifications.close_key(self.db, f"fail:{run_id}")
-            raise ValueError(made_again_refusal(self.db, newer))
+            raise ResumeRefused(made_again_refusal(self.db, newer))
         run_dir = OUTPUT_DIR / run_id
         if not run_dir.is_dir():
-            raise ValueError(f"Run folder {run_dir} no longer exists.")
+            raise ResumeRefused(f"Run folder {run_dir} no longer exists.")
         dry_run = resume_mode(self.db, run_id, dry_run)
         self.documentary_follows = False   # a resumed Reel's review goes to the launcher (item 5)
         topic = self.topic_engine.get_topic_by_id(run["topic_id"])
@@ -9282,10 +9288,9 @@ def main(argv=None) -> int:
                 coordinator.telegram_bot.background_polling = True
             res = coordinator.resume_run(args.run_id, args.auto_approve, args.dry_run,
                                          require_live=bool(getattr(args, "require_live", False)))
-        except ValueError as e:
+        except ResumeRefused as e:   # a Re-render the run's state does not allow (review L2); a failure is "failed"
             print(f"Refusing: {e}")
-            if "coordinator" in locals():   # a Re-render the run's state does not allow (review L2)
-                not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
+            not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
             _write_result(result_file, {"status": "refused", "error": str(e)[:500]})
             return 1
         except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item

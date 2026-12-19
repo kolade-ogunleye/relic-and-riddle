@@ -57,10 +57,24 @@ def record_not_started(db, title: str, reason: str) -> str:
     """Lists in Jobs a run that never started (refused before its run row was made: its photo set not ready, the
     pre-flight failed, nothing ready in the queue), with its reason. Such a run left no run row and no Jobs entry,
     only a notification (production 2026-12-17 18:06Z). A record only: nothing selects, retries or books from it.
-    Returns the record's id."""
+    The same run refused again for the same reason, with nothing recorded in Jobs since, updates that record: its
+    count and its latest time (review round 2, N5: a week paused filled Recent with one line a day). Returns the
+    record's id."""
     from .telegram_bot import _MASKER   # masked as a failed job's detail is (review L3: pre-flight lines go here)
-    job = {"id": uuid4().hex[:12], "title": title, "resource": "", "state": NOT_STARTED,
-           "error_detail": _MASKER.mask(" ".join(str(reason).split()))[:400], "owner_pid": os.getpid()}
+    detail = _MASKER.mask(" ".join(str(reason).split()))[:400]
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' "
+                           "ORDER BY updated_at DESC LIMIT 1").fetchone()
+    try:
+        last = json.loads(row[0]) if row else None
+    except (ValueError, TypeError):
+        last = None
+    if (isinstance(last, dict) and last.get("state") == NOT_STARTED and last.get("title") == title
+            and last.get("error_detail") == detail and last.get("id")):
+        job = {**last, "count": int(last.get("count") or 1) + 1}
+    else:
+        job = {"id": uuid4().hex[:12], "title": title, "resource": "", "state": NOT_STARTED,
+               "error_detail": detail, "owner_pid": os.getpid()}
     Jobs(db)._save(job)
     return job["id"]
 

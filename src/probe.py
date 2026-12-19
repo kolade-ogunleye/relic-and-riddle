@@ -122,7 +122,9 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
         if job.get("state") in ("running", "queued") and job.get("owner_pid") not in (None, os.getpid()):
             return "interrupted (the bot restarted)"
         if job.get("state") == NOT_STARTED:   # a run refused before it began (next release, item (8))
-            return f"did not start: {job.get('error_detail') or 'no reason was recorded'}"
+            times = int(job.get("count") or 1)   # the same refusal in a row, one record (N5)
+            return (f"did not start{f' ({times} times in a row)' if times > 1 else ''}: "
+                    f"{job.get('error_detail') or 'no reason was recorded'}")
         return job.get("state")
 
     def shown(job):

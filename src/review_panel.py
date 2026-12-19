@@ -317,8 +317,9 @@ def video_photos(run_dir: Path) -> int | None:
     (origin "source_media"; a graphic drawn over a photo counts that photo once, a drawn map or timeline none). None
     when the ledger cannot be read. The card's facts line says this, and the Pictures tab's button counts its own
     pages (pictures_of: illustrations, Story frames, carousel slides): "2 pictures" on a video of 7 photos counted
-    the Story frames (dev Derinkuyu, 2026-12-18). The operator's own photographs count too, each by its title: they
-    have no public page (their source is "Own work ...", image_upload)."""
+    the Story frames (dev Derinkuyu, 2026-12-18). The operator's own photographs count too, each by its file (its
+    sha256, else its name): they have no public page (their source is "Own work ...", image_upload), and every
+    upload has the same title ("Operator-supplied image": review round 2, L-a counted 3 of them as 1)."""
     try:
         assets = json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8")).get("assets") or []
     except (OSError, ValueError, AttributeError):
@@ -329,7 +330,7 @@ def video_photos(run_dir: Path) -> int | None:
         if source.startswith("http"):
             return source
         if a.get("own_work") or source.lower().startswith("own work"):
-            return "own:" + str(a.get("title") or a.get("file") or a.get("sha256"))
+            return "own:" + str(a.get("sha256") or a.get("file") or a.get("title"))
         return None   # a drawn map or timeline
     return len({photo(a) for a in assets if isinstance(a, dict) and a.get("origin") == "source_media"} - {None})
 

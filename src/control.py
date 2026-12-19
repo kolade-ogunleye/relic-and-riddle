@@ -985,25 +985,33 @@ def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
 def _count_in_background() -> None:
     """The counter thread: the sets asked for, one at a time; a set that cannot be read counts as not ready."""
     global _counter, _count_shown
-    while True:
-        with _count_lock:
-            if not _count_pending:
-                _counter = None
-                shown, _count_shown = _count_shown, False
-                _count_lock.notify_all()
-                break
-            t, where = _count_pending.pop(next(iter(_count_pending)))
-        try:
-            _count(t, where)
-        except Exception as e:  # noqa: BLE001 - the dashboard shows the set as not ready, as ready_pools always did
-            log.debug("Photo set %s not counted: %s", t.get("id"), e)
+    done = False
+    try:
+        while True:
+            with _count_lock:
+                if not _count_pending:
+                    _counter = None
+                    shown, _count_shown = _count_shown, False
+                    _count_lock.notify_all()
+                    done = True
+                    break
+                t, where = _count_pending.pop(next(iter(_count_pending)))
             try:
-                key, stamp = _ready_key(t, where)
-                _READY_CACHE[key] = (stamp, False, False)
-            except (OSError, KeyError):
-                pass
-        with _count_lock:
-            _count_lock.notify_all()
+                _count(t, where)
+            except Exception as e:  # noqa: BLE001 - the dashboard shows the set as not ready, as ready_pools always did
+                log.debug("Photo set %s not counted: %s", t.get("id"), e)
+                try:
+                    key, stamp = _ready_key(t, where)
+                    _READY_CACHE[key] = (stamp, False, False)
+                except (OSError, KeyError):
+                    pass
+            with _count_lock:
+                _count_lock.notify_all()
+    finally:
+        if not done:   # the thread died: the next ask starts a counter again, never "counting" until a restart (N3)
+            with _count_lock:
+                _counter = None
+                _count_lock.notify_all()
     listener = _count_listener
     if shown and listener is not None:
         try:
@@ -1395,20 +1403,22 @@ def _next_topic_or_none(db) -> dict[str, Any] | None:
 def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) -> str:
     """Why a named Render of `topic` would start a worker that cannot make it, or "" (QF-173). A worker is never
     launched for it: an editorial hold or a sensitive topic's spacing (QF-73, db.topic_problem), or a photo set
-    whose last word was yours and is not ready (asset_pipeline.ensure_pool keeps that decision, so the run could
-    not get photos)."""
+    whose last word was yours that neither is ready nor could be once its run's start screens its unchecked photos
+    (asset_pipeline.pool_readiness "pending": ensure_pool screens them before it keeps your decision, so the Render
+    offer and the queue's "🟢 Ready to render · N photos get their check first" start it)."""
     problem = db.topic_problem(topic["id"])
     if problem:
         return problem[:1].lower() + problem[1:]
     if db.outage_hold(topic["id"]):   # RC-LLMFAIL M3: its stopped run's work is kept; it is never made twice
         return ("it waits for its run a provider outage stopped: 🔁 Try again on that run's item in Notifications "
                 "continues it")
-    from .asset_pipeline import not_ready_reason, pool_ready
+    from .asset_pipeline import not_ready_reason, pool_readiness
     folder = Path(assets_dir or ASSETS_DIR) / topic["id"]
     try:
-        decided = load_credits(folder).get("reviewed_by") == "operator"
-        if decided and not pool_ready(topic["id"], folder.parent):
-            return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
+        if load_credits(folder).get("reviewed_by") == "operator":
+            r = pool_readiness(topic["id"], folder.parent)
+            if not (r["ready"] or r["pending"]):
+                return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
     except PHOTO_RECORD_ERRORS as e:
         return f"its photo credits are unreadable ({e})"
     return ""

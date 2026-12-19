@@ -5,18 +5,21 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pytest
+import test_qf115_startup_pool_count as qf115_tests
 from PIL import Image
 
 from src import asset_pipeline, control
 from src.credits import save_credits
 
+slow_pools = qf115_tests.slow_pools   # QF-115's photo sets counted slowly (its fake Bot API too)
+
 # ------------------------------------------------------------------------------------------------ (3) Render offer
 _VERDICT = {"shows_topic": "yes", "usable": True, "safe": True}
 
 
-def _photo_set(folder, n, reviewed=True, unchecked=0):
+def _photo_set(folder, n, reviewed=True, unchecked=0, by=None):
     """A photo set on disk with `n` distinct photos the review kept as showing the topic, the last `unchecked` of
-    them not screened yet."""
+    them not screened yet; `by` "operator": approved by you."""
     folder.mkdir(parents=True, exist_ok=True)
     images = []
     for i in range(1, n + 1):
@@ -27,7 +30,7 @@ def _photo_set(folder, n, reviewed=True, unchecked=0):
                        "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
                        "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3],
                        **({} if i > n - unchecked else {"vision_review": dict(_VERDICT)})})
-    save_credits(folder, {"images": images, "reviewed": reviewed,
+    save_credits(folder, {"images": images, "reviewed": reviewed, **({"reviewed_by": by} if by else {}),
                           "pool_fetched_at": datetime.now(UTC).isoformat()})
 
 
@@ -108,6 +111,93 @@ def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_
     assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "No topic has" not in text
     q_text, q_buttons = _queue(db, assets)
     assert _render_buttons(q_buttons) == [render] and "🟢 Ready to render · 9 photos get their check first" in q_text
+
+
+def test_n2_an_operator_approved_set_with_unchecked_photos_ahead_of_a_ready_one_starts_when_tapped(db, assets):
+    """Review round 2, N2: rank 1 approved by the operator, 12 photos, 9 not screened yet (pending), rank 2 ready. The
+    offer named rank 1 and its tap refused it ("its photo set is not ready"), so nothing started; the run's start
+    screens those photos first (ensure_pool) as the offer says."""
+    ranked = db.ranked_topics()
+    first, second = ranked[0], ranked[1]
+    _photo_set(assets / first["id"], 12, unchecked=9, by="operator")
+    _photo_set(assets / second["id"], 12)
+    r = asset_pipeline.pool_readiness(first["id"])
+    assert not r["ready"] and r["pending"]
+    assert control.render_blocker(db, first, assets) == ""
+    started = []
+
+    def trigger_run(content_format="reel", extra=None):
+        started.append(extra)
+        return "🎬 Starting"
+    _, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
+    (render,) = _render_buttons(buttons)
+    handler = control.make_command_handler(db, lambda: None, trigger_run, assets_dir=assets)
+    handler(*render["callback_data"].split(":", 1))
+    assert started == [["--topic-id", first["id"]]]
+
+
+def test_n2_an_operator_decided_set_neither_ready_nor_pending_is_still_refused(db, assets):
+    first = db.ranked_topics()[0]
+    _photo_set(assets / first["id"], 3, by="operator")             # 3 kept photos, none left to check: short
+    r = asset_pipeline.pool_readiness(first["id"])
+    assert not r["ready"] and not r["pending"]
+    assert control.render_blocker(db, first, assets).startswith("its photo set is not ready: ")
+
+
+def test_n1_a_queue_opened_while_the_sets_are_counted_stays_the_queue_and_gets_its_render(db, monkeypatch, slow_pools):
+    """Review round 2, N1: the queue says "Render: counting photo sets…" while the sets are counted; when the count
+    ended, the redraw for the counted sets drew home over it. It is drawn again as the queue, with its Render."""
+    import json
+
+    from test_qf115_startup_pool_count import counted, make_bot, start
+
+    from src import config
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
+    slow_pools["delay"] = None   # no clock: the count ends when the gate is set
+    bot, fake = make_bot(db, monkeypatch)
+    # the bot's command handler, as poll_once keeps it
+    bot.command_handler = control.make_command_handler(db, lambda: None, lambda **kw: "", assets_dir=control.ASSETS_DIR)
+    start(db, bot)
+    panel = int(db.get_setting("telegram_dashboard_id"))
+    bot._dispatch_in_dashboard({"id": "q1", "from": {"id": 7}}, "qrefresh:", bot.command_handler)   # /queue, tapped
+    shown = fake.messages[panel]["text"]
+    assert shown.startswith("📋 <b>Queue</b>") and control.COUNTING_POOLS in shown
+    slow_pools["gate"].set()
+    counted()
+    after = fake.messages[panel]
+    assert after["text"].startswith("📋 <b>Queue</b>"), "the queue was drawn over"
+    assert control.COUNTING_POOLS not in after["text"]
+    rows = json.loads(after["reply_markup"])["inline_keyboard"]
+    assert any(b["callback_data"].startswith("qrender:") for row in rows for b in row)   # its Render, now known
+    assert sum(1 for m, _d in fake.calls if m == "sendMessage") == 1                     # in place
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")   # it dies, as the test asks
+def test_n3_a_counter_that_dies_does_not_leave_counting_until_a_restart(db, assets, monkeypatch):
+    """Review round 2, N3: a counter thread that died left _counter set, so every later screen said "counting"."""
+    import threading
+    nxt = db.get_next_topic()
+    _photo_set(assets / nxt["id"], 12)
+    monkeypatch.setattr(control, "_count_listener", lambda: None)
+    real_key, real_count, dying = control._ready_key, control._count, {"on": True}
+
+    def key(*a, **k):
+        if dying["on"] and threading.current_thread().name == "photo-set-count":
+            raise TypeError("a set the counter cannot name")
+        return real_key(*a, **k)
+
+    def count(*a, **k):
+        if dying["on"]:
+            raise RuntimeError("the set could not be read")
+        return real_count(*a, **k)
+    monkeypatch.setattr(control, "_count", count)
+    monkeypatch.setattr(control, "_ready_key", key)
+    assert control.ready_pools(db, [nxt], wait=0.0, assets_dir=assets) is None
+    thread = control._counter
+    thread.join(30)
+    assert not thread.is_alive() and control._counter is None and not control.counting()
+    dying["on"] = False
+    assert control.ready_pools(db, [nxt], wait=30.0, assets_dir=assets) == 1   # counted again by a new counter
 
 
 def _counting(monkeypatch):
@@ -222,6 +312,30 @@ def test_8_a_not_started_record_ends_its_job_and_is_pruned_with_the_others(db):
     assert not jobs.active and all(j["state"] == NOT_STARTED for j in jobs.recent())
 
 
+def test_n5_the_same_refusal_in_a_row_is_one_line_with_its_count_and_latest_time(db):
+    """Review round 2, N5: a week paused wrote seven identical "Daily run · did not start" lines and pushed real jobs
+    out of Recent. The same title and reason in a row update one record; anything else between starts a new one."""
+    import json
+
+    from src import probe
+    from src.operator_jobs import Jobs, record_not_started
+    paused = "skipped: production is paused. Send /resume to re-enable."
+    first = record_not_started(db, "Daily run", paused)
+    at = json.loads(db.get_setting("operator_job:" + first))["updated_at"]
+    assert record_not_started(db, "Daily run", paused) == first
+    assert record_not_started(db, "Daily run", paused) == first
+    job = json.loads(db.get_setting("operator_job:" + first))
+    assert job["count"] == 3 and job["updated_at"] >= at
+    assert [j["id"] for j in Jobs(db).recent()] == [first]
+    screen = _jobs_screen(db)
+    assert screen.count("Daily run · did not start") == 1 and "Daily run · did not start (×3)" in screen
+    (seen,) = [j for j in probe.system_evidence(db)["recent bot jobs"] if j["what"] == "Daily run"]
+    assert seen["state"] == f"did not start (3 times in a row): {paused}"
+    other = record_not_started(db, "Daily run", "skipped: another run was still in progress when it was due.")
+    again = record_not_started(db, "Daily run", paused)               # not in a row any more: a new line
+    assert len({first, other, again}) == 3
+
+
 def _recorded(monkeypatch):
     import main
     said = []
@@ -264,11 +378,45 @@ def test_8_a_re_render_the_run_s_state_refuses_is_listed(db, monkeypatch, tmp_pa
     from types import SimpleNamespace
 
     def refuse(*a, **k):
-        raise ValueError("run_x is published; a re-render would replace a posted video")
+        raise main.ResumeRefused("run_x is published; a re-render would replace a posted video")
     coordinator = SimpleNamespace(db=db, telegram_bot=SimpleNamespace(), resume_run=refuse)
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     assert main.main(["resume", "run_x", "--result-file", str(tmp_path / "r.json")]) == 1
     assert "· did not start" in _jobs_screen(db) and "would replace a posted video" in _jobs_screen(db)
+
+
+def test_n4_resume_run_s_own_refusals_are_resume_refused(db):
+    import main
+    from types import SimpleNamespace
+    coordinator = SimpleNamespace(db=db)
+    with pytest.raises(main.ResumeRefused, match="Unknown run"):
+        main.PipelineCoordinator.resume_run(coordinator, "run_none")
+
+
+def test_n4_a_started_re_render_that_fails_with_a_value_error_is_a_failed_run_not_one_that_did_not_start(
+        db, monkeypatch, tmp_path):
+    """Review round 2, N4: resume_run re-raises a started run's failure after marking the run failed; a LayoutError
+    (a ValueError) was listed in Jobs as "did not start" and the daemon said "Re-render not started"."""
+    import json
+    from types import SimpleNamespace
+
+    import main
+    from src.refusal import LayoutError
+
+    def fails(*a, **k):
+        raise LayoutError("caption block overflows the key area")
+    coordinator = SimpleNamespace(db=db, telegram_bot=SimpleNamespace(), resume_run=fails)
+    monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
+    out = tmp_path / "r.json"
+    assert main.main(["resume", "run_x", "--result-file", str(out)]) == 1
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["status"] == "failed" and "LayoutError" in result["error"]
+    assert "did not start" not in _jobs_screen(db)
+    # the daemon reads that result: a failed run's path, never "Re-render not started"
+    from tests.test_qf70_stale_review import _daily
+    daily, notes, _ = _daily(monkeypatch, result)
+    daily(manual=True, resume="run_x")
+    assert not any("Re-render not started" in text for text, _group in notes)
 
 
 @pytest.mark.parametrize("why", ["paused", "lock"])
@@ -528,6 +676,24 @@ def test_i2_the_operator_s_own_photographs_are_counted(tmp_path):
               {"origin": "source_media", "source_url": None, "title": "graphic_map"}]
     (tmp_path / "provenance.json").write_text(json.dumps({"assets": assets}), encoding="utf-8")
     assert video_photos(tmp_path) == 3
+
+
+def test_i2_own_photographs_are_counted_by_their_file_not_their_shared_title(tmp_path):
+    """Review round 2, L-a: every upload is titled "Operator-supplied image" (telegram_images), so 3 own photos and
+    1 Commons photo counted 2. Each is counted by its file (sha256); the same file used twice is one photo."""
+    import json
+
+    from src.review_panel import video_photos
+    own = {"origin": "source_media", "source_url": "Own work (photographed by the operator)",
+           "title": "Operator-supplied image"}
+    assets = [{"origin": "source_media", "source_url": "https://commons.wikimedia.org/?curid=1"},
+              {**own, "file": "own_1.jpg", "sha256": "a" * 64},
+              {**own, "file": "own_2.jpg", "sha256": "b" * 64},
+              {**own, "file": "own_3.jpg", "sha256": "c" * 64},
+              {**own, "file": "own_3.jpg", "sha256": "c" * 64},                 # the same photo in a second scene
+              {"origin": "source_media", "source_url": None, "title": "graphic_map"}]
+    (tmp_path / "provenance.json").write_text(json.dumps({"assets": assets}), encoding="utf-8")
+    assert video_photos(tmp_path) == 4
 
 
 def test_i2_the_facts_line_says_photos_in_the_video():

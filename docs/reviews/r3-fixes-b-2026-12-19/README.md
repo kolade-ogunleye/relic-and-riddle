@@ -44,3 +44,14 @@ All images are half size (720 x 900).
 The stack is tall because the figure's hedge word takes a display line of its own ("APPROXIMATELY" above
 "280 FT DEEP"). The slide's line record already marks this as `unit_split` ("APPROXIMATELY | 280"). Whether a hedge
 word belongs in the figure lockup or in the body is a typography ruling. It was not changed here.
+
+## Review round 2: accepted, not changed
+
+- **L-b.** While the queued photo sets are still being counted, the dashboard can wait up to twice
+  `DASHBOARD_POOL_COUNT_WAIT_SECONDS` on the bot thread: `ready_pools` waits once, then `render_offer` waits again
+  for the same uncounted sets. With the default of 1 s that is about 2 s, and only after a restart or a credits
+  change. Accepted as it is.
+- **L-c.** Runs made from 2026-12-05 until this branch credit `share_line` in engagement learning, but the posting
+  clean-up cut that line from the posted text, so the learning attributes those posts to a line that was not shown.
+  This is historic data only: new captions record `caption_share`. Nothing changes in code unless the learning is
+  re-run over those runs.

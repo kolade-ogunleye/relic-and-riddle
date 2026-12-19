@@ -1797,8 +1797,10 @@ class TelegramApprovalBot:
         it arrives, before its screen is drawn): a screen the operator opened meanwhile is left alone (home counts
         when next drawn). Checked again under _dashboard_lock just before the draw (show_dashboard's expect): the
         card is built in between. The startup card is built again by its own builder (startup_card, set by main),
-        so its started line stays; a note leading the dashboard (⏸ Paused…) is kept."""
-        from .control import COUNTING_POOLS, DASHBOARD_HEADING
+        so its started line stays; a note leading the dashboard (⏸ Paused…) is kept. The queue, which says it is
+        counting where its Render goes, is drawn again as the queue, with its Render (N1: it was drawn over with
+        home); any other screen is left alone."""
+        from .control import COUNTING_POOLS, DASHBOARD_HEADING, STARTED_MARKS
         self._counted_due = False
         self._counted_retry_at = None
         stored = self.db.get_setting("telegram_dashboard_id")
@@ -1809,12 +1811,17 @@ class TelegramApprovalBot:
             content = (getattr(self, "_content", {}) or {}).get(panel)
             revision = self._panel_revisions.get(panel, 0)
             marked = (getattr(self, "_counting_marks", {}) or {}).get(panel, revision)
+            screen = self._panel_screen.get(panel)
         if not content or COUNTING_POOLS not in content[0] or marked != revision:
             return False
-        text, buttons = self._home_again(content[0])
+        home = DASHBOARD_HEADING in content[0] or any(mark in content[0] for mark in STARTED_MARKS)
+        built = self._home_again(content[0]) if home else self._counted_screen_again(screen, panel)
+        if built is None:
+            return False
+        text, buttons = built
         if COUNTING_POOLS in text:   # still counting (a set changed meanwhile): the count's end calls again
             return False
-        lead = content[0].find(DASHBOARD_HEADING)
+        lead = content[0].find(DASHBOARD_HEADING) if home else -1
         if lead > 0:
             text = content[0][:lead] + text
         drawn = bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
@@ -1825,6 +1832,22 @@ class TelegramApprovalBot:
             if restored:   # a passing error put the counting line back: the renderer's tick tries again
                 self._counted_retry_at = self.layout.clock() + self.REVIEWS_REDRAW_SECONDS
         return drawn
+
+    COUNTED_SCREENS = ("qrefresh", "qpage")   # screens besides home that say they are counting (control's queue)
+
+    def _counted_screen_again(self, screen: str | None, panel: int):
+        """The screen `screen` (its callback) built again as its tap builds it, by the bot's command handler, when it is
+        one that says it is counting the photo sets (COUNTED_SCREENS); else None, and it is left alone."""
+        handler = getattr(self, "command_handler", None)
+        action, _, target = (screen or "").partition(":")
+        if handler is None or action not in self.COUNTED_SCREENS:
+            return None
+        reply = handler(action, target)
+        if not isinstance(reply, tuple):
+            return None
+        from .telegram_ui import with_nav
+        text, buttons = reply
+        return text, with_nav(buttons, self.back_for(panel, screen))
 
     def _home_again(self, shown: str):
         """The home dashboard built again for a panel showing `shown`: the startup card by its own builder
@@ -2351,7 +2374,9 @@ class TelegramApprovalBot:
             if job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == NOT_STARTED:   # a run that never started: why, in full (record_not_started)
-                line += " · did not start\n   " + e(job.get("error_detail") or "")
+                repeats = int(job.get("count") or 1)   # the same refusal in a row is one line (N5); its latest time
+                line += (" · did not start" + (f" (×{repeats})" if repeats > 1 else "") + "\n   "
+                         + e(job.get("error_detail") or ""))
             elif job.get("error_detail"):
                 line += " — " + e(job["error_detail"][:140])
             elif job.get("delivery") in {"suppressed_or_unconfirmed", "failed"} and not job["title"].startswith("Receiving"):
@@ -6862,6 +6887,8 @@ class TelegramApprovalBot:
             # A standalone waiter (no daemon polling) answers what is typed as the daemon would: the panel's typed
             # words, and every command through the same dispatch (TG G1 F4), never deleted unprocessed.
             command_handler = self.standalone_handler()
+        if command_handler is not None:
+            self.command_handler = command_handler   # its screens are drawn again by draw_counted_dashboard (N1)
         kinds = ["callback_query", "message"]
         data = {"timeout": timeout, "allowed_updates": json.dumps(kinds)}
         if self._offset is not None:

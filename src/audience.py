@@ -359,8 +359,8 @@ def targets(pub: Dict[str, Any], run: Dict[str, Any]) -> List[Tuple[str, str, Op
     carousel <platform>_carousel and each Story frame <platform>_story<part>."""
     channel, res, run_id = pub["channel"], pub["response"], pub["run_id"]
     rid = res.get("request_id") or (res.get("raw") or {}).get("request_id") or run_id
-    if channel == "youtube-shorts":
-        return [("youtube", f"{run_id}:youtube-short", "youtube")]
+    if channel == "youtube-shorts":   # the key its upload (or retry) went under; a row without one, the first key
+        return [("youtube", str(res.get("request_id") or f"{run_id}:youtube-short"), "youtube")]
     if channel.startswith("upload-post:"):
         kind = channel.split(":", 1)[1]
         if not res.get("request_id"):  # recorded before request ids were kept: nothing to look it up by

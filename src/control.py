@@ -2266,6 +2266,15 @@ def _short_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
             "enabled": bool(config.YOUTUBE_SHORTS), "privacy": config.YOUTUBE_SHORTS_PRIVACY}
 
 
+def _short_repost_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
+    """What a "Not there, post it" answer is for (posting_view.short_check_screen): the Post Short now binding and
+    the Short's own rows, so a row written since (a re-check, a lookup, another answer) makes the answer stale."""
+    base = _short_binding(db, run_id)
+    if base is None:
+        return None
+    return {**base, "rows": [p["id"] for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]}
+
+
 def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The finished dry runs 📚 Review history lists that Reviews does not list as post candidates (`listed`), newest
     first by when they finished: past the window, beyond the cap of three, on a Reviews page that lists reviews
@@ -4572,6 +4581,33 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
             return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
                     + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
+        if command in ("shfind", "shlive", "shnot"):
+            # A Short of unknown or failed outcome (operator ruling 2026-12-19): the lookup, then your answer in
+            # YouTube Studio; only "Not there, post it" sends anything, with its one-use confirmation
+            action = (run_actions or {}).get(command)
+            if action is None:
+                from .notifications import Outcome
+                return Outcome("That button only works while the daemon is running.", done=False)
+            if command == "shlive":   # the button, or a reply to the check screen with the Short's link
+                ref, _, link = args.strip().partition(" ")
+            else:
+                ref, _, link = args.strip().partition(":")
+            run_id = db.resolve_run(ref)
+            if command == "shfind":
+                text, buttons = action(run_id)
+                return text, buttons + [[HOME]]
+            if command == "shnot":
+                from .posting_view import SHORT_REPOST_CONSENT
+                stale = take_consent(db, SHORT_REPOST_CONSENT, run_id, link, lambda: _short_repost_binding(db, run_id))
+                if stale:
+                    text, buttons = posting_episode(db, run_id)
+                    return (f"▶️ Nothing was sent. {stale} Tap 🔎 Check YouTube Short to look again.\n\n{text}",
+                            buttons + [[HOME]])
+                result = action(run_id)
+            else:
+                result = action(run_id, link.strip() or None)
+            text, buttons = posting_episode(db, run_id)
+            return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))

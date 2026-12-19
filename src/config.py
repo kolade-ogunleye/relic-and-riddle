@@ -236,6 +236,9 @@ def platform_monetised(platform: str) -> bool:
 YOUTUBE_SHORTS_PRIVACY = (os.getenv("YOUTUBE_SHORTS_PRIVACY") or YOUTUBE_PRIVACY).strip().lower()
 if YOUTUBE_SHORTS_PRIVACY not in ("public", "unlisted", "private"):
     YOUTUBE_SHORTS_PRIVACY = YOUTUBE_PRIVACY
+# The channel's id (UC...), not secret: 🔎 Check YouTube Short opens YouTube Studio's Shorts list of this channel
+# (posting_view.studio_url). Empty: Studio itself, which opens the signed-in channel.
+YOUTUBE_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID", "").strip()
 # YouTube's audience-retention curve per Short (src/youtube_analytics.py, read-only consent from the channel
 # owner via scripts/youtube_analytics_auth.py). All three empty = YouTube keeps its counts only. The secret
 # and refresh token are masked in every log line (src/ops.SecretMasker).

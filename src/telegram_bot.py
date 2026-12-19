@@ -87,7 +87,7 @@ DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
 ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
-            "newversion", "carredraw", "carspace", "carexpire"}
+            "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot"}
 # Replies that only acknowledge (the card or panel itself shows the result): a nudge that leaves on its own,
 # not a message that stays (operator, 2026-10-25: "Sending ... for review again" and "Thanks, noted" stayed).
 NUDGE_REPLIES = {"resend", "whytext", "requeue"}
@@ -7620,6 +7620,12 @@ class TelegramApprovalBot:
             self.notify("This edit prompt has closed, so nothing was changed.",
                         group="studio", record_alert=False, transient=True)
             return
+        elif is_auth and reply_to and (short_key := re.search('\\[Short (\\d+)\\]', reply_to.get('text') or '')):
+            # The YouTube Short's link, replied to its check screen (posting_view.short_check_screen): "It's on
+            # YouTube" with its link; a link that is not a YouTube address is refused there
+            command = 'shlive'
+            args = f'{short_key.group(1)} ' + next((w for w in text.split() if '://' in w), text.split()[0])
+            audit_payload = f'/shlive {text[:80]}'
         elif reply_to and re.search('\\[run (\\d+)\\]', reply_to.get('text') or '') and (
                 (reply_to.get('text') or '').startswith(('📝', '✅ Reason')) or
                 any(marker in (reply_to.get('text') or '') for marker in ('Why regenerate?', 'Why reject?', '✅ Reason:'))):

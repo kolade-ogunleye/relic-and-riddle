@@ -70,6 +70,12 @@ class PublishUnknown(Exception):
 
 SHORT_CHANNEL = "youtube-shorts"
 RECHECK_BY = "status-recheck"   # confirmed_by of a Short row the status re-check wrote (MetaPublisher.recheck_short)
+# Operator ruling 2026-12-19, a Short whose newest row is "unknown" or "failed" (MetaPublisher.find_short,
+# settle_short, repost_short): the history lookup, Upload-Post's own retry record, and your answer
+HISTORY_BY = "history"            # Upload-Post's upload history lists it on YouTube with its link
+RETRIED_BY = "status-retried-in"  # the status answer's retried_in names a retry that published it
+OPERATOR_BY = "operator"          # you said it is on YouTube
+UNSETTLED = ("unknown", "failed")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
 
 
@@ -83,10 +89,12 @@ def _youtube_url(url: Any) -> bool:
     return parts.scheme in ("https", "http") and (parts.hostname or "").lower() in YOUTUBE_HOSTS
 
 
-def short_request_id(run_id: str) -> str:
+def short_request_id(run_id: str, attempt: int = 1) -> str:
     """The Short's request key, sent as request_id and Idempotency-Key (its own: the Reel's would return the Reel's
-    upload). Audience metrics look the Short up by the same key (audience.targets)."""
-    return run_id + ":youtube-short"
+    upload). A fresh upload after you said the Short is not on YouTube takes a new key, one per attempt
+    (run_id:youtube-short:2, :3 ...): the same key would get the old job back from Upload-Post. Audience metrics
+    look the Short up by the key its published row records (audience.targets)."""
+    return run_id + ":youtube-short" + (f":{attempt}" if attempt > 1 else "")
 
 
 def _now() -> str:
@@ -236,7 +244,7 @@ class UploadPostPublisher:
         if not self.configured():
             raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
         meta, media = envelope["metadata"], envelope["media"]
-        key = short_request_id(envelope["run_id"])
+        key = envelope.get("short_request_id") or short_request_id(envelope["run_id"])   # a fresh upload: its own key
         short = youtube_short_fields(meta)
         data: List[Tuple[str, str]] = [
             ("user", self.user), ("platform[]", "youtube"),
@@ -537,6 +545,83 @@ class UploadPostPublisher:
         except (KeyError, TypeError, AttributeError, ValueError) as e:   # a malformed answer is no answer
             log.warning("Upload-Post status re-check of %s: its answer could not be read (%r)", request_id, e)
             return None
+
+    def status_answer(self, request_id: str) -> dict[str, Any] | None:
+        """The status endpoint's answer for an upload, as it is (its results with any retried_in, its retries), or
+        None when it could not be read. Read only (docs.upload-post.com/api/upload-status)."""
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        try:
+            body = self._status(request_id)
+        except requests.RequestException as e:
+            log.warning("Upload-Post status of %s could not be read: %s", request_id, e)
+            return None
+        return body or None
+
+    def upload_history(self, request_id: str, around: datetime | None = None) -> dict[str, list] | None:
+        """Upload-Post's upload history for one request (GET uploadposts/history?request_id=,
+        docs.upload-post.com/api/upload-history): {"history": [...], "in_progress": [...]}, each item a record with
+        platform, success, post_url, platform_post_id, request_id. `around`: when the upload was sent; the window asked
+        is that day less one through 59 days later (the endpoint takes at most 2 months). None when it could not be
+        read (no answer, an error, an answer that is not the documented record). Read only: it never uploads."""
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        params: dict[str, Any] = {"request_id": request_id, "limit": 50}
+        if around is not None:
+            from datetime import timedelta
+            start = (around.astimezone(UTC) - timedelta(days=1)).date()
+            params.update(start=start.isoformat(), end=(start + timedelta(days=59)).isoformat())
+        try:
+            response = requests.get(f"{self.base_url}/uploadposts/history", headers=self._headers(), params=params,
+                                    timeout=30)
+        except requests.RequestException as e:
+            log.warning("Upload-Post history of %s could not be read: %s", request_id, e)
+            return None
+        body = self._json(response)
+        if getattr(response, "status_code", 200) >= 400 or not isinstance(body, dict) \
+                or not isinstance(body.get("history"), list):
+            log.warning("Upload-Post history of %s: no usable answer (HTTP %s)", request_id,
+                        getattr(response, "status_code", "?"))
+            return None
+        return {key: [item for item in (body.get(key) or []) if isinstance(item, dict)]
+                for key in ("history", "in_progress")}
+
+    def retry_request(self, request_id: str) -> dict[str, Any]:
+        """Upload-Post's Retry for an upload (POST uploadposts/posts/retry, docs.upload-post.com/api/retry-post): it
+        re-sends only the platforms that failed, under a new request_id. Sent once (_send_once). Returns
+        {"outcome": "retrying", "request_id": <new>}, {"outcome": "nothing_to_retry", "published_in": {...}} (409: no
+        platform failed, or an earlier retry published them) or {"outcome": "not_found", "error": ...} (404: no such
+        upload, or its media expired). Another refusal raises PublishFailed (nothing was re-sent); a server error or
+        an answer that cannot be read raises PublishUnknown (a retry may have started)."""
+        _assert_recovery_unlocked()
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        response = self._send_once(lambda: requests.post(
+            f"{self.base_url}/uploadposts/posts/retry", headers=self._headers(), json={"request_id": request_id},
+            timeout=60), "Short retry")
+        body = self._json(response)
+        body = body if isinstance(body, dict) else {}
+        code, status = body.get("error_code"), response.status_code
+        if status == 409 and code == "nothing_to_retry":
+            published = body.get("published_in")
+            return {"outcome": "nothing_to_retry",
+                    "published_in": {str(k): str(v) for k, v in published.items() if v}
+                    if isinstance(published, dict) else {}}
+        if status == 404:
+            return {"outcome": "not_found", "error": str(code or body.get("error") or body.get("message") or
+                                                         "no such upload")[:300]}
+        if status >= 500:
+            raise PublishUnknown(f"Upload-Post server error {status} on the retry: {_status_reason(body)}")
+        if status >= 400 or body.get("success") is False:
+            raise PublishFailed(f"Upload-Post refused the retry ({status}): "
+                                f"{code or body.get('error') or body.get('message') or body}"[:400])
+        if not body.get("success") or not body.get("request_id"):
+            raise PublishUnknown(f"Upload-Post's answer to the retry could not be read ({status})")
+        return {"outcome": "retrying", "request_id": str(body["request_id"])}
+
+    def poll(self, request_id: str) -> dict[str, Any]:
+        """Waits for an upload's outcome as an upload does (_poll): published, or PublishFailed / PublishUnknown."""
+        return self._poll(request_id)
 
     @staticmethod
     def _summarize(results: Any, raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -1223,6 +1308,7 @@ class MetaPublisher:
         if gate["blocked"]:
             return {"status": "blocked_unlicensed", "error": gate["error"], "provider": gate["provider"]}
         uploader = next((p for p in self.publishers if hasattr(p, "publish_short")), None)
+        key = envelope.get("short_request_id") or short_request_id(run_id)   # each upload's own key, recorded
         try:
             if uploader is None:
                 raise NotConfigured("no publisher can upload YouTube Shorts")
@@ -1231,7 +1317,7 @@ class MetaPublisher:
             log.info("YouTube Short skipped: %s", e)
             return {"status": "skipped", "error": str(e)}
         except PublishFailed as e:
-            self.db.record_publication(tid, run_id, "youtube-shorts", "failed", {"error": str(e)})
+            self.db.record_publication(tid, run_id, "youtube-shorts", "failed", {"error": str(e), "request_id": key})
             return {"status": "failed", "error": str(e)}
         except PublishUnknown as e:
             # The key its status is asked by later (recheck_short), its last status and what it said (the ledger's
@@ -1243,12 +1329,12 @@ class MetaPublisher:
             except Exception:   # noqa: BLE001 - the unknown outcome is recorded whatever its caption
                 caption = None
             self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
-                "error": str(e), "request_id": e.request_id or short_request_id(run_id), "last_status": e.last_status,
+                "error": str(e), "request_id": e.request_id or key, "last_status": e.last_status,
                 "caption": caption})
             return {"status": "unknown", "error": str(e)}
         # No thumbnail request follows (QF-83): the Shorts feed shows a frame of the video, which only the YouTube
         # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
-        self.db.record_publication(tid, run_id, "youtube-shorts", "published", res)
+        self.db.record_publication(tid, run_id, "youtube-shorts", "published", dict(res, request_id=key))
         self.voice_posted(run_id, "YouTube Short", gate)   # QF-127: only now is it "posted"
         from . import content_ledger
         meta = envelope.get("metadata")
@@ -1334,6 +1420,216 @@ class MetaPublisher:
             except (ValueError, AttributeError):
                 continue
         return out
+
+    # ------------------------------------------------------------------ a Short of unknown or failed outcome
+    # Operator ruling 2026-12-19: first Upload-Post's own record (its upload history, and its status answer's
+    # retried_in), then your check in YouTube Studio ("It's on YouTube" / "Not there, post it"); only after "Not
+    # there": the Retry endpoint for the upload, else one fresh upload under a new key. Never on Upload-Post's word
+    # alone and never automatically (Upload-Post's "failed" is not YouTube refusing the video; the 17 Dec Short said
+    # "retryable" and was live).
+
+    def short_rows(self, run_id: str) -> list[dict[str, Any]]:
+        """The run's Short rows, oldest first, each with its payload read ("said")."""
+        rows = []
+        for pub in self.db.list_publications(run_id):
+            if pub.get("channel") != SHORT_CHANNEL:
+                continue
+            try:
+                said = json.loads(pub.get("response_payload_json") or "{}")
+            except ValueError:
+                said = {}
+            rows.append(dict(pub, said=said if isinstance(said, dict) else {}))
+        return rows
+
+    def short_unsettled(self, run_id: str) -> bool:
+        """Whether the run's Short waits for this flow: its newest row is "unknown" or "failed" and none is published
+        or simulated."""
+        rows = self.short_rows(run_id)
+        return bool(rows) and rows[-1].get("status") in UNSETTLED and not any(
+            r.get("status") in ("published", "simulated") for r in rows)
+
+    def short_request_ids(self, run_id: str) -> list[str]:
+        """Every request the run's Short was sent (or retried) under, newest first: each row's request_id, and the key
+        of the first upload (a row written before request ids were kept was sent under it)."""
+        ids: list[str] = []
+        for row in reversed(self.short_rows(run_id)):
+            for rid in (row["said"].get("request_id"), row["said"].get("retry_of")):
+                if rid and str(rid) not in ids:
+                    ids.append(str(rid))
+        first = short_request_id(run_id)
+        return ids + ([first] if first not in ids else [])
+
+    def next_short_key(self, run_id: str) -> str:
+        """A key no upload of this Short has used: run_id:youtube-short:2, :3 ..."""
+        used = set(self.short_request_ids(run_id))
+        attempt = 2
+        while short_request_id(run_id, attempt) in used:
+            attempt += 1
+        return short_request_id(run_id, attempt)
+
+    def _short_uploader(self):
+        return next((p for p in self.publishers if hasattr(p, "upload_history")), None)
+
+    def _short_caption(self, rows: list[dict[str, Any]]) -> str | None:
+        return next((r["said"].get("caption") for r in reversed(rows) if r["said"].get("caption")), None)
+
+    def _short_published(self, run_id: str, rows: list[dict[str, Any]], payload: dict[str, Any], by: str) -> None:
+        """Records the Short published (its own row, `by` in confirmed_by), as the status re-check does: the voice
+        note (QF-127) and the ledger follow, each best-effort."""
+        topic = rows[-1]["topic_id"] if rows else (self.db.get_run(run_id) or {}).get("topic_id")
+        self.db.record_publication(topic, run_id, SHORT_CHANNEL, "published", dict(payload, confirmed_by=by))
+        try:
+            self.voice_posted_confirmed(run_id, "YouTube Short", by=by)
+        except Exception as e:  # noqa: BLE001
+            log.warning("The confirmed Short of %s: its voice note could not be recorded: %s", run_id, e)
+        from . import content_ledger   # never raises (it logs)
+        content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"], caption=self._short_caption(rows))
+
+    def find_short(self, run_id: str) -> dict[str, Any]:
+        """The automatic lookup before you are asked: for each request of the Short (newest first), Upload-Post's
+        upload history, then its status answer (a result's retried_in, or a YouTube result itself). A YouTube item
+        that succeeded with a YouTube link records the Short published (confirmed_by "history", or
+        "status-retried-in"). Read only: nothing is uploaded or retried. Returns {"status": "published", "post_urls"},
+        {"status": "not_found", "asked": bool, "running": bool, "note": str} or {"status": "settled"}."""
+        rows = self.short_rows(run_id)
+        if not self.short_unsettled(run_id):
+            return {"status": "settled"}
+        if (config.BASE_DIR / ".restore-isolated").exists():
+            return {"status": "not_found", "asked": False, "running": False,
+                    "note": "this is an isolated recovery copy, so Upload-Post was not asked"}
+        asker = self._short_uploader()
+        if asker is None or not asker.configured():
+            return {"status": "not_found", "asked": False, "running": False, "note": "Upload-Post is not set up"}
+        try:
+            around = datetime.fromisoformat(str(rows[0].get("created_at")))
+            around = around if around.tzinfo else around.replace(tzinfo=UTC)
+        except (TypeError, ValueError):
+            around = None
+        asked, running, notes = False, False, []
+        for rid in self.short_request_ids(run_id):
+            history = asker.upload_history(rid, around)
+            if history is not None:
+                asked = True
+                for item in history["history"]:
+                    if str(item.get("platform") or "").lower() != "youtube" or item.get("success") is not True:
+                        continue
+                    if not _youtube_url(item.get("post_url")):
+                        notes.append("Upload-Post's history says YouTube took it but gives no YouTube link")
+                        continue
+                    urls = {"youtube": str(item["post_url"])}
+                    self._short_published(run_id, rows, {
+                        "status": "published", "post_urls": urls, "request_id": str(item.get("request_id") or rid),
+                        "platform_post_id": item.get("platform_post_id")}, HISTORY_BY)
+                    return {"status": "published", "post_urls": urls, "by": HISTORY_BY}
+                if any(str(item.get("platform") or "youtube").lower() == "youtube" for item in history["in_progress"]):
+                    running = True
+            answer = asker.status_answer(rid)
+            if answer is None:
+                continue
+            asked = True
+            if answer.get("status") in ("pending", "queued", "processing", "in_progress"):
+                running = True
+            results = answer.get("results") or []
+            if isinstance(results, dict):
+                results = [{"platform": k, **v} for k, v in results.items() if isinstance(v, dict)]
+            for result in results:
+                if not isinstance(result, dict) or str(result.get("platform") or "").lower() != "youtube":
+                    continue
+                again = result.get("retried_in") if isinstance(result.get("retried_in"), dict) else {}
+                if again.get("success") is True and _youtube_url(again.get("post_url")):
+                    urls = {"youtube": str(again["post_url"])}
+                    self._short_published(run_id, rows, {
+                        "status": "published", "post_urls": urls, "request_id": str(again.get("request_id") or rid),
+                        "retry_of": rid}, RETRIED_BY)
+                    return {"status": "published", "post_urls": urls, "by": RETRIED_BY}
+                if result.get("success") is True and not result.get("skipped") and _youtube_url(result.get("post_url")):
+                    urls = {"youtube": str(result["post_url"])}
+                    self._short_published(run_id, rows, {"status": "published", "post_urls": urls,
+                                                         "request_id": rid}, HISTORY_BY)
+                    return {"status": "published", "post_urls": urls, "by": HISTORY_BY}
+        return {"status": "not_found", "asked": asked, "running": running,
+                "note": "; ".join(dict.fromkeys(notes)) if notes else
+                ("" if asked else "Upload-Post could not be asked")}
+
+    def settle_short(self, run_id: str, link: str | None = None) -> dict[str, Any]:
+        """Your answer "It's on YouTube": the Short is recorded published (confirmed_by "operator"), with the link you
+        gave when it is a YouTube address. A link that is not one is refused and nothing is recorded. Once only: a
+        Short already settled is left as it is. Returns {"status": "published" | "refused" | "settled", ...}."""
+        link = (link or "").strip() or None
+        if link is not None and (len(link) > 300 or not _youtube_url(link)):
+            return {"status": "refused", "error": "that is not a YouTube link (youtube.com or youtu.be)"}
+        if not self.short_unsettled(run_id):
+            return {"status": "settled"}
+        payload = {"status": "published", "post_urls": {"youtube": link} if link else {},
+                   "request_id": self.short_request_ids(run_id)[0]}
+        if not link:
+            payload["link_note"] = "You said it is on YouTube; no link was given"
+        self._short_published(run_id, self.short_rows(run_id), payload, OPERATOR_BY)
+        return {"status": "published", "post_urls": payload["post_urls"]}
+
+    def repost_short(self, envelope: dict[str, Any]) -> dict[str, Any]:
+        """After your answer "Not there, post it" (and only then: main.repost_youtube_short takes its one-use
+        confirmation). The Retry endpoint for the Short's newest upload first (Upload-Post re-sends only what failed,
+        under a new request_id, recorded); when it answers nothing_to_retry, or the upload has no platform result
+        (unknown to Upload-Post, or nothing ever reached a platform), ONE fresh upload under a new key
+        (next_short_key). A nothing_to_retry that names a retry that published YouTube uploads nothing: that retry is
+        recorded as unknown, for the lookup to settle. Behind the voice licence gate, as every upload."""
+        tid, run_id = envelope["topic_id"], envelope["run_id"]
+        if not self.short_unsettled(run_id):
+            return {"status": "settled"}
+        _assert_recovery_unlocked()
+        gate = self.voice_gate(run_id, "YouTube Short")
+        if gate["blocked"]:
+            return {"status": "blocked_unlicensed", "error": gate["error"], "provider": gate["provider"]}
+        uploader = self._short_uploader()
+        if uploader is None or not uploader.configured():
+            return {"status": "skipped", "error": "no publisher can upload YouTube Shorts"}
+        rows = self.short_rows(run_id)
+        caption = self._short_caption(rows)
+        original = self.short_request_ids(run_id)[0]
+        answer = uploader.status_answer(original)
+        results = (answer or {}).get("results")
+        no_results = answer is not None and (answer.get("status") == "not_found" or not results)
+        if not no_results:
+            try:
+                retry = uploader.retry_request(original)
+            except PublishFailed as e:
+                return {"status": "failed", "error": str(e), "how": "retry", "request_id": original}
+            except PublishUnknown as e:   # a retry may have started: its outcome is asked by the original's status
+                self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
+                    "error": str(e), "request_id": original, "retry_unanswered": True, "caption": caption})
+                return {"status": "unknown", "error": str(e), "how": "retry", "request_id": original}
+            if retry["outcome"] == "retrying":
+                new = retry["request_id"]
+                # recorded before the wait: a process that ends meanwhile leaves the retry's key for the re-check
+                self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
+                    "error": "retry sent; its outcome not yet known", "request_id": new, "retry_of": original,
+                    "last_status": "retry scheduled", "caption": caption})
+                try:
+                    res = uploader.poll(new)
+                except PublishFailed as e:
+                    self.db.record_publication(tid, run_id, SHORT_CHANNEL, "failed",
+                                               {"error": str(e), "request_id": new, "retry_of": original})
+                    return {"status": "failed", "error": str(e), "how": "retry", "request_id": new}
+                except PublishUnknown as e:
+                    return {"status": "unknown", "error": str(e), "how": "retry", "request_id": new}
+                urls = {k: v for k, v in (res.get("post_urls") or {}).items() if _youtube_url(v)}
+                self.db.record_publication(tid, run_id, SHORT_CHANNEL, "published",
+                                           dict(res, post_urls=urls, request_id=new, retry_of=original))
+                self.voice_posted(run_id, "YouTube Short", gate)
+                from . import content_ledger
+                content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"], caption=caption)
+                return {"status": "published", "post_urls": urls, "how": "retry", "request_id": new}
+            published_in = retry.get("published_in") or {}
+            if retry["outcome"] == "nothing_to_retry" and published_in.get("youtube"):
+                self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
+                    "error": "Upload-Post says an earlier retry published it", "request_id": published_in["youtube"],
+                    "retry_of": original, "last_status": "nothing_to_retry", "caption": caption})
+                return {"status": "unknown", "how": "retry", "request_id": published_in["youtube"],
+                        "error": "Upload-Post says an earlier retry published it; nothing was uploaded"}
+        key = self.next_short_key(run_id)
+        out = self.publish_short(dict(envelope, short_request_id=key))
+        return dict(out, how="fresh", request_id=key)
 
     def publish_text(self, run_id: str, topic_id: str, text: str, key: str, dry_run: bool = False) -> dict[str, Any]:
         """A Facebook text post (QF-151, src/fb_text_post.py) via Upload-Post's upload_text, recorded as channel

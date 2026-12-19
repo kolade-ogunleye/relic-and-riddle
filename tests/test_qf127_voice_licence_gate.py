@@ -588,7 +588,9 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
     """The uploaders' publish and publish_short are called in two places only, MetaPublisher.publish_reel and
     MetaPublisher.publish_short, each after self.voice_gate; every other module reaches them through
     coordinator.publisher (a MetaPublisher), and both action maps (the bot's and the daemon's) wire the same
-    coordinator methods."""
+    coordinator methods. MetaPublisher.repost_short (ruling 2026-12-19: after "Not there, post it") passes the gate
+    itself before Upload-Post's retry re-sends the media, and its fresh upload goes through
+    MetaPublisher.publish_short."""
     import ast
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
@@ -600,20 +602,24 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
             calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
             for call in calls:
                 target = ast.unparse(call.func.value)
-                if call.func.attr in ("publish", "publish_short", "_publish_youtube") and target != "self.publisher" \
+                if call.func.attr in ("publish", "publish_short", "_publish_youtube", "retry_request") \
+                        and target != "self.publisher" \
                         and not (call.func.attr == "_publish_youtube" and target == "self"):
                     gate = [c.lineno for c in calls if ast.unparse(c.func) == "self.voice_gate"]
                     uploads.append((path.name, fn.name, call.func.attr, bool(gate) and min(gate) < call.lineno))
                 if call.func.attr in ("publish_reel", "publish_short") and target == "self.publisher":
                     entries.append((path.name, fn.name, call.func.attr))
     assert sorted(uploads) == [("publisher.py", "publish_reel", "publish", True),
-                               ("publisher.py", "publish_short", "publish_short", True)]
+                               ("publisher.py", "publish_short", "publish_short", True),
+                               ("publisher.py", "repost_short", "publish_short", True),
+                               ("publisher.py", "repost_short", "retry_request", True)]
     assert sorted(entries) == [("main.py", "_publish_run_locked", "publish_reel"),
                                ("main.py", "_publish_run_locked", "publish_short"),
                                ("main.py", "_retry_reel_locked", "publish_reel"),
                                ("main.py", "post_youtube_short", "publish_short")]
     source = (root / "main.py").read_text(encoding="utf-8")
     assert source.count('"ytshort": getattr(coordinator, "post_youtube_short", None)') == 2
+    assert source.count('"shnot": getattr(coordinator, "repost_youtube_short", None)') == 2
     assert source.count('"retryreel": getattr(coordinator, "retry_reel", None)') == 2
 
 

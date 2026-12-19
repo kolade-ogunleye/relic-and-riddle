@@ -2877,12 +2877,17 @@ class PipelineCoordinator:
         if any(p.get("status") == "published" for p in shorts):
             return "▶️ The YouTube Short is already posted."
         if any(p.get("status") == "unknown" for p in shorts):
-            return "▶️ The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
+            return ("▶️ The last YouTube Short's outcome is unknown: tap 🔎 Check YouTube Short on Posting, so it never "
+                    "goes up twice.")
         if not config.YOUTUBE_SHORTS:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
             return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
+        if any(p.get("status") == "failed" for p in shorts):   # sent and failed: looked up and settled by you first
+            # (operator ruling 2026-12-19: Upload-Post's "failed" is not YouTube refusing the video)
+            from src.posting_view import SHORT_SENT_BEFORE
+            return "▶️ " + SHORT_SENT_BEFORE
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
@@ -2899,6 +2904,84 @@ class PipelineCoordinator:
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
         return f"▶️ YouTube Short not posted ({html.escape(str(short.get('status')))}): {html.escape(str(short.get('error') or '')[:300])}"
+
+    def check_youtube_short(self, run_id: str) -> tuple[str, list]:
+        """🔎 Check YouTube Short (operator ruling 2026-12-19): Upload-Post's own record first (its upload history and
+        its retry record: MetaPublisher.find_short, read only). Found with its YouTube link: recorded posted, its
+        notices settled, the episode shown. Not found: YouTube Studio and your answer
+        (posting_view.short_check_screen)."""
+        from src.posting_view import posting_episode, short_check_screen
+        try:
+            found = self.publisher.find_short(run_id)
+        except Exception as e:  # noqa: BLE001 - a lookup that fails is a lookup that found nothing
+            log.warning("The YouTube Short lookup of %s failed: %s", run_id, e)
+            found = {"status": "not_found", "asked": False, "running": False, "note": "Upload-Post could not be asked"}
+        if found.get("status") == "published":
+            self._short_settled(run_id)
+            links = " ".join(html.escape(str(v)) for v in (found.get("post_urls") or {}).values())
+            text, rows = posting_episode(self.db, run_id)
+            return f"▶️ Found on YouTube: Upload-Post's records show it posted. {links}\n\n{text}", rows
+        return short_check_screen(self.db, run_id, found)
+
+    def youtube_short_live(self, run_id: str, link: str | None = None) -> str:
+        """✅ It's on YouTube (or the check screen answered with the Short's link): recorded posted by you."""
+        out = self.publisher.settle_short(run_id, link)
+        if out["status"] == "refused":
+            return (f"▶️ Nothing was recorded: {html.escape(out['error'])}. Reply with the Short's YouTube link, or "
+                    "tap ✅ It's on YouTube.")
+        if out["status"] != "published":
+            return "▶️ Nothing changed: this YouTube Short is already settled."
+        self._short_settled(run_id)
+        links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
+        return "▶️ Recorded: the YouTube Short is on YouTube." + (f" {links}" if links else " No link was kept.")
+
+    def repost_youtube_short(self, run_id: str) -> str:
+        """📤 Not there, post it (control takes its one-use confirmation first): the Retry endpoint for the Short's
+        upload, else one fresh upload under a new key (MetaPublisher.repost_short). Never from anywhere else."""
+        run = self.db.get_run(run_id) or {}
+        if not run.get("master_video_path"):
+            return "▶️ That run has no rendered Reel."
+        if not config.YOUTUBE_SHORTS:
+            return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
+        broken = self._binding_problem(run_id, require_approval=True)
+        if broken:   # QF-114: the Short uploads the master you approved, or nothing
+            return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
+        envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]),
+                                                 Path(run["thumbnail_cover_path"]), Path(run["thumbnail_grid_path"]),
+                                                 run["script_payload"])
+        out = self.publisher.repost_short(envelope)
+        how = "Upload-Post's retry" if out.get("how") == "retry" else "a new upload"
+        if out.get("status") == "published":
+            self._short_settled(run_id)
+            links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
+            return (f"▶️ YouTube Short posted by {how} ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)}). {links}"
+                    + _voice_gate_off_line(self.publisher, run_id, "YouTube Short"))
+        if out.get("status") == "settled":
+            return "▶️ Nothing was sent: this YouTube Short is already settled."
+        if out.get("status") == "unknown":
+            return (f"▶️ YouTube Short unconfirmed after {how} ({html.escape(_plain_reason(out.get('error')))}). It is "
+                    "checked again on its own; tap 🔎 Check YouTube Short later, so it never goes up twice.")
+        if out.get("status") == "blocked_unlicensed":
+            return (f"▶️ YouTube Short {html.escape(str(out.get('error') or 'not posted')[:400])}. "
+                    + html.escape(voice_licence.recovery(resend=False)))
+        return (f"▶️ YouTube Short not posted by {how} ({html.escape(str(out.get('status')))}): "
+                f"{html.escape(str(out.get('error') or '')[:300])}")
+
+    def _short_actions(self, run_id: str) -> list[dict[str, str]]:
+        """A Short notice's buttons: 🔎 Check YouTube Short while it waits for it (ruling 2026-12-19), and its
+        episode."""
+        from src.posting_view import short_check_button, short_unsettled
+        shorts = [p for p in self.db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+        check = [short_check_button(self.db.run_key(run_id))] if short_unsettled(shorts) else []
+        return check + self._episode_action(run_id)
+
+    def _short_settled(self, run_id: str) -> None:
+        """A Short now recorded posted: its failed or unconfirmed item closes and the receipt settles (P-03)."""
+        for step in (lambda: notifications.resolve(self.db, f"short:{run_id}"), lambda: self._receipt_settled(run_id)):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                log.warning("The settled Short of %s: a follow-up failed: %s", run_id, e)
 
     def recheck_shorts(self, now: datetime | None = None) -> dict[str, str]:
         """Each YouTube Short of unknown outcome asked again (stability row D: the 17 Dec Short went live after the
@@ -2934,14 +3017,14 @@ class PipelineCoordinator:
                                   f"<b>{html.escape(self.db.run_label(run_id))}</b>"
                                   f"\nUpload-Post gave no final answer in {tries + 1} checks, so I stopped asking. "
                                   "Check YouTube Studio for it; the Reel is unaffected.", section="needs", run=run_id,
-                            key=f"short:{run_id}", replace=True, actions=self._episode_action(run_id))
+                            key=f"short:{run_id}", replace=True, actions=self._short_actions(run_id))
                 elif out["status"] == "published":
                     self._short_confirmed(run_id, out)
                 elif out["status"] == "failed":
                     _notice(self, f"❌ <b>YouTube Short failed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                                   f"{html.escape(_plain_reason(out.get('error')))}. The Reel is unaffected.",
                             section="needs", run=run_id, key=f"short:{run_id}", replace=True,
-                            actions=self._episode_action(run_id))
+                            actions=self._short_actions(run_id))
             except Exception as e:  # noqa: BLE001 - one run's fault never stops the others' check
                 log.warning("YouTube Short re-check of %s failed: %s", run_id, e)
         for run_id in self.publisher.rechecked_shorts():   # confirmed, its notices left open by a fault: settled now
@@ -7119,7 +7202,7 @@ class PipelineCoordinator:
                                 f"<b>{html.escape(payload.get('title', tid))}</b>: the Reel is unaffected.\n"
                                 f"{html.escape(str(short.get('error', ''))[:300])}", section="needs", run=run_id,
                                 key=f"short:{run_id}", replace=True,   # UI-01g: one item per run's Short
-                                 actions=self._episode_action(run_id))
+                                 actions=self._short_actions(run_id))
         if receipt and status == "published":
             # Its Stories and carousel as booked, never a fixed promise (it said "in 45 minutes" and "its next
             # slot" whether or not any was booked: UI-02); Posting has their times.
@@ -9550,6 +9633,9 @@ def main(argv=None) -> int:
                                                                   busy=lambda: db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),
+                         "shfind": getattr(coordinator, "check_youtube_short", None),
+                         "shlive": getattr(coordinator, "youtube_short_live", None),
+                         "shnot": getattr(coordinator, "repost_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),
@@ -10232,6 +10318,9 @@ def main(argv=None) -> int:
                                                                   or coordinator.db.get_active_progress() is not None),
                          "ytthumb": getattr(coordinator, "set_youtube_thumbnail", None),
                          "ytshort": getattr(coordinator, "post_youtube_short", None),
+                         "shfind": getattr(coordinator, "check_youtube_short", None),
+                         "shlive": getattr(coordinator, "youtube_short_live", None),
+                         "shnot": getattr(coordinator, "repost_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),

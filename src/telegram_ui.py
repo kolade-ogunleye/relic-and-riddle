@@ -75,6 +75,9 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "fbpno": ("🏞", "Photo card", "cposts:"),
     # QF-152: the answer for a TikTok whose upload never answered (it shows the episode's posts again)
     "ttok": ("🎵", "TikTok", "cposts:"), "ttno": ("🎵", "TikTok", "cposts:"),
+    # Operator ruling 2026-12-19: a YouTube Short of unknown or failed outcome is looked up, then settled by you
+    "shfind": ("🔎", "Check YouTube Short", "cposts:"), "shlive": ("▶️", "YouTube Short", "cposts:"),
+    "shnot": ("▶️", "YouTube Short", "cposts:"),
 }
 # Callbacks of the panels that are not dashboard screens (design §12): the notifications panel's item, page,
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
@@ -103,7 +106,8 @@ SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "review", "restore", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
-                  "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno"}
+                  "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
+                  "shfind", "shlive", "shnot"}
 TRAIL_LIMIT = 12
 
 

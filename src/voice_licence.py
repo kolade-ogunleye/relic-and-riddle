@@ -95,8 +95,9 @@ def licence(provider: Any, tier: Any, status: Any = None) -> tuple[bool, str]:
         return False, (f"Azure Speech {_shown(tier).upper()}: no commercial licence recorded for this tier" if tier
                        else "Azure Speech, tier not recorded: no commercial licence recorded")
     if provider == "edge-tts":
-        return False, "edge-tts: test runs only, no commercial licence"
-    return False, f"{_shown(provider) or 'unknown voice'}: no commercial licence recorded"
+        return False, "Edge TTS: test runs only, no commercial licence"
+    from .provider_watch import voice_name
+    return False, f"{_shown(voice_name(provider)) if provider else 'unknown voice'}: no commercial licence recorded"
 
 
 def licensed(provider: Any, tier: Any, status: Any = None) -> bool:

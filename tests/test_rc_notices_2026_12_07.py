@@ -347,7 +347,8 @@ def test_p03_a_topics_not_started_item_closes_once_its_photo_set_is_ready(db, mo
     monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
     monkeypatch.setattr(control, "_READY_CACHE", {})
     pool = {"ready": False}
-    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: pool["ready"])
+    monkeypatch.setattr(asset_pipeline, "pool_readiness",
+                        lambda tid, assets_dir=None, beats=None: {"ready": pool["ready"], "pending": False})
 
     def settle():
         notice_conditions.sync(db)
@@ -368,7 +369,8 @@ def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_pick
     co, bot, _ = coordinator(db, monkeypatch)
     monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
     monkeypatch.setattr(control, "_READY_CACHE", {})
-    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: True)
+    monkeypatch.setattr(asset_pipeline, "pool_readiness",
+                        lambda tid, assets_dir=None, beats=None: {"ready": True, "pending": False})
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = 'published'")
     main.say_queue_empty(bot, {"detail": "Every queued topic has been published."})
@@ -547,7 +549,8 @@ def test_r2_d1_no_topic_ready_stays_while_no_queued_topic_has_a_ready_photo_set(
     monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
     monkeypatch.setattr(control, "_READY_CACHE", {})
     ready = set()
-    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
+    monkeypatch.setattr(asset_pipeline, "pool_readiness",
+                        lambda tid, assets_dir=None, beats=None: {"ready": tid in ready, "pending": False})
     main.say_queue_empty(bot, {"detail": "No queued topic has an approved photo pool; see `python main.py assets "
                                          "review`."})
     _settle(db)

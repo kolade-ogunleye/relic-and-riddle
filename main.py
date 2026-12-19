@@ -85,7 +85,36 @@ class PreflightRefused(SystemExit):
     PREFLIGHT_EXIT_CODE, so the daemon never reports it a second time as a crash."""
 
 
+class TopicOnHold(ValueError):
+    """A named topic on an editorial hold (QF-73): the run is refused before its run row."""
+
+
+class ResumeRefused(ValueError):
+    """A Re-render refused before it starts (resume_run: an unknown run, a state that cannot be resumed, its topic
+    made again since, its folder gone). Any other error is the started run's failure (review round 2, N4: a
+    LayoutError was listed as "did not start" and said as "Re-render not started")."""
+
+
 PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
+
+
+def _run_title(db, topic_id: str | None) -> str:
+    """How Jobs names a run: "Render <short title>" for a named topic, else "Run"."""
+    topic = db.get_topic_by_id(topic_id) if topic_id else None
+    return f"Render {short_title(topic.get('title') or topic['id'])}" if topic else "Run"
+
+
+def not_started(coordinator, title: str | Callable[[Any], str], reason: str) -> None:
+    """A run refused before its run row was made is listed in Jobs with its reason (item (8): it left only a
+    notification). `title` is a name, or a function of the database that gives it. Never fails the worker's exit:
+    the database and the title are read here, inside the guard (a coordinator read at the call left the daemon no
+    result: test_daemon_wiring's empty queue)."""
+    try:
+        from src.operator_jobs import record_not_started
+        db = coordinator.db
+        record_not_started(db, title(db) if callable(title) else title, reason)
+    except Exception as e:  # noqa: BLE001 - its notification still says why
+        log.warning("Could not list the run that did not start in Jobs: %s", e)
 
 
 EDIT_WAITS_FOR_RUN = ("✏️ Not checked yet: a run is being made and is using the fact checkers, which take one call at a "
@@ -471,7 +500,8 @@ class PipelineCoordinator:
                 log.warning("Could not send the pre-flight alert: %s", e)
             preflight_failed(self.db, require_live, dry_run)
             ping_healthcheck("/fail")
-            raise PreflightRefused("Pre-flight health check failed; not starting a run.")
+            raise PreflightRefused("Pre-flight health check failed; not starting a run: "
+                                   + "; ".join(line[:200] for line in failed))
         preflight_passed(self.db, require_live, dry_run)   # P-03: answers a failure of this strength or weaker
         self.lifecycle_manager.purge_intermediate_assets()
 
@@ -480,7 +510,7 @@ class PipelineCoordinator:
             if not topic:
                 raise ValueError(f"Topic ID '{topic_id}' not found in topic bank.")
             if topic.get("hold"):   # QF-73: an editorial hold is cleared in the bank, never bypassed by naming it
-                raise ValueError(f"Topic '{topic_id}' is on hold: {topic['hold']}")
+                raise TopicOnHold(f"Topic '{topic_id}' is on hold: {topic['hold']}")
             if named:   # QF-173: a topic a Render named gets the pool the queue's next would (fetched, reviewed)
                 not_ready = self._named_topic_not_ready(topic)
                 if not_ready:
@@ -2281,16 +2311,16 @@ class PipelineCoordinator:
         """
         run = self.db.get_run(run_id)
         if not run:
-            raise ValueError(f"Unknown run '{run_id}'.")
+            raise ResumeRefused(f"Unknown run '{run_id}'.")
         if run["status"] not in ("failed", "timed_out", "producing"):
-            raise ValueError(f"Run status '{run['status']}' can't be resumed.")
+            raise ResumeRefused(f"Run status '{run['status']}' can't be resumed.")
         newer = self.db.newer_run(run_id)
         if newer:   # RC-LLMFAIL M3: the topic was made again since; resuming this run would make it twice
             notifications.close_key(self.db, f"fail:{run_id}")
-            raise ValueError(made_again_refusal(self.db, newer))
+            raise ResumeRefused(made_again_refusal(self.db, newer))
         run_dir = OUTPUT_DIR / run_id
         if not run_dir.is_dir():
-            raise ValueError(f"Run folder {run_dir} no longer exists.")
+            raise ResumeRefused(f"Run folder {run_dir} no longer exists.")
         dry_run = resume_mode(self.db, run_id, dry_run)
         self.documentary_follows = False   # a resumed Reel's review goes to the launcher (item 5)
         topic = self.topic_engine.get_topic_by_id(run["topic_id"])
@@ -3333,8 +3363,12 @@ class PipelineCoordinator:
                     _notice(self, f"🔁 <b>Voice fallback</b>\n\n<b>{r_label}</b>\n\n{html.escape(self.audio_engine.fallback_reason)}\n\nVoiced by: <b>{html.escape(self.audio_engine.last_provider)}</b>.", section="info")
             v_prov = (saved_voice.get("provider") if reusable else self.audio_engine.last_provider) or "unknown"
             v_lic = voice_licence.record_licensed(saved_voice) if reusable else self.audio_engine.last_licensed
-            lic_badge = "🟢 Commercially Licensed" if v_lic else "🟡 Unlicensed (Review / Test Only)"
-            payload["voice_note"] = (f"🎙️ Voice: {v_prov.title()} ({lic_badge})"
+            # the provider as the operator knows it (ElevenLabs, Edge TTS), its licence in words inside the brackets:
+            # "Elevenlabs (🟢 Commercially Licensed)" read "Elevenlabs ( Commercially Licensed)" where the dot is not
+            # drawn (dev review card, 2026-12-18)
+            from src.provider_watch import voice_name
+            lic_badge = "commercially licensed" if v_lic else "not commercially licensed: review and test only"
+            payload["voice_note"] = (f"🎙️ Voice: {voice_name(v_prov)} ({lic_badge})"
                                      + (f", read {round((speech_speed - 1) * 100)}% faster to fit the time limit"
                                         if speech_speed > 1 else ""))
             self._note_voice_provider(run_id, payload, v_prov)
@@ -3759,8 +3793,13 @@ class PipelineCoordinator:
             # Meta's creator tips (2026-10-25): ask viewers to share, invite them to follow. One line, the
             # writer's when it passes its checks, before the hashtags of both captions; the same line closes
             # the video and the carousel. Placed before the fact review is recorded, so it is part of the copy.
+            # Only where every platform the captions reach allows the ask (bait_check.ask_allowed; operator ruling
+            # 2026-12-05): the plain line was added and then cut as bait before posting, and the cut took a credit's
+            # mark with it (production, 2026-12-18; next release item (23)).
+            from src.bait_check import ask_allowed
             from src.script_engine import share_prompt, with_share_line
-            share = share_prompt(payload)
+            share = share_prompt(payload) if ask_allowed(None) else ""
+            payload["caption_share"] = share   # what the learning credits (engagement_learning.posted_share)
             if payload.get("caption"):
                 # The caption's credits are the pipeline's own (the line below, and the render's). A regeneration
                 # starts from the last render's payload, whose credit lines generate_script hands back with the new
@@ -3792,7 +3831,7 @@ class PipelineCoordinator:
                                    "edit": (payload.get("caption_lint") or {}).get("edit")}
         payload["engagement_plan"] = {
             "asked": list(asks) if asks else None, "why": asks_why,
-            "written": [engagement_learning.classify_share(payload.get("share_line", "")),
+            "written": [engagement_learning.classify_share(engagement_learning.posted_share(payload)),
                         engagement_learning.classify_question(
                             engagement_learning.caption_question(payload.get("caption", "")))]}
         from src.fact_evidence import current_fact_review, unchecked_pass
@@ -7059,11 +7098,13 @@ class PipelineCoordinator:
             self.topic_engine.record_status(tid, "approved", run_id=run_id)
             log.warning("Publishing halted for %s: commercial voice license required.", run_id)
             key = self.db.run_key(run_id)
+            from src.provider_watch import voice_name
             _notice(
                 self,
                 f"🛑 <b>Blocked: unlicensed voice</b>\n\n"
                 f"Topic: <b>{html.escape(payload.get('title', tid))}</b>\n"
-                f"Voice used: <code>{html.escape(str(pub.get('provider', 'unlicensed')))}</code> (Unlicensed)\n\n"
+                f"Voice used: <b>{html.escape(voice_name(pub.get('provider') or 'unknown'))}</b> (not commercially "
+                "licensed)\n\n"
                 f"{html.escape(voice_licence.vendor_sentence(pub.get('provider')))}\n\n"
                 f"👉 <i>Options:</i>\n"
                 f"• Voice it again with ElevenLabs on a paid plan (Azure's free tier and edge-tts are test voices). "
@@ -9210,6 +9251,7 @@ def main(argv=None) -> int:
             refused = apply_reuse_options(coordinator, args)
             if refused:
                 log.error(refused)
+                not_started(coordinator, lambda db: _run_title(db, args.topic_id), refused)
                 _write_result(getattr(args, "result_file", None), {"status": "refused", "error": refused})
                 return 1
             regenerations = 0
@@ -9221,6 +9263,7 @@ def main(argv=None) -> int:
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)
                 if not args.topic_id:
+                    not_started(coordinator, "Regenerate", f"Unknown run '{previous}'")
                     _write_result(getattr(args, "result_file", None), {"status": "refused", "error": f"Unknown run '{previous}'"})
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
@@ -9239,15 +9282,24 @@ def main(argv=None) -> int:
                                         content_format=args.format, _regenerations=regenerations, run_id=getattr(args, "run_id", None),
                                         named=named)
         except QueueEmpty as e:
+            not_started(coordinator, "Run", str(e))
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})
             return 0  # healthy: nothing new to make
         except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
             log.error("%s", e)
+            not_started(coordinator, lambda db: _run_title(db, args.topic_id), str(e))
             _write_result(getattr(args, "result_file", None), {"status": "preflight_failed"})
             return PREFLIGHT_EXIT_CODE
         except Exception as e:
+            if isinstance(e, TopicOnHold):   # refused before its run row: Jobs says so (review L2)
+                not_started(coordinator, lambda db: _run_title(db, args.topic_id), str(e))
             _write_result(getattr(args, "result_file", None), {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
+        if res.get("status") == "not_ready":   # a named Render refused before its run row (item (8))
+            not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")),
+                        f"its photo set is not ready ({res.get('reason')}). Nothing was made or spent.")
+        elif res.get("status") == "paused":   # VIDEO_FORMATS leaves this format out (review L2)
+            not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")), str(res.get("reason") or ""))
         _write_result(getattr(args, "result_file", None), {k: res.get(k) for k in WORKER_RESULT_KEYS if k in res})
         summary_keys = ["status", "run_id", "master_video", "dual_format"]
         out_dict = {k: res.get(k) for k in summary_keys if k in res}
@@ -9268,12 +9320,14 @@ def main(argv=None) -> int:
                 coordinator.telegram_bot.background_polling = True
             res = coordinator.resume_run(args.run_id, args.auto_approve, args.dry_run,
                                          require_live=bool(getattr(args, "require_live", False)))
-        except ValueError as e:
+        except ResumeRefused as e:   # a Re-render the run's state does not allow (review L2); a failure is "failed"
             print(f"Refusing: {e}")
+            not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
             _write_result(result_file, {"status": "refused", "error": str(e)[:500]})
             return 1
         except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
             log.error("%s", e)
+            not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
             _write_result(result_file, {"status": "preflight_failed"})
             return PREFLIGHT_EXIT_CODE
         except Exception as e:
@@ -9702,6 +9756,7 @@ def main(argv=None) -> int:
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
+                not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
@@ -9721,6 +9776,8 @@ def main(argv=None) -> int:
                     return
                 log.warning("A run is already in progress; skipping.")
                 if not manual:   # QF-70: the daily run is never skipped silently
+                    not_started(coordinator, "Daily run", "skipped: another run was still in progress when it was "
+                                "due.")
                     notifications.say(bot.notify, "⚠️ <b>Today's run was skipped</b>: another run was still in "
                                       "progress when it was due. Start one from the dashboard when that run ends.",
                                       group="needs", key="daily-skipped", replace=True)

@@ -53,7 +53,7 @@ def needs_attribution(record) -> bool:
 # use my photos, but please mention me as the author ..." (nine sentences), which every credit printed whole; others
 # read "Nevit Dilmen (talk)", "User:Kleuske", a user-page URL, or "Unknown artistUnknown artist" (development
 # assets, design review 2026-10-29). Only a name the text states is taken; when none is clear, the uploader the
-# entry records, else "Unknown". Nothing is guessed.
+# entry records, else no one (AUTHOR_AT_SOURCE is printed). Nothing is guessed.
 _NAME = r"(?P<name>(?:[^\W\d_]\.\s*)*[^.,;:!?()\[\]|<>\n]+)"   # "J. R. Smith": initials, then up to a stop
 _TAKEN_BY = re.compile(r"\b(?:taken|shot|made|created|photographed|captured|drawn|painted)\s+by\s+(?:the\s+)?"
                        r"(?:(?:user|photographer|artist)\s+)?" + _NAME, re.I)
@@ -83,17 +83,29 @@ def _stated_name(text: str) -> str:
     return name if re.search(r"[^\W\d_]", name) else ""
 
 
+# What a credit prints for the author of a record that names no one: the source page its line links to, never
+# "Unknown" (production 2026-12-17: the Instagram caption credited "📷 Unknown | File:Lycurgus Cup red BM ..."). The
+# licences ask for the creator "if supplied" (CC BY 4.0 s.3(a)(1)(A)(i), 2.5 s.4(b)) and accept a link to a page that
+# names it (4.0 s.3(a)(2)); a CC BY photo naming no one is still held by rights_gap, which reads the same name.
+AUTHOR_AT_SOURCE = "author on source page"
+
+
+def named_author(record) -> str:
+    """The author a record names: _stated_author, sanitised (QF-42: an artist field that is an e-mail address or
+    carries a link, handle or hashtag publishes none of it); "" when it names no one."""
+    return sanitise_credit_text(_stated_author(record))
+
+
 def author_name(record) -> str:
-    """The author a credit prints: _stated_author, sanitised (QF-42: an artist field that is an e-mail address
-    or carries a link, handle or hashtag publishes none of it), "Unknown" when nothing is left."""
-    return sanitise_credit_text(_stated_author(record)) or "Unknown"
+    """The author a credit prints: named_author, else AUTHOR_AT_SOURCE."""
+    return named_author(record) or AUTHOR_AT_SOURCE
 
 
 def _stated_author(record) -> str:
     """Who to credit for a photo, from its credits entry: the name the artist field states ("taken by X",
     "Photo by X", "© X", a Commons user page), else the field as it is when it is a plain name (so existing credit
     lines do not change), else the one short phrase left once its notices to re-users are dropped, else the
-    uploader its HTML links to or the entry records, else "Unknown"."""
+    uploader its HTML links to or the entry records, else "" (no one)."""
     import html as _html
     from urllib.parse import unquote
     raw = str((record or {}).get("artist") or "")
@@ -101,7 +113,7 @@ def _stated_author(record) -> str:
     text = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", raw)).split())
     text = _TALK.sub("", _DOUBLED.sub(r"\1", text)).strip()
     if not text:
-        return "Unknown"
+        return ""
     page = _USER_PAGE.match(text)
     if page:
         return unquote(page.group("name")).replace("_", " ")
@@ -134,7 +146,7 @@ def _stated_author(record) -> str:
         name = _stated_name(user)
         if name:
             return name
-    return "Unknown"
+    return ""
 
 
 # What a credit's text fields may not carry into a post (QF-42, project review 2026-11-05): the Commons Artist and
@@ -215,7 +227,10 @@ def rewrite_credit_line(line: str) -> str:
     if not fields:
         return line
     author, title, licence, source, licence_url = fields
-    return "📷 " + " | ".join([sanitise_credit_text(author) or "Unknown", credit_title({"title": title}),
+    author = sanitise_credit_text(author)
+    if author.lower() in ("", "unknown"):   # a line printed before AUTHOR_AT_SOURCE said "Unknown"
+        author = AUTHOR_AT_SOURCE
+    return "📷 " + " | ".join([author, credit_title({"title": title}),
                                sanitise_credit_text(licence) or "Unknown", _credit_url(source),
                                _credit_url(licence_url)])
 
@@ -698,9 +713,10 @@ def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
     licence's address as http(s) URLs (asset_attribution and music.credit_line print "Unknown" for a missing one),
     A public-domain or CC0 item a source asks a credit for has no licence to link to, and the operator's own
     photograph no source page. An author the source does not name stays the operator's call (asset_rights sends a
-    CC BY photo without one for review): the licence asks for the creator "if supplied". A photo line that prints
-    "Unknown" while the record's artist field says something else is held for a person to check. `regenerate`:
-    whether a new version without the photo can still be made (not for a carousel, whose Reel is already posted)."""
+    CC BY photo without one for review): the licence asks for the creator "if supplied". A photo line that names no
+    author (AUTHOR_AT_SOURCE) while the record's artist field says something else is held for a person to check.
+    `regenerate`: whether a new version without the photo can still be made (not for a carousel, whose Reel is
+    already posted)."""
     if item["kind"] not in ("image", "music"):
         return ""
     fields = [f.strip() for f in item["line"].split(" | ")]
@@ -713,7 +729,8 @@ def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
     wanted = ([] if own else [("its source link", source)]) + (
         [] if _PUBLIC_DOMAIN.match(licence) else [("its licence link", licence_url)])
     lacking = [what for what, value in wanted if value == "Unknown" or _credit_url(value) != value]
-    if item["kind"] == "image" and fields[0].removeprefix("📷").strip() == "Unknown" and _names_someone(record):
+    if (item["kind"] == "image" and fields[0].removeprefix("📷").strip() == AUTHOR_AT_SOURCE
+            and _names_someone(record)):
         lacking.insert(0, "its author (the source names one: check the credit"
                           + (f"{hold_advice.AUTHOR_REGENERATE})" if regenerate else ")"))
     return " and ".join(lacking)
@@ -721,7 +738,8 @@ def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
 
 def _names_someone(record: dict[str, Any]) -> bool:
     """Whether a record's artist field says something other than that the author is unknown: the credit then prints
-    "Unknown" for an author the source may name, and a person must look (the licence asks for the name if supplied)."""
+    AUTHOR_AT_SOURCE for an author the source may name, and a person must look (the licence asks for the name if
+    supplied)."""
     import html as _html
     text = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", str((record or {}).get("artist") or ""))).split())
     text = _DOUBLED.sub(r"\1", text).strip(" .").lower()
@@ -729,11 +747,13 @@ def _names_someone(record: dict[str, Any]) -> bool:
 
 
 def credit_reach_problems(texts: dict[str, str], required: list[dict[str, Any]],
-                          limits: dict[str, int] | None = None) -> list[str]:
+                          limits: dict[str, int] | None = None, reviewed: dict[str, str] | None = None) -> list[str]:
     """Why a post must be held for its credits, [] when every platform's text carries every required credit whole.
     `texts`: {what the platform receives, by name: the exact string sent}; `limits`: {name: its character limit}. A
     text longer than its limit is refused or cut by the platform, and a text as long as its limit was cut to it by
-    its builder (publisher.youtube_fields): the credits are the text's last lines, so they are what is lost."""
+    its builder (publisher.youtube_fields): the credits are the text's last lines, so they are what is lost.
+    `reviewed`: the same texts as the review approved them, before the posting clean-up (publishable.envelope_metadata):
+    a credit they carry and the posted text lacks was lost to that clean-up, and the reason says so."""
     from . import config
     from .publishable import YOUTUBE_DESCRIPTION
     problems = []
@@ -772,12 +792,18 @@ def credit_reach_problems(texts: dict[str, str], required: list[dict[str, Any]],
                 reason = (f"{len(missing)} of {len(required)} required credit(s) are not in it yet: {which}. They "
                           "fit, and nothing needs to be cut: the photos' page links are shortened when the credits "
                           f"are written again{hold_advice.FIT_LINKS}. {hold_advice.FIT_WRITE}")
+            elif not cut and over <= 0 and name in (reviewed or {}) and all(
+                    credit_carried(m, reviewed[name]) for m in missing):
+                # The reviewed copy carries them; the clean-up before posting changed their lines (production
+                # 2026-12-18: a removed share line took the first credit's 📷 with it, and the notice blamed the copy)
+                reason = (f"{len(missing)} of {len(required)} required credit(s) are in the reviewed copy but not in "
+                          f"the text to be posted: {which}. The clean-up before posting changed their lines; they fit, "
+                          "and nothing needs to be cut. " + hold_advice.FIT_WRITE)
             elif not cut and over <= 0:
-                # Nothing is too long: the copy was written before these credits were asked for (a run waiting or
-                # booked when QF-126 was deployed), and writing its credits again is all it needs.
+                # Nothing is too long: writing its credits again is all it needs (a copy written before these credits
+                # were asked for, a run waiting or booked when QF-126 was deployed, is one such copy; not the only one)
                 reason = (f"{len(missing)} of {len(required)} required credit(s) are not in it yet: {which}. They "
-                          "fit: this copy was written before they were asked for, and nothing needs to be cut. "
-                          + hold_advice.FIT_WRITE)
+                          "fit, and nothing needs to be cut. " + hold_advice.FIT_WRITE)
             else:
                 room = (f" (the text is cut at the platform's {limit:,} characters)" if cut
                         else f" (with them it is {over:,} characters over the platform's {limit:,})")
@@ -823,7 +849,8 @@ def _with_page_id_bound(required: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for item in required]
 
 
-def ledger_credit_problems(ledger: Path, texts: dict[str, str], limits: dict[str, int] | None = None) -> list[str]:
+def ledger_credit_problems(ledger: Path, texts: dict[str, str], limits: dict[str, int] | None = None,
+                           reviewed: dict[str, str] | None = None) -> list[str]:
     """credit_reach_problems for the run whose provenance ledger is `ledger` (its bed's rights record is read from
     the ledger's folder). An unreadable ledger is a problem: what the post must credit is then unknown."""
     try:
@@ -831,7 +858,7 @@ def ledger_credit_problems(ledger: Path, texts: dict[str, str], limits: dict[str
         required = required_credits(data, Path(ledger).parent)
     except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
         return [f"The run's provenance record could not be read ({type(exc).__name__}), so its credits cannot be checked."]
-    return credit_reach_problems(texts, required, limits)
+    return credit_reach_problems(texts, required, limits, reviewed)
 
 
 def _sheet_number(record: dict[str, Any], cache: dict | None = None) -> int | None:
@@ -924,7 +951,7 @@ def _credit_subject(item: dict[str, Any]) -> str:
     if item["kind"] == "image":
         return f"photo “{credit_title(record)}” by {author_name(record)}"
     if item["kind"] == "music":
-        return f"music “{record.get('title') or 'Unknown'}” by {record.get('creator') or 'Unknown'}"
+        return f"music “{record.get('title') or 'Unknown'}” by {record.get('creator') or AUTHOR_AT_SOURCE}"
     return "the share-alike licence notice" if item["kind"] == "share_alike" else "the notice that the photos were adapted"
 
 
@@ -1557,7 +1584,10 @@ def rights_gap(rec: dict[str, Any]) -> str:
     gap = _evidence_gap(rec)
     if gap or not str(rec.get("license", "")).strip().lower().startswith("cc by"):
         return gap
-    if not (rec.get("artist") and str(rec["artist"]).strip().lower() != "unknown"):
+    # the name its credit prints (author_name): never "Unknown". A source that names someone the artist field's
+    # parser cannot read (dev Corbridge photo: "Corbridge Roman Town Museum: ... by Michael Garlick") is not unknown:
+    # it stays usable and its credit is held for a person to check (incomplete_credit), as before
+    if not named_author(rec) and not _names_someone(rec):
         return "author unknown"
     return "" if rec.get("title") else "no title"
 

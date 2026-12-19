@@ -12,8 +12,10 @@ written here: no sentence is added that the writer, the fact check or the operat
 can be invented.
 
   Instagram       the caption as written: its curiosity line first, shown before "more"
-  Facebook        the first body paragraph first (the place and the backstory), then the curiosity line, then the
-                  rest; no title line (Upload-Post sends the title as facebook_title; lander, round 2)
+  Facebook        the curiosity line first, as on Instagram, then the genuine question, then the rest; no title line
+                  (Upload-Post sends the title as facebook_title; lander, round 2). It opened on the body paragraph,
+                  the second sentence, until the next release (production 2026-12-17: the Facebook Reel did not open
+                  on the hook line Instagram's did)
   YouTube Short   the title leading the curiosity line ("<title>: <curiosity line>"), as YouTube descriptions do
   TikTok          the genuine question first, then the curiosity line and the rest (the future cross-post, QF-152)
 
@@ -148,6 +150,24 @@ def _question_first(body: list[str], tail: str, title: str) -> str | None:
     return _join(_flatten([[question]] + [p for p in rest if p]), tail)
 
 
+def _question_next(body: list[str], tail: str, title: str) -> str | None:
+    """The curiosity line first, then the genuine question as a paragraph of its own, then the rest: Facebook's order.
+    None when the caption has no question, or when its question already follows the curiosity line."""
+    paragraphs = _paragraphs(body)
+    at = _question_at(paragraphs)
+    if at is None:
+        return None
+    i, j, a, b = at
+    line = paragraphs[i][j]
+    left = " ".join((line[:a] + " " + line[b:]).split())
+    rest = [[(left if (n, k) == (i, j) else ln) for k, ln in enumerate(p) if (n, k) != (i, j) or left]
+            for n, p in enumerate(paragraphs)]
+    rest = [p for p in rest if p]
+    head, after = rest[0][:1], ([rest[0][1:]] if rest[0][1:] else []) + rest[1:]
+    ordered = [head, [line[a:b].strip()]] + after
+    return None if ordered == paragraphs else _join(_flatten(ordered), tail)
+
+
 def _hook_last(body: list[str], tail: str, title: str) -> str | None:
     """The curiosity line moved to close the body, before its last paragraph (the share line or the question)."""
     split = _hook_split(body)
@@ -186,7 +206,7 @@ def _label_first(body: list[str], tail: str, title: str) -> str | None:
 
 
 _RULES = {
-    FACEBOOK: (_body_first, _hook_last, _question_first, _label_last, _title_lead),
+    FACEBOOK: (_question_next, _label_last),   # the curiosity line stays first (item (18))
     YOUTUBE_SHORT: (_title_lead, _hook_last, _question_first, _body_first, _label_last),
     TIKTOK: (_question_first, _hook_last, _label_last, _body_first, _title_lead, _label_first),
 }
@@ -214,10 +234,11 @@ def platform_captions(caption: str, title: str = "") -> dict[str, str]:
 
 def facebook_grid_caption(text: str) -> str:
     """A carousel caption in Facebook's own order, for a grid post whose text would otherwise be Instagram's word for
-    word: the body first, else the question first, else the curiosity line last; `text` itself when no rule applies
-    (check_distinct then refuses the set)."""
+    word: its curiosity line first with the question next (as the Reel's Facebook text), else the body first, else the
+    question first, else the curiosity line last; `text` itself when no rule applies (check_distinct then refuses the
+    set)."""
     body, tail = split_caption(text)
-    for rule in (_body_first, _question_first, _hook_last):
+    for rule in (_question_next, _body_first, _question_first, _hook_last):
         out = rule(body, tail, "")
         if out and out.strip() != (text or "").strip():
             return out

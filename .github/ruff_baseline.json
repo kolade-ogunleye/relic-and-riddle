@@ -331,7 +331,7 @@
    "B007": 1,
    "B905": 1,
    "E402": 5,
-   "E501": 159,
+   "E501": 157,
    "E731": 3,
    "E741": 1,
    "F401": 1,
@@ -588,7 +588,7 @@
    "UP045": 5
   },
   "src/music.py": {
-   "E501": 6,
+   "E501": 5,
    "UP006": 13,
    "UP035": 2,
    "UP045": 4
@@ -1789,7 +1789,7 @@
    "E501": 1
   },
   "tests/test_qf127_voice_licence_gate.py": {
-   "E501": 31
+   "E501": 30
   },
   "tests/test_qf135_ci_shards.py": {
    "B905": 1,
@@ -2250,7 +2250,7 @@
    "E501": 12
   },
   "tests/test_story_credits_2026_10_29.py": {
-   "E501": 6
+   "E501": 5
   },
   "tests/test_story_motion_colour_2026_10_29.py": {
    "B023": 2,
@@ -2370,7 +2370,7 @@
   },
   "tests/test_ui01h_hold_advice.py": {
    "B905": 1,
-   "E501": 7
+   "E501": 6
   },
   "tests/test_ui02_receipt_and_v2_card.py": {
    "E501": 18

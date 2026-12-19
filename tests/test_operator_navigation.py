@@ -299,6 +299,8 @@ def test_queue_buttons_pair_render_with_refresh_and_keep_pages_together(db, monk
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[4])
     monkeypatch.setattr(db, "ranked_topics", lambda: [topics[4], *topics[:4], *topics[5:]])
+    # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
+    monkeypatch.setattr(control, "render_offer", lambda db_, assets_dir=None: (topics[4], False))
     text, rows = make_command_handler(db, lambda: None, lambda: "")("qpage", "2")
     data = [[b["callback_data"].partition(":")[0] for b in row] for row in rows]
     assert data[0] == ["qrender", "qrefresh"] and data[1] == ["qdoc"] and data[2] == ["qbump", "qdrop"]

@@ -103,7 +103,7 @@ def test_resume_writes_the_worker_result(monkeypatch, tmp_path):
             self.telegram_bot = SimpleNamespace(background_polling=False)
 
         def resume_run(self, run_id, auto_approve, dry_run, require_live=False):
-            raise ValueError("Run status 'published' can't be resumed.")
+            raise main.ResumeRefused("Run status 'published' can't be resumed.")   # resume_run's own refusal
     monkeypatch.setattr(main, "PipelineCoordinator", Coordinator)
     assert main.main(["resume", "run_k", "--background-polling", "--result-file", str(out)]) == 1
     assert json.loads(out.read_text())["status"] == "refused"

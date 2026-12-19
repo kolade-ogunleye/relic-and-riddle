@@ -62,11 +62,11 @@ def slow_pools(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DASHBOARD_POOL_COUNT_WAIT_SECONDS", 0.2, raising=False)
     state = {"gate": threading.Event(), "delay": 30.0, "counted": 0}
 
-    def pool_ready(topic_id, assets_dir=None, beats=None):
+    def pool_readiness(topic_id, assets_dir=None, beats=None):   # what control's count reads
         state["gate"].wait(state["delay"])
         state["counted"] += 1
-        return True
-    monkeypatch.setattr("src.asset_pipeline.pool_ready", pool_ready)
+        return {"ready": True, "pending": False}
+    monkeypatch.setattr("src.asset_pipeline.pool_readiness", pool_readiness)
     yield state
     state["gate"].set()   # a blocked startup (the parent) is let go
     # this test's startup, count and redraw threads end before its fake Bot API is taken away: none of them may
@@ -269,7 +269,8 @@ def test_a_process_that_cannot_draw_again_shows_the_count_and_the_photo_warning(
     from src import control
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
     monkeypatch.setattr(config, "DASHBOARD_POOL_COUNT_WAIT_SECONDS", 0.2)
-    monkeypatch.setattr("src.asset_pipeline.pool_ready", lambda *a, **k: time.sleep(0.5) or False)
+    monkeypatch.setattr("src.asset_pipeline.pool_readiness",
+                        lambda *a, **k: time.sleep(0.5) or {"ready": False, "pending": False})
     control.when_pools_counted(None)
     bot, fake = make_bot(db, monkeypatch)
     bot.show_dashboard(fresh=True)

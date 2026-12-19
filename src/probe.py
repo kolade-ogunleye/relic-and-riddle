@@ -113,6 +113,7 @@ def _recent_log(hours: float = 2, limit: int = 12, needle: str = "") -> List[str
 def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
     """For questions about the bot itself: what it did recently and whether its answers arrived."""
     from .local_time import show
+    from .operator_jobs import NOT_STARTED
     ev: Dict[str, Any] = {"this answer": "produced just now by the running bot, so the bot and /ask are working"}
     with db._conn() as conn:
         jobs = [json.loads(r["value"]) for r in conn.execute(
@@ -120,6 +121,10 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
     def state(job):  # a job left "running" by a process that has since stopped was interrupted, not running
         if job.get("state") in ("running", "queued") and job.get("owner_pid") not in (None, os.getpid()):
             return "interrupted (the bot restarted)"
+        if job.get("state") == NOT_STARTED:   # a run refused before it began (next release, item (8))
+            times = int(job.get("count") or 1)   # the same refusal in a row, one record (N5)
+            return (f"did not start{f' ({times} times in a row)' if times > 1 else ''}: "
+                    f"{job.get('error_detail') or 'no reason was recorded'}")
         return job.get("state")
 
     def shown(job):
@@ -127,6 +132,8 @@ def system_evidence(db: PipelineDatabase) -> Dict[str, Any]:
             return "not applicable (the upload panel shows the result)"
         if job.get("state") == "cancelled":
             return "no (cancelled)"
+        if job.get("state") == NOT_STARTED:   # nothing to answer: its Jobs line and notification say why
+            return "not applicable (it did not start)"
         return {"attempted": "yes", None: "not yet"}.get(job.get("delivery"), "no (its screen had changed)")
     ev["recent bot jobs"] = [{"what": j.get("title"), "request": (j.get("resource") or "").partition(":")[2][:80],
                               "state": state(j), "answer shown": shown(j),

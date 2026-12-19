@@ -722,7 +722,8 @@ def test_a_credit_hold_is_said_whole_and_names_only_what_can_be_done(tmp_path, m
     post = {"id": 9, "run_id": "r1", "kind": "carousel", "files": slides}
     assert main.PipelineCoordinator._post_photos(coordinator, post, run, "carousel") == "failed"
     text, kw = said[-1]
-    assert "photo “File:Vault.jpg” by Unknown) lacks its author (the source names one: check the credit)" in text
+    assert ("photo “File:Vault.jpg” by author on source page) lacks its author (the source names one: check the "
+            "credit)") in text
     assert "Regenerate" not in text and "https://" not in text and "This carousel will not post" in text
     assert "carredraw" not in str(kw) and "retrypost" not in str(kw)
     monkeypatch.setattr(carousel_lazy, "plan_problem", lambda run_dir: None)
@@ -1114,7 +1115,7 @@ def test_an_author_the_source_names_is_printed_and_an_unknown_beside_a_filled_ar
     assert author_name({"artist": "Jane Doe. Please credit me."}) == "Jane Doe"          # a sentence still ends
     payload = {"caption": BODY, "description": "", "delivery_profile": "reel", "title": "The stair"}
     note = "You may use this picture for any purpose as long as the licence terms are followed and a link is given."
-    assert author_name({"artist": note}) == "Unknown"
+    assert author_name({"artist": note}) == "author on source page"
     held, why = _held(_run(tmp_path / "note", {"images": [{**PHOTO, "artist": note}], "music": []}, payload))
     assert held and "lacks its author (the source names one: check the credit, or Regenerate without" in why, why
     for unknown in ("Unknown", "Unknown artistUnknown artist", "", "Anonymous"):

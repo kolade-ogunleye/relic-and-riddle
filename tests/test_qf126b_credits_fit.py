@@ -680,7 +680,8 @@ def test_a_stored_copy_without_recorded_page_ids_is_told_its_credits_fit_when_a_
     assert "Shorten" in why and _over_figure(after) <= told <= _over_figure(after) + 12, (why, after)
 
     # one real stored copy that is truly over (development run_wieliczka_salt_mine_1792974672, through the release
-    # gate's own texts): told 201 characters over (its 9-digit bound), not 482 (its full links); 194 with its real ids
+    # gate's own texts): told 215 characters over (its 9-digit bound), not 482 (its full links); 194 with its real ids.
+    # (201 before item (17) of the next release: one of its photos names no author, now credited to its source page)
     from src import publishable
     from src.credits import ledger_credit_problems
     (run,) = [r for r in RUNS if r["run"] == "run_wieliczka_salt_mine_1792974672"]
@@ -688,7 +689,7 @@ def test_a_stored_copy_without_recorded_page_ids_is_told_its_credits_fit_when_a_
     texts, limits = publishable.payload_credit_texts(copy.deepcopy(run["payload"]),
                                                      publishable.is_documentary(run["payload"]))
     (why,) = [p for p in ledger_credit_problems(real_ledger, texts, limits) if "required credit(s)" in p]
-    assert _over_figure(why) == 201 and "Shorten" in why, why
+    assert _over_figure(why) == 215 and "Shorten" in why, why
 
     # the lookup turned off: a re-send writes full links, so the hold measures them
     monkeypatch.setattr(config, "CREDIT_SHORT_SOURCE_LINKS", False)

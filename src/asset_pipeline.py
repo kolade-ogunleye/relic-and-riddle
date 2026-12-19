@@ -29,14 +29,20 @@ def _load_pool(folder: Path) -> dict:
     return credits
 
 
+def pool_readiness(topic_id: str, assets_dir: Path | None = None, beats=None) -> dict[str, Any]:
+    """image_review.readiness of the topic's set as it is now: "ready" is pool_ready's answer, and "pending" an
+    approved set whose unchecked photos, screened when a run starts (ensure_pool), could make it ready."""
+    from .image_review import readiness, required_photos
+    credits = _load_pool((assets_dir or ASSETS_DIR) / topic_id)
+    return readiness(credits.get("images", []), bool(credits.get("reviewed")), need=required_photos(beats))
+
+
 def pool_ready(topic_id: str, assets_dir: Optional[Path] = None, beats=None) -> bool:
     """Approved, and the video could use enough of its photos now (src/image_review.py readiness: Topic +
     Kept + at most CONTEXT_SHOTS_MAX Context, distinct by the files' current hashes, >= required_photos(beats)).
     Counting every photo showed pools as ready that then failed at run start (production 2026-10-28,
     run_greek_fire_siphon_1793038718)."""
-    from .image_review import readiness, required_photos
-    credits = _load_pool((assets_dir or ASSETS_DIR) / topic_id)
-    return readiness(credits.get("images", []), bool(credits.get("reviewed")), need=required_photos(beats))["ready"]
+    return pool_readiness(topic_id, assets_dir, beats)["ready"]
 
 
 def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:

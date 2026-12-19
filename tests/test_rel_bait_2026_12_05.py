@@ -169,8 +169,10 @@ def test_each_platform_gets_its_own_text_with_the_same_sentences_tail_and_limit(
     texts = platform_captions(CAPTION, TITLE)
     assert set(texts) == {INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK}
     assert texts[INSTAGRAM] == CAPTION and identical_pairs(texts) == []
-    # round 2: Facebook opens on the body, no title line (Upload-Post sends facebook_title); the Short leads with it
-    assert texts[FACEBOOK].startswith("Its builders cut twelve chambers") and TITLE[:10] not in texts[FACEBOOK]
+    # Facebook opens on the hook Instagram opens on (next release, item (18)), its question next, no title line
+    # (Upload-Post sends facebook_title); the Short leads with the title
+    assert texts[FACEBOOK].startswith("A city carved into one hill vanished from every map. 🏛️\n\nWould you go down")
+    assert TITLE[:10] not in texts[FACEBOOK]
     assert texts[YOUTUBE_SHORT].startswith("The City Inside the Hill: A city carved into one hill")
     assert texts[TIKTOK].startswith("Would you go down into the lowest chamber? 🤔")
     tail = split_caption(CAPTION)[1]
@@ -234,8 +236,8 @@ def test_card_says_facebook_text_and_held_copy():
     copy = publishable.card_copy(meta)
     items = _also_posted({"shorts": True, "hashtags": ["#StoneCity"], "copy_held": ["Not posted: x"]}, copy)
     assert items[0] == "⚠️ Not posted: x"
-    assert ("Facebook Reel: the title above, and the caption above reordered to open with “Its builders cut twelve "
-            "chambers into the rock near the river. Surveys traced the tunnels in 1963.”") in items
+    assert ("Facebook Reel: the title above, and the caption above reordered: the same first line, then “Would you "
+            "go down into the lowest chamber? 🤔”") in items
     assert any("first comment Would you go down into the lowest chamber?" in i for i in items)
 
 

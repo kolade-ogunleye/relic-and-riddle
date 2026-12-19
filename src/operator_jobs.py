@@ -49,6 +49,36 @@ def cancellable(event):
         _CANCEL.reset(token)
 
 
+NOT_STARTED = "not_started"   # a run that never started: a terminal state, listed in Jobs with its reason
+ENDED_STATES = ("completed", "cancelled", "failed", NOT_STARTED)
+
+
+def record_not_started(db, title: str, reason: str) -> str:
+    """Lists in Jobs a run that never started (refused before its run row was made: its photo set not ready, the
+    pre-flight failed, nothing ready in the queue), with its reason. Such a run left no run row and no Jobs entry,
+    only a notification (production 2026-12-17 18:06Z). A record only: nothing selects, retries or books from it.
+    The same run refused again for the same reason, with nothing recorded in Jobs since, updates that record: its
+    count and its latest time (review round 2, N5: a week paused filled Recent with one line a day). Returns the
+    record's id."""
+    from .telegram_bot import _MASKER   # masked as a failed job's detail is (review L3: pre-flight lines go here)
+    detail = _MASKER.mask(" ".join(str(reason).split()))[:400]
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%' "
+                           "ORDER BY updated_at DESC LIMIT 1").fetchone()
+    try:
+        last = json.loads(row[0]) if row else None
+    except (ValueError, TypeError):
+        last = None
+    if (isinstance(last, dict) and last.get("state") == NOT_STARTED and last.get("title") == title
+            and last.get("error_detail") == detail and last.get("id")):
+        job = {**last, "count": int(last.get("count") or 1) + 1}
+    else:
+        job = {"id": uuid4().hex[:12], "title": title, "resource": "", "state": NOT_STARTED,
+               "error_detail": detail, "owner_pid": os.getpid()}
+    Jobs(db)._save(job)
+    return job["id"]
+
+
 class Jobs:
     def __init__(self, db):
         self.db = db
@@ -60,10 +90,11 @@ class Jobs:
         job["updated_at"] = datetime.now(timezone.utc).isoformat()
         self.db.set_setting("operator_job:" + job["id"], json.dumps(job))
         with self.db._conn() as conn:
-            conn.execute("""DELETE FROM settings WHERE key IN (
+            marks = ",".join("?" * len(ENDED_STATES))
+            conn.execute(f"""DELETE FROM settings WHERE key IN (
                 SELECT key FROM settings WHERE key LIKE 'operator_job:%'
-                AND json_valid(value) AND json_extract(value,'$.state') IN ('completed','cancelled','failed')
-                ORDER BY updated_at DESC LIMIT -1 OFFSET 200)""")
+                AND json_valid(value) AND json_extract(value,'$.state') IN ({marks})
+                ORDER BY updated_at DESC LIMIT -1 OFFSET 200)""", ENDED_STATES)
 
     def ahead(self, job_id):
         """How many jobs this one waits behind: those submitted before it that have not ended (running or queued)

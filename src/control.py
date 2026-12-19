@@ -948,61 +948,74 @@ def card_checks_line(totals: dict[str, Any] | None, name: Callable[[str], str] |
     return parts[0] + (": " if parts[0] == "card checks" else " · ") + " · ".join(parts[1:])
 
 
-_READY_CACHE: Dict[str, Tuple[float, bool]] = {}  # credits.json path -> (mtime, ready)
+# credits.json path -> (mtime, ready, startable): ready by pool_ready; startable also when a run's start would make it
+# ready (asset_pipeline.pool_readiness "pending": its unchecked photos are screened first)
+_READY_CACHE: Dict[str, Tuple[float, bool, bool]] = {}
 # QF-115: the sets not counted yet are counted in the background; a dashboard waits for them only
 # DASHBOARD_POOL_COUNT_WAIT_SECONDS and otherwise says it is counting, then is drawn again (when_pools_counted).
 COUNTING_POOLS = "counting photo sets…"
 _count_lock = threading.Condition()
-_count_pending: dict[str, dict[str, Any]] = {}   # topic id -> topic, still to count
+_count_pending: dict[str, tuple[dict[str, Any], Path | None]] = {}   # credits path -> (topic, assets_dir) to count
 _counter: threading.Thread | None = None
 _count_listener: Callable[[], None] | None = None   # the process's bot (when_pools_counted)
 _count_shown = False   # a caller was told "counting": the listeners are called once the count is done
 
 
-def _ready_key(t: dict[str, Any]) -> tuple[str, float]:
-    credits = host_state.current(ASSETS_DIR / t["id"] / "credits.json")   # this host's copy (QF-111)
+def _ready_key(t: dict[str, Any], assets_dir: Path | None = None) -> tuple[str, float]:
+    # this host's copy (QF-111)
+    credits = host_state.current(Path(assets_dir or ASSETS_DIR) / t["id"] / "credits.json")
     return str(credits), (credits.stat().st_mtime if credits.is_file() else -1.0)
 
 
-def _counted(t: dict[str, Any]) -> bool | None:
-    """The set's answer when it is known for its credits.json as it is now, else None."""
+def _counted(t: dict[str, Any], assets_dir: Path | None = None, startable: bool = False) -> bool | None:
+    """The set's answer (ready, or with `startable` ready or pending) when it is known for its credits.json as it is
+    now, else None."""
     try:
-        key, stamp = _ready_key(t)
+        key, stamp = _ready_key(t, assets_dir)
     except (OSError, KeyError):
         return False
     cached = _READY_CACHE.get(key)
-    return cached[1] if cached is not None and cached[0] == stamp else None
+    return cached[2 if startable else 1] if cached is not None and cached[0] == stamp else None
 
 
-def _count(t: dict[str, Any]) -> bool:
-    from .asset_pipeline import pool_ready
-    key, stamp = _ready_key(t)
-    cached = _READY_CACHE[key] = (stamp, bool(pool_ready(t["id"])))
+def _count(t: dict[str, Any], assets_dir: Path | None = None) -> bool:
+    from .asset_pipeline import pool_readiness
+    key, stamp = _ready_key(t, assets_dir)
+    r = pool_readiness(t["id"], assets_dir)
+    cached = _READY_CACHE[key] = (stamp, bool(r["ready"]), bool(r["ready"] or r["pending"]))
     return cached[1]
 
 
 def _count_in_background() -> None:
     """The counter thread: the sets asked for, one at a time; a set that cannot be read counts as not ready."""
     global _counter, _count_shown
-    while True:
-        with _count_lock:
-            if not _count_pending:
-                _counter = None
-                shown, _count_shown = _count_shown, False
-                _count_lock.notify_all()
-                break
-            t = _count_pending.pop(next(iter(_count_pending)))
-        try:
-            _count(t)
-        except Exception as e:  # noqa: BLE001 - the dashboard shows the set as not ready, as ready_pools always did
-            log.debug("Photo set %s not counted: %s", t.get("id"), e)
+    done = False
+    try:
+        while True:
+            with _count_lock:
+                if not _count_pending:
+                    _counter = None
+                    shown, _count_shown = _count_shown, False
+                    _count_lock.notify_all()
+                    done = True
+                    break
+                t, where = _count_pending.pop(next(iter(_count_pending)))
             try:
-                key, stamp = _ready_key(t)
-                _READY_CACHE[key] = (stamp, False)
-            except (OSError, KeyError):
-                pass
-        with _count_lock:
-            _count_lock.notify_all()
+                _count(t, where)
+            except Exception as e:  # noqa: BLE001 - the dashboard shows the set as not ready, as ready_pools always did
+                log.debug("Photo set %s not counted: %s", t.get("id"), e)
+                try:
+                    key, stamp = _ready_key(t, where)
+                    _READY_CACHE[key] = (stamp, False, False)
+                except (OSError, KeyError):
+                    pass
+            with _count_lock:
+                _count_lock.notify_all()
+    finally:
+        if not done:   # the thread died: the next ask starts a counter again, never "counting" until a restart (N3)
+            with _count_lock:
+                _counter = None
+                _count_lock.notify_all()
     listener = _count_listener
     if shown and listener is not None:
         try:
@@ -1018,7 +1031,8 @@ def when_pools_counted(listener: Callable[[], None] | None) -> None:
     _count_listener = listener
 
 
-def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float | None = None) -> int | None:
+def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float | None = None,
+                assets_dir: Path | None = None) -> int | None:
     """Queued topics whose photo pool passes the same readiness rule production uses. Each set's answer is
     kept until its credits.json changes: the dashboard read and parsed every set on every tap (2026-10-25).
     `wait` None counts the sets not known yet here and now. With a number of seconds they are counted in the
@@ -1032,24 +1046,29 @@ def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float 
         n = 0
         for t in topics:
             try:
-                known = _counted(t)
-                n += known if known is not None else _count(t)
+                known = _counted(t, assets_dir)
+                n += known if known is not None else _count(t, assets_dir)
             except Exception:
                 pass
         return n
-    missing = [t for t in topics if _counted(t) is None]
+    missing = [t for t in topics if _counted(t, assets_dir) is None]
+
+    def ask(topics_):
+        for t in topics_:
+            try:
+                _count_pending[_ready_key(t, assets_dir)[0]] = (t, assets_dir)
+            except (OSError, KeyError):
+                pass
     if missing:
         deadline = clock.monotonic() + max(0.0, wait)
         with _count_lock:
-            for t in missing:
-                _count_pending[t["id"]] = t
+            ask(missing)
             while True:
-                missing = [t for t in missing if _counted(t) is None]
+                missing = [t for t in missing if _counted(t, assets_dir) is None]
                 if not missing:
                     break
                 if _counter is None:   # (again when a credits.json changed while it was counted)
-                    for t in missing:
-                        _count_pending[t["id"]] = t
+                    ask(missing)
                     _counter = threading.Thread(target=_count_in_background, name="photo-set-count", daemon=True)
                     _counter.start()
                 left = deadline - clock.monotonic()
@@ -1057,7 +1076,44 @@ def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float 
                     _count_shown = True
                     return None
                 _count_lock.wait(left)
-    return sum(bool(_counted(t)) for t in topics)
+    return sum(bool(_counted(t, assets_dir)) for t in topics)
+
+
+def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[dict[str, Any] | None, bool]:
+    """(the topic a one-tap Render offers, whether a set ahead of it is still being counted). The topic is the first
+    in production order whose photo set a run can start on: ready now, or approved with unchecked photos that the
+    run's start screens and that could make it ready (asset_pipeline.pool_readiness "pending", as ensure_pool settles
+    it; the queue's "🟢 Ready to render" label). None when no set is, or the queue is empty. The next topic by rank was
+    offered whatever its photos (production 2026-12-17: "Render #29 now" for a topic without a photo set while #25
+    was the only ready one; the run did not start).
+    Sets are known from the count the dashboard keeps (ready_pools, QF-115): one not counted yet is counted in the
+    background in a bot process, never here, and a set ahead of any known one that is still being counted gives
+    (None, True): the screen says it is counting and is drawn again once the count is done."""
+    from .db import QueueEmpty
+    try:
+        ranked = db.ranked_topics()
+    except (QueueEmpty, IndexError):
+        return None, False
+    for i, t in enumerate(ranked):
+        try:
+            known = _counted(t, assets_dir, startable=True)
+            if known is None:
+                rest = [x for x in ranked[i:] if _counted(x, assets_dir) is None]
+                if ready_pools(db, rest, wait=count_wait(), assets_dir=assets_dir) is None:
+                    return None, True
+                known = _counted(t, assets_dir, startable=True)
+            if known:
+                return t, False
+        except Exception as e:  # noqa: BLE001 - a set that cannot be read is not ready, as ready_pools counts it
+            log.debug("Photo set %s not counted: %s", t.get("id"), e)
+    return None, False
+
+
+def offer_line(offer: dict[str, Any], serial: int | None, assets_dir: Path | None = None) -> str:
+    """The screens' line for a Render offer that is not the next topic, saying when its new photos are checked
+    first (a "pending" set, as the queue's label)."""
+    first = "" if _counted(offer, assets_dir) else " · its new photos get their check first"
+    return f"⚡ Ready to render: <b>{f'{serial}. ' if serial else ''}{html.escape(offer['title'])}</b>{first}"
 
 
 def counting() -> bool:
@@ -1351,20 +1407,22 @@ def _next_topic_or_none(db) -> dict[str, Any] | None:
 def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) -> str:
     """Why a named Render of `topic` would start a worker that cannot make it, or "" (QF-173). A worker is never
     launched for it: an editorial hold or a sensitive topic's spacing (QF-73, db.topic_problem), or a photo set
-    whose last word was yours and is not ready (asset_pipeline.ensure_pool keeps that decision, so the run could
-    not get photos)."""
+    whose last word was yours that neither is ready nor could be once its run's start screens its unchecked photos
+    (asset_pipeline.pool_readiness "pending": ensure_pool screens them before it keeps your decision, so the Render
+    offer and the queue's "🟢 Ready to render · N photos get their check first" start it)."""
     problem = db.topic_problem(topic["id"])
     if problem:
         return problem[:1].lower() + problem[1:]
     if db.outage_hold(topic["id"]):   # RC-LLMFAIL M3: its stopped run's work is kept; it is never made twice
         return ("it waits for its run a provider outage stopped: 🔁 Try again on that run's item in Notifications "
                 "continues it")
-    from .asset_pipeline import not_ready_reason, pool_ready
+    from .asset_pipeline import not_ready_reason, pool_readiness
     folder = Path(assets_dir or ASSETS_DIR) / topic["id"]
     try:
-        decided = load_credits(folder).get("reviewed_by") == "operator"
-        if decided and not pool_ready(topic["id"], folder.parent):
-            return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
+        if load_credits(folder).get("reviewed_by") == "operator":
+            r = pool_readiness(topic["id"], folder.parent)
+            if not (r["ready"] or r["pending"]):
+                return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
     except PHOTO_RECORD_ERRORS as e:
         return f"its photo credits are unreadable ({e})"
     return ""
@@ -2408,7 +2466,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     paused = is_paused(db)
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
-    ready = ready_pools(db, queued, wait=count_wait())   # None: still being counted (QF-115)
+    ready = ready_pools(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
     pending, timed_out = reviews_waiting(db)
     try:
         from . import improve
@@ -2423,6 +2481,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     except Exception:
         pass
     next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
+    # what Render now starts (item (3)); while a set ahead of it is counted, nothing yet (the screen says so)
+    offer, offer_counting = render_offer(db, assets_dir) if next_t else (None, False)
+    offer_serial = next((i for i, t in enumerate(topics, 1) if offer and t["id"] == offer["id"]), None)
 
     needs = []
     if pending:  # one run a line (two titles shared a line: 2026-10-25 overhaul)
@@ -2500,6 +2561,12 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
+        if offer and offer["id"] != next_t["id"]:   # Render now names the first topic whose photos are ready
+            lines.append(offer_line(offer, offer_serial, assets_dir))
+        elif offer_counting and ready is not None:   # (the queue line says it when the queued sets are counted)
+            lines.append(f"🖼 Render: {COUNTING_POOLS}")
+        elif not offer and not offer_counting and not active:
+            lines.append("🖼 No topic has its photos ready to render")
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -2549,13 +2616,15 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if focus:
         row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
     buttons = [row1] if row1 else []
-    # The button names the topic "Next up" names, by the same number; an empty queue has no Render (QF-173)
+    # The button names the topic it starts by its number (QF-173): the first whose photos are ready (render_offer); an
+    # empty queue, or one without a ready set, has no Render
     render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
-                  {"text": f"⚡ Render #{next_serial} now" if next_serial else "⚡ Render now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"}
-                  if next_t else None)
-    # One action per topic: when the next topic is the one Re-render / Make again above is for, Render now
+                  {"text": f"⚡ Render #{offer_serial} now" if offer_serial else "⚡ Render now",
+                   "callback_data": f"qrender:{topic_ref(offer['id'])}"}
+                  if offer else None)
+    # One action per topic: when the offered topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
-    same_topic = bool(late and next_t and not active and late.get("topic_id") == next_t.get("id"))
+    same_topic = bool(late and offer and not active and late.get("topic_id") == offer.get("id"))
     # The sections of the studio, two a row, in the order of a day's work (the 2026-10-25 overhaul): make,
     # review and post, then the material, then the health of the whole. Ideas live under Queue, Covers and
     # uploads under Pictures, accounts, jobs, alerts and the digest under Status.
@@ -3041,8 +3110,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          f"{_anniversary(next_t)}\n")
             if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
                 buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
-            else:
-                buttons.append({"text": f"⚡ Render #{sn} now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"})  # as on the dashboard
+            else:   # as on the dashboard: the first topic whose photos are ready (render_offer), by its number
+                offer, offer_counting = render_offer(db, assets_dir)
+                if offer:
+                    buttons.append({"text": f"⚡ Render #{topic_serial.get(offer['id'], sn)} now",
+                                    "callback_data": f"qrender:{topic_ref(offer['id'])}"})
+                    if offer["id"] != next_t["id"]:
+                        lines.append(offer_line(offer, topic_serial.get(offer["id"]), assets_dir) + "\n")
+                elif offer_counting:   # Refresh shows the Render once the sets are counted
+                    lines.append(f"🖼 <i>Render: {COUNTING_POOLS}</i>\n")
+                else:
+                    lines.append("🖼 <i>No topic has its photos ready to render</i>\n")
             remaining = [t for t in queued if t["id"] != next_t["id"]]
             if remaining:
                 lines.append("<b>Other queued topics</b>")
@@ -3514,6 +3592,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if blocked:
                     return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(blocked)}. Nothing was started.")
                 current, move_to_front = wanted, True   # to the front once started (a declined start keeps the order)
+            elif not typed and current and current["id"] != requested:
+                # Render now offers the first topic whose photos are ready, not always the next (render_offer)
+                offered, _ = render_offer(db, assets_dir)
+                if offered and offered["id"] == requested:
+                    current = offered   # started as it is: its place and priority in the queue are not changed
             if not current or current["id"] != requested:
                 # A Render button made for an earlier queue: the topic it names is no longer next
                 return refused("That button was for an earlier queue; the next topic is now different. Check it below.")

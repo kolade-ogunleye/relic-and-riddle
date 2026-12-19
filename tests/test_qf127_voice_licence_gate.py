@@ -744,7 +744,7 @@ def test_with_the_gate_off_an_unlicensed_upload_is_on_the_record(monkeypatch, db
     assert short == {"status": "published", "post_urls": {"youtube": "https://y/1"}}
     for what in ("Reel", "YouTube Short"):
         said = getattr(publisher, "voice_notes", {}).get("r1", {}).get(what, "")
-        assert said.startswith(f"{what} posted with a voice not commercially licensed (azure: Azure Speech, tier not recorded")
+        assert said.startswith(f"{what} posted with a voice not commercially licensed (Azure Speech, tier not recorded")
         assert said.endswith("VOICE_REQUIRE_LICENSED=false: the voice licence gate is off")
 
 
@@ -788,7 +788,7 @@ def published_with_the_gate_off(db, tmp_path, monkeypatch, v2, prepare=None, sta
     return coord, alerts
 
 
-GATE_OFF_FACT = "posted with a voice not commercially licensed (azure: Azure Speech, tier not recorded"
+GATE_OFF_FACT = "posted with a voice not commercially licensed (Azure Speech, tier not recorded"
 
 
 def test_the_publish_receipt_says_a_post_went_out_unlicensed_with_the_gate_off(db, tmp_path, monkeypatch):
@@ -1205,7 +1205,7 @@ def test_with_the_gate_off_a_published_upload_is_recorded_as_posted_after_it(mon
     assert [(a, s) for a, s, _ in events] == [("publish_unlicensed_voice_gate_off", "allowed"),
                                               ("published_unlicensed_voice_gate_off", "published")]
     assert events[0][2].startswith("Reel upload allowed with") and "posted" not in events[0][2]
-    assert events[1][2].startswith("Reel posted with a voice not commercially licensed (azure: ")
+    assert events[1][2].startswith("Reel posted with a voice not commercially licensed (Azure Speech, ")
     assert notes == {"Reel": events[1][2]}
     reel_fails(uploader)                                 # a later attempt that fails: the kept note does not outlive it
     assert publisher.publish_reel(envelope, dry_run=False)["status"] == "failed"

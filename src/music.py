@@ -434,12 +434,13 @@ def credit_line(track: Dict[str, Any]) -> str:
     licence = attribution_licence(track)
     if not licence:
         return ""
-    from .credits import _credit_url, credit_title, sanitise_credit_text
+    from .credits import AUTHOR_AT_SOURCE, _credit_url, credit_title, sanitise_credit_text
 
     # Title and author as the photo credits print theirs (QF-33, as QF-42 for asset_attribution): one line, no "|",
     # no link, address, handle or hashtag of an uploader's, the title capped; the source and licence keep their URL
     # slots. A music line is not read by credit_line_problems, so an uploader's link in a title was posted as it was.
-    return " | ".join([f"🎵 Music: “{credit_title(track)}” by {sanitise_credit_text(track.get('creator')) or 'Unknown'}",
+    creator = sanitise_credit_text(track.get("creator")) or AUTHOR_AT_SOURCE
+    return " | ".join([f"🎵 Music: “{credit_title(track)}” by {creator}",
                        licence,
                        _credit_url(track.get("source_url")), _credit_url(track.get("license_url")), MUSIC_EDITED])
 

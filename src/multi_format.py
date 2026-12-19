@@ -3507,9 +3507,17 @@ class MultiFormatGenerator:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
                 high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
-                if bottom - (low - high) >= max(px(self.KEY_TOP), getattr(_render_state, "key_floor", None) or 0):
+                room = bottom - (low - high)
+                if room >= max(px(self.KEY_TOP), getattr(_render_state, "key_floor", None) or 0):
                     return rows, short
-            log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
+            if room < px(self.KEY_TOP):
+                log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
+            else:
+                # the key area holds it; only the photo zone's band edge (the key floor, _zone_edge) does not, and the
+                # zone gives way ("photo_zone_shrunk", recorded): dev Derinkuyu 2026-12-18 logged this as text taller
+                # than the key area four times for a slide whose stack lay 585 px inside it
+                log.debug("Carousel stack reaches above the photo zone's band edge at its smallest scale; the zone "
+                          "gives way: %.60s", heading)
             return rows, short
         try:
             rows, short = stack_at(kicker)

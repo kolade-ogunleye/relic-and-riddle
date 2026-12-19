@@ -1027,7 +1027,9 @@ class MetaPublisher:
         ledger = Path(video_path).parent / "provenance.json"
         if ledger.is_file():
             from .credits import ledger_credit_problems
-            unmet = ledger_credit_problems(ledger, *publishable.credit_texts(metadata, (platforms or []) == ["youtube"]))
+            documentary = (platforms or []) == ["youtube"]
+            unmet = ledger_credit_problems(ledger, *publishable.credit_texts(metadata, documentary),
+                                           reviewed=publishable.payload_credit_texts(script_payload, documentary)[0])
             if unmet:   # no retry changes it: a blocked booking with the reason, not one tried again each pass
                 from .release import ReleaseBlocked
                 raise ReleaseBlocked("Not posted: a licence credit is missing from the text to be posted. "
@@ -1071,7 +1073,8 @@ class MetaPublisher:
                "error": "", "note": "", "why": ""}
         if is_licensed:
             return out
-        why = unreadable or f"{provider}: {basis}"
+        from .provider_watch import voice_name
+        why = unreadable or basis   # the basis names the voice as the operator knows it (voice_licence.licence)
         if voice_licence.gate_on():
             if what != "Reel":
                 out["error"] = f"not posted: {voice_licence.NOT_LICENSED} ({why})"
@@ -1080,7 +1083,7 @@ class MetaPublisher:
                                 f"confirmed: {unreadable}. Re-voice or resend the run.")
             else:
                 out["error"] = (
-                    f"Commercial Voice License Required: This Reel was voiced using {provider} (unlicensed: "
+                    f"Commercial Voice License Required: This Reel was voiced using {voice_name(provider)} (unlicensed: "
                     f"{basis}). "
                     f"{voice_licence.vendor_sentence(provider)} Voice it again with ElevenLabs on a paid plan, "
                     "or execute a simulated publish.")
@@ -1136,7 +1139,7 @@ class MetaPublisher:
         if is_licensed:
             return ""
         provider = record.get("provider", "unknown")
-        return self.voice_posted(run_id, what, {"why": unreadable or f"{provider}: {basis}", "provider": provider},
+        return self.voice_posted(run_id, what, {"why": unreadable or basis, "provider": provider},
                                  confirmed_by=by)
 
     def publish_reel(self, envelope: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:

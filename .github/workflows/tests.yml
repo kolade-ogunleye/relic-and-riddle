@@ -331,7 +331,8 @@ jobs:
       # unchanged since that commit's parent are CRLF there, and the rest LF (production_crlf.py names them and has
       # git write them through this clone's own info/attributes; git status stays clean). Run 50457059412 made
       # every text file CRLF: it found one CRLF-sensitive check (font_evidence, fixed), and its other CRLF failures
-      # were tests asserting files git writes LF in production's tree too.
+      # were tests asserting files git writes LF in production's tree too. The last line checks the mix itself (some
+      # LF-stored files checked out CRLF, some LF), not one named file: a release that changes it makes it LF there.
       - name: Production's working tree, CRLF where production's is
         env:
           LF_BASE: 1bc8d1bce12ef3e43740ffd35efa0436aed2e8ce
@@ -340,7 +341,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python .github/windows-ci/production_crlf.py $env:LF_BASE
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (-not ([IO.File]::ReadAllText("$PWD/src/local_time.py")).Contains("`r`n")) { throw 'the tree is not production''s mix' }
+          $eol = git ls-files --eol
+          if (-not ($eol -match '^i/lf\s+w/crlf') -or -not ($eol -match '^i/lf\s+w/lf')) { throw 'the tree is not production''s mix' }
       - name: Runner image
         id: image
         run: '"id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT'

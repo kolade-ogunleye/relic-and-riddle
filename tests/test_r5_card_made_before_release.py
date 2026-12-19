@@ -125,21 +125,20 @@ def test_status_reviews_and_the_panel_item_name_it_as_the_card_does(db, tmp_path
 
 
 def test_a_booking_held_by_a_card_an_earlier_release_wrote_names_the_release(db, tmp_path, monkeypatch):
-    """At the slot (publisher.build_envelope, main's carousel base) the hold names the release, with Make a new
-    version (the blocked booking's remedy): still raised, so nothing is sent."""
+    """At the slot (publisher.build_envelope) the hold names the release, with Make a new version (the blocked
+    booking's remedy): still raised, so nothing is sent. An edit since the card keeps its own words."""
+    from src.publisher import MetaPublisher
     from src.release import ReleaseBlocked
     bot, fake, root, mid = _card(db, tmp_path, monkeypatch)
-    run = db.get_run(root.name)
-    payload = run["script_payload"]
-    record = publishable.load_record(db, root.name)
-    topic = publishable.topic_for(db, payload.get("topic_id") or run.get("topic_id"))
-    meta = publishable.envelope_metadata(payload, topic, ai_label=record.get("ai_label"))
+    payload = db.get_run(root.name)["script_payload"]
+    meta = MetaPublisher(db, publishers=[])
+    cover = root / "thumbnail_cover.jpg"
     with pytest.raises(ReleaseBlocked, match="made before this release.*Make a new version"):
-        publishable.check_envelope(meta, record, False, payload)
+        meta.build_envelope(root.name, root / "master.mp4", cover, cover, payload)
     edited = dict(payload, caption=payload["caption"] + " Edited.")
     with pytest.raises(ReleaseBlocked) as held:
-        publishable.check_envelope(publishable.envelope_metadata(edited, topic, ai_label=record.get("ai_label")),
-                                   record, False, edited)
+        meta.build_envelope(root.name, root / "master.mp4", cover, cover, edited)
+    assert "not what the review card showed" in str(held.value)
     assert "made before this release" not in str(held.value)
 
 

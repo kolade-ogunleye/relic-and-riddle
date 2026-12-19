@@ -124,7 +124,8 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
             "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true",
             "-- $env:RR_PYTHON .github/windows-ci/redirection_probe.py",  # production's Redirection Guard
             "$env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'",
-            "'S-1-5-32-544\\s+Group used for deny only'"):                # as an account that is no administrator
+            "'S-1-5-32-544\\s+Group used for deny only'",                 # as an account that is no administrator
+            "-Name AllowDevelopmentWithoutDevLicense -Value 0"):           # which cannot make a symbolic link
         assert condition in body or condition in windows, condition
     test_step = next(s for s in steps if "Test suite, this Windows shard's units" in s)
     collect = test_step.index("-m pytest -p no:cacheprovider --collect-only")

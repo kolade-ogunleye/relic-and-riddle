@@ -399,6 +399,11 @@ jobs:
         run: |
           Set-TimeZone -Id 'Mountain Standard Time'
           Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0 -Type DWord
+          # Developer Mode off, as on the VM: an account that is no administrator cannot make a symbolic link (the
+          # runner's image lets it, and pytest's own pytest-current link then trips Redirection Guard at exit).
+          $devmode = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          New-Item -Force -Path $devmode | Out-Null
+          Set-ItemProperty -Path $devmode -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord
           New-Item -ItemType Directory -Force -Path (Split-Path $env:RR_WORK) | Out-Null
           New-Item -ItemType Junction -Path $env:RR_WORK -Target $env:GITHUB_WORKSPACE | Out-Null
           if ((Get-Item -LiteralPath $env:RR_WORK).LinkType -ne 'Junction') { throw "$env:RR_WORK is not a junction" }
@@ -424,6 +429,10 @@ jobs:
           & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- "$env:SystemRoot\System32\whoami.exe" /groups
           if ($LASTEXITCODE -or -not (Select-String -LiteralPath $probe -Pattern 'S-1-5-32-544\s+Group used for deny only' -Quiet)) { Get-Content $probe; throw 'the Basic User is still an administrator' }
           'Basic User: BUILTIN\Administrators is deny-only'
+          $link = Join-Path $env:RUNNER_TEMP 'basic-user-link'
+          & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- $env:RR_PYTHON -c "import os, sys; os.symlink(sys.executable, sys.argv[1])" $link
+          if (-not $LASTEXITCODE -or (Test-Path -LiteralPath $link)) { throw 'the Basic User can make a symbolic link (Developer Mode), unlike production' }
+          'Basic User: a symbolic link is refused (no Developer Mode)'
           & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- $env:RR_PYTHON .github/windows-ci/redirection_probe.py
           $status = $LASTEXITCODE
           Get-Content $probe

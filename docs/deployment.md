@@ -180,7 +180,10 @@ What the job reproduces from production:
   path through a junction that such an account made is then refused, as on the
   VM (rc80's release check). As the runner's administrator the guard trusts the
   junction, so the job checks that the Basic User is deny-only and that the
-  guard refuses a junction before it runs the suite. The checkout's own junction
+  guard refuses a junction before it runs the suite. Developer Mode is off, as on
+  the VM, so the Basic User cannot make a symbolic link either. The runner's image
+  allows it, and pytest's own `pytest-current` link then failed every shard at
+  exit with WinError 448 (run 50463810401). The checkout's own junction
   is made by the administrator, so it stays readable.
 - The system time zone (`Mountain Standard Time`) and
   `DEFAULT_TIMEZONE=America/Edmonton`. `TZ` stays unset, because the Windows C

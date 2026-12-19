@@ -123,8 +123,8 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
             "chcp 1252", "|cp1252|cp1252|",                               # UTF-8 mode off, the ANSI code page
             "'None', 'Deny')", "RemoveAccessRuleAll($deny)", 'PYTHONDONTWRITEBYTECODE: "1"',   # read-only tree
             "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
-            "--reserve $env:WINDOWS_RESERVE --heaviest-first",            # review L5
-            "-- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist load",
+            "--reserve $env:WINDOWS_RESERVE --worksteal-order",           # review L5
+            "-- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist worksteal",
             "FRIBIDI_DLL_SHA256",
             "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true",
             "-- $env:RR_PYTHON .github/windows-ci/redirection_probe.py",  # production's Redirection Guard
@@ -137,7 +137,7 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
     collect = test_step.index("-m pytest -p no:cacheprovider -p rr_redirection_guard --collect-only")
     assert test_step.index("RR_REDIRECTION_GUARD = '1'") < collect
     assert "$env:PYTHONPATH" not in windows                    # the guard does not hang on a replaceable variable
-    for run in ("--collect-only", "-n 4 --dist load"):         # the collection and the suite run as the Basic User
+    for run in ("--collect-only", "-n 4 --dist worksteal"):    # the collection and the suite run as the Basic User
         line = next(x for x in test_step.splitlines() if run in x)
         assert line.strip().startswith("& $env:RR_PYTHON .github/windows-ci/as_basic_user.py "), line
     basic_user = (ROOT / ".github" / "windows-ci" / "as_basic_user.py").read_text(encoding="utf-8")
@@ -251,9 +251,11 @@ def test_a_shard_is_costed_by_its_wall_time_so_a_long_unit_takes_no_more_than_th
     assert cs.shard_loads(even, 2, flat, reserved={1: 50.0}) == [300.0, 500.0]   # walls 150 and 125
 
 
-def test_a_together_group_is_costed_by_its_longest_test_and_runs_heaviest_first():
-    """The together group's tests run beside each other (--dist load, heaviest first): the group weighs its rows'
-    sum as load and its longest row as wall time, and the shard's pytest gets its heaviest units first."""
+def test_a_together_group_is_costed_by_its_longest_test_and_its_tests_open_the_workers_runs():
+    """The together group's tests run beside each other: the group weighs its rows' sum as load and its longest row
+    as wall time. Under --dist worksteal each worker takes one contiguous, equal-count run of the collected tests and
+    steals only from a run's end, so the shard's heaviest single tests are placed to open different workers' runs
+    (r3 review L5; run 50467970418 ran the group's two longest tests one after the other on one worker)."""
     cs = _cs()
     ids = _ids({"tests/test_big.py": 6, "tests/test_s1.py": 2, "tests/test_s2.py": 2})
     tests = {"tests/test_big.py::test_0": 300.0, "tests/test_big.py::test_1": 280.0, "tests/test_big.py::test_2": 9.0}
@@ -265,10 +267,16 @@ def test_a_together_group_is_costed_by_its_longest_test_and_runs_heaviest_first(
     own = cs.owners(ids, plan)
     k = own["tests/test_big.py::test_0"]
     assert own["tests/test_big.py::test_1"] == k
-    order = cs.heaviest_first(plan[k - 1], ids, timings)
-    assert order[:2] == ["tests/test_big.py::test_0", "tests/test_big.py::test_1"] and sorted(order) == plan[k - 1]
-    whole = cs.heaviest_first(["tests/test_s1.py", "tests/test_s2.py"], ids, timings)
-    assert whole == ["tests/test_s2.py", "tests/test_s1.py"]        # a file weighs its tests' sum
+    assert sorted(cs.worksteal_order(plan[k - 1], ids, timings)) == plan[k - 1]   # the same units, reordered
+
+    shard = _ids({"tests/test_s1.py": 3, "tests/test_s2.py": 3, "tests/test_s3.py": 3, "tests/test_s4.py": 3})
+    heavy = ["tests/test_big.py::test_0", "tests/test_big.py::test_1"]
+    order = cs.worksteal_order(sorted(heavy + [f"tests/test_s{n}.py" for n in range(1, 5)]), heavy + shard, timings,
+                               workers=2)
+    items = [i for u in order for i in (heavy + shard) if i == u or cs.file_of(i) == u]
+    assert len(items) == 14
+    assert items[0] == heavy[0] and items[14 // 2] == heavy[1]    # each opens one worker's run of 7
+    assert [u for u in order if u not in heavy] == sorted(u for u in order if u not in heavy)
 
 
 def test_the_junit_key_is_pytests_own():

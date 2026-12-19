@@ -13,7 +13,7 @@ check) then verifies, from the jobs' artifacts:
 
 Sub-commands (standard library only; the aggregate job installs nothing):
   plan    --collected FILE --shard I --shards N [--timings FILE]       print shard I's units, one per line
-          [--reserve SHARD:SECONDS ...] [--heaviest-first]
+          [--reserve SHARD:SECONDS ...] [--worksteal-order]
   verify  --artifacts DIR --shards N [--timings FILE] [--refresh FILE]  check the shards' artifacts (exit 1 on any)
           [--reserve SHARD:SECONDS ...]                                 (the same --reserve as the plan's)
   refresh --artifacts DIR [DIR ...] --out FILE [--label RUN ...]        timings from one or more runs' results
@@ -177,17 +177,38 @@ def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPL
     return [sorted(us) for us in out]
 
 
-def heaviest_first(units: list[str], ids: list[str], timings: dict) -> list[str]:
-    """A shard's units in the order its pytest gets them: the heaviest first (ties by name). With `--dist load`, xdist
-    hands the first items out one per worker in turn, so the longest tests start at once on different workers
-    instead of queueing behind each other on one (the Windows shard 1 ran its together group's 910 and 861 s tests
-    one after the other: 36 min, run 50467970418)."""
+def worksteal_order(units: list[str], ids: list[str], timings: dict, workers: int = WORKERS) -> list[str]:
+    """A shard's units in the order its pytest gets them under `--dist worksteal`, which hands each worker one
+    contiguous, equal-count run of the collected tests and steals only from a run's end: the shard's `workers`
+    heaviest single tests each open one worker's run, so they start at once on different workers (the together
+    group's tests, which share one render, then run beside each other); the other units keep their name order. Before
+    this, the Windows shard 1 ran its group's 910 and 861 s tests one after the other on one worker (run
+    50467970418); `--dist load` with the heaviest first ran the Windows shards 1.2 to 2.5 times their load / 4
+    (run 50477689278)."""
     w = weights_per_test(ids, timings)
-    weight = Counter()
+    count: Counter = Counter()
+    weight: Counter = Counter()
     for i in ids:
-        weight[i] += w[i]
-        weight[file_of(i)] += w[i]
-    return sorted(units, key=lambda u: (-weight[u], u))
+        for key in (i, file_of(i)):
+            count[key] += 1
+            weight[key] += w[i]
+    present = [u for u in units if count[u]]
+    heads = sorted((u for u in present if "::" in u), key=lambda u: (-weight[u], u))[:workers]
+    rest = sorted(u for u in present if u not in heads)
+    starts, pos, left = [], 0, sum(count[u] for u in present)
+    for k in range(workers):              # xdist's split: worker k gets len(pending) // (workers - k) of what is left
+        starts.append(pos)
+        size = left // (workers - k)
+        pos, left = pos + size, left - size
+    out: list[str] = []
+    placed = 0
+    for u in rest:
+        while placed < len(heads) and placed < len(starts) and sum(count[x] for x in out) >= starts[placed]:
+            out.append(heads[placed])
+            placed += 1
+        out.append(u)
+    out.extend(heads[placed:])
+    return out + [u for u in units if not count[u]]
 
 
 def owners(ids: list[str], shard_units: list[list[str]]) -> dict[str, int]:
@@ -256,7 +277,7 @@ def verify(artifacts: Path, shards: int, timings: dict, suite_baseline: int | No
     skip_reasons: dict[str, list[str]] = {}
     for i, d in dirs.items():
         ran = [line.strip() for line in (d / FILES).read_text(encoding="utf-8").splitlines() if line.strip()]
-        if sorted(ran) != expected_units[i - 1]:   # in any order (heaviest_first): exactly the planned units
+        if sorted(ran) != expected_units[i - 1]:   # in any order (worksteal_order): exactly the planned units
             problems.append(f"shard {i} ran units {ran[:3]}... ({len(ran)}) but the plan assigns "
                             f"{expected_units[i - 1][:3]}... ({len(expected_units[i - 1])})")
         for case in read_junit(d / JUNIT):
@@ -386,7 +407,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--timings", type=Path, default=TIMINGS)
     p.add_argument("--reserve", type=_reserve, action="append", default=[],
                    help="SHARD:SECONDS of other work that shard's job runs after the suite (repeatable)")
-    p.add_argument("--heaviest-first", action="store_true", help="print the units heaviest first (for --dist load)")
+    p.add_argument("--worksteal-order", action="store_true",
+                   help="print the units with the heaviest tests opening the workers' runs (for --dist worksteal)")
     v = sub.add_parser("verify")
     v.add_argument("--artifacts", type=Path, required=True)
     v.add_argument("--shards", type=int, required=True)
@@ -422,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             print("no test ids in the collection", file=sys.stderr)
             return 1
         units = plan(ids, args.shards, timings, reserved=dict(args.reserve))[args.shard - 1]
-        print("\n".join(heaviest_first(units, ids, timings) if args.heaviest_first else units))
+        print("\n".join(worksteal_order(units, ids, timings) if args.worksteal_order else units))
         return 0
     if args.refresh:
         write_json(args.refresh, refresh([args.artifacts]))

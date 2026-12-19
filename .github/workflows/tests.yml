@@ -517,10 +517,10 @@ jobs:
             # written in cp1252 (a redirected stdout, as production's logs); the aggregate check reads UTF-8
             [IO.File]::WriteAllText($collected, [IO.File]::ReadAllText($collected, [Text.Encoding]::GetEncoding(1252)))
             Get-Content (Join-Path $out 'collected.txt') -Tail 1
-            & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json --reserve $env:WINDOWS_RESERVE --heaviest-first | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
+            & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json --reserve $env:WINDOWS_RESERVE --worksteal-order | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
             if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }
             "windows shard ${{ matrix.shard }}/$env:WINDOWS_SHARDS: $((Get-Content (Join-Path $out 'files.txt')).Count) units"
-            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout (Join-Path $out 'pytest.log') --timeout 75 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist load "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
+            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout (Join-Path $out 'pytest.log') --timeout 75 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
             $status = $LASTEXITCODE
           } finally {
             $acl = Get-Acl -LiteralPath $env:RR_WORK

@@ -185,11 +185,15 @@ never less than its longest unit, which one worker runs alone. `plan` places eac
 unit where that cost rises least. The `brand_system_r4` group's tests share one
 session render, and each test's row holds the render or the wait for it, so the
 group's longest row is its wall time. Windows shard 1 carries a fixed 420 seconds
-(`WINDOWS_RESERVE`) for its link cases, launcher tests and Pester steps. Its
-units run heaviest first under `--dist load`, so the longest tests start at once
-on different workers. Before this (run 50467970418), the Linux shards took 16 to
-30 minutes and the Windows shards 19 to 36 minutes. Shard 1 took 44 minutes,
-because its 910 and 861 second tests ran one after the other on one worker.
+(`WINDOWS_RESERVE`) for its link cases, launcher tests and Pester steps.
+`--dist worksteal` gives each worker one run of the shard's tests in order and
+steals only from a run's end, so the Windows plan (`--worksteal-order`) puts the
+shard's four heaviest tests at the head of the four workers' runs. They start at
+once on different workers. Before this (run 50467970418), the Linux shards took
+16 to 30 minutes and the Windows shards 19 to 36 minutes. Shard 1 took 44
+minutes, because its 910 and 861 second tests ran one after the other on one
+worker. `--dist load` with the heaviest tests first was tried and was slower: the
+Windows shards ran 1.2 to 2.5 times their load divided by four (run 50477689278).
 
 What the job reproduces from production. The VM's settings were read from the VM
 on 2026-12-19 (daily user's session, read-only):

@@ -1294,7 +1294,8 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     from src import asset_pipeline, topic_engine
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coordinator.db = sensitive_db
-    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: {"details": {}, "all_passed": True}})()
+    passed = {"details": {}, "all_passed": True}
+    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: passed})()
     coordinator.lifecycle_manager = type("Life", (), {"purge_intermediate_assets": lambda self: None})()
     monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
     for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):

@@ -295,7 +295,7 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
-def held_ready_reason(held: List[Any], assets_dir: Optional[Path] = None) -> str:
+def held_ready_reason(held: list[Any], assets_dir: Path | None = None) -> str:
     """Why nothing ran when no topic production could pick has a usable photo pool but a topic a hold or the
     sensitive spacing kept out has one (db.ranked_topics' held_out: (topic, reason)): those topics and their reasons,
     or "" when no held topic was ready, and the photo pools are the reason (r4 fixes C: production said "No queued

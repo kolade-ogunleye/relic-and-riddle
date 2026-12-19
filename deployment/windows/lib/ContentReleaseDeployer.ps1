@@ -77,24 +77,32 @@ function Invoke-ContentReleaseCheck {
 function Resolve-ContentWindowVerdict {
     # The launcher's verdict on the release check inside the window (logs\Pipeline\Hold.json, State verified), or $null
     # when none came within the deployer's wait. 'passed'; 'retry' when the check could not finish, which is no verdict
-    # on the release: it stopped at its own limit or found too little free disk (exit 3), the launcher stopped it at
-    # its backstop (ContentReleaseHold.ps1: no exit code, "the release check exceeded <n> minutes"), or no verdict came
-    # within the wait; 'refuse' for everything else, as before: a step that ran and failed, a tree without the check,
-    # a tree at another commit, a check that could not be started.
+    # on the release; 'refuse' for everything else, as before: a step that ran and failed, a tree without the check, a
+    # tree at another commit, a check that could not be started. The launcher says which in its Stopped field ('time':
+    # the check's own limit or the launcher's 25-minute stop; 'disk': too little free disk; '' otherwise). A launcher
+    # from before that field is read by its exit code (3) and its backstop wording ("the release check exceeded <n>
+    # minutes", with no exit code). No verdict within the deployer's wait is a check that could not finish too.
     param([AllowNull()]$Verdict)
     if (-not $Verdict) { return 'retry' }
     if ($Verdict.Passed) { return 'passed' }
+    if (@($Verdict.PSObject.Properties.Name) -contains 'Stopped') {
+        if (@('time', 'disk') -contains [string]$Verdict.Stopped) { return 'retry' }
+        return 'refuse'
+    }
     if ($null -ne $Verdict.ExitCode -and "$($Verdict.ExitCode)" -eq '3') { return 'retry' }
     if ($null -eq $Verdict.ExitCode -and [string]$Verdict.Detail -match '^the release check exceeded \d+ minutes$') { return 'retry' }
     return 'refuse'
 }
 
-# A release whose check could not finish is tried again, but not at once: each try of the check costs up to 20
-# minutes of the VM beside production, or holds production for up to 30 inside the window. The wait after the
-# n-th try that could not finish is 15, 30, then 60 minutes; the sixth within 24 hours pauses the tag until the
-# operator sends /deploy or a newer signed release arrives. A paused tag is not refused (logs\Deploy\retry.json).
+# A release whose check could not finish is tried again, but not at once: a try beside production costs up to 20
+# minutes of the VM, a try in the window holds production for up to about 40. The tries in a row that could not
+# finish are kept per tag and commit in logs\Deploy\retry.json until they are cleared (the tag installed and its
+# daemon still up 3 minutes later, the tag refused, a newer release installed, or the operator's /deploy). Nothing
+# decays with time. The next try waits 15, 30, then 60 minutes after the last. The sixth beside production, or the
+# second in the window, pauses the tag: not refused, it waits for /deploy or a newer signed release. The window's
+# budget is smaller because production is held there, so the load cannot be why it did not finish.
 function Get-ContentReleaseRetryPolicy {
-    [pscustomobject]@{ WaitMinutes = @(15, 30, 60); MaxAttempts = 6; WindowHours = 24 }
+    [pscustomobject]@{ WaitMinutes = @(15, 30, 60); MaxBeside = 6; MaxWindow = 2; MostAheadMinutes = 60 }
 }
 
 function Get-ContentReleaseRetryWait {
@@ -105,23 +113,56 @@ function Get-ContentReleaseRetryWait {
     return $waits[$index]
 }
 
-function Read-ContentReleaseRetry {
-    # The tag's tries that could not finish, from retry.json, or $null when there are none for this tag and commit.
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Commit)
-    $data = Read-ContentJson -Path $Path
-    if (-not $data -or @($data.PSObject.Properties.Name) -notcontains $Tag) { return $null }
-    $entry = $data.$Tag
-    if (-not $entry -or [string]$entry.commit -ne $Commit) { return $null }
-    $failures = @(@($entry.failures) | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { ConvertTo-ContentUtc $_ })
-    $pausedAt = if ($entry.paused_at) { ConvertTo-ContentUtc $entry.paused_at } else { $null }
+function ConvertFrom-ContentRetryEntry {
+    # One retry.json entry as a record, or a throw naming what cannot be read. Tries dated after $NowUtc (a clock that
+    # stepped back, a hand edit) are left out of the count and reported in FutureTries; a next_at further ahead than
+    # the longest wait is brought back to it.
+    param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][datetime]$NowUtc)
+    $policy = Get-ContentReleaseRetryPolicy
+    if ([string]$Entry.commit -notmatch '^[0-9a-f]{40}$') { throw "the entry for $Tag has no commit" }
+    $tries = @()
+    $future = 0
+    foreach ($try in @($Entry.tries)) {
+        if ($null -eq $try) { continue }
+        $where = [string]$try.where
+        if (@('beside', 'window') -notcontains $where) { throw "a try of $Tag has no place (beside or window)" }
+        $at = ConvertTo-ContentUtc $try.at
+        if ($at -eq [datetime]::MinValue) { throw "a try of $Tag has no time" }
+        if ($at -gt $NowUtc) { $future++; continue }
+        $tries += [pscustomobject]@{ At = $at; Where = $where }
+    }
+    $next = ConvertTo-ContentUtc $Entry.next_at
+    $mostAhead = $NowUtc.AddMinutes($policy.MostAheadMinutes)
+    if ($next -gt $mostAhead) { $next = $mostAhead }
+    $pausedAt = $null
+    if ($Entry.paused_at) { $pausedAt = ConvertTo-ContentUtc $Entry.paused_at }
     [pscustomobject]@{
-        Tag = $Tag; Commit = $Commit; Failures = $failures; Attempts = $failures.Count
-        MaxAttempts = (Get-ContentReleaseRetryPolicy).MaxAttempts; NextAtUtc = (ConvertTo-ContentUtc $entry.next_at)
-        Paused = ($null -ne $pausedAt); PausedAtUtc = $pausedAt; Reason = [string]$entry.reason
+        Tag = $Tag; Commit = [string]$Entry.commit; Tries = $tries; Attempts = $tries.Count
+        BesideTries = @($tries | Where-Object { $_.Where -eq 'beside' }).Count
+        WindowTries = @($tries | Where-Object { $_.Where -eq 'window' }).Count
+        MaxBeside = $policy.MaxBeside; MaxWindow = $policy.MaxWindow; NextAtUtc = $next
+        Paused = ($null -ne $pausedAt); PausedAtUtc = $pausedAt; Reason = [string]$Entry.reason; FutureTries = $future
     }
 }
 
+function Read-ContentReleaseRetry {
+    # The tag's tries in a row that could not finish, or $null when there are none for this tag and commit, or when its
+    # entry cannot be read (Repair-ContentReleaseRetryFile says so once and removes it). Never throws.
+    param(
+        [Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Commit,
+        [datetime]$NowUtc = [datetime]::UtcNow
+    )
+    try {
+        $data = Read-ContentJson -Path $Path
+        if (-not $data -or @($data.PSObject.Properties.Name) -notcontains $Tag) { return $null }
+        $record = ConvertFrom-ContentRetryEntry -Tag $Tag -Entry $data.$Tag -NowUtc $NowUtc
+        if ($record.Commit -ne $Commit) { return $null }
+        return $record
+    } catch { return $null }
+}
+
 function Write-ContentReleaseRetryFile {
+    # Replaces $Tag's entry ($null removes it), keeping the others as they are.
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Tag, $Entry)
     $data = [ordered]@{}
     $existing = Read-ContentJson -Path $Path
@@ -131,32 +172,48 @@ function Write-ContentReleaseRetryFile {
 }
 
 function Add-ContentReleaseRetry {
-    # Records one more try of $Tag that could not finish and returns when the next may start. Tries older than 24 hours
-    # no longer count. The sixth within 24 hours pauses the tag; a paused tag stays paused until Clear-ContentReleaseRetry
-    # (the operator's /deploy, or the tag is installed or refused).
+    # Records one more try of $Tag that could not finish, beside production or in the window, and returns when the next
+    # may start and whether the tag is now paused. KindTries and KindMax count this place's tries and its budget.
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Tag,
         [Parameter(Mandatory)][string]$Commit,
         [Parameter(Mandatory)][string]$Reason,
+        [Parameter(Mandatory)][ValidateSet('beside', 'window')][string]$Where,
         [datetime]$NowUtc = [datetime]::UtcNow
     )
     $policy = Get-ContentReleaseRetryPolicy
-    $previous = Read-ContentReleaseRetry -Path $Path -Tag $Tag -Commit $Commit
-    $since = $NowUtc.AddHours(-$policy.WindowHours)
-    $failures = @()
-    if ($previous) { $failures = @($previous.Failures | Where-Object { $_ -gt $since }) }
-    $failures += $NowUtc
-    $paused = ($previous -and $previous.Paused) -or $failures.Count -ge $policy.MaxAttempts
-    $next = $NowUtc.AddMinutes((Get-ContentReleaseRetryWait -Attempts $failures.Count))
+    $previous = Read-ContentReleaseRetry -Path $Path -Tag $Tag -Commit $Commit -NowUtc $NowUtc
+    $tries = @()
+    if ($previous) { $tries = @($previous.Tries) }
+    $tries += [pscustomobject]@{ At = $NowUtc; Where = $Where }
+    $beside = @($tries | Where-Object { $_.Where -eq 'beside' }).Count
+    $window = @($tries | Where-Object { $_.Where -eq 'window' }).Count
+    $paused = ($previous -and $previous.Paused) -or $beside -ge $policy.MaxBeside -or $window -ge $policy.MaxWindow
+    $next = $NowUtc.AddMinutes((Get-ContentReleaseRetryWait -Attempts $tries.Count))
     $pausedAt = $null
     if ($paused) { $pausedAt = if ($previous -and $previous.PausedAtUtc) { $previous.PausedAtUtc.ToString('o') } else { $NowUtc.ToString('o') } }
     Write-ContentReleaseRetryFile -Path $Path -Tag $Tag -Entry ([ordered]@{
-        commit = $Commit; failures = @($failures | ForEach-Object { $_.ToString('o') }); next_at = $next.ToString('o')
-        paused_at = $pausedAt; reason = $Reason })
+        commit = $Commit
+        tries = @($tries | ForEach-Object { [ordered]@{ at = $_.At.ToString('o'); where = $_.Where } })
+        next_at = $next.ToString('o'); paused_at = $pausedAt; reason = $Reason })
+    $kindTries = if ($Where -eq 'window') { $window } else { $beside }
+    $kindMax = if ($Where -eq 'window') { $policy.MaxWindow } else { $policy.MaxBeside }
     [pscustomobject]@{
-        Tag = $Tag; Commit = $Commit; Attempts = $failures.Count; MaxAttempts = $policy.MaxAttempts
+        Tag = $Tag; Commit = $Commit; Where = $Where; Attempts = $tries.Count; KindTries = $kindTries; KindMax = $kindMax
         NextAtUtc = $next; Paused = [bool]$paused; Reason = $Reason
+    }
+}
+
+function Get-ContentReleaseRetryFallback {
+    # What a try that could not finish reports when its record could not be written (a full disk, a locked file): the
+    # verdict stands (tried again, never refused), and the next try waits the first wait.
+    param([Parameter(Mandatory)][ValidateSet('beside', 'window')][string]$Where, [datetime]$NowUtc = [datetime]::UtcNow)
+    $policy = Get-ContentReleaseRetryPolicy
+    [pscustomobject]@{
+        Tag = ''; Commit = ''; Where = $Where; Attempts = 1; KindTries = 1
+        KindMax = $(if ($Where -eq 'window') { $policy.MaxWindow } else { $policy.MaxBeside })
+        NextAtUtc = $NowUtc.AddMinutes((Get-ContentReleaseRetryWait -Attempts 1)); Paused = $false; Reason = ''
     }
 }
 
@@ -164,6 +221,61 @@ function Clear-ContentReleaseRetry {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Tag)
     $existing = Read-ContentJson -Path $Path
     if ($existing -and @($existing.PSObject.Properties.Name) -contains $Tag) { Write-ContentReleaseRetryFile -Path $Path -Tag $Tag -Entry $null }
+}
+
+function Repair-ContentReleaseRetryFile {
+    # Run once at the start of each deployer run. A retry.json that is not JSON is set aside as retry.json.bad; an entry
+    # that cannot be read is removed; tries dated in the future are dropped and a next_at further ahead than the longest
+    # wait is brought back. Returns one line for each, so each is logged once: the file no longer has it afterwards.
+    param([Parameter(Mandatory)][string]$Path, [datetime]$NowUtc = [datetime]::UtcNow)
+    $said = @()
+    if (-not (Test-Path -LiteralPath $Path)) { return $said }
+    $data = Read-ContentJson -Path $Path
+    if ($null -eq $data -or $data -isnot [Management.Automation.PSCustomObject]) {
+        Move-Item -LiteralPath $Path -Destination "$Path.bad" -Force
+        return @("retry.json could not be read; set aside as retry.json.bad, and every tag starts its tries afresh.")
+    }
+    $kept = [ordered]@{}
+    $changed = $false
+    foreach ($p in $data.PSObject.Properties) {
+        try { $record = ConvertFrom-ContentRetryEntry -Tag $p.Name -Entry $p.Value -NowUtc $NowUtc }
+        catch { $said += "retry.json: the entry for $($p.Name) could not be read ($($_.Exception.Message)); removed, so its tries start afresh."; $changed = $true; continue }
+        $entry = $p.Value
+        if ($record.FutureTries -gt 0) {
+            $said += "retry.json: $($record.FutureTries) try(s) of $($p.Name) dated after now (the clock stepped back?) are not counted; removed."
+            $changed = $true
+        }
+        if ((ConvertTo-ContentUtc $entry.next_at) -gt $record.NextAtUtc) {
+            $said += "retry.json: the next try of $($p.Name) was set more than $((Get-ContentReleaseRetryPolicy).MostAheadMinutes) minutes ahead; brought back to $($record.NextAtUtc.ToString('o'))."
+            $changed = $true
+        }
+        $kept[$p.Name] = [ordered]@{
+            commit = $record.Commit
+            tries = @($record.Tries | ForEach-Object { [ordered]@{ at = $_.At.ToString('o'); where = $_.Where } })
+            next_at = $record.NextAtUtc.ToString('o')
+            paused_at = $(if ($record.PausedAtUtc) { $record.PausedAtUtc.ToString('o') } else { $null })
+            reason = $record.Reason
+        }
+    }
+    if ($changed) { Write-ContentJson -Path $Path -Value $kept }
+    return $said
+}
+
+function Remove-ContentReleaseRetryOlder {
+    # Drops the entries of tags that are not newer than the installed release: they can no longer be installed.
+    # Returns the tags removed.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Current)
+    $running = ConvertTo-ContentReleaseVersion -Tag $Current
+    $data = Read-ContentJson -Path $Path
+    if (-not $running -or -not $data) { return @() }
+    $kept = [ordered]@{}
+    $removed = @()
+    foreach ($p in $data.PSObject.Properties) {
+        $version = ConvertTo-ContentReleaseVersion -Tag $p.Name
+        if (-not $version -or (Compare-ContentReleaseVersion $version $running) -le 0) { $removed += $p.Name } else { $kept[$p.Name] = $p.Value }
+    }
+    if ($removed.Count) { Write-ContentJson -Path $Path -Value $kept }
+    return $removed
 }
 
 function ConvertTo-ContentReleaseVersion {

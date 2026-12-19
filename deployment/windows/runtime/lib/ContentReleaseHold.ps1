@@ -13,10 +13,13 @@ function Write-ContentHoldState {
         [string]$Commit = '',
         [object]$Passed = $null,
         [object]$ExitCode = $null,
-        [string]$Detail = ''
+        [string]$Detail = '',
+        [string]$Stopped = ''
     )
+    # Stopped: why a release check could not finish ('time': its own limit or this launcher's backstop; 'disk': too
+    # little free disk), '' otherwise. The deployer reads it, not the wording, to tell a stop from a verdict.
     $record = [ordered]@{
-        State = $State; Commit = $Commit; Passed = $Passed; ExitCode = $ExitCode; Detail = $Detail
+        State = $State; Commit = $Commit; Passed = $Passed; ExitCode = $ExitCode; Detail = $Detail; Stopped = $Stopped
         LauncherPid = $PID; AtUtc = [datetime]::UtcNow.ToString('o')
     }
     $temporary = "$Path.tmp"
@@ -55,10 +58,10 @@ function Invoke-ContentReleaseVerification {
     )
     . (Join-Path $PSScriptRoot 'ContentWorkloadProcess.ps1')
     $actual = Get-ContentTreeCommit -AppRoot $AppRoot
-    if ($actual -ne $Commit) { return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the tree is at $actual, not $Commit" } }
+    if ($actual -ne $Commit) { return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the tree is at $actual, not $Commit"; Stopped = '' } }
     $check = Join-Path $AppRoot 'scripts\release_check.py'
     if (-not (Test-Path -LiteralPath $check)) {
-        return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = 'the release has no release check (scripts\release_check.py)' }
+        return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = 'the release has no release check (scripts\release_check.py)'; Stopped = '' }
     }
     $name = 'verify-' + $Commit.Substring(0, 12)
     $previous = $env:PYTHONDONTWRITEBYTECODE
@@ -71,12 +74,30 @@ function Invoke-ContentReleaseVerification {
         if (-not $run.Process.WaitForExit($TimeoutMinutes * 60 * 1000)) {
             & "$env:SystemRoot/System32/taskkill.exe" /PID $run.Process.Id /T /F | Out-Null
             $run.Process.WaitForExit()
-            return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the release check exceeded $TimeoutMinutes minutes" }
+            return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the release check exceeded $TimeoutMinutes minutes"; Stopped = 'time' }
         }
         $code = Complete-ContentLoggedProcess -Worker $run
-        $detail = if ($code -eq 0) { 'the release check passed' } else { "the release check failed (exit $code); see $name.stdout.log" }
-        return [pscustomobject]@{ Passed = ($code -eq 0); ExitCode = $code; Detail = $detail }
+        # Exit 3: the check could not finish here (scripts/release_check.py EXIT_NOT_FINISHED); its last line says why.
+        $stopped = if ($code -eq 3) { Get-ContentCheckStop -StdoutPath (Join-Path $LogDirectory "$name.stdout.log") } else { '' }
+        $detail = if ($code -eq 0) { 'the release check passed' }
+            elseif ($stopped -eq 'disk') { "the release check could not finish: too little free disk (exit 3); see $name.stdout.log" }
+            elseif ($stopped -eq 'time') { "the release check could not finish: it reached its time limit (exit 3); see $name.stdout.log" }
+            else { "the release check failed (exit $code); see $name.stdout.log" }
+        return [pscustomobject]@{ Passed = ($code -eq 0); ExitCode = $code; Detail = $detail; Stopped = $stopped }
     } finally { Close-ContentLoggedProcess -Worker $run }
+}
+
+function Get-ContentCheckStop {
+    # Why a release check that exited 3 stopped, from what it printed last ("Release check DID NOT FINISH in <n> s:
+    # refused to start: too little free disk" or "...: the <step> step was stopped at the <n>-minute limit"): 'disk'
+    # or 'time'. A log that cannot be read is 'time': either way the check did not finish.
+    param([Parameter(Mandatory)][string]$StdoutPath)
+    try {
+        $stream = [IO.File]::Open($StdoutPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try { $text = [IO.StreamReader]::new($stream).ReadToEnd() } finally { $stream.Dispose() }
+    } catch { return 'time' }
+    if ($text -match 'Release check DID NOT FINISH[^\r\n]*free disk') { return 'disk' }
+    return 'time'
 }
 
 function ConvertTo-ContentCommandLine {
@@ -160,10 +181,10 @@ function Wait-ContentReleaseHold {
         if ($request -and $request -ne $verified) {
             Write-ContentHoldState -Path $StatePath -State verifying -Commit $request
             try { $result = & $Verify $request }
-            catch { $result = [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "verification could not run: $_" } }
+            catch { $result = [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "verification could not run: $_"; Stopped = '' } }
             $verified = $request
             Write-ContentHoldState -Path $StatePath -State verified -Commit $request -Passed ([bool]$result.Passed) `
-                -ExitCode $result.ExitCode -Detail ([string]$result.Detail)
+                -ExitCode $result.ExitCode -Detail ([string]$result.Detail) -Stopped ([string]$result.Stopped)
         }
         if (-not $alerted -and [datetime]::UtcNow -gt $since.AddMinutes($AlertAfterMinutes)) {
             & $Alert

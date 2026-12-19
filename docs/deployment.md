@@ -311,20 +311,35 @@ check's time plus the checkout, minutes rather than hours. On a pass the hold is
 running 3 minutes later. Any failure returns the tree to the previous release and clears the hold. A check that
 ran and failed (exit 1), a failed update, or a daemon that does not stay up records the tag as refused; a check
 that could not finish leaves it to be tried again (see "Retries"). An interrupted deployment is rolled back on the
-deployer's next start and refused.
+deployer's next start: interrupted while holding, updating or verifying (a restart or a power loss before the
+release ran), it is tried again like a check that could not finish; interrupted while resuming, the release may be
+why, so it is refused.
 
-**Retries.** A check that could not finish is no verdict on the release. That is exit 3 (its 20-minute limit or
-too little free disk), the launcher's stop at 25 minutes, no verdict within the deployer's 30, or the deployer's
-backstop beside production. The tag is not refused, and it is not tried again at once: each try costs up to
-20 minutes of the VM beside production, or holds production for up to 30. It is tried again after 15, 30, then
-60 minutes, measured from the try that could not finish, and only while production is idle: the idle gate
-already guards every window, and a check beside production that could not finish runs again only when the gate
-and the backup say idle, since its time grows with the load (L1 of the install-check review). Inside the window
-the tree still returns to the previous release, as for a refusal. The sixth try within 24 hours that could not
-finish pauses the tag: it is still not refused, and it waits for the operator. `/deploy` tries a waiting or
-paused tag at once and starts its count afresh, and a newer signed release replaces it. The tries are kept per
-tag and commit in `logs\Deploy\retry.json` (the tries of the last 24 hours, when the next may start, the time it
-was paused and the last reason); a tag that is installed or refused leaves it.
+**Retries.** A check that could not finish is no verdict on the release. That is a stop the launcher records in
+`Hold.json` as `"Stopped": "time"` (the check's 20-minute limit, exit 3, or the launcher's stop at 25 minutes) or
+`"Stopped": "disk"` (too little free disk, exit 3), read from the check's last line; no verdict within the
+deployer's 30 minutes; the deployer's backstop beside production; or a deployment interrupted before the release
+ran. The deployer reads the `Stopped` field first; a record from a launcher before it falls back to exit 3 and the
+25-minute wording. The tag is not refused, and it is not tried again at once: each try costs up to 20 minutes of
+the VM beside production, or holds production for up to 30. It is tried again after 15, 30, then 60 minutes,
+measured from the try that could not finish, and only while production is idle: the idle gate already guards every
+window, and a check beside production that could not finish runs again only when the gate and the backup say idle,
+since its time grows with the load (L1 of the install-check review). Inside the window the tree still returns to
+the previous release, as for a refusal.
+
+The tries are counted in a row, per tag and commit, until they are cleared; time does not wipe them. The sixth try
+in a row beside production that could not finish, or the second in the window (where production is held and load
+cannot be why), pauses the tag: it is still not refused, and it waits for the operator (a `paused` receipt and
+event 5011). `/deploy` tries a waiting or paused tag at once and starts its count afresh, and a newer signed
+release replaces it. The tries are kept in `logs\Deploy\retry.json` (each try's time and place, when the next may
+start, the time it was paused and the last reason). A tag's tries are cleared when it is refused (including a bad
+signature) and when it is installed, only after its daemon is still up 3 minutes later; tags no newer than the
+running release are removed. A next try more than 60 minutes ahead (a clock that stepped back) is brought back to
+60 minutes, and tries dated in the future are not counted. A file or entry that cannot be read is no record: at
+the start of a run it is set aside (`retry.json.bad`) or removed, and said once in `logs\Deploy\deployer.log`.
+This is bookkeeping: if it cannot be read or written, that is logged and the verdict stands; it never turns a pass
+or a retry into a refusal. While a tag waits, `status.json` carries `NextAtUtc`, and `/deploy` shows that time in
+UTC and in the operator's zone (`DEFAULT_TIMEZONE`; ABT for `America/Edmonton`).
 
 **Reporting.** Each outcome goes to `control\release.json`, which the daemon announces in
 Telegram once, and to the Application log: 5010 installed, 5011 refused, rolled back or paused (all
@@ -336,10 +351,10 @@ deployer is doing; `/deploy` includes it in its reply.
 | --- | --- | --- | --- | --- |
 | Installed | `deployed` | "Release … is running" | 5010 | - |
 | Unsigned or wrongly signed tag; check failed beside production | `rejected` | "was not installed … stays on …; the release won't be retried" | 5011 | never |
-| Check failed in the window (exit 1), update failed, daemon did not stay up, deployer interrupted | `rolled_back` | "was not installed … is back on …; the release won't be retried" | 5011 | never |
-| Check could not finish in the window | `rolled_back`, `retry: true`, `attempt`, `attempts_max`, `next_at` | "… is back on …; its check could not finish (try n of 6), so the release is not refused: it is tried again later" | 5011 | after 15/30/60 min, once idle |
-| Check could not finish beside production (tries 1 to 5) | none (only `status.json`: "Not refused: try n of 6 …") | nothing | none | after 15/30/60 min, once idle |
-| Sixth try within 24 hours could not finish | `paused` beside production, or `rolled_back` with `paused: true` in the window | "… is paused, not refused: /deploy tries it again, and a newer signed release replaces it" | 5011 | after `/deploy` |
+| Check failed in the window (exit 1), update failed, daemon did not stay up, deployer interrupted while resuming | `rolled_back` | "was not installed … is back on …; the release won't be retried" | 5011 | never |
+| Check could not finish in the window, or deployer interrupted while holding, updating or verifying (first try in a row) | `rolled_back`, `retry: true`, `where: window`, `attempt`, `attempts_max` (2), `next_at` | one line, without clearing the chat: "↩️ Release … could not finish its check here and was rolled back to …; tried again after HH:MM ABT." | 5011 | after 15/30/60 min, once idle |
+| Check could not finish beside production (tries 1 to 5 in a row) | none (only `status.json`: "Not refused: try n of 6 beside production …") | nothing | none | after 15/30/60 min, once idle |
+| Sixth try in a row beside production, or second in the window, could not finish | `paused` beside production, or `rolled_back` with `paused: true` in the window | "… is paused (or was not installed), not refused: /deploy tries it again, and a newer signed release replaces it" | 5011 | after `/deploy` |
 
 **Boundaries.** The deployer's account is denied `.env`, has no administrator membership, cannot
 change its own installed copy, the signer list or the tasks, and never changes identities, ACLs,

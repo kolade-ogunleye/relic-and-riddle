@@ -25,12 +25,14 @@ in ContentRuntime\tools\deploy, which this account can read but not change.
    daemon must still be running 3 minutes later. On a failure the tree returns to the previous
    release, the hold is released and the tag is not retried.
 
-A check that could not finish (exit 3: its time limit or too little free disk; the launcher's 25-minute
-stop; no verdict within the deployer's 30 minutes; the backstop beside production) is no verdict on the
-release: inside the window the tree still returns to the previous release, but the tag is not refused.
-It is tried again after 15, 30, then 60 minutes, and a check beside production is tried again only once
-production is idle. The sixth try within 24 hours that could not finish pauses the tag (not refused):
-/deploy tries it again, and a newer signed release replaces it (logs\Deploy\retry.json).
+A check that could not finish (its time limit or too little free disk, as the launcher's Stopped field or
+exit 3 says; the launcher's 25-minute stop; no verdict within the deployer's 30 minutes; the backstop
+beside production), and a deployment interrupted while holding, updating or verifying (a restart or a
+power loss), is no verdict on the release: the tree still returns to the previous release, but the tag is
+not refused. It is tried again after 15, 30, then 60 minutes, and a check beside production is tried
+again only once production is idle. The sixth such try in a row beside production, or the second in the
+window, pauses the tag (not refused): /deploy tries it again, and a newer signed release replaces it
+(logs\Deploy\retry.json). A failure of that bookkeeping is logged and never changes the verdict.
 
 Every outcome is written to control\release.json (the daemon reports it in Telegram) and to the
 Application event log (5010 installed, 5011 refused or rolled back). It never reads .env (its
@@ -75,9 +77,23 @@ function Write-Log([string]$Text) {
     }
     Add-Content -LiteralPath $logPath -Value ('{0:o} {1}' -f [datetime]::UtcNow, $Text) -Encoding UTF8
 }
-function Set-Status([string]$Text, [string]$Tag = '') {
-    Write-ContentJson -Path $statusPath -Value ([ordered]@{ AtUtc = [datetime]::UtcNow.ToString('o'); Status = $Text; Tag = $Tag })
+function Set-Status([string]$Text, [string]$Tag = '', $NextAtUtc = $null) {
+    # NextAtUtc: when a waiting tag is tried again; the daemon shows it in the operator's time zone beside the UTC in
+    # the text (this account cannot read .env, where that zone is set).
+    $status = [ordered]@{ AtUtc = [datetime]::UtcNow.ToString('o'); Status = $Text; Tag = $Tag }
+    if ($NextAtUtc) { $status.NextAtUtc = ([datetime]$NextAtUtc).ToString('o') }
+    Write-ContentJson -Path $statusPath -Value $status
     Write-Log $Text
+}
+function Invoke-RetryBookkeeping([string]$What, [scriptblock]$Action) {
+    # retry.json is bookkeeping: a failure to read or write it (a full disk, a locked file) is logged, and the verdict
+    # already reached stands. It never turns a pass or a retry into a refusal, and never keeps production held.
+    try { & $Action }
+    catch {
+        $problem = $_
+        try { Write-Log "Retry bookkeeping failed ($What); the verdict stands: $problem" } catch { }   # not even a log line stops it
+        $null
+    }
 }
 function Write-Event([int]$Id, [string]$Text) {
     $type = if ($Id -eq 5010) { 'Information' } else { 'Error' }
@@ -103,17 +119,29 @@ function Write-Receipt([string]$Tag, [string]$Outcome, [string]$Previous, [strin
     }
     if ($Retry) {
         # Not refused: the daemon says it is tried again, or paused until /deploy (Add-ContentReleaseRetry).
-        $receipt.retry = $true; $receipt.attempt = $Retry.Attempts; $receipt.attempts_max = $Retry.MaxAttempts
-        $receipt.paused = [bool]$Retry.Paused; $receipt.next_at = $Retry.NextAtUtc.ToString('o')
+        $receipt.retry = $true; $receipt.where = $Retry.Where; $receipt.attempt = $Retry.KindTries
+        $receipt.attempts_max = $Retry.KindMax; $receipt.paused = [bool]$Retry.Paused; $receipt.next_at = $Retry.NextAtUtc.ToString('o')
     }
     Write-ContentJson -Path $receiptPath -Value $receipt
 }
+function Get-RetryPlace($Retry) { if ($Retry.Where -eq 'window') { 'in the window' } else { 'beside production' } }
 function Get-RetryNote($Retry) {
     if ($Retry.Paused) {
-        return " Paused after $($Retry.Attempts) tries within 24 hours that could not finish; not refused: /deploy tries it again, and a newer signed release replaces it."
+        return " Paused after $($Retry.KindTries) tries in a row $(Get-RetryPlace $Retry) that could not finish; not refused: /deploy tries it again, and a newer signed release replaces it."
     }
-    return (' Not refused: try {0} of {1} could not finish; the next starts after {2:HH:mm} UTC, once production is idle.' -f
-        $Retry.Attempts, $Retry.MaxAttempts, $Retry.NextAtUtc)
+    return (' Not refused: try {0} of {1} {2} could not finish; the next starts after {3:HH:mm} UTC, once production is idle.' -f
+        $Retry.KindTries, $Retry.KindMax, (Get-RetryPlace $Retry), $Retry.NextAtUtc)
+}
+function Register-Retry([string]$Tag, [string]$Commit, [string]$Reason, [string]$Where) {
+    # One more try that could not finish. If retry.json cannot be written, the try is still not refused (fallback).
+    $again = Invoke-RetryBookkeeping "recording a try of $Tag" {
+        Add-ContentReleaseRetry -Path $retryPath -Tag $Tag -Commit $Commit -Reason $Reason -Where $Where
+    }
+    if (-not $again) { $again = Get-ContentReleaseRetryFallback -Where $Where }
+    return $again
+}
+function Clear-Retry([string]$Tag) {
+    [void](Invoke-RetryBookkeeping "clearing the tries of $Tag" { Clear-ContentReleaseRetry -Path $retryPath -Tag $Tag })
 }
 function Get-ProductionBusy {
     # What keeps production from being idle, or '' when it is idle: the running release's gate (no run in flight,
@@ -155,8 +183,8 @@ function Clear-Hold {
 function Restore-Previous($State, [string]$Reason, [switch]$Retry) {
     # Back to the release that was running. If that fails too, the hold stays: a half-updated tree
     # must not run. The launcher alerts after 3 hours held; the event below alerts at once.
-    # -Retry: the check could not finish (no verdict on the release): the same rollback, but the tag is
-    # tried again later (Add-ContentReleaseRetry) instead of being refused.
+    # -Retry: the check could not finish, or the deployer was interrupted before the release ran (no verdict on the
+    # release): the same rollback, but the tag is tried again later (Add-ContentReleaseRetry) instead of being refused.
     Write-Log "Restoring $($State.previous_tag) ($($State.previous)): $Reason"
     try {
         if (-not (Test-Path -LiteralPath $holdPath)) { [void](Request-Hold -Tag $State.tag -Commit $State.previous) }
@@ -171,18 +199,20 @@ function Restore-Previous($State, [string]$Reason, [switch]$Retry) {
     }
     $note = ''
     if ($Retry) {
-        $again = Add-ContentReleaseRetry -Path $retryPath -Tag $State.tag -Commit $State.target -Reason $Reason
+        $again = Register-Retry -Tag $State.tag -Commit $State.target -Reason $Reason -Where 'window'
         $note = '.' + (Get-RetryNote $again)
         Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason -Retry $again
     } else {
         Add-Rejected -Tag $State.tag -Reason $Reason
-        Clear-ContentReleaseRetry -Path $retryPath -Tag $State.tag
+        Clear-Retry $State.tag
         Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason
     }
     Clear-Hold
     Write-ContentJson -Path $statePath -Value ([ordered]@{ phase = 'done'; tag = $State.tag; at = [datetime]::UtcNow.ToString('o') })
     Write-Event 5011 "Release $($State.tag) was not installed and production is back on $($State.previous_tag): $Reason$note"
-    Set-Status "Rolled back to $($State.previous_tag): $Reason$note" $State.tag
+    $next = $null
+    if ($Retry -and -not $again.Paused) { $next = $again.NextAtUtc }
+    Set-Status "Rolled back to $($State.previous_tag): $Reason$note" $State.tag $next
 }
 
 $mutex = [Threading.Mutex]::new($false, 'Global\RelicAndRiddle-ReleaseDeployer')
@@ -192,10 +222,21 @@ try {
         ([string]$settings.ssh).Replace('\', '/'), (Join-Path $root 'secrets\Deploy\github_ed25519').Replace('\', '/'),
         (Join-Path $PSScriptRoot 'github_known_hosts').Replace('\', '/')) }
 
-    # An interrupted deployment is finished first: back to the release that was running.
+    # retry.json is checked once at the start: what cannot be read is set aside or removed, and said once.
+    foreach ($line in @(Invoke-RetryBookkeeping 'checking retry.json' { Repair-ContentReleaseRetryFile -Path $retryPath })) {
+        if ($line) { Write-Log $line }
+    }
+
+    # An interrupted deployment is finished first: back to the release that was running. Interrupted before the
+    # release ran (holding, updating, verifying: a restart or a power loss) is no verdict on it, and it is tried
+    # again like a check that could not finish; interrupted while resuming, the release may be why, so it is refused.
     $state = Read-ContentJson -Path $statePath
     if ($state -and $state.phase -eq 'stuck') { Set-Status 'Held after a failed restore; waiting for manual recovery.' $state.tag; exit 1 }
     if ($state -and $state.phase -notin 'done', '') {
+        if ($state.phase -in 'holding', 'updating', 'verifying') {
+            Restore-Previous $state "the deployer was interrupted while $($state.phase) (a restart or a power loss is no verdict on the release)" -Retry
+            exit 0
+        }
         Restore-Previous $state "the deployer was interrupted while $($state.phase)"
         exit 1
     }
@@ -230,6 +271,10 @@ try {
     if (-not $current) { Set-Status "The tree is at $head, not at a release tag (a manual change); automatic deployment is paused."; exit 0 }
     $tags = (Assert-ContentGit (Invoke-ContentGit -Git $git -App $app -Arguments @('tag', '--list', 'v*')) 'listing tags') -split "`n" |
         ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    foreach ($old in @(Invoke-RetryBookkeeping 'removing tags no newer than the running release' {
+            Remove-ContentReleaseRetryOlder -Path $retryPath -Current $current })) {
+        if ($old) { Write-Log "${old}: its tries are removed; it is no newer than the running release $current." }
+    }
     $tag = Select-ContentReleaseCandidate -Tags $tags -Current $current -Rejected (Get-Rejected)
     if (-not $tag) { Set-Status "Up to date on $current." $current; exit 0 }
     $target = (Assert-ContentGit (Invoke-ContentGit -Git $git -App $app -Arguments @('rev-parse', "refs/tags/$tag^{commit}")) 'resolving the tag').Trim()
@@ -238,6 +283,7 @@ try {
         -Signer ([string]$settings.signer)
     if (-not $signature.Valid) {
         Add-Rejected -Tag $tag -Reason $signature.Detail
+        Clear-Retry $tag
         Write-Receipt -Tag $tag -Outcome 'rejected' -Previous $current -Running $current -Reason $signature.Detail
         Write-Event 5011 "Release $tag refused: $($signature.Detail)."
         Set-Status "Refused ${tag}: $($signature.Detail)" $tag
@@ -246,19 +292,19 @@ try {
 
     # A tag whose check could not finish waits before it is tried again, and a paused one waits for the operator
     # (Add-ContentReleaseRetry). /deploy tries it at once. Read only after the signature check, which it never skips.
-    $retry = Read-ContentReleaseRetry -Path $retryPath -Tag $tag -Commit $target
+    $retry = Invoke-RetryBookkeeping "reading the tries of $tag" { Read-ContentReleaseRetry -Path $retryPath -Tag $tag -Commit $target }
     if ($retry -and $requested) {
-        Clear-ContentReleaseRetry -Path $retryPath -Tag $tag
-        Write-Log "${tag}: /deploy tries it again now, after $($retry.Attempts) tries that could not finish."
+        Clear-Retry $tag
+        Write-Log "${tag}: /deploy tries it again now, after $($retry.Attempts) tries in a row that could not finish."
         $retry = $null
     }
     if ($retry -and $retry.Paused) {
-        Set-Status "$tag is paused after $($retry.Attempts) tries that could not finish (last: $($retry.Reason)); not refused: /deploy tries it again, and a newer signed release replaces it." $tag
+        Set-Status "$tag is paused after $($retry.Attempts) tries in a row that could not finish (last: $($retry.Reason)); not refused: /deploy tries it again, and a newer signed release replaces it." $tag
         exit 0
     }
     if ($retry -and $retry.NextAtUtc -gt [datetime]::UtcNow) {
-        Set-Status ('{0} could not finish its release check (try {1} of {2}; last: {3}); tried again after {4:HH:mm} UTC, once production is idle.' -f
-            $tag, $retry.Attempts, $retry.MaxAttempts, $retry.Reason, $retry.NextAtUtc) $tag
+        Set-Status ('{0} could not finish its release check ({1} tries in a row; last: {2}); tried again after {3:HH:mm} UTC, once production is idle.' -f
+            $tag, $retry.Attempts, $retry.Reason, $retry.NextAtUtc) $tag $retry.NextAtUtc
         exit 0
     }
 
@@ -298,18 +344,18 @@ try {
             # Not a verdict on the release (its time limit, free disk, or the backstop): no refusal. Tried again after a
             # wait and once production is idle; the sixth try within 24 hours pauses the tag and tells the operator.
             $why = "its release check could not finish beside production (exit $($suite.ExitCode)); see logs\Deploy\precheck-$tag.log"
-            $again = Add-ContentReleaseRetry -Path $retryPath -Tag $tag -Commit $target -Reason $why
+            $again = Register-Retry -Tag $tag -Commit $target -Reason $why -Where 'beside'
             if ($again.Paused) {
                 Write-Receipt -Tag $tag -Outcome 'paused' -Previous $current -Running $current -Reason $why -Retry $again
                 Write-Event 5011 "Release $tag paused: ${why}.$(Get-RetryNote $again)"
             }
-            Set-Status "${tag}: ${why}.$(Get-RetryNote $again)" $tag
+            Set-Status "${tag}: ${why}.$(Get-RetryNote $again)" $tag $(if (-not $again.Paused) { $again.NextAtUtc })
             exit 0
         }
         if ($suite.ExitCode -ne 0) {
             $reason = "its release check failed beside production (exit $($suite.ExitCode)); see logs\Deploy\precheck-$tag.log"
             Add-Rejected -Tag $tag -Reason $reason
-            Clear-ContentReleaseRetry -Path $retryPath -Tag $tag
+            Clear-Retry $tag
             Write-Receipt -Tag $tag -Outcome 'rejected' -Previous $current -Running $current -Reason $reason
             Write-Event 5011 "Release $tag refused: $reason."
             Set-Status "Refused ${tag}: $reason" $tag
@@ -366,8 +412,11 @@ try {
     # tag is tried again later (Resolve-ContentWindowVerdict).
     $outcome = Resolve-ContentWindowVerdict -Verdict $verdict
     if ($outcome -eq 'retry') {
+        $log = "see logs\Pipeline\verify-$($target.Substring(0, 12)).stdout.log"
         $why = if (-not $verdict) { 'the release check under the pipeline account gave no result within 30 minutes' }
-            elseif ($null -ne $verdict.ExitCode) { "on this machine under the pipeline account, the release check could not finish (exit $($verdict.ExitCode): its time limit or too little free disk); see logs\Pipeline\verify-$($target.Substring(0, 12)).stdout.log" }
+            elseif ([string]$verdict.Stopped -eq 'disk') { "on this machine under the pipeline account, the release check could not finish: too little free disk; $log" }
+            elseif ([string]$verdict.Stopped -eq 'time' -and $null -ne $verdict.ExitCode) { "on this machine under the pipeline account, the release check could not finish: it reached its time limit; $log" }
+            elseif ($null -ne $verdict.ExitCode) { "on this machine under the pipeline account, the release check could not finish (exit $($verdict.ExitCode): its time limit or too little free disk); $log" }
             else { "on this machine under the pipeline account, $($verdict.Detail)" }
         Restore-Previous $state $why -Retry
         exit 0
@@ -377,7 +426,6 @@ try {
     $state.phase = 'resuming'; Write-ContentJson -Path $statePath -Value $state
     $resumedAt = [datetime]::UtcNow
     Write-Receipt -Tag $tag -Outcome 'deployed' -Previous $current -Running $tag
-    Clear-ContentReleaseRetry -Path $retryPath -Tag $tag
     Clear-Hold
     $worker = Wait-ContentCondition -Minutes 3 -Condition {
         $r = Read-ContentJson -Path $runRecordPath
@@ -392,6 +440,7 @@ try {
         exit 1
     }
     Write-ContentJson -Path $statePath -Value ([ordered]@{ phase = 'done'; tag = $tag; at = [datetime]::UtcNow.ToString('o') })
+    Clear-Retry $tag   # only now: the daemon is still up 3 minutes after starting on the release
     $note = if ($update.RequirementsChanged) { ' Requirements were updated.' } else { '' }
     Write-Event 5010 "Release $tag installed (was $current); its release check passed under the pipeline account.$note"
     Set-Status "Installed $tag (was $current).$note" $tag

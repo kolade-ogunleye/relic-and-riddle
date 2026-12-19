@@ -121,7 +121,11 @@ def request_deploy(db: PipelineDatabase) -> str:
         # file still said "Installing rc43" (operator, 2026-10-25: "a false notification"). Say what is true.
         text += f"\n\n✅ <b>{html.escape(tag)} is installed and running.</b> Nothing newer is waiting to install."
     else:
-        text += f"\n\nLast deployer status: {html.escape(str(status.get('Status', ''))[:400])}"
+        said = str(status.get("Status", ""))[:400]
+        if status.get("NextAtUtc"):   # a tag waiting to be tried again: its time in the operator's zone too
+            from .local_time import show_labelled
+            said = re.sub(r"\b(\d\d:\d\d) UTC\b", lambda m: f"{m.group(1)} UTC ({show_labelled(status['NextAtUtc'])})", said, count=1)
+        text += f"\n\nLast deployer status: {html.escape(said)}"
     return text
 
 

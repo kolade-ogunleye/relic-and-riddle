@@ -39,7 +39,8 @@ def read_only():
 
 db._conn = read_only   # every read from here on is read-only
 with db._conn() as c:
-    last = c.execute("SELECT MAX(COALESCE(checked_at, updated_at)) FROM notifications WHERE state = 'open'").fetchone()[0]
+    last = c.execute("SELECT MAX(COALESCE(checked_at, updated_at)) FROM notifications "
+                     "WHERE state = 'open'").fetchone()[0]
 now = float(sys.argv[3]) if len(sys.argv) > 3 else float(last) + 60
 items = n.shown_items(db)
 needs_open = [i for i in items if i["section"] == n.NEEDS]

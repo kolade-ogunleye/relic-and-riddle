@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -286,3 +288,55 @@ def shipped_changed() -> list[str]:
                 continue
             changed.append(rel)
     return changed
+
+
+MUSIC_LIBRARY = "data/music/library.json"
+_REVIEW_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+
+def _review_date(path: Path) -> str:
+    """The date a photo pool's record was reviewed on (its review_note's "Vision review 2026-10-25"), or ""."""
+    try:
+        note = json.loads(path.read_text(encoding="utf-8")).get("review_note")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    found = _REVIEW_DATE.search(str(note or ""))
+    return found.group(1) if found else ""
+
+
+def _tracks(path: Path, used: Callable[[dict], bool]) -> dict[str, Any]:
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(t.get("file")): {k: v for k, v in t.items() if k != "uses"}
+            for t in rows if isinstance(t, dict) and t.get("file") and used(t)} if isinstance(rows, list) else {}
+
+
+def worth_saying(changed: list[str], in_play: Callable[[str], bool], track_used: Callable[[dict], bool]) -> list[str]:
+    """Of shipped_changed()'s files, those whose masked change could matter to this host (r4 fixes C, production
+    2026-12-19: 16 of the 19 files named were pools of archived or published topics, and the rest were a pool whose
+    host review is the newer one and a music library change that adds only tracks production never plays):
+    - a photo pool's file (assets/<topic>/...) only while its topic is in play (`in_play`: queued, in production, or a
+      run waiting for review or its slot), and its record (credits.json) only when this host's review is not the
+      newer one (the review_note dates; an undated one is said);
+    - the music library only when the shipped and the host's tracks differ among those this host's real runs can play
+      (`track_used`, e.g. music.real_run_track: cleared for Content ID where a post is monetised); the play count
+      ("uses") is this host's own and never counts;
+    - any other file always."""
+    root = host_dir()
+    said = []
+    for rel in changed:
+        parts = rel.split("/")
+        if parts[0] == "assets" and len(parts) > 2:
+            if not in_play(parts[1]):
+                continue
+            if parts[-1] == "credits.json":
+                own, shipped = _review_date(root / rel), _review_date(_base() / rel)
+                if own and shipped and own > shipped:
+                    continue
+        elif rel == MUSIC_LIBRARY:
+            if _tracks(root / rel, track_used) == _tracks(_base() / rel, track_used):
+                continue
+        said.append(rel)
+    return said

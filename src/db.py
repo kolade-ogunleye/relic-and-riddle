@@ -526,6 +526,19 @@ class PipelineDatabase:
 
         return sorted(candidates, key=candidate_sort_key)
 
+    # r4 fixes C: a topic whose photo pool can still reach a post (main.warn_shipped_changes): queued or in production,
+    # or with a run still being made, reviewed or waiting for its slot
+    IN_PLAY_TOPIC = ("queued", "in_production", "approved")
+    IN_PLAY_RUN = ("producing", "pending_approval", "approved", "scheduled", "timeout")
+
+    def topic_in_play(self, topic_id: str) -> bool:
+        with self._conn() as conn:
+            marks, run_marks = ",".join("?" * len(self.IN_PLAY_TOPIC)), ",".join("?" * len(self.IN_PLAY_RUN))
+            return conn.execute(
+                f"SELECT 1 FROM topics WHERE id = ? AND status IN ({marks}) UNION ALL "
+                f"SELECT 1 FROM runs WHERE topic_id = ? AND status IN ({run_marks}) LIMIT 1",
+                (topic_id, *self.IN_PLAY_TOPIC, topic_id, *self.IN_PLAY_RUN)).fetchone() is not None
+
     def get_next_topic(self) -> Dict[str, Any]:
         return self.ranked_topics()[0]
 

@@ -16,7 +16,7 @@ shows it (human_review_shown) and never counts it as a fact check."""
 from pathlib import Path
 
 from .checkpoints import fingerprint
-from .credits import sha256_file
+from .credits import sha256_file, text_sha256s
 from .trace_check import surfaces, SYSTEM, EVIDENCE_SYSTEM
 from .reference_facts import selected_reference, REFERENCE_FILE
 
@@ -25,13 +25,7 @@ def _digests(path):
     """A file's SHA-256 as it is and with Windows line endings made Unix ones: the same research or reference in a
     checkout made before the repository kept LF (production's reference_facts.json, written 2026-10-21) hashed
     otherwise, and a review of it never counted as current (rc57 and rc58 rolled back, 2026-10-27)."""
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        return set()
-    import hashlib
-    lf = raw.replace(b"\r\n", b"\n")
-    return {hashlib.sha256(v).hexdigest() for v in (raw, lf, lf.replace(b"\n", b"\r\n"))}  # either way round
+    return text_sha256s(path)
 
 
 def review_rules_fingerprint():

@@ -3,7 +3,7 @@ import json
 import struct
 from pathlib import Path
 
-from .credits import sha256_file
+from .credits import sha256_file, text_sha256s
 
 
 def embedded_names(path):
@@ -97,7 +97,7 @@ def font_rights(path):
         license_path = path.parent / record["license_file"]
         valid = bool(record["sha256"] == sha256_file(path) and
                      record.get("license_sha256") and license_path.is_file() and
-                     record["license_sha256"] == sha256_file(license_path) and
+                     record["license_sha256"] in text_sha256s(license_path) and   # a CRLF checkout too (r3)
                      "SIL Open Font License" in record["license_description"] and record["copyright"])
         if record.get("derived_from"):
             valid = valid and record.get("source_sha256") == sha256_file(Path(record["derived_from"]))

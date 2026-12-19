@@ -437,8 +437,9 @@ jobs:
           Set-Content -LiteralPath (Join-Path $site 'rr_redirection_guard.pth') -Value 'import rr_redirection_guard' -Encoding ascii
           chcp 1252 | Out-Null
           $zone = (Get-TimeZone)
+          # stdout's encoding as the process starts: src/config.py reconfigures stdout to UTF-8 at import.
           if ($zone.Id -ne 'UTC') { throw "the system zone is $($zone.Id), not the VM's UTC" }
-          $probe = & $env:RR_PYTHON -c "import locale, os, sys, time; import src.config as c; print(sys.version.split()[0], sys.prefix != sys.base_prefix, sys.flags.utf8_mode, sys.stdout.encoding, locale.getpreferredencoding(False), time.tzname[0], os.getcwd(), c.BASE_DIR, sep='|')"
+          $probe = & $env:RR_PYTHON -c "import locale, os, sys, time; out = sys.stdout.encoding; import src.config as c; print(sys.version.split()[0], sys.prefix != sys.base_prefix, sys.flags.utf8_mode, out, locale.getpreferredencoding(False), time.tzname[0], os.getcwd(), c.BASE_DIR, sep='|')"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "python, venv, utf8 mode, stdout, locale, time zone, cwd, BASE_DIR: $probe"
           $expected = "3.11.9|True|0|cp1252|cp1252|$($zone.StandardName)|$env:RR_WORK|$env:RR_WORK"

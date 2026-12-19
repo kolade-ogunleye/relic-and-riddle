@@ -86,7 +86,8 @@ def _staged(tmp_path, run):
 def credit_holds(tmp_path):
     """QF-126/126b's hold reasons: those the committed development runs give as they are stored (credits that fit
     once written again, credits over the platform's limit, an author the credit leaves out), then the forms they do
-    not: copy written before the credits were asked for, a text over its limit, a text cut at its limit."""
+    not: credits not written yet that fit (copy written before they were asked for), credits the posting clean-up
+    lost, a text over its limit, a text cut at its limit."""
     runs = json.loads(DEV_RUNS.read_text(encoding="utf-8"))["runs"]
     out = {}
     for run in runs:
@@ -95,13 +96,19 @@ def credit_holds(tmp_path):
         texts, limits = publishable.payload_credit_texts(payload, publishable.is_documentary(payload))
         for p in credits.ledger_credit_problems(ledger, texts, limits):
             kind = ("lacks" if " lacks " in p else "over" if "characters over" in p else
-                    "fit" if "They fit, and nothing" in p else "written_before" if "written before" in p else "other")
+                    "fit" if "page links are shortened" in p else
+                    "written_before" if "They fit, and nothing needs to be cut. " in p else "other")
             out.setdefault(kind, p)
     gumbaz = next(r for r in runs if r["run"].startswith("run_gol_gumbaz"))
     required = credits.required_credits({"assets": gumbaz["assets"]}, None)
     name = "Reel caption (Instagram and Facebook)"
-    out.setdefault("written_before", next(p for p in credits.credit_reach_problems({name: "A caption."}, required, {name: 99999})
-                                 if "written before" in p))
+    out.setdefault("written_before", next(p for p in credits.credit_reach_problems({name: "A caption."}, required,
+                                                                                   {name: 99999})
+                                          if "They fit, and nothing needs to be cut. " in p))
+    reviewed = "A caption.\n\n" + "\n\n".join(item["line"] for item in required)
+    out["cleaned"] = next(p for p in credits.credit_reach_problems({name: "A caption."}, required, {name: 99999},
+                                                                   reviewed={name: reviewed})
+                          if "clean-up before posting" in p)
     long = credits.credit_reach_problems({name: "x " * 1200}, required, {name: 2200})
     out["over_its_limit"] = next(p for p in long if "the platform takes" in p)
     out["cut"] = next(p for p in long if "cut at the platform" in p)
@@ -162,7 +169,7 @@ def render_holds(tmp_path):
     return out
 
 
-HOLDS = ("fit", "written_before", "lacks", "over", "over_its_limit", "cut", "credit_lines", "story_credits",
+HOLDS = ("fit", "written_before", "cleaned", "lacks", "over", "over_its_limit", "cut", "credit_lines", "story_credits",
          "caption_rate", "black", "freeze", "bars", "range", "flash", "flash_held", "dropout", "colour_tags",
          "graphic_colours")
 

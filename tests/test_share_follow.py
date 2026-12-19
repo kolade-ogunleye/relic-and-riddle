@@ -3,6 +3,7 @@ passes its checks or a plain one, closes both captions (before the
 hashtags) and the carousel's last slide."""
 from types import SimpleNamespace
 
+import pytest
 from PIL import Image, ImageDraw
 
 from src import script_engine
@@ -40,8 +41,14 @@ def test_validate_structure_rejects_a_bad_share_line_and_accepts_none(curated_pa
     assert pkg.share_line is None and not any("share_line" in p for p in script_engine.validate_structure(pkg))
 
 
-def test_the_script_stage_puts_the_line_in_both_captions(db, tmp_path, curated_payload):
+@pytest.mark.parametrize("platforms, kept", [(("facebook", "instagram", "tiktok", "youtube"), True),
+                                              (("youtube",), False)])
+def test_the_script_stage_puts_the_line_in_both_captions(db, tmp_path, curated_payload, monkeypatch, platforms, kept):
+    """Where every platform the captions reach allows the ask; under the operator's ruling of 2026-12-05 (the default,
+    asks on YouTube only) no line is added, as the posting clean-up would cut it (next release, item (23))."""
     import main
+    from src import config
+    monkeypatch.setattr(config, "ENGAGEMENT_ASK_PLATFORMS", frozenset(platforms))
 
     class FakeEngine:
         progress = None
@@ -62,8 +69,9 @@ def test_the_script_stage_puts_the_line_in_both_captions(db, tmp_path, curated_p
     c._check_cancel = lambda run_id: None
     c.telegram_bot = SimpleNamespace(update_progress_card=lambda *a, **k: None)
     payload = c._write_and_check_script({"id": "t", "title": "T"}, "run_s", tmp_path, dry_run=True)
-    assert payload["caption"] == f"Hook.\n\nQuestion?\n\n{LINE}\n\n#one #two"
-    assert payload["carousel_caption"] == f"Swipe.\n\n{LINE}\n\n#one #two"
+    line = f"{LINE}\n\n" if kept else ""
+    assert payload["caption"] == f"Hook.\n\nQuestion?\n\n{line}#one #two"
+    assert payload["carousel_caption"] == f"Swipe.\n\n{line}#one #two"
 
 
 def test_the_closing_carousel_slide_carries_the_line(tmp_path):

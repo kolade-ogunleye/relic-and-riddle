@@ -40,8 +40,8 @@ def test_a_long_title_is_capped_at_60_characters_at_a_word():
 
 
 def test_no_address_handle_or_link_from_the_artist_field_reaches_the_credit():
-    from src.credits import asset_attribution, author_name
-    assert author_name({"artist": "@".join(("someone", "example.com"))}) == "Unknown"  # noqa: FLY002
+    from src.credits import AUTHOR_AT_SOURCE, asset_attribution, author_name
+    assert author_name({"artist": "@".join(("someone", "example.com"))}) == AUTHOR_AT_SOURCE  # noqa: FLY002
     line = asset_attribution({**CC_BY, "artist": "Jane Roe @janeroe www.janeroe.example.com #photo",
                               "title": "File:Vault.jpg"})
     assert line.startswith("📷 Jane Roe | File:Vault.jpg | CC BY 4.0 | https://")

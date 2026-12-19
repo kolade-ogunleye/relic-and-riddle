@@ -42,14 +42,14 @@ POLL = {"question": "Shelter or prison?", "options": ["A shelter", "A prison"]}
     ("Nevit Dilmen (talk)", "Nevit Dilmen"),                                   # a Commons signature
     ("User:Kleuske", "Kleuske"),
     ("https://commons.wikimedia.org/wiki/User:Hamelin_de_Guettelet", "Hamelin de Guettelet"),
-    ("Unknown artistUnknown artist", "Unknown"),                               # two spans run together
+    ("Unknown artistUnknown artist", credits.AUTHOR_AT_SOURCE),                               # two spans run together
     ('<a href="//commons.wikimedia.org/wiki/User:Foo_Bar">Foo Bar</a>', "Foo Bar"),
     ("Photo by J. R. Smith", "J. R. Smith"),
     ("© 2012 Jane Doe, all rights reserved", "Jane Doe"),
     ("Copyright Jane Doe 2010", "Jane Doe"),
-    ("I would appreciate being notified. Please credit me.", "Unknown"),       # notices name no one
-    ("Please respect the copyright protection.", "Unknown"),
-    ("taken by me", "Unknown"),
+    ("I would appreciate being notified. Please credit me.", credits.AUTHOR_AT_SOURCE),       # notices name no one
+    ("Please respect the copyright protection.", credits.AUTHOR_AT_SOURCE),
+    ("taken by me", credits.AUTHOR_AT_SOURCE),
 ])
 def test_the_author_is_the_name_the_field_states(artist, name):
     assert credits.author_name({"artist": artist}) == name
@@ -65,10 +65,11 @@ def test_a_plain_name_is_kept_as_written(artist):
 
 def test_when_no_name_is_stated_the_recorded_uploader_is_used_and_nothing_is_invented():
     phrase = "Picture taken by the author"
-    assert credits.author_name({"artist": phrase}) == "Unknown"
+    assert credits.author_name({"artist": phrase}) == credits.AUTHOR_AT_SOURCE
     assert credits.author_name({"artist": phrase, "categories": ["User:Abc/Gallery"]}) == "Abc"
-    assert credits.author_name({"artist": phrase, "categories": ["User:Abc/x", "User:Xyz/y"]}) == "Unknown"  # two: unsure
-    assert credits.author_name({"artist": phrase, "uploaded_by": "8728071488"}) == "Unknown"  # a Telegram id
+    unsure = credits.AUTHOR_AT_SOURCE
+    assert credits.author_name({"artist": phrase, "categories": ["User:Abc/x", "User:Xyz/y"]}) == unsure  # two: unsure
+    assert credits.author_name({"artist": phrase, "uploaded_by": "8728071488"}) == unsure  # a Telegram id
     assert credits.author_name({"artist": phrase, "uploaded_by": "Omok"}) == "Omok"
 
 

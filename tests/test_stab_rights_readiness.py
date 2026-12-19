@@ -116,7 +116,10 @@ RECORDS = [
 def test_the_render_time_rights_decision_is_unchanged(monkeypatch, share_alike, index):
     monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", share_alike)
     rec = RECORDS[index]
-    assert (not rights_gap(rec)) == _old_rights_known(rec)
+    # Changed on purpose (next release, item (17)): a CC BY author is the name its credit prints (credits.named_author),
+    # so an artist field naming no one ("  ", "Unknown artistUnknown artist") is held, as "Unknown" always was
+    names_no_one = str(rec.get("license", "")).lower().startswith("cc by") and not credits.named_author(rec)
+    assert (not rights_gap(rec)) == (_old_rights_known(rec) and not names_no_one)
 
 
 def test_the_photo_screens_name_the_photos_held_back(tmp_path):

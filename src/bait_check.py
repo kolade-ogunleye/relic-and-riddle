@@ -107,9 +107,12 @@ YOUTUBE = "youtube"
 
 def ask_allowed(platform: str | None) -> bool:
     """Whether a plain share / follow / subscribe ask may stand on `platform` (config.ENGAGEMENT_ASK_PLATFORMS). None:
-    a text posted to more than one platform, or one not known yet: the strictest rule."""
+    a text posted to more than one platform, or one not known yet: the strictest rule, allowed only when every platform
+    allows it (config.ENGAGEMENT_ASK_KNOWN)."""
     from . import config
-    return bool(platform) and str(platform).lower() in config.ENGAGEMENT_ASK_PLATFORMS
+    if not platform:
+        return bool(config.ENGAGEMENT_ASK_KNOWN) and config.ENGAGEMENT_ASK_KNOWN <= config.ENGAGEMENT_ASK_PLATFORMS
+    return str(platform).lower() in config.ENGAGEMENT_ASK_PLATFORMS
 
 
 # A sensational word shouted on its own ("This is INSANE"); acronyms (UNESCO, NASA) are not in it.

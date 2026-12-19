@@ -163,7 +163,7 @@ def write_release_report(run, dry_run=False):
             # was refused after Approve (production, 2026-12-18); it is held here, with the slot's reason.
             posted, _ = envelope_credit_texts(payload, youtube=profile.name == "deep_dive_16x9")
             unmet = ["A licence credit is missing from the text to be posted: " + p
-                     for p in credit_reach_problems(posted, required, limits)]
+                     for p in credit_reach_problems(posted, required, limits, reviewed=texts)]
         add("licence_credits", not unmet, unmet or (
             f"All {len(required)} required credit(s) are complete and in {' and '.join(texts)}." if required
             else "No asset of this post asks for a credit."))

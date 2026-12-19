@@ -950,17 +950,24 @@ def _changed_lines(shown: str, posted: str) -> str:
 
 def _as_changes(caption: str, text: str) -> str:
     """How a platform's own text (platform_copy) differs from the caption the card shows: "reordered to open with
-    “...”" when it holds the same lines (or sentences) in another order, else its changed lines (_changed_lines),
-    else ""."""
+    “...”" when it holds the same lines (or sentences) in another order and opens on another, "reordered: the same
+    first line, then “...”" when it opens on the same one (Facebook keeps the hook first, item (18)), else its changed
+    lines (_changed_lines), else ""."""
     from collections import Counter
+
+    def moved(own: list[str], shown: list[str]) -> str:
+        i = next((k for k, (a, b) in enumerate(zip(own, shown, strict=False)) if a != b), 0)
+        return (f"reordered to open with “{own[0]}”" if i == 0
+                else f"reordered: the same first line, then “{own[i]}”")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if lines and Counter(lines) == Counter(ln.strip() for ln in caption.splitlines() if ln.strip()):
-        return f"reordered to open with “{lines[0]}”"
-    def sentences(t: str) -> Counter:
-        return Counter(s for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip())
-    if lines and sentences(text) == sentences(caption):
-        first = re.split(r"(?<=[.!?])\s+", lines[0])[0]
-        return f"reordered to open with “{first}”"
+    shown = [ln.strip() for ln in caption.splitlines() if ln.strip()]
+    if lines and Counter(lines) == Counter(shown):
+        return moved(lines, shown)
+
+    def split(t: str) -> list[str]:
+        return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip()]
+    if lines and Counter(split(text)) == Counter(split(caption)):
+        return moved(split(text), split(caption))
     changes = _changed_lines(caption, text)
     return f"with {changes}" if changes else ""
 
@@ -2314,6 +2321,7 @@ class TelegramApprovalBot:
 
     def jobs_view(self):
         """What is running now (with Cancel) and what finished recently, in plain words."""
+        from .operator_jobs import NOT_STARTED
         e = html.escape
         jobs = self.jobs.recent()
         running = [j for j in jobs if j["id"] in self.jobs.active and j["state"] in {"queued", "running", "cancelling"}]
@@ -2334,7 +2342,7 @@ class TelegramApprovalBot:
             buttons.append([{"text": "⏹ Cancel run", "callback_data": f"runstop:{self.db.run_key(run[0])}"}])
         if not running and not runs:
             lines.append("Nothing is running.")
-        icons = {"completed": "✅", "failed": "❌", "cancelled": "⏹"}
+        icons = {"completed": "✅", "failed": "❌", "cancelled": "⏹", NOT_STARTED: "🚫"}
         finished = [j for j in jobs if j not in running][:8]
         if finished:
             lines += ["", "<b>Recent</b>"]
@@ -2342,6 +2350,8 @@ class TelegramApprovalBot:
             line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M')} {e(job['title'])}"
             if job["state"] == "cancelled":
                 line += " (cancelled)"
+            elif job["state"] == NOT_STARTED:   # a run that never started: why, in full (record_not_started)
+                line += " · did not start\n   " + e(job.get("error_detail") or "")
             elif job.get("error_detail"):
                 line += " — " + e(job["error_detail"][:140])
             elif job.get("delivery") in {"suppressed_or_unconfirmed", "failed"} and not job["title"].startswith("Receiving"):
@@ -2384,8 +2394,9 @@ class TelegramApprovalBot:
 
     def _job_gone(self, key: str, after: str = "; nothing was cancelled") -> str:
         """What became of a job no longer running in this process, from its record (/jobs reads it the same way)."""
+        from .operator_jobs import ENDED_STATES
         state = self.jobs.recorded_state(key)
-        if state in {"completed", "failed", "cancelled"}:
+        if state in ENDED_STATES:
             return f"That job has already finished{after}."
         if state == "interrupted":
             return f"That job was interrupted: the bot process running it stopped{after}."

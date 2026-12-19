@@ -171,7 +171,9 @@ def test_the_gate_holds_a_run_whose_credit_the_posting_clean_up_loses(tmp_path, 
     status, detail = _licence_credits(run)
     assert status == "fail", detail
     lead = "A licence credit is missing from the text to be posted: "
-    assert detail.startswith(lead) and "1 of 5 required credit(s) are not in it" in detail, detail
+    # the reason names the clean-up, not the copy's age (next release, item (28))
+    assert detail.startswith(lead) and "1 of 5 required credit(s) are in the reviewed copy but not in the text to be " \
+        "posted" in detail and "clean-up before posting" in detail, detail
     assert "File:Lower hall.jpg" in detail, detail
     with pytest.raises(ReleaseBlocked, match="Not posted: a licence credit is missing from the text to be") as slot:
         _envelope(db, monkeypatch, run)

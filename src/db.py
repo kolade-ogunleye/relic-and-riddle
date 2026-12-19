@@ -412,8 +412,8 @@ class PipelineDatabase:
             "updated_at": row["updated_at"],
         }
 
-    def ranked_topics(self, now: Optional[datetime] = None,
-                      held_out: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
+    def ranked_topics(self, now: datetime | None = None,
+                      held_out: list[Any] | None = None) -> List[Dict[str, Any]]:
         """
         Topics in the order production would pick them using a 4-pillar round-robin scheduler:
         1. Identifies eligible candidate topics (queued, and stale in-production; a failed one waits for you).

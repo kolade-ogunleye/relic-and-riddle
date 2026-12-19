@@ -472,5 +472,141 @@
       {"query": "Colossi of Memnon David Roberts lithograph", "shot_type": "archival"},
       {"query": "Colossi of Memnon pedestal detail", "shot_type": "detail"}
     ]
+  },
+  "great_zimbabwe": {
+    "queries": ["Great Zimbabwe", "Great Zimbabwe Great Enclosure", "Great Zimbabwe Hill Complex", "Great Zimbabwe conical tower"],
+    "keywords": ["great zimbabwe"],
+    "exclude": ["great zimbabwe university", "great zimbabwe hotel", "lodge", "flag of zimbabwe", "coat of arms", "banknote", "postage stamp", "coin of zimbabwe"],
+    "wikidata_title": "Great Zimbabwe",
+    "qid": "Q209217",
+    "languages": ["sn"],
+    "shot_queries": [
+      {"query": "Great Zimbabwe Great Enclosure aerial view", "shot_type": "wide"},
+      {"query": "Great Zimbabwe Hill Complex overview", "shot_type": "wide"},
+      {"query": "Great Zimbabwe Great Enclosure narrow passage", "shot_type": "interior"},
+      {"query": "Great Zimbabwe stone wall chevron detail", "shot_type": "detail"},
+      {"query": "Great Zimbabwe conical tower", "shot_type": "detail"},
+      {"query": "Great Zimbabwe visitors walls", "shot_type": "people-scale"},
+      {"query": "Great Zimbabwe ruins historical photograph", "shot_type": "archival"}
+    ]
+  },
+  "lalibela": {
+    "queries": ["Rock-hewn churches Lalibela", "Bete Giyorgis Lalibela", "Lalibela rock-cut church"],
+    "keywords": ["lalibela", "bete giyorgis", "biete giyorgis", "bet giyorgis", "bete ghiorgis", "biete ghiorgis"],
+    "exclude": ["worshipper", "worshiper", "pilgrims", "crowd", "ceremony", "festival", "timkat", "timket", "genna", "christmas", "fasika", "procession", "celebration", "prayer", "praying", "liturgy", "priest", "monk", "deacon", "devotee", "believer", "portrait", "lalibela airport", "hotel", "market", "street", "processional cross", "hand cross", "28470554426"],
+    "wikidata_title": "Rock-Hewn Churches, Lalibela",
+    "qid": "Q642979",
+    "languages": ["am"],
+    "shot_queries": [
+      {"query": "Bete Giyorgis Lalibela from above", "shot_type": "wide"},
+      {"query": "Lalibela rock-hewn church trench", "shot_type": "wide"},
+      {"query": "Lalibela church roof", "shot_type": "detail"},
+      {"query": "Lalibela rock-hewn church interior", "shot_type": "interior"},
+      {"query": "Lalibela Bete Medhane Alem columns", "shot_type": "detail"},
+      {"query": "Lalibela church carved window", "shot_type": "detail"},
+      {"query": "Lalibela church historical photograph", "shot_type": "archival"}
+    ]
+  },
+  "monte_alban": {
+    "queries": ["Monte Albán", "Monte Albán Gran Plaza", "Monte Albán Danzantes", "Monte Albán Building J"],
+    "keywords": ["monte alban"],
+    "exclude": ["mezcal", "hotel", "calle monte alban", "avenida", "colonia monte alban", "street", "bus station", "escuela"],
+    "wikidata_title": "Monte Albán",
+    "qid": "Q464899",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Monte Albán Gran Plaza overview", "shot_type": "wide"},
+      {"query": "Monte Albán view from the south platform", "shot_type": "wide"},
+      {"query": "Monte Albán tomb interior", "shot_type": "interior"},
+      {"query": "Monte Albán Danzantes stone carving", "shot_type": "detail"},
+      {"query": "Monte Albán ball court", "shot_type": "detail"},
+      {"query": "Monte Albán visitors", "shot_type": "people-scale"},
+      {"query": "Monte Albán excavation historical photograph", "shot_type": "archival"}
+    ]
+  },
+  "palenque": {
+    "queries": ["Palenque Maya ruins", "Palenque Temple of the Inscriptions", "Palenque Palace tower", "Palenque Temple of the Cross"],
+    "keywords": ["palenque"],
+    "exclude": ["san basilio", "colombia", "palenquero", "palenque de gallos", "gallos", "feria", "hotel", "airport", "aeropuerto", "bus station", "street", "agua azul", "misol", "skeleton", "red queen's tomb", "red queen’s tomb", "tomb of the red queen", "tumba de la reina roja", "sarcofago de la reina roja", "palenque museum, mexico"],
+    "wikidata_title": "Palenque",
+    "qid": "Q181427",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Palenque Maya ruins overview", "shot_type": "wide"},
+      {"query": "Palenque Palace tower", "shot_type": "wide"},
+      {"query": "Palenque Palace corridor interior", "shot_type": "interior"},
+      {"query": "Palenque stucco relief detail", "shot_type": "detail"},
+      {"query": "Palenque Temple of the Cross tablet", "shot_type": "detail"},
+      {"query": "Palenque ruins visitors", "shot_type": "people-scale"},
+      {"query": "Palenque Maudslay photograph", "shot_type": "archival"}
+    ]
+  },
+  "borobudur": {
+    "queries": ["Borobudur", "Borobudur stupa", "Borobudur relief", "Borobudur temple aerial"],
+    "keywords": ["borobudur"],
+    "exclude": ["borobudur ship expedition", "samudra raksa", "kecamatan", "subdistrict", "hotel", "airport", "writers festival"],
+    "wikidata_title": "Borobudur",
+    "qid": "Q42798",
+    "languages": ["id", "jv"],
+    "shot_queries": [
+      {"query": "Borobudur temple aerial overview", "shot_type": "wide"},
+      {"query": "Borobudur Merapi sunrise", "shot_type": "wide"},
+      {"query": "Borobudur gallery corridor", "shot_type": "interior"},
+      {"query": "Borobudur relief panel detail", "shot_type": "detail"},
+      {"query": "Borobudur openwork stupa Buddha", "shot_type": "detail"},
+      {"query": "Borobudur visitors terrace", "shot_type": "people-scale"},
+      {"query": "Borobudur Kassian Cephas photograph", "shot_type": "archival"}
+    ]
+  },
+  "angkor": {
+    "queries": ["Angkor Wat", "Angkor Thom Bayon", "Ta Prohm Angkor", "Angkor West Baray"],
+    "keywords": ["angkor", "bayon", "ta prohm", "preah khan", "baphuon", "banteay srei"],
+    "exclude": ["angkor beer", "angkor what", "angkor borei", "angkor chey", "siem reap airport", "hotel", "restaurant", "pub street", "night market", "flag of cambodia", "banknote", "coat of arms", "replica", "miniature", "kompong svay"],
+    "wikidata_title": "Angkor",
+    "qid": "Q163607",
+    "languages": ["km"],
+    "shot_queries": [
+      {"query": "Angkor Wat aerial view", "shot_type": "wide"},
+      {"query": "Angkor West Baray reservoir", "shot_type": "wide"},
+      {"query": "Angkor Wat gallery interior", "shot_type": "interior"},
+      {"query": "Bayon face towers Angkor Thom", "shot_type": "detail"},
+      {"query": "Angkor Wat bas-relief", "shot_type": "detail"},
+      {"query": "Angkor Wat visitors causeway", "shot_type": "people-scale"},
+      {"query": "Angkor historical photograph", "shot_type": "archival"}
+    ]
+  },
+  "nan_madol": {
+    "queries": ["Nan Madol", "Nandauwas Nan Madol", "Nan Madol basalt walls"],
+    "keywords": ["nan madol", "nandauwas", "nan douwas", "nandowas"],
+    "exclude": ["hotel", "resort", "airport", "postage stamp", "skeleton", "skull", "bones"],
+    "wikidata_title": "Nan Madol",
+    "qid": "Q846967",
+    "languages": ["pon"],
+    "shot_queries": [
+      {"query": "Nan Madol aerial view", "shot_type": "wide"},
+      {"query": "Nan Madol islets canal", "shot_type": "wide"},
+      {"query": "Nan Madol Nandauwas inner enclosure", "shot_type": "interior"},
+      {"query": "Nan Madol basalt column wall detail", "shot_type": "detail"},
+      {"query": "Nan Madol stacked basalt corner", "shot_type": "detail"},
+      {"query": "Nan Madol visitors", "shot_type": "people-scale"},
+      {"query": "Nan Madol historical photograph", "shot_type": "archival"}
+    ]
+  },
+  "rapa_nui": {
+    "queries": ["Rapa Nui moai", "Ahu Tongariki", "Rano Raraku moai quarry", "Easter Island moai"],
+    "keywords": ["rapa nui", "easter island", "moai", "tongariki", "rano raraku", "orongo"],
+    "exclude": ["replica", "lego", "hoa hakananai", "moai hava", "five continents", "louvre", "cinquantenaire", "brussels", "bishop museum", "kon-tiki museum", "museo fonck", "file:moai from rapa nui.jpg", "emoji", "souvenir", "theme park", "nichinan", "sun messe", "minamisanriku", "(film)", "movie", "tapati", "festival", "dancer", "mataveri", "airport", "hotel", "street"],
+    "wikidata_title": "Rapa Nui National Park",
+    "qid": "Q1763364",
+    "languages": ["es", "rap"],
+    "shot_queries": [
+      {"query": "Ahu Tongariki moai overview", "shot_type": "wide"},
+      {"query": "Rano Raraku quarry slope moai", "shot_type": "wide"},
+      {"query": "Easter Island cave interior", "shot_type": "interior"},
+      {"query": "Orongo petroglyphs detail", "shot_type": "detail"},
+      {"query": "Easter Island moai pukao", "shot_type": "detail"},
+      {"query": "Easter Island moai visitors", "shot_type": "people-scale"},
+      {"query": "Easter Island moai historical photograph", "shot_type": "archival"}
+    ]
   }
 }

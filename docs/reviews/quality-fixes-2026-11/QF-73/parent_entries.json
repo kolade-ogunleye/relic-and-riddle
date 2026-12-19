@@ -1,5 +1,5 @@
 {
-  "_doc": "QF-73 parity record: SHA-256 of each entry of the parent's data files (canonical JSON: sorted keys, no spaces, UTF-8). tests/test_qf73_topic_bank.py checks every entry still hashes the same, so a data file rebuilt from an older commit cannot silently revert an approved row. topic_bank entries are hashed on the parent's own keys except 'hook' (QF-73 rewrites every hook), with '#ReelsViral' left out of 'hashtags' (QF-73 drops it). A later row that changes an entry on purpose updates its digest here.",
+  "_doc": "QF-73 parity record: SHA-256 of each entry of the parent's data files (canonical JSON: sorted keys, no spaces, UTF-8). tests/test_qf73_topic_bank.py checks every entry still hashes the same, so a data file rebuilt from an older commit cannot silently revert an approved row. topic_bank entries are hashed on the parent's own keys except 'hook' (QF-73 rewrites every hook), with '#ReelsViral' left out of 'hashtags' (QF-73 drops it). A later row that changes an entry on purpose updates its digest here. r3-held-topics (2026-12-19) adds the eight QF-73 regional topics' curated photo searches to image_queries; their topic_bank entries are not parent entries and stay outside this record.",
   "parent": "d9d623fb3117d591caa252e37fb0f76abfd8f51e",
   "image_queries": {
     "_doc": "276a4d607ebfe8f8cfcab984e989db291b001bd6a8cb6d98dff5b5f5bc9b7a8f",
@@ -33,7 +33,15 @@
     "dancing_plague_1518": "a6aec32477b7ba48c60ce5f9b4de3228e690ed68bd1a74ae65cbe21cd46c61e2",
     "baltic_sea_anomaly": "41a48ccd25455fb95f6e6a357ed65f2abc0aa762933cd95874a62c3f37a40bae",
     "acoustic_kitty_cia": "8ed49e1ff1fb79e5c6972c9b3b49c7a24698d76cb37b6aa5132570c745c94d3e",
-    "singing_colossi_of_memnon": "a72d575b8b55de711db90d56230bdc0aaf8496f662a71d392ba24a1c15757e37"
+    "singing_colossi_of_memnon": "a72d575b8b55de711db90d56230bdc0aaf8496f662a71d392ba24a1c15757e37",
+    "great_zimbabwe": "3a69665c5eccdfb28ec3db8d9c54a10bfcfe4fbcb6308fe60f38db15fd4b5880",
+    "lalibela": "0acc213eb41d00ed3ac7f80b010e55556c40a3deeb3fdefbc5724035ad71838e",
+    "monte_alban": "e4956b756a19ea956d63a7f828e5fbcd84e83c16acf58004b074e6cb852fb775",
+    "palenque": "9ac1cb66ccd8bb794ac66034b8e0ca5a6728494f230ee3684727c71baf3a3367",
+    "borobudur": "645cb8c785f5d3658ac862e71b45ba131be1306315384bd3fbf8d1dc4ad50dda",
+    "angkor": "65887dcad066daff1827c1eaed78b0bde424c6c3c63bf1d83227d4248ec9a382",
+    "nan_madol": "af0ee8dc64a2cd8614adc66dfe3b0bd5bdf557ef4c3526746ea5570d5b4fa1df",
+    "rapa_nui": "cda00c04c07cb3b0b52c7580e69246b8aa7c0de6cb8de0c6d64edff51ce4d62d"
   },
   "topic_bank": {
     "derinkuyu_underground_city": {

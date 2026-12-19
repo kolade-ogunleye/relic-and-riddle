@@ -1,6 +1,6 @@
 {
  "_doc": "wbgetentities answers for each topic's curated QID, in the topic's own request languages (claims cut to P373), recorded by docs/reviews/quality-fixes-2026-11/QF-54a/record_wikidata_snapshot.py. src/photo_queries.py reads it for a curated QID (live Wikidata only for an item not recorded here) through anchor_from_entities, the parser of a live answer.",
- "recorded_utc": "2026-11-10T02:42Z",
+ "recorded_utc": "2026-12-19T05:52Z",
  "topics": {
   "derinkuyu_underground_city": {
    "request": {
@@ -1913,6 +1913,463 @@
         "type": "statement",
         "id": "q750209$827E2895-7344-4CD0-8C85-9BF31B907A9D",
         "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "great_zimbabwe": {
+   "request": {
+    "ids": "Q209217",
+    "languages": "en|sn"
+   },
+   "entities": {
+    "Q209217": {
+     "type": "item",
+     "id": "Q209217",
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Great Zimbabwe"
+      },
+      "sn": {
+       "language": "sn",
+       "value": "Masvingo eZimbabwe"
+      }
+     },
+     "aliases": {
+      "en": [
+       {
+        "language": "en",
+        "value": "Zimbabye"
+       }
+      ]
+     },
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "c95a0ccd8386ab129b39379078a1f2258ffdbff1",
+         "datavalue": {
+          "value": "Great Zimbabwe",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q209217$A897FEE2-5090-45E6-9288-EB8B0A2EE354",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "lalibela": {
+   "request": {
+    "ids": "Q642979",
+    "languages": "en|am"
+   },
+   "entities": {
+    "Q642979": {
+     "type": "item",
+     "id": "Q642979",
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Monolithic churches in Lalibela"
+      }
+     },
+     "aliases": {},
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "b147451c0184e930e074ff12f13bfa0bb76fd078",
+         "datavalue": {
+          "value": "Rock-hewn churches in Lalibela",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q642979$67197DDF-073D-4F22-880F-18C76C992994",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "monte_alban": {
+   "request": {
+    "ids": "Q464899",
+    "languages": "en|es"
+   },
+   "entities": {
+    "Q464899": {
+     "type": "item",
+     "id": "Q464899",
+     "labels": {
+      "es": {
+       "language": "es",
+       "value": "Monte Albán"
+      },
+      "en": {
+       "language": "en",
+       "value": "Monte Albán"
+      }
+     },
+     "aliases": {
+      "es": [
+       {
+        "language": "es",
+        "value": "Montealbán"
+       }
+      ]
+     },
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "389e7ef629d3646feff05bef22e94b6224ebdd46",
+         "datavalue": {
+          "value": "Monte Albán",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q464899$9208D84C-9F51-494D-96BA-5783B61AB3FD",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "palenque": {
+   "request": {
+    "ids": "Q181427",
+    "languages": "en|es"
+   },
+   "entities": {
+    "Q181427": {
+     "type": "item",
+     "id": "Q181427",
+     "labels": {
+      "es": {
+       "language": "es",
+       "value": "Palenque"
+      },
+      "en": {
+       "language": "en",
+       "value": "Palenque"
+      }
+     },
+     "aliases": {
+      "es": [
+       {
+        "language": "es",
+        "value": "Templo de las Inscripciones"
+       },
+       {
+        "language": "es",
+        "value": "Zona arqueologica de Palenque"
+       },
+       {
+        "language": "es",
+        "value": "Ruinas de Palenque"
+       },
+       {
+        "language": "es",
+        "value": "B'aakal"
+       },
+       {
+        "language": "es",
+        "value": "Zona arqueológica de Palenque"
+       }
+      ]
+     },
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "25bd3b6f11a9c91a67e38189d87018ae89301299",
+         "datavalue": {
+          "value": "Palenque",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q181427$6C45006E-0782-4A45-A695-E650D9B4DB5A",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "borobudur": {
+   "request": {
+    "ids": "Q42798",
+    "languages": "en|id|jv"
+   },
+   "entities": {
+    "Q42798": {
+     "type": "item",
+     "id": "Q42798",
+     "labels": {
+      "jv": {
+       "language": "jv",
+       "value": "Barabudhur"
+      },
+      "id": {
+       "language": "id",
+       "value": "Candi Borobudur"
+      },
+      "en": {
+       "language": "en",
+       "value": "Borobudur"
+      }
+     },
+     "aliases": {
+      "jv": [
+       {
+        "language": "jv",
+        "value": "Candhi Barabudhur"
+       },
+       {
+        "language": "jv",
+        "value": "Barabudur"
+       }
+      ],
+      "en": [
+       {
+        "language": "en",
+        "value": "Boro Budor"
+       },
+       {
+        "language": "en",
+        "value": "Candi Borobudur"
+       },
+       {
+        "language": "en",
+        "value": "Borobudur Temple"
+       }
+      ]
+     },
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "8b2b99121d8c719b7e6484bb78cfcb7af1cda494",
+         "datavalue": {
+          "value": "Borobudur",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q42798$FFBBF893-8233-4AEB-B7B9-D360E4F452E7",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "angkor": {
+   "request": {
+    "ids": "Q163607",
+    "languages": "en|km"
+   },
+   "entities": {
+    "Q163607": {
+     "type": "item",
+     "id": "Q163607",
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Angkor"
+      },
+      "km": {
+       "language": "km",
+       "value": "ក្រុងអង្គរ"
+      }
+     },
+     "aliases": {},
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "559712691407240307775586a89af87565d60fa4",
+         "datavalue": {
+          "value": "Angkor",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q163607$A4E351E8-68F0-4A0F-BCEC-1AC781773EE9",
+        "rank": "normal"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "nan_madol": {
+   "request": {
+    "ids": "Q846967",
+    "languages": "en|pon"
+   },
+   "entities": {
+    "Q846967": {
+     "type": "item",
+     "id": "Q846967",
+     "labels": {
+      "en": {
+       "language": "en",
+       "value": "Nan Madol"
+      }
+     },
+     "aliases": {},
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "9570ceb62521f544cbcca1f62d0f1ed490bbfbad",
+         "datavalue": {
+          "value": "Nan Madol",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "q846967$C3F9EBF4-78CB-4A70-9C54-C5DAAA145FD7",
+        "rank": "normal",
+        "references": [
+         {
+          "hash": "9a24f7c0208b05d6be97077d855671d1dfdbc0dd",
+          "snaks": {
+           "P143": [
+            {
+             "snaktype": "value",
+             "property": "P143",
+             "hash": "d38375ffe6fe142663ff55cd783aa4df4301d83d",
+             "datavalue": {
+              "value": {
+               "entity-type": "item",
+               "numeric-id": 48183,
+               "id": "Q48183"
+              },
+              "type": "wikibase-entityid"
+             },
+             "datatype": "wikibase-item"
+            }
+           ]
+          },
+          "snaks-order": [
+           "P143"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  "rapa_nui": {
+   "request": {
+    "ids": "Q1763364",
+    "languages": "en|es|rap"
+   },
+   "entities": {
+    "Q1763364": {
+     "type": "item",
+     "id": "Q1763364",
+     "labels": {
+      "es": {
+       "language": "es",
+       "value": "Parque Nacional Rapa Nui"
+      },
+      "en": {
+       "language": "en",
+       "value": "Rapa Nui National Park"
+      }
+     },
+     "aliases": {
+      "es": [
+       {
+        "language": "es",
+        "value": "Parque Nacional de Rapa Nui"
+       },
+       {
+        "language": "es",
+        "value": "Parque nacional Rapa-Nui"
+       }
+      ]
+     },
+     "claims": {
+      "P373": [
+       {
+        "mainsnak": {
+         "snaktype": "value",
+         "property": "P373",
+         "hash": "e031fa288e9035a213d399cf6cc42764452a3c58",
+         "datavalue": {
+          "value": "Rapa Nui National Park",
+          "type": "string"
+         },
+         "datatype": "string"
+        },
+        "type": "statement",
+        "id": "Q1763364$DFA52C9C-D601-4C35-999B-6C675A4C48F2",
+        "rank": "normal",
+        "references": [
+         {
+          "hash": "288ab581e7d2d02995a26dfa8b091d96e78457fc",
+          "snaks": {
+           "P143": [
+            {
+             "snaktype": "value",
+             "property": "P143",
+             "hash": "6a164248fc96bfa583bbb495cb63ae6401ec203c",
+             "datavalue": {
+              "value": {
+               "entity-type": "item",
+               "numeric-id": 206855,
+               "id": "Q206855"
+              },
+              "type": "wikibase-entityid"
+             },
+             "datatype": "wikibase-item"
+            }
+           ]
+          },
+          "snaks-order": [
+           "P143"
+          ]
+         }
+        ]
        }
       ]
      }

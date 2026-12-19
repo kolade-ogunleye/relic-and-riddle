@@ -13,17 +13,22 @@ SPECS = json.loads((ROOT / "data/topics/image_queries.json").read_text(encoding=
 SNAPSHOT = json.loads((ROOT / "data/topics/wikidata_snapshot.json").read_text(encoding="utf-8"))["topics"]
 BEFORE = json.loads((ROOT / "docs/reviews/quality-fixes-2026-11/QF-54a/before.json").read_text(encoding="utf-8"))
 TOPICS = {name: spec for name, spec in SPECS.items() if not name.startswith("_")}
+# The 31 entries QF-54a measured (before.json); the eight QF-73 regional topics joined on 2026-12-19 (r3-held-topics).
+PARENTS = sorted(name for name in BEFORE if not name.startswith("_"))
+IDENTITIES = {r["topic"]: r for r in json.loads((ROOT / "docs/reviews/quality-fixes-2026-11/QF-73/"
+                                                 "photo_search_identities.json").read_text(encoding="utf-8"))["records"]}
 
 
 def test_every_curated_topic_has_six_queries_over_four_shot_types():
-    assert len(TOPICS) == 31
+    assert len(TOPICS) == 39 and len(PARENTS) == 31 and set(PARENTS) | set(IDENTITIES) == set(TOPICS)
+    assert len(SNAPSHOT) == 39
     for spec in TOPICS.values():
         assert len({s["query"] for s in spec["shot_queries"]}) >= 6
         assert len({s["shot_type"] for s in spec["shot_queries"]} & module.SHOT_TYPES) >= 4
         assert len(module.query_plan(spec, anchor={})[0]) >= 6
 
 
-@pytest.mark.parametrize("name", sorted(TOPICS))
+@pytest.mark.parametrize("name", PARENTS)
 def test_admission_fields_are_the_parents_exactly(name):
     # QF-54a adds searches only. The keywords and exclusions that admit a file, and the topic's own searches (also
     # read by beat_images._other_names for the anchor category), are the parent's, value for value.
@@ -69,6 +74,78 @@ def test_a_live_answer_goes_through_the_same_parser(monkeypatch, name):
 
     monkeypatch.setattr(commons, "_get", lambda url, **kwargs: Response())
     assert module.entity_anchor(spec) == module.anchor_from_entities(recorded["entities"], spec)
+
+
+@pytest.mark.parametrize("name", sorted(IDENTITIES))
+def test_the_eight_regional_topics_search_their_verified_item(name):
+    # QF-73's eight topics waited for a recorded Wikidata answer (photo_search_identities.json): each entry now names
+    # the verified QID, its namesakes are excluded, and the Fetch button is offered.
+    from src import telegram_images
+    spec = TOPICS[name]
+    assert spec["qid"] == IDENTITIES[name]["qid"] == SNAPSHOT[name]["request"]["ids"]
+    assert spec["exclude"] and spec["wikidata_title"] and spec["languages"]
+    shots = spec["shot_queries"]
+    assert len({s["query"] for s in shots}) >= 6 and len({s["shot_type"] for s in shots} & module.SHOT_TYPES) >= 4
+    module.require_identity(spec, module.anchor_from_entities(SNAPSHOT[name]["entities"], spec))
+    assert telegram_images.fetch_hold(name) == ""
+
+
+def test_lalibela_searches_aim_at_the_architecture_and_exclude_worshippers():
+    # Operator ruling 2026-12-19: rock-cut churches, trenches, roofs and interiors; no identifiable worshipper.
+    spec = TOPICS["lalibela"]
+    assert {"worshipper", "pilgrims", "crowd", "ceremony", "festival", "timkat", "priest"} <= set(spec["exclude"])
+    assert "people-scale" not in {s["shot_type"] for s in spec["shot_queries"]}
+    worded = commons.normalize(" | ".join(module.curated_queries(spec)))
+    assert not any(term in worded for term in spec["exclude"])
+    assert all(word in worded for word in ("trench", "roof", "interior", "from above"))
+    admitted = {"File:Lalibela, Bete Giyorgis (14).jpg": [], "File:Timkat in Lalibela.jpg": [],
+                "File:Lalibela church roof.jpg": ["Pilgrims in Lalibela"]}
+    kept = [title for title, categories in admitted.items()
+            if not any(commons.normalize(x) in commons.normalize(" ".join([title, *categories]))
+                       for x in spec["exclude"])]
+    assert kept == ["File:Lalibela, Bete Giyorgis (14).jpg"]
+
+
+def _namesake(name, text):
+    """The fetcher's namesake rule (scripts/fetch_commons_images.py, `namesake`) on one file's text."""
+    return any(commons.normalize(x) in commons.normalize(text) for x in TOPICS[name]["exclude"])
+
+
+# Review round 1 (2026-12-19): an exclusion must not drop the site itself. Titles from the recorded dry search
+# (docs/reviews/r3-held-topics-2026-12-19/dry/) and description wording the reviewer found in other pools.
+SITE_ITSELF = [
+    ("palenque", "File:Skull Temple - Palenque Maya Site, Feb 2020.jpg"),
+    ("palenque", "File:Temple of the Inscriptions, Temple XIII and Skull Temple, view from the base of the Palace - "
+                 "Palenque Maya Site, Feb 2020.jpg"),
+    ("palenque", "File:Templo de la Reina Roja (Temple XIII), Palenque.jpg The Temple of the Red Queen"),
+    ("palenque", "File:Detail of Mayan Frieze from Classic Era - Palenque Archaeological Site Museum - Chiapas - "
+                 "Mexico - 02 (15675198211).jpg Museo de Sitio de Palenque"),
+    ("monte_alban", "File:Monte Alban Danzantes.jpg The so-called Danzantes, Building L"),
+    ("lalibela", "File:Bete Medhane Alem, Lalibela.jpg Commissioned by King Gebre Meskel Lalibela"),
+    ("rapa_nui", "File:Moai at Rano Raraku, Easter Island, 1914.jpg Routledge expedition, British Museum collection"),
+]
+NOT_THE_SITE = [
+    ("palenque", "File:Palenque Museum, Mexico 06.jpg"),
+    ("palenque", "File:Sarcofago de la Reina Roja, Palenque.jpg"),
+    ("palenque", "File:Palenque, the Red Queen's tomb.jpg"),
+    ("rapa_nui", "File:Side view of Moai head from Rapa Nui in the Gallery of Five Continents, Louvre, "
+                 "taken July 26, 2026.jpg"),
+    ("rapa_nui", "File:Moai, Musée du Cinquantenaire, Brussels.jpg"),
+    ("rapa_nui", "File:Hoa Hakananai'a, British Museum.jpg"),
+    ("rapa_nui", "File:Moai ma'ea (stone figure), Rappa Nui (Easter Island), basalt, Bishop Museum.JPG"),
+    ("rapa_nui", "File:Moai from Rapa Nui.jpg"),   # off the island: a museum gallery (contact sheet, photo 4)
+]
+
+
+@pytest.mark.parametrize("name,text", SITE_ITSELF)
+def test_the_namesake_rule_keeps_the_site_itself(name, text):
+    assert not _namesake(name, text)
+
+
+@pytest.mark.parametrize("name,text", NOT_THE_SITE)
+def test_the_namesake_rule_refuses_what_is_not_the_site(name, text):
+    # Rapa Nui (review round 1): every moai taken off the island is refused alike, by the place that shows it.
+    assert _namesake(name, text)
 
 
 def test_wikidata_supplies_depicts_category_and_local_language_searches(monkeypatch):

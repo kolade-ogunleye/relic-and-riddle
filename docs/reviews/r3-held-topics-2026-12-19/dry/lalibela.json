@@ -1,0 +1,246 @@
+{
+ "topic": "lalibela",
+ "queries": [
+  "Rock-hewn churches Lalibela",
+  "Bete Giyorgis Lalibela",
+  "Lalibela rock-cut church",
+  "haswbstatement:P180=Q642979",
+  "incategory:\"Rock-hewn churches in Lalibela\"",
+  "Bete Giyorgis Lalibela from above",
+  "Lalibela rock-hewn church trench",
+  "Lalibela church roof",
+  "Lalibela rock-hewn church interior",
+  "Lalibela Bete Medhane Alem columns",
+  "Lalibela church carved window",
+  "Lalibela church historical photograph"
+ ],
+ "commons_results": 124,
+ "admitted_open": 48,
+ "admitted_share_alike_extra": 31,
+ "excluded_as_namesake": 7,
+ "excluded": {
+  "File:Church of Bet Medhane Alem (House of the Redeemer of the World), Lalibela, Ethiopia (3198004094).jpg": [
+   "priest"
+  ],
+  "File:In the Church of Bet Gabriel-Rufael, Lalibela, Ethiopia (3282756781).jpg": [
+   "priest"
+  ],
+  "File:The Threshold, Lalibela, Ethiopia (3298418137).jpg": [
+   "pilgrims"
+  ],
+  "File:Woman Worshipper at Bet Giyorgis Rock-Hewn Church - Lalibela - Ethiopia (8730947311).jpg": [
+   "worshipper"
+  ],
+  "File:Priest Chats on Cellphone - Outside Bet Giyorgis Rock-Hewn Church - Lalibela - Ethiopia (8732087678).jpg": [
+   "priest"
+  ],
+  "File:Priest Sits outside Northwestern Cluster of Rock-Hewn Churches - Lalibela - Ethiopia (8730960585).jpg": [
+   "priest"
+  ],
+  "File:Worshippers outside Bet Giyorgis Rock-Hewn Church - Lalibela - Ethiopia (8730945269).jpg": [
+   "worshipper"
+  ]
+ },
+ "taken": [
+  {
+   "photo": 1,
+   "title": "File:Lalibela Churches 4 (28397472952).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_4_(28397472952).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ac/Lalibela_Churches_4_%2828397472952%29.jpg/330px-Lalibela_Churches_4_%2828397472952%29.jpg"
+  },
+  {
+   "photo": 2,
+   "title": "File:The Roof Crosses, Bet Giyorgis, Lalbela, Ethiopia (3278990293).jpg",
+   "license": "CC BY 2.0",
+   "width": 3024,
+   "height": 1998,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:The_Roof_Crosses,_Bet_Giyorgis,_Lalbela,_Ethiopia_(3278990293).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/The_Roof_Crosses%2C_Bet_Giyorgis%2C_Lalbela%2C_Ethiopia_%283278990293%29.jpg/330px-The_Roof_Crosses%2C_Bet_Giyorgis%2C_Lalbela%2C_Ethiopia_%283278990293%29.jpg"
+  },
+  {
+   "photo": 3,
+   "title": "File:Lalibela Churches 40 (28470564366).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_40_(28470564366).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/76/Lalibela_Churches_40_%2828470564366%29.jpg/330px-Lalibela_Churches_40_%2828470564366%29.jpg"
+  },
+  {
+   "photo": 4,
+   "title": "File:Church of Bet Giyorgis, Lalibela, Ethiopia (3279437544).jpg",
+   "license": "CC BY 2.0",
+   "width": 3024,
+   "height": 1998,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Church_of_Bet_Giyorgis,_Lalibela,_Ethiopia_(3279437544).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bb/Church_of_Bet_Giyorgis%2C_Lalibela%2C_Ethiopia_%283279437544%29.jpg/330px-Church_of_Bet_Giyorgis%2C_Lalibela%2C_Ethiopia_%283279437544%29.jpg"
+  },
+  {
+   "photo": 5,
+   "title": "File:Lalibela Churches 39 (27886872333).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_39_(27886872333).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bd/Lalibela_Churches_39_%2827886872333%29.jpg/330px-Lalibela_Churches_39_%2827886872333%29.jpg"
+  },
+  {
+   "photo": 6,
+   "title": "File:Ceremonial Drum in Rock-Cut Church, Lalibela, Ethiopia (3235312018).jpg",
+   "license": "CC BY 2.0",
+   "width": 1660,
+   "height": 2514,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Ceremonial_Drum_in_Rock-Cut_Church,_Lalibela,_Ethiopia_(3235312018).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/09/Ceremonial_Drum_in_Rock-Cut_Church%2C_Lalibela%2C_Ethiopia_%283235312018%29.jpg/330px-Ceremonial_Drum_in_Rock-Cut_Church%2C_Lalibela%2C_Ethiopia_%283235312018%29.jpg"
+  },
+  {
+   "photo": 7,
+   "title": "File:Window Detail, Church of Bet Giorgis, Lalibela, Ethiopia (3274939721).jpg",
+   "license": "CC BY 2.0",
+   "width": 3024,
+   "height": 1998,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Window_Detail,_Church_of_Bet_Giorgis,_Lalibela,_Ethiopia_(3274939721).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bb/Window_Detail%2C_Church_of_Bet_Giorgis%2C_Lalibela%2C_Ethiopia_%283274939721%29.jpg/330px-Window_Detail%2C_Church_of_Bet_Giorgis%2C_Lalibela%2C_Ethiopia_%283274939721%29.jpg"
+  },
+  {
+   "photo": 8,
+   "title": "File:Lalibela Churches 29 (28502446175).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_29_(28502446175).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/24/Lalibela_Churches_29_%2828502446175%29.jpg/330px-Lalibela_Churches_29_%2828502446175%29.jpg"
+  },
+  {
+   "photo": 9,
+   "title": "File:St. George and the Dragon, Lalibela, Ethiopia (3231393251).jpg",
+   "license": "CC BY 2.0",
+   "width": 1998,
+   "height": 3024,
+   "relevance": 4.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:St._George_and_the_Dragon,_Lalibela,_Ethiopia_(3231393251).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/St._George_and_the_Dragon%2C_Lalibela%2C_Ethiopia_%283231393251%29.jpg/330px-St._George_and_the_Dragon%2C_Lalibela%2C_Ethiopia_%283231393251%29.jpg"
+  },
+  {
+   "photo": 10,
+   "title": "File:Lalibela Churches 5 (28502493695).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_5_(28502493695).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e4/Lalibela_Churches_5_%2828502493695%29.jpg/330px-Lalibela_Churches_5_%2828502493695%29.jpg"
+  },
+  {
+   "photo": 11,
+   "title": "File:Inside the Church of Bet Maryam, Lalibela, Ethiopia (No. 1) (3228613089).jpg",
+   "license": "CC BY 2.0",
+   "width": 1998,
+   "height": 3024,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Inside_the_Church_of_Bet_Maryam,_Lalibela,_Ethiopia_(No._1)_(3228613089).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0f/Inside_the_Church_of_Bet_Maryam%2C_Lalibela%2C_Ethiopia_%28No._1%29_%283228613089%29.jpg/330px-Inside_the_Church_of_Bet_Maryam%2C_Lalibela%2C_Ethiopia_%28No._1%29_%283228613089%29.jpg"
+  },
+  {
+   "photo": 12,
+   "title": "File:Lalibela Churches 37 (27886873953).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_37_(27886873953).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1f/Lalibela_Churches_37_%2827886873953%29.jpg/330px-Lalibela_Churches_37_%2827886873953%29.jpg"
+  },
+  {
+   "photo": 13,
+   "title": "File:Inside the Church of Bet Maryam, Lalibela, Ethiopia (No. 2) (3229488172).jpg",
+   "license": "CC BY 2.0",
+   "width": 1998,
+   "height": 3024,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Inside_the_Church_of_Bet_Maryam,_Lalibela,_Ethiopia_(No._2)_(3229488172).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/75/Inside_the_Church_of_Bet_Maryam%2C_Lalibela%2C_Ethiopia_%28No._2%29_%283229488172%29.jpg/330px-Inside_the_Church_of_Bet_Maryam%2C_Lalibela%2C_Ethiopia_%28No._2%29_%283229488172%29.jpg"
+  },
+  {
+   "photo": 14,
+   "title": "File:Lalibela Churches 3 (27885967454).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_3_(27885967454).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9b/Lalibela_Churches_3_%2827885967454%29.jpg/330px-Lalibela_Churches_3_%2827885967454%29.jpg"
+  },
+  {
+   "photo": 15,
+   "title": "File:Lalibela Churches 7 (27886909023).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_7_(27886909023).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4f/Lalibela_Churches_7_%2827886909023%29.jpg/330px-Lalibela_Churches_7_%2827886909023%29.jpg"
+  },
+  {
+   "photo": 16,
+   "title": "File:Church of Bet Medhane Alem (House of the Redeemer of the World), Lalibela, Ethiopia (3198013022).jpg",
+   "license": "CC BY 2.0",
+   "width": 1998,
+   "height": 3024,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Church_of_Bet_Medhane_Alem_(House_of_the_Redeemer_of_the_World),_Lalibela,_Ethiopia_(3198013022).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/73/Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198013022%29.jpg/330px-Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198013022%29.jpg"
+  },
+  {
+   "photo": 17,
+   "title": "File:Church of Bet Medhane Alem (House of the Redeemer of the World), Lalibela, Ethiopia (3198045186).jpg",
+   "license": "CC BY 2.0",
+   "width": 1998,
+   "height": 3024,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Church_of_Bet_Medhane_Alem_(House_of_the_Redeemer_of_the_World),_Lalibela,_Ethiopia_(3198045186).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198045186%29.jpg/330px-Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198045186%29.jpg"
+  },
+  {
+   "photo": 18,
+   "title": "File:The Entrance to Bet Emmanuel, Lalibela, Ethiopia (3325996687).jpg",
+   "license": "CC BY 2.0",
+   "width": 1993,
+   "height": 3024,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:The_Entrance_to_Bet_Emmanuel,_Lalibela,_Ethiopia_(3325996687).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4e/The_Entrance_to_Bet_Emmanuel%2C_Lalibela%2C_Ethiopia_%283325996687%29.jpg/330px-The_Entrance_to_Bet_Emmanuel%2C_Lalibela%2C_Ethiopia_%283325996687%29.jpg"
+  },
+  {
+   "photo": 19,
+   "title": "File:Lalibela Churches 36 (28470566616).jpg",
+   "license": "CC BY 2.0",
+   "width": 3456,
+   "height": 4608,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Lalibela_Churches_36_(28470566616).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/24/Lalibela_Churches_36_%2828470566616%29.jpg/330px-Lalibela_Churches_36_%2828470566616%29.jpg"
+  },
+  {
+   "photo": 20,
+   "title": "File:Church of Bet Medhane Alem (House of the Redeemer of the World), Lalibela, Ethiopia (3198038134).jpg",
+   "license": "CC BY 2.0",
+   "width": 1956,
+   "height": 2995,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Church_of_Bet_Medhane_Alem_(House_of_the_Redeemer_of_the_World),_Lalibela,_Ethiopia_(3198038134).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198038134%29.jpg/330px-Church_of_Bet_Medhane_Alem_%28House_of_the_Redeemer_of_the_World%29%2C_Lalibela%2C_Ethiopia_%283198038134%29.jpg"
+  }
+ ]
+}

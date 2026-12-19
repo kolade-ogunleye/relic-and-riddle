@@ -1170,6 +1170,24 @@ def short_busy(out: dict) -> str:
             "Nothing was sent.")
 
 
+def short_sending_line(since: str) -> str:
+    """An upload or retry of the Short may still be streaming (publisher.short_still_sending: its row written before
+    the POST is younger than its worst case, whatever the lease says): when it started, in the operator's zone, and
+    when Not there is offered again if no outcome is recorded (review round 3, R3-2). Plain text."""
+    from datetime import UTC, datetime
+
+    from .local_time import show
+    from .publisher import SHORT_SENDING_SECONDS
+    try:
+        at = datetime.fromisoformat(str(since))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return "An upload of it is still being sent (its start time cannot be read)"
+    return (f"An upload of it is still being sent: it started at {show(at.timestamp(), '%d %b %H:%M %Z')}, and with "
+            f"no outcome recorded it counts as an attempt of unknown outcome from "
+            f"{show(at.timestamp() + SHORT_SENDING_SECONDS, '%H:%M %Z')}")
+
+
 def short_unsettled(shorts: list) -> bool:
     """A Short whose newest row is "unknown" or "failed", none published or simulated: it is found or settled through
     🔎 Check YouTube Short (operator ruling 2026-12-19), never re-sent by Post Short now."""
@@ -1244,7 +1262,7 @@ def short_attempts(db, run_id: str) -> list[str]:
     round 2, N4: a second check never looks like the first). Your answers and their Undo are not attempts."""
     import json
     from .local_time import show
-    from .publisher import short_request_id
+    from .publisher import SHORT_SENDING, short_request_id, short_still_sending
     first, seen = short_request_id(run_id), {}
     for row in db.list_publications(run_id):
         if row.get("channel") != "youtube-shorts":
@@ -1264,6 +1282,8 @@ def short_attempts(db, run_id: str) -> list[str]:
         word = str(said.get("last_status") or "").strip()
         state = row.get("status") or "unknown"
         last = (state if not word or word == state else f"{state}, {word}")
+        if word in SHORT_SENDING and not short_still_sending(row.get("status"), said, row.get("created_at")):
+            last = "outcome unknown: no answer was recorded"   # R3-2: past its worst case, it stays as evidence
         entry = seen.setdefault(rid, {"kind": kind, "at": row.get("created_at")})
         entry["last"] = last
     out = []
@@ -1305,6 +1325,12 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
         return "Nothing to check: this YouTube Short is settled.\n\n" + text, rows
     note = str(found.get("note") or "")
     again = [short_check_button(key) | {"text": "🔎 Check again"}]
+    if found.get("sending"):   # R3-2: Upload-Post may not know it yet, so its word is not awaited
+        lines = [f"🔎 <b>YouTube Short still being sent</b>\n{label}", "",
+                 e(short_sending_line(found["sending"])) + ".",
+                 *_attempt_lines(db, run_id),
+                 "", "Check again later; nothing is sent again while it is being sent."]
+        return "\n".join(lines), [again, back]
     if found.get("running"):
         lines = [f"🔎 <b>YouTube Short still uploading</b>\n{label}", "",
                  "Upload-Post says it is still uploading or retrying it" + (f" ({e(note)})" if note else "") + ".",

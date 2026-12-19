@@ -523,6 +523,62 @@ def test_a_check_while_another_action_runs_answers_when_it_started_and_when_to_t
     assert "YouTube Short not found" in text
 
 
+def test_a_young_being_sent_row_withholds_not_there_whatever_the_lease(db, short, monkeypatch, tmp_path):
+    """Review round 3 (R3-2): a slow but steady fresh upload can stream past the 2,100 s lease while Upload-Post does
+    not know its key yet (its documented not_found). Its row written before the POST counts as still sending for the
+    upload's own worst case: the check screen says so with its start time in the operator's zone, offers no Not
+    there, and a second Not there reached all the same sends nothing. After that, the row stays as an attempt of
+    unknown outcome."""
+    from datetime import UTC, datetime, timedelta
+    from src.local_time import show
+    api = Api(monkeypatch, status={FIRST: {"status": "failed", "results": []},
+                                   FIRST + ":2": {"status": "not_found"}})
+    db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, json.dumps({"owner": "first-tap", "started": 1.0,
+                                                                   "until": 2.0}))   # the first Not there's: lapsed
+    db.record_publication(short, RUN, "youtube-shorts", "unknown", {
+        "error": "upload being sent", "request_id": FIRST + ":2", "last_status": "upload being sent",
+        "caption": "Checked fixture"})
+    sent = datetime.fromisoformat(db.list_publications(RUN)[-1]["created_at"]).timestamp()
+    coord = _coordinator(db, tmp_path)
+    handler = _handler(db, coord)
+    text, rows = handler("shfind", db.run_key(RUN))
+    assert "YouTube Short still being sent" in text, text
+    assert f"it started at {show(sent, '%d %b %H:%M %Z')}" in text
+    assert not any("shnot:" in b.get("callback_data", "") for b in _buttons(rows))
+    said = coord.repost_youtube_short(RUN)
+    assert "Nothing was sent: An upload of it is still being sent" in said, said
+    assert api.posts == [] and [s for s, _ in _shorts(db)] == ["unknown", "unknown"]
+    old = (datetime.now(UTC) - timedelta(seconds=publisher.SHORT_SENDING_SECONDS + 60)).isoformat()
+    with db._conn() as conn:   # past the upload's own worst case: the row is evidence, no longer a running upload
+        conn.execute("UPDATE publications SET created_at = ? WHERE id = ?", (old, db.list_publications(RUN)[-1]["id"]))
+    text, rows = handler("shfind", db.run_key(RUN))
+    assert "still being sent" not in text and "(outcome unknown: no answer was recorded)" in text, text
+    assert "new upload" in text and "📤 Not there, post it" in _offered(rows)
+
+
+@pytest.mark.parametrize("kind", ["retry", "fresh"])
+@pytest.mark.parametrize("answer, words", [
+    ({"status": "failed", "results": [{"platform": "youtube", "success": False, "error": "retryable"}]},
+     "youtube: retryable"),
+    ({"status": "failed", "message": "Video processing failed", "results": [{"platform": "youtube", "success": False}]},
+     "Video processing failed"),
+    ({"status": "failed", "results": [{"platform": "youtube", "success": False}]}, "status failed")])
+def test_a_failed_retry_or_upload_gives_upload_posts_own_words_never_its_record(
+        db, short, monkeypatch, tmp_path, kind, answer, words):
+    """Review round 3 (R3-3): the bracketed reason is Upload-Post's message or error field, else its status; never
+    its answer dumped as a record."""
+    retry = ((200, {"success": True, "request_id": "up-retry-1"}) if kind == "retry" else
+             (404, {"success": False, "error_code": "retry_media_expired", "error": "media expired"}))
+    api = Api(monkeypatch, retry=retry, upload_status=answer)
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    said, _ = handler(*_not_there(rows).split(":", 1))
+    what = "its retry" if kind == "retry" else "the new upload"
+    assert f"Upload-Post says {what} failed ({words})." in said, said
+    assert "{" not in said and "'status'" not in said and "results" not in said
+    assert api.posts[0] == ("retry", FIRST)
+
+
 # ------------------------------------------------------------------ It's on YouTube: Undo (M1)
 def _undo(rows):
     return next(b["callback_data"] for b in _buttons(rows) if b.get("callback_data", "").startswith("shundo:"))

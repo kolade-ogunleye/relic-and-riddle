@@ -87,6 +87,12 @@ STATUS_GET_TIMEOUT = 30.0              # the poll's last status read may start j
 # The longest Short action is Not there's fresh upload: its lookup, the upload, its poll and that poll's last read,
 # with a margin. The lease outlasts it (review round 2, L-b), and a lease a dead process left ends by itself.
 SHORT_LEASE_SECONDS = max(2100.0, LOOKUP_BUDGET + UPLOAD_TIMEOUT + UPLOAD_POLL_TIMEOUT + STATUS_GET_TIMEOUT + 240.0)
+# The row written before a POST ("upload being sent", "retry being sent") stands for an upload that may still be
+# going, whatever the lease says, for the upload's own worst case from that row: its POST, its poll and that poll's
+# last read, with a margin of one more UPLOAD_TIMEOUT, since that timeout bounds each read, not a slow but steady
+# upload (review round 3, R3-2). After it, the row is an attempt of unknown outcome.
+SHORT_SENDING = ("upload being sent", "retry being sent")
+SHORT_SENDING_SECONDS = UPLOAD_TIMEOUT + UPLOAD_POLL_TIMEOUT + STATUS_GET_TIMEOUT + UPLOAD_TIMEOUT + 240.0
 RUNNING = ("pending", "queued", "processing", "in_progress", "scheduled")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
 
@@ -293,7 +299,10 @@ class UploadPostPublisher:
         if response.status_code >= 500:
             raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
         if response.status_code >= 400 or not body.get("success"):
-            raise PublishFailed(f"Upload-Post rejected the Short ({response.status_code}): {body.get('message') or body}")
+            error = PublishFailed(f"Upload-Post rejected the Short ({response.status_code}): "
+                                  f"{body.get('message') or body}")
+            error.said = upload_post_said(body)  # type: ignore[attr-defined]
+            raise error
         if "results" in body:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)
@@ -647,8 +656,7 @@ class UploadPostPublisher:
         if status >= 500:
             raise PublishUnknown(f"Upload-Post server error {status} on the retry: {_status_reason(body)}")
         if status >= 400 or body.get("success") is False:
-            raise PublishFailed(f"Upload-Post refused the retry ({status}): "
-                                f"{code or body.get('error') or body.get('message') or body}"[:400])
+            raise PublishFailed(f"Upload-Post refused the retry ({status}): {code or upload_post_said(body)}"[:400])
         if not body.get("success") or not body.get("request_id"):
             raise PublishUnknown(f"Upload-Post's answer to the retry could not be read ({status})")
         return {"outcome": "retrying", "request_id": str(body["request_id"])}
@@ -676,7 +684,51 @@ class UploadPostPublisher:
             error.failed = reasons  # type: ignore[attr-defined]
             error.ok = {r["platform"]: r.get("post_url") or r.get("url") for r in live}  # type: ignore[attr-defined]
             raise error
-        raise PublishFailed(f"Upload-Post reported no successful platform: {raw}")
+        error = PublishFailed(f"Upload-Post reported no successful platform: {raw}")
+        error.said = upload_post_said(raw)  # type: ignore[attr-defined]
+        raise error
+
+
+def upload_post_said(body: Any) -> str:
+    """Upload-Post's own words for an answer, as plain text (review round 3, R3-3): its message or error field, else
+    each platform's, else its status. Never a dump of the record."""
+    def words(record: Any) -> str:
+        if not isinstance(record, dict):
+            return ""
+        return next((str(record[k]).strip() for k in ("message", "error", "detail")
+                     if isinstance(record.get(k), str) and record[k].strip()), "")
+    if not isinstance(body, dict):
+        return "no reason given"
+    results = body.get("results") or []
+    if isinstance(results, dict):
+        results = [{"platform": k, **v} for k, v in results.items() if isinstance(v, dict)]
+    results = results if isinstance(results, list) else []
+    each = [f"{r.get('platform') or '?'}: {words(r)}" for r in results if words(r)]
+    status = body.get("status")
+    said = words(body) or "; ".join(each) or (f"status {status}" if isinstance(status, str) and status.strip()
+                                                else "no reason given")
+    return said[:300]
+
+
+def short_still_sending(status: Any, said: Any, created_at: Any, now: float | None = None) -> bool:
+    """Whether a Short row is one written before a POST (SHORT_SENDING) and younger than SHORT_SENDING_SECONDS: its
+    upload may still be going, whatever the lease says (review round 3, R3-2). An unreadable time counts as young:
+    it fails toward sending nothing."""
+    if status != "unknown" or not isinstance(said, dict) or said.get("last_status") not in SHORT_SENDING:
+        return False
+    try:
+        at = datetime.fromisoformat(str(created_at))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return True
+    return (time.time() if now is None else now) - at.timestamp() < SHORT_SENDING_SECONDS
+
+
+def short_sending_since(rows: list[dict[str, Any]]) -> str | None:
+    """When the newest Short row written before a POST that may still be going was written (short_rows' rows), or
+    None."""
+    return next((str(r.get("created_at") or "unknown") for r in reversed(rows)
+                 if short_still_sending(r.get("status"), r.get("said"), r.get("created_at"))), None)
 
 
 def _status_reason(body: dict[str, Any]) -> str:
@@ -1352,7 +1404,7 @@ class MetaPublisher:
             return {"status": "skipped", "error": str(e)}
         except PublishFailed as e:
             self.db.record_publication(tid, run_id, "youtube-shorts", "failed", {"error": str(e), "request_id": key})
-            return {"status": "failed", "error": str(e)}
+            return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None)}
         except PublishUnknown as e:
             # The key its status is asked by later (recheck_short), its last status and what it said (the ledger's
             # caption once it is confirmed)
@@ -1709,6 +1761,9 @@ class MetaPublisher:
                         return ev
                     ev["probable"] = True
                     ev["notes"].append("Upload-Post's status says YouTube took it but gives no YouTube link")
+        sending = short_sending_since(rows)
+        if sending:   # R3-2: an upload may still be streaming past the lease; Upload-Post may not know it yet
+            ev["running"], ev["sending"] = True, sending
         if not ev["asked"]:
             ev["notes"].append("Upload-Post could not be asked")
             ev["complete"] = False
@@ -1734,7 +1789,7 @@ class MetaPublisher:
             return {"status": "published", "post_urls": ev["found"]["post_urls"], "by": ev["by"]}
         return {"status": "not_found", "asked": ev["asked"], "running": ev["running"], "probable": ev["probable"],
                 "complete": ev["complete"] and ev["asked"], "root_empty": ev["root_empty"],
-                "note": "; ".join(dict.fromkeys(ev["notes"]))}
+                "sending": ev.get("sending"), "note": "; ".join(dict.fromkeys(ev["notes"]))}
 
     def find_short(self, run_id: str) -> dict[str, Any]:
         """The automatic lookup before you are asked (🔎 Check YouTube Short): Upload-Post's upload history and status
@@ -1874,7 +1929,8 @@ class MetaPublisher:
         except PublishFailed as e:
             self.db.record_publication(tid, run_id, SHORT_CHANNEL, "failed",
                                        {"error": str(e), "request_id": new, "retry_of": original})
-            return {"status": "failed", "error": str(e), "how": "retry", "request_id": new}
+            return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
+                    "request_id": new}
         except PublishUnknown as e:
             return {"status": "unknown", "error": str(e), "how": "retry", "request_id": new}
         urls = {k: v for k, v in (res.get("post_urls") or {}).items() if _youtube_url(v)}

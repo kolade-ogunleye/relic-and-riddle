@@ -3037,6 +3037,10 @@ class PipelineCoordinator:
         if out.get("status") == "busy":
             from src.posting_view import short_busy
             return short_busy(out)
+        if out.get("status") == "look_again" and out.get("sending"):   # R3-2: an upload may still be streaming
+            from src.posting_view import short_sending_line
+            return (f"▶️ Nothing was sent: {html.escape(short_sending_line(out['sending']))}. Tap 🔎 Check YouTube "
+                    "Short later; it is never uploaded again while one is being sent.")
         if out.get("status") == "look_again":   # H1: Upload-Post's record stands; nothing was sent
             note = html.escape(str(out.get("note") or "Upload-Post's record says it may be up"))
             return (f"▶️ Nothing was sent: {note}. Look in YouTube Studio again, then tap 🔎 Check YouTube Short; "
@@ -3055,7 +3059,8 @@ class PipelineCoordinator:
         if out.get("status") == "blocked_unlicensed":
             return (f"▶️ YouTube Short {html.escape(str(out.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
-        reason = html.escape(_plain_reason(out.get("error"))[:300])
+        # R3-3: Upload-Post's own words (its message or error field, else its status), never its record dumped
+        reason = html.escape(_plain_reason(out.get("reason") or out.get("error"))[:300])
         if out.get("status") == "failed" and out.get("refused"):   # the retry request itself: nothing was re-sent
             return f"▶️ Nothing was sent: Upload-Post refused the retry ({reason})."
         if out.get("status") == "failed":

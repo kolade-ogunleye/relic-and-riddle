@@ -56,10 +56,17 @@ def db(tmp_path):
 
 
 def headings(db) -> list[str]:
-    """The panel's item headings as an item's own view heads them, in the panel's order (Needs you, then info). The
-    phone layout (2026-12-19) lists the others on one short line each; their heading is what opens."""
-    st = notes.panel_items(db, time.time())
-    return [notes.plain(notes._heading(i, db.run_key)) for i in st["needs"] + st["info"]]
+    """The panel's item headings as the phone shows them, in the panel's order (Needs you, then info): each item's
+    own view drawn (the open item's first line, the pin strip; an info item's page), its first line read. An item of
+    a group is read as its group page's Open shows it (alone: a group's pin adds "(+k)" and its member's kind)."""
+    now = time.time()
+    st = notes.panel_items(db, now)
+    out = []
+    for item in st["needs"] + st["info"]:
+        notes.set_view(db, 1, item["id"], tapped=now, alone=True)
+        out.append(notes.plain(notes.render(db, now, db.run_key)[0]).split("\n", 1)[0])
+    notes.set_view(db, tapped=now)
+    return out
 
 
 def heading_of(db, key) -> str:

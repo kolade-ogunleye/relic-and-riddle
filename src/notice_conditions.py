@@ -405,6 +405,10 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         last = rows.get(c["key"])
         same = last and (last["title"], last["subject"], last["body"], last["run_id"] or "") == (
             c["title"], c["subject"], c["body"], c.get("run") or "")
+        if last and last["state"] == notes.OPEN and (last.get("due_at") or None) != (c.get("due") or None):
+            # H1/L2: its deadline as it stands now, also on a row written before deadlines were kept, and cleared
+            # once the condition has none; nothing else is written, so it neither rings nor moves by its time
+            notes.set_deadline(db, last["id"], c.get("due") or None)
         if last and same and last["state"] == notes.OPEN and _actions(last) != _actions(c):
             # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
             # without ringing and without moving the item up the list

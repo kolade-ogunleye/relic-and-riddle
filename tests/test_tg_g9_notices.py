@@ -178,8 +178,8 @@ def test_qf188_the_header_rule(db):
     assert n.render(db)[0].startswith("🔔 <b>Checks incomplete</b>")
     n.set_checks(db, True)
     assert n.render(db)[0].startswith("🔔 <b>All clear</b>")
-    assert n.needs_header(2, 1, checked="failed") == "🔔 <b>2 need you</b> · 1 of 2 · checks incomplete"
-    assert n.needs_header(2, 1, checked="") == "🔔 <b>2 need you</b> · 1 of 2"
+    assert n.needs_header(2, checked="failed") == "🔔 <b>2 need you</b> · checks incomplete"
+    assert n.needs_header(2, checked="") == "🔔 <b>2 need you</b>"
     n.post(db, n.INFO, "i", "Info", "x")
     assert json.dumps(n.plain(n.render(db)[0])) == json.dumps("🔔 Nothing needs you\n\nℹ️ 1 info")
 

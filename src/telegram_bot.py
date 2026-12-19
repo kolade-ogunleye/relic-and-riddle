@@ -4593,7 +4593,7 @@ class TelegramApprovalBot:
                record_alert: bool = True, silent: bool = False, group: Optional[str] = None,
                section: str | None = None, key: str | None = None, subject: str | None = None,
                run: str | None = None, replace: bool = False, actions: list | None = None,
-               due: float | None = None) -> bool:
+               due: float | None = None, slot: float | None = None) -> bool:
         """Sends an operational message (HTML), optionally with inline buttons (single or multi-row).
         Never raises: alerts must not break a run. `actions` are the clean chat's item-page buttons for a notice
         that had none of its own (design §10.2); the earlier chat ignores them, as it did before.
@@ -4623,7 +4623,7 @@ class TelegramApprovalBot:
             # The clean chat (UI-01): a sender's notice is an item of the pinned notifications panel, never a
             # message of its own. Only the screens a command draws (studio, unrecorded) still send here.
             return self._post_notice(text, buttons, group, section, key, subject, run, replace, record_alert,
-                                     actions, due)
+                                     actions, due, slot)
         if not self.is_configured():
             log.info("Notification (Telegram not configured): %s", text)
             if record_alert and hasattr(self.db, "record_alert"):
@@ -4679,10 +4679,12 @@ class TelegramApprovalBot:
 
     def _post_notice(self, text: str, buttons: list | None, group: str | None, section: str | None,
                      key: str | None, subject: str | None, run: str | None, replace: bool,
-                     record_alert: bool, extra: list | None = None, due: float | None = None) -> bool:
+                     record_alert: bool, extra: list | None = None, due: float | None = None,
+                     slot: float | None = None) -> bool:
         """A sender's message as a notifications-panel item (design §8): Needs you for group "needs" (or a
         notice with actions to take), info for the run log and info groups. Its buttons become the item page's
-        actions, its links lines of the body; `due`, its deadline, orders Needs you. Returns True, never a message
+        actions, its links lines of the body; `due`, its deadline, and `slot`, the booked slot it holds up (L1), order
+        Needs you. Returns True, never a message
         id: nothing was sent."""
         from . import notifications as notes
         text = _MASKER.mask(text)
@@ -4698,7 +4700,7 @@ class TelegramApprovalBot:
                        else notes.NEEDS if actions else notes.INFO)
         try:
             notes.post(self.db, section, key or "", title, body, emoji=emoji, subject=subject or "",
-                       actions=actions, run=run, replace=replace, due_at=due)
+                       actions=actions, run=run, replace=replace, due_at=due, slot_at=slot)
         except Exception as e:  # noqa: BLE001 - alerts must not break a run
             log.warning("Could not record the notice %r: %s", title, e)
             return False
@@ -4975,7 +4977,7 @@ class TelegramApprovalBot:
         dispatch = None
         acting = None
         if action == "np":
-            notes.open_list(self.db, rest, state)
+            answer = notes.open_list(self.db, rest, state)   # a group that no longer is says so (L7)
         elif action == "nall":
             # QF-200: the button names the info it was drawn over (nall:<token>); one drawn before carries none and
             # is a list that changed. A replay never dismisses an item that arrived since.
@@ -5028,6 +5030,10 @@ class TelegramApprovalBot:
                 notes.set_last(self.db, item, "Dismissed", notes.DISMISS)
                 notes.set_view(self.db, **after)
                 answer = "Dismissed"
+            elif verb in (notes.LATER, *notes.LATER_CHOICES) and notes.timed(item, notes.upcoming_slots(self.db)):
+                # H2: an item with a deadline, or that holds up a booked post, stays in Needs you
+                answer = "It has a deadline: it stays in Needs you."
+                notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
             elif verb == notes.LATER:   # how long: a day, a week, or until what it says changes
                 notes.set_view(self.db, 1, item["id"], group=group, choose=item["id"], alone=alone)
             elif verb in notes.LATER_CHOICES:
@@ -5117,7 +5123,7 @@ class TelegramApprovalBot:
         from . import notifications as notes
         from .telegram_ui import with_nav
         text = reply[0] if isinstance(reply, tuple) else str(reply or "")
-        self._answer_callback(cq["id"], notes.clip(" ".join(notes.plain(text).split()), 190) or "Done")
+        self._answer_callback(cq["id"], notes.toast(text) or "Done")   # L6: the decision word, the rule cut first
         screen = command_handler("cimprove", "")
         body, buttons = screen if isinstance(screen, tuple) else (str(screen or ""), [])
         if msg_id and self._is_dashboard(msg_id):

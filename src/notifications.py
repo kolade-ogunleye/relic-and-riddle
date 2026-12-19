@@ -90,6 +90,7 @@ GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ 
               "": "This has been dealt with."}
 RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "full", "superseded", "open", "gone"
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
+REVIEWS_KEY = CONDITION_PREFIX + "reviews"   # reviews waiting: they close, so the item is never parked (H2)
 
 _ready: set = set()
 
@@ -223,15 +224,20 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             kept_section = NEEDS if NEEDS in (item["section"], section) else INFO
             if replace and key.startswith(OUTCOME_PREFIXES):   # an outcome's section is its latest one (QF-198)
                 kept_section = section
-            count = 1 if (replace or replaceable(key)) else int(item["count"]) + 1
-            members = _members(item, replace or replaceable(key))
+            parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
+            # H2: a deadline or a slot it blocks takes an item out of Later at once (it never hides past its time)
+            back = parked and (item.get("parked_sig") != said_sig(kept_section, title, subject, body)
+                               or due_at is not None or slot_at is not None)
+            still = parked and not back
+            # L3: a repeat that says the same while parked is the one item it was, not counted again
+            count = (int(item["count"]) if still else 1 if (replace or replaceable(key)) else int(item["count"]) + 1)
+            members = (json.dumps(item["members"]) if item.get("members") else None) if still else _members(
+                item, replace or replaceable(key))
             push = kept_section == NEEDS and (escalated or not item["pushed_at"]
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)
             if ring is not None:
                 push = kept_section == NEEDS and (ring or escalated)
-            parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
-            back = parked and item.get("parked_sig") != said_sig(kept_section, title, subject, body)
-            if parked and not back:
+            if still:
                 push = False   # still parked: it says what it said when parked, so it stays out of the way
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
                             run_id = COALESCE(?, run_id), count = ?, updated_at = ?, pushed_at = ?,
@@ -586,10 +592,37 @@ OPEN_ONE = "o"             # n:<id>:o: a group's member open alone (its whole te
 LAST_KEY = "notifications-last"
 
 
-def is_parked(item: dict[str, Any], now: float) -> bool:
-    """Whether Later keeps the item out of Needs you now: parked, and its date not reached."""
+def is_parked(item: dict[str, Any], now: float, slots: dict[str, float] | None = None) -> bool:
+    """Whether Later keeps the item out of Needs you now: parked, its date not reached, and nothing makes it timed
+    (H2: an item with a deadline, or one that blocks a booked slot, is never hidden by Later)."""
     until = item.get("parked_until")
-    return until is not None and float(until) > now
+    return until is not None and float(until) > now and not timed(item, slots or {})
+
+
+def blocked_slot(item: dict[str, Any], slots: dict[str, float]) -> float | None:
+    """The booked slot the item holds up: its own (slot_at) or its run's soonest pending post; None."""
+    slot = item.get("slot_at") or slots.get(str(item.get("run_id") or ""))
+    return float(slot) if slot else None
+
+
+def timed(item: dict[str, Any], slots: dict[str, float]) -> bool:
+    """Whether the item has a time it must be seen by: a deadline, a booked slot it blocks, or the reviews
+    condition (whose reviews close). Later is not offered on it, and a parked one comes back (H2)."""
+    return bool(item.get("due_at") or blocked_slot(item, slots)
+                or str(item.get("dedupe_key") or "") == REVIEWS_KEY)
+
+
+def set_deadline(db, item_id: int, due: float | None) -> bool:
+    """An item's deadline as its sender knows it now (None: it has none any more, L2), written only when it differs;
+    its time of writing is left as it was, so nothing moves or rings for it. A deadline takes it out of Later."""
+    ensure(db)
+    with db._conn() as conn:
+        done = conn.execute("UPDATE notifications SET due_at = ?, parked_until = CASE WHEN ? IS NOT NULL THEN NULL "
+                            "ELSE parked_until END, parked_sig = CASE WHEN ? IS NOT NULL THEN NULL ELSE parked_sig "
+                            "END WHERE id = ? AND due_at IS NOT ?", (due, due, due, int(item_id), due)).rowcount
+    if done:
+        bump(db)
+    return bool(done)
 
 
 def park(db, item_id: int, seconds: float | None, now: float | None = None) -> bool:
@@ -692,16 +725,17 @@ def upcoming_slots(db) -> dict[str, float]:
 
 
 def rank(item: dict[str, Any], slots: dict[str, float]) -> tuple:
-    """Needs you's order (ruling 2026-12-19): an item with a deadline first, soonest first; then one that blocks an
-    upcoming post, soonest slot first; then the rest as they first appeared. A write that does not change what is
-    asked (a re-check, a "still true" stamp, the same text again) never moves an item: no time of writing counts."""
-    first = (float(item.get("created_at") or 0), int(item["id"]))
+    """Needs you's order (ruling 2026-12-19, design point 2): an item with a deadline first, soonest first; then one
+    that blocks an upcoming post, soonest slot first; then the rest; newest first within each (by when it first
+    appeared). A write that does not change what is asked (a re-check, a "still true" stamp, the same text again)
+    never moves an item: created_at is never written again, and no other time of writing counts."""
+    newest = (-float(item.get("created_at") or 0), -int(item["id"]))
     if item.get("due_at"):
-        return (0, float(item["due_at"]), *first)
-    slot = item.get("slot_at") or slots.get(str(item.get("run_id") or ""))
+        return (0, float(item["due_at"]), *newest)
+    slot = blocked_slot(item, slots)
     if slot:
-        return (1, float(slot), *first)
-    return (2, 0.0, *first)
+        return (1, slot, *newest)
+    return (2, 0.0, *newest)
 
 
 def group_key(item: dict[str, Any]) -> str:
@@ -838,7 +872,7 @@ class Outcome(str):
         return reply
 
 
-ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due")   # the clean chat's, for say()
+ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due", "slot")   # the clean chat's, for say()
 
 
 def say(send, text: str, **kw: Any) -> Any:
@@ -1036,6 +1070,25 @@ def links_from(buttons: Any) -> list[str]:
 
 
 # ------------------------------------------------------------------ drawing
+TOAST_LIMIT = 200   # Telegram's limit for a callback answer's text
+
+
+def toast(text: str, limit: int = TOAST_LIMIT) -> str:
+    """A reply as a tap's toast within Telegram's limit (L6): the decision's words are kept, and what it quotes (a
+    rule, a subject, in “…” or "…") is cut first, at a word; only past that is the end cut."""
+    said = " ".join(plain(text).split())
+    if len(said) <= limit:
+        return said
+    for quoted in sorted(re.findall(r"“([^”]+)”|\"([^\"]+)\"", said), key=lambda q: -len("".join(q))):
+        inner = "".join(quoted)
+        room = len(inner) - (len(said) - limit) - 1
+        cut = words_within(inner, lambda t, room=room: len(t) <= room) if room > 0 else ""
+        said = said.replace(inner, (cut + "…") if cut else "…", 1)
+        if len(said) <= limit:
+            return said
+    return clip(said, limit)
+
+
 def tg_len(text: str) -> int:
     """Characters as Telegram counts them: after entities, in UTF-16 units."""
     return len(plain(text).encode("utf-16-le")) // 2
@@ -1057,15 +1110,39 @@ def checks(db) -> str:
         return "failed"
 
 
-def needs_header(count: int, position: int = 0, checked: str = "ok") -> str:
-    """The panel's count line (ruling 2026-12-19): "🔔 8 need you · 1 of 8", the open entry's place among the
-    Needs-you entries, or "🔔 Nothing needs you". QF-188: a failed scan says the checks are incomplete beside it."""
-    if count:
-        text = f"🔔 <b>{count} {'needs' if count == 1 else 'need'} you</b>" + (f" · {position} of {count}"
-                                                                              if position else "")
-    else:
-        text = "🔔 Nothing needs you"
+def needs_header(count: int, checked: str = "ok") -> str:
+    """The panel's count line: "🔔 8 need you", the Needs-you ITEMS not parked (the push alert's count, needs_count),
+    or "🔔 Nothing needs you". No position ("1 of 8"): QF-153 (operator, 2026-12-03) took it away, it read as a
+    second count. QF-188: a failed scan says the checks are incomplete beside it."""
+    text = f"🔔 <b>{count} {'needs' if count == 1 else 'need'} you</b>" if count else "🔔 Nothing needs you"
     return text + (" · checks incomplete" if checked == "failed" else "")
+
+
+def due_text(due: float, now: float, short: bool = False) -> str:
+    """A deadline as a list line says it: "closes 07:09" within a day ("closes Sat 07:09" past it, "closed …" once
+    it passed); `short` gives the time alone, for a line with no room for the word."""
+    from .local_time import show
+    at = show(float(due), "%H:%M" if abs(float(due) - now) < 86400 else "%a %H:%M")
+    return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
+
+
+KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review timed out": "timed out",
+              "run failed": "failed", "test run failed": "test failed", "render failed": "failed",
+              "production failed": "failed", "rejected, can be made again": "rejected",
+              "blocked at the release gate": "blocked", "carousel without a slot": "no slot",
+              "carousel held": "held", "photo sets not ready": "photos", "photos not ready": "photos",
+              "run interrupted": "interrupted", "run not started": "not started"}
+
+
+def kind_word(item: dict[str, Any]) -> str:
+    """The item's kind in a word or two for a list line (the mock's "· failed", "· rejected"): the known kinds by
+    their title; any other title as it is, lower-cased, cut at a word to 14 units."""
+    title = " ".join(str(item.get("title") or "").split())
+    known = KIND_WORDS.get(title.casefold())
+    if known:
+        return known
+    low = title[:1].lower() + title[1:]
+    return low if tg_len(low) <= 14 else (words_within(low, lambda t: tg_len(t) <= 14) or low.split(" ")[0])
 
 
 def when(ts: float, now: float) -> str:
@@ -1142,6 +1219,25 @@ def lines_of(body: str) -> str:
     return clip(" ".join(lines[:2]) if lines else "", LINES_LIMIT)
 
 
+def folded_height(text: str) -> int:
+    """phone_lines with each expandable quote closed: at most FOLDED_LINES lines (what the phone shows unopened)."""
+    height, quote = 0, None
+    for raw in str(text or "").split("\n"):
+        if "<blockquote" in raw:
+            quote = 0
+        if not plain(raw).strip() and quote is None:
+            continue
+        lines = max(1, -(-tg_len(raw) // PHONE_COLS))
+        if quote is None:
+            height += lines
+        else:
+            quote += lines
+        if "</blockquote>" in raw and quote is not None:
+            height += min(quote, FOLDED_LINES)
+            quote = None
+    return height + (min(quote, FOLDED_LINES) if quote else 0)
+
+
 def phone_lines(text: str) -> int:
     """The lines a text takes on a phone at the largest text size: PHONE_COLS visible units a line, each of its own
     lines wrapped on its own (a blank line takes none here; the caller counts the gaps it draws)."""
@@ -1164,25 +1260,46 @@ def _fit(room: int, whole: Sequence[str], cut: Sequence[str]) -> str:
     return text.rstrip(" ,;:·(—-")
 
 
-def entry_line(n: int, entry: Sequence[dict[str, Any]]) -> str:
-    """One list line (Also waiting, Info, Later): its number, icon and short name within LIST_LINE visible units,
-    so it never wraps on a phone (grill 5): "subject · title" when both fit, else the subject, else the title, cut
-    at a word. A group (items about one subject) says how many it holds: "Petra · 2 items", or where that would not
-    fit "Claw of Archimedes (2)"."""
+def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None) -> str:
+    """One list line (Also waiting, Info, Later), its number included, within LIST_LINE visible units so it never
+    wraps on a phone (grill 5). The entry's first item (a group's most urgent member) speaks for it: its subject and
+    kind ("Colossi of Memnon · failed", L4) and, when it has a deadline, ⏰ and the time it closes (design point 3,
+    never dropped: the subject is cut first). A group says how many it holds: "(3)"."""
+    now = time.time() if now is None else now
     first = entry[0]
-    lead = f"{n}. " + (f"{first['emoji']} " if first.get("emoji") else "")
-    room = LIST_LINE - tg_len(lead)
+    due = first.get("due_at")
+    icon = "⏰" if due else first.get("emoji") or ""
+    lead = f"{n}. " + (f"{icon} " if icon else "")
+    tail = f" ({len(entry)})" if len(entry) > 1 else ""
+    room = LIST_LINE - tg_len(lead) - tg_len(tail)
     subject, title = " ".join(str(first.get("subject") or "").split()), " ".join(str(first["title"]).split())
-    if len(entry) > 1:
-        tails = (f" · {len(entry)} items", f" ({len(entry)})")
-        tail = next((t for t in tails if tg_len(subject + t) <= room), tails[-1])
-        name = subject if tg_len(subject + tail) <= room else words_within(subject, lambda t: tg_len(t + tail) <= room)
-        text = name + tail if name else _fit(room, [subject], [subject])
+    kind = kind_word(first)
+    if due:   # the deadline, then the kind, then the subject whole, then a group's count (its number opens it)
+        late, short = due_text(due, now), due_text(due, now, short=True)
+        width = LIST_LINE - tg_len(lead)
+        for after in ([f" · {kind} · {late}", f" · {kind} · {short}"], [f" · {kind} · {short}"], [f" · {short}"]):
+            for end in (tail, ""):
+                for rest in after:
+                    if not subject:
+                        if tg_len(rest[3:] + end) <= width:
+                            return html.escape(lead + rest[3:] + end)
+                        continue
+                    if tg_len(subject + rest + end) <= width:
+                        return html.escape(lead + subject + rest + end)
+                    cut = words_within(subject, lambda t, rest=rest, end=end: tg_len(t + rest + end) <= width)
+                    if cut and rest is after[-1]:
+                        return html.escape(lead + cut + rest + end)
+        text = _fit(room, [f"{kind} · {short}", short], [kind])
     elif subject:
-        text = _fit(room, [f"{subject} · {title}", subject], [subject, title])
+        text = _fit(room, [f"{subject} · {kind}", subject], [subject, title])
     else:
         text = _fit(room, [title], [title])
-    return html.escape(lead + text)
+    return html.escape(lead + text + tail)
+
+
+def circled(k: int) -> str:
+    """A group member's number: ① to ⑩, then (11) and on."""
+    return CIRCLED[k - 1] if 1 <= k <= len(CIRCLED) else f"({k})"
 
 
 def arrows(page: int, last: int, callback) -> list[dict[str, str]]:
@@ -1236,21 +1353,29 @@ def is_home(state: dict[str, Any]) -> bool:
             and not state.get("group") and not state.get("choose"))
 
 
-def open_list(db, ref: str, state: dict[str, Any] | None = None) -> None:
-    """A tap on np:<ref>: "i<p>" the info list, "l<p>" the Later list, "g<group>" a group's page, "<p>" a page of
-    Also waiting under the entry open now (the entry stays open)."""
+def open_list(db, ref: str, state: dict[str, Any] | None = None, now: float | None = None) -> str:
+    """A tap on np:<ref>: "i<p>" the info list, "l<p>" the Later list, "g<group>[<p>]" a group's page (its members,
+    GROUP_ROOM a page), "<p>" a page of Also waiting under the entry open now (the entry stays open). Returns the
+    toast: "" as a rule; for a group that no longer is (its members left, L7) it says so and shows the default view,
+    never another entry."""
     state = view(db) if state is None else state
     kind, digits = (ref[:1], ref[1:]) if ref[:1] in ("i", "l", "g") else ("", ref)
     if kind == "g":
-        set_view(db, group=digits)
-        return
+        group, page = digits[:6], digits[6:]
+        ents = panel_items(db, time.time() if now is None else now)["entries"]
+        if not any(len(e) > 1 and group_ref(group_key(e[0])) == group for e in ents):
+            set_view(db)
+            return "That list changed."
+        set_view(db, int(page) if page.isdigit() else 1, group=group)
+        return ""
     page = int(digits) if digits.isdigit() else 1
     if kind:
         set_view(db, page, kind={"i": "info", "l": "later"}[kind])
     elif state.get("list"):
         set_view(db, page)
     else:
-        set_view(db, page, state.get("item"), group=str(state.get("group") or ""))
+        set_view(db, page, state.get("item"), group=str(state.get("group") or ""), alone=bool(state.get("alone")))
+    return ""
 
 
 def _named(db, item: dict[str, Any], seen: dict) -> dict[str, Any]:
@@ -1275,23 +1400,32 @@ def shown_items(db) -> list[dict[str, Any]]:
 
 
 def needs_count(db, now: float | None = None) -> int:
-    """Open Needs-you items not parked by Later (the count that, when it rises, brings the panel back to the top)."""
+    """Open Needs-you items not parked by Later: the panel's "N need you", the push alert's count, and the count that,
+    when it rises, brings the panel back to the top. A timed item (a deadline, a booked slot it blocks, the reviews
+    condition) is never parked (H2)."""
     ensure(db)
     now = time.time() if now is None else now
+    base = ("SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs' AND (parked_until IS NULL "
+            "OR parked_until <= ? OR due_at IS NOT NULL OR slot_at IS NOT NULL OR dedupe_key = ?")
     with db._conn() as conn:
-        return conn.execute("SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs' AND "
-                            "(parked_until IS NULL OR parked_until <= ?)", (now,)).fetchone()[0]
+        try:
+            return conn.execute(base + " OR run_id IN (SELECT run_id FROM scheduled_posts WHERE status IN "
+                                       "('pending', 'waiting') AND due_at IS NOT NULL))",
+                                (now, REVIEWS_KEY)).fetchone()[0]
+        except sqlite3.Error:   # no bookings to read: the slots then do not count
+            return conn.execute(base + ")", (now, REVIEWS_KEY)).fetchone()[0]
 
 
 def panel_items(db, now: float, items: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The open items as the panel sorts them: Needs you in its order (rank) and as entries (groups merged), the
     info items newest first, and the parked ones (Later) soonest back first."""
     items = shown_items(db) if items is None else list(items)
-    later = sorted((i for i in items if is_parked(i, now)), key=lambda i: (float(i["parked_until"]), i["id"]))
     slots = upcoming_slots(db) if any(i["section"] == NEEDS for i in items) else {}
-    needs = sorted((i for i in items if i["section"] == NEEDS and not is_parked(i, now)), key=lambda i: rank(i, slots))
-    info = [i for i in items if i["section"] == INFO and not is_parked(i, now)]
-    return {"needs": needs, "info": info, "later": later, "entries": entries(needs)}
+    later = sorted((i for i in items if is_parked(i, now, slots)), key=lambda i: (float(i["parked_until"]), i["id"]))
+    needs = sorted((i for i in items if i["section"] == NEEDS and not is_parked(i, now, slots)),
+                   key=lambda i: rank(i, slots))
+    info = [i for i in items if i["section"] == INFO and not is_parked(i, now, slots)]
+    return {"needs": needs, "info": info, "later": later, "entries": entries(needs), "slots": slots}
 
 
 def next_view(db, item_id: int, now: float | None = None) -> dict[str, Any]:
@@ -1307,9 +1441,7 @@ def next_view(db, item_id: int, now: float | None = None) -> dict[str, Any]:
             nxt = rest if rest else (ents[k + 1] if k + 1 < len(ents) else ents[k - 1] if k > 0 else None)
             if not nxt:
                 return {}
-            if len(nxt) > 1:
-                return {"group": group_ref(group_key(nxt[0])), "advanced": True}
-            return {"item": nxt[0]["id"], "advanced": True}
+            return {"item": nxt[0]["id"], "advanced": True}   # a group's most urgent member opens, as itself
     info = st["info"]
     for k, item in enumerate(info):
         if item["id"] == int(item_id):
@@ -1343,6 +1475,10 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
         return _info_page(db, st, state, now)
     if state.get("list") == "later" and st["later"]:
         return _later_page(st, now)
+    if state.get("group") and not item_id:
+        entry = next((e for e in st["entries"] if len(e) > 1 and group_ref(group_key(e[0])) == state["group"]), None)
+        if entry:
+            return _group_page(st, entry, state, now, run_key, checked)
     return _needs_view(db, st, state, item_id, now, run_key, checked)
 
 
@@ -1391,9 +1527,11 @@ def _entry_callback(entry: Sequence[dict[str, Any]]) -> str:
     return f"np:g{group_ref(group_key(entry[0]))}" if len(entry) > 1 else f"n:{entry[0]['id']}"
 
 
-def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "") -> list[list[dict[str, str]]]:
+def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "", park: bool = True
+               ) -> list[list[dict[str, str]]]:
     """An item's own buttons: its actions (real verbs only, action_ref-bound), Dismiss (not on a condition, which
-    resolves itself) and Later (a Needs-you item); while its Later asks how long, the choices and ← Back."""
+    resolves itself) and Later (a Needs-you item that is not timed: `park`, H2); while its Later asks how long, the
+    choices and ← Back."""
     from .telegram_ui import label
     ref = f"n:{item['id']}"
     if choose is not None and int(choose) == int(item["id"]):
@@ -1405,7 +1543,7 @@ def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "") -> li
                  for a in item["actions"]]
         if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):
             verbs.append({"text": prefix + "Dismiss", "callback_data": f"{ref}:{DISMISS}"})
-        if item["section"] == NEEDS:
+        if item["section"] == NEEDS and park:
             verbs.append({"text": prefix + "Later", "callback_data": f"{ref}:{LATER}"})
     width = -(-len(verbs) // -(-len(verbs) // 3)) if verbs else 3   # at most 3 a row, the rows as even as they go
     return [verbs[k:k + width] for k in range(0, len(verbs), width)]
@@ -1428,56 +1566,57 @@ def _steps(item: dict[str, Any], part: int, count: int) -> list[dict[str, str]]:
                                       (f"Part {part + 1} ▶", part + 1, part < count)) if offered]
 
 
+def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> str:
+    """The open item's heading, the message's first line (the pin strip leads with it): its emoji, event, subject and
+    run (_heading); its deadline when that fits beside them whole; and "(+k)" when k more items share its subject.
+    The heading of a group's member keeps the deadline first, its subject cut to make room (M1)."""
+    extra = f" (+{more})" if more else ""
+    due = item.get("due_at")
+    tail = f" · {due_text(due, now)}" if due else ""
+    full = _heading(item, run_key, HEADING_ROOM - tg_len(extra))
+    if tail and tg_len(full + tail + extra) <= HEADING_ROOM:
+        return full + html.escape(tail) + extra
+    if tail and more:   # a group's pin: its subject, its member's kind and deadline ("Derinkuyu · review · closes …")
+        lead = (item["emoji"] + " ") if item.get("emoji") else ""
+        end = f" · {kind_word(item)}{tail}{extra}"
+        subject = " ".join(str(item.get("subject") or "").split())
+        name = subject if tg_len(lead + subject + end) <= HEADING_ROOM else words_within(
+            subject, lambda t: tg_len(lead + t + end) <= HEADING_ROOM, least=1)
+        if name:
+            return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
+        return _heading(item, run_key, HEADING_ROOM - tg_len(tail + extra)) + html.escape(tail) + extra
+    return full + extra
+
+
 def _needs_view(db, st, state, item_id, now, run_key, checked):
-    """The default view: the open entry first (its heading is the message's first line, so the pin strip leads with
-    it), the count line, its body and buttons; then Also waiting, one line and one number button per other entry
-    (◀ ▶ past ARROWS_PAST entries); then the last action, info and Later, folded."""
+    """The default view: one Needs-you item open (by default the most urgent; a group's most urgent member speaks for
+    its group), its heading first (the pin strip), the count line, its body and its own buttons, and "📂 All k" when
+    others share its subject; then Also waiting, one line and one number button per other entry (◀ ▶ past ARROWS_PAST
+    entries); then the last action, info and Later, folded. The open entry is the one not listed."""
     lines, tail = _footer(db, st, now)
     ents = st["entries"]
     if not ents:
         return _quiet(st, lines, tail, checked)
-    at = 0
-    if state.get("group") and not (state.get("alone") and item_id):
-        at = next((k for k, e in enumerate(ents) if len(e) > 1 and group_ref(group_key(e[0])) == state["group"]), 0)
-    elif item_id:
-        at = next((k for k, e in enumerate(ents) if any(i["id"] == int(item_id) for i in e)), 0)
+    at = next((k for k, e in enumerate(ents) if any(i["id"] == int(item_id) for i in e)), 0) if item_id else 0
     entry, choose = ents[at], state.get("choose")
-    head = needs_header(len(ents), at + 1, checked)
-    back = []
-    if len(entry) > 1 and state.get("alone") and item_id:   # one member of a group, by itself
-        entry = [i for i in entry if i["id"] == int(item_id)] or entry
-        back = [{"text": "← Group", "callback_data": f"np:g{group_ref(group_key(entry[0]))}"}]
-    if len(entry) > 1:
-        first = entry[0]
-        lead = (html.escape(first["emoji"]) + " ") if first.get("emoji") else ""
-        count_ = f" · {len(entry)} items"
-        name = str(first.get("subject") or "")   # the pin strip's line: a subject is capped as a heading is
-        name = words_within(name, lambda t: tg_len(lead + t + count_) <= HEADING_ROOM) or clip(name, HEADING_ROOM)
-        top = f"{lead}<b>{html.escape(name)}</b>{count_}\n{head}"
-        blocks, rows = [], []
-        for m, member in enumerate(entry[:len(CIRCLED)]):
-            short = clip(lines_of(member.get("body", "")), PHONE_COLS * 2)
-            note_ = f"⚠️ <i>Not done: {html.escape(member['note'])}</i>" if member.get("note") else ""
-            heading = _heading({**member, "subject": "", "run_id": None, "place": ""}, run_key)
-            blocks.append("\n".join(x for x in (f"{CIRCLED[m]} {heading}", note_, html.escape(short)) if x))
-            rows += _item_rows(member, choose, CIRCLED[m] + " ")
-        # each member's whole text (a group shows two lines of each): opened by itself, its parts with it
-        rows.append([{"text": f"{CIRCLED[m]} Open", "callback_data": f"n:{member['id']}:{OPEN_ONE}"}
-                     for m, member in enumerate(entry[:len(CIRCLED)])])
-        parts = [top, "\n".join(blocks)]
-    else:
-        item = entry[0]
-        block, part, count = _open_item(item, int(state.get("part") or 1) if item_id else 1, now, run_key)
-        parts = [_heading(item, run_key) + "\n" + head, block]   # the pin strip's line: a capped heading
-        steps = _steps(item, part, count)
-        rows = _item_rows(item, choose) + ([steps] if steps else []) + ([back] if back else [])
+    item = next((i for i in entry if item_id and i["id"] == int(item_id)), entry[0])
+    head = needs_header(len(st["needs"]), checked)
+    block, part, count = _open_item(item, int(state.get("part") or 1) if item_id else 1, now, run_key)
+    more = 0 if state.get("alone") else len(entry) - 1   # opened alone from its group's page: ← Group says it
+    parts = [open_heading(item, run_key, now, more) + "\n" + head, block]
+    steps = _steps(item, part, count)
+    rows = _item_rows(item, choose, park=not timed(item, st["slots"])) + ([steps] if steps else [])
+    if len(entry) > 1:   # the others about its subject: their page, one line each (M2)
+        ref = group_ref(group_key(item))
+        label = "← Group" if state.get("alone") else f"📂 All {len(entry)}"
+        rows.append([{"text": label, "callback_data": f"np:g{ref}"}])
     others = [(k + 1, e) for k, e in enumerate(ents) if k != at]
     last = max(1, -(-len(others) // LIST_ROOM))
     page = min(max(1, int(state.get("page") or 1)), last)
     shown = others[(page - 1) * LIST_ROOM:page * LIST_ROOM]
     if shown:
         parts.append("<b>Also waiting</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n"
-                     + "\n".join(entry_line(n, e) for n, e in shown))
+                     + "\n".join(entry_line(n, e, now) for n, e in shown))
         rows.append([{"text": str(n), "callback_data": _entry_callback(e)} for n, e in shown])
     if len(ents) > ARROWS_PAST:
         pager = arrows(page, last, lambda p: f"np:{p}")
@@ -1488,6 +1627,47 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
     if tail:
         rows.append(tail)
     return "\n\n".join(parts), rows
+
+
+def member_line(k: int, item: dict[str, Any], now: float, run_key=None) -> str:
+    """A group member's line on its group's page (members share the subject, so the line says the rest): its number,
+    icon, event and run, or kind and deadline, within LIST_LINE units."""
+    due = item.get("due_at")
+    lead = f"{circled(k)} " + ("⏰ " if due else f"{item['emoji']} " if item.get("emoji") else "")
+    room = LIST_LINE - tg_len(lead)
+    title, kind = " ".join(str(item["title"]).split()), kind_word(item)
+    run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
+    if due:
+        whole = [f"{title} · {due_text(due, now)}", f"{kind} · {due_text(due, now)}", f"{kind} · "
+                 f"{due_text(due, now, short=True)}"]
+    else:
+        whole = [f"{title} · {run}" if run else title, f"{kind} · {run}" if run else kind, title, kind]
+    return html.escape(lead + _fit(room, whole, [title, kind]))
+
+
+GROUP_ROOM = 5   # a group page's members a page (M2: the page fits one phone screen, every member its own Open)
+
+
+def _group_page(st, entry, state, now, run_key, checked):
+    """A group's page (a merged Also waiting line, or 📂 All k): the members about one subject, most urgent first,
+    one line each with its own Open (4 a row), GROUP_ROOM a page with ◀ ▶; no member is ever left without its button.
+    Each Open shows that member by itself, with its own buttons and ← Group."""
+    first, ref = entry[0], group_ref(group_key(entry[0]))
+    last = max(1, -(-len(entry) // GROUP_ROOM))
+    page = min(max(1, int(state.get("page") or 1)), last)
+    shown = list(enumerate(entry, 1))[(page - 1) * GROUP_ROOM:page * GROUP_ROOM]
+    count_ = f" · {len(entry)} items" + (f" · {page} of {last}" if last > 1 else "")
+    name = str(first.get("subject") or "")
+    name = words_within(name, lambda t: tg_len("📂 " + t + count_) <= HEADING_ROOM) or clip(name, 30)
+    text = (f"📂 <b>{html.escape(name)}</b>{count_}\n{needs_header(len(st['needs']), checked)}\n\n"
+            + "\n".join(member_line(k, i, now, run_key) for k, i in shown))
+    opens = [{"text": f"{circled(k)} Open", "callback_data": f"n:{i['id']}:{OPEN_ONE}"} for k, i in shown]
+    rows = [opens[k:k + 4] for k in range(0, len(opens), 4)]
+    pager = arrows(page, last, lambda p: f"np:g{ref}{p}")
+    if pager:
+        rows.append(pager)
+    rows.append([{"text": "← Back", "callback_data": "np:1"}])
+    return text, rows
 
 
 def _quiet(st, lines, tail, checked):
@@ -1504,7 +1684,7 @@ def _quiet(st, lines, tail, checked):
     if stopped:   # the pin strip leads with it when nothing needs you
         lines = [ln for ln in lines if ln != _heading(stopped)]
     lead = (_heading(stopped) + "\n") if stopped else ""
-    return lead + needs_header(0, 0, checked) + ("\n\n" + "\n".join(lines) if lines else ""), ([tail] if tail else [])
+    return lead + needs_header(0, checked) + ("\n\n" + "\n".join(lines) if lines else ""), ([tail] if tail else [])
 
 
 def _number_rows(numbered: Sequence[tuple[int, str]], label_of=str) -> list[list[dict[str, str]]]:
@@ -1521,7 +1701,7 @@ def _info_page(db, st, state, now):
     start = (page - 1) * INFO_ROOM
     shown = list(enumerate(info[start:start + INFO_ROOM], start + 1))
     text = (f"ℹ️ <b>{len(info)} info</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n\n"
-            + "\n".join(entry_line(n, [i]) for n, i in shown))
+            + "\n".join(entry_line(n, [i], now) for n, i in shown))
     rows = _number_rows([(n, f"n:{i['id']}") for n, i in shown])
     pager = arrows(page, last, lambda p: f"np:i{p}")
     if pager:
@@ -1558,9 +1738,9 @@ def _later_page(st, now):
     for n, item in enumerate(later, 1):
         until = float(item["parked_until"])
         back = "until it changes" if until >= FOREVER else f"until {show(until, '%a %H:%M')} or a change"
-        lines.append(entry_line(n, [item]) + f"\n<i>   {html.escape(back)}</i>")
+        lines.append(entry_line(n, [item], now) + f"\n<i>   {html.escape(back)}</i>")
     text = (f"⏸ <b>{len(later)} later</b>\n<i>Each comes back by itself when what it says changes, or at its "
-            "time.</i>\n\n" + "\n".join(lines))
+            "time; a repeat of the same stays here, counted once.</i>\n\n" + "\n".join(lines))
     rows = _number_rows([(n, f"n:{i['id']}:{BRING_BACK}") for n, i in enumerate(later, 1)], lambda n: f"↩️ {n}")
     return text, rows + [[{"text": "← Back", "callback_data": "np:1"}]]
 
@@ -1620,7 +1800,12 @@ def _item_body(body: str, part: int = 1, open_lines: int | None = None) -> tuple
     body = (body or "").strip()
     if not body:
         return "", 1
-    short = phone_lines(body) <= open_lines if open_lines else tg_len(body) <= PLAIN_BODY
+    if open_lines and "<blockquote" in body and folded_height(body) > open_lines:
+        # M3: a body with its own quote keeps to the open lines too: its quote's tags go (never nested), its lines
+        # are then shown as any long body's, the first above one folded quote of the rest
+        body = re.sub(r"</?blockquote[^>]*>", "\n", body)
+        body = "\n".join(ln for ln in body.splitlines() if ln.strip())
+    short = folded_height(body) <= open_lines if open_lines else tg_len(body) <= PLAIN_BODY
     room = max(PHONE_COLS, (open_lines - FOLDED_LINES) * PHONE_COLS) if open_lines else LINES_LIMIT
     if short or "<blockquote" in body:
         chunks = split(body, BODY_ROOM)

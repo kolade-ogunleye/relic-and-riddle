@@ -91,16 +91,41 @@ def drawn(bot, chat):
     return notes().plain(message["text"]), [b["text"] for row in keyboard for b in row]
 
 
+_OPENS = re.compile(r"^(n:\d+|n:\d+:o|np:g\w+|np:i\d+|np:\d+)$")   # buttons that open a view, never an action
+
+
+def press(bot, chat, data):
+    """A tap on the drawn panel's button through the bot's own tap path; the chat's panel as it reads after it."""
+    from src.telegram_layout import slot_message
+    mid = slot_message(bot.db, "notifications")
+    bot._notifications_tap({"id": f"g{data}", "from": {"id": 7}, "data": data,
+                            "message": {"message_id": mid, "chat": {"id": 100}}}, None)
+    message = chat.messages[mid]
+    keyboard = json.loads(message.get("reply_markup") or "{}").get("inline_keyboard") or []
+    return notes().plain(message["text"]), [b["callback_data"] for row in keyboard for b in row]
+
+
 def drawn_all(bot, chat):
-    """The same, and every other open item's own view as a tap on its number shows it: the phone layout
-    (2026-12-19) opens one item and folds info to one line, so what stays in the panel is read item by item."""
-    n = notes()
+    """What the chat shows, all of it: the renderer's next round (as drawn), then every view its buttons open (Also
+    waiting's numbers and pages, a group's page and each member's Open, the info list and each info item), each read
+    from the chat after a tap on the drawn button. The phone layout (2026-12-19) opens one item and folds info, so the
+    panel's whole content is what these taps reach; the view goes home after."""
+    from src.telegram_layout import slot_message
     text, buttons = drawn(bot, chat)
-    for item in n.open_items(bot.db):
-        n.set_view(bot.db, 1, item["id"], 1, tapped=bot.layout.clock())
-        text += "\n" + n.plain(n.render(bot.db, bot.layout.clock())[0])
-    n.set_view(bot.db, tapped=bot.layout.clock())
-    return text, buttons
+    message = chat.messages[slot_message(bot.db, "notifications")]
+    keyboard = json.loads(message.get("reply_markup") or "{}").get("inline_keyboard") or []
+    queue, seen, shown = [b["callback_data"] for row in keyboard for b in row], set(), [text]
+    while queue and len(seen) < 200:
+        data = queue.pop(0)
+        if data in seen or not _OPENS.match(data):
+            continue
+        seen.add(data)
+        said, more = press(bot, chat, data)
+        shown.append(said)
+        queue += more
+    notes().set_view(bot.db, tapped=bot.layout.clock())
+    bot.layout.redraw()
+    return "\n".join(shown), buttons
 
 
 def item_page(bot, chat, key):
@@ -400,7 +425,8 @@ def test_fifty_items_every_number_opens_its_own_item(db, monkeypatch):
             ui01a.tap(bot, button["callback_data"])
             opened = fake.messages[101]["text"]
             assert opened.startswith(f"❌ <b>{item['title']}</b>")              # its button opens that item
-            assert f"· {button['text']} of 20" in n.plain(opened)
+            assert "🔔 20 need you\n" in n.plain(opened) and " of 20" not in n.plain(opened)   # no position (QF-153)
+            assert f"\n{button['text']}. " not in n.plain(opened)                  # the open one is not listed
             seen.append(item["id"])
             ui01a.tap(bot, "np:1")                                             # the default view again
     for number in range(1, -(-30 // n.INFO_ROOM) + 1):
@@ -740,13 +766,20 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
                 continue                                    # its Undo still works (and one round to take it away)
             limit = (12 if key == "service-state" else 24) * HOUR
             assert age < limit + step, (key, age / HOUR)
-        drawn = chat.messages[slot_message(db, "notifications")]["text"]
-        shown = [ln for ln in drawn.splitlines() if "checked" in n.plain(ln)]   # the open one's, if a condition
-        # each condition's own line, as its view (a tap on its number) shows it: the phone layout opens one item
-        checked = shown + [n.checked_line(i, clock.at) for i in n.open_items(db) if i["dedupe_key"].startswith("cond:")]
-        assert len(checked) - len(shown) == 2, (k, checked)
-        assert all("still true · checked" in n.plain(ln) for ln in checked), (k, checked)
-        assert all(clock.at - 120 <= s <= clock.at for ln in checked for s in stamps(ln)), (k, checked)
+        # each condition's line as the chat shows it: the panel as drawn (the open one), then each other condition
+        # opened by a tap on its drawn button (the phone layout opens one item; info is on its list), then home
+        mid = slot_message(db, "notifications")
+        drawn = chat.messages[mid]["text"]
+        checked = [ln for ln in drawn.splitlines() if "checked" in n.plain(ln)]
+        for item in n.open_items(db):
+            if item["dedupe_key"].startswith("cond:") and f"<b>{item['title']}</b>" not in drawn.split("\n")[0]:
+                press(bot, chat, f"n:{item['id']}")
+                checked += [ln for ln in chat.messages[mid]["text"].splitlines() if "checked" in n.plain(ln)]
+        n.set_view(db, tapped=clock.at)
+        bot.layout.redraw()
+        if k > 1:   # a brand-new condition says when it was raised until its first re-check (point 4)
+            assert len(checked) == 2 and all("still true · checked" in n.plain(ln) for ln in checked), (k, checked)
+            assert all(clock.at - 120 <= s <= clock.at for ln in checked for s in stamps(ln)), (k, checked)
     assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest", "job:2"}
     assert left_at["service-state"] == pytest.approx(12, abs=0.2)
     for key in ("job:1", "old-messages", "rejected:r9"):
@@ -835,6 +868,8 @@ def test_bot_stopped_stays_until_the_bot_is_back_whoever_draws_the_panel(db, mon
     for hours in (13, 30):
         clock.at = T0 + hours * HOUR
         n.post(db, n.INFO, f"job:{hours}", "Fetching images done", "12 images.", emoji="🧰")   # another process
+        default, _buttons = drawn(bot, chat)
+        assert default.startswith("⏸️ Bot stopped"), hours                  # the pin strip says it, unfolded
         text, _buttons = drawn_all(bot, chat)
         assert "Bot stopped" in text and "Buttons work again when it is back" in text, hours
     bot.layout.repost.back(None)
@@ -910,7 +945,8 @@ def test_the_check_time_alone_is_drawn_every_five_minutes_and_any_change_at_once
             clock.at += every
             bot.layout.tick()
             yield chat.messages[mid]["text"]
-    list(rounds(24))   # a brand-new condition says when it was raised; the first re-check (20 s) says "still true"
+    warm = [n.plain(t) for t in rounds(24)]   # a brand-new condition says when it was raised; after the first
+    assert "still true · checked" in warm[-1]   # re-check (20 s) the chat says "still true"
     before = len(edits())
     for text in rounds(30 * 60, every=4):
         line = next((ln for ln in text.splitlines() if "checked" in n.plain(ln)), "")
@@ -929,6 +965,8 @@ def test_the_check_time_alone_is_drawn_every_five_minutes_and_any_change_at_once
     before = len(edits())
     n.post(db, n.NEEDS, "post-failed:1", "Publish failed", "The upload was refused.", emoji="❌")
     assert "Publish failed" in n.plain(list(rounds(3))[-1]) and len(edits()) == before + 1
+    # newest first, it opens on top: dismissed with its drawn button, the condition is the open item again
+    press(bot, chat, f"n:{n.open_item(db, 'post-failed:1')['id']}:x")
     held[0] = dict(a_condition(), title="Topic queue is empty again", count=2)
     assert "Topic queue is empty again" in n.plain(list(rounds(23))[-1])    # within one check round (20 s)
     # a check that stops: "still true" goes within the two minutes a check counts for, with the last real check

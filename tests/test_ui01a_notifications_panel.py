@@ -93,16 +93,16 @@ def post_many(db, needs=0, info=0, t0=1_000_000.0):
 
 
 # ------------------------------------------------------------------ the header and the empty state
-# The phone layout (ruling 2026-12-19) replaced the list pages: the header counts Needs you and says which is open;
-# info is folded to its own line (tests/test_r3_panel_phone_2026_12_19.py has the layout's own tests).
-@pytest.mark.parametrize("needs, position, expected", [
-    (0, 0, "🔔 Nothing needs you"),
-    (1, 1, "🔔 <b>1 needs you</b> · 1 of 1"),
-    (2, 1, "🔔 <b>2 need you</b> · 1 of 2"),
-    (8, 3, "🔔 <b>8 need you</b> · 3 of 8"),
+# The phone layout (ruling 2026-12-19) replaced the list pages: the header counts the Needs-you items, with no
+# position (QF-153); info is folded to its own line (tests/test_r3_panel_phone_2026_12_19.py has the layout's tests).
+@pytest.mark.parametrize("needs, expected", [
+    (0, "🔔 Nothing needs you"),
+    (1, "🔔 <b>1 needs you</b>"),
+    (2, "🔔 <b>2 need you</b>"),
+    (8, "🔔 <b>8 need you</b>"),
 ])
-def test_the_header_counts_with_the_verb_agreeing(needs, position, expected):
-    assert notes().needs_header(needs, position) == expected
+def test_the_header_counts_with_the_verb_agreeing(needs, expected):
+    assert notes().needs_header(needs) == expected
 
 
 def test_the_empty_state_says_what_will_happen_and_has_no_keyboard(db):
@@ -123,22 +123,29 @@ def test_needs_you_opens_first_and_info_is_one_line(db, needs, info):
     plain = n.plain(text)
     assert f"ℹ️ {info} info" in plain and "Info 0" not in plain     # info never listed in the default view
     if needs:
-        assert plain.startswith("❌ Needs 0")                          # the first seen opens first
+        assert plain.startswith(f"❌ Needs {needs - 1}\n")              # newest first (design point 2)
         assert f"🔔 {needs} need" in plain
+        listed = [ln.split(" ", 2)[2] for ln in plain.splitlines() if re.match(r"\d+\. ❌ Needs", ln)]
+        assert listed == [f"Needs {k}" for k in range(needs - 2, -1, -1)][:notes().LIST_ROOM]   # then the next newest
     else:
         assert plain.startswith("🔔 Nothing needs you")
     assert len(text) <= n.TEXT_LIMIT
 
 
 def test_a_long_body_never_passes_the_message_limit(db):
+    """L8: the limit Telegram enforces is the parsed text's length (entities taken out, UTF-16 units), so that is
+    what is measured, with Telegram's own parse rules (tg_g10's telegram_parse: an unparsable text fails too)."""
+    from test_tg_g10_delivery import telegram_parse, units
     n = notes()
-    long_body = "Word " * 1200
+    long_body = "Word & <b>bold</b> 🖼 " * 400
     for k in range(9):
         n.post(db, n.NEEDS, f"long{k}", f"Long item {k}", long_body, now=1_000_000.0 + k)
     for p in range(1, 3):
-        n.set_view(db, p)
-        text, _ = n.render(db, now=2_000_000.0)
-        assert len(text) <= n.TEXT_LIMIT
+        for item in (None, n.open_items(db)[3]["id"]):
+            n.set_view(db, p, item)
+            text, _ = n.render(db, now=2_000_000.0)
+            shown, _ = telegram_parse(text)
+            assert units(shown) <= 4096 and units(shown) == n.tg_len(text)
 
 
 @pytest.mark.parametrize("last", range(1, 6))
@@ -153,7 +160,7 @@ def test_the_default_keyboard_is_the_items_own_the_numbers_and_info(db):
     post_many(db, needs=2, info=14)
     n = notes()
     text, rows = n.render(db, now=2_000_000.0)
-    top = n.open_items(db)[1]   # Needs 0, first seen
+    top = next(i for i in n.open_items(db) if i["title"] == "Needs 1")   # the newest Needs you opens
     assert [b["text"] for b in rows[0]] == ["Dismiss", "Later"]
     assert rows[0][0]["callback_data"] == f"n:{top['id']}:x"
     assert [b["text"] for b in rows[1]] == ["2"] and rows[1][0]["callback_data"].startswith("n:")
@@ -169,12 +176,12 @@ def test_needs_you_only_has_no_info_button(db):
 
 def test_an_also_waiting_line_is_its_icon_and_short_name(db):
     n = notes()
-    n.post(db, n.NEEDS, "a", "First", "x", now=999_000.0)
+    n.post(db, n.NEEDS, "a", "First", "x", now=1_000_030.0)   # the newest: open
     n.post(db, n.NEEDS, "fail:r1", "Render failed", "Stopped at the voiceover. Nothing was posted.\n"
            "Re-render keeps the script and voiceover.\nA third line stays on the item page.",
            emoji="❌", subject="Göbekli Tepe", now=1_000_000.0)
     text, _ = n.render(db, now=1_000_060.0)
-    assert "\n2. ❌ Göbekli Tepe\n" in text + "\n"
+    assert "\n2. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
     assert "voiceover" not in text
 
 
@@ -185,7 +192,7 @@ def test_the_open_item_has_its_actions_dismiss_and_later(db):
            actions=[{"text": "Resend for review", "callback_data": "resend:4"}], now=1_000_000.0)
     item = n.open_items(db)[0]
     text, rows = n.render(db, now=1_000_010.0)
-    assert text.startswith("⏰ <b>Review timed out</b>\n🔔 <b>1 needs you</b> · 1 of 1\n\nNothing was posted")
+    assert text.startswith("⏰ <b>Review timed out</b>\n🔔 <b>1 needs you</b>\n\nNothing was posted")
     assert [b["text"] for b in rows[0]] == ["Resend for review", "Dismiss", "Later"]
     ref = n.action_ref({"callback_data": "resend:4"})
     assert rows[0][0]["callback_data"] == f"n:{item['id']}:{ref}" and rows[0][1]["callback_data"] == f"n:{item['id']}:x"
@@ -440,7 +447,7 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     first = n.open_items(db)[0]
     tap(bot, f"n:{first['id']}")
     # the phone layout (2026-12-19): the open item leads, its count line under it
-    assert fake.messages[101]["text"].startswith(f"❌ <b>{first['title']}</b>\n🔔 <b>1 needs you</b> · 1 of 1")
+    assert fake.messages[101]["text"].startswith(f"❌ <b>{first['title']}</b>\n🔔 <b>1 needs you</b>\n")
     tap(bot, f"n:{first['id']}:x")
     assert n.get(db, first["id"])["state"] == "dismissed"
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]

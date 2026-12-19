@@ -1,6 +1,6 @@
 """QF-153 (operator-approved, 2026-12-03): the notifications panel's item page, as the phone layout keeps it
-(ruling 2026-12-19: Needs you opens in the panel's default view, with its own "k of N" count; an info item opens its
-own page from the info list).
+(ruling 2026-12-19: Needs you opens in the panel's default view, still with no position count; an info item opens
+its own page from the info list).
 
 A. No position line ("Info · N of M") on an info item's page: it read as a second count, and nothing on the page acted
    on it. The page is the item's heading, a blank line, then its body.
@@ -154,3 +154,56 @@ def test_dismissing_an_info_item_opens_the_next_one(db, monkeypatch):
     assert text.startswith(n._heading(c, None, n.NOTE_LIMIT)) and "Dismissed Info 1 · Undo" in n.plain(text)
     tap(bot, f"n:{c['id']}:x")                     # the last one: the one before it
     assert fake.messages[101]["text"].startswith(n._heading(a, None, n.NOTE_LIMIT))
+
+
+# ------------------------------------------------------------------ S3-1: the list changed while an item was open
+def needs_post(db, count, t0=T0):
+    n = notes()
+    return [n.post(db, n.NEEDS, f"n{k}", f"Needs {k}", "Something to act on.", emoji="❌",
+                   actions=[{"text": "Try again", "callback_data": f"retry:r{k}"}], now=t0 + k)["id"]
+            for k in range(count)]
+
+
+def test_the_list_changed_while_open_dismiss_lands_on_the_item_shown_and_the_next_follows_the_list_now(
+        db, monkeypatch):
+    """Opened as entry 3 (Needs 1 of Needs 3..0, newest first); two newer items arrive and the panel is drawn again
+    with them: Dismiss closes the item drawn (never the one now at its old place) and the next entry in the order as
+    it stands at the tap opens (Needs 0), with its Undo line. A replayed Dismiss changes nothing."""
+    bot, fake = make_bot(db, monkeypatch)
+    n = notes()
+    ids = needs_post(db, 4)
+    bot.layout.ensure()
+    tap(bot, f"n:{ids[1]}")
+    assert fake.messages[101]["text"].startswith("❌ <b>Needs 1</b>")
+    for k in range(2):
+        n.post(db, n.NEEDS, f"new{k}", f"New {k}", "Something else.", emoji="❌", now=T0 + 500 + k)
+    bot.layout.redraw()
+    drawn = fake.messages[101]["text"]
+    assert drawn.startswith("❌ <b>Needs 1</b>") and "New 1" in n.plain(drawn)   # still open, the list grew
+    tap(bot, f"n:{ids[1]}:x")
+    assert n.get(db, ids[1])["state"] == n.DISMISSED
+    assert all(n.get(db, i)["state"] == n.OPEN for i in ids if i != ids[1])
+    text = fake.messages[101]["text"]
+    assert text.startswith("❌ <b>Needs 0</b>") and "Dismissed Needs 1 · Undo" in n.plain(text)
+    tap(bot, f"n:{ids[1]}:x")                                     # the replay of the drawn Dismiss
+    assert n.get(db, ids[0])["state"] == n.OPEN
+
+
+def test_the_list_changed_while_open_a_done_action_closes_the_item_shown_and_advances(db, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    n = notes()
+    ids = needs_post(db, 3)
+    bot.layout.ensure()
+    oldest = n.get(db, ids[0])
+    tap(bot, f"n:{oldest['id']}")
+    for k in range(3):                                             # three newer ones: it is now the last entry
+        n.post(db, n.NEEDS, f"new{k}", f"New {k}", "Something else.", emoji="❌", now=T0 + 500 + k)
+    bot.layout.redraw()
+    monkeypatch.setattr(bot, "_dispatch_in_dashboard", lambda *a, **k: None)
+    monkeypatch.setattr(bot, "_item_action_done", lambda kind, target: True)
+    tap(bot, f"n:{oldest['id']}:{n.action_ref(oldest['actions'][0])}", lambda *a: "")
+    assert n.get(db, oldest["id"])["state"] == n.HANDLED
+    assert sum(n.get(db, i)["state"] == n.OPEN for i in ids) == 2
+    text = fake.messages[101]["text"]
+    assert text.startswith("❌ <b>Needs 1</b>")                    # the entry before it (it was the last)
+    assert "🔔 <b>5 need you</b>" in text

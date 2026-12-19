@@ -1722,6 +1722,19 @@ class MetaPublisher:
         except Exception as e:  # noqa: BLE001 - the raising action's own error is the one that matters
             log.warning("The Short row %s could not be marked ended: %s", row, e)
 
+    @contextlib.contextmanager
+    def _until_answered(self, row: int):
+        """Around a POST and the bookkeeping after its answer (review rounds 5 and 6, R6-1): any error there, the
+        database's included, marks the row written before the POST "ended" (an attempt of unknown outcome at once,
+        never one still being sent while its process lives on), logs it and raises it."""
+        try:
+            yield
+        except BaseException as e:
+            log.warning("A Short action raised (%s: %s); the row %s written before its POST, if still there, stays as "
+                        "an attempt of unknown outcome.", type(e).__name__, e, row)
+            self._short_ended(row)
+            raise
+
     def _short_answered(self, row: int) -> None:
         """The POST answered: its outcome is recorded in its own words (or nothing was sent), so the row written
         before it goes."""
@@ -1980,24 +1993,23 @@ class MetaPublisher:
                 sending = self._short_sending(tid, run_id, {
                     "error": "retry being sent", "request_id": original, "last_status": "retry being sent",
                     "caption": caption})
-                try:
-                    retry = uploader.retry_request(original)
-                except PublishFailed as e:   # refused: nothing was re-sent
-                    self._short_answered(sending)
-                    return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
-                            "request_id": original, "refused": True}
-                except PublishUnknown as e:   # a retry may have started: its outcome is asked by the original
-                    self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
-                        "error": str(e), "request_id": original, "retry_unanswered": True, "caption": caption})
-                    self._short_answered(sending)
-                    return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
-                            "request_id": original}
-                except BaseException:   # the action ends unanswered: its row stays, an attempt of unknown outcome
-                    self._short_ended(sending)
-                    raise
-                if retry["outcome"] == "retrying":   # its own row first, then the one written before the POST goes
-                    return self._short_wait(envelope, uploader, retry["request_id"], original, caption, gate, sending)
-                self._short_answered(sending)   # nothing was re-sent; nothing more is recorded (H1)
+                with self._until_answered(sending):   # the POST and its bookkeeping (review round 6, R6-1)
+                    try:
+                        retry = uploader.retry_request(original)
+                    except PublishFailed as e:   # refused: nothing was re-sent
+                        self._short_answered(sending)
+                        return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None),
+                                "how": "retry", "request_id": original, "refused": True}
+                    except PublishUnknown as e:   # a retry may have started: its outcome is asked by the original
+                        self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
+                            "error": str(e), "request_id": original, "retry_unanswered": True, "caption": caption})
+                        self._short_answered(sending)
+                        return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None),
+                                "how": "retry", "request_id": original}
+                    if retry["outcome"] == "retrying":   # its own row first, then the one written before the POST
+                        return self._short_wait(envelope, uploader, retry["request_id"], original, caption, gate,
+                                                sending)
+                    self._short_answered(sending)   # nothing was re-sent; nothing more is recorded (H1)
                 if retry["outcome"] != "not_found":   # H1: Upload-Post holds a result for it: look again
                     named = (retry.get("published_in") or {}).get("youtube")
                     why = {"nothing_to_retry": "Upload-Post says nothing failed to retry"
@@ -2012,12 +2024,9 @@ class MetaPublisher:
             sending = self._short_sending(tid, run_id, {
                 "error": "upload being sent", "request_id": key, "last_status": "upload being sent",
                 "caption": caption})
-            try:
+            with self._until_answered(sending):   # raising, the row stays as an attempt of unknown outcome
                 out = self.publish_short(dict(envelope, short_request_id=key))
-            except BaseException:   # raising, the row stays for the check, as an attempt of unknown outcome
-                self._short_ended(sending)
-                raise
-            self._short_answered(sending)   # publish_short recorded its outcome under the key, or sent nothing
+                self._short_answered(sending)   # publish_short recorded its outcome under the key, or sent nothing
             return dict(out, how="fresh", request_id=key)
 
     def _short_wait(self, envelope: dict[str, Any], uploader: Any, new: str, original: str, caption: str | None,

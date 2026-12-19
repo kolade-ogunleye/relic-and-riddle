@@ -2908,7 +2908,11 @@ class PipelineCoordinator:
         if short.get("status") == "blocked_unlicensed":   # the master's voice: nothing was uploaded
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
-        return f"▶️ YouTube Short not posted ({html.escape(str(short.get('status')))}): {html.escape(str(short.get('error') or '')[:300])}"
+        why = html.escape(_plain_reason(short.get("reason") or short.get("error"))[:300])   # R6-2: never a dump
+        if short.get("status") == "failed":   # Upload-Post's word, not YouTube's (operator ruling 2026-12-19)
+            return (f"▶️ Upload-Post says the YouTube Short failed ({why}). That is not YouTube refusing it (on 17 Dec "
+                    "a Short it called failed was live): look in YouTube Studio, then tap 🔎 Check YouTube Short.")
+        return f"▶️ YouTube Short not sent ({html.escape(str(short.get('status')))}): {why}."   # nothing went out
 
     def check_youtube_short(self, run_id: str) -> tuple[str, list]:
         """🔎 Check YouTube Short (operator ruling 2026-12-19): Upload-Post's own record first (its upload history and
@@ -7300,14 +7304,20 @@ class PipelineCoordinator:
             elif short["status"] == "skipped" and receipt:   # no uploader set up: not attempted, said in plain words
                 receipt.update_platform("youtube", "skipped", error="no account that can upload Shorts is set up")
             elif short["status"] in ("failed", "unknown", "blocked_unlicensed"):
+                # R6-2: Upload-Post's own words, never its answer dumped; its "failed" is not YouTube refusing the
+                # Short (operator ruling 2026-12-19), so it is unconfirmed until looked up, never "not posted"
+                said = _plain_reason(short.get("reason") or short.get("error"))
+                if short["status"] == "failed":
+                    said = f"Upload-Post says it failed: {said}"
                 if receipt:
-                    receipt.update_platform("youtube", "unknown" if short["status"] == "unknown" else "failed",
-                                            error=str(short.get("error", "")))
+                    receipt.update_platform("youtube", "failed" if short["status"] == "blocked_unlicensed"
+                                            else "unknown", error=said)
                 else:
                     # The Reel stands either way; an unknown Short is checked by hand, never re-sent blindly.
-                    _notice(self, f"⚠️ <b>YouTube Short {'unconfirmed' if short['status'] == 'unknown' else 'not posted'}</b>\n"
+                    head = "not posted" if short["status"] == "blocked_unlicensed" else "unconfirmed"
+                    _notice(self, f"⚠️ <b>YouTube Short {head}</b>\n"
                                 f"<b>{html.escape(payload.get('title', tid))}</b>: the Reel is unaffected.\n"
-                                f"{html.escape(str(short.get('error', ''))[:300])}", section="needs", run=run_id,
+                                f"{html.escape(said[:300])}", section="needs", run=run_id,
                                 key=f"short:{run_id}", replace=True,   # UI-01g: one item per run's Short
                                  actions=self._short_actions(run_id))
         if receipt and status == "published":
@@ -7370,12 +7380,15 @@ class PipelineCoordinator:
                     urls["youtube short"] = url
                 problems = dict(_missing_reasons(pub))
                 short = pub.get("youtube_short") or {}
-                if short.get("status") in ("failed", "blocked_unlicensed"):
+                if short.get("status") == "blocked_unlicensed":   # the voice gate: nothing was uploaded
                     problems["youtube short"] = str(short.get("error") or "")
-                # An unknown Short is unconfirmed, never a ❌ (QF-198: the stamp, receipt and Runs say the same)
+                # An unknown Short is unconfirmed, never a ❌ (QF-198: the stamp, receipt and Runs say the same); a
+                # failed one is Upload-Post's word, not YouTube's (ruling 2026-12-19, R6-2)
                 why = html.escape(_plain_reason(short.get("reason") or short.get("error")))   # never a dump
                 unsure = (f"\n⚠️ YouTube Short: unconfirmed ({why}); check YouTube before retrying"
-                          if short.get("status") == "unknown" else "")
+                          if short.get("status") == "unknown" else
+                          f"\n⚠️ YouTube Short: Upload-Post says it failed ({why}), which is not YouTube refusing it: "
+                          "look in YouTube Studio before retrying" if short.get("status") == "failed" else "")
                 # The outcome as it is: a platform that failed is named, never folded into "posted" (UI-02)
                 text = (("⚠️ <b>Approved · posted with problems</b>" if problems else
                          "⚠️ <b>Approved · posted, partly unconfirmed</b>" if unsure else "✅ <b>Approved · posted</b>")

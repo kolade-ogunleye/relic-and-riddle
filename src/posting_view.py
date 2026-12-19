@@ -532,7 +532,7 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
         if short_unsettled(shorts):   # found or settled by you, never re-sent blindly (ruling 2026-12-19)
             row.append(short_check_button(key))
     elif shorts and not states & {"published", "simulated"} and config.YOUTUBE_SHORTS:
-        lines.append("YouTube Short: not posted (it failed)")
+        lines.append(SHORT_SAID_FAILED)
         row.append(short_check_button(key))   # Upload-Post's "failed" is not YouTube's word: it is looked up first
     if row:
         buttons.append(row)
@@ -647,7 +647,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             shorts = [x for x in pubs if x.get("channel") == "youtube-shorts"]
             if not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts):
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
-                lines.append("  YouTube Short: not posted" + (" (it failed)" if shorts else ""))
+                lines.append("  " + (SHORT_SAID_FAILED if shorts else "YouTube Short: not posted"))
                 # one that was sent and failed is looked up and settled by you first (ruling 2026-12-19); one never
                 # sent is posted from here, and it asks (QF-159)
                 row.append(short_check_button(key) if short_unsettled(shorts) else
@@ -1153,6 +1153,8 @@ SHORT_SENT_BEFORE = ("A YouTube Short was sent before: tap 🔎 Check YouTube Sh
                      "up twice.")
 SHORT_REPOST_CONSENT = "short-repost-consent"   # one "Not there, post it", used once (control.take_consent)
 SHORT_REPOST_SECONDS = 15 * 60                  # time to look in YouTube Studio before the answer
+# Upload-Post's "failed" for a Short is its word, not YouTube's (operator ruling 2026-12-19; review round 6, R6-2)
+SHORT_SAID_FAILED = "YouTube Short: Upload-Post says it failed; look in YouTube Studio, then 🔎 Check YouTube Short"
 SHORT_REPLY_MARK = "[Short {key}]"              # a reply to the check screen carries the Short's link (telegram_bot)
 SHORT_UNDO_PREFIX = "short-live-undo:"          # "It's on YouTube" undoable for notifications.UNDO_SECONDS (main)
 
@@ -1333,8 +1335,11 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
         lines = [f"🔎 <b>YouTube Short still being sent</b>\n{label}", "",
                  e(short_sending_line(found["sending"], found.get("sending_timed", True))) + ".",
                  *_attempt_lines(db, run_id),
-                 "", "Check again later; nothing is sent again while it is being sent."]
-        return "\n".join(lines), [again, back]
+                 "", "Check again later; nothing is sent again while it is being sent. Already on YouTube? Tap ✅ "
+                 "<b>It's on YouTube</b>; to keep its link, reply to this message with it.",
+                 "", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
+        return "\n".join(lines), [[{"text": "▶️ Open YouTube Studio", "url": studio_url()}],
+                                   [{"text": "✅ It's on YouTube", "callback_data": f"shlive:{key}"}], again, back]
     if found.get("running"):
         lines = [f"🔎 <b>YouTube Short still uploading</b>\n{label}", "",
                  "Upload-Post says it is still uploading or retrying it" + (f" ({e(note)})" if note else "") + ".",

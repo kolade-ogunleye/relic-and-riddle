@@ -653,6 +653,44 @@ def test_an_action_that_raises_leaves_its_row_as_an_attempt_of_unknown_outcome(d
     assert "still being sent" not in text and "(outcome unknown: no answer was recorded)" in text, text
 
 
+def test_a_database_error_after_the_post_answers_ends_the_row(db, short, monkeypatch, tmp_path):
+    """Review round 6 (R6-1): the retry's POST answered, then the database raised while its answer was recorded. The
+    row written before the POST is "ended" at once (its process lives on), so the check screen offers the usual
+    choices, never "still being sent" until a restart; nothing is sent again."""
+    import sqlite3
+    api = Api(monkeypatch, retry=(200, {"success": True, "request_id": "up-retry-1"}))
+    coord = _coordinator(db, tmp_path)
+    real = db.record_publication
+
+    def failing(*a, **k):
+        if "retry scheduled" in json.dumps([a, k], default=str):
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+    monkeypatch.setattr(db, "record_publication", failing)
+    with pytest.raises(sqlite3.OperationalError):
+        coord.publisher.repost_short(coord.publisher.build_envelope())
+    monkeypatch.setattr(db, "record_publication", real)
+    status, said = _shorts(db)[-1]
+    assert status == "unknown" and said["last_status"] == "retry being sent" and said["ended"] is True
+    text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
+    assert "still being sent" not in text, text
+    assert "✅ It's on YouTube" in _offered(rows) and "📤 Not there, post it" in _offered(rows)
+    assert api.posts == [("retry", FIRST)]
+
+
+def test_post_short_now_says_upload_posts_failed_in_the_rulings_words(db, short, monkeypatch, tmp_path):
+    """Review round 6 (R6-2): Post Short now's failed upload is Upload-Post's word ("says it failed", look in YouTube
+    Studio), in its own words: never "not posted" as fact, never its answer dumped."""
+    with db._conn() as conn:
+        conn.execute("DELETE FROM publications WHERE channel = 'youtube-shorts'")
+    api = Api(monkeypatch)
+    api.upload_answer = (400, {"success": False, "error": "Daily upload limit reached", "limits": {"daily": 10}})
+    said = _coordinator(db, tmp_path).post_youtube_short(RUN)
+    assert "Upload-Post says the YouTube Short failed (Daily upload limit reached)." in said, said
+    assert "look in YouTube Studio" in said and "not posted" not in said and "{" not in said
+    assert api.posts == [("upload", FIRST)]
+
+
 def test_the_sender_renews_its_lease_while_it_sends(db, short, monkeypatch, tmp_path):
     """Review round 5: the action's process renews its lease while the POST runs (every SHORT_LEASE_RENEW_SECONDS),
     its start kept; the lease goes when the action ends."""

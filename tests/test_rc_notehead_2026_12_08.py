@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import time
 import pytest
 from test_ui01b_dashboard_in_place import make_bot
@@ -91,7 +92,9 @@ def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
     pending(db, "run_nazca_53")
     notice_conditions.sync(db)
     shown = headings(db)
-    assert shown == [f"🎬 Review waiting · Nazca Lines · run {db.run_key('run_nazca_53')}"]
+    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time())
+    # a review closes: its pin is the compact form, its deadline kept whole (R2), its place and run whole
+    assert shown == [f"🎬 Nazca Lines · review · run {db.run_key('run_nazca_53')} · {closes}"]
     assert fits(shown[0])
     item = notes.open_item(db, "cond:reviews")
     assert "ancient desert lines" not in notes.plain(item["body"])
@@ -345,11 +348,14 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
     notice_conditions.sync(db)
     [shown] = headings(db)
     name, key = db.run_name(run), db.run_key(run)
-    assert shown in (f"🎬 Review waiting · {name} · run {key}", f"🎬 Review waiting · {name}"), shown
-    assert not shown.endswith(" run") and fits(shown)
+    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time())
+    # a review closes, so its pin is the compact form (R2): the place (cut at words first), "review", the run
+    # whole where the heading names it, and the deadline never cut
+    said = re.fullmatch(rf"🎬 (.+) · review(?: · run {key})? · {closes}", shown)
+    assert said and name.startswith(said.group(1)) and fits(shown), shown
     assert notes.open_item(db, "cond:reviews")["alert"] == f"Review waiting · {name} · run {key}"
     if topic == "piri_reis_1513_map":
-        assert shown == f"🎬 Review waiting · Piri Reis Map of 1513 · run {key}"   # 49 or 50 units: it fits
+        assert shown == f"🎬 Piri Reis Map · review · run {key} · {closes}"
 
 
 def _gate(db, monkeypatch, run):

@@ -5030,9 +5030,9 @@ class TelegramApprovalBot:
                 notes.set_last(self.db, item, "Dismissed", notes.DISMISS)
                 notes.set_view(self.db, **after)
                 answer = "Dismissed"
-            elif verb in (notes.LATER, *notes.LATER_CHOICES) and notes.timed(item, notes.upcoming_slots(self.db)):
-                # H2: an item with a deadline, or that holds up a booked post, stays in Needs you
-                answer = "It has a deadline: it stays in Needs you."
+            elif verb in (notes.LATER, *notes.LATER_CHOICES) and notes.timed(item, slots := notes.upcoming_slots(
+                    self.db)):   # H2: an item with a deadline, or that holds up a booked post, stays in Needs you
+                answer = notes.refusal(item, slots, time.time())   # R5: the real reason
                 notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
             elif verb == notes.LATER:   # how long: a day, a week, or until what it says changes
                 notes.set_view(self.db, 1, item["id"], group=group, choose=item["id"], alone=alone)

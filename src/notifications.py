@@ -703,6 +703,31 @@ def undo_one(db, item_id: int, now: float | None = None) -> str:
     return "Restored" if back else "It is no longer dismissed."
 
 
+def unpark_timed(db, items: Sequence[dict[str, Any]], now: float, slots: dict[str, float]) -> None:
+    """A parked item that is timed now (a deadline, a booked slot) is out of Later for good (R4): its parked_until and
+    parked_sig are cleared, so it never drops back silently once the booking has posted or gone."""
+    back = [i["id"] for i in items if i.get("parked_until") and float(i["parked_until"]) > now and timed(i, slots)]
+    if not back:
+        return
+    try:
+        with db._conn() as conn:
+            conn.executemany("UPDATE notifications SET parked_until = NULL, parked_sig = NULL WHERE id = ?",
+                             [(i,) for i in back])
+    except sqlite3.Error:   # read-only or busy: the next round clears it; it already counts (is_parked)
+        return
+    for item in items:
+        if item["id"] in back:
+            item["parked_until"] = item["parked_sig"] = None
+
+
+def refusal(item: dict[str, Any], slots: dict[str, float], now: float) -> str:
+    """Why Later is refused on a timed item (R5): its deadline, or the booked post its run holds up."""
+    slot = blocked_slot(item, slots)
+    if slot and not item.get("due_at"):
+        return f"Its run is booked for {due_text(slot, now, short=True)}: it stays in Needs you."
+    return "It has a deadline: it stays in Needs you."
+
+
 def upcoming_slots(db) -> dict[str, float]:
     """Each run's soonest upcoming post (a booking still to post: pending or waiting), as a time: an item of that run
     blocks it. Empty when the bookings cannot be read (the order then falls back to first seen)."""
@@ -1126,6 +1151,9 @@ def due_text(due: float, now: float, short: bool = False) -> str:
     return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
 
 
+DUE_MARK = "⏳"   # a deadline's mark on a list line (R1): no item's own emoji (⏰ is "Review timed out")
+
+
 KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review timed out": "timed out",
               "run failed": "failed", "test run failed": "test failed", "render failed": "failed",
               "production failed": "failed", "rejected, can be made again": "rejected",
@@ -1263,34 +1291,31 @@ def _fit(room: int, whole: Sequence[str], cut: Sequence[str]) -> str:
 def entry_line(n: Any, entry: Sequence[dict[str, Any]], now: float | None = None) -> str:
     """One list line (Also waiting, Info, Later), its number included, within LIST_LINE visible units so it never
     wraps on a phone (grill 5). The entry's first item (a group's most urgent member) speaks for it: its subject and
-    kind ("Colossi of Memnon · failed", L4) and, when it has a deadline, ⏰ and the time it closes (design point 3,
-    never dropped: the subject is cut first). A group says how many it holds: "(3)"."""
+    kind ("Colossi of Memnon · failed", L4) and, when it has a deadline, ⏳ and "closes <time>" (design point 3, R1:
+    never dropped, never a bare time; the count goes first, then the kind and the subject's tail words). A group says
+    how many it holds: "(3)"."""
     now = time.time() if now is None else now
     first = entry[0]
     due = first.get("due_at")
-    icon = "⏰" if due else first.get("emoji") or ""
+    icon = DUE_MARK if due else first.get("emoji") or ""
     lead = f"{n}. " + (f"{icon} " if icon else "")
     tail = f" ({len(entry)})" if len(entry) > 1 else ""
     room = LIST_LINE - tg_len(lead) - tg_len(tail)
     subject, title = " ".join(str(first.get("subject") or "").split()), " ".join(str(first["title"]).split())
     kind = kind_word(first)
-    if due:   # the deadline, then the kind, then the subject whole, then a group's count (its number opens it)
-        late, short = due_text(due, now), due_text(due, now, short=True)
-        width = LIST_LINE - tg_len(lead)
-        for after in ([f" · {kind} · {late}", f" · {kind} · {short}"], [f" · {kind} · {short}"], [f" · {short}"]):
-            for end in (tail, ""):
-                for rest in after:
-                    if not subject:
-                        if tg_len(rest[3:] + end) <= width:
-                            return html.escape(lead + rest[3:] + end)
-                        continue
-                    if tg_len(subject + rest + end) <= width:
-                        return html.escape(lead + subject + rest + end)
-                    cut = words_within(subject, lambda t, rest=rest, end=end: tg_len(t + rest + end) <= width)
-                    if cut and rest is after[-1]:
-                        return html.escape(lead + cut + rest + end)
-        text = _fit(room, [f"{kind} · {short}", short], [kind])
-    elif subject:
+    if due:   # "closes <time>" is never dropped nor left without its verb: the count goes first, then the kind and
+        # the subject's tail words (R1); with no word of the subject left, the kind says what closes
+        closes, width = due_text(due, now), LIST_LINE - tg_len(lead)
+        for rest, end in ((f" · {kind} · {closes}", tail), (f" · {kind} · {closes}", ""), (f" · {closes}", "")):
+            if subject and tg_len(subject + rest + end) <= width:
+                return html.escape(lead + subject + rest + end)
+            cut = words_within(subject, lambda t, rest=rest, end=end: tg_len(t + rest + end) <= width) if (
+                subject and rest.count(" · ") == 1) else ""
+            if cut:
+                return html.escape(lead + cut + rest + end)
+        text = _fit(LIST_LINE - tg_len(lead), [f"{kind} · {closes}", closes], [closes])
+        return html.escape(lead + text)
+    if subject:
         text = _fit(room, [f"{subject} · {kind}", subject], [subject, title])
     else:
         text = _fit(room, [title], [title])
@@ -1421,6 +1446,7 @@ def panel_items(db, now: float, items: Sequence[dict[str, Any]] | None = None) -
     info items newest first, and the parked ones (Later) soonest back first."""
     items = shown_items(db) if items is None else list(items)
     slots = upcoming_slots(db) if any(i["section"] == NEEDS for i in items) else {}
+    unpark_timed(db, items, now, slots)
     later = sorted((i for i in items if is_parked(i, now, slots)), key=lambda i: (float(i["parked_until"]), i["id"]))
     needs = sorted((i for i in items if i["section"] == NEEDS and not is_parked(i, now, slots)),
                    key=lambda i: rank(i, slots))
@@ -1549,6 +1575,28 @@ def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "", park:
     return [verbs[k:k + width] for k in range(0, len(verbs), width)]
 
 
+ROW_ROOM = {1: 30, 2: 18, 3: 12, 4: 9}   # the longest label a phone shows whole in a row of 1 to 4 buttons
+
+
+def pack(buttons: Sequence[dict[str, str]], keep_rows: bool = False,
+         rows: Sequence[Sequence[dict[str, str]]] = ()) -> list[list[dict[str, str]]]:
+    """Buttons in as few rows as a phone shows whole (R3): in order, at most 4 a row, a row taking the next button
+    only while its longest label stays within ROW_ROOM for that many. `keep_rows`: `rows` as they are, or all in one
+    row when that fits."""
+    def fits(row):
+        return len(row) <= 4 and max(tg_len(b["text"]) for b in row) <= ROW_ROOM[len(row)]
+    if keep_rows:
+        whole = [b for row in rows for b in row]
+        return [whole] if whole and fits(whole) else [list(r) for r in rows if r]
+    out: list[list[dict[str, str]]] = []
+    for button in buttons:
+        if out and fits(out[-1] + [button]):
+            out[-1].append(button)
+        else:
+            out.append([button])
+    return out
+
+
 def _open_item(item: dict[str, Any], part: int, now: float, run_key) -> tuple[str, int, int]:
     """The open item's lines under its heading: why its last action was not done, the part counter, its body (at
     most OPEN_LINES lines on a phone open; the rest folded and paged), its earlier occurrences and its time."""
@@ -1568,24 +1616,29 @@ def _steps(item: dict[str, Any], part: int, count: int) -> list[dict[str, str]]:
 
 def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> str:
     """The open item's heading, the message's first line (the pin strip leads with it): its emoji, event, subject and
-    run (_heading); its deadline when that fits beside them whole; and "(+k)" when k more items share its subject.
-    The heading of a group's member keeps the deadline first, its subject cut to make room (M1)."""
+    run (_heading), with "(+k)" when k more items share its subject. A timed item (a deadline) always shows it: beside
+    the full heading when that fits whole, else in the compact form "subject · kind · closes <time>", the subject cut
+    first and the deadline never (M1, R2)."""
     extra = f" (+{more})" if more else ""
     due = item.get("due_at")
-    tail = f" · {due_text(due, now)}" if due else ""
     full = _heading(item, run_key, HEADING_ROOM - tg_len(extra))
-    if tail and tg_len(full + tail + extra) <= HEADING_ROOM:
+    if not due:
+        return full + extra
+    tail = f" · {due_text(due, now)}"
+    if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
         return full + html.escape(tail) + extra
-    if tail and more:   # a group's pin: its subject, its member's kind and deadline ("Derinkuyu · review · closes …")
-        lead = (item["emoji"] + " ") if item.get("emoji") else ""
-        end = f" · {kind_word(item)}{tail}{extra}"
-        subject = " ".join(str(item.get("subject") or "").split())
+    lead = (item["emoji"] + " ") if item.get("emoji") else ""
+    subject = " ".join(str(item.get("subject") or "").split())
+    run = f" · run {run_key(item['run_id']) if run_key else item['run_id']}" if (
+        item.get("run_id") and "· run " in plain(full)) else ""   # the run, where the heading names it (F3)
+    for end, least in ((f" · {kind_word(item)}{run}{tail}{extra}", 2), (f" · {kind_word(item)}{tail}{extra}", 1)):
+        if not subject or (end != f" · {kind_word(item)}{tail}{extra}" and not run):
+            continue
         name = subject if tg_len(lead + subject + end) <= HEADING_ROOM else words_within(
-            subject, lambda t: tg_len(lead + t + end) <= HEADING_ROOM, least=1)
+            subject, lambda t, end=end: tg_len(lead + t + end) <= HEADING_ROOM, least=least)
         if name:
             return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
-        return _heading(item, run_key, HEADING_ROOM - tg_len(tail + extra)) + html.escape(tail) + extra
-    return full + extra
+    return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tail + extra)
 
 
 def _needs_view(db, st, state, item_id, now, run_key, checked):
@@ -1605,11 +1658,17 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
     more = 0 if state.get("alone") else len(entry) - 1   # opened alone from its group's page: ← Group says it
     parts = [open_heading(item, run_key, now, more) + "\n" + head, block]
     steps = _steps(item, part, count)
-    rows = _item_rows(item, choose, park=not timed(item, st["slots"])) + ([steps] if steps else [])
+    own = _item_rows(item, choose, park=not timed(item, st["slots"]))
+    alone = bool(state.get("alone")) and len(entry) > 1
+    if alone:   # R3: opened from its group's page, its own buttons packed (its verbs first, 4 a row at most)
+        own = pack([b for row in own for b in row])
+    rows = own + ([steps] if steps else [])
+    back: list[dict[str, str]] = []
     if len(entry) > 1:   # the others about its subject: their page, one line each (M2)
         ref = group_ref(group_key(item))
-        label = "← Group" if state.get("alone") else f"📂 All {len(entry)}"
-        rows.append([{"text": label, "callback_data": f"np:g{ref}"}])
+        back = [{"text": "← Group" if alone else f"📂 All {len(entry)}", "callback_data": f"np:g{ref}"}]
+        if not alone:
+            rows.append(back)
     others = [(k + 1, e) for k, e in enumerate(ents) if k != at]
     last = max(1, -(-len(others) // LIST_ROOM))
     page = min(max(1, int(state.get("page") or 1)), last)
@@ -1618,12 +1677,14 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
         parts.append("<b>Also waiting</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n"
                      + "\n".join(entry_line(n, e, now) for n, e in shown))
         rows.append([{"text": str(n), "callback_data": _entry_callback(e)} for n, e in shown])
-    if len(ents) > ARROWS_PAST:
-        pager = arrows(page, last, lambda p: f"np:{p}")
-        if pager:
-            rows.append(pager)
+    pager = arrows(page, last, lambda p: f"np:{p}") if len(ents) > ARROWS_PAST else []
     if lines:
         parts.append("\n".join(lines))
+    if alone:   # ← Group, the arrows and info share one row where they fit (R3: the view stays on one screen)
+        rows += pack(back + pager + (tail or []), keep_rows=True, rows=[back + pager, tail or []])
+        return "\n\n".join(parts), rows
+    if pager:
+        rows.append(pager)
     if tail:
         rows.append(tail)
     return "\n\n".join(parts), rows
@@ -1633,13 +1694,12 @@ def member_line(k: int, item: dict[str, Any], now: float, run_key=None) -> str:
     """A group member's line on its group's page (members share the subject, so the line says the rest): its number,
     icon, event and run, or kind and deadline, within LIST_LINE units."""
     due = item.get("due_at")
-    lead = f"{circled(k)} " + ("⏰ " if due else f"{item['emoji']} " if item.get("emoji") else "")
+    lead = f"{circled(k)} " + (f"{DUE_MARK} " if due else f"{item['emoji']} " if item.get("emoji") else "")
     room = LIST_LINE - tg_len(lead)
     title, kind = " ".join(str(item["title"]).split()), kind_word(item)
     run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
     if due:
-        whole = [f"{title} · {due_text(due, now)}", f"{kind} · {due_text(due, now)}", f"{kind} · "
-                 f"{due_text(due, now, short=True)}"]
+        whole = [f"{title} · {due_text(due, now)}", f"{kind} · {due_text(due, now)}", due_text(due, now)]
     else:
         whole = [f"{title} · {run}" if run else title, f"{kind} · {run}" if run else kind, title, kind]
     return html.escape(lead + _fit(room, whole, [title, kind]))

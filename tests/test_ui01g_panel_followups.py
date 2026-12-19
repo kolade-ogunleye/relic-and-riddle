@@ -418,10 +418,12 @@ def test_fifty_items_every_number_opens_its_own_item(db, monkeypatch):
     for number in range(1, pages + 1):
         ui01a.tap(bot, f"np:{number}")
         markup = json.loads(fake.messages[101]["reply_markup"])["inline_keyboard"]
+        listed = n.plain(fake.messages[101]["text"]).splitlines()
         row = next(r for r in markup if all(b["text"].isdigit() for b in r))
         for button in row:
             item = st["needs"][int(button["text"]) - 1]
             assert button["callback_data"] == f"n:{item['id']}"
+            assert f"{button['text']}. ❌ {item['title']}" in listed          # the number beside its own item's text
             ui01a.tap(bot, button["callback_data"])
             opened = fake.messages[101]["text"]
             assert opened.startswith(f"❌ <b>{item['title']}</b>")              # its button opens that item

@@ -117,7 +117,7 @@ def test_p2_top_item_opens_in_full_with_its_real_buttons_only(db):
     post_all(db)
     top = n.open_item(db, "post-failed:7")
     text, rows = render(db)
-    assert n.plain(text).startswith("⏳ Carousel without a slot · Lycurgus Cup")
+    assert n.plain(text).startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}\n")   # R2: deadline
     assert "The Roman Cup That Shifts from Green to Red" in n.plain(text)   # its body, open
     own = [f"n:{top['id']}:{n.action_ref(a)}" for a in top["actions"]]
     assert cbs(rows[:2])[:2] == own
@@ -289,7 +289,7 @@ def test_p5_a_critical_confirm_stays_a_question_and_the_item_stays_open(db, monk
     tap(bot, f"n:{top['id']}:{n.action_ref(top['actions'][0])}")
     assert opened == ["carspaceask:7"]
     assert n.get(db, top["id"])["state"] == n.OPEN
-    assert n.plain(render(db, time.time())[0]).startswith("⏳ Carousel without a slot")
+    assert n.plain(render(db, time.time())[0]).startswith("⏳ Lycurgus Cup · no slot · closes")
 
 
 def test_p5_a_tap_names_its_item_never_the_one_in_its_place(db, monkeypatch):
@@ -466,8 +466,8 @@ def test_p9_the_pin_strip_leads_with_the_open_items_title(db, monkeypatch):
     assert fake.pinned and fake.pinned[-1] == mid
     sent = fake.messages[mid]["text"]
     strip = " ".join(n.plain(sent).split())
-    assert strip.startswith("⏳ Carousel without a slot · Lycurgus Cup")
-    assert strip[:40].startswith("⏳ Carousel without a slot")
+    # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes
+    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time())} ")
 
 
 # ------------------------------------------------------------------ 10. proposal receipts
@@ -635,14 +635,17 @@ def test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews(db, 
     rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", subject="Gamma", now=T0 + 2)
     free = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0 + 3)
     bot, fake = make_bot(db, monkeypatch)
-    for item in (due, slot, rev):
+    booked = n.upcoming_slots(db)["run_slot"]
+    for item, why in ((due, "It has a deadline"),
+                      (slot, f"Its run is booked for {n.due_text(booked, time.time(), short=True)}"),   # R5
+                      (rev, "It has a deadline")):
         tap(bot, f"n:{item['id']}")
         _, rows = render(db, time.time())
         assert "Later" not in labels(rows), item
         tap(bot, f"n:{item['id']}:lc")                                   # an old keyboard's Later: refused
         assert not n.get(db, item["id"])["parked_until"]
         assert [d.get("text") for m, d in fake.calls if m == "answerCallbackQuery"][-1] == (
-            "It has a deadline: it stays in Needs you.")
+            f"{why}: it stays in Needs you.")
     tap(bot, f"n:{free['id']}")
     assert "Later" in labels(render(db, time.time())[1])
 
@@ -658,7 +661,7 @@ def test_h2_a_parked_item_that_gains_a_deadline_is_back_at_once_and_counts(db, b
     at = DEADLINE - before
     row = n.get(db, item["id"])
     assert not n.is_parked(row, at) and n.needs_count(db, at) == 1
-    assert lines_of(render(db, at)[0])[0].startswith("Carousel without a slot")
+    assert lines_of(render(db, at)[0])[0].startswith("Lycurgus Cup · no slot · close")   # closes / closed
     assert n.panel_items(db, at)["later"] == []
 
 
@@ -697,12 +700,12 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
            now=now - 21 * 86400)
     text, _ = render(db, now)
     closes = n.due_text(now + 11 * HOUR, now)
-    assert lines_of(text)[0] == f"🎬 Review waiting · Derinkuyu · {closes} (+2)"   # the pin: its event, deadline
+    assert lines_of(text)[0] == f"🎬 Review waiting · Derinkuyu · {closes} (+2)"   # fits whole: event, deadline
     n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="⏳", subject="Petra", now=now,
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)
     line = also_waiting(text)[0]
-    assert line.startswith("2. ⏰ Derinkuyu · review") and n.due_text(now + 11 * HOUR, now, True) in line
+    assert line == f"2. ⏳ Derinkuyu · {closes}"   # ⏳, never a timeout's ⏰; the count, then the kind go (R1)
     assert n.tg_len(line) <= n.LIST_LINE
     assert also_waiting(text)[1] == "3. ⛔ Rome · blocked"
 
@@ -714,7 +717,8 @@ def test_m1_a_deadline_is_never_dropped_from_a_line_the_subject_is_cut_first(db)
            subject="The Roman Cup That Shifts from Green to Red", now=T0, due_at=T0 + 3 * HOUR)
     n.post(db, n.NEEDS, "c", "Run failed", "x", subject="Top", now=T0 + 6, due_at=T0 + HOUR)
     line = also_waiting(render(db, T0)[0])[0]
-    assert line == f"2. ⏰ The Roman · no slot · {n.due_text(T0 + 3 * HOUR, T0, short=True)}"   # kind and time kept
+    # R1: "closes <time>" kept whole with its verb; the kind and the subject's tail words go first
+    assert line == f"2. ⏳ The Roman · {n.due_text(T0 + 3 * HOUR, T0)}"
     assert n.tg_len(line) <= n.LIST_LINE
 
 
@@ -819,3 +823,118 @@ def test_l6_a_decisions_toast_keeps_its_word_and_cuts_the_rule_first():
     assert len(said) <= 200 and said.startswith("Adopted: the writer now follows “Never name")
     assert said.endswith("”. Revert any time with /improve.")
     assert n.toast("Declined. Short.") == "Declined. Short."
+
+
+# ====================================================================== polish round 2 (re-review 1, R1 to R5)
+@pytest.mark.parametrize("subject", ["", "Petra", "Nazca Lines", "Underground City of Derinkuyu",
+                                     "Supercalifragilistic Expialidocious Extravaganza"])
+@pytest.mark.parametrize("members", [1, 3])
+def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, subject, members):
+    """R1: a deadline's line is marked ⏳ (⏰ is "Review timed out"), and "closes <time>" is kept whole with its verb:
+    the count goes first, then the kind and the subject's tail words."""
+    n = notes()
+    n.post(db, n.NEEDS, "top", "Carousel without a slot", "x", emoji="⏳", subject="Top", now=T0, due_at=T0 + 60)
+    n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", emoji="🎬", subject=subject, now=T0 - 1,
+           due_at=T0 + 11 * HOUR)
+    for k in range(members - 1):
+        n.post(db, n.NEEDS, f"to{k}", "Review timed out", "y", emoji="⏰", subject=subject or "Elsewhere",
+               now=T0 - 9 * 86400 + k)
+    line = also_waiting(render(db, T0)[0])[0]
+    assert line.startswith("2. ⏳ ") and line.endswith(f" · {n.due_text(T0 + 11 * HOUR, T0)}") or (
+        line == f"2. ⏳ {n.due_text(T0 + 11 * HOUR, T0)}"), line
+    assert n.tg_len(line) <= n.LIST_LINE and "⏰" not in line
+    if subject == "Underground City of Derinkuyu" and members == 3:
+        assert line == f"2. ⏳ Underground · {n.due_text(T0 + 11 * HOUR, T0)}"   # the reviewer's 31 units
+    for rest in also_waiting(render(db, T0)[0])[1:]:
+        assert rest.startswith(("3. ⏰", "4. ⏰"))                               # a timeout keeps its own ⏰
+
+
+@pytest.mark.parametrize("subject, pin", [
+    ("Underground City of Derinkuyu", "🎬 Underground City · review · {c}"),
+    ("Nazca", "🎬 Review waiting · Nazca · {c}"),                              # fits whole: the event and deadline
+])
+def test_r2_a_lone_timed_items_pin_keeps_its_deadline_in_the_compact_form(db, subject, pin):
+    n = notes()
+    n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", emoji="🎬", subject=subject, now=T0,
+           due_at=T0 + 11 * HOUR)
+    head = lines_of(render(db, T0)[0])[0]
+    assert head == pin.format(c=n.due_text(T0 + 11 * HOUR, T0)) and n.tg_len(head) <= n.HEADING_ROOM
+
+
+def test_r2_the_carousels_pin_keeps_its_deadline(db):
+    n = notes()
+    post_all(db)
+    head = lines_of(render(db)[0])[0]
+    assert head == f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}"
+
+
+def _dev_shape(db, now):
+    """The development panel of 18 Dec (re-review 1): the Derinkuyu review and two timeouts, eight lone timeouts,
+    photos, Nazca's two timeouts, Toxic Rivers' five, a release notice and one info."""
+    n = notes()
+    resend = [{"text": "Resend for review", "callback_data": "resend:x"}, {"text": "Details", "callback_data": "d:x"}]
+    timed_out = ("No decision came within the review window, so nothing was posted. The render is kept: Resend for "
+                 "review brings its card back, with its decision buttons.")
+    ids = {}
+    n.post(db, n.INFO, "info", "Back online", "Was down 1 h.", emoji="✅", now=now - 50)
+    for k, subject in enumerate(["Ancient Persian Yakhchāls", "Dyatlov Pass Mystery", "Piri Reis Map of 1513",
+                                 "Tunguska Event of 1908", "Dancing Plague of 1518", "Antikythera Mechanism",
+                                 "Byzantine Greek Fire", "Ancient Skull Surgery"]):
+        n.post(db, n.NEEDS, f"to:{k}", "Review timed out", timed_out, emoji="⏰", subject=subject, actions=resend,
+               now=now - 3 * 86400 + k)
+    for k in range(5):
+        n.post(db, n.NEEDS, f"tox:{k}", "Test run failed", "Nothing was posted.", emoji="❌",
+               subject="Toxic Rivers of China’s First Emperor", actions=resend, now=now - 2 * 86400 + k)
+    for k in range(2):
+        ids[f"nazca{k}"] = n.post(db, n.NEEDS, f"naz:{k}", "Review timed out", "\"The Desert Lines Drawn Before "
+                                  "Flight 🦅\" (Nazca Desert) · 07 Dec 20:51\n" + timed_out, emoji="⏰",
+                                  subject="Nazca Lines", actions=resend, now=now - 86400 + k)["id"]
+    n.post(db, n.NEEDS, "photos", "Photo sets not ready", "Only 2 of 21 queued topics have photos ready.",
+           emoji="🖼", now=now - 3600)
+    n.post(db, n.NEEDS, "release", "A release changed files this host keeps", "Check them.", emoji="🗄",
+           now=now - 3000)
+    for k in range(2):
+        ids[f"der{k}"] = n.post(db, n.NEEDS, f"der:{k}", "Review timed out", timed_out, emoji="⏰",
+                                subject="Underground City of Derinkuyu", actions=resend, now=now - 5 * 86400 + k)["id"]
+    n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "Closes at Sat 19 Dec 07:09 CST (08:09 EST audience).",
+           emoji="🎬", subject="Underground City of Derinkuyu", now=now - 7200, due_at=now + 11 * HOUR,
+           actions=[{"text": "🎬 Reviews", "callback_data": "creviews:"}])
+    return ids
+
+
+@pytest.mark.parametrize("member", ["der0", "nazca1"])
+def test_r3_a_member_opened_alone_fits_one_phone_screen_on_the_dev_shapes(db, monkeypatch, member):
+    """R3: opened alone from its group's page (32 and 33 lines on dev): its own verbs first, packed at most 4 a row
+    and each label whole on a phone; ← Group, the arrows and info share one row where they fit."""
+    n = notes()
+    n.set_checks(db, True)
+    ids = _dev_shape(db, time.time())
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, f"n:{ids[member]}:o")
+    text, rows = render(db, time.time())
+    assert phone_height(text, rows) <= 30, (phone_height(text, rows), text, rows)
+    assert labels(rows[:1])[0] == "Resend for review" and cbs(rows[:1])[0].startswith(f"n:{ids[member]}:")
+    own = [b for row in rows for b in row if b["callback_data"].startswith(f"n:{ids[member]}:")]
+    assert [b["text"] for b in own] == ["Resend for review", "Details", "Dismiss", "Later"]
+    assert all(len(row) <= 4 and max(n.tg_len(b["text"]) for b in row) <= n.ROW_ROOM[len(row)]
+               for row in rows if not all(b["text"].isdigit() for b in row))
+    assert ["← Group", "▶", "ℹ️ Info (1)"] == labels(rows[-1:])
+
+
+def test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves(db):
+    n = notes()
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_b", topic)
+    item = n.post(db, n.NEEDS, "fail:run_b", "Run failed", "x", subject="Beta", run="run_b", now=T0)
+    n.park(db, item["id"], 7 * 86400, now=T0)
+    with db._conn() as conn:
+        conn.execute("INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, created_at, "
+                     "updated_at) VALUES ('run_b', 'reel', '2026-12-20T18:00:00', 'pending', '[]', '{}', 'x', 'x')")
+    assert n.panel_items(db, T0 + 6)["needs"][0]["id"] == item["id"]          # back: its run is booked
+    row = n.get(db, item["id"])
+    assert row["parked_until"] is None and row["parked_sig"] is None          # for good
+    with db._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET status = 'posted' WHERE run_id = 'run_b'")
+    st = n.panel_items(db, T0 + 7)
+    assert [i["id"] for i in st["needs"]] == [item["id"]] and st["later"] == []
+    assert n.needs_count(db, T0 + 7) == 1

@@ -171,9 +171,11 @@ def model_check_due(db, now: datetime | None = None) -> bool:
 VOICE_NAMES = {"azure": "Azure Speech", "elevenlabs": "ElevenLabs", "edge-tts": "Edge TTS"}
 
 
-def voice_name(provider: str) -> str:
-    """A narrator provider as the operator knows it (ElevenLabs, not "Elevenlabs")."""
-    return VOICE_NAMES.get(provider, str(provider or "unknown").title())
+def voice_name(provider: Any) -> str:
+    """A narrator provider as the operator knows it (ElevenLabs, not "Elevenlabs"). Any recorded value is read as
+    text: a damaged voice.json's list or dict provider never raises in the publish gate (review L7)."""
+    name = str(provider or "unknown")
+    return VOICE_NAMES.get(name, name.title())
 
 
 def voice_change_line(review: Any) -> str:

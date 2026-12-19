@@ -793,12 +793,12 @@ def opening_fields(run: dict[str, Any], metrics: dict[str, Any], duration_s: flo
     opening = payload.get("opening") if isinstance(payload.get("opening"), dict) else {}
     card = payload.get("end_card") if isinstance(payload.get("end_card"), dict) else {}
     drops = beat_drops(metrics, duration_s, payload.get("beat_times") or [], card.get("start_s"))
-    from .engagement_learning import caption_question, classify_question, classify_share
+    from .engagement_learning import caption_question, classify_question, classify_share, posted_share
     return {"hook_form": classify(str(payload.get("hook_sentence") or "")), "opening_shot": opening.get("shot"),
             "hold_3s": hold_at(metrics, duration_s),
             "worst_beat": max(drops, key=lambda d: d["lost"]) if drops else None,
             "hook_plan": payload.get("hook_plan") if isinstance(payload.get("hook_plan"), dict) else None,
-            "share_form": classify_share(str(payload.get("share_line") or "")),
+            "share_form": classify_share(posted_share(payload)),
             "question_form": classify_question(caption_question(str(payload.get("caption") or "")))}
 
 

@@ -37,7 +37,7 @@ def test_the_dashboard_puts_this_months_spend_on_one_line(db):
 
 def test_one_name_for_rendering_the_next_topic(db, monkeypatch):
     # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
-    monkeypatch.setattr(control, "render_offer", lambda db_: db_.get_next_topic())
+    monkeypatch.setattr(control, "render_offer", lambda db_, assets_dir=None: (db_.get_next_topic(), False))
     _, buttons = control.dashboard_text_and_buttons(db)
     labels = [b["text"] for row in buttons for b in row]
     assert any(l.startswith("⚡ Render #") and l.endswith(" now") for l in labels)

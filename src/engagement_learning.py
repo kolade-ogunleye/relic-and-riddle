@@ -57,6 +57,15 @@ def classify_share(line: str) -> str | None:
     return "identity" if re.search(r"\byou know\b|\byour\b", text) else "interest"
 
 
+def posted_share(payload: dict) -> str:
+    """The share line the run's captions carried, which is what the learning credits: the one the script stage
+    placed ("caption_share", "" when it placed none: under the operator's ruling of 2026-12-05 no caption carries one,
+    next release item (23)), or for a run made before that was recorded, its share_line."""
+    if "caption_share" in payload:
+        return str(payload.get("caption_share") or "")
+    return str(payload.get("share_line") or "")
+
+
 def caption_question(caption: str) -> str:
     """The caption's question to the audience: its last sentence ending in "?" before the hashtags, else ""."""
     body = "\n".join(ln for ln in (caption or "").splitlines() if not ln.strip().startswith("#"))

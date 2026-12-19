@@ -284,7 +284,7 @@ def test_qf173_daemon_a_named_render_reaches_its_run_with_its_options(daemon, db
 
 def test_qf173_the_render_button_starts_exactly_the_topic_it_names(db, monkeypatch):
     # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
-    monkeypatch.setattr(control, "render_offer", lambda db_: db_.get_next_topic())
+    monkeypatch.setattr(control, "render_offer", lambda db_, assets_dir=None: (db_.get_next_topic(), False))
     started = []
     h = _render_handler(db, started)
     text, buttons = control.dashboard_text_and_buttons(db)

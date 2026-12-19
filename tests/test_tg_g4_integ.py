@@ -82,14 +82,6 @@ def _resolves(db, data, topic_id):
     return topic and topic["id"] == topic_id
 
 
-def _next_or_none(db):
-    from src.db import QueueEmpty
-    try:
-        return db.get_next_topic()
-    except QueueEmpty:
-        return None
-
-
 @pytest.mark.parametrize("topic_id", TOPIC_IDS)
 def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, short_root, tmp_path, monkeypatch,
                                                                     topic_id):
@@ -101,8 +93,6 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     seen = _strict(bot, monkeypatch)
     wire.messages[42] = {"text": "panel"}
     ref = topic_ref(topic_id)
-    # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
-    monkeypatch.setattr(control, "render_offer", _next_or_none)
 
     assert f"review:{ref}" in _tap_now(bot, handle, wire, f"imagehelp:{ref}")   # the topic's Pictures card
     sheet = _tap_now(bot, handle, wire, f"review:{ref}")   # its contact sheet: Approve, back, copied commands

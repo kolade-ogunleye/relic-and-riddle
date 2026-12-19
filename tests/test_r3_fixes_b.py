@@ -14,8 +14,9 @@ from src.credits import save_credits
 _VERDICT = {"shows_topic": "yes", "usable": True, "safe": True}
 
 
-def _photo_set(folder, n, reviewed=True):
-    """A photo set on disk with `n` distinct photos the review kept as showing the topic."""
+def _photo_set(folder, n, reviewed=True, unchecked=0):
+    """A photo set on disk with `n` distinct photos the review kept as showing the topic, the last `unchecked` of
+    them not screened yet."""
     folder.mkdir(parents=True, exist_ok=True)
     images = []
     for i in range(1, n + 1):
@@ -25,7 +26,7 @@ def _photo_set(folder, n, reviewed=True):
         images.append({"file": name, "title": f"File:Photo {i}.jpg", "license": "CC0", "relevance": i,
                        "source_url": "https://commons.wikimedia.org/wiki/File:Fixture.jpg",
                        "artist": f"Photographer {i}", "shot_class": ("wide", "interior", "detail")[i % 3],
-                       "vision_review": dict(_VERDICT)})
+                       **({} if i > n - unchecked else {"vision_review": dict(_VERDICT)})})
     save_credits(folder, {"images": images, "reviewed": reviewed,
                           "pool_fetched_at": datetime.now(UTC).isoformat()})
 
@@ -37,6 +38,10 @@ def assets(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "ASSETS_DIR", root)
     monkeypatch.setattr(asset_pipeline, "ASSETS_DIR", root)
     return root
+
+
+def _queue(db, assets):
+    return control.make_command_handler(db, lambda: None, lambda **kw: "", assets_dir=assets)("qrefresh", "")
 
 
 def _render_buttons(buttons):
@@ -56,15 +61,16 @@ def test_3_render_offers_the_first_topic_whose_photos_are_ready_not_the_next_by_
     assert render["text"] == f"⚡ Render #{serial} now"
     assert render["callback_data"] == f"qrender:{topic_ref(ready['id'])}"
     assert f"Ready to render: <b>{serial}. {ready['title']}</b>" in text
-    q_text, q_buttons = control.make_command_handler(db, lambda: None, lambda **kw: "")("qrefresh", "")
+    q_text, q_buttons = _queue(db, assets)
     (q_render,) = _render_buttons(q_buttons)
     assert q_render == render                                   # the queue offers the same topic, by the same number
+    assert f"Ready to render: <b>{serial}. {ready['title']}</b>" in q_text   # and names it, as the dashboard
 
 
 def test_3_no_ready_set_offers_no_render_and_says_so(db, assets):
     text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     assert not _render_buttons(buttons) and "No topic has its photos ready to render" in text
-    q_text, q_buttons = control.make_command_handler(db, lambda: None, lambda **kw: "")("qrefresh", "")
+    q_text, q_buttons = _queue(db, assets)
     assert not _render_buttons(q_buttons) and "No topic has its photos ready to render" in q_text
 
 
@@ -78,11 +84,89 @@ def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
     def trigger_run(content_format="reel", extra=None):
         started.append(extra)
         return "🎬 Starting"
-    h = control.make_command_handler(db, lambda: None, trigger_run)
+    h = control.make_command_handler(db, lambda: None, trigger_run, assets_dir=assets)
     _, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
     (render,) = _render_buttons(buttons)
+    priorities = {t["id"]: t.get("priority") for t in db.list_all_topics()}
     h(*render["callback_data"].split(":", 1))
     assert started == [["--topic-id", ready["id"]]]
+    # started as it is: the offer never bumps it (review L4: its priority went 0 -> 1 and stayed)
+    assert {t["id"]: t.get("priority") for t in db.list_all_topics()} == priorities
+
+
+def test_3_a_set_whose_unchecked_photos_the_run_screens_is_offered_as_the_queue_labels_it(db, assets):
+    """Review M1: the next topic's set has 12 photos, 9 not screened yet: short now, made ready when the run starts
+    (ensure_pool screens them). The queue labels it "🟢 Ready to render · 9 photos get their check first"; the offer
+    was "No topic has its photos ready to render", with no Render."""
+    from src.telegram_images import topic_ref
+    nxt = db.get_next_topic()
+    _photo_set(assets / nxt["id"], 12, unchecked=9)
+    r = asset_pipeline.pool_readiness(nxt["id"])
+    assert not r["ready"] and r["pending"]
+    text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
+    (render,) = _render_buttons(buttons)
+    assert render["callback_data"] == f"qrender:{topic_ref(nxt['id'])}" and "No topic has" not in text
+    q_text, q_buttons = _queue(db, assets)
+    assert _render_buttons(q_buttons) == [render] and "🟢 Ready to render · 9 photos get their check first" in q_text
+
+
+def _counting(monkeypatch):
+    """A bot process (a listener drawing again once the sets are counted) that waits for no count, its background
+    count held until the test lets it finish (_counted_all)."""
+    import threading
+    monkeypatch.setattr(control, "_count_listener", lambda: None)
+    monkeypatch.setattr(control, "count_wait", lambda: 0.0)
+    calls, held = [], threading.Event()
+    real = asset_pipeline.pool_readiness
+
+    def counted(*a, **k):
+        calls.append(threading.current_thread().name)
+        held.wait(30)
+        return real(*a, **k)
+    monkeypatch.setattr(asset_pipeline, "pool_readiness", counted)
+    _counting.held = held
+    return calls
+
+
+def _counted_all():
+    _counting.held.set()
+    thread = control._counter
+    if thread is not None:
+        thread.join(30)
+
+
+def test_3_while_the_sets_are_counted_both_screens_say_so_and_never_count_here(db, assets, monkeypatch):
+    """Review M2: the queue said "No topic has its photos ready to render", with no Render, while a count ran; with
+    none running it counted every set in place, on the bot's thread (QF-115)."""
+    import threading
+    nxt = db.get_next_topic()
+    _photo_set(assets / nxt["id"], 12)
+    calls = _counting(monkeypatch)
+    try:
+        q_text, q_buttons = control.make_command_handler(db, lambda: None, lambda **kw: "",
+                                                         assets_dir=assets)("qrefresh", "")
+        assert not _render_buttons(q_buttons) and "No topic has" not in q_text
+        assert control.COUNTING_POOLS in q_text
+        text, buttons = control.dashboard_text_and_buttons(db, assets_dir=assets)
+        assert not _render_buttons(buttons) and "No topic has" not in text and control.COUNTING_POOLS in text
+    finally:
+        _counted_all()
+    assert calls and threading.current_thread().name not in calls     # counted in the background only
+
+
+def test_3_a_set_already_counted_keeps_its_render_while_later_ones_are_counted(db, assets, monkeypatch):
+    import threading
+    nxt = db.get_next_topic()
+    _photo_set(assets / nxt["id"], 12)
+    control.ready_pools(db, [nxt], assets_dir=assets)                   # known: counted earlier
+    calls = _counting(monkeypatch)
+    try:
+        q_text, q_buttons = control.make_command_handler(db, lambda: None, lambda **kw: "",
+                                                         assets_dir=assets)("qrefresh", "")
+    finally:
+        _counted_all()
+    assert len(_render_buttons(q_buttons)) == 1 and control.COUNTING_POOLS not in q_text
+    assert threading.current_thread().name not in calls
 
 
 # ------------------------------------------------------------------------------------------------ (8) did not start
@@ -138,6 +222,77 @@ def test_8_a_not_started_record_ends_its_job_and_is_pruned_with_the_others(db):
     assert not jobs.active and all(j["state"] == NOT_STARTED for j in jobs.recent())
 
 
+def _recorded(monkeypatch):
+    import main
+    said = []
+    monkeypatch.setattr(main, "not_started", lambda db, title, reason: said.append((title, reason)))
+    return said
+
+
+def test_8_a_format_video_formats_leaves_out_and_a_topic_on_hold_are_listed(db, monkeypatch, tmp_path):
+    """Review L2: these refusals left no Jobs record."""
+    topic = db.list_all_topics()[1]
+    main = _worker(monkeypatch, db, lambda *a, **k: {"status": "paused", "topic_id": topic["id"],
+                                                     "reason": "reel is not in VIDEO_FORMATS"})
+    main.main(["run", "--topic-id", topic["id"], "--result-file", str(tmp_path / "r.json")])   # its exit as before
+
+    def held(*a, **k):
+        raise main.TopicOnHold(f"Topic '{topic['id']}' is on hold: rights pending")
+    _worker(monkeypatch, db, held)
+    assert main.main(["run", "--topic-id", topic["id"], "--result-file", str(tmp_path / "r.json")]) == 1
+    screen = _jobs_screen(db)
+    assert screen.count(f"Render {topic['title']} · did not start") == 2
+    assert "not in VIDEO_FORMATS" in screen and "is on hold: rights pending" in screen
+
+
+def test_8_a_re_render_the_run_s_state_refuses_is_listed(db, monkeypatch, tmp_path):
+    import main
+    from types import SimpleNamespace
+
+    def refuse(*a, **k):
+        raise ValueError("run_x is published; a re-render would replace a posted video")
+    coordinator = SimpleNamespace(db=db, telegram_bot=SimpleNamespace(), resume_run=refuse)
+    monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
+    assert main.main(["resume", "run_x", "--result-file", str(tmp_path / "r.json")]) == 1
+    assert "· did not start" in _jobs_screen(db) and "would replace a posted video" in _jobs_screen(db)
+
+
+@pytest.mark.parametrize("why", ["paused", "lock"])
+def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch, why):
+    import main
+    from tests.test_qf70_stale_review import _daily
+    inner = {}
+
+    def worker(fmt, **kw):   # the daily run comes while this run holds the run lock
+        inner["said"] = list(said)
+        daily(content_format="dual")
+        inner["after"] = list(said)
+        return {"status": "simulated", "run_id": "r1"}
+    daily, _, _ = _daily(monkeypatch, {"status": "simulated", "run_id": "r1"}, worker=worker)
+    said = _recorded(monkeypatch)
+    if why == "paused":
+        monkeypatch.setattr(main, "is_paused", lambda db: True)
+        daily(content_format="dual")
+        assert said == [("Daily run", "skipped: production is paused. Send /resume to re-enable.")]
+    else:
+        daily(manual=True)
+        assert inner["after"][len(inner["said"]):] == [
+            ("Daily run", "skipped: another run was still in progress when it was due.")]
+
+
+def test_8_ask_reports_a_run_that_did_not_start_with_its_masked_reason(db, monkeypatch):
+    """Review L3: /ask's evidence read a not-started record as an answer still to come, and its reason was stored
+    unmasked (a failed job's is masked)."""
+    from src import probe
+    from src.operator_jobs import record_not_started
+    key = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+    record_not_started(db, "Run", f"Pre-flight health check failed: Gemini key {key} refused")
+    (job,) = [j for j in probe.system_evidence(db)["recent bot jobs"] if j["what"] == "Run"]
+    assert job["state"].startswith("did not start: Pre-flight health check failed")
+    assert job["answer shown"] == "not applicable (it did not start)"
+    assert key not in job["state"] and key not in str(job["problem"]) and "AIza***" in job["state"]
+
+
 # ------------------------------------------------------------------------------------------------ (17) "Unknown" author
 # The production record of the photo whose Instagram credit read "📷 Unknown | ..." (17 Dec, run 1797531476), and a
 # Wellcome Collection CC BY photo recorded with author "Unknown" (production sample, Trepanation)
@@ -178,6 +333,31 @@ def test_17_a_library_track_without_a_creator_is_not_credited_to_unknown():
     line = credit_line({"title": "Night", "license": "CC BY 4.0", "source_url": "https://example.org/t",
                         "license_url": "https://creativecommons.org/licenses/by/4.0"})
     assert line and "Unknown" not in line
+
+
+# The dev host record (roman_dodecahedra, photo 16; used in run_roman_dodecahedra_1796876756): its source names the
+# author, after a phrase the artist field's parser does not read
+_CORBRIDGE = {"file": "16_commons.jpg",
+              "title": "File:Corbridge Roman Town Museum, The dodecahedron whose function still puzzles - "
+                       "geograph.org.uk - 7849831.jpg",
+              "artist": "Corbridge Roman Town Museum: The dodecahedron whose function still puzzles by Michael Garlick",
+              "license": "CC BY-SA 2.0", "license_url": "https://creativecommons.org/licenses/by-sa/2.0",
+              "source_url": "https://commons.wikimedia.org/wiki/File:Corbridge_Roman_Town_Museum,_The_dodecahedron_whose"
+                            "_function_still_puzzles_-_geograph.org.uk_-_7849831.jpg"}
+
+
+def test_17_a_source_that_names_an_author_the_parser_cannot_read_keeps_the_check_the_credit_hold(monkeypatch):
+    """Review L1: rights_gap called it "author unknown" and the pool dropped the photo; the source names Michael
+    Garlick. As before, the photo's rights are not refused for its author, and its credit is held for a person to
+    check, with the hold's own words. (Where share-alike photos are accepted: dev refuses them by licence.)"""
+    from src import config, credits
+    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+    assert credits.named_author(_CORBRIDGE) == "" and credits.rights_gap(_CORBRIDGE) == ""
+    for record in (_RED_VIEW, _WELLCOME):                       # names no one: still refused, as (17) made it
+        assert credits.rights_gap(record) == "author unknown"
+    held = credits.incomplete_credit({"kind": "image", "line": credits.asset_attribution(_CORBRIDGE),
+                                      "record": _CORBRIDGE})
+    assert "the source names one: check the credit" in held
 
 
 # ------------------------------------------------------------------------------------------------ (18) Facebook opening
@@ -258,6 +438,19 @@ def test_23_the_pipeline_adds_no_closing_line_the_check_would_cut(monkeypatch):
         assert removed_sentences(caption) == []
 
 
+def test_23_the_learning_credits_the_share_line_the_captions_carried():
+    """Review L6: with no closing line in the captions, the engagement learning still classified the writer's
+    share_line. A run made before the line placed was recorded is read as before."""
+    from src.audience import opening_fields
+    from src.engagement_learning import posted_share
+    line = "Send this to the codebreaker you know, and follow for the next relic."
+    assert posted_share({"share_line": line, "caption_share": ""}) == ""
+    assert posted_share({"share_line": line, "caption_share": line}) == line
+    assert posted_share({"share_line": line}) == line                    # an older record
+    run = {"script_payload": {"share_line": line, "caption_share": "", "caption": "Hook. Why?"}}
+    assert opening_fields(run, {}, 30.0)["share_form"] is None
+
+
 # ----------------------------------------------------------------------------------------------- (28) slot notice cause
 _MEMNON = {"title": "File:Memnon kolosserne - panoramio.jpg", "artist": "Spar Es Danmark", "license": "CC BY 3.0",
            "license_url": "https://creativecommons.org/licenses/by/3.0",
@@ -308,6 +501,21 @@ def test_i2_the_card_counts_the_photos_the_video_shows_not_the_pictures_tab(tmp_
     assert video_photos(tmp_path / "missing") is None
 
 
+def test_i2_the_operator_s_own_photographs_are_counted(tmp_path):
+    """Review L8: an own photograph has no public page ("Own work ..."); it was left out of the count."""
+    import json
+
+    from src.review_panel import video_photos
+    own = "Own work (photographed by the operator)"
+    assets = [{"origin": "source_media", "source_url": "https://commons.wikimedia.org/?curid=1"},
+              {"origin": "source_media", "source_url": own, "title": "Gate at dawn"},
+              {"origin": "source_media", "source_url": own, "title": "Stair"},
+              {"origin": "source_media", "source_url": own, "title": "Stair"},      # a graphic over the stair photo
+              {"origin": "source_media", "source_url": None, "title": "graphic_map"}]
+    (tmp_path / "provenance.json").write_text(json.dumps({"assets": assets}), encoding="utf-8")
+    assert video_photos(tmp_path) == 3
+
+
 def test_i2_the_facts_line_says_photos_in_the_video():
     import inspect
 
@@ -331,6 +539,13 @@ def test_i3_the_voice_note_names_the_provider_as_known_and_its_licence_in_words(
     assert ('lic_badge = "commercially licensed" if v_lic else "not commercially licensed: review and test only"'
             in source)
     assert voice_name(provider) == shown
+
+
+@pytest.mark.parametrize("provider", [["elevenlabs"], {"name": "azure"}, 7])
+def test_i3_a_damaged_provider_value_is_named_never_raises(provider):
+    """Review L7: a damaged voice.json's list or dict provider raised TypeError (unhashable) in the publish gate."""
+    from src.provider_watch import voice_name
+    assert voice_name(provider) == str(provider).title()
 
 
 def test_i3_an_unlicensed_voice_is_named_as_known_in_its_licence_basis():

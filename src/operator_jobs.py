@@ -58,8 +58,9 @@ def record_not_started(db, title: str, reason: str) -> str:
     pre-flight failed, nothing ready in the queue), with its reason. Such a run left no run row and no Jobs entry,
     only a notification (production 2026-12-17 18:06Z). A record only: nothing selects, retries or books from it.
     Returns the record's id."""
+    from .telegram_bot import _MASKER   # masked as a failed job's detail is (review L3: pre-flight lines go here)
     job = {"id": uuid4().hex[:12], "title": title, "resource": "", "state": NOT_STARTED,
-           "error_detail": " ".join(str(reason).split())[:400], "owner_pid": os.getpid()}
+           "error_detail": _MASKER.mask(" ".join(str(reason).split()))[:400], "owner_pid": os.getpid()}
     Jobs(db)._save(job)
     return job["id"]
 

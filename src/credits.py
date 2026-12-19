@@ -1584,7 +1584,10 @@ def rights_gap(rec: dict[str, Any]) -> str:
     gap = _evidence_gap(rec)
     if gap or not str(rec.get("license", "")).strip().lower().startswith("cc by"):
         return gap
-    if not named_author(rec):   # the name its credit prints (author_name): never "Unknown"
+    # the name its credit prints (author_name): never "Unknown". A source that names someone the artist field's
+    # parser cannot read (dev Corbridge photo: "Corbridge Roman Town Museum: ... by Michael Garlick") is not unknown:
+    # it stays usable and its credit is held for a person to check (incomplete_credit), as before
+    if not named_author(rec) and not _names_someone(rec):
         return "author unknown"
     return "" if rec.get("title") else "no title"
 

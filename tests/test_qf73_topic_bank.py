@@ -375,6 +375,33 @@ def test_selection_judges_a_sensitive_topic_on_the_day_its_run_would_post(sensit
         sensitive_db.add_scheduled_post("r1", "reel", (today + timedelta(days=1)).isoformat(), [])
 
 
+def test_a_named_render_judges_the_spacing_on_the_day_selection_does(sensitive_db, monkeypatch, tmp_path):
+    """r4 fixes C review F5: the Queue's Render on the topic selection would pick was refused ("sensitive topics need
+    a clear audience-calendar day between them"), because render_blocker judged the spacing today."""
+    from src import control, topic_policy
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    now = datetime(2030, 5, 10, 13, tzinfo=UTC)
+    today = datetime(2030, 5, 10, 22, tzinfo=UTC)
+    sensitive_db.add_scheduled_post("r0", "reel", today.isoformat(), [])
+    for days in (1, 2):
+        sensitive_db.create_run(f"r2d{days}", "2")
+        sensitive_db.update_run(f"r2d{days}", "approved")
+        sensitive_db.add_scheduled_post(f"r2d{days}", "reel", (today + timedelta(days=days)).isoformat(), [])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+    monkeypatch.setattr(topic_policy, "datetime", Clock)
+    topic = sensitive_db.get_topic_by_id("1")
+    assert "1" in [t["id"] for t in sensitive_db.ranked_topics()]
+    assert control.render_blocker(sensitive_db, topic, tmp_path) == ""
+    # a first slot that is too close still refuses it, in the same words
+    sensitive_db.add_scheduled_post("r1x", "reel", (today + timedelta(days=3)).isoformat(), [])
+    sensitive_db.create_run("r1x", "0")
+    assert "clear audience-calendar day" in control.render_blocker(sensitive_db, topic, tmp_path)
+
+
 def test_selection_still_holds_a_sensitive_topic_whose_first_slot_is_too_close(sensitive_db, monkeypatch):
     monkeypatch.setattr(config, "POST_SCHEDULING", True)
     now = datetime(2030, 5, 10, 13, tzinfo=UTC)

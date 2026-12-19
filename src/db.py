@@ -998,6 +998,13 @@ class PipelineDatabase:
         with self._conn() as conn:
             return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only)
 
+    def selection_problem(self, topic: dict[str, Any], now: datetime | None = None) -> str:
+        """Why a run of `topic` started now could not post: its hold, or a sensitive topic's spacing judged on the day
+        its run would post (src/topic_policy.selection_problem, as ranked_topics judges it); "" when it can."""
+        from .topic_policy import selection_problem
+        with self._conn() as conn:
+            return selection_problem(conn, topic, now)
+
     @staticmethod
     def _check_topic_booking(conn: sqlite3.Connection, run_id: str, kind: str, due_at: str | None,
                              status: str) -> None:

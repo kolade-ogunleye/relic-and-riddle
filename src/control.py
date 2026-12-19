@@ -1407,11 +1407,12 @@ def _next_topic_or_none(db) -> dict[str, Any] | None:
 
 def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) -> str:
     """Why a named Render of `topic` would start a worker that cannot make it, or "" (QF-173). A worker is never
-    launched for it: an editorial hold or a sensitive topic's spacing (QF-73, db.topic_problem), or a photo set
-    whose last word was yours that neither is ready nor could be once its run's start screens its unchecked photos
-    (asset_pipeline.pool_readiness "pending": ensure_pool screens them before it keeps your decision, so the Render
-    offer and the queue's "🟢 Ready to render · N photos get their check first" start it)."""
-    problem = db.topic_problem(topic["id"])
+    launched for it: an editorial hold or a sensitive topic's spacing (QF-73) judged on the day its run would post,
+    as selection judges it (db.selection_problem, r4 fixes C), or a photo set whose last word was yours that neither
+    is ready nor could be once its run's start screens its unchecked photos (asset_pipeline.pool_readiness "pending":
+    ensure_pool screens them before it keeps your decision, so the Render offer and the queue's "🟢 Ready to render ·
+    N photos get their check first" start it)."""
+    problem = db.selection_problem(topic)
     if problem:
         return problem[:1].lower() + problem[1:]
     if db.outage_hold(topic["id"]):   # RC-LLMFAIL M3: its stopped run's work is kept; it is never made twice

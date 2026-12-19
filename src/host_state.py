@@ -144,10 +144,40 @@ def write_json(path, value: Any, indent: int | None = 2, ensure_ascii: bool = Fa
     return write_text(path, json.dumps(value, indent=indent, ensure_ascii=ensure_ascii, **kwargs))
 
 
+# Runtime files under data/host/ that no release ships (as backup_snapshot.SKIP_PARTS)
+RUNTIME_PARTS = {"publication_locks"}
+
+
+def _nothing_to_take(shipped: Path, copy: Path) -> bool:
+    """Whether a photo pool's shipped record holds no photo this host's copy lacks, so its change has nothing for this
+    host (the attribution of the photos both list arrives anyway: credits.with_shipped_attribution). A photo is known
+    by its source page (source_url), else its download address or file. Unreadable: something may be lost (False)."""
+    def rows(record: Any) -> list[dict]:
+        return [row for value in (record.values() if isinstance(record, dict) else [])
+                if isinstance(value, list) for row in value if isinstance(row, dict)]
+
+    def identity(row: dict) -> str:
+        return str(row.get("source_url") or row.get("download_url") or row.get("file") or "")
+    try:
+        shipped_record = json.loads(shipped.read_text(encoding="utf-8"))
+        host_record = json.loads(copy.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(shipped_record, dict) or not isinstance(shipped_record.get("images", []), list):
+        return False
+    offered = {identity(row) for row in shipped_record.get("images") or [] if isinstance(row, dict)}
+    known = {identity(row) for row in rows(host_record)}
+    return not (offered - known - {""})
+
+
 def shipped_changed() -> list[str]:
     """The files (checkout-relative, forward slashes) whose shipped version changed since this host made its own copy,
     so the release's change does not reach this host. A copy with no record (made by hand, or before the record
-    existed) takes today's shipped file as its start: reported only when it changes from now on."""
+    existed) takes today's shipped file as its start: reported only when it changes from now on. Not reported: the
+    runtime files under data/host/ no release ships (RUNTIME_PARTS: publication locks; one at the tracked path, left
+    by an older build, made every lock read as changed), and a photo pool's credits.json whose shipped record holds no
+    photo this host's copy lacks (_nothing_to_take: a release that emptied or re-reviewed a pool brings nothing to
+    merge)."""
     root = host_dir()
     if not root.is_dir():
         return []
@@ -159,6 +189,8 @@ def shipped_changed() -> list[str]:
         rel = copy.relative_to(root).as_posix()
         if any(rel == kind or rel.startswith(kind) for kind in NOT_MASKED):
             continue
+        if RUNTIME_PARTS & set(Path(rel).parts):
+            continue
         shipped = _base() / rel
         marker = _marker(copy)
         try:
@@ -167,5 +199,7 @@ def shipped_changed() -> list[str]:
             marker.write_text(json.dumps({"sha256": _lf_sha256(shipped)}), encoding="utf-8")
             continue
         if _lf_sha256(shipped) != recorded:
+            if name == "credits.json" and _nothing_to_take(shipped, copy):
+                continue
             changed.append(rel)
     return changed

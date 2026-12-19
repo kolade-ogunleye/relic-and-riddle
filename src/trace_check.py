@@ -111,6 +111,25 @@ def surfaces(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
     return [(w, t) for w, t in out if t.strip()]
 
 
+HEADING_CONTEXT_NOTE = (
+    "The package is one chapter heading of a documentary. The heading context below is the act the heading "
+    "introduces (the facts that act cites and its checked narration), given only so you can read what the heading "
+    "says: do not list or judge the context's own sentences. A heading names what its act is about, so it states "
+    "at least one claim about the subject when read in that context (a feature, period, event or quality it says "
+    "the subject has); list that claim, tagged [title], and judge it as the instructions say.")
+
+
+def heading_context(payload: Dict[str, Any]) -> str:
+    """doc-S1: a chapter heading's act (its cited facts and narration), as a block of the checkers' prompt, or "".
+    It is never a published surface (surfaces() leaves it out), so it never enters the copy's fingerprint."""
+    ctx = payload.get("heading_context") or {}
+    if not isinstance(ctx, dict) or not (ctx.get("facts") or ctx.get("narration")):
+        return ""
+    facts = "\n".join(f"{f.get('id', '')}: {f.get('statement', '')}" for f in ctx.get("facts") or [])
+    return (f"Act {ctx.get('act_number', '')} cited facts:\n{facts}\n\n"
+            f"Act {ctx.get('act_number', '')} narration:\n{ctx.get('narration', '')}")
+
+
 def checker_models() -> dict[str, str]:
     """The models check() and evidence_check() run on, as configured: recorded only when no call reported the model
     that answered (llm.watch_served; card_fields.check_field and main._verify_final_copy record that one)."""
@@ -232,6 +251,8 @@ def check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[bool, float, 
                 + "\n</writer_sentence_trace>"
             )
     prompt = f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>{trace_hint}"
+    if context := heading_context(payload):
+        prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
     report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
     report = _validate_trace(report, sheet)
     if not report.claims:
@@ -374,6 +395,8 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
+    if context := heading_context(payload):
+        prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", context, mark)
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:

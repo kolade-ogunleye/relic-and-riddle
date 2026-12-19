@@ -1451,7 +1451,8 @@ class PipelineCoordinator:
 
                 step(2, f"Voiceover mastered ({vo_dur:.0f}s)")
                 # Compute precise chapter timestamps for description, metadata, and cinematic act-transition cues
-                chapters, chapter_text, cue_timestamps = compute_act_chapters(deep_dive_pkg.acts, words, vo_dur)
+                chapters, chapter_text, cue_timestamps = compute_act_chapters(
+                    card_composition.chapter_acts(deep_dive_pkg.acts, chapter_sheet), words, vo_dur)
                 payload["chapters"] = chapters
                 payload["description"] = f"{deep_dive_pkg.description}\n\n{chapter_text}"
                 payload["caption"] = f"{deep_dive_pkg.title}\n\n{deep_dive_pkg.description}\n\n{chapter_text}"
@@ -1465,7 +1466,7 @@ class PipelineCoordinator:
                 library_tracks = load_library()
                 from src.audio_provenance import audio_source_inputs
                 # The same complete chapter intervals drive picture cuts and their sound cues.
-                card_chapters = chapters if chapter_sheet is not None else []
+                card_chapters = card_composition.gated_chapters(chapters, chapter_sheet)
                 cuts = card_composition.chapter_cuts(documentary_cuts(words, vo_dur), card_chapters, words, vo_dur)
                 doc_scene_cuts = caption_cut_times([c["end"] - c["start"] for c in cuts])
                 bed_inputs = {"voice_and_rules": file_inputs([vo_path, words_path, Path("src/audio_engine.py"),

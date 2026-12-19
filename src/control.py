@@ -200,8 +200,10 @@ def job_button(db, resource: str, label: str, running: str = "⏳ Fetching… ·
 
 
 def short_reason(error: str, limit: int = 280) -> str:
-    """A failure reason for the dashboard: no exception class name, and cut at a word, never mid-word."""
-    text = re.sub(r"^[A-Z]\w*(Error|Exception):\s*", "", (error or "").strip())
+    """A failure reason for the dashboard: no exception class name, no host path or asset file (r5 item 6), and cut at
+    a word, never mid-word."""
+    from .asset_names import operator_text
+    text = operator_text(re.sub(r"^[A-Z]\w*(Error|Exception):\s*", "", (error or "").strip()))
     if len(text) <= limit:
         return text
     return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
@@ -1362,8 +1364,9 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     from . import improve
     from .release import release_problems
     out: List[str] = []
+    from .asset_names import naming_for, operator_text, topic_dir_of
     if r.get("status") == "timed_out" and r.get("error"):   # its deadline is why it stopped, whatever its gate said
-        out.append(clip_words(str(r["error"]), 240))
+        out.append(clip_words(operator_text(str(r["error"]), topic_dir_of(r.get("topic_id"))), 240))
     fb = improve.operator_feedback(db, r["run_id"]) or {}
     if fb.get("reason") or fb.get("text"):
         # "Other" is the button that asks for your words: your words say it, not the button's name
@@ -1372,10 +1375,11 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     report = _read_run_json(r["run_id"], "release_report.json")
     # UI-01h: in a failed run's words; this screen offers Make again or names the queue, never Edit or a re-send
     from .hold_advice import FAILED, for_surface
-    if report:
-        out += release_problems(report, dry_run=True, surface=FAILED)[:4]
-    if not out and r.get("error"):
-        out.append(clip_words(current_names(for_surface(str(r["error"]), FAILED)), 240))   # at a word, never mid-word
+    with naming_for(topic_dir_of(r.get("topic_id"))):   # its photos by their sheet numbers, never a file (r5 item 6)
+        if report:
+            out += release_problems(report, dry_run=True, surface=FAILED)[:4]
+        if not out and r.get("error"):   # at a word, never mid-word
+            out.append(clip_words(operator_text(current_names(for_surface(str(r["error"]), FAILED))), 240))
     return out or ["no reason recorded"]
 
 
@@ -3519,7 +3523,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         from .credits import unreadable_tiles
         bad = unreadable_tiles(topic_dir, credits["images"])
         if bad:   # named, so the operator can drop or replace them while reviewing the rest
-            caption += "\n⚠️ Cannot be opened: " + ", ".join(f"#{n} {html.escape(name)}" for n, name in bad[:4])
+            caption += "\n⚠️ Cannot be opened: " + "; ".join(html.escape(name) for _n, name in bad[:4])
         if revision != review_digest(topic_dir):
             raise StalePhotoSelection(STALE_PHOTOS)
         key = f"{ref}@{revision}"

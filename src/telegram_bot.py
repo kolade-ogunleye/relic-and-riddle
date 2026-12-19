@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import requests
 
+from .asset_names import names_topic_of, operator_text
 from .local_time import show as show_time
 from .telegram_images import topic_ref as photo_topic_ref
 from . import config
@@ -2111,9 +2112,10 @@ class TelegramApprovalBot:
         return message_id, media, self._panel_revisions.get(message_id, 0)
 
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
-        """A text screen must not keep an unrelated cover/audio attachment."""
+        """A text screen must not keep an unrelated cover/audio attachment. No screen names an asset by its file or
+        a host path (asset_names.operator_text, r5 item 6)."""
         from .telegram_pages import panel as paginate
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         current = self._current_panel(message_id)
         with self._dashboard_lock:
             stored = self.db.get_setting("telegram_dashboard_id")
@@ -2184,7 +2186,7 @@ class TelegramApprovalBot:
                 return True
         screen_data = {
             "chat_id": self.chat_id,
-            "text": safe_html_truncate(_MASKER.mask(text), 4000),
+            "text": safe_html_truncate(operator_text(_MASKER.mask(text)), 4000),
             "parse_mode": "HTML",
             "disable_web_page_preview": "true",
             "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}),
@@ -2598,7 +2600,7 @@ class TelegramApprovalBot:
         media_input = {
             "type": "photo",
             "media": media_path_or_file_id if is_file_id else "attach://photo_file",
-            "caption": safe_html_truncate(_MASKER.mask(caption), 1024),
+            "caption": safe_html_truncate(operator_text(_MASKER.mask(caption)), 1024),
             "parse_mode": "HTML",
         }
         data = {
@@ -2969,6 +2971,7 @@ class TelegramApprovalBot:
         return better if fits else card
 
     @staticmethod
+    @names_topic_of("script_payload")   # its photos by their /photos sheet numbers (r5 item 6)
     def _card_text(script_payload: Dict[str, Any], run_id: str, release: Optional[Dict[str, Any]], cap: Optional[int],
                    limit: int = CARD_PAGE_LIMIT, credits: bool = True, extras: bool = False) -> str:
         """The review card at findings cap `cap`. `credits=False`: the card as it was before the credits list
@@ -3057,6 +3060,7 @@ class TelegramApprovalBot:
             if not note_val:
                 return ""
             raw = str(note_val).replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").strip()
+            raw = operator_text(raw)   # a photo by its sheet number, never its file (r5 item 6)
             if ":" in raw:
                 lbl, _, rest = raw.partition(":")
                 # The emoji stays outside the bold, as on every other line of the card ("🛡️ <b>Integrity
@@ -3731,6 +3735,7 @@ class TelegramApprovalBot:
                                                  posted=evidence.posted, run_dir=run_dir)
         return {"blocks": blocks, "posted": posted, "blocked": blocked}
 
+    @names_topic_of("payload")   # its photos by their /photos sheet numbers (r5 item 6)
     def _build_review_rich_blocks(self, run_id: str, payload: dict[str, Any], release: dict[str, Any] | None,
                                   blocked: bool, posted: dict[str, Any] | None = None,
                                   run_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -3820,7 +3825,7 @@ class TelegramApprovalBot:
                  if line.startswith("• ")]
         from .voice_licence import NOT_LICENSED, overclaim_flag, record_licensed
         voice_flag = overclaim_flag(_run_json(run_dir, "voice.json"))   # QF-127: a saved "licensed" the table denies
-        found += [_plain(payload[k]) for k in V2_NOTE_KEYS if payload.get(k) and _plain(payload[k])
+        found += [operator_text(_plain(payload[k])) for k in V2_NOTE_KEYS if payload.get(k) and _plain(payload[k])
                   and not (voice_flag and k == "voice_note")]   # the saved note still says "Commercially Licensed"
         if voice_flag:   # said among the findings, not only in the details row
             found.append(voice_flag)
@@ -4691,7 +4696,7 @@ class TelegramApprovalBot:
             if record_alert and hasattr(self.db, "record_alert"):
                 self.db.record_alert(text, message_id=None, kind="transient" if transient else "persistent")
             return False
-        text = _MASKER.mask(text)  # error details can carry a credential; the chat never sees one
+        text = operator_text(_MASKER.mask(text))  # error details can carry a credential, or a host path; never shown
         # No message is a dead end: one tap back to the panel, whether or not it carries buttons of its own
         # (a timeout notice or a proposal card had only its actions: 2026-10-25 overhaul).
         buttons = navigation_buttons(buttons) if buttons else [DONE_BUTTON]
@@ -4749,7 +4754,12 @@ class TelegramApprovalBot:
         Needs you. Returns True, never a message
         id: nothing was sent."""
         from . import notifications as notes
-        text = _MASKER.mask(text)
+        from .asset_names import topic_dir_of
+        try:   # a run's notice names its topic's photos by their sheet numbers; any other, no file or path (r5 item 6)
+            topic = topic_dir_of((self.db.get_run(self.db.resolve_run(run)) or {}).get("topic_id")) if run else None
+        except Exception:  # noqa: BLE001 - alerts must not break a run: named without the topic
+            topic = None
+        text = operator_text(_MASKER.mask(text), topic)
         emoji, title, parsed_subject, body = notes.parse(text)
         subject = subject or parsed_subject
         links = notes.links_from(buttons)
@@ -4838,7 +4848,7 @@ class TelegramApprovalBot:
             return None
         self.__dict__.setdefault("_copied", {})[name] = content   # what the new copy shows (adopt_copies)
         text, buttons = content
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         return {"chat_id": self.chat_id, "text": safe_html_truncate(text, 4000), "parse_mode": "HTML",
                 "disable_web_page_preview": "true",
                 "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []})}
@@ -6055,7 +6065,7 @@ class TelegramApprovalBot:
                 return True  # a newer content is already shown: this older one is not sent after it
         text, buttons = content
         from .telegram_pages import panel as paginate
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         markup = {"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}
         data = {
             "chat_id": self.chat_id,
@@ -6562,7 +6572,7 @@ class TelegramApprovalBot:
         data = {
             "chat_id": self.chat_id,
             "message_id": message_id,
-            "caption": safe_html_truncate(_MASKER.mask(caption), 1024),
+            "caption": safe_html_truncate(operator_text(_MASKER.mask(caption)), 1024),
             "parse_mode": "HTML",
             "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}),
         }

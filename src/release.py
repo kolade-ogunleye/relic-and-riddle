@@ -837,8 +837,11 @@ def check_problems(check, key: str = "detail", surface: str = "") -> list:
     # A video-check finding says where it is and how serious ("beat 6, 0:21-0:26 (minor): ...").
     found = [(f"{i['where']}" + (f" ({i['severity']})" if i.get("severity") else "") + ": " if isinstance(i, dict) and i.get("where") else "")
              + plain_finding(i) for i in items]
-    # A file is named, not its whole path (asset_rights lists the files still awaiting review).
-    found = [Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f for f in found]
+    # A file is named, not its whole path (asset_rights lists the files still awaiting review), and as the operator
+    # knows it: a photo by its /photos sheet number, a slide or frame by its name, never a host path (r5 item 6)
+    from .asset_names import operator_text
+    found = [operator_text(Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f)
+             for f in found]
     return [hold_advice.for_surface(f, surface) for f in found if f] or ["no detail recorded"]
 
 

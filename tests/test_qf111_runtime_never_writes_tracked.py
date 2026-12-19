@@ -338,14 +338,15 @@ def test_a_shipped_change_under_a_whole_copy_is_said(checkout, monkeypatch):
     assert len(said) == 1 and "data/music/library.json" in said[0][0]
 
 
-def _pool(checkout, topic, host_day, shipped_day):
+def _pool(checkout, topic, host_day, shipped_day, host_images=(), shipped_images=()):
     """A pool record this host reviewed on host_day, then a release shipping the record reviewed on shipped_day."""
     from src import host_state
     shipped = checkout / "assets" / topic / "credits.json"
     _seed(shipped, {"reviewed": True, "review_note": "Vision review 2026-10-20: kept 9 of 12", "images": []})
     host_state.write_json(shipped, {"reviewed": True, "review_note": f"Vision review {host_day}: kept 9 of 12",
-                                    "images": []})
-    _seed(shipped, {"reviewed": True, "review_note": f"Vision review {shipped_day}: kept 10 of 12", "images": []})
+                                    "images": list(host_images)})
+    _seed(shipped, {"reviewed": True, "review_note": f"Vision review {shipped_day}: kept 10 of 12",
+                    "images": list(shipped_images)})
 
 
 def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, monkeypatch):
@@ -410,3 +411,20 @@ def test_a_real_run_plays_only_cleared_tracks_where_a_post_is_monetised(monkeypa
     monkeypatch.setattr(config, "MONETISED_PLATFORMS", frozenset())
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
     assert music.real_run_track({"file": "cc_by.mp3", "license": "by"})
+
+
+def test_a_release_that_drops_or_recredits_a_photo_is_said_even_under_a_newer_host_review(checkout):
+    """r4 fixes C review F11: a newer host review hid a release that removes a photo from the pool (over its licence,
+    say) or credits one on other terms. Those are compliance changes and are always said; a release that only adds
+    photos stays quiet under the host's newer review."""
+    from src import host_state
+    kept = {"file": "01_commons.jpg", "source_url": "https://commons.example/File:A.jpg", "artist": "A",
+            "license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+            "attribution_required": True}
+    other = dict(kept, file="02_commons.jpg", source_url="https://commons.example/File:B.jpg", artist="B")
+    _pool(checkout, "dropped", "2026-11-06", "2026-10-25", [kept, other], [kept])
+    _pool(checkout, "recredited", "2026-11-06", "2026-10-25", [kept, other], [kept, dict(other, artist="B. Real")])
+    _pool(checkout, "added", "2026-11-06", "2026-10-25", [kept], [kept, other])
+    changed = ["assets/dropped/credits.json", "assets/recredited/credits.json", "assets/added/credits.json"]
+    said = host_state.worth_saying(changed, lambda topic: True, lambda track: True)
+    assert said == ["assets/dropped/credits.json", "assets/recredited/credits.json"]

@@ -267,9 +267,10 @@ def _link(kind, link, target):
         os.symlink(target, link, target_is_directory=True)
 
 
-# Each platform proves its own link kinds and nothing skips (a skip counts against CI's baseline, as
-# tests/test_qf75_windows_paths.py): a junction exists only on Windows, where it needs no privilege; the windows-latest
-# job runs this file.
+# Each platform proves its own link kinds: a junction exists only on Windows, where it needs no privilege. The
+# windows-latest shards run this file as an account that is no administrator, as production does, so the [symlink]
+# case skips there (no Developer Mode: such an account cannot make a symbolic link; the skip is in Windows' baseline);
+# the Windows shard 1 runs it again as the runner's administrator, where it must run and pass (r3 review M2).
 LINK_KINDS = ["junction", "symlink"] if os.name == "nt" else ["symlink"]
 
 

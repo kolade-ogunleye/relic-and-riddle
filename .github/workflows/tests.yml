@@ -4,8 +4,9 @@ on:
   push:
   pull_request:
 
-# ci1 merge (RULINGS-wave1, step 4): one run takes all 20 free-plan job slots, so a re-push to the same ref cancels
-# that ref's run in progress and frees its slots. Per ref and event: other refs' runs are never cancelled.
+# ci1 merge (RULINGS-wave1, step 4): one run starts 42 jobs at once (18 Linux shards, 22 Windows shards, lint, map
+# data), so a re-push to the same ref cancels that ref's run in progress and frees its runners. Per ref and event:
+# other refs' runs are never cancelled.
 concurrency:
   group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -13,10 +14,17 @@ concurrency:
 # QF-135: the full suite runs as SHARDS parallel jobs (same environment, same checks, every test exactly once); the
 # `test` job is the single check that stays required: it fails when any shard fails or when the shards' results
 # are not exactly the full collection (scripts/ci_shards.py verify).
+# r3 review L6: the suite reads the repository and nothing else; no job keeps the token in .git/config.
+permissions:
+  contents: read
+
 env:
   SHARDS: 18
   # r3: the full suite again on Windows under production's conditions (the windows job), in this many shards.
   WINDOWS_SHARDS: 22
+  # Windows shard 1's job runs the link cases, the launcher adapter's tests and two Pester suites after the suite: the
+  # plan (and the aggregate check's re-plan) counts them as this many seconds on that shard (r3 review L5).
+  WINDOWS_RESERVE: "1:420"
   # QF-116's pinned FFmpeg build (the shard job's FFmpeg steps).
   FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-linux64-gpl-8.1.tar.xz
   FFMPEG_SHA256: 86aa72199be1f828fa895e1c854e27241a66e038ba23b091ae3b78b5f00814ac
@@ -37,6 +45,8 @@ jobs:
       key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Map data cache key (for the Windows shards)
         id: key
         run: echo "key=geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}" >> "$GITHUB_OUTPUT"
@@ -85,6 +95,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         id: python
         with:
@@ -232,6 +244,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         id: python
         with:
@@ -269,11 +282,12 @@ jobs:
   windows:
     # r3: the FULL suite on Windows, as WINDOWS_SHARDS jobs planned like the Linux shards (scripts/ci_shards.py, with
     # Windows' own timings and skip baselines in .github/ci_shard_timings_windows.json), under production's
-    # conditions as far as a runner allows (docs/deployment.md, "Windows CI"): Python 3.11.9 in a .venv, a CRLF
-    # working tree, the checkout reached through a junction whose path holds a dot and a space, production's time
-    # zone and DEFAULT_TIMEZONE, the cp1252 code page with UTF-8 mode off, long paths off, and the code tree
-    # read-only to the test run (PYTHONDONTWRITEBYTECODE, no cache provider), as the launcher's verification runs
-    # it. Shard 1 also runs the launcher adapter's tests and the Pester suites under pwsh and Windows PowerShell 5.1.
+    # conditions as far as a runner allows (docs/deployment.md, "Windows CI"): Python 3.11.9 in a .venv, production's
+    # CRLF files, the application in a real folder under a profile-like folder whose name holds a dot, the VM's UTC
+    # system zone with DEFAULT_TIMEZONE, the cp1252 code page with UTF-8 mode off, long paths and Developer Mode off,
+    # the suite as an account that is no administrator under Redirection Guard, and the code tree read-only to the
+    # test run (PYTHONDONTWRITEBYTECODE, no cache provider), as the launcher's verification runs it. Shard 1 also runs
+    # the link cases as an administrator, the launcher adapter's tests and the Pester suites (pwsh and 5.1).
     name: windows ${{ matrix.shard }}
     needs: geodata
     runs-on: windows-latest
@@ -285,13 +299,12 @@ jobs:
       run:
         shell: pwsh
     env:
-      # The checkout as the tests see it: a junction (made below) under a profile-like folder whose name holds a
-      # dot and a space (production: %USERPROFILE%\relic-and-riddle, the profile folder named user.DOMAIN).
-      RR_WORK: 'C:\Users\rr ci.LAB\relic-and-riddle'
-      RR_PYTHON: 'C:\Users\rr ci.LAB\relic-and-riddle\.venv\Scripts\python.exe'
-      RR_GUARD_PATH: 'C:\Users\rr ci.LAB\relic-and-riddle\.github\windows-ci'
-      # Production's own value. TZ stays unset: the Windows C runtime reads TZ only in its POSIX form and would take
-      # "America/Edmonton" as an unknown zone at UTC; the system time zone is set instead (below).
+      # The application's own folder, a real copy of the checkout (not a link: production's is none), under a
+      # profile-like folder named as the VM's are (C:\Users\<user>.LAB: a dot, no space; read from the VM, 2026-12-19).
+      RR_WORK: 'C:\Users\rrci.LAB\relic-and-riddle'
+      RR_PYTHON: 'C:\Users\rrci.LAB\relic-and-riddle\.venv\Scripts\python.exe'
+      # The operator's zone, set in production's settings. TZ stays unset: the Windows C runtime reads TZ only in its
+      # POSIX form; the VM's system zone is UTC (set below).
       DEFAULT_TIMEZONE: America/Edmonton
       # Production's processes run with UTF-8 mode off and no PYTHONIOENCODING (an empty value is ignored), so a
       # redirected stdout is the ANSI code page, cp1252: a character outside it fails the write, as there.
@@ -306,6 +319,8 @@ jobs:
       FRIBIDI_DLL_SHA256: 4c775e98b38991c93affaf71f088306b37fd2c0d94ff8a90c4906db4669746c9
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         id: python
         with:
@@ -332,18 +347,18 @@ jobs:
       - name: Installed-lock cache (the .venv)
         uses: actions/cache@v4
         with:
-          path: .venv
+          path: ${{ env.RR_WORK }}\.venv
           key: venv-${{ steps.image.outputs.id }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('uv.lock', '.github/workflows/tests.yml') }}
       - name: Install the hashed lock into .venv
         run: |
           if ("${{ steps.python.outputs.python-version }}" -ne '3.11.9') { throw "Python ${{ steps.python.outputs.python-version }} is not production's 3.11.9" }
-          if (-not (Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          if (-not (Test-Path $env:RR_PYTHON)) { python -m venv (Join-Path $env:RR_WORK '.venv'); if ($LASTEXITCODE) { exit $LASTEXITCODE } }
           python -m pip install uv==0.13.8
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$env:RUNNER_TEMP/locked.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Through python -m: the lock pins pip itself, and on Windows pip.exe cannot replace itself.
-          .venv/Scripts/python.exe -m pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
+          & $env:RR_PYTHON -m pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
       - name: FFmpeg archive cache (Windows)
         uses: actions/cache@v4
         with:
@@ -393,26 +408,40 @@ jobs:
       - name: Map data matches .github/geodata.sha256
         shell: bash
         run: grep -v '^#' .github/geodata.sha256 | tr -d '\r' | sha256sum --check --strict
-      # Production's host: its time zone (the VM, like the development workstation, keeps Windows' "Mountain
-      # Standard Time"), long paths off (Windows 11's default), the cp1252 ANSI code page; then the junction.
-      - name: Production's host settings and the junction to the checkout
+      # The application's folder: a real copy of the checkout (its CRLF files, map data and models included), so
+      # src.config.BASE_DIR is that dotted path, as the VM's is (r3 review M1; the venv is already there).
+      - name: The checkout, copied to the application's folder
         run: |
-          Set-TimeZone -Id 'Mountain Standard Time'
+          robocopy $env:GITHUB_WORKSPACE $env:RR_WORK /E /COPY:DAT /R:0 /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          $global:LASTEXITCODE = 0
+          if ((Get-Item -LiteralPath $env:RR_WORK).LinkType) { throw "$env:RR_WORK is a link" }
+          $dirty = git -C $env:RR_WORK status --porcelain
+          if ($LASTEXITCODE -or $dirty) { throw "the copy is not the commit: $dirty" }
+      # The VM's host, read there on 2026-12-19: system zone UTC (the operator's Alberta zone comes from
+      # DEFAULT_TIMEZONE alone), long paths off, Developer Mode off (no value), ANSI code page 1252.
+      - name: Production's host settings and the guard
+        working-directory: ${{ env.RR_WORK }}
+        run: |
+          Set-TimeZone -Id 'UTC'
           Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0 -Type DWord
           # Developer Mode off, as on the VM: an account that is no administrator cannot make a symbolic link (the
           # runner's image lets it, and pytest's own pytest-current link then trips Redirection Guard at exit).
           $devmode = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
           New-Item -Force -Path $devmode | Out-Null
           Set-ItemProperty -Path $devmode -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord
-          New-Item -ItemType Directory -Force -Path (Split-Path $env:RR_WORK) | Out-Null
-          New-Item -ItemType Junction -Path $env:RR_WORK -Target $env:GITHUB_WORKSPACE | Out-Null
-          if ((Get-Item -LiteralPath $env:RR_WORK).LinkType -ne 'Junction') { throw "$env:RR_WORK is not a junction" }
-          Set-Location -LiteralPath $env:RR_WORK
+          # Redirection Guard in every interpreter of the venv, -I and its own PYTHONPATH included (r3 review L1):
+          # a .pth file imports .github/windows-ci/rr_redirection_guard.py, which acts on RR_REDIRECTION_GUARD=1.
+          $site = & $env:RR_PYTHON -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+          Copy-Item .github/windows-ci/rr_redirection_guard.py $site
+          Set-Content -LiteralPath (Join-Path $site 'rr_redirection_guard.pth') -Value 'import rr_redirection_guard' -Encoding ascii
           chcp 1252 | Out-Null
-          $probe = & $env:RR_PYTHON -c "import locale, os, sys, time; print(sys.version.split()[0], sys.prefix != sys.base_prefix, sys.flags.utf8_mode, sys.stdout.encoding, locale.getpreferredencoding(False), time.tzname[0], os.getcwd(), sep='|')"
+          $zone = (Get-TimeZone)
+          if ($zone.Id -ne 'UTC') { throw "the system zone is $($zone.Id), not the VM's UTC" }
+          $probe = & $env:RR_PYTHON -c "import locale, os, sys, time; import src.config as c; print(sys.version.split()[0], sys.prefix != sys.base_prefix, sys.flags.utf8_mode, sys.stdout.encoding, locale.getpreferredencoding(False), time.tzname[0], os.getcwd(), c.BASE_DIR, sep='|')"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "python, venv, utf8 mode, stdout, locale, time zone, cwd: $probe"
-          $expected = "3.11.9|True|0|cp1252|cp1252|Mountain Standard Time|$env:RR_WORK"
+          "python, venv, utf8 mode, stdout, locale, time zone, cwd, BASE_DIR: $probe"
+          $expected = "3.11.9|True|0|cp1252|cp1252|$($zone.StandardName)|$env:RR_WORK|$env:RR_WORK"
           if ($probe -ne $expected) { throw "not production's conditions: $probe (expected $expected)" }
           & $env:RR_PYTHON -c "from PIL import features; assert features.check('raqm'), 'no raqm layout (FriBiDi)'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -423,8 +452,10 @@ jobs:
           # Production runs the suite as an account that is no administrator, and its Windows refuses a path through
           # a junction such an account made (Redirection Guard, WinError 448; rc80's release check). The suite runs
           # as a Basic User (as_basic_user.py: runas /trustlevel:0x20000, Administrators deny-only) with the guard
-          # enforced in every Python process (sitecustomize.py on PYTHONPATH). Checked here, before the suite.
-          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'
+          # on in every Python process. Checked here, before the suite, -I included.
+          $env:RR_REDIRECTION_GUARD = '1'
+          & $env:RR_PYTHON -I -c "import rr_redirection_guard as g, sys; sys.exit(0 if g.enforced() else 1)"
+          if ($LASTEXITCODE) { throw 'Redirection Guard is off in an isolated (-I) interpreter' }
           $probe = Join-Path $env:RUNNER_TEMP 'basic-user-probe.txt'
           & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- "$env:SystemRoot\System32\whoami.exe" /groups
           if ($LASTEXITCODE -or -not (Select-String -LiteralPath $probe -Pattern 'S-1-5-32-544\s+Group used for deny only' -Quiet)) { Get-Content $probe; throw 'the Basic User is still an administrator' }
@@ -447,27 +478,27 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           chcp 1252 | Out-Null
-          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'
+          $env:RR_REDIRECTION_GUARD = '1'
           $me = "$env:USERDOMAIN\$env:USERNAME"
           $out = Join-Path $env:RUNNER_TEMP 'shard'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          # A temporary folder under the same dotted, spaced profile-like folder (not the runner's 8.3 short name).
-          $env:TEMP = $env:TMP = 'C:\Users\rr ci.LAB\AppData\Local\Temp'
+          # A temporary folder under the same dotted profile-like folder (not the runner's 8.3 short name).
+          $env:TEMP = $env:TMP = 'C:\Users\rrci.LAB\AppData\Local\Temp'
           New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
           icacls $env:TEMP /grant "${me}:(OI)(CI)M" /Q | Out-Null   # the Basic User's own temporary folder
           # The runtime folders src/config.py makes at import (output/, logs/, ...) exist in production's tree.
           & $env:RR_PYTHON -c "import src.config"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $runtime = @('cache', 'output', 'logs') | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE $_) }
+          $runtime = @('cache', 'output', 'logs') | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $env:RR_WORK $_) }
           & $env:RR_PYTHON tests/made_up_env.py .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Through .NET, not icacls /deny: icacls adds SYNCHRONIZE to a deny entry, which refuses every open, reads
           # and process starts included. Inherited by every file and folder below; reading and running still work.
           $rights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles'
           $deny = [Security.AccessControl.FileSystemAccessRule]::new($me, $rights, 'ContainerInherit, ObjectInherit', 'None', 'Deny')
-          $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
+          $acl = Get-Acl -LiteralPath $env:RR_WORK
           $acl.AddAccessRule($deny)
-          Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
+          Set-Acl -LiteralPath $env:RR_WORK -AclObject $acl
           # The runtime's own folders stay writable, as to production's pipeline account (the derived-font cache,
           # run output, logs): an explicit allow outranks the inherited deny.
           $allow = [Security.AccessControl.FileSystemAccessRule]::new($me, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
@@ -480,20 +511,20 @@ jobs:
             if (-not (Get-Content -LiteralPath (Join-Path $env:RR_WORK 'src/config.py') -TotalCount 1)) { throw 'the code tree cannot be read' }
             'the code tree is read-only to this run'
             $collected = Join-Path $out 'collected.txt'
-            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $collected --stderr (Join-Path $out 'collect.err') --timeout 20 -- $env:RR_PYTHON -m pytest -p no:cacheprovider --collect-only -q
+            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $collected --stderr (Join-Path $out 'collect.err') --timeout 20 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -p rr_redirection_guard --collect-only -q
             if ($LASTEXITCODE) { Get-Content $collected -Tail 40; throw "collection failed ($LASTEXITCODE)" }
             # written in cp1252 (a redirected stdout, as production's logs); the aggregate check reads UTF-8
             [IO.File]::WriteAllText($collected, [IO.File]::ReadAllText($collected, [Text.Encoding]::GetEncoding(1252)))
             Get-Content (Join-Path $out 'collected.txt') -Tail 1
-            & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
+            & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json --reserve $env:WINDOWS_RESERVE --heaviest-first | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
             if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }
             "windows shard ${{ matrix.shard }}/$env:WINDOWS_SHARDS: $((Get-Content (Join-Path $out 'files.txt')).Count) units"
-            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout (Join-Path $out 'pytest.log') --timeout 75 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
+            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout (Join-Path $out 'pytest.log') --timeout 75 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -p rr_redirection_guard -n 4 --dist load "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
             $status = $LASTEXITCODE
           } finally {
-            $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
+            $acl = Get-Acl -LiteralPath $env:RR_WORK
             [void]$acl.RemoveAccessRuleAll($deny)
-            Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
+            Set-Acl -LiteralPath $env:RR_WORK -AclObject $acl
             & $env:RR_PYTHON tests/made_up_env.py . --remove
           }
           exit $status
@@ -505,6 +536,31 @@ jobs:
           path: ${{ runner.temp }}/shard/
           if-no-files-found: ignore
           retention-days: 14
+      # r3 review M2: the link cases the Basic User cannot run (its junctions are refused, it cannot make a symbolic
+      # link), as the runner's administrator with the guard on: an administrator's junction is trusted, as one the
+      # operator makes in an elevated session is on the VM. Outside the exactly-once proof (own folder, own junit);
+      # each named case must run and pass.
+      - name: Link cases as an administrator, with the guard (shard 1)
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: ${{ env.RR_WORK }}
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          $env:RR_REDIRECTION_GUARD = '1'
+          $out = Join-Path $env:RUNNER_TEMP 'admin-links'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $cases = @(
+            'tests/test_real_state_guard.py::test_a_path_is_recognised_however_it_is_spelled'
+            'tests/test_real_state_guard.py::test_a_guarded_folder_that_is_a_link_out_of_the_root_is_still_guarded'
+            'tests/test_real_state_guard.py::test_a_folder_that_was_plain_and_is_a_link_later_is_resolved_again'
+            'tests/test_real_state_guard.py::test_a_link_that_was_removed_and_is_a_plain_folder_now_is_resolved_again'
+            'tests/test_real_state_guard.py::test_removing_a_plain_tree_forgets_nothing_and_removing_a_link_forgets_once'
+            'tests/test_stab_retention_unposted.py::test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through[symlink]')
+          $junit = Join-Path $out 'junit.xml'
+          & $env:RR_PYTHON -m pytest -p no:cacheprovider -p rr_redirection_guard -q -rs "--junitxml=$junit" @cases tests/test_qf75_windows_paths.py
+          $status = $LASTEXITCODE
+          & $env:RR_PYTHON .github/windows-ci/require_ran.py $junit @cases
+          if ($LASTEXITCODE -or $status) { exit 1 }
       - name: Windows launcher adapter tests
         if: matrix.shard == 1
         working-directory: ${{ env.RR_WORK }}/deployment/windows/runtime
@@ -551,6 +607,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -587,7 +645,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/windows"
           for d in "$RUNNER_TEMP"/windows-shards/windows-shard-*; do [ -d "$d" ] && mv "$d" "$RUNNER_TEMP/windows/${d##*/windows-}"; done
-          python scripts/ci_shards.py verify --artifacts "$RUNNER_TEMP/windows" --shards "$WINDOWS_SHARDS" --timings .github/ci_shard_timings_windows.json --refresh "$RUNNER_TEMP/ci_shard_timings_windows.json"
+          python scripts/ci_shards.py verify --artifacts "$RUNNER_TEMP/windows" --shards "$WINDOWS_SHARDS" --timings .github/ci_shard_timings_windows.json --reserve "$WINDOWS_RESERVE" --refresh "$RUNNER_TEMP/ci_shard_timings_windows.json"
       - name: Measured Windows timings (to refresh .github/ci_shard_timings_windows.json)
         if: always()
         uses: actions/upload-artifact@v4

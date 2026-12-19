@@ -1,9 +1,8 @@
-"""CI only (r3): is Windows' Redirection Guard enforced in this process (.github/windows-ci/sitecustomize.py)?
+"""CI only (r3): is Windows' Redirection Guard enforced in this process (.github/windows-ci/rr_redirection_guard.py)?
 
 Makes a junction in TEMP and reads through it: production refuses that with WinError 448 for a junction an ordinary
-account made. Also reads the checkout through the folder it is run from (the job's own junction, made by the
-runner's administrator account), which must still work. Prints the findings; exit 1 when the guard is not enforced
-or the checkout cannot be read.
+account made. Also reads the checkout from the folder it is run from, which must still work. Prints the findings;
+exit 1 when the guard is not enforced or the checkout cannot be read.
 """
 import os
 import sys

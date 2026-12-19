@@ -200,18 +200,12 @@ def _norm(path) -> str | None:
 def _in_this_checkout(filename: str) -> bool:
     """Whether a stack frame's file is this checkout's. A relative name ("<string>", "<frozen runpy>") is asked of
     the working folder, which a test may have removed (os.getcwd fails then, outside Windows): by its raw name
-    then, and resolved when it is not under the resolved checkout as named. Saying where a refusal came from never
-    raises in the refusal's place."""
+    then. Saying where a refusal came from never raises in the refusal's place."""
     try:
         filename = os.path.abspath(filename)
     except (OSError, TypeError, ValueError):
         pass
-    if os.path.normcase(filename).startswith(_HERE):
-        return True
-    try:   # a checkout imported through a junction or link (r3's Windows CI) names its frames by that path
-        return os.path.normcase(os.path.realpath(filename)).startswith(_HERE)
-    except (OSError, TypeError, ValueError):
-        return False
+    return os.path.normcase(filename).startswith(_HERE)
 
 
 def _could_be_guarded(path) -> bool:

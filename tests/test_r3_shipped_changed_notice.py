@@ -121,3 +121,51 @@ def test_other_shipped_files_are_reported_as_before(checkout):
     host_state.write_json(library, [{"file": "a.mp3", "reviewed": True}])
     _write(library, [])                                       # an emptied whole copy is still a shipped change
     assert host_state.shipped_changed() == ["data/music/library.json"]
+
+
+def _git(repo: Path, *args: str, when: int | None = None) -> None:
+    import os
+    import subprocess
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.org")
+    if when is not None:
+        env.update(GIT_AUTHOR_DATE=f"{when} +0000", GIT_COMMITTER_DATE=f"{when} +0000")
+    subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+
+def _old_marker(copy_of: Path, written: float) -> None:
+    """A marker from before markers kept the photos (its digest alone), written at `written`."""
+    import os
+    from src import host_state
+    marker = host_state._marker(host_state.host_copy(copy_of))
+    marker.write_bytes(json.dumps({"sha256": "0" * 64}).encode())   # a copy of an uncommitted local file
+    os.utime(marker, (written, written))
+
+
+@pytest.mark.parametrize("dropped_after_the_copy", [False, True])
+def test_the_git_fallback_reads_only_the_newest_version_shipped_when_the_copy_was_made(checkout,
+                                                                                      dropped_after_the_copy):
+    """Review round 2 (L-d), the claw_of_archimedes shape: a photo one early version kept for a few hours, dropped by
+    the next, then fetched by this host from an uncommitted local file. It was not the release's when the copy was
+    made, so a later metadata change is silent; a photo the release kept at the copy and dropped after is said. Only
+    HEAD's history is read, never the union of every version."""
+    from src import host_state
+    shipped = checkout / "assets" / "claw_fixture" / "credits.json"
+    _git(checkout, "init", "-q")
+    t0 = 1_760_000_000
+    _write(shipped, {"images": [_photo(1), _photo(9)]})
+    _git(checkout, "add", "-A")
+    _git(checkout, "commit", "-qm", "v1 keeps photo 9", when=t0)
+    if not dropped_after_the_copy:
+        _write(shipped, {"images": [_photo(1)]})
+        _git(checkout, "commit", "-qam", "v2 drops photo 9", when=t0 + 3600)
+    host_state.write_json(shipped, {"images": [_photo(1), _photo(9)]})   # this host keeps photo 9
+    _old_marker(shipped, t0 + 7 * 86400)
+    if dropped_after_the_copy:
+        _write(shipped, {"images": [_photo(1)]})
+        _git(checkout, "commit", "-qam", "v2 drops photo 9", when=t0 + 30 * 86400)
+    else:
+        _write(shipped, {"images": [_photo(1)], "pool_fetched_at": "later"})
+        _git(checkout, "commit", "-qam", "v3 metadata only", when=t0 + 30 * 86400)
+    said = host_state.shipped_changed()
+    assert said == (["assets/claw_fixture/credits.json"] if dropped_after_the_copy else [])

@@ -173,25 +173,34 @@ def _listed_photos(record: Any) -> set[str]:
             if isinstance(value, list) for row in value if isinstance(row, dict)} - {""}
 
 
-def _shipped_then(rel: str, sha: str | None) -> set[str] | None:
-    """The photos the shipped pool record kept when this host's copy was made, from the checkout's git history: the
-    version whose digest the copy's marker recorded; when that version is not in the history, every photo any shipped
-    version kept (a photo none of them kept was never the release's). None when git cannot be read."""
+def _shipped_then(rel: str, sha: str | None, before: float | None = None) -> set[str] | None:
+    """The photos the shipped pool record kept when this host's copy was made, from the history of the release this
+    host runs (HEAD, never another branch): the version whose digest the copy's marker recorded; when that version is
+    not in the history (a copy of an uncommitted local file), only the newest version committed at or before the
+    marker was written (`before`, epoch seconds; else the newest), never the union of every version (review round 2,
+    L-d: a photo one version kept for a few hours weeks earlier was said "withdrawn"). None when git cannot be read."""
     import hashlib
     import subprocess
     try:
-        log_out = subprocess.run(["git", "log", "--all", "--format=", "--raw", "--no-abbrev", "-n", "500", "--", rel],
-                                 cwd=_base(), capture_output=True, timeout=20, check=True).stdout.decode()
-        blobs = list(dict.fromkeys(line.split()[3] for line in log_out.splitlines()
-                                   if line.startswith(":") and len(line.split()) > 4))
-        blobs = [b for b in blobs if set(b) != {"0"}]
+        log_out = subprocess.run(["git", "log", "HEAD", "--format=@%ct", "--raw", "--no-abbrev", "-n", "500", "--",
+                                  rel], cwd=_base(), capture_output=True, timeout=20, check=True).stdout.decode()
+        blobs, newest, when = [], None, None
+        for line in log_out.splitlines():
+            if line.startswith("@"):
+                when = float(line[1:] or 0)
+            elif line.startswith(":") and len(line.split()) > 4 and set(line.split()[3]) != {"0"}:
+                blob = line.split()[3]
+                if blob not in blobs:
+                    blobs.append(blob)
+                if newest is None and (before is None or (when is not None and when <= before)):
+                    newest = blob
         if not blobs:
             return None
         out = subprocess.run(["git", "cat-file", "--batch"], cwd=_base(), input="\n".join(blobs).encode() + b"\n",
                              capture_output=True, timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError, IndexError, UnicodeDecodeError):
         return None
-    every: set[str] = set()
+    fallback: set[str] | None = None
     at = 0
     while at < len(out):
         head_end = out.find(b"\n", at)
@@ -207,8 +216,9 @@ def _shipped_then(rel: str, sha: str | None) -> set[str] | None:
             continue
         if sha and hashlib.sha256(body.replace(b"\r\n", b"\n")).hexdigest() == sha:
             return kept
-        every |= kept
-    return every
+        if head[0].decode() == newest:
+            fallback = kept
+    return fallback
 
 
 def _nothing_to_take(shipped: Path, copy: Path, rel: str, marker: dict[str, Any]) -> bool:
@@ -237,7 +247,8 @@ def _nothing_to_take(shipped: Path, copy: Path, rel: str, marker: dict[str, Any]
     unlisted = host_kept - listed
     if not unlisted:
         return True
-    then = set(marker["images"]) if isinstance(marker.get("images"), list) else _shipped_then(rel, marker.get("sha256"))
+    then = set(marker["images"]) if isinstance(marker.get("images"), list) else _shipped_then(
+        rel, marker.get("sha256"), marker.get("_written"))
     return then is not None and not (unlisted & then)   # kept here, shipped then, gone now: dropped by the release
 
 
@@ -266,7 +277,8 @@ def shipped_changed() -> list[str]:
         try:
             record = json.loads(marker.read_text(encoding="utf-8"))
             recorded = record.get("sha256")
-        except (OSError, ValueError, AttributeError):
+            record = dict(record, _written=marker.stat().st_mtime)   # when the copy was made (L-d)
+        except (OSError, ValueError, AttributeError, TypeError):
             marker.write_text(json.dumps({"sha256": _lf_sha256(shipped)}), encoding="utf-8")
             continue
         if _lf_sha256(shipped) != recorded:

@@ -558,7 +558,14 @@ jobs:
             'tests/test_real_state_guard.py::test_a_folder_that_was_plain_and_is_a_link_later_is_resolved_again'
             'tests/test_real_state_guard.py::test_a_link_that_was_removed_and_is_a_plain_folder_now_is_resolved_again'
             'tests/test_real_state_guard.py::test_removing_a_plain_tree_forgets_nothing_and_removing_a_link_forgets_once'
-            'tests/test_stab_retention_unposted.py::test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through[symlink]')
+            'tests/test_stab_retention_unposted.py::test_s1_a_run_folder_that_is_a_link_is_never_cleaned_through[symlink]'
+            'tests/test_rc81_untrusted_junction.py::test_a_run_folder_that_is_an_untrusted_link_is_skipped_not_fatal[symlink]'
+            'tests/test_rc81_untrusted_junction.py::test_an_intermediate_that_is_an_untrusted_link_is_skipped_and_the_rest_is_freed[symlink]'
+            'tests/test_rc81_untrusted_junction.py::test_a_link_inside_an_intermediate_is_neither_followed_nor_fatal[symlink]'
+            'tests/test_rc81_untrusted_junction.py::test_the_cache_clean_up_never_walks_into_an_untrusted_link[symlink]'
+            'tests/test_rc81_untrusted_junction.py::test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up[symlink-failed]'
+            'tests/test_rc81_untrusted_junction.py::test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up[symlink-timed_out]'
+            'tests/test_rc81_untrusted_junction.py::test_the_cache_is_left_whole_when_a_run_folder_is_a_link[symlink]')
           $junit = Join-Path $out 'junit.xml'
           & $env:RR_PYTHON -m pytest -p no:cacheprovider -p rr_redirection_guard -q -rs "--junitxml=$junit" @cases tests/test_qf75_windows_paths.py
           $status = $LASTEXITCODE

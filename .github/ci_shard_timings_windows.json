@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 36,
+  "skipped": 43,
   "runs": [
    "50482816246"
   ]
@@ -1925,6 +1925,10 @@
   "tests/test_raqm_layout_2026_11_05.py": {
    "seconds": 0.08,
    "skipped": 0
+  },
+  "tests/test_rc81_untrusted_junction.py": {
+   "seconds": 6.33,
+   "skipped": 7
   },
   "tests/test_rc_blockline_2026_12_08.py": {
    "seconds": 17.01,
@@ -5805,6 +5809,13 @@
   "tests/test_integrity_gates.py::test_unesco_evidence_reaches_the_fact_sheet",
   "tests/test_privacy_blur_2026_10_28.py::test_amber_room_mirror_box_is_not_blurred_when_the_verifier_refuses",
   "tests/test_privacy_blur_2026_10_28.py::test_roman_photo_19_head_and_body_boxes_blur_as_soft_heads",
+  "tests/test_rc81_untrusted_junction.py::test_a_link_inside_an_intermediate_is_neither_followed_nor_fatal[symlink]",
+  "tests/test_rc81_untrusted_junction.py::test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up[symlink-failed]",
+  "tests/test_rc81_untrusted_junction.py::test_a_linked_run_that_could_be_made_again_does_not_stop_the_clean_up[symlink-timed_out]",
+  "tests/test_rc81_untrusted_junction.py::test_a_run_folder_that_is_an_untrusted_link_is_skipped_not_fatal[symlink]",
+  "tests/test_rc81_untrusted_junction.py::test_an_intermediate_that_is_an_untrusted_link_is_skipped_and_the_rest_is_freed[symlink]",
+  "tests/test_rc81_untrusted_junction.py::test_the_cache_clean_up_never_walks_into_an_untrusted_link[symlink]",
+  "tests/test_rc81_untrusted_junction.py::test_the_cache_is_left_whole_when_a_run_folder_is_a_link[symlink]",
   "tests/test_real_state_guard.py::test_a_folder_that_was_plain_and_is_a_link_later_is_resolved_again",
   "tests/test_real_state_guard.py::test_a_guarded_folder_that_is_a_link_out_of_the_root_is_still_guarded",
   "tests/test_real_state_guard.py::test_a_link_that_was_removed_and_is_a_plain_folder_now_is_resolved_again",

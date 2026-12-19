@@ -320,7 +320,8 @@ def held_ready_reason(held: List[Any], assets_dir: Optional[Path] = None) -> str
 def warn_shipped_changes(owner=None) -> List[str]:
     """QF-111 review 1 (B2): the files whose shipped version changed since this host made its own copy
     (host_state.shipped_changed: a photo pool's record or storyboard, the music library), so the release's change does
-    not reach this host. A WARNING each, and one Needs-you item when an owner (the coordinator) is given. A photo's
+    not reach this host. A WARNING naming every one, and one Needs-you item when an owner (the coordinator) is given,
+    naming those that could matter here (host_state.worth_saying; none: the item is answered). A photo's
     attribution arrives when the release lists the same photo (credits.with_shipped_attribution: the same source);
     the rest does not (new photos, review marks, other fields). Returns the files."""
     from src import host_state
@@ -336,8 +337,19 @@ def warn_shipped_changes(owner=None) -> List[str]:
     log.warning("Shipped files changed under this host's own copies (data/host/), so their changes are not used "
                 "here: %s", ", ".join(changed))
     if owner is not None:
-        shown = changed[:8]
-        more = f"\n…and {len(changed) - len(shown)} more" if len(changed) > len(shown) else ""
+        # r4 fixes C: the Needs-you item names only what could matter here (host_state.worth_saying: a pool of a
+        # topic still in play whose host review is not the newer, the music this host's real runs can play, the rest)
+        from src.music import real_run_track
+        try:
+            said = host_state.worth_saying(changed, owner.db.topic_in_play, real_run_track)
+        except (OSError, ValueError, AttributeError, sqlite3.Error) as e:   # unsure what matters: all are said
+            log.warning("Could not tell which shipped changes matter here (%s); naming them all.", e)
+            said = changed
+        if not said:
+            notifications.resolve(owner.db, "shipped-changed")
+            return changed
+        shown = said[:8]
+        more = f"\n…and {len(said) - len(shown)} more" if len(said) > len(shown) else ""
         try:
             _notice(owner, "🗄 <b>A release changed files this host keeps its own copy of</b>\n\n"
                     + "\n".join(f"• {html.escape(name)}" for name in shown) + more

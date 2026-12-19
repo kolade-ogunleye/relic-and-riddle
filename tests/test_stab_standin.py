@@ -658,6 +658,32 @@ OWN_VIEWS = [
     ("The Hypogeum of Hal Saflieni", "Malta", "Hal Saflieni Hypogeum – Middle Level – The Central Chamber.jpg",
      "Clear view of the carved architectural features in the Central Chamber.",
      "Hal Saflieni Hypogeum – Middle Level – The Central Chamber"),
+    # P1 (review, 2026-12-18): a record whose subject is the topic's own keeps it, whatever else it names
+    ("The Whispering Gallery of Gol Gumbaz", "Karnataka Karnataka India",
+     "Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura 01.jpg",
+     "Shows the exterior of Gol Gumbaz rising behind the Naqqar Khana (gateway building).",
+     "Gol Gumbaz, the mausoleum of Mohammed Adil Shah, in Vijaypura"),
+    ("The Singing Colossi of Memnon", "Luxor Upper Egypt Egypt", "Memnon 08.jpg",
+     "Clear frontal shot of the northern 'singing' colossus, clearly displaying the Roman-era reconstructed upper "
+     "blocks.", "Der nördliche der Memnonkolosse in Theben-West (bei Luxor), Ägypten"),
+    ("The Singing Colossi of Memnon", "Luxor Upper Egypt Egypt", "Memnon 32.jpg",
+     "Clear, sharp view of the northern colossus (the singing colossus), clearly displaying the upper sandstone "
+     "tiers added during the Roman-era repair by Septimius Severus.",
+     "Der nördliche der Memnonkolosse in Theben-West (bei Luxor), Ägypten"),
+    ("The Singing Colossi of Memnon", "Luxor Upper Egypt Egypt", "Memnon kolosserne - panoramio.jpg",
+     "Good wide establishing view showing both Colossi of Memnon with the Theban hills in the background.",
+     "Memnon kolosserne"),
+    ("The Hypogeum of Hal Saflieni", "Paola Southern Harbour Malta",
+     "Richard Ellis, Hal Saflieni Hypogeum (one of the painted rooms).jpg",
+     "Historic archival photograph by Richard Ellis showing the decorated chamber.",
+     "Richard Ellis, Hal Saflieni Hypogeum (one of the painted rooms)"),
+    ("The Hypogeum of Hal Saflieni", "Paola Southern Harbour Malta",
+     "Richard Ellis, Hal Saflieni Hypogeum (passage in lower storey).jpg",
+     "Historic archival photograph by Richard Ellis showing a passage in the lower storey.",
+     "Richard Ellis, Hal Saflieni Hypogeum (passage in lower storey)"),
+    ("The Wieliczka Underground Salt Cathedral", "Poland", "Kopalnia soli Wieliczka (3790545944).jpg",
+     "Shows a timber-supported tunnel in the mine, providing context for the underground complex.",
+     "In the famous Salt mines of village Wieliczka near the Polish city Cracow... Kopalnia soli Wieliczka"),
 ]
 OTHER_STRUCTURES = [
     ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
@@ -667,8 +693,24 @@ OTHER_STRUCTURES = [
     ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
      "Pantheon Rome, from a series depicting (reconstructed) buildings from Roman antiquity.jpg",
      "16th-century engraving depicting the exterior structure and dome of the Pantheon.", "ca. 1530-50, Engraving"),
+    # P1 (review, 2026-12-18): the repo's records, whose topic words ("Roman concrete", "Romanae") describe the
+    # Pantheon; e3d29eb9 took them as naming the topic
+    ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy", "Pantheon (31480247997).jpg",
+     "Shows the exterior of the Pantheon, the world's largest unreinforced concrete dome and prime example of Roman "
+     "concrete engineering.",
+     "We were blown about on a rainy, stormy day in Rome. This was a great place to visit, and feel safe taking "
+     "refuge. The Colosseum was closed due to high winds.\nPantheon\nBuilt in113–125 AD (current building)"),
+    ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
+     "Reconstruction of the Pantheon in Rome, seen from the side, cut away to reveal the interior (The Met 399993)",
+     "16th-century architectural cutaway engraving showing the Pantheon's famous Roman concrete dome.",
+     "1553, Engraving, Drawings and Prints"),
+    ("The Mystery of Roman Self-Healing Concrete", "Rome Lazio Italy",
+     'The Pantheon, broken away to show the interior, from "Speculum Romanae Magnificentiae" (The Met 403182)',
+     "Clear 1553 engraving cutaway displaying the concrete dome structure and interior of the Pantheon.",
+     "1553, Engraving, Drawings and Prints"),
 ]
 KIND_LINE = "Workers shaped every surface by hand."
+HARBOUR_LINE = "Modern concrete crumbles within decades, yet ancient Roman harbors endure two millennia."
 
 
 def _record(title, seen, description):
@@ -683,7 +725,8 @@ def test_a_kind_of_thing_line_may_take_the_topics_own_site_view(subject, places,
 
 @pytest.mark.parametrize("subject, places, title, seen, description", OTHER_STRUCTURES)
 def test_a_kind_of_thing_line_never_takes_another_named_structure(subject, places, title, seen, description):
-    assert scene_planner._names_another(_record(title, seen, description), KIND_LINE, subject, places)
+    for line in (KIND_LINE, HARBOUR_LINE):
+        assert scene_planner._names_another(_record(title, seen, description), line, subject, places)
 
 
 def test_a_line_naming_one_feature_never_takes_another_named_one():

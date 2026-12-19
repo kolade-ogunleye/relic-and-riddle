@@ -1287,22 +1287,81 @@ def _proper_names(text: str) -> list[str]:
 _SHORT_WORDS = frozenset({"the", "and", "its", "for", "how", "why", "who", "what", "was", "are", "not", "but", "all"})
 
 
-def _names_topic(text: str, subject: str) -> bool:
-    """Whether a record's text names the topic itself: two of the words of its title (or its one word), not one
-    adjective it shares with others ("Roman" in "buildings from Roman antiquity" is not Roman concrete)."""
+def _name_hits(text: str, subject: str) -> tuple[int, int]:
+    """How many of the words of the topic's title (`subject`) a text says, and how many it has."""
     name = {t for t in graphic_match.tokens(subject.replace("-", " "))
             if (len(t) > 3 or (len(t) == 3 and t not in _SHORT_WORDS)) and t[0].isalpha() and t not in _RELATED_STOP}
     said = graphic_match.tokens(str(text or "").replace("-", " "))
-    hits = sum(1 for n in name if any(_same_word(w, n) or (len(n) > 3 and n in w) for w in said))   # "Göbeklitepe"
-    return hits >= min(2, len(name)) if name else True
+    return sum(1 for n in name if any(_same_word(w, n) or (len(n) > 3 and n in w) for w in said)), len(name)
+
+
+def _names_topic(text: str, subject: str) -> bool:
+    """Whether a record's text names the topic itself: two of the words of its title (or its one word), not one
+    adjective it shares with others ("Roman" in "buildings from Roman antiquity" is not Roman concrete)."""
+    hits, size = _name_hits(text, subject)   # "Göbeklitepe" says both of "Göbekli Tepe"
+    return hits >= min(2, size) if size else True
+
+
+# What follows in a title segment is where or by whom, not what: "from "Speculum Romanae…"", "in Rome", "by Ellis".
+_TITLE_TAIL = re.compile(r"(?:^|\s)(?:from|by|in|at|near)\s.*$", re.DOTALL)
+
+
+def _head_side(text: str, subject: str, own: set, title: bool) -> tuple[str | None, list[str]]:
+    """What the first run of capitalized words in a text names (a title segment's or the photo review's head noun
+    phrase; not a sentence's first word, except in a title), skipping runs of places and view words only: ("topic",
+    []) when the run has two of the topic's title words (or all it has: "Kailasa Temple Cave", "Göbeklitepe Ören
+    Yeri"), else ("another", its own words) when it has a word of its own ("Roman Forum", "Speculum Romanae": a topic
+    word as an adjective), else ("topic", []) when it has one ("Wieliczka", "Memnon"); (None, []) for no such run."""
+    runs: list[list[str]] = []
+    end = -1
+    for m in re.finditer(r"[^\W\d_][\w'’]*", text):
+        word = m.group(0)
+        if not word[0].isupper() or (not title and _SENTENCE_START.search(text[:m.start()])):
+            end = -1
+            continue
+        if end >= 0 and re.fullmatch(r"[\s-]+", text[end:m.start()]):
+            runs[-1].append(word)
+        else:
+            runs.append([word])
+        end = m.end()
+    for run in runs:
+        said = " ".join(re.sub(r"['’]s$", "", w) for w in run)
+        hits, size = _name_hits(said, subject)
+        theirs = [w for w in _words(said) - _VIEW_TITLE_WORDS if not any(_same_word(w, o) for o in own)]
+        if size and hits >= min(2, size):
+            return "topic", []
+        if theirs:
+            return "another", theirs
+        if hits:
+            return "topic", []
+    return None, []
+
+
+def _of_another(entry: dict[str, Any], subject: str, own: set) -> bool:
+    """Whether a photo's record says it is of another named thing (P1, 2026-12-18 ruling: decided from the head of
+    its title and of what the photo review saw, not from topic words anywhere in it): what the photo review saw
+    (else its description) begins with a name of its own, a segment of its archive title (no file words, no
+    brackets, cut at a comma or a spaced dash, without where or by whom) begins with that same name, and neither
+    begins with the topic's own (_head_side). "Pantheon (31480247997)" seen as "the exterior of the Pantheon, …
+    prime example of Roman concrete engineering" is the Pantheon; "Wieliczka, St Kingas Chapel" is the topic's, and
+    a title alone ("Kopalnia soli Wieliczka", the topic's name in another language) decides nothing."""
+    v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+    seen = str(v.get("reason") or entry.get("looked") or entry.get("description") or "")
+    title = re.sub(r"\([^)]*\)?", " ", re.sub(r"^File:|\.\w{3,4}$", "", str(entry.get("title") or "")))
+    heads = [_head_side(_TITLE_TAIL.sub("", seg), subject, own, True) for seg in re.split(r"[,;]|\s[-–—]\s", title)]
+    side, names = _head_side(_PLACE_WORDS.sub(" ", seen), subject, own, False)
+    if side != "another" or any(h == "topic" for h, _ in heads):
+        return False
+    return any(any(_same_word(w, x) for w in names for x in theirs) for h, theirs in heads if h == "another")
 
 
 def _names_another(entry: dict[str, Any], line: str, subject: str, places: str = "") -> bool:
     """For a kind-of-thing line (2026-12-18 ruling): whether a photo's record says it shows another named structure or
     feature. Its names beyond the topic's own (its title `subject`, the topic's city, region and country `places`):
     the capitalized words of what the photo review saw (else its archive description, _proper_names) and what its
-    archive title still names (_title_names). Refused when the record names such a thing and does not name the topic
-    itself (_names_topic: the Pantheon "from Roman antiquity" for Roman concrete), or when the review says it shows a
+    archive title still names (_title_names). Refused when the record names such a thing and its own subject is
+    another named thing (_of_another: "Roman concrete" said of the Pantheon does not make it the topic) or it does
+    not name the topic itself (_names_topic: the Pantheon "from Roman antiquity"), or when the review says it shows a
     named thing and the line names a thing of its own that is not that one (the Hummingbird for the Monkey). A place
     or a person after "in"/"by", file and processing words and the words of a view never count."""
     own = _words(subject) | _words(places)
@@ -1316,6 +1375,8 @@ def _names_another(entry: dict[str, Any], line: str, subject: str, places: str =
     other = shows + _title_names(entry, " ".join((subject, places)))
     if not other:
         return False
+    if _of_another(entry, subject, own):
+        return True
     if not _names_topic(" ".join((str(entry.get("title") or ""), seen, description)), subject):
         return True
     line_says = theirs(_proper_names(line))

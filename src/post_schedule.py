@@ -239,13 +239,13 @@ def fmt(when: datetime) -> str:
     """A slot as the operator reads it: their own time first, the audience's zone in brackets when the two
     differ ("Tue 27 Oct 17:00 MDT (19:00 EDT audience)"). The chat showed the audience time first and the
     operator's in brackets, which read as two different appointments (operator, 2026-10-24)."""
+    from .local_time import local, strftime   # "%Z": the zone label (TIMEZONE_LABEL in the operator's zone)
     audience = when.astimezone(tz())
     if config.TIMEZONE == config.POST_TIMEZONE:
-        return audience.strftime("%a %d %b %H:%M %Z")
-    from .local_time import local
+        return strftime(audience, "%a %d %b %H:%M %Z")
     mine = local(when)
-    theirs = audience.strftime("%a %H:%M %Z" if audience.date() != mine.date() else "%H:%M %Z")
-    return f"{mine.strftime('%a %d %b %H:%M %Z')} ({theirs} audience)"
+    theirs = strftime(audience, "%a %H:%M %Z" if audience.date() != mine.date() else "%H:%M %Z")
+    return f"{strftime(mine, '%a %d %b %H:%M %Z')} ({theirs} audience)"
 
 
 def fmt_ahead(when: datetime, now: Optional[datetime] = None) -> str:

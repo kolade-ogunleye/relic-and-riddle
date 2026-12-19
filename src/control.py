@@ -1098,8 +1098,9 @@ def digest_due_words(next_run: Optional[str]) -> str:
     promised Monday for a Sunday job); a process with no scheduler makes none."""
     if next_run == ON_DEMAND:
         return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
+    from .local_time import zone_label
     return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
-            f"{html.escape(config.TIMEZONE)}.")
+            f"{html.escape(zone_label())}.")
 
 
 ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
@@ -2730,7 +2731,9 @@ STARTED_MARKS = ("🟢 Daemon started", "🟢 Bot started")   # the startup card
 def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Optional[str] = None,
                            timezone_str: Optional[str] = None, assets_dir: Path = ASSETS_DIR) -> Tuple[str, List[List[Dict[str, str]]]]:
     """Keep the dashboard heading, with startup state in its body."""
-    started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(timezone_str or 'UTC')}"
+    from .local_time import zone_label   # the operator's zone by its label (TIMEZONE_LABEL), another by its name
+    zone = zone_label() if timezone_str and timezone_str == config.TIMEZONE else (timezone_str or "UTC")
+    started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(zone)}"
                if mode == "daemon" else f"{STARTED_MARKS[1]} (commands and reviews; no scheduled runs)")
     # QF-221: the bot alone has no scheduler, so its card says "On demand", never "Schedule active"
     text, buttons = dashboard_text_and_buttons(db, None if mode == "daemon" else ON_DEMAND, assets_dir=assets_dir)

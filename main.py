@@ -9400,6 +9400,8 @@ def main(argv=None) -> int:
             return 2
 
     if args.command == "bot":
+        from src.local_time import log_zone
+        log_zone()   # the effective operator zone and its label, once per start
         db = PipelineDatabase()
         coordinator = PipelineCoordinator(db=db, schedule_posts=POST_SCHEDULING)
         bot = coordinator.telegram_bot
@@ -9693,7 +9695,9 @@ def main(argv=None) -> int:
         from apscheduler.triggers.cron import CronTrigger
 
         from src.config import HEARTBEAT_TIME
+        from src.local_time import log_zone
 
+        log_zone()   # the effective operator zone and its label, once per start
         hour, minute = (int(x) for x in args.time.split(":"))
         hb_hour, hb_minute = (int(x) for x in HEARTBEAT_TIME.split(":"))
         coordinator = PipelineCoordinator(schedule_posts=True)
@@ -9884,7 +9888,8 @@ def main(argv=None) -> int:
 
         def next_run() -> Optional[str]:
             when = getattr(daily, "next_run_time", None)  # set once the scheduler is running
-            return when.strftime("%a %d %b %H:%M %Z") if when else None
+            from src.local_time import strftime   # the zone label (TIMEZONE_LABEL), not tzdata's abbreviation
+            return strftime(when, "%a %d %b %H:%M %Z") if when else None
 
         def heartbeat():
             # On the panel, not a message of its own (operator, 2026-10-25: it repeated the full status): the

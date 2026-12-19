@@ -150,12 +150,12 @@ def _first_upper(text: str) -> str:
 def _clock(when: datetime) -> str:
     """'17:00 MDT (19:00 EDT)': the operator's time, the audience's when the zones differ."""
     from . import config
-    from .local_time import local
+    from .local_time import local, strftime   # "%Z": the zone label (TIMEZONE_LABEL in the operator's zone)
     audience = when.astimezone(post_schedule.tz())
     mine = local(when)
     if config.TIMEZONE == config.POST_TIMEZONE:
-        return audience.strftime("%H:%M %Z")
-    return f"{mine.strftime('%H:%M %Z')} ({audience.strftime('%H:%M %Z')})"
+        return strftime(audience, "%H:%M %Z")
+    return f"{strftime(mine, '%H:%M %Z')} ({strftime(audience, '%H:%M %Z')})"
 
 
 def _skipped(db, run_id: str) -> Optional[str]:

@@ -807,6 +807,20 @@ class ReviewPanel:
                 held = held or n not in pinned
                 continue
             shown.append(line)
+        if unshown and not shown:
+            # r5: none fitted whole, and "…and N more" under "Notes to check · N" listed no note at all: the top
+            # note, cut at a word to the room, else the count alone
+            first, name = unshown[0]
+            mark, after = ("⛔ " if name is not None else "• "), unshown[1:]
+            blocked_after = len({nm for _, nm in after if nm is not None})
+            tail = (f"…and {len(after)} more" + (f" ({blocked_after} blocking)" if blocked_after else "")
+                    + ": Checks lists them all.") if after else ""
+            room_left = room - visible_len(mark) - (visible_len(tail) + 1 if tail else 0)
+            if room_left >= NOTE_FLOOR:
+                return [mark + _e(cut(first, room_left)), *([tail] if tail else [])]
+            checks = len({nm for _, nm in unshown if nm is not None})
+            count = f"{len(unshown)} note{'s' if len(unshown) != 1 else ''}"
+            return [count + (f" ({checks} blocking)" if checks else "") + ": open Checks."]
         if unshown:
             checks = len({name for _, name in unshown if name is not None})
             shown.append(f"…and {len(unshown)} more" + (f" ({checks} blocking)" if checks else "")

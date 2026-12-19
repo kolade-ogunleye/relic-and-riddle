@@ -4339,6 +4339,51 @@ class PipelineCoordinator:
         return on, footage.with_credits(text, used_footage)
 
     @staticmethod
+    def _redraw_scale(payload, topic, run_dir, hero_img, art, words) -> list:
+        """The scale graphic drawn again in place from the payload as it is now (graphics.make_all(only=...)); on a
+        failure the clip, its poster and records, and the run's layout holds are put back as they were ([])."""
+        folder = Path(run_dir) / "graphics"
+        kept = {p: p.read_bytes() for p in folder.glob("graphic_scale.*") if p.is_file()} if folder.is_dir() else {}
+        holds = json.loads(json.dumps(payload.get("layout_holds") or []))
+        try:
+            made = graphics.make_all(payload, topic, folder, photo=hero_img, palette=art, words=words,
+                                     only={"scale"})
+        except Exception as e:  # noqa: BLE001 - make_all never raises; a broken draw keeps the old one
+            log.warning("Scale graphic redraw failed: %s", e)
+            made = []
+        if not made:
+            for p in folder.glob("graphic_scale.*"):
+                if p not in kept:
+                    p.unlink(missing_ok=True)
+            for p, data in kept.items():
+                p.write_bytes(data)
+            payload["layout_holds"] = holds
+        return made
+
+    def _early_scale_check(self, payload, topic, run_dir, hero_img, art, words) -> list:
+        """r4 fixes C, item 1c: the scale graphic's still judged by the video check as soon as it is drawn; a finding
+        that names the landmark it draws excludes that landmark for this run and draws the graphic again
+        (graphic_repair.exclude_misread_landmarks), before any video is rendered with it. Recorded like the
+        repair's exclusion, as a self-healing action (attempt 0). Returns the recorded rows ([] when nothing
+        changed)."""
+        from src import graphic_repair, video_qa
+        still = Path(run_dir) / "graphics" / "graphic_scale.jpg"
+        if not payload.get("scale_fact") or not still.is_file():
+            return []
+        report = video_qa.review_scale_still(still, video_qa.scale_line(payload))
+        found = [graphic_repair.Flag(i.beat, still.with_suffix(".mp4"), i.issue, "scale",
+                                     severity=str(getattr(i.severity, "value", i.severity)).lower())
+                 for i in (report.issues if isinstance(report, video_qa.QAReport) else [])
+                 if str(getattr(i.severity, "value", i.severity)).lower() in ("major", "critical")]
+        rows = graphic_repair.exclude_misread_landmarks(
+            found, payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
+        if rows:
+            payload.setdefault("self_healing_actions", []).append(
+                {"attempt": 0, "before_render": True, "landmark_excluded": rows})
+            log.warning("Scale graphic checked before the render: %s", rows)
+        return rows
+
+    @staticmethod
     def _repair_stopped(payload, attempt, same):
         """D-16: the card's note and the payload's record when a repair pass would render the flagged span(s) `same`
         exactly as they were (the caller shows the last render and leaves the loop)."""
@@ -4612,6 +4657,7 @@ class PipelineCoordinator:
             own_graphics = fut_graphics.result()
             labelled = fut_callouts.result()
             then_clip, then_credits = fut_then_now.result()
+        self._early_scale_check(payload, topic, run_dir, hero_img, art, words)
         timer.record("stills_graphics_sourcing", time.perf_counter() - t0)
 
         upscaled_beats = [prepared_still(path) for path in beat_paths]
@@ -5034,6 +5080,16 @@ class PipelineCoordinator:
             # one of our graphics goes to the re-plan like a photo's; the planner locks a graphic to the beat that names
             # it, so the re-plan may leave that span as it was (then D-16b withdraws a graphic with a major finding).
             repair_spans = graphic_repair.flags(beat_images.picture_findings(qa), planned, durations)
+            # r4 fixes C: a landmark the check found misdrawn or mislabelled on the scale graphic is not drawn again
+            # for this run; the graphic is drawn in place against the next that fits (its bytes change, so the span
+            # does). The payload's scale_fact records the exclusion; every reader of its reference honours it.
+            relandmarked = graphic_repair.exclude_misread_landmarks(
+                repair_spans, payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
+            if relandmarked:
+                payload["self_healing_actions"][-1]["landmark_excluded"] = relandmarked
+                log.info("Scale graphic landmark: %s.", "; ".join(
+                    f"{r['excluded']} excluded, " + (f"drawn against {r['drawn']}" if r.get("drawn") else
+                                                     f"kept ({r['kept']})") for r in relandmarked))
             repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)
             # Beats whose picture doesn't show what is said get their own Commons search when the first

@@ -321,3 +321,61 @@ def withdrawal_note(run_dir: Path | str) -> str:
                      f"found {_quoted(r.get('finding') or '')} The beat shows its {r.get('shown') or 'photo'} "
                      f"instead; a Regenerate offers the {name.lower()} again.")
     return "\n".join(lines)
+
+
+# r4 fixes C: a misread landmark on the scale graphic is drawn no more ------------------------------------------------
+# Production 2026-12-19 (run_singing_colossi_of_memnon_1797694835): the video check found beat 3's scale graphic
+# "labels the comparison figure as 'Mount Rushmore Head 60 FEET' while displaying a stylized Moai head". The landmark
+# is chosen from the height alone, so the re-plan drew the same head, the repair stopped ("the next plan showed the
+# same graphic") and the run stayed blocked. A finding on the scale graphic that names the landmark it draws now
+# excludes that landmark for the run (reference_facts.EXCLUDED in the payload's scale_fact, which every reader of the
+# fact's reference honours) and the graphic is drawn again with the next landmark that fits, or the person.
+LANDMARK_WORDS = {"liberty": ("liberty",), "elizabeth": ("elizabeth", "big ben"), "pyramid": ("pyramid",),
+                  "rushmore": ("rushmore", "washington"), "person": ("person", "man", "human", "adult")}
+
+
+def misread_landmarks(found: Sequence[Flag], scale_fact: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The flagged spans on the scale graphic whose finding names the landmark it draws (LANDMARK_WORDS of its kind):
+    [{"beat", "id", "label", "finding"}], one per landmark; [] when none does or the fact draws no landmark."""
+    from .graphics import _landmark_kind
+    from .reference_facts import selected_reference
+    ref = selected_reference(scale_fact) if scale_fact else None
+    if not ref:
+        return []
+    names = LANDMARK_WORDS.get(_landmark_kind(ref["label"]), ())
+    for fl in found:
+        if fl.graphic != "scale":
+            continue
+        text = " " + " ".join(_words(fl.finding)) + " "
+        if any(f" {name} " in text for name in names):
+            return [{"beat": fl.beat, "id": ref["id"], "label": ref["label"], "finding": fl.finding.strip()}]
+    return []
+
+
+def exclude_misread_landmarks(found: Sequence[Flag], payload: dict[str, Any],
+                              redraw: Any) -> list[dict[str, Any]]:
+    """Excludes, for this run, the landmark a finding says the scale graphic misdraws or mislabels (misread_landmarks)
+    and draws the graphic again in place (`redraw()`: the drawn files, make_all(only={"scale"})), so the repair's next
+    plan shows a changed span. Kept as it was, and said why, when no other landmark fits the subject (the D-16 stop
+    and D-16b withdrawal then go on as before) or the new drawing fails. Returns the payload's self-healing rows:
+    {"beat", "excluded", "finding", "drawn": the new landmark, or "kept": why not}."""
+    from .reference_facts import EXCLUDED, excluded, selected_reference
+    rows = []
+    fact = payload.get("scale_fact")
+    for miss in misread_landmarks(found, fact):
+        before = sorted(excluded(fact))
+        fact[EXCLUDED] = sorted(set(before) | {miss["id"]})
+        row = {"beat": miss["beat"], "excluded": miss["label"], "finding": miss["finding"]}
+        now = selected_reference(fact)
+        made = redraw() if now else []
+        if not made:
+            if before:
+                fact[EXCLUDED] = before
+            else:
+                fact.pop(EXCLUDED, None)
+            row["kept"] = ("no other landmark fits the subject" if not now
+                           else f"the drawing against {now['label']} failed")
+        else:
+            row["drawn"] = now["label"]
+        rows.append(row)
+    return rows

@@ -165,6 +165,12 @@ rest are the same missing-data skips as on Linux. Until rc81's `src/retention.py
 fix lands, the job fails on the same retention junction cases that stopped
 rc80's release check on the VM.
 
+Wall time (run 50467970418): the 18 Linux shards took 16 to 30 minutes, and 21 of
+the 22 Windows shards took 19 to 36 minutes. Shard 1 took 44 minutes. Its pytest
+step ran 37 minutes, because it holds the longest single tests
+(`tests/test_brand_system_r4.py`), plus 2 minutes of Pester. The run uses 40
+concurrent jobs.
+
 What the job reproduces from production:
 
 - Python 3.11.9, run from a `.venv`, so `sys.executable` is the venv launcher.

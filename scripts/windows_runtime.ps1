@@ -166,8 +166,10 @@ if ($Action -eq 'InstallTask') {
         # tells its next start the stop was requested (src/layout_repost.py managed_stop; read once, then removed).
         # Only for a worker this Stop ended: a task that had already ended was not stopped by it.
         if ($wasRunning) {
-            $receipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); by = 'windows_runtime.ps1 -Action Stop' }
-            [IO.File]::WriteAllText((Join-Path $app 'logs/managed-stop.json'), ($receipt | ConvertTo-Json -Compress))
+            try {   # best effort: the stop itself is done
+                $receipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); action = 'windows_runtime Stop' }
+                [IO.File]::WriteAllText((Join-Path $app 'logs/managed-stop.json'), ($receipt | ConvertTo-Json -Compress))
+            } catch { Write-Warning "Stop receipt not written: $($_.Exception.Message)" }
         }
     }
 }

@@ -54,3 +54,19 @@ function Close-ContentLoggedProcess {
     $Worker.Stderr.Dispose()
     $Worker.Process.Dispose()
 }
+
+function Write-ContentStopReceipt {
+    # The stop receipt a managed stop leaves for the bot's next start (src/layout_repost.py managed_stop): the action
+    # that ran and when, once the worker is gone. Best effort: a receipt that cannot be written (a lock, an ACL) is a
+    # warning and $false, never an error, so the stop or release-hold handshake around it goes on as before.
+    param([string]$Path, [Parameter(Mandatory)][string]$Action)
+    if (-not $Path) { return $false }
+    try {
+        $receipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); action = $Action } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText($Path, $receipt)
+        return $true
+    } catch {
+        Write-Warning "Stop receipt not written ($Path): $($_.Exception.Message)"
+        return $false
+    }
+}

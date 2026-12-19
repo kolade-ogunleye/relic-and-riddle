@@ -138,9 +138,9 @@ while ($true) {
                 if ($LASTEXITCODE -ne 0) { throw 'Worker tree did not stop cleanly.' }
                 $worker.WaitForExit()
                 if (($stopRequested -or $holdRequested) -and -not $timedOut) {
-                    $stopReceipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-                        by = $(if ($stopRequested) { 'stop' } else { 'release hold' }) }
-                    [IO.File]::WriteAllText($env:RELIC_STOP_RECEIPT, ($stopReceipt | ConvertTo-Json -Compress))
+                    # best effort (lib/ContentWorkloadProcess.ps1): never in the way of the hold record below
+                    [void](Write-ContentStopReceipt -Path $env:RELIC_STOP_RECEIPT `
+                        -Action $(if ($stopRequested) { 'stop' } else { 'release hold' }))
                     $record.Completed = $true
                     if ($stopRequested) { $record.StoppedByOperator = $true } else { $record.HeldForRelease = $true }
                     $record.CompletedAtUtc = [datetime]::UtcNow.ToString('o')

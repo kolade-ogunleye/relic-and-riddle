@@ -36,3 +36,36 @@ Describe 'Logged workload native exit codes' {
         }
     }
 }
+
+Describe 'Stop receipt (src/layout_repost.py managed_stop reads it at the next start)' {
+    It 'writes the action and the time as one JSON record' {
+        $path = Join-Path $TestDrive 'managed-stop.json'
+        $before = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        Write-ContentStopReceipt -Path $path -Action 'release hold' | Should -BeTrue
+        $receipt = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $receipt.action | Should -Be 'release hold'
+        [long]$receipt.at_unix | Should -BeGreaterOrEqual $before
+        [long]$receipt.at_unix | Should -BeLessOrEqual ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    }
+
+    It 'never throws when the receipt cannot be written, so the hold or stop record still follows' {
+        $path = Join-Path $TestDrive 'no-such-folder/managed-stop.json'
+        $result = $null
+        { $script:result = Write-ContentStopReceipt -Path $path -Action 'stop' -WarningAction SilentlyContinue } | Should -Not -Throw
+        $script:result | Should -BeFalse
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'never throws when the receipt file is held open by another process' {
+        $path = Join-Path $TestDrive 'locked.json'
+        $lock = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None')
+        try {
+            { $script:result = Write-ContentStopReceipt -Path $path -Action 'stop' -WarningAction SilentlyContinue } | Should -Not -Throw
+            $script:result | Should -BeFalse
+        } finally { $lock.Dispose() }
+    }
+
+    It 'writes nothing without a path (a workload whose launcher names none)' {
+        Write-ContentStopReceipt -Path '' -Action 'stop' | Should -BeFalse
+    }
+}

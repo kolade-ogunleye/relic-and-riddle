@@ -142,6 +142,21 @@ def test_a_failed_redraw_keeps_the_landmark_and_says_why():
         payload["scale_fact"]
 
 
+def test_the_height_subject_is_a_plain_bar_with_no_building_cue():
+    """r4 fixes C, item 6 (lander, 2026-12-19): the subject block's stripes, string courses and stepped top read as an
+    office tower beside the Colossi of Memnon (and the video-check judge read it so on three heights). The subject is
+    now a plain bar: its top flat across its whole width at the figure's height, two tones (lit face, shade plane)."""
+    from PIL import ImageDraw
+
+    from src import brand, graphics
+    draw_subject = getattr(graphics, "_height_bar", None) or graphics._monolith  # the base tree has the old name
+    im = Image.new("RGBA", (400, 700), (0, 0, 0, 255))
+    draw_subject(ImageDraw.Draw(im, "RGBA"), 100, 300, 650, 500)
+    inside = {im.getpixel((x, y))[:3] for x in range(102, 298, 3) for y in range(153, 648, 3)}
+    assert inside <= {tuple(brand.GOLD), tuple(brand.GOLD_DIM)}               # no courses, bays or joints
+    assert all(im.getpixel((x, 151))[:3] != (0, 0, 0) for x in range(102, 298, 4))   # a flat top, not stepped
+
+
 def test_the_scale_still_is_judged_before_the_render_and_a_misread_landmark_redrawn(monkeypatch, tmp_path):
     """r4 fixes C, item 1(c): the scale graphic's still goes to the video check (its prompt, tag and 768 px frame) as
     soon as it is drawn; a finding naming the landmark excludes it and draws the graphic again before any render."""

@@ -146,14 +146,14 @@ def test_the_map_base_draws_coasts_and_borders_antialiased(blob_world):
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
 def test_the_scale_drawing_is_drawn_on_the_antialiased_path(tmp_path, monkeypatch, size):
-    """Both formats: the strata ground, rulers, shaft, silhouette, monolith and brackets are drawn through
+    """Both formats: the strata ground, rulers, shaft, silhouette, height bar and brackets are drawn through
     src/raster.py (ImageDraw before), the ground keeps its EARTH colour, and the silhouette's edges take tones."""
     frames, used = [], []
 
     def fake_encode(frames_, path, n, width=1080, height=1920):
         frames.extend(f.convert("RGB") for f in frames_)
         return path
-    for name in ("_silhouette", "_bracket", "_monolith"):
+    for name in ("_silhouette", "_bracket", "_height_bar"):
         real = getattr(graphics, name)
 
         def spy(d, *a, _real=real, _name=name, **k):

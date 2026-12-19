@@ -9911,8 +9911,10 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - never in the way of the heartbeat it runs inside
                 log.warning("Backup freshness check failed: %s", e)
 
+        # No grace limit: a beat missed while the machine slept runs once it wakes (coalesced), so a running daemon
+        # never reads as overdue until the next day's beat; a beat missed while the daemon was down is the start's.
         scheduler.add_job(heartbeat, CronTrigger(hour=hb_hour, minute=hb_minute, timezone=TIMEZONE),
-                          max_instances=1, coalesce=True, misfire_grace_time=3600)
+                          max_instances=1, coalesce=True, misfire_grace_time=None)
         scheduler.add_job(backup_check, "interval", hours=1, max_instances=1, coalesce=True)
 
         def graph_dates_check():
@@ -10362,6 +10364,14 @@ def main(argv=None) -> int:
             # QF-115: built again by the same builder once the photo sets it had not counted yet are counted
             bot.startup_card = startup_card
             when_pools_counted(getattr(bot, "pools_counted", None))
+            # The daemon beats as it starts: the daily beat alone left a daemon restarted after its time (17 Dec:
+            # down 09:31-16:58 UTC over the 08:00 beat) with a beat over 26 h old, said "overdue, the daemon may not
+            # be running" on the dashboard of the daemon that was running, until the next day's beat.
+            try:
+                from src.control import record_heartbeat
+                record_heartbeat(coordinator.db)
+            except Exception as e:  # noqa: BLE001 - the daily beat still comes; the start goes on
+                log.warning("Start-up heartbeat not recorded: %s", e)
             card_text, card_buttons = startup_card()
             scheduler.add_job(lambda: bot.show_dashboard(card_text, card_buttons))
             scheduler.start()

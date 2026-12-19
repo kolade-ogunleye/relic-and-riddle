@@ -295,6 +295,28 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
+def held_ready_reason(held: List[Any], assets_dir: Optional[Path] = None) -> str:
+    """Why nothing ran when no topic production could pick has a usable photo pool but a topic a hold or the
+    sensitive spacing kept out has one (db.ranked_topics' held_out: (topic, reason)): those topics and their reasons,
+    or "" when no held topic was ready, and the photo pools are the reason (r4 fixes C: production said "No queued
+    topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it).
+    Reads each pool's record only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
+    from src.asset_pipeline import pool_ready
+    ready = []
+    for topic, why in held:
+        try:
+            if pool_ready(topic["id"], assets_dir):
+                ready.append((topic, why))
+        except (OSError, ValueError, TypeError, KeyError) as e:   # an unreadable pool is not ready
+            log.info("Held topic %s: its photo pool could not be read (%s).", topic.get("id"), e)
+    if not ready:
+        return ""
+    names = "; ".join(f"{t.get('title') or t['id']}: {why}" for t, why in ready[:4])
+    more = f"; and {len(ready) - 4} more" if len(ready) > 4 else ""
+    return (f"Every queued topic with photos ready is held ({names}{more}). The others have no approved photo pool "
+            "yet (`python main.py assets review`).")
+
+
 def warn_shipped_changes(owner=None) -> List[str]:
     """QF-111 review 1 (B2): the files whose shipped version changed since this host made its own copy
     (host_state.shipped_changed: a photo pool's record or storyboard, the music library), so the release's change does
@@ -492,7 +514,8 @@ class PipelineCoordinator:
             skipped = []
             # Topics whose approved pool has too few distinct authoritative photos go behind the others, said with
             # their reason when one would otherwise have been made first (src/topic_engine.demote_thin, 2026-11-02).
-            ranked = self.db.ranked_topics()
+            held_out: list = []   # topics a hold or the sensitive spacing kept out: named when nothing else is ready
+            ranked = self.db.ranked_topics(held_out=held_out)
             order = {t["id"]: i for i, t in enumerate(ranked)}
             try:
                 from src.topic_engine import demote_thin
@@ -518,7 +541,8 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty("No queued topic has an approved photo pool; see `python main.py assets review`.")
+                raise QueueEmpty(held_ready_reason(held_out) or
+                                 "No queued topic has an approved photo pool; see `python main.py assets review`.")
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped")

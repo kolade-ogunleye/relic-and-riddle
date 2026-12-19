@@ -412,7 +412,8 @@ class PipelineDatabase:
             "updated_at": row["updated_at"],
         }
 
-    def ranked_topics(self) -> List[Dict[str, Any]]:
+    def ranked_topics(self, now: Optional[datetime] = None,
+                      held_out: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
         """
         Topics in the order production would pick them using a 4-pillar round-robin scheduler:
         1. Identifies eligible candidate topics (queued, and stale in-production; a failed one waits for you).
@@ -426,6 +427,9 @@ class PipelineDatabase:
            - Virality Potential Score (highest VPS first)
            - Times published (least published first)
            - Insertion order (rowid ASC)
+        `now` (default the clock): the moment the spacing of a sensitive topic is judged from (selection_problem).
+        `held_out`: given a list, each queued topic an editorial hold or the sensitive spacing keeps out is added to it
+        as (topic, reason), as asset_pipeline.first_ready's `skipped` is.
         """
         stale_before = (datetime.now(timezone.utc) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
         with self._conn() as conn:
@@ -469,9 +473,14 @@ class PipelineDatabase:
                 (len(OUTAGE_HOLD_PREFIX) + 1, RUN_OUTAGE_PREFIX, OUTAGE_HOLD_PREFIX + "%"))} & {r["id"] for r in rows}
             outage_held -= held
             held |= outage_held
-            # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
-            from .topic_policy import topic_problem
-            editorial_held = {r["id"] for r in rows if r["id"] not in held and topic_problem(conn, r["id"])}
+            # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits; the day
+            # is the one a run picked now would post on, its first booking slot (topic_policy.selection_problem)
+            from .topic_policy import selection_problem
+            why_held = {r["id"]: (self._topic_from_row(r), "") for r in rows if r["id"] not in held}
+            why_held = {k: (t, selection_problem(conn, t, now)) for k, (t, _) in why_held.items()}
+            editorial_held = {k for k, (_t, why) in why_held.items() if why}
+            if held_out is not None:   # r4 fixes C: the caller names these when nothing else could be made
+                held_out.extend((t, why) for t, why in why_held.values() if why)
             # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
             # with three of them and zero publications
             marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists

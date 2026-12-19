@@ -36,7 +36,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_DIR, POST_SCHEDULING, TIMEZONE
@@ -324,12 +324,14 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
-def held_ready_reason(held: list[Any], assets_dir: Path | None = None) -> str:
-    """Why nothing ran when no topic production could pick has a usable photo pool but a topic a hold or the
-    sensitive spacing kept out has one (db.ranked_topics' held_out: (topic, reason)): those topics and their reasons,
-    or "" when no held topic was ready, and the photo pools are the reason (r4 fixes C: production said "No queued
-    topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it).
-    Reads each pool's record only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
+def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, ranked: Sequence[Any] = (),
+                      skipped: Sequence[Any] = ()) -> str:
+    """Why nothing ran (the QueueEmpty detail). A topic a hold or the sensitive spacing kept out with its photo pool
+    ready (db.ranked_topics' held_out: (topic, reason)) is named with its reason (r4 fixes C: production said "No
+    queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it);
+    topics first_ready skipped (`skipped`: an approved pool a video cannot use) are named as such, and "the others
+    have no approved photo pool" only when some of `ranked` were neither (review F10). Reads each held pool's record
+    only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
     from src.asset_pipeline import pool_ready
     ready = []
     for topic, why in held:
@@ -338,12 +340,19 @@ def held_ready_reason(held: list[Any], assets_dir: Path | None = None) -> str:
                 ready.append((topic, why))
         except (OSError, ValueError, TypeError, KeyError) as e:   # an unreadable pool is not ready
             log.info("Held topic %s: its photo pool could not be read (%s).", topic.get("id"), e)
-    if not ready:
+
+    def listed(rows: Sequence[Any]) -> str:
+        names = "; ".join(f"{t.get('title') or t['id']}: {why}" for t, why in rows[:4])
+        return names + (f"; and {len(rows) - 4} more" if len(rows) > 4 else "")
+    parts = [f"Every queued topic with photos ready is held ({listed(ready)})."] if ready else []
+    if skipped:
+        parts.append(f"{'Its' if len(skipped) == 1 else 'These'} approved photo "
+                     f"{'set' if len(skipped) == 1 else 'sets'} cannot make a video ({listed(skipped)}).")
+    if not parts:
         return ""
-    names = "; ".join(f"{t.get('title') or t['id']}: {why}" for t, why in ready[:4])
-    more = f"; and {len(ready) - 4} more" if len(ready) > 4 else ""
-    return (f"Every queued topic with photos ready is held ({names}{more}). The others have no approved photo pool "
-            "yet (`python main.py assets review`).")
+    if len(ranked) > len(skipped):
+        parts.append("The others have no approved photo pool yet (`python main.py assets review`).")
+    return " ".join(parts)
 
 
 def warn_shipped_changes(owner=None) -> List[str]:
@@ -584,7 +593,7 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty(held_ready_reason(held_out) or
+                raise QueueEmpty(held_ready_reason(held_out, ranked=ranked, skipped=skipped) or
                                  "No queued topic has an approved photo pool; see `python main.py assets review`.")
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered

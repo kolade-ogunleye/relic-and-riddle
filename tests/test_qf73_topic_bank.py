@@ -1389,3 +1389,48 @@ def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, 
     ready.clear()
     with pytest.raises(QueueEmpty, match="No queued topic has an approved photo pool"):
         coordinator.run_cycle(content_format="reel")
+
+
+def _empty_run_reason(sensitive_db, monkeypatch, ready, unusable):
+    """run_cycle's QueueEmpty detail when nothing could run: `ready` held pools are ready, and first_ready skips the
+    queued topics in `unusable` (an approved pool a video cannot use)."""
+    import main
+    from src import asset_pipeline, topic_engine
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = sensitive_db
+    passed = {"details": {}, "all_passed": True}
+    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: passed})()
+    coordinator.lifecycle_manager = type("Life", (), {"purge_intermediate_assets": lambda self: None})()
+    monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
+        monkeypatch.setattr(main, name, lambda *a, **k: None)
+    monkeypatch.setattr(main, "_notice", lambda *a, **k: None)
+    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
+
+    def first_ready(topics, assets_dir=None, skipped=None):
+        for t in topics:
+            if t["id"] in unusable and skipped is not None:
+                skipped.append((t, "8 of 14 lines have a photo"))
+    monkeypatch.setattr(asset_pipeline, "first_ready", first_ready)
+    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(content_format="reel")
+    return str(said.value)
+
+
+def test_an_empty_run_names_approved_pools_it_skipped_and_not_as_missing(sensitive_db, monkeypatch):
+    """r4 fixes C review F10: "The others have no approved photo pool yet" was said of topics first_ready skipped
+    because their approved pool cannot make a video."""
+    queued = [t["id"] for t in sensitive_db.ranked_topics()]
+    assert queued
+    # every queued topic was skipped, and one held topic is ready
+    said = _empty_run_reason(sensitive_db, monkeypatch, {"held"}, set(queued))
+    assert "Held subject: On hold: Photo searches pending" in said
+    assert "cannot make a video" in said and "8 of 14 lines have a photo" in said
+    assert "no approved photo pool" not in said
+    # no held topic ready: the skipped pools are the reason, not a missing pool
+    said = _empty_run_reason(sensitive_db, monkeypatch, set(), set(queued))
+    assert "cannot make a video" in said and "no approved photo pool" not in said
+    # some queued topics skipped, the others without a pool: both are said
+    said = _empty_run_reason(sensitive_db, monkeypatch, set(), {queued[0]})
+    assert "cannot make a video" in said and "The others have no approved photo pool yet" in said

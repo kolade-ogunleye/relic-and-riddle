@@ -247,7 +247,7 @@ def test_qf185_demotion_and_skip_are_distinct_and_an_aggregate_keeps_its_members
         return ranked[1]
     monkeypatch.setattr(topic_engine, "demote_thin", demote)
     monkeypatch.setattr(asset_pipeline, "first_ready", first)
-    monkeypatch.setattr(db, "ranked_topics", lambda: [t for t in db.list_all_topics()])
+    monkeypatch.setattr(db, "ranked_topics", lambda **k: [t for t in db.list_all_topics()])
     coord.run_cycle(None, auto_approve=False, dry_run=False, run_id="run_sel_1")
     [moved] = _rows(db, "photos-moved-back")
     [skipped] = _rows(db, "photos-skipped")

@@ -417,10 +417,23 @@ jobs:
           if ((Get-Command ffmpeg).Source -ne (Join-Path $env:RUNNER_TEMP 'ffmpeg\ffmpeg.exe')) { throw 'ffmpeg on PATH is not the pinned build' }
           & $env:RR_PYTHON scripts/check_ffmpeg.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Redirection Guard (.github/windows-ci/sitecustomize.py): a junction this account makes is refused, as
-          # production refuses one an ordinary account made (WinError 448); the checkout's own junction still reads.
+          # Redirection Guard (.github/windows-ci/sitecustomize.py): production refuses a path through a junction an
+          # ordinary account made (WinError 448). The probe says whether this runner enforces it, as administrator
+          # and as a Basic User (runas /trustlevel:0x20000, Administrators deny-only).
           $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'; $env:RR_REDIRECTION_GUARD_OWNER = 'user'
+          '--- as the runner (administrator):'
           & $env:RR_PYTHON .github/windows-ci/redirection_probe.py
+          "exit $LASTEXITCODE"
+          $basic = Join-Path $env:RUNNER_TEMP 'probe-basic'
+          @('@echo off', "cd /d `"$env:RR_WORK`"", "set PYTHONPATH=$env:RR_GUARD_PATH", 'set RR_REDIRECTION_GUARD=1',
+            'set RR_REDIRECTION_GUARD_OWNER=user', 'set PYTHONUTF8=0', "set TEMP=$env:RUNNER_TEMP", "set TMP=$env:RUNNER_TEMP",
+            "whoami /groups > `"$basic.txt`" 2>&1",
+            "`"$env:RR_PYTHON`" .github\windows-ci\redirection_probe.py >> `"$basic.txt`" 2>&1",
+            "echo exit %ERRORLEVEL%>> `"$basic.txt`"", "echo done> `"$basic.done`"") | Set-Content -Encoding ascii "$basic.cmd"
+          runas /trustlevel:0x20000 "$basic.cmd"
+          foreach ($i in 1..60) { if (Test-Path "$basic.done") { break }; Start-Sleep 1 }
+          '--- as a Basic User (runas /trustlevel:0x20000):'
+          if (Test-Path "$basic.txt") { Get-Content "$basic.txt" | Select-String -NotMatch 'Mandatory group' } else { 'no output' }
       # The full collection, planned like the Linux shards (scripts/ci_shards.py) with Windows' timings. The code tree
       # is read-only to the run, as to production's verification (ContentReleaseHold.ps1: PYTHONDONTWRITEBYTECODE,
       # -p no:cacheprovider, an account with no write access to the code): a deny ACE on the checkout for this

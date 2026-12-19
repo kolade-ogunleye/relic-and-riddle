@@ -381,7 +381,9 @@ def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
 
 
 def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = None) -> str:
-    review, short, unreadable, approved = [], [], [], 0
+    review, short, unreadable, approved, held = [], [], [], 0, []
+    # approved, yet production will not pick it now (r5, 2026-12-19)
+    holds = db.topic_holds() if db is not None and hasattr(db, "topic_holds") else {}
     topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
     sets = sorted(_fetched_sets(assets_dir), key=lambda d: topics.get(d.name, (len(topics) + 1,))[0])
 
@@ -401,6 +403,8 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         # as approved here and failed at run start (production 2026-10-28).
         if r["ready"] or r["pending"]:
             approved += 1
+            if d.name in holds:
+                held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
             from .image_review import rights_held_text
             held = rights_held_text(r["rights_held"])
@@ -410,6 +414,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         else:
             short.append(label)
     lines = [f"<b>Photo sets</b> · {approved} approved · {len(review)} to review · {len(short)} short"]
+    if held:   # the Queue's hold reason, so an approved set is never taken for one a Render can start
+        lines += ["", f"<b>Approved but held</b> · {len(held)} · production will not pick them now"]
+        lines += shown_and_more(held)
     if review:
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
@@ -1143,9 +1150,36 @@ def making_line(db, active: dict) -> str:
             f"{active.get('total_steps', 5)}")
 
 
-def queue_line(queued: int, ready: int | None) -> str:
-    """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115)."""
-    return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready")
+def queue_line(queued: int, ready: int | None, held: int = 0) -> str:
+    """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115). `held` of the ready
+    ones production will not pick now (db.topic_holds): said, so "3 with photos ready" never stands beside "No topic
+    has its photos ready to render" (r5, 2026-12-19)."""
+    return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready"
+                                             + (f" ({held} held: Queue says why)" if held and ready else ""))
+
+
+def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[str, str],
+               assets_dir: Path | None = None, startable: bool = True) -> int:
+    """How many of `topics` have a photo set a run could start on (the queue's "🟢 Ready to render"; ready only
+    without `startable`, as ready_pools counts) yet are held (db.topic_holds): counted from the sets already
+    counted, never waiting on a count."""
+    n = 0
+    for t in topics:
+        if t["id"] in holds:
+            try:
+                n += bool(_counted(t, assets_dir, startable=startable))
+            except Exception:  # noqa: BLE001 - a set that cannot be read is not ready, as ready_pools counts it
+                pass
+    return n
+
+
+def no_offer_words(held: int) -> str:
+    """Why there is no one-tap Render: no topic production can pick has a ready photo set; with `held` ready ones
+    held (an undecided or timed-out review, an outage, an editorial hold or sensitive spacing), that they are."""
+    if not held:
+        return "No topic has its photos ready to render"
+    return (f"No topic production can pick has its photos ready to render: {held} with photos ready "
+            f"{'is' if held == 1 else 'are'} held (Queue says why)")
 
 
 DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
@@ -2482,6 +2516,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
     ready = ready_pools(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
+    holds = db.topic_holds()   # queued topics production will not pick now, and why
     pending, timed_out = reviews_waiting(db)
     try:
         from . import improve
@@ -2572,7 +2607,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                  + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
         lines.append(making_line(db, active))
-    lines.append(queue_line(len(queued), ready))
+    lines.append(queue_line(len(queued), ready, held_ready(db, queued, holds, assets_dir, startable=False)))
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
@@ -2581,7 +2616,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         elif offer_counting and ready is not None:   # (the queue line says it when the queued sets are counted)
             lines.append(f"🖼 Render: {COUNTING_POOLS}")
         elif not offer and not offer_counting and not active:
-            lines.append("🖼 No topic has its photos ready to render")
+            lines.append("🖼 " + no_offer_words(held_ready(db, queued, holds, assets_dir)))
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -3114,12 +3149,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
     def render_queue_text_and_buttons(show_all: bool = False, page: int = 0,
                                       starting: Optional[str] = None) -> Tuple[str, List[Dict[str, str]]]:
         busy = busy_topic(starting)
+        holds = db.topic_holds()   # what production will not pick now, and why (the ranking's own reading)
 
         def _readiness(topic_id: str) -> str:
             if topic_id == busy:
                 return "🔄 In production"
-            if db.outage_hold(topic_id):   # RC-LLMFAIL M3: never picked while its stopped run waits
-                return "⏸ Waits for 🔁 Try again on its stopped run (Notifications)"
+            if topic_id in holds:   # never "Ready to render" for a topic production will not pick (r5, 2026-12-19)
+                photos = _photos(topic_id)
+                return f"⏸ {holds[topic_id]}" + ("" if photos.startswith("🟢") else f" · {photos}")
+            return _photos(topic_id)
+
+        def _photos(topic_id: str) -> str:
             try:
                 td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
                 if td.exists():
@@ -3182,7 +3222,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 elif offer_counting:   # Refresh shows the Render once the sets are counted
                     lines.append(f"🖼 <i>Render: {COUNTING_POOLS}</i>\n")
                 else:
-                    lines.append("🖼 <i>No topic has its photos ready to render</i>\n")
+                    # the labels' own reading of the held sets, so the line and the labels agree
+                    held_n = sum(t["id"] in holds and _photos(t["id"]).startswith("🟢") for t in queued)
+                    lines.append(f"🖼 <i>{no_offer_words(held_n)}</i>\n")
             remaining = [t for t in queued if t["id"] != next_t["id"]]
             if remaining:
                 lines.append("<b>Other queued topics</b>")

@@ -174,7 +174,7 @@ Describe 'Installer safety' {
         # by Administrators as Windows OpenSSH requires. It grants nothing.
         $library = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../lib/ContentDeployerInstall.ps1') -Raw
         $library | Should -Not -Match 'Set-Acl|SetAccessRule|AddAccessRule|SetAccessControl|/grant|/deny|/inheritance'
-        @([regex]::Matches($library, 'icacls\.exe[^\n]*') | ForEach-Object Value) | Should -Be @(
+        @([regex]::Matches($library, 'icacls\.exe[^\r\n]*') | ForEach-Object Value) | Should -Be @(
             "icacls.exe') -ArgumentList @(`$Path, '/reset', '/Q')",
             "icacls.exe') -ArgumentList @(`$Path, '/setowner', '*S-1-5-32-544', '/Q')")
         $script:installer | Should -Not -Match 'New-ADServiceAccount|Install-ADServiceAccount|Add-LocalGroupMember|ntrights'

@@ -159,35 +159,58 @@ adapter's tests and the Pester suites under pwsh and Windows PowerShell 5.1.
 What the job reproduces from production:
 
 - Python 3.11.9, run from a `.venv`, so `sys.executable` is the venv launcher.
-- A CRLF working tree. `.gitattributes` (`eol=lf`) outranks `core.autocrlf`, so
-  the job sets `core.autocrlf=true` and `* eol=crlf` in the clone's own
-  `.git/info/attributes`. Every text file is then CRLF. This is the worst case of
-  production's tree, where files unchanged since 2026-10-24 kept CRLF. The
-  `-text` and binary files stay byte for byte.
+- Production's line endings. Its tree was checked out with CRLF before
+  `.gitattributes` made every text file LF (7573960b, 2026-10-24), and git rewrites
+  a file only when its content changes. So the text files unchanged since that
+  commit's parent are still CRLF there (68 today, including six `src/` modules
+  and three launcher libraries), and the rest are LF.
+  `.github/windows-ci/production_crlf.py` names exactly those files and has git
+  write them CRLF through the clone's own `.git/info/attributes`, so `git status`
+  stays clean. A first run made every text file CRLF (run 50457059412). It found
+  one CRLF-sensitive check, the font licence hash (fixed). Its other CRLF failures
+  were tests that assert bytes git writes LF in production's tree too.
 - The checkout reached through a junction, `C:\Users\rr ci.LAB\relic-and-riddle`.
   The path holds a dot and a space, like a `user.DOMAIN` profile folder. `TEMP`
   is under the same folder.
+- An account that is no administrator, with Redirection Guard (WinError 448)
+  enforced. The collection and the suite run as a Basic User
+  (`.github/windows-ci/as_basic_user.py`: `runas /trustlevel:0x20000`, so
+  `BUILTIN\Administrators` is deny-only in the token). Every Python process turns
+  on `ProcessRedirectionTrustPolicy` (`.github/windows-ci/sitecustomize.py`). A
+  path through a junction that such an account made is then refused, as on the
+  VM (rc80's release check). As the runner's administrator the guard trusts the
+  junction, so the job checks that the Basic User is deny-only and that the
+  guard refuses a junction before it runs the suite. The checkout's own junction
+  is made by the administrator, so it stays readable.
 - The system time zone (`Mountain Standard Time`) and
   `DEFAULT_TIMEZONE=America/Edmonton`. `TZ` stays unset, because the Windows C
-  runtime cannot parse an IANA name.
+  runtime cannot parse an IANA name. The suite never reads `.env`, so on the VM
+  it sees the operator's zone only if the account's environment sets it. The job
+  sets it, which is the stricter case: tests that assumed the operator shares the
+  audience's zone now say so.
 - UTF-8 mode off, no `PYTHONIOENCODING` and console code page 1252, so a
   redirected stdout is cp1252, as in the launcher's logs.
 - Long paths off (`LongPathsEnabled=0`, Windows 11's default).
 - A code tree that is read-only to the test run. The job adds a deny-write ACE
   for the runner's account, sets `PYTHONDONTWRITEBYTECODE=1` and passes
-  `-p no:cacheprovider`, as `Invoke-ContentReleaseVerification` does.
+  `-p no:cacheprovider`, as `Invoke-ContentReleaseVerification` does. The
+  runtime's own folders (`cache/`, `output/`, `logs/`) stay writable, as they
+  are to the pipeline account. The deny entry is set through .NET, because
+  `icacls /deny` adds SYNCHRONIZE and then refuses every open.
 - FFmpeg 8.1 (BtbN win64 GPL build from the Linux build's release), MSYS2
   FriBiDi 1.0.18 for raqm, the YuNet model and the map data, each pinned by
   SHA-256.
 
 What it cannot reproduce:
 
-- The gMSA identities (`LAB\rr-pipeline$`, `LAB\rr-backup$`), their ACLs and
-  profiles, Session 0 and the scheduled-task launcher. The runner's account is an
-  administrator. It can create symbolic links and take ownership, and git sees it
-  as the checkout's owner. The deny ACE covers writes only.
+- The gMSA identities (`LAB\rr-pipeline$`, `LAB\rr-backup$`, `LAB\rr-deploy$`),
+  their ACLs and profiles, Session 0 and the scheduled-task launcher. The Basic
+  User has the runner's own user SID, so git sees it as the checkout's owner, and
+  it keeps that account's privileges that are not tied to the Administrators
+  group. The deny ACE covers writes only.
 - The domain, Wazuh and the lab's network policy.
-- Production's exact mix of CRLF and LF files.
+- A CRLF file that production changed by hand. The mix is modelled from git
+  history, not read from the VM.
 - The VM's six logical processors, its GPU (NVENC, DirectML, Vulkan) and its disk
   space.
 - A serial run. The job uses `-n 4` with xdist, while the launcher runs pytest

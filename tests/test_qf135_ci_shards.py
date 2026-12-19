@@ -113,27 +113,34 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
     for condition in (
             'python-version: "3.11.9"',                                   # production's interpreter
             "python -m venv .venv", "RR_PYTHON: 'C:\\Users\\rr ci.LAB\\relic-and-riddle\\.venv\\Scripts\\python.exe'",
-            "git config --local core.autocrlf true", "'* eol=crlf'",       # the CRLF tree, this clone only
+            "python .github/windows-ci/production_crlf.py $env:LF_BASE",   # production's CRLF files
+            "LF_BASE: 1bc8d1bce12ef3e43740ffd35efa0436aed2e8ce",            # the parent of the eol=lf commit
             "New-Item -ItemType Junction -Path $env:RR_WORK",              # reached through a junction
             "Set-TimeZone -Id 'Mountain Standard Time'", "LongPathsEnabled -Value 0",
             "chcp 1252", "|cp1252|cp1252|",                               # UTF-8 mode off, the ANSI code page
             "'None', 'Deny')", "RemoveAccessRuleAll($deny)", 'PYTHONDONTWRITEBYTECODE: "1"',   # read-only tree
             "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
-            "-m pytest -p no:cacheprovider -q -n 4 --dist worksteal", "FRIBIDI_DLL_SHA256",
+            "-- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal", "FRIBIDI_DLL_SHA256",
             "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true",
-            "& $env:RR_PYTHON .github/windows-ci/redirection_probe.py",   # production's Redirection Guard
-            "$env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'"):
+            "-- $env:RR_PYTHON .github/windows-ci/redirection_probe.py",  # production's Redirection Guard
+            "$env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'",
+            "'S-1-5-32-544\\s+Group used for deny only'"):                # as an account that is no administrator
         assert condition in body or condition in windows, condition
     test_step = next(s for s in steps if "Test suite, this Windows shard's units" in s)
     collect = test_step.index("-m pytest -p no:cacheprovider --collect-only")
     assert test_step.index("RR_REDIRECTION_GUARD = '1'") < collect
+    for run in ("--collect-only", "-n 4 --dist worksteal"):   # the collection and the suite run as the Basic User
+        line = next(x for x in test_step.splitlines() if run in x)
+        assert line.strip().startswith("& $env:RR_PYTHON .github/windows-ci/as_basic_user.py "), line
+    basic_user = (ROOT / ".github" / "windows-ci" / "as_basic_user.py").read_text(encoding="utf-8")
+    assert '"runas", "/trustlevel:0x20000"' in basic_user
     guard = (ROOT / ".github" / "windows-ci" / "sitecustomize.py").read_text(encoding="utf-8")
     assert "SetProcessMitigationPolicy(16," in guard and "os._exit(3)" in guard   # enforced, or the process stops
     assert "DEFAULT_TIMEZONE: America/Edmonton" in windows and 'PYTHONUTF8: "0"' in windows
     assert "--deselect" not in windows and "--ignore" not in windows and " -k " not in windows   # nothing left out
     assert "git config --global" not in windows
     for step in steps:   # the environment and the suite run on every Windows shard
-        if any(k in step for k in ("pytest", "pip install", "sha256sum", "Set-TimeZone", "autocrlf")):
+        if any(k in step for k in ("pytest", "pip install", "sha256sum", "Set-TimeZone", "production_crlf")):
             assert _if(step) is None, step
     once = [s for s in steps if "Invoke-Pester" in s or "unittest discover" in s]
     assert len(once) == 3 and all(_if(s) == "matrix.shard == 1" for s in once)

@@ -27,7 +27,10 @@ def _report(blocking=()):
 
 
 def _review(db, tmp_path, monkeypatch, report, run_id="run52", payload_notes=None):
-    from src import release
+    from src import config, release
+    # The layouts below were measured with the operator in the audience's zone: one elsewhere (DEFAULT_TIMEZONE in
+    # the real environment; r3's Windows CI) reads both times on the slot line, which leaves the notes less room
+    monkeypatch.setattr(config, "TIMEZONE", config.POST_TIMEZONE)
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, run_id, passing=False)
     (root / "release_report.json").write_text(json.dumps(report), encoding="utf-8")

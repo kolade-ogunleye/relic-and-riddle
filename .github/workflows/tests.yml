@@ -16,7 +16,7 @@ concurrency:
 env:
   SHARDS: 18
   # r3: the full suite again on Windows under production's conditions (the windows job), in this many shards.
-  WINDOWS_SHARDS: 16
+  WINDOWS_SHARDS: 18
   # QF-116's pinned FFmpeg build (the shard job's FFmpeg steps).
   FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-linux64-gpl-8.1.tar.xz
   FFMPEG_SHA256: 86aa72199be1f828fa895e1c854e27241a66e038ba23b091ae3b78b5f00814ac
@@ -280,7 +280,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     defaults:
       run:
         shell: pwsh
@@ -306,27 +306,25 @@ jobs:
       FRIBIDI_DLL_SHA256: 4c775e98b38991c93affaf71f088306b37fd2c0d94ff8a90c4906db4669746c9
     steps:
       - uses: actions/checkout@v4
-      # .gitattributes' "* text=auto eol=lf" outranks core.autocrlf, so core.autocrlf=true alone leaves an LF tree.
-      # Production's tree holds CRLF files (checked out with core.autocrlf=true before the attribute, 2026-10-24, and
-      # unchanged since): this clone's own info/attributes asks for CRLF in every text file (the -text and binary
-      # files stay byte for byte), the worst case of production's mix. This clone only; git status stays clean.
-      - name: Production's working tree, CRLF (core.autocrlf=true in this clone only)
-        run: |
-          git config --local core.autocrlf true
-          Set-Content -LiteralPath .git/info/attributes -Value '* eol=crlf' -Encoding ascii
-          git rm -r -q --cached .
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git reset -q --hard
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dirty = git status --porcelain
-          if ($dirty) { throw "the CRLF checkout is not clean: $dirty" }
-          $crlf = @(git ls-files --eol | Select-String -SimpleMatch 'w/crlf').Count
-          "$crlf tracked files have CRLF line endings in the working tree"
-          if ($crlf -lt 1000 -or -not ([IO.File]::ReadAllText("$PWD/src/config.py")).Contains("`r`n")) { throw 'the tree is not CRLF' }
       - uses: actions/setup-python@v5
         id: python
         with:
           python-version: "3.11.9"
+      # Production's line endings: its tree was checked out with CRLF (core.autocrlf) before .gitattributes made every
+      # text file LF (7573960b, 2026-10-24), and git rewrites a file only when its content changes. So the text files
+      # unchanged since that commit's parent are CRLF there, and the rest LF (production_crlf.py names them and has
+      # git write them through this clone's own info/attributes; git status stays clean). Run 50457059412 made
+      # every text file CRLF: it found one CRLF-sensitive check (font_evidence, fixed), and its other CRLF failures
+      # were tests asserting files git writes LF in production's tree too.
+      - name: Production's working tree, CRLF where production's is
+        env:
+          LF_BASE: 1bc8d1bce12ef3e43740ffd35efa0436aed2e8ce
+        run: |
+          git fetch -q --no-tags --depth=1 origin $env:LF_BASE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/windows-ci/production_crlf.py $env:LF_BASE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not ([IO.File]::ReadAllText("$PWD/src/local_time.py")).Contains("`r`n")) { throw 'the tree is not production''s mix' }
       - name: Runner image
         id: image
         run: '"id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT'
@@ -417,23 +415,19 @@ jobs:
           if ((Get-Command ffmpeg).Source -ne (Join-Path $env:RUNNER_TEMP 'ffmpeg\ffmpeg.exe')) { throw 'ffmpeg on PATH is not the pinned build' }
           & $env:RR_PYTHON scripts/check_ffmpeg.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Redirection Guard (.github/windows-ci/sitecustomize.py): production refuses a path through a junction an
-          # ordinary account made (WinError 448). The probe says whether this runner enforces it, as administrator
-          # and as a Basic User (runas /trustlevel:0x20000, Administrators deny-only).
-          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'; $env:RR_REDIRECTION_GUARD_OWNER = 'user'
-          '--- as the runner (administrator):'
-          & $env:RR_PYTHON .github/windows-ci/redirection_probe.py
-          "exit $LASTEXITCODE"
-          $basic = Join-Path $env:RUNNER_TEMP 'probe-basic'
-          @('@echo off', "cd /d `"$env:RR_WORK`"", "set PYTHONPATH=$env:RR_GUARD_PATH", 'set RR_REDIRECTION_GUARD=1',
-            'set RR_REDIRECTION_GUARD_OWNER=user', 'set PYTHONUTF8=0', "set TEMP=$env:RUNNER_TEMP", "set TMP=$env:RUNNER_TEMP",
-            "whoami /groups > `"$basic.txt`" 2>&1",
-            "`"$env:RR_PYTHON`" .github\windows-ci\redirection_probe.py >> `"$basic.txt`" 2>&1",
-            "echo exit %ERRORLEVEL%>> `"$basic.txt`"", "echo done> `"$basic.done`"") | Set-Content -Encoding ascii "$basic.cmd"
-          runas /trustlevel:0x20000 "$basic.cmd"
-          foreach ($i in 1..60) { if (Test-Path "$basic.done") { break }; Start-Sleep 1 }
-          '--- as a Basic User (runas /trustlevel:0x20000):'
-          if (Test-Path "$basic.txt") { Get-Content "$basic.txt" | Select-String -NotMatch 'Mandatory group' } else { 'no output' }
+          # Production runs the suite as an account that is no administrator, and its Windows refuses a path through
+          # a junction such an account made (Redirection Guard, WinError 448; rc80's release check). The suite runs
+          # as a Basic User (as_basic_user.py: runas /trustlevel:0x20000, Administrators deny-only) with the guard
+          # enforced in every Python process (sitecustomize.py on PYTHONPATH). Checked here, before the suite.
+          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'
+          $probe = Join-Path $env:RUNNER_TEMP 'basic-user-probe.txt'
+          & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- "$env:SystemRoot\System32\whoami.exe" /groups
+          if ($LASTEXITCODE -or -not (Select-String -LiteralPath $probe -Pattern 'S-1-5-32-544\s+Group used for deny only' -Quiet)) { Get-Content $probe; throw 'the Basic User is still an administrator' }
+          'Basic User: BUILTIN\Administrators is deny-only'
+          & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $probe --timeout 3 -- $env:RR_PYTHON .github/windows-ci/redirection_probe.py
+          $status = $LASTEXITCODE
+          Get-Content $probe
+          if ($status) { throw 'Redirection Guard is not enforced for the Basic User, or the checkout cannot be read' }
       # The full collection, planned like the Linux shards (scripts/ci_shards.py) with Windows' timings. The code tree
       # is read-only to the run, as to production's verification (ContentReleaseHold.ps1: PYTHONDONTWRITEBYTECODE,
       # -p no:cacheprovider, an account with no write access to the code): a deny ACE on the checkout for this
@@ -444,12 +438,14 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           chcp 1252 | Out-Null
-          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'; $env:RR_REDIRECTION_GUARD_OWNER = 'user'
+          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'
+          $me = "$env:USERDOMAIN\$env:USERNAME"
           $out = Join-Path $env:RUNNER_TEMP 'shard'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           # A temporary folder under the same dotted, spaced profile-like folder (not the runner's 8.3 short name).
           $env:TEMP = $env:TMP = 'C:\Users\rr ci.LAB\AppData\Local\Temp'
           New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+          icacls $env:TEMP /grant "${me}:(OI)(CI)M" /Q | Out-Null   # the Basic User's own temporary folder
           # The runtime folders src/config.py makes at import (output/, logs/, ...) exist in production's tree.
           & $env:RR_PYTHON -c "import src.config"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -459,13 +455,13 @@ jobs:
           # Through .NET, not icacls /deny: icacls adds SYNCHRONIZE to a deny entry, which refuses every open, reads
           # and process starts included. Inherited by every file and folder below; reading and running still work.
           $rights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles'
-          $deny = [Security.AccessControl.FileSystemAccessRule]::new("$env:USERDOMAIN\$env:USERNAME", $rights, 'ContainerInherit, ObjectInherit', 'None', 'Deny')
+          $deny = [Security.AccessControl.FileSystemAccessRule]::new($me, $rights, 'ContainerInherit, ObjectInherit', 'None', 'Deny')
           $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
           $acl.AddAccessRule($deny)
           Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
           # The runtime's own folders stay writable, as to production's pipeline account (the derived-font cache,
           # run output, logs): an explicit allow outranks the inherited deny.
-          $allow = [Security.AccessControl.FileSystemAccessRule]::new("$env:USERDOMAIN\$env:USERNAME", 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+          $allow = [Security.AccessControl.FileSystemAccessRule]::new($me, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
           foreach ($folder in $runtime) { $a = Get-Acl -LiteralPath $folder.FullName; $a.AddAccessRule($allow); Set-Acl -LiteralPath $folder.FullName -AclObject $a }
           $status = 0
           try {
@@ -474,13 +470,16 @@ jobs:
             if ($writable) { throw 'the code tree is still writable to this run' }
             if (-not (Get-Content -LiteralPath (Join-Path $env:RR_WORK 'src/config.py') -TotalCount 1)) { throw 'the code tree cannot be read' }
             'the code tree is read-only to this run'
-            & $env:RR_PYTHON -m pytest -p no:cacheprovider --collect-only -q | Out-File -Encoding utf8 (Join-Path $out 'collected.txt')
-            if ($LASTEXITCODE) { throw "collection failed ($LASTEXITCODE)" }
+            $collected = Join-Path $out 'collected.txt'
+            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout $collected --stderr (Join-Path $out 'collect.err') --timeout 20 -- $env:RR_PYTHON -m pytest -p no:cacheprovider --collect-only -q
+            if ($LASTEXITCODE) { Get-Content $collected -Tail 40; throw "collection failed ($LASTEXITCODE)" }
+            # written in cp1252 (a redirected stdout, as production's logs); the aggregate check reads UTF-8
+            [IO.File]::WriteAllText($collected, [IO.File]::ReadAllText($collected, [Text.Encoding]::GetEncoding(1252)))
             Get-Content (Join-Path $out 'collected.txt') -Tail 1
             & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
             if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }
             "windows shard ${{ matrix.shard }}/$env:WINDOWS_SHARDS: $((Get-Content (Join-Path $out 'files.txt')).Count) units"
-            & $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
+            & $env:RR_PYTHON .github/windows-ci/as_basic_user.py --stdout (Join-Path $out 'pytest.log') --timeout 75 -- $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
             $status = $LASTEXITCODE
           } finally {
             $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE

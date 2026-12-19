@@ -66,6 +66,7 @@ def setup(db, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)
     monkeypatch.setattr(config, "FB_TEXT_POST_DAYS", ["mon:F1", "fri:F2"])
     monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "09:00")
+    monkeypatch.setattr(config, "TIMEZONE", config.POST_TIMEZONE)   # the slots below are the audience's (r3)
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "19:00"])
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")

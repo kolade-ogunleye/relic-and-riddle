@@ -143,6 +143,7 @@ if ($Action -eq 'InstallTask') {
                 }
             } finally { Pop-Location }
         }
+        $wasRunning = $task.State -eq 4
         $task.Enabled = $false
         # The launcher kills its own child tree in the owning desktop session.
         # SSH may inspect that process but cannot necessarily terminate it.
@@ -160,6 +161,13 @@ if ($Action -eq 'InstallTask') {
                 }
                 throw 'The task ended but its Python worker survived; cleanup remains blocked.'
             }
+        }
+        # The launcher ends the worker with taskkill /F, so the bot cannot record a clean stop itself: this receipt
+        # tells its next start the stop was requested (src/layout_repost.py managed_stop; read once, then removed).
+        # Only for a worker this Stop ended: a task that had already ended was not stopped by it.
+        if ($wasRunning) {
+            $receipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); by = 'windows_runtime.ps1 -Action Stop' }
+            [IO.File]::WriteAllText((Join-Path $app 'logs/managed-stop.json'), ($receipt | ConvertTo-Json -Compress))
         }
     }
 }

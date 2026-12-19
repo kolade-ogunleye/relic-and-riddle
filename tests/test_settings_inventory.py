@@ -19,7 +19,8 @@ SUBSCRIPT = re.compile(r"\bos\.environ\[" + _ARG + r"\s*\](?!\s*=(?!=))")
 CONSTANT = re.compile(r'''^\s*([A-Z_][A-Z0-9_]*)\s*=\s*["']([A-Z0-9_]+)["']''', re.MULTILINE)
 # Set by the production launcher in the process environment, never in .env: read where they are used,
 # documented in .env.example's launcher block.
-LAUNCHER_SET = {"RELIC_APP_ROOT", "RELIC_DEPLOY_REQUEST", "RELIC_DEPLOY_STATUS", "RELIC_RELEASE_RECEIPT"}
+LAUNCHER_SET = {"RELIC_APP_ROOT", "RELIC_DEPLOY_REQUEST", "RELIC_DEPLOY_STATUS", "RELIC_RELEASE_RECEIPT",
+                "RELIC_STOP_RECEIPT"}
 
 
 def reads_in(text: str) -> tuple[set, set]:

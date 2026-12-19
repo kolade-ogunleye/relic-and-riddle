@@ -48,6 +48,10 @@ $stdout = Join-Path $logs "$Mode.stdout.log"
 $stderr = Join-Path $logs "$Mode.stderr.log"
 $pidPath = Join-Path $logs "$Mode.pid.json"
 $stopPath = Join-Path $root "control/$Workload.stop"
+# The worker tree is ended with taskkill /F on a stop or a release hold, so the bot cannot record a clean stop
+# itself: this receipt, written after such a stop, tells its next start the stop was requested
+# (src/layout_repost.py managed_stop; read once, then removed).
+$env:RELIC_STOP_RECEIPT = Join-Path $logs 'managed-stop.json'
 if (Test-Path -LiteralPath $stopPath) { exit 0 }
 if ($Mode -eq 'Run') {
     . (Join-Path $PSScriptRoot 'lib/ContentProbeProcess.ps1')
@@ -134,6 +138,9 @@ while ($true) {
                 if ($LASTEXITCODE -ne 0) { throw 'Worker tree did not stop cleanly.' }
                 $worker.WaitForExit()
                 if (($stopRequested -or $holdRequested) -and -not $timedOut) {
+                    $stopReceipt = @{ at_unix = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                        by = $(if ($stopRequested) { 'stop' } else { 'release hold' }) }
+                    [IO.File]::WriteAllText($env:RELIC_STOP_RECEIPT, ($stopReceipt | ConvertTo-Json -Compress))
                     $record.Completed = $true
                     if ($stopRequested) { $record.StoppedByOperator = $true } else { $record.HeldForRelease = $true }
                     $record.CompletedAtUtc = [datetime]::UtcNow.ToString('o')

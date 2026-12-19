@@ -99,6 +99,47 @@ def needs_you(emoji: str, persistent: bool) -> bool:
     return bool(persistent)
 
 
+MANAGED_STOP_FILE = "managed-stop.json"   # under LOG_DIR, unless the launcher names it (RELIC_STOP_RECEIPT)
+MANAGED_STOP_BEFORE = 120.0              # a stop receipt may predate the last recorded poll by this much (clocks)
+MANAGED_STOP_AFTER = 600.0               # and follow it by at most this much (polls are recorded every minute)
+
+
+def managed_stop_receipt():
+    """The file a launcher writes when it stops the worker on request: scripts/windows_runtime.ps1 -Action Stop
+    (development) and deployment/windows/runtime/Start-ContentVmWorkload.ps1 on its stop file or a release hold
+    (production, which names it in RELIC_STOP_RECEIPT). Both end the worker tree with taskkill /F, so the bot's own
+    clean-stop record (stopping(), on SIGINT/SystemExit) is never written by them."""
+    import os
+    from pathlib import Path
+    return Path(os.environ.get("RELIC_STOP_RECEIPT") or Path(config.LOG_DIR) / MANAGED_STOP_FILE)
+
+
+def managed_stop(since: float, now: float) -> bool:
+    """Whether the stop that ended the last run was a managed one: a stop receipt ({"at_unix": epoch seconds}) dated
+    from MANAGED_STOP_BEFORE before the last recorded poll (`since`) to MANAGED_STOP_AFTER after it, and not in the
+    future. The receipt is read once and removed: a later crash is never taken for a managed stop. A missing,
+    unreadable or out-of-window receipt is no managed stop (the outage is reported as before)."""
+    path = managed_stop_receipt()
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    try:
+        path.unlink()
+    except OSError as e:
+        log.warning("Managed-stop receipt %s not removed: %s", path.name, e)
+    try:
+        at = float(json.loads(raw.decode("utf-8-sig")).get("at_unix"))
+    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        log.warning("Managed-stop receipt %s unreadable: ignored", path.name)
+        return False
+    fits = bool(since) and since - MANAGED_STOP_BEFORE <= at <= since + MANAGED_STOP_AFTER and at <= now + 60
+    if not fits:
+        log.info("Managed-stop receipt dated %.0f does not follow the last poll %.0f: not taken as this stop", at,
+                 since)
+    return fits
+
+
 def _json(db, key: str, default):
     try:
         value = json.loads(db.get_setting(key) or "null")
@@ -696,6 +737,8 @@ class Repost:
         now = self.layout.clock()
         stopped = _json(self.db, STOPPED_KEY, {}) or {}
         since = float(stopped.get("at") or last_poll or 0)
+        if managed_stop(since, now):   # the launcher stopped it on request (it ends the worker without a signal)
+            stopped = dict(stopped, planned=True)
         asked = self._outage_unanswered()
         said_stopped = (notes.open_item(self.db, notes.SERVICE_KEY) or {}).get("title") == notes.STOPPED_TITLE
         if not since or now - since < 60:

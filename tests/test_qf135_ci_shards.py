@@ -117,7 +117,7 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
             "New-Item -ItemType Junction -Path $env:RR_WORK",              # reached through a junction
             "Set-TimeZone -Id 'Mountain Standard Time'", "LongPathsEnabled -Value 0",
             "chcp 1252", "|cp1252|cp1252|",                               # UTF-8 mode off, the ANSI code page
-            "/deny", "/remove:d", 'PYTHONDONTWRITEBYTECODE: "1"',          # the code tree read-only to the run
+            "'None', 'Deny')", "RemoveAccessRuleAll($deny)", 'PYTHONDONTWRITEBYTECODE: "1"',   # read-only tree
             "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
             "-m pytest -p no:cacheprovider -q -n 4 --dist worksteal", "FRIBIDI_DLL_SHA256",
             "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true"):

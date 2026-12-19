@@ -432,14 +432,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
           & $env:RR_PYTHON tests/made_up_env.py .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $me = "$env:USERDOMAIN\$env:USERNAME"
-          icacls $env:GITHUB_WORKSPACE /deny "${me}:(OI)(CI)(W,D,DC)" /Q | Out-Null
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Through .NET, not icacls /deny: icacls adds SYNCHRONIZE to a deny entry, which refuses every open, reads
+          # and process starts included. Inherited by every file and folder below; reading and running still work.
+          $rights = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles'
+          $deny = [Security.AccessControl.FileSystemAccessRule]::new("$env:USERDOMAIN\$env:USERNAME", $rights, 'ContainerInherit, ObjectInherit', 'None', 'Deny')
+          $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
+          $acl.AddAccessRule($deny)
+          Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
           $status = 0
           try {
             $writable = $true
             try { [IO.File]::WriteAllText((Join-Path $env:RR_WORK 'write-probe.txt'), 'x') } catch { $writable = $false }
             if ($writable) { throw 'the code tree is still writable to this run' }
+            if (-not (Get-Content -LiteralPath (Join-Path $env:RR_WORK 'src/config.py') -TotalCount 1)) { throw 'the code tree cannot be read' }
             'the code tree is read-only to this run'
             & $env:RR_PYTHON -m pytest -p no:cacheprovider --collect-only -q | Out-File -Encoding utf8 (Join-Path $out 'collected.txt')
             if ($LASTEXITCODE) { throw "collection failed ($LASTEXITCODE)" }
@@ -450,7 +455,9 @@ jobs:
             & $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
             $status = $LASTEXITCODE
           } finally {
-            icacls $env:GITHUB_WORKSPACE /remove:d $me /Q | Out-Null
+            $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
+            [void]$acl.RemoveAccessRuleAll($deny)
+            Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
             & $env:RR_PYTHON tests/made_up_env.py . --remove
           }
           exit $status

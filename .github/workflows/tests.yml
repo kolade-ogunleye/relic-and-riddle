@@ -430,6 +430,9 @@ jobs:
           # A temporary folder under the same dotted, spaced profile-like folder (not the runner's 8.3 short name).
           $env:TEMP = $env:TMP = 'C:\Users\rr ci.LAB\AppData\Local\Temp'
           New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+          # The runtime folders src/config.py makes at import (output/, logs/, ...) exist in production's tree.
+          & $env:RR_PYTHON -c "import src.config"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $env:RR_PYTHON tests/made_up_env.py .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Through .NET, not icacls /deny: icacls adds SYNCHRONIZE to a deny entry, which refuses every open, reads

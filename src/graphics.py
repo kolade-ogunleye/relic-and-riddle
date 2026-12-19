@@ -16531,6 +16531,12 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     bias = float((palette or {}).get("grade_bias") or 0.0) if grade_bias is None else float(grade_bias)
     made: list[Path] = []
     jobs = []
+    # r4 fixes C review F3: a landmark this run's video check found misread stays excluded on a Re-render, which
+    # resumes from the script saved before the exclusion (the run folder's record, graphic_repair.EXCLUSIONS_FILE)
+    from .graphic_repair import restore_exclusions
+    restored = restore_exclusions(payload, Path(work_dir).parent)
+    if restored:
+        log.info("Scale graphic: %s stays excluded (this run's video check found it misread).", ", ".join(restored))
 
     def out_of(name: str) -> Path:
         stem = GRAPHIC_STEMS[name]

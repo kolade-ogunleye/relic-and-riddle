@@ -1041,7 +1041,12 @@ class PipelineCoordinator:
             return None
         if not (isinstance(saved, dict) and saved.get("guardrail_passed") and saved.get("narration_script")):
             return None
-        return saved if PipelineCoordinator._passes_today(saved, previous.name) else None
+        if not PipelineCoordinator._passes_today(saved, previous.name):
+            return None
+        # review F3: a landmark the previous run's video check found misread stays excluded for this script's fact
+        from src import graphic_repair
+        graphic_repair.restore_exclusions(saved, previous)
+        return saved
 
     @staticmethod
     def _passes_today(saved: Dict[str, Any], origin: str) -> bool:
@@ -4603,23 +4608,37 @@ class PipelineCoordinator:
         return made
 
     def _early_scale_check(self, payload, topic, run_dir, hero_img, art, words) -> list:
-        """r4 fixes C, item 1c: the scale graphic's still judged by the video check as soon as it is drawn; a finding
-        that names the landmark it draws excludes that landmark for this run and draws the graphic again
-        (graphic_repair.exclude_misread_landmarks), before any video is rendered with it. Recorded like the
-        repair's exclusion, as a self-healing action (attempt 0). Returns the recorded rows ([] when nothing
-        changed)."""
+        """r4 fixes C, item 1c: the scale graphic's still judged by the video check as soon as it is drawn, with a
+        direct likeness question on its comparison drawing (video_qa.review_scale_still; review F4). A drawing that
+        does not read as its label is excluded for this run and the graphic drawn again
+        (graphic_repair.exclude_landmarks), before any video is rendered with it; recorded in the run folder
+        (graphic_repair.record_exclusions, review F3) and as a self-healing action (attempt 0). Advisory (review F7):
+        bounded by video_qa.SCALE_STILL_TIMEOUT_S, and a timeout or an error leaves the run as it was. Returns the
+        recorded rows ([] when nothing changed)."""
         from src import graphic_repair, video_qa
+        from src.reference_facts import selected_reference
         still = Path(run_dir) / "graphics" / "graphic_scale.jpg"
-        if not payload.get("scale_fact") or not still.is_file():
+        ref = selected_reference(payload.get("scale_fact")) if isinstance(payload.get("scale_fact"), dict) else None
+        if ref is None or not still.is_file():
             return []
-        report = video_qa.review_scale_still(still, video_qa.scale_line(payload))
-        found = [graphic_repair.Flag(i.beat, still.with_suffix(".mp4"), i.issue, "scale",
-                                     severity=str(getattr(i.severity, "value", i.severity)).lower())
-                 for i in (report.issues if isinstance(report, video_qa.QAReport) else [])
-                 if str(getattr(i.severity, "value", i.severity)).lower() in ("major", "critical")]
-        rows = graphic_repair.exclude_misread_landmarks(
-            found, payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            job = pool.submit(video_qa.review_scale_still, still, video_qa.scale_line(payload), ref["label"])
+            report = job.result(timeout=video_qa.SCALE_STILL_TIMEOUT_S)
+        except Exception as e:  # noqa: BLE001 - advisory: a timeout or a failure never holds the run
+            log.warning("Scale graphic's early check left behind (%s); the video check judges the render.", e)
+            report = None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if not isinstance(report, video_qa.ScaleStillReport) or report.comparison_reads_as_label:
+            return []
+        reads_as = " ".join(str(report.comparison_reads_as or "something else").split())
+        miss = {"beat": 0, "id": ref["id"], "label": ref["label"],
+                "finding": f"the comparison drawing reads as {reads_as}, not as {video_qa.plain_label(ref['label'])}"}
+        rows = graphic_repair.exclude_landmarks(
+            [miss], payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
         if rows:
+            graphic_repair.record_exclusions(run_dir, payload, rows)
             payload.setdefault("self_healing_actions", []).append(
                 {"attempt": 0, "before_render": True, "landmark_excluded": rows})
             log.warning("Scale graphic checked before the render: %s", rows)
@@ -5090,7 +5109,8 @@ class PipelineCoordinator:
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),
                                                                fit_note(fit_report), hold_note(held, reserve_used, fit_report),
-                                                               graphic_repair.withdrawal_note(run_dir)) if n)
+                                                               graphic_repair.withdrawal_note(run_dir),
+                                                               graphic_repair.exclusion_note(run_dir)) if n)
             payload["picture_hold"] = {**held, "reserve_used": reserve_used}
             if hold_note(held, reserve_used) and not short_noted:  # for the audit ledger, once per run
                 short_noted = True
@@ -5335,6 +5355,7 @@ class PipelineCoordinator:
             relandmarked = graphic_repair.exclude_misread_landmarks(
                 repair_spans, payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
             if relandmarked:
+                graphic_repair.record_exclusions(run_dir, payload, relandmarked)
                 payload["self_healing_actions"][-1]["landmark_excluded"] = relandmarked
                 log.info("Scale graphic landmark: %s.", "; ".join(
                     f"{r['excluded']} excluded, " + (f"drawn against {r['drawn']}" if r.get("drawn") else

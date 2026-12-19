@@ -268,20 +268,48 @@ def scale_line(payload: dict[str, Any]) -> str:
     return " ".join(str(p) for p in (fact.get("subject"), figure, fact.get("unit")) if p)
 
 
+class ScaleStillReport(QAReport):
+    """The video check's report on the scale graphic's still, with its answer to the likeness question: whether a
+    viewer would recognise the comparison drawing as what its label names, and what it reads as."""
+    comparison_reads_as_label: bool = True
+    comparison_reads_as: str = ""
+
+
+# Review F7: the early check is advisory; past this it is left behind and the run goes on (the video check still
+# judges the rendered beat)
+SCALE_STILL_TIMEOUT_S = 45.0
+
+
+def plain_label(label: str) -> str:
+    """A reference label without its bracketed note: "Statue of Liberty (total)" -> "Statue of Liberty"."""
+    return re.sub(r"\s*\([^)]*\)", "", str(label or "")).strip()
+
+
 @llm_task("video_qa")
-def review_scale_still(still: Path, line: str) -> QAReport | None:
+def review_scale_still(still: Path, line: str, label: str = "") -> ScaleStillReport | None:
     """The video check's judgement of the scale graphic's still on its own, before the video is rendered (r4 fixes C,
-    item 1c): the same prompt, beat tag and 768 px frame as review_render, so a landmark it would read as something
-    else is found while the graphic can still be drawn against another one. One vision call per scale graphic
-    (about 1.1k tokens in, 0.3k out). None when the checker is unavailable or the call fails."""
+    item 1c): the same prompt, beat tag and 768 px frame as review_render, its findings filtered the same way (designed
+    backdrops, source labels; review F9), plus one direct likeness question on the comparison drawing labelled
+    `label` (review F4: an answer, not a reading of free text). One vision call per scale graphic (about 1.2k tokens
+    in, 0.3k out). None when the checker is unavailable or the call fails."""
     if not Path(still).is_file() or not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
-    content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still])}, image_block(still, 768),
-                           {"type": "text", "text": "Report issues by beat number."}]
+    content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still])}, image_block(still, 768)]
+    if label:
+        name = plain_label(label)
+        content.append({"type": "text", "text":
+                        f"The scale card's comparison drawing is labelled {name!r}. In comparison_reads_as_label, say "
+                        f"whether a viewer would recognise that drawing as {name} if it had no label; in "
+                        "comparison_reads_as, say in a few words what it reads as."})
+    content.append({"type": "text", "text": "Report issues by beat number."})
     try:
-        report = (free_llm.call(SYSTEM, content, QAReport, role="checker", effort="low", max_tokens=1500)
-                  if free_llm.enabled() else structured_call(SYSTEM, content, QAReport, effort="low", max_tokens=1500))
-        return drop_designed_backdrops(report, [still]) if isinstance(report, QAReport) else None
+        report = (free_llm.call(SYSTEM, content, ScaleStillReport, role="checker", effort="low", max_tokens=1500)
+                  if free_llm.enabled() else
+                  structured_call(SYSTEM, content, ScaleStillReport, effort="low", max_tokens=1500))
+        if not isinstance(report, ScaleStillReport):
+            return None
+        kept = drop_source_label_findings(drop_designed_backdrops(report, [still]))
+        return kept if isinstance(kept, ScaleStillReport) else None
     except (LLMError, OSError, ValueError) as e:
         log.warning("The scale graphic's early check could not run: %s", e)
         return None

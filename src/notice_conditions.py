@@ -186,8 +186,12 @@ def _queue(db) -> list[dict[str, Any]]:
         if ready_sets is None:   # still being counted (QF-115): the item stays as it was until they are
             out.append({"key": PREFIX + "photos", "keep": True})
         elif ready_sets < len(queued) and ready_sets < 3:
+            # the ready ones production will not pick now are said (r5): never read as startable
+            held = control.held_ready(db, queued, db.topic_holds(), startable=False)
+            said = f"; {held} of them {'is' if held == 1 else 'are'} held (Queue says why)." if held else "."
+            body = f"Only {ready_sets} of {len(queued)} queued topics have photos ready{said}"
             out.append({"key": PREFIX + "photos", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo sets not ready",
-                        "subject": "", "body": f"Only {ready_sets} of {len(queued)} queued topics have photos ready.",
+                        "subject": "", "body": body,
                         "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}]})
     return out
 

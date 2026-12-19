@@ -2577,7 +2577,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     from . import provider_status
     needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
     if queued and ready is not None and ready < len(queued) and ready < 3:
-        needs.append(f"🖼 Only {ready} queued topic(s) have photos ready")
+        held = held_ready(db, queued, holds, assets_dir, startable=False)   # said, so never read as startable
+        needs.append(f"🖼 Only {ready} queued topic(s) have photos ready"
+                     + (f" ({held} held: Queue says why)" if held else ""))
     # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
     from .hold_advice import FAILED, for_surface
     recent = db.list_recent_runs(limit=1)

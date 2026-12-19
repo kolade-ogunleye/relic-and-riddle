@@ -32,8 +32,14 @@ jobs:
     # the fetch; the hashes in .github/geodata.sha256 are checked after a fetch and on every shard after its restore.
     name: map data
     runs-on: ubuntu-latest
+    # r3: the cache key as this LF checkout hashes it, for the Windows shards, whose CRLF tree hashes other bytes.
+    outputs:
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
+      - name: Map data cache key (for the Windows shards)
+        id: key
+        run: echo "key=geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}" >> "$GITHUB_OUTPUT"
       - name: Map data cache (lookup)
         id: geo
         uses: actions/cache/restore@v4
@@ -375,14 +381,14 @@ jobs:
           curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o tools/yunet.onnx \
             "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
           echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  tools/yunet.onnx" | sha256sum --check --strict
-      # The Linux geodata job's cache: restorable here because both sides name the same paths and compression.
+      # The Linux geodata job's cache, by the key that job computed: hashFiles here would hash the CRLF files.
       - name: Map data (the geodata job's cache)
         uses: actions/cache/restore@v4
         with:
           path: |
             tools/geo/*.geojson
             tools/geo/relief/SR_HR.tif
-          key: geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}
+          key: ${{ needs.geodata.outputs.key }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       - name: Map data matches .github/geodata.sha256

@@ -1473,7 +1473,7 @@
       "id": "great_zimbabwe",
       "title": "Great Zimbabwe",
       "sub_theme": "Ancient Engineering",
-      "hook": "Who built a nearly 80-hectare trading city in medieval southern Africa?",
+      "hook": "What made the Shona's nearly 80-hectare city famous for centuries?",
       "location": {
         "name": "Great Zimbabwe",
         "city": "",
@@ -1503,8 +1503,7 @@
         }
       ],
       "region_group": "Sub-Saharan Africa",
-      "sensitivity": [],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      "sensitivity": []
     },
     {
       "id": "lalibela",
@@ -1542,8 +1541,7 @@
       "region_group": "Sub-Saharan Africa",
       "sensitivity": [
         "Living religious practice"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     },
     {
       "id": "monte_alban",
@@ -1579,8 +1577,7 @@
         }
       ],
       "region_group": "Mesoamerica",
-      "sensitivity": [],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      "sensitivity": []
     },
     {
       "id": "palenque",
@@ -1618,8 +1615,7 @@
       "region_group": "Mesoamerica",
       "sensitivity": [
         "Sacred heritage"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     },
     {
       "id": "borobudur",
@@ -1658,14 +1654,13 @@
       "region_group": "Southeast Asia",
       "sensitivity": [
         "Living religious practice"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     },
     {
       "id": "angkor",
       "title": "Angkor",
       "sub_theme": "Ancient Engineering",
-      "hook": "What remains of the Khmer capitals across some 400 square kilometres?",
+      "hook": "What did the Khmer leave across some 400 km² of forest?",
       "location": {
         "name": "Angkor",
         "city": "",
@@ -1675,7 +1670,7 @@
       },
       "key_facts": [
         "Angkor Archaeological Park stretches over some 400 square kilometres, including forest.",
-        "It holds the remains of the Khmer Empire's capitals from the 9th to the 15th century.",
+        "It holds the remains of the Khmer Empire's different capitals, from the 9th to the 15th century.",
         "They include Angkor Wat and, at Angkor Thom, the Bayon Temple."
       ],
       "meta_categories": [
@@ -1697,14 +1692,13 @@
       "region_group": "Southeast Asia",
       "sensitivity": [
         "Living religious practice"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     },
     {
       "id": "nan_madol",
       "title": "Nan Madol",
       "sub_theme": "Ancient Engineering",
-      "hook": "Who built more than 100 stone islets off Pohnpei?",
+      "hook": "Why did Pohnpeians raise more than 100 islets of basalt and coral?",
       "location": {
         "name": "Nan Madol",
         "city": "",
@@ -1737,8 +1731,7 @@
       "region_group": "Oceania",
       "sensitivity": [
         "Funerary and sacred heritage"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     },
     {
       "id": "rapa_nui",
@@ -1776,8 +1769,7 @@
       "region_group": "Oceania",
       "sensitivity": [
         "Living Indigenous and sacred heritage"
-      ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      ]
     }
   ]
 }

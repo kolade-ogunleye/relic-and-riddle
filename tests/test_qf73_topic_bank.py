@@ -17,7 +17,7 @@ TOPICS = ROOT / "data/topics"
 BANK = json.loads((TOPICS / "topic_bank.json").read_text(encoding="utf-8"))
 PARITY = ROOT / "docs/reviews/quality-fixes-2026-11/QF-73/parent_entries.json"
 # The eight regional additions, each cited by the UNESCO World Heritage List record the owner verified
-# (Wikidata item and UNESCO site scope, 2026-11-08); the QIDs wait in the evidence for their photo searches.
+# (Wikidata item and UNESCO site scope, 2026-11-08); their photo searches use those QIDs since 2026-12-19.
 NEW = {"great_zimbabwe": 364, "lalibela": 18, "monte_alban": 415, "palenque": 411, "borobudur": 592, "angkor": 668,
        "nan_madol": 1503, "rapa_nui": 715}
 
@@ -55,16 +55,67 @@ def test_bank_lint_is_clean_and_no_region_holds_more_than_40_percent():
     assert BANK["total"] == len(BANK["topics"]) == 39
 
 
-def test_the_new_topics_cite_their_verified_unesco_record_and_wait_for_photo_searches():
+def test_the_new_topics_cite_their_verified_unesco_record_and_their_hold_is_lifted():
     topics = {t["id"]: t for t in BANK["topics"]}
     queries = json.loads((TOPICS / "image_queries.json").read_text(encoding="utf-8"))
+    snapshot = json.loads((TOPICS / "wikidata_snapshot.json").read_text(encoding="utf-8"))["topics"]
+    identities = {r["topic"]: r["qid"] for r in json.loads(
+        (PARITY.parent / "photo_search_identities.json").read_text(encoding="utf-8"))["records"]}
     for tid, unesco in NEW.items():
         topic = topics[tid]
         assert [s["url"] for s in topic["sources"]] == [f"https://whc.unesco.org/en/list/{unesco}/"]
         assert topic["location"]["unesco_id"] == unesco
         assert "latitude" not in topic["location"]   # no unverified coordinates
-        assert topic["hold"] and tid not in queries   # QF-54a: a curated search needs a recorded Wikidata answer
-    assert sum(bool(t.get("hold")) for t in BANK["topics"]) == len(NEW)
+        # QF-54a: the curated search has its recorded Wikidata answer, so the editorial hold is gone (2026-12-19)
+        assert "hold" not in topic
+        assert queries[tid]["qid"] == identities[tid] == snapshot[tid]["request"]["ids"]
+    assert [t["id"] for t in BANK["topics"] if t.get("hold")] == []
+    assert {t["id"] for t in BANK["topics"]} <= set(queries)   # 39 of 39 bank topics have a curated search
+    assert "Photo searches pending" not in json.dumps(BANK)
+
+
+# Operator rulings 2026-12-19: the hooks of the two sites once claimed for outside builders credit the people who
+# built them; Angkor's asks a question instead of describing the park. Review round 1 (2026-12-19): each question
+# is one the topic's own key facts answer (QF-73's standard), so the script never needs a source beyond UNESCO's.
+# Per topic: the hook as ruled, the people it credits as the key facts name them, and the key fact that answers it.
+REWRITTEN_HOOKS = {
+    "great_zimbabwe": ("What made the Shona's nearly 80-hectare city famous for centuries?", "Shona",
+                       "an important trading centre, renowned from the Middle Ages onwards"),
+    "nan_madol": ("Why did Pohnpeians raise more than 100 islets of basalt and coral?", "Pohnpei",
+                  "the ceremonial centre of the Saudeleur dynasty"),
+    "angkor": ("What did the Khmer leave across some 400 km² of forest?", "Khmer",
+               "the Khmer Empire's different capitals"),
+}
+
+
+def test_the_rewritten_hooks_credit_their_builders_and_their_key_facts_answer_them():
+    from src.script_engine import hook_problems
+    topics = {t["id"]: t for t in BANK["topics"]}
+    for tid, (ruled, people, answer) in REWRITTEN_HOOKS.items():
+        hook, facts = topics[tid]["hook"], topics[tid]["key_facts"]
+        assert hook == ruled and not hook_problems(hook), tid
+        assert not any(words in hook.casefold() for words in ("who built", "who really", "lost race", "mystery",
+                                                              "builders", "outsider", "remains", "ancestors")), tid
+        assert any(people in fact for fact in facts), tid   # the hook names them as the facts do
+        assert any(answer in fact for fact in facts), tid    # and the facts hold the answer
+    gz = topics["great_zimbabwe"]
+    assert "Shona's" in gz["hook"] and any(f.startswith("The Shona built the city") for f in gz["key_facts"])
+
+
+def test_a_lifted_hold_reaches_the_ranking_on_the_next_sync(tmp_path):
+    # Shape A: a database seeded while the eight were held sees the lifted holds at its next open, nothing else.
+    held = json.loads(json.dumps(BANK))
+    for topic in held["topics"]:
+        if topic["id"] in NEW:
+            topic["hold"] = "Photo searches pending"
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps(held), encoding="utf-8")
+    db = PipelineDatabase(tmp_path / "sample.db", bank)
+    assert not set(NEW) & {t["id"] for t in db.ranked_topics()}
+    bank.write_text(json.dumps(BANK), encoding="utf-8")
+    db = PipelineDatabase(tmp_path / "sample.db", bank)
+    assert set(NEW) <= {t["id"] for t in db.ranked_topics()}
+    assert all(not db.get_topic_by_id(tid).get("hold") for tid in NEW)
 
 
 def test_pre_existing_data_entries_equal_the_parents():

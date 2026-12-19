@@ -1,0 +1,257 @@
+{
+ "topic": "palenque",
+ "queries": [
+  "Palenque Maya ruins",
+  "Palenque Temple of the Inscriptions",
+  "Palenque Palace tower",
+  "Palenque Temple of the Cross",
+  "haswbstatement:P180=Q181427",
+  "incategory:\"Palenque\"",
+  "Palenque Maya ruins overview",
+  "Palenque Palace corridor interior",
+  "Palenque stucco relief detail",
+  "Palenque Temple of the Cross tablet",
+  "Palenque ruins visitors",
+  "Palenque Maudslay photograph"
+ ],
+ "commons_results": 195,
+ "admitted_open": 3,
+ "admitted_share_alike_extra": 108,
+ "excluded_as_namesake": 9,
+ "excluded": {
+  "File:Palenque Museum, Mexico 06.jpg": [
+   "palenque museum, mexico",
+   "museo de sitio"
+  ],
+  "File:Palenque Museum, Mexico 01.jpg": [
+   "palenque museum, mexico",
+   "museo de sitio"
+  ],
+  "File:Palenque Museum, Mexico 05.jpg": [
+   "palenque museum, mexico",
+   "museo de sitio"
+  ],
+  "File:Palenque Museum, Mexico 04.jpg": [
+   "palenque museum, mexico",
+   "museo de sitio"
+  ],
+  "File:Palenque Museum, Mexico 08.jpg": [
+   "palenque museum, mexico",
+   "museo de sitio"
+  ],
+  "File:Detail of Mayan Frieze from Classic Era - Palenque Archaeological Site Museum - Chiapas - Mexico - 02 (15675198211).jpg": [
+   "museo de sitio"
+  ],
+  "File:Skull Temple - Palenque Maya Site, Feb 2020.jpg": [
+   "skull"
+  ],
+  "File:Palenque Chiapas - Maya ruins - 1986 - 06.jpg": [
+   "skull"
+  ],
+  "File:Temple of the Inscriptions, Temple XIII and Skull Temple, view from the base of the Palace - Palenque Maya Site, Feb 2020.jpg": [
+   "skull"
+  ]
+ },
+ "taken": [
+  {
+   "photo": 1,
+   "title": "File:Palenque Maya ruins Chiapas June 1986 - In the Palace tower with Temple of Inscriptions in the background.jpg",
+   "license": "CC BY 2.0",
+   "width": 4163,
+   "height": 2880,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_Maya_ruins_Chiapas_June_1986_-_In_the_Palace_tower_with_Temple_of_Inscriptions_in_the_background.jpg",
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/dc/Palenque_Maya_ruins_Chiapas_June_1986_-_In_the_Palace_tower_with_Temple_of_Inscriptions_in_the_background.jpg/330px-Palenque_Maya_ruins_Chiapas_June_1986_-_In_the_Palace_tower_with_Temple_of_Inscriptions_in_the_background.jpg"
+  },
+  {
+   "photo": 2,
+   "title": "File:Palenque, Chis., Mexico - panoramio (11).jpg",
+   "license": "CC BY 3.0",
+   "width": 6016,
+   "height": 4016,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque,_Chis.,_Mexico_-_panoramio_(11).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Palenque%2C_Chis.%2C_Mexico_-_panoramio_%2811%29.jpg/330px-Palenque%2C_Chis.%2C_Mexico_-_panoramio_%2811%29.jpg"
+  },
+  {
+   "photo": 3,
+   "title": "File:Fotoreproductie van een tekening, voorstellende de toren van het paleis van Palenque The tower of the palace, Palenque (titel op object), RP-F-2001-7-696-11.jpg",
+   "license": "CC0",
+   "width": 6004,
+   "height": 4244,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Fotoreproductie_van_een_tekening,_voorstellende_de_toren_van_het_paleis_van_Palenque_The_tower_of_the_palace,_Palenque_(titel_op_object),_RP-F-2001-7-696-11.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/77/Fotoreproductie_van_een_tekening%2C_voorstellende_de_toren_van_het_paleis_van_Palenque_The_tower_of_the_palace%2C_Palenque_%28titel_op_object%29%2C_RP-F-2001-7-696-11.jpg/330px-Fotoreproductie_van_een_tekening%2C_voorstellende_de_toren_van_het_paleis_van_Palenque_The_tower_of_the_palace%2C_Palenque_%28titel_op_object%29%2C_RP-F-2001-7-696-11.jpg"
+  },
+  {
+   "photo": 4,
+   "title": "File:DetailPalacioPalenque.JPG",
+   "license": "CC BY-SA 4.0",
+   "width": 2592,
+   "height": 3872,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:DetailPalacioPalenque.JPG",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f2/DetailPalacioPalenque.JPG/330px-DetailPalacioPalenque.JPG"
+  },
+  {
+   "photo": 5,
+   "title": "File:The Observation Tower - Palenque Maya Site, Feb 2020.jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 3538,
+   "height": 4880,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:The_Observation_Tower_-_Palenque_Maya_Site,_Feb_2020.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e6/The_Observation_Tower_-_Palenque_Maya_Site%2C_Feb_2020.jpg/330px-The_Observation_Tower_-_Palenque_Maya_Site%2C_Feb_2020.jpg"
+  },
+  {
+   "photo": 6,
+   "title": "File:Palenque - Archaeological Site 33.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 4160,
+   "height": 6240,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_-_Archaeological_Site_33.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d8/Palenque_-_Archaeological_Site_33.jpg/330px-Palenque_-_Archaeological_Site_33.jpg"
+  },
+  {
+   "photo": 7,
+   "title": "File:Palenque - 9.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 5184,
+   "height": 3456,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_-_9.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/eb/Palenque_-_9.jpg/330px-Palenque_-_9.jpg"
+  },
+  {
+   "photo": 8,
+   "title": "File:A-shaped Corbel Arch - Palenque Maya Site, Feb 2020.jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 3575,
+   "height": 5261,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:A-shaped_Corbel_Arch_-_Palenque_Maya_Site,_Feb_2020.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/76/A-shaped_Corbel_Arch_-_Palenque_Maya_Site%2C_Feb_2020.jpg/330px-A-shaped_Corbel_Arch_-_Palenque_Maya_Site%2C_Feb_2020.jpg"
+  },
+  {
+   "photo": 9,
+   "title": "File:Zona arqueológica de Palenque 2026 - 08.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 4000,
+   "height": 6000,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Zona_arqueol%C3%B3gica_de_Palenque_2026_-_08.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/09/Zona_arqueol%C3%B3gica_de_Palenque_2026_-_08.jpg/330px-Zona_arqueol%C3%B3gica_de_Palenque_2026_-_08.jpg"
+  },
+  {
+   "photo": 10,
+   "title": "File:Palacio de Palenque 1986 02.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 2051,
+   "height": 2880,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palacio_de_Palenque_1986_02.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Palacio_de_Palenque_1986_02.jpg/330px-Palacio_de_Palenque_1986_02.jpg"
+  },
+  {
+   "photo": 11,
+   "title": "File:The Temple of the Sun from behind - Palenque Maya Site, Feb 2020.jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 5472,
+   "height": 3648,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:The_Temple_of_the_Sun_from_behind_-_Palenque_Maya_Site,_Feb_2020.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/The_Temple_of_the_Sun_from_behind_-_Palenque_Maya_Site%2C_Feb_2020.jpg/330px-The_Temple_of_the_Sun_from_behind_-_Palenque_Maya_Site%2C_Feb_2020.jpg"
+  },
+  {
+   "photo": 12,
+   "title": "File:TowerPalacePalenque.jpg",
+   "license": "CC BY-SA 3.0",
+   "width": 2592,
+   "height": 3872,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:TowerPalacePalenque.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9d/TowerPalacePalenque.jpg/330px-TowerPalacePalenque.jpg"
+  },
+  {
+   "photo": 13,
+   "title": "File:Palenque (Mexico, January 2020) - 37 (50089613342).jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 3648,
+   "height": 5472,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_(Mexico,_January_2020)_-_37_(50089613342).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/Palenque_%28Mexico%2C_January_2020%29_-_37_%2850089613342%29.jpg/330px-Palenque_%28Mexico%2C_January_2020%29_-_37_%2850089613342%29.jpg"
+  },
+  {
+   "photo": 14,
+   "title": "File:The Palace from the top of Temple of the Cross - Palenque Maya Site, Feb 2020.jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 5472,
+   "height": 3648,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:The_Palace_from_the_top_of_Temple_of_the_Cross_-_Palenque_Maya_Site,_Feb_2020.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3d/The_Palace_from_the_top_of_Temple_of_the_Cross_-_Palenque_Maya_Site%2C_Feb_2020.jpg/330px-The_Palace_from_the_top_of_Temple_of_the_Cross_-_Palenque_Maya_Site%2C_Feb_2020.jpg"
+  },
+  {
+   "photo": 15,
+   "title": "File:TowerPalacioPalenque.JPG",
+   "license": "CC BY-SA 4.0",
+   "width": 2592,
+   "height": 3872,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:TowerPalacioPalenque.JPG",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/TowerPalacioPalenque.JPG/330px-TowerPalacioPalenque.JPG"
+  },
+  {
+   "photo": 16,
+   "title": "File:Palenque - Archaeological Site 19.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 6240,
+   "height": 4160,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_-_Archaeological_Site_19.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Palenque_-_Archaeological_Site_19.jpg/330px-Palenque_-_Archaeological_Site_19.jpg"
+  },
+  {
+   "photo": 17,
+   "title": "File:Palacio de Palenque 1986 14.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 2887,
+   "height": 2082,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palacio_de_Palenque_1986_14.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/Palacio_de_Palenque_1986_14.jpg/330px-Palacio_de_Palenque_1986_14.jpg"
+  },
+  {
+   "photo": 18,
+   "title": "File:Northern Group - Palenque Maya Site, Feb 2020.jpg",
+   "license": "CC BY-SA 2.0",
+   "width": 5472,
+   "height": 3409,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Northern_Group_-_Palenque_Maya_Site,_Feb_2020.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/29/Northern_Group_-_Palenque_Maya_Site%2C_Feb_2020.jpg/330px-Northern_Group_-_Palenque_Maya_Site%2C_Feb_2020.jpg"
+  },
+  {
+   "photo": 19,
+   "title": "File:TowerPalacePalenque2.JPG",
+   "license": "CC BY-SA 4.0",
+   "width": 2592,
+   "height": 3872,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:TowerPalacePalenque2.JPG",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/56/TowerPalacePalenque2.JPG/330px-TowerPalacePalenque2.JPG"
+  },
+  {
+   "photo": 20,
+   "title": "File:Palenque - Archaeological Site 34.jpg",
+   "license": "CC BY-SA 4.0",
+   "width": 6240,
+   "height": 4160,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Palenque_-_Archaeological_Site_34.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d7/Palenque_-_Archaeological_Site_34.jpg/330px-Palenque_-_Archaeological_Site_34.jpg"
+  }
+ ]
+}

@@ -1,0 +1,257 @@
+{
+ "topic": "rapa_nui",
+ "queries": [
+  "Rapa Nui moai",
+  "Ahu Tongariki",
+  "Rano Raraku moai quarry",
+  "Easter Island moai",
+  "haswbstatement:P180=Q1763364",
+  "incategory:\"Rapa Nui National Park\"",
+  "\"Parque Nacional Rapa Nui\"",
+  "Ahu Tongariki moai overview",
+  "Rano Raraku quarry slope moai",
+  "Easter Island cave interior",
+  "Orongo petroglyphs detail",
+  "Easter Island moai pukao",
+  "Easter Island moai visitors",
+  "Easter Island moai historical photograph"
+ ],
+ "commons_results": 288,
+ "admitted_open": 40,
+ "admitted_share_alike_extra": 71,
+ "excluded_as_namesake": 10,
+ "excluded": {
+  "File:Moai Easter Island - Lego Statue by Nathan Sawaya.jpg": [
+   "lego"
+  ],
+  "File:Miniature of an Easter Island Moai - panoramio.jpg": [
+   "replica"
+  ],
+  "File:Moai, Parque Bustamante - A740708.jpg": [
+   "replica"
+  ],
+  "File:Moai sculptures by the sea.jpg": [
+   "replica"
+  ],
+  "File:Moai in Vitorchiano, Italy.jpg": [
+   "replica"
+  ],
+  "File:Souvenir Moai from Easter Island, 2019.jpg": [
+   "souvenir"
+  ],
+  "File:Milwaukee Public Museum February 2023 21 (Oceania--The Living Faces of Rapa Nui).jpg": [
+   "replica"
+  ],
+  "File:Milwaukee Public Museum February 2023 19 (Oceania--The Living Faces of Rapa Nui).jpg": [
+   "replica"
+  ],
+  "File:Milwaukee Public Museum February 2023 20 (Oceania--The Living Faces of Rapa Nui).jpg": [
+   "replica"
+  ],
+  "File:Plaza Rapa Nui - Comuna de Maipú.jpg": [
+   "replica"
+  ]
+ },
+ "taken": [
+  {
+   "photo": 1,
+   "title": "File:Moai Rano raraku.jpg",
+   "license": "Public domain",
+   "width": 1944,
+   "height": 2592,
+   "relevance": 11.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_Rano_raraku.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Moai_Rano_raraku.jpg/330px-Moai_Rano_raraku.jpg"
+  },
+  {
+   "photo": 2,
+   "title": "File:Easter Island, Ahu Tongariki (6691076041).jpg",
+   "license": "CC BY 2.0",
+   "width": 2848,
+   "height": 4272,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Easter_Island,_Ahu_Tongariki_(6691076041).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e2/Easter_Island%2C_Ahu_Tongariki_%286691076041%29.jpg/330px-Easter_Island%2C_Ahu_Tongariki_%286691076041%29.jpg"
+  },
+  {
+   "photo": 3,
+   "title": "File:Tahai - Ahu Ko Te Riku - Velikonoční ostrov - moai s kloboukem pukao - panoramio.jpg",
+   "license": "CC BY 3.0",
+   "width": 3872,
+   "height": 2592,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Tahai_-_Ahu_Ko_Te_Riku_-_Velikono%C4%8Dn%C3%AD_ostrov_-_moai_s_kloboukem_pukao_-_panoramio.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/90/Tahai_-_Ahu_Ko_Te_Riku_-_Velikono%C4%8Dn%C3%AD_ostrov_-_moai_s_kloboukem_pukao_-_panoramio.jpg/330px-Tahai_-_Ahu_Ko_Te_Riku_-_Velikono%C4%8Dn%C3%AD_ostrov_-_moai_s_kloboukem_pukao_-_panoramio.jpg"
+  },
+  {
+   "photo": 4,
+   "title": "File:Moai from Rapa Nui.jpg",
+   "license": "CC0",
+   "width": 2992,
+   "height": 4000,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_from_Rapa_Nui.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/27/Moai_from_Rapa_Nui.jpg/330px-Moai_from_Rapa_Nui.jpg"
+  },
+  {
+   "photo": 5,
+   "title": "File:Easter Island, Ahu Tongariki (6691281879).jpg",
+   "license": "CC BY 2.0",
+   "width": 4272,
+   "height": 2848,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Easter_Island,_Ahu_Tongariki_(6691281879).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Easter_Island%2C_Ahu_Tongariki_%286691281879%29.jpg/330px-Easter_Island%2C_Ahu_Tongariki_%286691281879%29.jpg"
+  },
+  {
+   "photo": 6,
+   "title": "File:Easter Island, Rano Raraku, moais (6686043521).jpg",
+   "license": "CC BY 2.0",
+   "width": 4272,
+   "height": 2848,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Easter_Island,_Rano_Raraku,_moais_(6686043521).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/Easter_Island%2C_Rano_Raraku%2C_moais_%286686043521%29.jpg/330px-Easter_Island%2C_Rano_Raraku%2C_moais_%286686043521%29.jpg"
+  },
+  {
+   "photo": 7,
+   "title": "File:Parque Nacional Rapa Nui.jpg",
+   "license": "CC BY 2.0",
+   "width": 4000,
+   "height": 3000,
+   "relevance": 6.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Parque_Nacional_Rapa_Nui.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/86/Parque_Nacional_Rapa_Nui.jpg/330px-Parque_Nacional_Rapa_Nui.jpg"
+  },
+  {
+   "photo": 8,
+   "title": "File:Moai in the crater where it was carved on Rapa Nui.jpg",
+   "license": "CC BY 4.0",
+   "width": 2848,
+   "height": 4272,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_in_the_crater_where_it_was_carved_on_Rapa_Nui.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d2/Moai_in_the_crater_where_it_was_carved_on_Rapa_Nui.jpg/330px-Moai_in_the_crater_where_it_was_carved_on_Rapa_Nui.jpg"
+  },
+  {
+   "photo": 9,
+   "title": "File:Ahu Tongariki - Easter Island (5956406190).jpg",
+   "license": "CC BY 2.0",
+   "width": 3888,
+   "height": 2592,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Ahu_Tongariki_-_Easter_Island_(5956406190).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/97/Ahu_Tongariki_-_Easter_Island_%285956406190%29.jpg/330px-Ahu_Tongariki_-_Easter_Island_%285956406190%29.jpg"
+  },
+  {
+   "photo": 10,
+   "title": "File:Easter Island, Rano Raraku, moais (6691031187).jpg",
+   "license": "CC BY 2.0",
+   "width": 4272,
+   "height": 2848,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Easter_Island,_Rano_Raraku,_moais_(6691031187).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/91/Easter_Island%2C_Rano_Raraku%2C_moais_%286691031187%29.jpg/330px-Easter_Island%2C_Rano_Raraku%2C_moais_%286691031187%29.jpg"
+  },
+  {
+   "photo": 11,
+   "title": "File:Moai rano raraku.jpg",
+   "license": "CC BY 4.0",
+   "width": 3060,
+   "height": 4080,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_rano_raraku.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b7/Moai_rano_raraku.jpg/330px-Moai_rano_raraku.jpg"
+  },
+  {
+   "photo": 12,
+   "title": "File:Side view of Moai head from Rapa Nui in the Gallery of Five Continents, Louvre, taken July 26, 2026.jpg",
+   "license": "CC BY 4.0",
+   "width": 4000,
+   "height": 3000,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Side_view_of_Moai_head_from_Rapa_Nui_in_the_Gallery_of_Five_Continents,_Louvre,_taken_July_26,_2026.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/Side_view_of_Moai_head_from_Rapa_Nui_in_the_Gallery_of_Five_Continents%2C_Louvre%2C_taken_July_26%2C_2026.jpg/330px-Side_view_of_Moai_head_from_Rapa_Nui_in_the_Gallery_of_Five_Continents%2C_Louvre%2C_taken_July_26%2C_2026.jpg"
+  },
+  {
+   "photo": 13,
+   "title": "File:Ahu Tongariki - Easter Island (5956405822).jpg",
+   "license": "CC BY 2.0",
+   "width": 3888,
+   "height": 2592,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Ahu_Tongariki_-_Easter_Island_(5956405822).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d9/Ahu_Tongariki_-_Easter_Island_%285956405822%29.jpg/330px-Ahu_Tongariki_-_Easter_Island_%285956405822%29.jpg"
+  },
+  {
+   "photo": 14,
+   "title": "File:Fabrica de Moais-10 (53605775920).jpg",
+   "license": "CC BY 2.0",
+   "width": 4183,
+   "height": 2792,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Fabrica_de_Moais-10_(53605775920).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/df/Fabrica_de_Moais-10_%2853605775920%29.jpg/330px-Fabrica_de_Moais-10_%2853605775920%29.jpg"
+  },
+  {
+   "photo": 15,
+   "title": "File:Moai ma'ea (stone figure), Rappa Nui (Easter Island), basalt, Bishop Museum.JPG",
+   "license": "CC0",
+   "width": 2169,
+   "height": 5058,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_ma%27ea_(stone_figure),_Rappa_Nui_(Easter_Island),_basalt,_Bishop_Museum.JPG",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Moai_ma%27ea_%28stone_figure%29%2C_Rappa_Nui_%28Easter_Island%29%2C_basalt%2C_Bishop_Museum.JPG/330px-Moai_ma%27ea_%28stone_figure%29%2C_Rappa_Nui_%28Easter_Island%29%2C_basalt%2C_Bishop_Museum.JPG"
+  },
+  {
+   "photo": 16,
+   "title": "File:Moai head from Rapa Nui, Gallery of the Five Continents, Musée du Louvre, taken on July 26, 2026.jpg",
+   "license": "CC BY 4.0",
+   "width": 4000,
+   "height": 3000,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_head_from_Rapa_Nui,_Gallery_of_the_Five_Continents,_Mus%C3%A9e_du_Louvre,_taken_on_July_26,_2026.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/05/Moai_head_from_Rapa_Nui%2C_Gallery_of_the_Five_Continents%2C_Mus%C3%A9e_du_Louvre%2C_taken_on_July_26%2C_2026.jpg/330px-Moai_head_from_Rapa_Nui%2C_Gallery_of_the_Five_Continents%2C_Mus%C3%A9e_du_Louvre%2C_taken_on_July_26%2C_2026.jpg"
+  },
+  {
+   "photo": 17,
+   "title": "File:Ahu Tongariki - Velikonoční ostrov - panoramio.jpg",
+   "license": "CC BY 3.0",
+   "width": 3872,
+   "height": 2592,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Ahu_Tongariki_-_Velikono%C4%8Dn%C3%AD_ostrov_-_panoramio.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/38/Ahu_Tongariki_-_Velikono%C4%8Dn%C3%AD_ostrov_-_panoramio.jpg/330px-Ahu_Tongariki_-_Velikono%C4%8Dn%C3%AD_ostrov_-_panoramio.jpg"
+  },
+  {
+   "photo": 18,
+   "title": "File:Rano Raraku - zde se vyráběly Moai - panoramio.jpg",
+   "license": "CC BY 3.0",
+   "width": 3872,
+   "height": 2592,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Rano_Raraku_-_zde_se_vyr%C3%A1b%C4%9Bly_Moai_-_panoramio.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Rano_Raraku_-_zde_se_vyr%C3%A1b%C4%9Bly_Moai_-_panoramio.jpg/330px-Rano_Raraku_-_zde_se_vyr%C3%A1b%C4%9Bly_Moai_-_panoramio.jpg"
+  },
+  {
+   "photo": 19,
+   "title": "File:Moai on Rapa Nui after they were stood back up.jpg",
+   "license": "CC BY 4.0",
+   "width": 4272,
+   "height": 2848,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Moai_on_Rapa_Nui_after_they_were_stood_back_up.jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d6/Moai_on_Rapa_Nui_after_they_were_stood_back_up.jpg/330px-Moai_on_Rapa_Nui_after_they_were_stood_back_up.jpg"
+  },
+  {
+   "photo": 20,
+   "title": "File:Chile, Isla de Pascua, Ahu Tongariki (6214223784).jpg",
+   "license": "CC BY 2.0",
+   "width": 3691,
+   "height": 2461,
+   "relevance": 8.0,
+   "source_url": "https://commons.wikimedia.org/wiki/File:Chile,_Isla_de_Pascua,_Ahu_Tongariki_(6214223784).jpg",
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/Chile%2C_Isla_de_Pascua%2C_Ahu_Tongariki_%286214223784%29.jpg/330px-Chile%2C_Isla_de_Pascua%2C_Ahu_Tongariki_%286214223784%29.jpg"
+  }
+ ]
+}

@@ -8,6 +8,7 @@ This folder is the evidence for the review rounds of `claude/r3-panel`.
 | Polish round 2 | 6c73fbfb | MERGE-OK on ad6c3752 | R1 to R5 |
 | Round 3 | 2f18ee6c | operator approved, 2026-12-19 | runs a newer run replaced go to Info; group pages show each member's own buttons |
 | Fix round 4 | ba957bcf, f9f2f2fb | MERGE-AFTER-FIXES on cffd69b1 (REVIEW-R3-PANEL-3), operator rulings 2026-12-19 | M1 to M4, L1, L2, L4 to L7; L3 accepted |
+| Round 4 re-review | 32ee24f5 | MERGE-AFTER-FIXES on 7b49bd52 | N1, N2; N3 to N5 accepted |
 
 Every render is text, as the phone shows the message, with its buttons. Nothing here called Telegram or started a
 bot.
@@ -233,6 +234,21 @@ All are within one screen (30). Labels over 28: none. Callbacks over 64 bytes: n
 
 The round-3 section above describes "replaced by run <N>" and "→ run <N>" lines. Round 4 replaced both with the
 item's own run (M3).
+
+## Round 4 re-review (N1 to N5)
+
+| Finding | Change, or why it is accepted | Test (`tests/test_r3_panel_phone_2026_12_19.py`) |
+|---|---|---|
+| N1 | No newer run replaces an item whose own run is `publishing`, `published` or `publish_unknown` (`POSTING_RUNS`). `_replaced` reads the old run's status, so the whole class is closed whatever the key: `short:`, `tiktok-not-booked:`, `posted:` ("posted with problems"), the Facebook text and photo lanes' items, and the worker deadline's `fail:<run>` for an upload of unknown outcome. `OUTCOME_KEYS` stays for the booking keys. | `test_n1_an_item_whose_own_run_is_posting_or_posted_is_never_replaced` (7 cases; a failed run's item in the same topic is still replaced, as the control) |
+| N2 | `Layout.tick` takes one snapshot and passes it to `draw_notifications` and `push`, so the alert's count is the pin's. Each still reads its own snapshot when it is called alone. | `test_n2_one_tick_draws_and_rings_from_one_snapshot` |
+| N3 | Accepted. In a snapshot read with `items=None`, an item written between the run list's read and the items' read counts as not replaced for that one read, so it can ring once. The window is milliseconds and the next read corrects it. | none |
+| N4 | Accepted. One Info list can mix "72 → 73" and "run 64 → 65": each line takes the form that keeps more of its own subject, and each reads clearly on its own. | none |
+| N5 | Accepted. Two open subjects that differ only in their last words fall back to the distinct tail, which can be one word. The panel's subjects are run names, and the live data never showed this. | none |
+
+Development DB (a fourth fresh read-only copy, `dev_counts.py`, `now` 1797670912): 20 open Needs-you items, needs_count
+13, Needs you 13, Info 8 (1 info and 7 replaced), Later 0, 11 entries. The same 7 items are replaced, with the same
+runs. None of dev's open Needs-you items belongs to a run in a posting state: their runs are failed (7) or
+pending_approval (9), so N1 moves none of them.
 
 ## The top item, and why
 

@@ -120,8 +120,14 @@ def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
             "'None', 'Deny')", "RemoveAccessRuleAll($deny)", 'PYTHONDONTWRITEBYTECODE: "1"',   # read-only tree
             "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
             "-m pytest -p no:cacheprovider -q -n 4 --dist worksteal", "FRIBIDI_DLL_SHA256",
-            "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true"):
+            "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true",
+            "& $env:RR_PYTHON .github/windows-ci/redirection_probe.py",   # production's Redirection Guard
+            "$env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'"):
         assert condition in body or condition in windows, condition
+    test_step = next(s for s in steps if "Test suite, this Windows shard's units" in s)
+    assert test_step.index("RR_REDIRECTION_GUARD = '1'") < test_step.index("-m pytest -p no:cacheprovider --collect-only")
+    guard = (ROOT / ".github" / "windows-ci" / "sitecustomize.py").read_text(encoding="utf-8")
+    assert "SetProcessMitigationPolicy(16," in guard and "os._exit(3)" in guard   # enforced, or the process stops
     assert "DEFAULT_TIMEZONE: America/Edmonton" in windows and 'PYTHONUTF8: "0"' in windows
     assert "--deselect" not in windows and "--ignore" not in windows and " -k " not in windows   # nothing left out
     assert "git config --global" not in windows

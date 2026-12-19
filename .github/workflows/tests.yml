@@ -289,6 +289,7 @@ jobs:
       # dot and a space (production: %USERPROFILE%\relic-and-riddle, the profile folder named user.DOMAIN).
       RR_WORK: 'C:\Users\rr ci.LAB\relic-and-riddle'
       RR_PYTHON: 'C:\Users\rr ci.LAB\relic-and-riddle\.venv\Scripts\python.exe'
+      RR_GUARD_PATH: 'C:\Users\rr ci.LAB\relic-and-riddle\.github\windows-ci'
       # Production's own value. TZ stays unset: the Windows C runtime reads TZ only in its POSIX form and would take
       # "America/Edmonton" as an unknown zone at UTC; the system time zone is set instead (below).
       DEFAULT_TIMEZONE: America/Edmonton
@@ -415,6 +416,11 @@ jobs:
           "ffmpeg: $((Get-Command ffmpeg).Source)"
           if ((Get-Command ffmpeg).Source -ne (Join-Path $env:RUNNER_TEMP 'ffmpeg\ffmpeg.exe')) { throw 'ffmpeg on PATH is not the pinned build' }
           & $env:RR_PYTHON scripts/check_ffmpeg.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Redirection Guard (.github/windows-ci/sitecustomize.py): a junction this account makes is refused, as
+          # production refuses one an ordinary account made (WinError 448); the checkout's own junction still reads.
+          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'; $env:RR_REDIRECTION_GUARD_OWNER = 'user'
+          & $env:RR_PYTHON .github/windows-ci/redirection_probe.py
       # The full collection, planned like the Linux shards (scripts/ci_shards.py) with Windows' timings. The code tree
       # is read-only to the run, as to production's verification (ContentReleaseHold.ps1: PYTHONDONTWRITEBYTECODE,
       # -p no:cacheprovider, an account with no write access to the code): a deny ACE on the checkout for this
@@ -425,6 +431,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           chcp 1252 | Out-Null
+          $env:PYTHONPATH = $env:RR_GUARD_PATH; $env:RR_REDIRECTION_GUARD = '1'; $env:RR_REDIRECTION_GUARD_OWNER = 'user'
           $out = Join-Path $env:RUNNER_TEMP 'shard'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           # A temporary folder under the same dotted, spaced profile-like folder (not the runner's 8.3 short name).
@@ -433,6 +440,7 @@ jobs:
           # The runtime folders src/config.py makes at import (output/, logs/, ...) exist in production's tree.
           & $env:RR_PYTHON -c "import src.config"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $runtime = @('cache', 'output', 'logs') | ForEach-Object { New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE $_) }
           & $env:RR_PYTHON tests/made_up_env.py .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Through .NET, not icacls /deny: icacls adds SYNCHRONIZE to a deny entry, which refuses every open, reads
@@ -442,6 +450,10 @@ jobs:
           $acl = Get-Acl -LiteralPath $env:GITHUB_WORKSPACE
           $acl.AddAccessRule($deny)
           Set-Acl -LiteralPath $env:GITHUB_WORKSPACE -AclObject $acl
+          # The runtime's own folders stay writable, as to production's pipeline account (the derived-font cache,
+          # run output, logs): an explicit allow outranks the inherited deny.
+          $allow = [Security.AccessControl.FileSystemAccessRule]::new("$env:USERDOMAIN\$env:USERNAME", 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+          foreach ($folder in $runtime) { $a = Get-Acl -LiteralPath $folder.FullName; $a.AddAccessRule($allow); Set-Acl -LiteralPath $folder.FullName -AclObject $a }
           $status = 0
           try {
             $writable = $true

@@ -287,7 +287,7 @@ def test_queue_bump_and_drop_during_a_render_skip_a_held_topic(db, monkeypatch):
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 5)]
     topics[1]["status"] = "in_production"   # #2 is being made; #1 is held (its review waits), so not in line
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
-    monkeypatch.setattr(db, "ranked_topics", lambda: [topics[2], topics[3]])
+    monkeypatch.setattr(db, "ranked_topics", lambda **k: [topics[2], topics[3]])
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[2])
     text, rows = make_command_handler(db, lambda: None, lambda: "")("qrefresh", "")
     labels = [b["text"] for row in rows for b in row]

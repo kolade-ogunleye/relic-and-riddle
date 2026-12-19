@@ -360,22 +360,24 @@ def exclude_misread_landmarks(found: Sequence[Flag], payload: dict[str, Any],
     and D-16b withdrawal then go on as before) or the new drawing fails. Returns the payload's self-healing rows:
     {"beat", "excluded", "finding", "drawn": the new landmark, or "kept": why not}."""
     from .reference_facts import EXCLUDED, excluded, selected_reference
-    rows = []
+    rows: list[dict[str, Any]] = []
     fact = payload.get("scale_fact")
+    if not isinstance(fact, dict):
+        return rows
     for miss in misread_landmarks(found, fact):
         before = sorted(excluded(fact))
         fact[EXCLUDED] = sorted(set(before) | {miss["id"]})
         row = {"beat": miss["beat"], "excluded": miss["label"], "finding": miss["finding"]}
         now = selected_reference(fact)
         made = redraw() if now else []
-        if not made:
+        if now and made:
+            row["drawn"] = now["label"]
+        else:
             if before:
                 fact[EXCLUDED] = before
             else:
                 fact.pop(EXCLUDED, None)
             row["kept"] = ("no other landmark fits the subject" if not now
                            else f"the drawing against {now['label']} failed")
-        else:
-            row["drawn"] = now["label"]
         rows.append(row)
     return rows

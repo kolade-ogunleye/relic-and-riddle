@@ -6,6 +6,7 @@ This folder is the evidence for the review rounds of `claude/r3-panel`.
 |---|---|---|---|
 | Fix round 1 | 4016681d | MERGE-AFTER-FIXES on 60b185b5 | H1, H2, M1 to M5, L1 to L8 |
 | Polish round 2 | 6c73fbfb | MERGE-OK on ad6c3752 | R1 to R5 |
+| Round 3 | 2f18ee6c | operator approved, 2026-12-19 | runs a newer run replaced go to Info; group pages show each member's own buttons |
 
 Every render is text, as the phone shows the message, with its buttons. Nothing here called Telegram or started a
 bot.
@@ -81,6 +82,68 @@ each at most 30 lines.
 - **R4 and R5:** not visible in a still render. They are covered by
   `test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves`, and by the refusal reasons in
   `test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews`.
+
+## Round 3: replaced runs and group pages (2f18ee6c)
+
+These renders use a second fresh read-only copy of the development database, rendered at 19 Dec 05:42 UTC (its
+last check plus one minute). They compare 9dcdee1c (the polish code) with 2f18ee6c.
+
+### The replaced-run rule
+
+A Needs-you item is "replaced" when a newer run of the same topic exists in a state where a render exists and is
+still in play: pending_approval, approved, scheduled, publishing, published or publish_unknown. "simulated" also
+counts, but only off production (production has no dry run).
+
+- **Where it shows:** in Info, as "replaced by run <N>" (or "→ run <N>" where the line is short), with its own
+  buttons kept.
+- **How it is read:** live from the runs table at each draw, so nothing is stored.
+- **When it comes back:** as soon as the newer run fails, is rejected or cancelled.
+
+| Stored panel (before a scan) | 9dcdee1c | 2f18ee6c |
+|---|---|---|
+| need you | **20** | **13** |
+| phone lines | 27 | 25 |
+
+These counts come from running the code on the copy, not from a query: `needs_count` 13, the panel's Needs-you list
+13, Info 8. After a scan the panel says 14, because the worktree's scan raises "8 reviews timed out".
+
+The 7 items that moved to Info:
+
+| Topic | Items | Replaced by |
+|---|---|---|
+| Underground City of Derinkuyu | 107, 110 (runs 68 and 72, timed out) | run 73, waiting for review |
+| Toxic Rivers | 81, 85, 89 (failed) | run 65 (timed out, its render kept) |
+| Roman Dodecahedra | 75 (failed) | run 62 |
+| Nazca Lines | 42 | run 69 |
+
+What stays in Needs you:
+
+- **Roman Dodecahedra:** the timed-out run 62 stays. Its newest run, 66, failed, so nothing replaces it.
+- **Groups:** two remain, Toxic Rivers (2) and Roman Dodecahedra (2). Derinkuyu's review stands alone.
+
+### Group pages with each member's own buttons
+
+Each member gets one line, and its buttons are led by its number (① Re-render, ② Resend for review). They are
+packed at most 4 to a row, and ← Back follows. This applies where the page fits one phone screen (30 lines);
+otherwise the page falls back to the numbered list with ① Open.
+
+| Group page (dev) | Phone lines |
+|---|---|
+| Roman Dodecahedra (2) | 15 |
+| Toxic Rivers (2) | 16 |
+| Toxic Rivers on 9dcdee1c (5 members, ① Open list) | 15 |
+
+### Round-3 renders
+
+| File | What it shows |
+|---|---|
+| `dev-9dcdee1c-before-scan.txt` | the stored panel on the polish code |
+| `dev-2f18ee6c-before-scan.txt` | the stored panel with the rule applied |
+| `dev-2f18ee6c.txt` | after a scan |
+| `dev-2f18ee6c-info-list.txt` | the Info list, with the seven replaced items |
+| `dev-2f18ee6c-replaced-item.txt` | a replaced item's own page: "⏰ Underground · timed out · replaced by run 73", why, and its own buttons |
+| `dev-2f18ee6c-group-*.txt` | the two group pages with members' buttons |
+| `dev-9dcdee1c-group-toxic-rivers.txt` | the 5-member list it replaces |
 
 ## The top item, and why
 

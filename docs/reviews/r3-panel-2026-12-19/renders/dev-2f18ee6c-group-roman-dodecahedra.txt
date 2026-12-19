@@ -1,0 +1,20 @@
+source: development DB, read-only copy  now: 1797658942  view: group:Roman Dodecahedra  open Needs-you items: 20
+phone height: 15 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 5  button rows: 5  tg_len: 105 of 4096
+lines over 32 units: 0 
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the newest item, as no item has a deadline or a slot
+
+---- as the phone shows it ----
+📂 Roman Dodecahedra · 2 items
+🔔 13 need you
+
+① ❌ Test run failed · run 66
+② ⏰ Review timed out · run 62
+
+---- buttons ----
+[① Re-render] | [① Details] | [① Dismiss]
+[① Later]
+[② Resend for review]
+[② Details] | [② Dismiss] | [② Later]
+[← Back]

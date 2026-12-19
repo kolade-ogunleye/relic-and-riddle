@@ -1056,6 +1056,29 @@ def ready_pools(db: PipelineDatabase, topics: List[Dict[str, Any]], wait: float 
     return sum(bool(_counted(t)) for t in topics)
 
 
+def render_offer(db: PipelineDatabase) -> dict[str, Any] | None:
+    """The topic a one-tap Render offers: the first in production order whose photo set is ready by pool_ready, the
+    rule a run's start settles on (asset_pipeline.ensure_pool, first_ready). None when no topic's set is ready, the
+    queue is empty, or a set ahead of the first ready one is still being counted. The next topic by rank was offered
+    whatever its photos (production 2026-12-17: "Render #29 now" for a topic without a photo set while #25 was the only
+    ready one; the run did not start)."""
+    from .db import QueueEmpty
+    try:
+        ranked = db.ranked_topics()
+    except (QueueEmpty, IndexError):
+        return None
+    for t in ranked:
+        try:
+            known = _counted(t)
+            if known is None and counting():
+                return None   # not known yet: the dashboard is drawn again once the sets are counted
+            if known if known is not None else _count(t):
+                return t
+        except Exception as e:  # noqa: BLE001 - a set that cannot be read is not ready, as ready_pools counts it
+            log.debug("Photo set %s not counted: %s", t.get("id"), e)
+    return None
+
+
 def counting() -> bool:
     """Whether photo sets are being counted in the background now."""
     return _counter is not None
@@ -2419,6 +2442,8 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     except Exception:
         pass
     next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
+    offer = render_offer(db) if next_t and ready is not None else None   # what Render now starts (item (3))
+    offer_serial = next((i for i, t in enumerate(topics, 1) if offer and t["id"] == offer["id"]), None)
 
     needs = []
     if pending:  # one run a line (two titles shared a line: 2026-10-25 overhaul)
@@ -2496,6 +2521,11 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
+        if offer and offer["id"] != next_t["id"]:   # Render now names the first topic whose photos are ready
+            shown = f"{offer_serial}. " if offer_serial else ""
+            lines.append(f"⚡ Ready to render: <b>{shown}{e(offer['title'])}</b>")
+        elif not offer and ready is not None and not active:
+            lines.append("🖼 No topic has its photos ready to render")
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -2545,13 +2575,15 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if focus:
         row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
     buttons = [row1] if row1 else []
-    # The button names the topic "Next up" names, by the same number; an empty queue has no Render (QF-173)
+    # The button names the topic it starts by its number (QF-173): the first whose photos are ready (render_offer); an
+    # empty queue, or one without a ready set, has no Render
     render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
-                  {"text": f"⚡ Render #{next_serial} now" if next_serial else "⚡ Render now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"}
-                  if next_t else None)
-    # One action per topic: when the next topic is the one Re-render / Make again above is for, Render now
+                  {"text": f"⚡ Render #{offer_serial} now" if offer_serial else "⚡ Render now",
+                   "callback_data": f"qrender:{topic_ref(offer['id'])}"}
+                  if offer else None)
+    # One action per topic: when the offered topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
-    same_topic = bool(late and next_t and not active and late.get("topic_id") == next_t.get("id"))
+    same_topic = bool(late and offer and not active and late.get("topic_id") == offer.get("id"))
     # The sections of the studio, two a row, in the order of a day's work (the 2026-10-25 overhaul): make,
     # review and post, then the material, then the health of the whole. Ideas live under Queue, Covers and
     # uploads under Pictures, accounts, jobs, alerts and the digest under Status.
@@ -3037,8 +3069,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          f"{_anniversary(next_t)}\n")
             if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
                 buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
-            else:
-                buttons.append({"text": f"⚡ Render #{sn} now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"})  # as on the dashboard
+            else:   # as on the dashboard: the first topic whose photos are ready (render_offer), by its number
+                offer = render_offer(db)
+                if offer:
+                    buttons.append({"text": f"⚡ Render #{topic_serial.get(offer['id'], sn)} now",
+                                    "callback_data": f"qrender:{topic_ref(offer['id'])}"})
+                else:
+                    lines.append("🖼 <i>No topic has its photos ready to render</i>\n")
             remaining = [t for t in queued if t["id"] != next_t["id"]]
             if remaining:
                 lines.append("<b>Other queued topics</b>")
@@ -3510,6 +3547,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if blocked:
                     return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(blocked)}. Nothing was started.")
                 current, move_to_front = wanted, True   # to the front once started (a declined start keeps the order)
+            elif not typed and current and current["id"] != requested:
+                # Render now offers the first topic whose photos are ready, not always the next (render_offer)
+                offered = render_offer(db)
+                if offered and offered["id"] == requested:
+                    current, move_to_front = offered, True
             if not current or current["id"] != requested:
                 # A Render button made for an earlier queue: the topic it names is no longer next
                 return refused("That button was for an earlier queue; the next topic is now different. Check it below.")

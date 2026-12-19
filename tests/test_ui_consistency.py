@@ -35,7 +35,9 @@ def test_the_dashboard_puts_this_months_spend_on_one_line(db):
     assert summary.replace("💳 This month · ", "💳 ") in text and "AI motion this month:" not in text   # under its heading
 
 
-def test_one_name_for_rendering_the_next_topic(db):
+def test_one_name_for_rendering_the_next_topic(db, monkeypatch):
+    # the topic's photo set counted ready: a Render is offered only for one (next release, item (3); test_r3_fixes_b)
+    monkeypatch.setattr(control, "render_offer", lambda db_: db_.get_next_topic())
     _, buttons = control.dashboard_text_and_buttons(db)
     labels = [b["text"] for row in buttons for b in row]
     assert any(l.startswith("⚡ Render #") and l.endswith(" now") for l in labels)

@@ -87,12 +87,16 @@ STATUS_GET_TIMEOUT = 30.0              # the poll's last status read may start j
 # The longest Short action is Not there's fresh upload: its lookup, the upload, its poll and that poll's last read,
 # with a margin. The lease outlasts it (review round 2, L-b), and a lease a dead process left ends by itself.
 SHORT_LEASE_SECONDS = max(2100.0, LOOKUP_BUDGET + UPLOAD_TIMEOUT + UPLOAD_POLL_TIMEOUT + STATUS_GET_TIMEOUT + 240.0)
-# The row written before a POST ("upload being sent", "retry being sent") stands for an upload that may still be
-# going, whatever the lease says, for the upload's own worst case from that row: its POST, its poll and that poll's
-# last read, with a margin of one more UPLOAD_TIMEOUT, since that timeout bounds each read, not a slow but steady
-# upload (review round 3, R3-2). After it, the row is an attempt of unknown outcome.
+# The row written before a POST ("upload being sent", "retry being sent") names the process sending it (its pid, its
+# creation identity and host). While that process is alive, the upload may still be going, whatever its age or the
+# lease; once it is gone, the row is an attempt of unknown outcome (review round 5: an exact bound, not a timer).
+# Only when that cannot be told (no sender recorded, another host, an unreadable process) does age decide: the
+# upload's own worst case from that row, its POST, its poll and that poll's last read, with a margin of one more
+# UPLOAD_TIMEOUT, since that timeout bounds each read, not a slow but steady upload (review round 3, R3-2).
 SHORT_SENDING = ("upload being sent", "retry being sent")
 SHORT_SENDING_SECONDS = UPLOAD_TIMEOUT + UPLOAD_POLL_TIMEOUT + STATUS_GET_TIMEOUT + UPLOAD_TIMEOUT + 240.0
+SHORT_LEASE_RENEW_SECONDS = 60.0       # the action's process renews its lease this often while it runs
+_SENDER: list[dict[str, Any]] = []     # this process's own identity (process_state.identity), read once
 RUNNING = ("pending", "queued", "processing", "in_progress", "scheduled")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
 
@@ -297,7 +301,10 @@ class UploadPostPublisher:
             raise PublishUnknown(f"Upload-Post timed out after the Short's upload started: {e}") from e
         body = self._json(response)
         if response.status_code >= 500:
-            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+            unknown = PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+            unknown.said = (f"Upload-Post server error {response.status_code}: "  # type: ignore[attr-defined]
+                            f"{upload_post_said(body)}")
+            raise unknown
         if response.status_code >= 400 or not body.get("success"):
             error = PublishFailed(f"Upload-Post rejected the Short ({response.status_code}): "
                                   f"{body.get('message') or body}")
@@ -654,9 +661,13 @@ class UploadPostPublisher:
             return {"outcome": "not_found" if documented else "unexplained_404",
                     "error": str(code or said or body.get("raw") or "no such upload")[:300]}
         if status >= 500:
-            raise PublishUnknown(f"Upload-Post server error {status} on the retry: {_status_reason(body)}")
+            unknown = PublishUnknown(f"Upload-Post server error {status} on the retry: {_status_reason(body)}")
+            unknown.said = f"Upload-Post server error {status}: {upload_post_said(body)}"  # type: ignore[attr-defined]
+            raise unknown
         if status >= 400 or body.get("success") is False:
-            raise PublishFailed(f"Upload-Post refused the retry ({status}): {code or upload_post_said(body)}"[:400])
+            refused = PublishFailed(f"Upload-Post refused the retry ({status}): {code or upload_post_said(body)}"[:400])
+            refused.said = f"{status}: {code or upload_post_said(body)}"[:300]  # type: ignore[attr-defined]
+            raise refused
         if not body.get("success") or not body.get("request_id"):
             raise PublishUnknown(f"Upload-Post's answer to the retry could not be read ({status})")
         return {"outcome": "retrying", "request_id": str(body["request_id"])}
@@ -710,12 +721,47 @@ def upload_post_said(body: Any) -> str:
     return said[:300]
 
 
-def short_still_sending(status: Any, said: Any, created_at: Any, now: float | None = None) -> bool:
-    """Whether a Short row is one written before a POST (SHORT_SENDING) and younger than SHORT_SENDING_SECONDS: its
-    upload may still be going, whatever the lease says (review round 3, R3-2). An unreadable time counts as young:
-    it fails toward sending nothing."""
-    if status != "unknown" or not isinstance(said, dict) or said.get("last_status") not in SHORT_SENDING:
+def short_sender() -> dict[str, Any]:
+    """This process, as a row written before a POST names it: its pid, its creation identity (process_state, so a
+    reused pid is another process) and its host."""
+    if not _SENDER:
+        import socket
+
+        from .process_state import identity
+        _SENDER.append({"pid": os.getpid(), "pid_started": str(identity(os.getpid()) or ""),
+                        "host": socket.gethostname()})
+    return dict(_SENDER[0])
+
+
+def _sender_alive(said: dict[str, Any]) -> bool | None:
+    """Whether the process a row names is still running: True when its pid has the creation identity recorded, False
+    when that pid is gone or is another process now, None when it cannot be told (no sender recorded, another host,
+    an unreadable process)."""
+    import socket
+
+    from .process_state import identity
+    pid, started = said.get("pid"), str(said.get("pid_started") or "")
+    if not isinstance(pid, int) or isinstance(pid, bool) or not started or started == "unknown" \
+            or said.get("host") != socket.gethostname():
+        return None
+    now = identity(pid)
+    if now is None:
         return False
+    return None if now == "unknown" else str(now) == started
+
+
+def short_still_sending(status: Any, said: Any, created_at: Any, now: float | None = None) -> bool:
+    """Whether a Short row is one written before a POST (SHORT_SENDING) whose upload may still be going: while the
+    process sending it is alive, whatever its age or the lease (review round 5), and not once that process is gone
+    or the action that wrote it ended unanswered ("ended").
+    Only when that cannot be told, while it is younger than SHORT_SENDING_SECONDS (review round 3, R3-2); an
+    unreadable time then counts as young: it fails toward sending nothing."""
+    if status != "unknown" or not isinstance(said, dict) or said.get("last_status") not in SHORT_SENDING \
+            or said.get("ended"):
+        return False
+    alive = _sender_alive(said)
+    if alive is not None:
+        return alive
     try:
         at = datetime.fromisoformat(str(created_at))
         at = at if at.tzinfo else at.replace(tzinfo=UTC)
@@ -724,10 +770,11 @@ def short_still_sending(status: Any, said: Any, created_at: Any, now: float | No
     return (time.time() if now is None else now) - at.timestamp() < SHORT_SENDING_SECONDS
 
 
-def short_sending_since(rows: list[dict[str, Any]]) -> str | None:
-    """When the newest Short row written before a POST that may still be going was written (short_rows' rows), or
-    None."""
-    return next((str(r.get("created_at") or "unknown") for r in reversed(rows)
+def short_sending_since(rows: list[dict[str, Any]]) -> tuple[str, bool] | None:
+    """(when it was written, whether only its age decides) for the newest Short row written before a POST that may
+    still be going (short_rows' rows), or None."""
+    return next(((str(r.get("created_at") or "unknown"), _sender_alive(r.get("said") or {}) is None)
+                 for r in reversed(rows)
                  if short_still_sending(r.get("status"), r.get("said"), r.get("created_at"))), None)
 
 
@@ -1417,7 +1464,7 @@ class MetaPublisher:
             self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
                 "error": str(e), "request_id": e.request_id or key, "last_status": e.last_status,
                 "caption": caption})
-            return {"status": "unknown", "error": str(e)}
+            return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None)}
         # No thumbnail request follows (QF-83): the Shorts feed shows a frame of the video, which only the YouTube
         # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
         # QF-127: only now is it "posted". Recorded once (L7): a lookup that recorded it meanwhile keeps its record.
@@ -1610,14 +1657,46 @@ class MetaPublisher:
             conn.execute("DELETE FROM settings WHERE key = ? AND value LIKE ?",
                          (SHORT_LEASE_PREFIX + run_id, f'%"owner": "{owner}"%'))
 
+    def _short_renew(self, run_id: str, owner: str) -> None:
+        """The holder's lease runs SHORT_LEASE_SECONDS from now again (its start kept), while it is still the
+        holder's (review round 5: an upload streaming past the lease keeps it)."""
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (SHORT_LEASE_PREFIX + run_id,)).fetchone()
+            try:
+                held = json.loads(row[0]) if row and row[0] else {}
+            except ValueError:
+                return
+            if not isinstance(held, dict) or held.get("owner") != owner:
+                return
+            conn.execute("UPDATE settings SET value = ?, updated_at = ? WHERE key = ?",
+                         (json.dumps(dict(held, until=time.time() + SHORT_LEASE_SECONDS)), _now(),
+                          SHORT_LEASE_PREFIX + run_id))
+
     @contextlib.contextmanager
     def short_action(self, run_id: str):
-        """`with publisher.short_action(run) as held:` held is False while another Short action of the run runs."""
+        """`with publisher.short_action(run) as held:` held is False while another Short action of the run runs. The
+        holder renews its lease every SHORT_LEASE_RENEW_SECONDS while it runs, so a slow upload or retry never
+        outlives it; a process that ended stops renewing and its lease ends by itself."""
+        import threading
         owner = self._short_lease(run_id)
+        stop = threading.Event()
+        renewer = None
+        if owner is not None:
+            def renew():
+                while not stop.wait(SHORT_LEASE_RENEW_SECONDS):
+                    try:
+                        self._short_renew(run_id, owner)
+                    except Exception as e:  # noqa: BLE001 - the lease then ends on its own time
+                        log.warning("The Short lease of %s could not be renewed: %s", run_id, e)
+            renewer = threading.Thread(target=renew, name=f"short-lease-{run_id}", daemon=True)
+            renewer.start()
         try:
             yield owner is not None
         finally:
             if owner is not None:
+                stop.set()
+                renewer.join(10)
                 self._short_release(run_id, owner)
 
     # -- a row before each POST (M2): a process that ends mid-call leaves the attempt for the next check
@@ -1626,7 +1705,22 @@ class MetaPublisher:
             return int(conn.execute(
                 "INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, created_at) "
                 "VALUES (?, ?, 'youtube-shorts', 'unknown', ?, ?)",
-                (tid, run_id, json.dumps(payload, default=str), _now())).lastrowid)
+                (tid, run_id, json.dumps(dict(payload, **short_sender()), default=str), _now())).lastrowid)
+
+    def _short_ended(self, row: int) -> None:
+        """The action that wrote the row before its POST ended with no answer recorded (it raised): the row stays as
+        an attempt of unknown outcome, no longer one still being sent, though its process lives on (review round 5).
+        Best-effort: unmarked, the row is still told by its process and its age."""
+        try:
+            with self.db._conn() as conn:
+                found = conn.execute("SELECT response_payload_json FROM publications WHERE id = ? AND status = "
+                                     "'unknown'", (int(row),)).fetchone()
+                said = json.loads(found[0]) if found and found[0] else None
+                if isinstance(said, dict):
+                    conn.execute("UPDATE publications SET response_payload_json = ? WHERE id = ?",
+                                 (json.dumps(dict(said, ended=True), default=str), int(row)))
+        except Exception as e:  # noqa: BLE001 - the raising action's own error is the one that matters
+            log.warning("The Short row %s could not be marked ended: %s", row, e)
 
     def _short_answered(self, row: int) -> None:
         """The POST answered: its outcome is recorded in its own words (or nothing was sent), so the row written
@@ -1763,7 +1857,7 @@ class MetaPublisher:
                     ev["notes"].append("Upload-Post's status says YouTube took it but gives no YouTube link")
         sending = short_sending_since(rows)
         if sending:   # R3-2: an upload may still be streaming past the lease; Upload-Post may not know it yet
-            ev["running"], ev["sending"] = True, sending
+            ev["running"], (ev["sending"], ev["sending_timed"]) = True, sending
         if not ev["asked"]:
             ev["notes"].append("Upload-Post could not be asked")
             ev["complete"] = False
@@ -1789,7 +1883,8 @@ class MetaPublisher:
             return {"status": "published", "post_urls": ev["found"]["post_urls"], "by": ev["by"]}
         return {"status": "not_found", "asked": ev["asked"], "running": ev["running"], "probable": ev["probable"],
                 "complete": ev["complete"] and ev["asked"], "root_empty": ev["root_empty"],
-                "sending": ev.get("sending"), "note": "; ".join(dict.fromkeys(ev["notes"]))}
+                "sending": ev.get("sending"), "sending_timed": ev.get("sending_timed", True),
+                "note": "; ".join(dict.fromkeys(ev["notes"]))}
 
     def find_short(self, run_id: str) -> dict[str, Any]:
         """The automatic lookup before you are asked (🔎 Check YouTube Short): Upload-Post's upload history and status
@@ -1889,13 +1984,17 @@ class MetaPublisher:
                     retry = uploader.retry_request(original)
                 except PublishFailed as e:   # refused: nothing was re-sent
                     self._short_answered(sending)
-                    return {"status": "failed", "error": str(e), "how": "retry", "request_id": original,
-                            "refused": True}
+                    return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
+                            "request_id": original, "refused": True}
                 except PublishUnknown as e:   # a retry may have started: its outcome is asked by the original
                     self.db.record_publication(tid, run_id, SHORT_CHANNEL, "unknown", {
                         "error": str(e), "request_id": original, "retry_unanswered": True, "caption": caption})
                     self._short_answered(sending)
-                    return {"status": "unknown", "error": str(e), "how": "retry", "request_id": original}
+                    return {"status": "unknown", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
+                            "request_id": original}
+                except BaseException:   # the action ends unanswered: its row stays, an attempt of unknown outcome
+                    self._short_ended(sending)
+                    raise
                 if retry["outcome"] == "retrying":   # its own row first, then the one written before the POST goes
                     return self._short_wait(envelope, uploader, retry["request_id"], original, caption, gate, sending)
                 self._short_answered(sending)   # nothing was re-sent; nothing more is recorded (H1)
@@ -1913,7 +2012,11 @@ class MetaPublisher:
             sending = self._short_sending(tid, run_id, {
                 "error": "upload being sent", "request_id": key, "last_status": "upload being sent",
                 "caption": caption})
-            out = self.publish_short(dict(envelope, short_request_id=key))   # raising, the row stays for the check
+            try:
+                out = self.publish_short(dict(envelope, short_request_id=key))
+            except BaseException:   # raising, the row stays for the check, as an attempt of unknown outcome
+                self._short_ended(sending)
+                raise
             self._short_answered(sending)   # publish_short recorded its outcome under the key, or sent nothing
             return dict(out, how="fresh", request_id=key)
 

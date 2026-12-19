@@ -1170,10 +1170,11 @@ def short_busy(out: dict) -> str:
             "Nothing was sent.")
 
 
-def short_sending_line(since: str) -> str:
-    """An upload or retry of the Short may still be streaming (publisher.short_still_sending: its row written before
-    the POST is younger than its worst case, whatever the lease says): when it started, in the operator's zone, and
-    when Not there is offered again if no outcome is recorded (review round 3, R3-2). Plain text."""
+def short_sending_line(since: str, timed: bool = True) -> str:
+    """An upload or retry of the Short may still be streaming (publisher.short_still_sending: the process sending it
+    is still running, or, when that cannot be told, its row written before the POST is younger than its worst case;
+    whatever the lease says): when it started, in the operator's zone, and either that its process still runs or when
+    it counts as unknown if no outcome is recorded (review rounds 3 and 5). Plain text."""
     from datetime import UTC, datetime
 
     from .local_time import show
@@ -1183,6 +1184,9 @@ def short_sending_line(since: str) -> str:
         at = at if at.tzinfo else at.replace(tzinfo=UTC)
     except (TypeError, ValueError):
         return "An upload of it is still being sent (its start time cannot be read)"
+    if not timed:
+        return (f"An upload of it is still being sent: it started at {show(at.timestamp(), '%d %b %H:%M %Z')}, and "
+                "the process sending it is still running")
     return (f"An upload of it is still being sent: it started at {show(at.timestamp(), '%d %b %H:%M %Z')}, and with "
             f"no outcome recorded it counts as an attempt of unknown outcome from "
             f"{show(at.timestamp() + SHORT_SENDING_SECONDS, '%H:%M %Z')}")
@@ -1327,7 +1331,7 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
     again = [short_check_button(key) | {"text": "🔎 Check again"}]
     if found.get("sending"):   # R3-2: Upload-Post may not know it yet, so its word is not awaited
         lines = [f"🔎 <b>YouTube Short still being sent</b>\n{label}", "",
-                 e(short_sending_line(found["sending"])) + ".",
+                 e(short_sending_line(found["sending"], found.get("sending_timed", True))) + ".",
                  *_attempt_lines(db, run_id),
                  "", "Check again later; nothing is sent again while it is being sent."]
         return "\n".join(lines), [again, back]

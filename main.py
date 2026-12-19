@@ -2902,8 +2902,9 @@ class PipelineCoordinator:
             return (f"▶️ YouTube Short posted ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)}). {links}"
                     + _voice_gate_off_line(self.publisher, run_id, "YouTube Short"))
         if short.get("status") == "unknown":   # sent, not confirmed: never "not posted" (QF-198)
-            return (f"▶️ YouTube Short unconfirmed ({html.escape(_plain_reason(short.get('error')))}). Check YouTube "
-                    "Studio before retrying, so it never goes up twice.")
+            said = html.escape(_plain_reason(short.get("reason") or short.get("error")))   # never its answer dumped
+            return (f"▶️ YouTube Short unconfirmed ({said}). Check YouTube Studio before retrying, so it never goes up "
+                    "twice.")
         if short.get("status") == "blocked_unlicensed":   # the master's voice: nothing was uploaded
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
@@ -3039,7 +3040,8 @@ class PipelineCoordinator:
             return short_busy(out)
         if out.get("status") == "look_again" and out.get("sending"):   # R3-2: an upload may still be streaming
             from src.posting_view import short_sending_line
-            return (f"▶️ Nothing was sent: {html.escape(short_sending_line(out['sending']))}. Tap 🔎 Check YouTube "
+            line = short_sending_line(out["sending"], out.get("sending_timed", True))
+            return (f"▶️ Nothing was sent: {html.escape(line)}. Tap 🔎 Check YouTube "
                     "Short later; it is never uploaded again while one is being sent.")
         if out.get("status") == "look_again":   # H1: Upload-Post's record stands; nothing was sent
             note = html.escape(str(out.get("note") or "Upload-Post's record says it may be up"))
@@ -3054,7 +3056,8 @@ class PipelineCoordinator:
         if out.get("status") == "settled":
             return "▶️ Nothing was sent: this YouTube Short is already settled."
         if out.get("status") == "unknown":
-            return (f"▶️ YouTube Short unconfirmed after {how} ({html.escape(_plain_reason(out.get('error')))}). It is "
+            said = html.escape(_plain_reason(out.get("reason") or out.get("error")))   # never its answer dumped
+            return (f"▶️ YouTube Short unconfirmed after {how} ({said}). It is "
                     "checked again on its own; tap 🔎 Check YouTube Short later, so it never goes up twice.")
         if out.get("status") == "blocked_unlicensed":
             return (f"▶️ YouTube Short {html.escape(str(out.get('error') or 'not posted')[:400])}. "
@@ -7370,8 +7373,9 @@ class PipelineCoordinator:
                 if short.get("status") in ("failed", "blocked_unlicensed"):
                     problems["youtube short"] = str(short.get("error") or "")
                 # An unknown Short is unconfirmed, never a ❌ (QF-198: the stamp, receipt and Runs say the same)
-                unsure = (f"\n⚠️ YouTube Short: unconfirmed ({html.escape(_plain_reason(short.get('error')))}); "
-                          "check YouTube before retrying" if short.get("status") == "unknown" else "")
+                why = html.escape(_plain_reason(short.get("reason") or short.get("error")))   # never a dump
+                unsure = (f"\n⚠️ YouTube Short: unconfirmed ({why}); check YouTube before retrying"
+                          if short.get("status") == "unknown" else "")
                 # The outcome as it is: a platform that failed is named, never folded into "posted" (UI-02)
                 text = (("⚠️ <b>Approved · posted with problems</b>" if problems else
                          "⚠️ <b>Approved · posted, partly unconfirmed</b>" if unsure else "✅ <b>Approved · posted</b>")

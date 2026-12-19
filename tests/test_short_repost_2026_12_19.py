@@ -42,6 +42,7 @@ class Api:
             {"platform": "youtube", "success": True, "post_url": "https://www.youtube.com/shorts/newUPLOAD99"}]}
         self.gets, self.posts, self.keys, self.timeouts = [], [], [], []
         self.post_delay = 0.0
+        self.upload_answer = None   # (code, body) for the upload POST, else its documented success
         monkeypatch.setattr(publisher.requests, "get", self.get)
         monkeypatch.setattr(publisher.requests, "post", self.post)
 
@@ -72,6 +73,8 @@ class Api:
             return self._answer(code, body)
         key = (headers or {}).get("Idempotency-Key")
         self.posts.append(("upload", key))
+        if self.upload_answer:
+            return self._answer(*self.upload_answer)
         self.keys.append(key)
         return self._answer(200, {"success": True, "request_id": key})
 
@@ -366,7 +369,8 @@ def test_a_row_is_written_before_each_post(db, short, monkeypatch, tmp_path):
         handler(*_not_there(rows).split(":", 1))
         if kind == "retry":
             assert seen[-1] == ("unknown", {"error": "retry being sent", "request_id": FIRST,
-                                            "last_status": "retry being sent", "caption": "Checked fixture"})
+                                            "last_status": "retry being sent", "caption": "Checked fixture",
+                                            **publisher.short_sender()})   # its sender named (review round 5)
             with db._conn() as conn:   # back to the unknown Short for the second round
                 conn.execute("DELETE FROM publications WHERE channel = 'youtube-shorts' AND id > "
                              "(SELECT MIN(id) FROM publications WHERE channel = 'youtube-shorts')")
@@ -554,6 +558,147 @@ def test_a_young_being_sent_row_withholds_not_there_whatever_the_lease(db, short
     text, rows = handler("shfind", db.run_key(RUN))
     assert "still being sent" not in text and "(outcome unknown: no answer was recorded)" in text, text
     assert "new upload" in text and "📤 Not there, post it" in _offered(rows)
+
+
+def _being_sent(db, topic, age, **sender):
+    """A fresh upload's row written before its POST, `age` seconds ago, naming its sender (review round 5)."""
+    from datetime import UTC, datetime, timedelta
+    db.record_publication(topic, RUN, "youtube-shorts", "unknown", {
+        "error": "upload being sent", "request_id": FIRST + ":2", "last_status": "upload being sent",
+        "caption": "Checked fixture", **sender})
+    with db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ? WHERE id = ?",
+                     ((datetime.now(UTC) - timedelta(seconds=age)).isoformat(), db.list_publications(RUN)[-1]["id"]))
+
+
+@pytest.fixture
+def lapsed(db, short, monkeypatch):
+    """The first Not there's lease has lapsed; Upload-Post does not know the second upload's key yet."""
+    db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, json.dumps({"owner": "first-tap", "started": 1.0, "until": 2.0}))
+    return Api(monkeypatch, status={FIRST: {"status": "failed", "results": []}, FIRST + ":2": {"status": "not_found"}})
+
+
+def test_a_live_sender_withholds_not_there_past_the_window(db, short, lapsed, tmp_path):
+    """Review round 5: while the process sending the upload is alive (its pid AND creation identity), Not there is
+    withheld whatever the row's age: here 3,500 s, past the 2,970 s window."""
+    _being_sent(db, short, 3500, **publisher.short_sender())
+    assert 3500 > publisher.SHORT_SENDING_SECONDS
+    coord = _coordinator(db, tmp_path)
+    text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
+    assert "YouTube Short still being sent" in text and "the process sending it is still running" in text, text
+    assert not any("shnot:" in b.get("callback_data", "") for b in _buttons(rows))
+    said = coord.repost_youtube_short(RUN)   # a forced Not there
+    assert "Nothing was sent: An upload of it is still being sent" in said, said
+    assert lapsed.posts == [] and [s for s, _ in _shorts(db)] == ["unknown", "unknown"]
+
+
+def _dead_process():
+    import subprocess
+    import sys
+    from src.process_state import identity
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        started = identity(proc.pid)
+    finally:
+        proc.kill()
+        proc.wait(30)
+    assert started and started != "unknown"
+    return proc.pid, str(started)
+
+
+@pytest.mark.parametrize("who", ["dead", "reused"])
+def test_a_gone_sender_makes_the_row_an_attempt_of_unknown_outcome(db, short, lapsed, tmp_path, who):
+    """Review round 5: a sender that is gone (a dead process, or its pid now another process: a different creation
+    identity) is no longer sending, however young its row: it is listed as an attempt of unknown outcome and Not
+    there is offered."""
+    import os
+    import socket
+    pid, started = _dead_process() if who == "dead" else (os.getpid(), "1")
+    _being_sent(db, short, 60, pid=pid, pid_started=started, host=socket.gethostname())
+    text, rows = _handler(db, _coordinator(db, tmp_path))("shfind", db.run_key(RUN))
+    assert "still being sent" not in text and "(outcome unknown: no answer was recorded)" in text, text
+    assert "📤 Not there, post it" in _offered(rows)
+
+
+def test_only_an_unreadable_sender_falls_back_to_the_window(db, short, lapsed, monkeypatch, tmp_path):
+    """Review round 5: the 2,970 s window decides only when the sender cannot be told (here its process is
+    unreadable); a row that ended unanswered is an attempt of unknown outcome at once."""
+    from src import process_state
+    _being_sent(db, short, 60, **publisher.short_sender())
+    monkeypatch.setattr(process_state, "identity", lambda pid: "unknown")
+    handler = _handler(db, _coordinator(db, tmp_path))
+    text, _ = handler("shfind", db.run_key(RUN))
+    assert "still being sent" in text and "counts as an attempt of unknown outcome from" in text, text
+    row = db.list_publications(RUN)[-1]
+    with db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ? WHERE id = ?", ("2026-12-01T00:00:00+00:00", row["id"]))
+    text, rows = handler("shfind", db.run_key(RUN))
+    assert "still being sent" not in text and "📤 Not there, post it" in _offered(rows)
+
+
+def test_an_action_that_raises_leaves_its_row_as_an_attempt_of_unknown_outcome(db, short, lapsed, monkeypatch,
+                                                                                 tmp_path):
+    """Review round 5: the sender's process lives on (a bot), but the action that wrote the row ended unanswered:
+    the row is no longer one still being sent."""
+    lapsed.status[FIRST] = {"status": "not_found"}
+    lapsed.status.pop(FIRST + ":2")
+    db.set_setting(publisher.SHORT_LEASE_PREFIX + RUN, "")
+    coord = _coordinator(db, tmp_path)
+    monkeypatch.setattr(coord.publisher, "publish_short", lambda envelope: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        coord.publisher.repost_short(coord.publisher.build_envelope())
+    status, said = _shorts(db)[-1]
+    assert status == "unknown" and said["last_status"] == "upload being sent" and said["ended"] is True
+    text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
+    assert "still being sent" not in text and "(outcome unknown: no answer was recorded)" in text, text
+
+
+def test_the_sender_renews_its_lease_while_it_sends(db, short, monkeypatch, tmp_path):
+    """Review round 5: the action's process renews its lease while the POST runs (every SHORT_LEASE_RENEW_SECONDS),
+    its start kept; the lease goes when the action ends."""
+    import time
+    monkeypatch.setattr(publisher, "SHORT_LEASE_RENEW_SECONDS", 0.05)
+    api = Api(monkeypatch, retry=(200, {"success": True, "request_id": "up-retry-1"}))
+    lease, seen = publisher.SHORT_LEASE_PREFIX + RUN, []
+
+    def slow(url, post=api.post, **k):
+        seen.append(json.loads(db.get_setting(lease)))
+        time.sleep(0.5)
+        seen.append(json.loads(db.get_setting(lease)))
+        return post(url, **k)
+    monkeypatch.setattr(publisher.requests, "post", slow)
+    _coordinator(db, tmp_path).repost_youtube_short(RUN)
+    assert seen and seen[1]["until"] > seen[0]["until"]
+    assert (seen[1]["owner"], seen[1]["started"]) == (seen[0]["owner"], seen[0]["started"])
+    assert not db.get_setting(lease) and api.posts == [("retry", FIRST)]
+
+
+def test_a_refused_retry_says_its_reason_once(db, short, monkeypatch, tmp_path):
+    """Review round 5 (R5-1): the brackets give the code and Upload-Post's own words, never the sentence again."""
+    Api(monkeypatch, retry=(400, {"success": False, "message": "Profile not connected", "details": {"profile": "x"}}))
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    said, _ = handler(*_not_there(rows).split(":", 1))
+    assert "Nothing was sent: Upload-Post refused the retry (400: Profile not connected)." in said, said
+    assert said.count("refused the retry") == 1 and "{" not in said
+
+
+@pytest.mark.parametrize("kind", ["retry", "fresh"])
+def test_a_server_error_says_unconfirmed_in_plain_words(db, short, monkeypatch, tmp_path, kind):
+    """Review round 5: a 5xx on the retry or on the new upload is "unconfirmed", its reason Upload-Post's own words,
+    never its answer dumped as a record."""
+    if kind == "retry":
+        api = Api(monkeypatch, retry=(502, {"success": False, "message": "Bad gateway", "error": {"code": "up"}}))
+        code, words, how = 502, "Bad gateway", "Upload-Post's retry"
+    else:
+        api = Api(monkeypatch, retry=(404, {"success": False, "error_code": "retry_media_expired", "error": "gone"}))
+        api.upload_answer = (500, {"success": False, "message": "Internal error", "trace": {"id": "t-1"}})
+        code, words, how = 500, "Internal error", "a new upload"
+    handler = _handler(db, _coordinator(db, tmp_path))
+    _, rows = handler("shfind", db.run_key(RUN))
+    said, _ = handler(*_not_there(rows).split(":", 1))
+    assert f"YouTube Short unconfirmed after {how} (Upload-Post server error {code}: {words})." in said, said
+    assert "{" not in said and "trace" not in said
 
 
 @pytest.mark.parametrize("kind", ["retry", "fresh"])

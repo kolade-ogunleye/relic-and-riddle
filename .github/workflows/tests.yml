@@ -16,7 +16,7 @@ concurrency:
 env:
   SHARDS: 18
   # r3: the full suite again on Windows under production's conditions (the windows job), in this many shards.
-  WINDOWS_SHARDS: 18
+  WINDOWS_SHARDS: 22
   # QF-116's pinned FFmpeg build (the shard job's FFmpeg steps).
   FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-linux64-gpl-8.1.tar.xz
   FFMPEG_SHA256: 86aa72199be1f828fa895e1c854e27241a66e038ba23b091ae3b78b5f00814ac
@@ -280,7 +280,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
     defaults:
       run:
         shell: pwsh

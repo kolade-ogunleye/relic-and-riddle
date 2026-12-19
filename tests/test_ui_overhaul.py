@@ -238,8 +238,12 @@ def test_expandable_blockquotes_present():
     assert "Verified facts" in txt
 
 
-def test_startup_dashboard_card_and_cockpit(tmp_path):
+def test_startup_dashboard_card_and_cockpit(tmp_path, monkeypatch):
+    from src import config
     from src.control import startup_dashboard_card
+    # America/Edmonton is another zone than the operator's here, so it is named; the operator's own zone shows its
+    # label ("ABT", test_r3_zone_label). Pinned: Windows CI runs with production's DEFAULT_TIMEZONE=America/Edmonton.
+    monkeypatch.setattr(config, "TIMEZONE", "America/New_York")
     bank_file = tmp_path / "topic_bank.json"
     bank_file.write_text(json.dumps({"topics": [
         {"id": "01_monolith", "title": "Kailasa Monolith", "hook": "h1", "location": {"name": "L1", "country": "C1"}}

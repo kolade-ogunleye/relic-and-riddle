@@ -398,9 +398,11 @@ def test_p7_same_subject_is_one_entry_its_most_urgent_member_open_and_a_page_for
     assert lines_of(text)[3:] == ["① 🖼 Photos not ready", "② 🖼 Photo sets not ready"]
     ref_a, ref_b = (n.action_ref(n.get(db, i["id"])["actions"][0]) for i in (a, b))
     assert cbs(rows) == [f"n:{b['id']}:{ref_b}", f"n:{b['id']}:x", f"n:{b['id']}:l",
-                         f"n:{a['id']}:{ref_a}", f"n:{a['id']}:x", f"n:{a['id']}:l", "np:1"]
+                         f"n:{a['id']}:{ref_a}", f"n:{a['id']}:x", f"n:{a['id']}:l",
+                         f"n:{b['id']}:o", f"n:{a['id']}:o", "np:1"]      # M2: ① ② open each member alone
     assert labels(rows)[:3] == ["① Back to the queue", "① Dismiss", "① Later"]
-    tap(bot, f"n:{a['id']}:o")                                       # Open, as a long group's page offers it
+    assert labels(rows)[-3:] == ["①", "②", "← Back"]
+    tap(bot, f"n:{a['id']}:o")                                       # ②: the member alone, its own text
     text, rows = render(db, time.time())
     assert n.plain(text).startswith("🖼 Photo sets not ready · Claw of Archimedes\n🔔 3 need you")   # alone: no (+1)
     assert "3 of 9 usable." in n.plain(text) and "Not started." not in n.plain(text)
@@ -636,7 +638,7 @@ def test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews(db, 
     due = n.post(db, n.NEEDS, "post-failed:7", "Carousel without a slot", "x", subject="Lycurgus Cup", now=T0,
                  due_at=DEADLINE, actions=[{"text": "⏹ Let it expire", "callback_data": "carexpire:7"}])
     slot = n.post(db, n.NEEDS, "fail:run_slot", "Run failed", "x", subject="Beta", run="run_slot", now=T0 + 1)
-    rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", subject="Gamma", now=T0 + 2)
+    rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", subject="Gamma", now=T0 + 2, due_at=DEADLINE)
     free = n.post(db, n.NEEDS, "backups", "Backups need attention", "Deferred.", now=T0 + 3)
     bot, fake = make_bot(db, monkeypatch)
     booked = n.upcoming_slots(db)["run_slot"]
@@ -1050,19 +1052,22 @@ def test_rr_derinkuyu_the_replaced_timeouts_move_to_info_and_no_group_remains(db
     assert _agree(db, now) == 1
     head = lines_of(render(db, now)[0])[0]
     assert "(+" not in head and head.startswith("🎬 ")
-    key = db.run_key("run_d73")
+    key, k68, k72 = (db.run_key(r) for r in ("run_d73", "run_d68", "run_d72"))
     bot, _ = make_bot(db, monkeypatch)
     tap(bot, "np:i1")
     info = n.plain(render(db, time.time())[0])
-    assert info.count(f"replaced by run {key}") + info.count(f"→ run {key}") == 2, info
-    assert all(n.tg_len(ln) <= n.LIST_LINE for ln in info.splitlines()[2:])
+    lines = info.splitlines()[2:]
+    assert len(lines) == 2 and len(set(ln.split(". ", 1)[1] for ln in lines)) == 2, info   # M3: never the same
+    assert any(ln.endswith(f" {k68} → {key}") for ln in lines) and any(ln.endswith(f" {k72} → {key}") for ln in lines)
+    assert all(n.tg_len(ln) <= n.LIST_LINE for ln in lines)
     assert "Dismiss all info" not in labels(render(db, time.time())[1])        # Needs you is never cleared in bulk
     tap(bot, f"n:{ids['d68']}")                                                  # its own page, its own buttons
     text, rows = render(db, time.time())
-    head = n.plain(text).split("\n")[0]   # its subject (cut at words), kind and the run that replaced it
-    assert head.startswith("⏰ Underground") and head.endswith(f" · timed out · replaced by run {key}")
+    head = n.plain(text).split("\n")[0]   # its subject (cut at words), kind, its own run and the run that replaced it
+    assert head.startswith("⏰ Underground") and head.endswith(f" · timed out · run {k68} → {key}"), head
     assert n.tg_len(head) <= n.HEADING_ROOM
-    assert f"Run {key}, a newer run of this topic, replaced it" in n.plain(text)
+    assert f"Run {key}, a newer run of this topic, replaced run {k68}" in n.plain(text)
+    assert n.plain(text).count(f"{k68} → {key}") == 1                            # said once, in the heading
     own = [b["callback_data"] for row in rows for b in row if b["callback_data"].startswith(f"n:{ids['d68']}:")]
     assert labels([[b for row in rows for b in row if b["callback_data"] in own]]) == [
         "Resend for review", "Details", "Dismiss"]                               # kept and reachable, no Later
@@ -1105,7 +1110,9 @@ def test_rr_a_newer_run_that_does_not_go_on_brings_the_old_item_back_at_once(db,
     assert n.revision(db) == rev                                                # nothing rings or moves for it
 
 
-def test_rr_a_replaced_item_never_rings(db):
+def test_rr_a_replaced_item_does_not_ring_while_replaced_and_rings_when_it_comes_back(db):
+    """L1: a replaced item is left out at send time only; its alert is never written off, so when the newer run
+    fails it comes back to Needs you and rings. An alert sent for other items meanwhile leaves its flag."""
     n = notes()
     now = time.time()
     [topic] = _topics(db, 1)
@@ -1113,9 +1120,16 @@ def test_rr_a_replaced_item_never_rings(db):
                       ("run_b", "pending_approval", "2026-12-14T10:00:00+00:00")])
     old = n.post(db, n.NEEDS, "fail:run_a", "Review timed out", TIMED_OUT, emoji="⏰", subject="X", run="run_a",
                  now=now)
+    other = n.post(db, n.NEEDS, "backups", "Backups need attention", "x", now=now + 1)
     assert n.get(db, old["id"])["push_pending"]
-    assert all(p["id"] != old["id"] for p in n.pending_pushes(db))
-    assert not n.get(db, old["id"])["push_pending"]                               # it never rings later either
+    waiting = n.pending_pushes(db)
+    assert [p["id"] for p in waiting] == [other["id"]]
+    assert n.get(db, old["id"])["push_pending"]                                  # nothing written for it
+    n.clear_pushes(db, [p["id"] for p in waiting])                               # the alert for the others went
+    assert n.get(db, old["id"])["push_pending"] and not n.get(db, other["id"])["push_pending"]
+    db.update_run("run_b", "failed")                                             # the newer run does not go on
+    assert [p["id"] for p in n.pending_pushes(db)] == [old["id"]]                # back in Needs you: it rings
+    assert n.needs_count(db, now + 2) == 2
 
 
 @pytest.mark.parametrize("environment, moved", [("development", True), ("production", False)])
@@ -1153,11 +1167,16 @@ def test_rg_a_real_two_member_group_shows_each_members_own_buttons_and_fits(db, 
     text, rows = render(db, time.time())
     assert phone_height(text, rows) <= 30, (phone_height(text, rows), text)
     assert all(len(row) <= 4 and all(len(b["text"]) <= 28 for b in row) for row in rows)
-    assert not any(cb.endswith(":o") for cb in cbs(rows))                       # no detour through Open
+    assert rows[-2] == [{"text": n.circled(k), "callback_data": f"n:{m['id']}:o"}             # M2: ① ② open each
+                        for k, m in enumerate(entry, 1)]                                         # member alone
     for k, member in enumerate(entry, 1):
-        mine = [b for row in rows for b in row if b["callback_data"].startswith(f"n:{member['id']}:")]
+        mine = [b for row in rows for b in row if b["callback_data"].startswith(f"n:{member['id']}:")
+                and not b["callback_data"].endswith(":o")]
         verbs = [a["text"] for a in member["actions"]] + ["Dismiss", "Later"]
         assert [b["text"] for b in mine] == [f"{n.circled(k)} {v}" for v in verbs]   # every verb, its own number
+        own = [row for row in rows if any(b in mine for b in row)]
+        two = all(n.tg_len(b["text"]) <= n.ROW_ROOM[2] for b in mine)            # L5: four verbs 2 + 2, never 3 + 1;
+        assert [len(row) for row in own] == ([2, 2] if two else [1, 3]), own    # a label too long for two: 1 + 3
         assert lines_of(text)[2 + k].startswith(n.circled(k))
     assert ids  # (the shapes are the dev ones)
 
@@ -1197,3 +1216,206 @@ def test_rg_a_group_too_long_for_one_screen_falls_back_to_the_numbered_list(db, 
     assert seen == [i["id"] for i in entry]                                  # every member its Open, in order
     inline = n._group_inline(n.panel_items(db, time.time()), entry, "📂 x\n🔔 6 need you\n\n", time.time(), None)
     assert inline is None
+
+
+# ====================================================================== fix round 4 (REVIEW-R3-PANEL-3, 2026-12-19)
+def _two_runs(db, newer="approved"):
+    """One topic: run_a, then the newer run_b in `newer` (a state that replaces run_a's items)."""
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_a", "pending_approval", "2026-12-13T10:00:00+00:00"),
+                      ("run_b", newer, "2026-12-14T10:00:00+00:00")])
+    return topic
+
+
+@pytest.mark.parametrize("key, title, extra", [
+    ("post-failed:7", "Carousel without a slot", {"due_at": DEADLINE}),            # a deadline
+    ("fail:run_a", "Run failed", {"slot": True}),                                   # a booked slot it holds up
+    ("post-failed:8", "Instagram not posted", {}),                                  # publication outcomes (L4)
+    ("unconfirmed:run_a", "Did it post?", {}),
+    ("cond:unconfirmed:run_a", "Did it post?", {}),
+    ("cond:notposted:run_a", "Not posted", {}),
+    ("cond:booking-unknown:9", "TikTok may be live", {}),
+    ("cond:reviews", "Review waiting", {}),                                         # a review: a live decision
+], ids=["deadline", "booked-slot", "post-failed", "unconfirmed", "cond-unconfirmed", "notposted", "booking-unknown",
+        "reviews"])
+def test_m1_a_timed_or_publication_item_is_never_replaced(db, key, title, extra):
+    """M1, L4: the replaced-run rule moves only an item about a render. An item with a deadline or a booked slot,
+    and a publication outcome, stay in Needs you with their ⏳, counted by the header, needs_count, the push alert
+    and _retain alike, while a newer run of their topic is in play."""
+    n = notes()
+    _two_runs(db)
+    if extra.get("slot"):
+        with db._conn() as conn:
+            conn.execute("INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, "
+                         "created_at, updated_at) VALUES ('run_a', 'reel', '2026-12-20T18:00:00', 'pending', '[]', "
+                         "'{}', 'x', 'x')")
+    item = n.post(db, n.NEEDS, key, title, "x", emoji="⚠️", subject="Lycurgus Cup", run="run_a",
+                  due_at=extra.get("due_at"), now=T0)
+    plain = n.post(db, n.NEEDS, "fail:run_a:render", "Run failed", "x", emoji="❌", subject="Lycurgus Cup",
+                   run="run_a", now=T0 + 1)          # its render's item is replaced, unless the run holds a slot
+    stays = [item["id"], plain["id"]] if extra.get("slot") else [item["id"]]
+    st = n.panel_items(db, NOW)
+    assert sorted(i["id"] for i in st["needs"]) == sorted(stays)
+    assert [i["id"] for i in st["info"] if i.get("replaced_by")] == ([] if extra.get("slot") else [plain["id"]])
+    assert n.needs_count(db, NOW) == len(stays) and _agree(db, NOW) == len(stays)
+    assert item["id"] in {p["id"] for p in n.pending_pushes(db)}
+    if extra.get("due_at"):
+        assert n.plain(render(db)[0]).splitlines()[0].endswith(n.due_text(DEADLINE, NOW)), render(db)[0]
+
+
+def test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_review_in_needs_you(db, monkeypatch):
+    """The reviewer's reachable sequence (E9): run 72's review timed out and run 73, newer, waits for review, so
+    72's item is in Info. The operator resends 72 from that page, then approves 73. The reviews condition now names
+    72, the only review waiting, with its deadline: it is in Needs you, on top with its ⏳, never in Info."""
+    from src import notice_conditions
+    n = notes()
+    now = time.time()
+    [topic] = _topics(db, 1)
+    _runs(db, topic, [("run_d72", "pending_approval", "2026-12-14T07:28:48+00:00"),
+                      ("run_d73", "pending_approval", "2026-12-19T00:13:30+00:00")])
+    old = n.post(db, n.NEEDS, "fail:run_d72", "Review timed out", TIMED_OUT, emoji="⏰",
+                 subject="Underground City of Derinkuyu", run="run_d72", actions=_resend(72), now=now - 4 * 86400)
+    assert old["id"] in {i["id"] for i in n.panel_items(db, now)["info"]}            # replaced by 73
+    monkeypatch.setattr(notice_conditions, "current", lambda db_: notice_conditions._reviews(db_))
+    db.record_approval("run_d73", topic, window_seconds=6 * HOUR)
+    db.update_approval_decision("run_d73", "approved")                              # 73 approved
+    db.update_run("run_d73", "approved")
+    db.record_approval("run_d72", topic, window_seconds=11 * HOUR)                  # 72 resent for review
+    n.close_key(db, "fail:run_d72", n.HANDLED)
+    notice_conditions.sync(db, now)
+    review = n.open_item(db, "cond:reviews")
+    assert review["run_id"] == "run_d72" and review["due_at"]                        # the review closes
+    st = n.panel_items(db, now)
+    assert [i["id"] for i in st["needs"]] == [review["id"]] and not st["info"]
+    assert _agree(db, now) == 1
+    assert n.due_text(review["due_at"], now) in lines_of(render(db, now)[0])[0]
+    assert n.refusal(review, {}, now) == "It has a deadline: it stays in Needs you."
+
+
+def test_m2_an_inline_group_pages_number_opens_its_member_alone_with_its_text(db, monkeypatch):
+    """M2: the inline page's ① ② row opens each member by itself: its body (why it failed, what to do), its own
+    buttons and ← Group. The page stays within one phone screen."""
+    n = notes()
+    n.set_checks(db, True)
+    now = time.time()
+    _dodecahedra_and_toxic(db, now)
+    entry = next(e for e in n.panel_items(db, now)["entries"] if str(e[0]["subject"]).startswith("Toxic"))
+    bot, _ = make_bot(db, monkeypatch)
+    group = f"np:g{n.group_ref(n.group_key(entry[0]))}"
+    tap(bot, group)
+    text, rows = render(db, time.time())
+    assert n.screen_lines(text, rows) <= n.SCREEN_LINES and phone_height(text, rows) <= 30
+    second = next(b for row in rows for b in row if b["text"] == n.circled(2))
+    tap(bot, second["callback_data"])
+    text, rows = render(db, time.time())
+    body = FAILED if entry[1]["title"] == "Test run failed" else TIMED_OUT
+    assert body.split(".")[0] in n.plain(text)                                       # its own text
+    assert {"text": "← Group", "callback_data": group} in [b for row in rows for b in row]
+    assert any(b["callback_data"].startswith(f"n:{entry[1]['id']}:") for row in rows for b in row)
+
+
+@pytest.mark.parametrize("subject, rival, shown", [
+    ("Roman Dodecahedra", "Roman Self-Healing Concrete", "Roman Dodecahedra"),        # dev's: never "Roman"
+    ("Roman Self-Healing Concrete", "Roman Dodecahedra", "Self-Healing"),             # its distinct words
+    ("Underground City of Derinkuyu", "", "Underground City"),                        # no rival: whole words
+])
+def test_m3_a_replaced_line_names_its_own_run_and_a_name_no_other_open_topic_shares(subject, rival, shown):
+    """M3: "<name> · run 59 → 62", or "59 → 62" where room is short; the name is never a cut another open topic
+    starts with."""
+    n = notes()
+    item = {"emoji": "❌", "title": "Test run failed", "subject": subject, "replaced_by": "62", "replaced_run": "59",
+            "rivals": n.rivals(subject, {subject, rival})}
+    line = n.plain(n.replaced_line(7, item))
+    assert line.startswith(f"7. ❌ {shown} · ") and line.endswith("59 → 62"), line
+    assert n.tg_len(line) <= n.LIST_LINE
+    if rival:
+        name = line[len("7. ❌ "):].split(" · ")[0]
+        assert not rival.casefold().startswith(name.casefold() + " ")
+
+
+def test_m3_on_the_dev_shape_roman_is_never_cut_to_one_shared_word_and_toxic_items_differ(db, monkeypatch):
+    n = notes()
+    now = time.time()
+    ids = _dodecahedra_and_toxic(db, now)
+    n.post(db, n.NEEDS, "gate:run_roman", "Blocked at the release gate", "not approved", emoji="⛔",
+           subject="Roman Self-Healing Concrete", now=now - 21 * 86400)
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, "np:i1")
+    lines = n.plain(render(db, time.time())[0]).splitlines()[2:]
+    roman = [ln for ln in lines if "❌ Roman" in ln]
+    assert roman and all("Roman Dodecahedra" in ln for ln in roman), lines
+    toxic = [ln.split(". ", 1)[1] for ln in lines if "Toxic" in ln]
+    assert len(toxic) == 3 and len(set(toxic)) == 3, toxic                          # its own runs: never the same
+    heads = set()
+    for key in ("t81", "t85", "t89"):
+        tap(bot, f"n:{ids[key]}")
+        heads.add(n.plain(render(db, time.time())[0]).split("\n")[0])
+    assert len(heads) == 3 and all(f"run {db.run_key('run_' + k)} → " in " ".join(heads) for k in ("t81", "t89"))
+
+
+def test_l2_the_count_and_the_header_agree_when_the_runs_change_between_them(db, monkeypatch):
+    """L2: draw_notifications reads the runs once for the count it keeps (SEEN_NEEDS) and the panel it draws. A run
+    that changes between the two (the newer run fails) moves nothing until the next draw."""
+    from src import notifications
+    n = notes()
+    now = time.time()
+    _derinkuyu(db, now)
+    bot, fake = make_bot(db, monkeypatch)
+    bot.layout.ensure()
+    real = notifications.needs_count
+
+    def count_then_the_run_fails(*a, **kw):
+        out = real(*a, **kw)
+        db.update_run("run_d73", "failed")
+        return out
+    monkeypatch.setattr(notifications, "needs_count", count_then_the_run_fails)
+    n.set_view(db, tapped=now)
+    bot.layout.draw_notifications(now=now, force=True)
+    seen = int(db.get_setting(n.SEEN_NEEDS_KEY) or 0)
+    text = bot.layout._drawn["notifications"][0]
+    assert seen == 1 and lines_of(text)[1] == "🔔 1 needs you", (seen, text)
+    monkeypatch.setattr(notifications, "needs_count", real)
+    bot.layout.draw_notifications(now=now + 10, force=True)                          # the next draw has both
+    assert int(db.get_setting(n.SEEN_NEEDS_KEY)) == 2                              # the review and run 72's
+    assert lines_of(bot.layout._drawn["notifications"][0])[1] == "🔔 2 need you"
+
+
+def test_l5_four_verbs_pack_two_and_two():
+    n = notes()
+    verbs = [{"text": f"① {v}", "callback_data": v} for v in ("Re-render", "Details", "Dismiss", "Later")]
+    assert [len(r) for r in n.pack(verbs)] == [2, 2]
+    assert [len(r) for r in n.pack(verbs[:3])] == [3]
+
+
+def test_l6_later_is_refused_for_a_deadline_or_a_booking_only(db, monkeypatch):
+    """L6: the refusal names the real reason; the reviews with neither a deadline nor a booking may go Later."""
+    n = notes()
+    rev = n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "Waiting for you.", subject="Gamma", now=T0)
+    item = n.get(db, rev["id"])
+    assert not n.timed(item, {}) and n.refusal(item, {}, NOW) == ""
+    bot, _ = make_bot(db, monkeypatch)
+    tap(bot, f"n:{rev['id']}")
+    assert "Later" in labels(render(db, time.time())[1])
+    tap(bot, f"n:{rev['id']}:l1")
+    assert n.get(db, rev["id"])["parked_until"]
+    both = {**item, "due_at": DEADLINE, "run_id": "run_x"}
+    assert n.refusal(both, {"run_x": DEADLINE - HOUR}, NOW) == "It has a deadline: it stays in Needs you."
+    booked = {**item, "run_id": "run_x"}
+    assert n.refusal(booked, {"run_x": DEADLINE}, NOW).startswith("Its run is booked for ")
+
+
+def test_l7_a_replaced_item_takes_no_room_from_info_nor_from_restore(db, monkeypatch):
+    """L7: replaced items show in Info and never fill the panel: _retain keeps KEEP info items beside them, and
+    Restore is not refused as full for them."""
+    n = notes()
+    monkeypatch.setattr(n, "KEEP", 3)
+    _two_runs(db)
+    for k in range(3):
+        n.post(db, n.NEEDS, f"fail:run_a:{k}", "Run failed", "x", subject="X", run="run_a", now=T0 + k)
+    kept = [n.post(db, n.INFO, f"i{k}", f"Info {k}", "x", now=T0 + 10 + k)["id"] for k in range(2)]
+    assert all(n.get(db, i)["state"] == n.OPEN for i in kept)                        # not dropped for room
+    n.close(db, kept[0], n.DISMISSED)
+    assert n.restore(db, kept[0]) == n.RESTORED
+    db.update_run("run_b", "failed")                                                 # back in Needs you: full
+    n.close(db, kept[0], n.DISMISSED)
+    assert n.restore(db, kept[0]) == n.PANEL_FULL

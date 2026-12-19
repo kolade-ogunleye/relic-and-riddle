@@ -505,7 +505,8 @@ class Layout:
         if rev != self._rev_seen:
             self._rev_seen, self._rev_since = rev, now
         state = notes.view(self.db)
-        needs = notes.needs_count(self.db, now)
+        snap = notes.snapshot(self.db)   # L2: one read of the runs and slots for the count and the draw alike
+        needs = notes.needs_count(self.db, now, snap=snap)
         seen = int(self.db.get_setting(notes.SEEN_NEEDS_KEY) or 0)
         if needs != seen:
             self.db.set_setting(notes.SEEN_NEEDS_KEY, str(needs))
@@ -516,7 +517,7 @@ class Layout:
             notes.set_view(self.db, tapped=now)
         if not force and (now - self._rev_since < DEBOUNCE_SECONDS or now - self._last_edit < EDIT_GAP_SECONDS):
             return False   # still settling (ten writes in a second are one edit), or edited a moment ago
-        text, rows = notes.render(self.db, now, self._run_key)
+        text, rows = notes.render(self.db, now, self._run_key, snap=snap)
         drawn = self._drawn.get(NOTIFICATIONS)
         if drawn == (text, rows):
             return False
@@ -562,10 +563,11 @@ class Layout:
     def push(self, now: float | None = None) -> int | None:
         """Sends the one-line alert for the items waiting to ring, at most one a minute (design §9)."""
         now = self.clock() if now is None else now
-        waiting = notes.pending_pushes(self.db)
+        snap = notes.snapshot(self.db)   # L2: the alert's items and its count from one read of the runs
+        waiting = notes.pending_pushes(self.db, snap)
         if not waiting or now - float(self.db.get_setting(LAST_ALERT_KEY) or 0) < ALERT_GAP_SECONDS:
             return None
-        text = alert_text(waiting, notes.needs_count(self.db, now))
+        text = alert_text(waiting, notes.needs_count(self.db, now, snap=snap))
         try:
             result = self.bot._api("sendMessage", data={"chat_id": self.bot.chat_id, "text": text,
                                                         "disable_web_page_preview": "true"})

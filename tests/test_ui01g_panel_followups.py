@@ -676,16 +676,6 @@ def _two_without_a_slot(carousel_week, frozen, tmp_path, monkeypatch):
     return db, tuesday, fake
 
 
-def _r2_alone_in_info(db, drawn_text):
-    """r2's no-slot notice is the only one left, and it is in Info: r5, a newer episode of r2's topic, was posted, so
-    it replaced r2 (round 3, operator 2026-12-19); r0's notice is withdrawn and nothing needs you."""
-    n = notes()
-    assert "Nothing needs you" in drawn_text and "ℹ️ 1 info" in drawn_text, drawn_text
-    [shown] = n.panel_items(db, time.time())["info"]
-    assert shown["id"] == _booking_item(db, "r2")["id"] and shown["replaced_by"] == str(db.run_key("r5"))
-    assert _booking_item(db, "r0") is None
-
-
 def _booking_item(db, run_id):
     post = qf73._carousel(db, run_id)
     return next((i for i in notes().open_items(db) if i["dedupe_key"] == f"post-failed:{post['id']}"), None)
@@ -1079,7 +1069,7 @@ def test_a_no_slot_notice_is_withdrawn_when_the_plan_gives_the_slot_back_and_ret
     assert "has no slot" not in text and "Let it expire" not in " ".join(buttons) and buttons == ["← Back"]
     assert n.get(db, first["id"])["state"] == n.RESOLVED
     text, _buttons = drawn(bot, fake)
-    _r2_alone_in_info(db, text)                                                 # r2's alone, which still has none
+    assert text.count("· no slot ·") == 1 and "1 needs you" in text   # r2's alone, which still has none (M1: timed)
     kept = qf73._carousel(db, "r0")["detail"]
     assert not {"slot_alert", "spacing_alert", "notice_offer"} & set(kept)
     writes = n.revision(db)
@@ -1373,7 +1363,7 @@ def test_a_withdrawal_the_database_refuses_keeps_the_booking_s_record_and_is_don
     assert _booking_item(db, "r0") is None
     assert not {"slot_alert", "spacing_alert", "notice_offer"} & set(qf73._carousel(db, "r0")["detail"])
     text, _buttons = drawn(bot, fake)
-    _r2_alone_in_info(db, text)                                                 # r2's alone
+    assert text.count("· no slot ·") == 1 and "1 needs you" in text   # r2's alone, in Needs you (M1: timed)
 
 
 def test_a_notice_that_cannot_be_read_is_left_as_it_is(carousel_week, frozen, tmp_path, monkeypatch, caplog):

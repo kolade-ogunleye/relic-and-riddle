@@ -2168,8 +2168,8 @@ PANEL_OPENERS = {"rvshow"}   # actions that open a panel of their own (they keep
 
 def opens_a_screen(callback: str) -> bool:
     """Whether an action opens a dashboard screen or a panel (the item page stays open) rather than acting."""
-    from .telegram_ui import replayable
-    return replayable(callback) or str(callback).partition(":")[0] in PANEL_OPENERS
+    from .telegram_ui import OPENS_ONLY, replayable
+    return replayable(callback) or str(callback).partition(":")[0] in PANEL_OPENERS | OPENS_ONLY
 
 
 def action_label(action: dict[str, str]) -> str:

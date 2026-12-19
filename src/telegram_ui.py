@@ -109,6 +109,11 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
                   "shfind", "shlive", "shnot", "shundo"}
+# Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
+# edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
+# stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short
+# unconfirmed" item before shlive or shnot recorded anything (r4 integration review, 2026-12-19).
+OPENS_ONLY = {"runstop", "edit", "fbtask", "fbpask", "shfind"}
 TRAIL_LIMIT = 12
 
 

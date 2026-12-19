@@ -1,0 +1,21 @@
+source: development DB, read-only copy  now: 1797652596  view: group:Toxic Rivers  open Needs-you items: 21  (one condition scan run first)
+phone height: 15 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 8  button rows: 3  tg_len: 212 of 4096
+lines over 32 units: 1 [(0, 50)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+📂 Toxic Rivers of China’s First Emperor · 5 items
+🔔 21 need you
+
+① ⏰ Review timed out · run 65
+② ❌ Test run failed · run 71
+③ ❌ Test run failed · run 64
+④ ❌ Test run failed · run 63
+⑤ ❌ Test run failed · run 61
+
+---- buttons ----
+[① Open] | [② Open] | [③ Open] | [④ Open]
+[⑤ Open]
+[← Back]

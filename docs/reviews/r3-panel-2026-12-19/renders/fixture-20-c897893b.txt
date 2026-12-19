@@ -1,0 +1,36 @@
+source: fixture:20  now: 1797650100  view: default  open Needs-you items: 20
+phone height: 44 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 23  button rows: 3  tg_len: 751 of 4096
+lines over 32 units: 10 [(4, 44), (5, 88), (8, 44), (9, 88), (12, 44), (13, 88), (16, 44), (17, 88), (20, 44), (21, 88)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Run failed · Topic number 19 of the week: the newest written (updated_at), the list's order
+
+---- as the phone shows it ----
+🔔 20 need you · 10 info
+Page 1 of 6
+
+Needs you
+① ❌ Run failed · Topic number 19 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+19:01
+
+② ❌ Run failed · Topic number 18 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+19:01
+
+③ ❌ Run failed · Topic number 17 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+19:01
+
+④ ❌ Run failed · Topic number 16 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+19:01
+
+⑤ ❌ Run failed · Topic number 15 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+19:01
+
+---- buttons ----
+[①] | [②] | [③] | [④] | [⑤]
+[Dismiss all info]
+[▶] | [⏭]

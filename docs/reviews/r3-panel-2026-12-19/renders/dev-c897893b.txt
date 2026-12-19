@@ -1,0 +1,36 @@
+source: development DB, read-only copy  now: 1797652596  view: default  open Needs-you items: 20
+phone height: 47 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 23  button rows: 3  tg_len: 862 of 4096
+lines over 32 units: 9 [(4, 51), (5, 52), (9, 45), (12, 44), (13, 132), (16, 52), (17, 135), (20, 43), (21, 135)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the newest written (updated_at), the list's order
+
+---- as the phone shows it ----
+🔔 20 need you · 1 info
+Page 1 of 5
+
+Needs you
+① 🎬 Review waiting · Underground City of Derinkuyu
+Closes at Sat 19 Dec 07:09 CST (08:09 EST audience).
+still true · checked Fri 22:55
+
+② 🖼 Photo sets not ready
+Only 2 of 21 queued topics have photos ready.
+still true · checked Fri 22:55
+
+③ 🗄 A release changed files this host keeps
+Its own copy of assets/dyatlov_pass_incident/publication_locks/f3c28c5a27977a611388a8f2f37ae030f6e59a9044d5508706f5c0c11168fb45.lock
+19:13
+
+④ ⏰ Review timed out · Underground City of Derinkuyu
+No decision came within the review window, so nothing was posted. The render is kept: Resend for review brings its card back, with its…
+Mon 15:35
+
+⑤ ⏰ Review timed out · Nazca Lines · run 69
+No decision came within the review window, so nothing was posted. The render is kept: Resend for review brings its card back, with its…
+Mon 03:58
+
+---- buttons ----
+[①] | [②] | [③] | [④] | [⑤]
+[Dismiss all info]
+[▶] | [⏭]

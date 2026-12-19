@@ -1154,6 +1154,8 @@ SHORT_SENT_BEFORE = ("A YouTube Short was sent before: tap 🔎 Check YouTube Sh
 SHORT_REPOST_CONSENT = "short-repost-consent"   # one "Not there, post it", used once (control.take_consent)
 SHORT_REPOST_SECONDS = 15 * 60                  # time to look in YouTube Studio before the answer
 SHORT_REPLY_MARK = "[Short {key}]"              # a reply to the check screen carries the Short's link (telegram_bot)
+SHORT_UNDO_PREFIX = "short-live-undo:"          # "It's on YouTube" undoable for notifications.UNDO_SECONDS (main)
+SHORT_BUSY = "▶️ Already in progress: another answer or check of this YouTube Short is running. Nothing was sent."
 
 
 def short_unsettled(shorts: list) -> bool:
@@ -1165,6 +1167,19 @@ def short_unsettled(shorts: list) -> bool:
 
 def short_check_button(key: str) -> dict[str, str]:
     return {"text": SHORT_CHECK, "callback_data": f"shfind:{key}"}
+
+
+def short_undo_row(db, run_id: str) -> list[list[dict[str, str]]]:
+    """The ↩️ Undo of your "It's on YouTube", while it can still be undone (main.youtube_short_live), else none."""
+    import json
+    import time
+    try:
+        record = json.loads(db.get_setting(SHORT_UNDO_PREFIX + run_id) or "null")
+    except ValueError:
+        return []
+    if not isinstance(record, dict) or record.get("undone") or float(record.get("until") or 0) <= time.time():
+        return []
+    return [[{"text": "↩️ Undo", "callback_data": f"shundo:{db.run_key(run_id)}:{record.get('token')}"}]]
 
 
 def studio_url() -> str:
@@ -1215,34 +1230,53 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
     """What 🔎 Check YouTube Short found (main.check_youtube_short ran the lookup first: Upload-Post's history and
     retry record). Not found: a one-tap link to YouTube Studio and your answer, ✅ It's on YouTube (a reply with its
     link keeps the link) or 📤 Not there, post it, the latter with a one-use confirmation of the Short as it is now
-    (SHORT_REPOST_SECONDS). While Upload-Post says it is still uploading, only Check again is offered."""
+    (SHORT_REPOST_SECONDS; a newer screen's confirmation revokes the older ones). While Upload-Post says it is still
+    uploading or retrying, or says YouTube took it without giving its link ("probably posted"), or could not be asked
+    about every upload, Not there is withheld: Open YouTube Studio, It's on YouTube and Check again only (review
+    round 1, H1/M3)."""
     from .control import _short_repost_binding, issue_consent
     e = html.escape
     key = db.run_key(run_id)
     label = e(db.run_label(run_id))
     back = [{"text": "← Episode", "callback_data": f"cpost:{key}"}]
+    if found.get("status") == "busy":
+        text, rows = posting_episode(db, run_id)
+        return SHORT_BUSY + "\n\n" + text, rows
     if found.get("status") != "not_found":
         text, rows = posting_episode(db, run_id)
         return "Nothing to check: this YouTube Short is settled.\n\n" + text, rows
     note = str(found.get("note") or "")
+    again = [short_check_button(key) | {"text": "🔎 Check again"}]
+    if found.get("running"):
+        lines = [f"🔎 <b>YouTube Short still uploading</b>\n{label}", "",
+                 "Upload-Post says it is still uploading or retrying it" + (f" ({e(note)})" if note else "") + ".",
+                 "", "Check again in a few minutes; nothing is sent again while it runs."]
+        return "\n".join(lines), [again, back]
+    studio = [{"text": "▶️ Open YouTube Studio", "url": studio_url()}]
+    live = [{"text": "✅ It's on YouTube", "callback_data": f"shlive:{key}"}]
+    if found.get("probable") or found.get("complete") is False:
+        head = ("🔎 <b>YouTube Short probably posted</b>" if found.get("probable") else
+                "🔎 <b>YouTube Short not confirmed</b>")
+        lines = [f"{head}\n{label}", "",
+                 (e(note) if note else "Upload-Post could not be asked about every upload of it") + ".", "",
+                 "Look for it in YouTube Studio (Content, Shorts), then tap ✅ <b>It's on YouTube</b>. To keep its "
+                 "link, reply to this message with it.",
+                 "Not there? Tap 🔎 Check again: nothing is sent again while Upload-Post's record says it went up or "
+                 "cannot be read.", "", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
+        return "\n".join(lines), [studio, live, again, back]
     lines = [f"🔎 <b>YouTube Short not found</b>\n{label}", ""]
     lines.append("Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
-    if found.get("running"):
-        lines += ["", "Upload-Post says it is still uploading. Check again in a few minutes; nothing is sent again "
-                      "while it runs."]
-        return "\n".join(lines), [[short_check_button(key) | {"text": "🔎 Check again"}], back]
     lines += ["", "Look for it in YouTube Studio (Content, Shorts), then say:",
               "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
               "📤 <b>Not there, post it</b>: Upload-Post retries it, or it is uploaded once more as a new upload. It "
               "goes up on YouTube at once."]
     hold = _short_hold(db, run_id)
     token = None if hold else issue_consent(db, SHORT_REPOST_CONSENT, run_id, _short_repost_binding(db, run_id),
-                                            seconds=SHORT_REPOST_SECONDS)
+                                            seconds=SHORT_REPOST_SECONDS, exclusive=True)
     if not token:
         lines += ["", f"<i>Not there, post it is not offered: {e(hold or 'its files cannot be read now')}</i>"]
     lines += ["", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
-    rows = [[{"text": "▶️ Open YouTube Studio", "url": studio_url()}],
-            [{"text": "✅ It's on YouTube", "callback_data": f"shlive:{key}"}]]
+    rows = [studio, live]
     if token:
         rows.append([{"text": "📤 Not there, post it", "callback_data": f"shnot:{key}:{token}"}])
     return "\n".join(lines), rows + [back]

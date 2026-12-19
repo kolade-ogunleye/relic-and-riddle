@@ -2199,16 +2199,21 @@ def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | No
 
 
 def issue_consent(db: PipelineDatabase, namespace: str, run_id: str, binding: dict[str, Any] | None,
-                  seconds: float = PROMOTE_CONSENT_SECONDS) -> str | None:
+                  seconds: float = PROMOTE_CONSENT_SECONDS, exclusive: bool = False) -> str | None:
     """A one-use confirmation in `namespace` for this run as `binding` reads it now, good for `seconds`; None when
-    the binding cannot be read (nothing is offered then)."""
+    the binding cannot be read (nothing is offered then). `exclusive`: the run's earlier confirmations in the
+    namespace are revoked as this one is written (one transaction), so only the newest screen's button acts."""
     import secrets
     from .telegram_state import initialize, put
     initialize(db)
     if binding is None:
         return None
     token = secrets.token_urlsafe(6)
-    put(db, namespace, token, {**binding, "run": run_id, "until": clock.time() + seconds})
+    with db._conn() as conn:
+        if exclusive:
+            conn.execute("DELETE FROM telegram_transport WHERE namespace = ? AND json_extract(value, '$.run') = ?",
+                         (namespace, run_id))
+        put(db, namespace, token, {**binding, "run": run_id, "until": clock.time() + seconds}, conn=conn)
     return token
 
 
@@ -4630,9 +4635,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
             return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
                     + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
-        if command in ("shfind", "shlive", "shnot"):
+        if command in ("shfind", "shlive", "shnot", "shundo"):
             # A Short of unknown or failed outcome (operator ruling 2026-12-19): the lookup, then your answer in
-            # YouTube Studio; only "Not there, post it" sends anything, with its one-use confirmation
+            # YouTube Studio; only "Not there, post it" sends anything, with its one-use confirmation. "It's on
+            # YouTube" can be undone for notifications.UNDO_SECONDS (shundo, review round 1 M1).
             action = (run_actions or {}).get(command)
             if action is None:
                 from .notifications import Outcome
@@ -4645,6 +4651,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if command == "shfind":
                 text, buttons = action(run_id)
                 return text, buttons + [[HOME]]
+            if command == "shundo":
+                result = action(run_id, link.strip())
+                text, buttons = posting_episode(db, run_id)
+                return f"{result}\n\n{text}", buttons + [[HOME]]
             if command == "shnot":
                 from .posting_view import SHORT_REPOST_CONSENT
                 stale = take_consent(db, SHORT_REPOST_CONSENT, run_id, link, lambda: _short_repost_binding(db, run_id))
@@ -4656,7 +4666,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             else:
                 result = action(run_id, link.strip() or None)
             text, buttons = posting_episode(db, run_id)
-            return f"{result}\n\n{text}", buttons + [[HOME]]
+            from .posting_view import short_undo_row
+            undo = short_undo_row(db, run_id) if command == "shlive" else []
+            return f"{result}\n\n{text}", undo + buttons + [[HOME]]
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))

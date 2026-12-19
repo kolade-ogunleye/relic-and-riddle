@@ -2911,11 +2911,16 @@ class PipelineCoordinator:
         notices settled, the episode shown. Not found: YouTube Studio and your answer
         (posting_view.short_check_screen)."""
         from src.posting_view import posting_episode, short_check_screen
+        dry = self._short_dry(run_id)
+        if dry:
+            text, rows = posting_episode(self.db, run_id)
+            return f"{dry}\n\n{text}", rows
         try:
             found = self.publisher.find_short(run_id)
-        except Exception as e:  # noqa: BLE001 - a lookup that fails is a lookup that found nothing
+        except Exception as e:  # noqa: BLE001 - a lookup that fails found nothing, and proves nothing either
             log.warning("The YouTube Short lookup of %s failed: %s", run_id, e)
-            found = {"status": "not_found", "asked": False, "running": False, "note": "Upload-Post could not be asked"}
+            found = {"status": "not_found", "asked": False, "running": False, "complete": False,
+                     "note": "Upload-Post could not be asked"}
         if found.get("status") == "published":
             self._short_settled(run_id)
             links = " ".join(html.escape(str(v)) for v in (found.get("post_urls") or {}).values())
@@ -2923,17 +2928,72 @@ class PipelineCoordinator:
             return f"▶️ Found on YouTube: Upload-Post's records show it posted. {links}\n\n{text}", rows
         return short_check_screen(self.db, run_id, found)
 
+    def _short_dry(self, run_id: str) -> str | None:
+        """Why no Short action may reach Upload-Post for this run (review round 1, L6), checked before any network
+        call: a service whose runs are dry runs (control.runs_are_dry: BOT_RUNS_DRY, or the mode its bot or daemon
+        recorded), unless you promoted this run with Post for real (it posts for real, as _may_post lets it); or a
+        Short of the run recorded "simulated" (a dry run's)."""
+        from src.control import runs_are_dry
+        shorts = [p.get("status") for p in self.db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+        if "simulated" in shorts:
+            return "▶️ Nothing was asked or sent: this YouTube Short was a dry run's (simulated)."
+        if runs_are_dry(self.db) and not self.db.get_setting(PROMOTED_PREFIX + run_id):
+            return ("▶️ Nothing was asked or sent: this service runs dry runs, and this run was not promoted with "
+                    "Post for real.")
+        return None
+
     def youtube_short_live(self, run_id: str, link: str | None = None) -> str:
-        """✅ It's on YouTube (or the check screen answered with the Short's link): recorded posted by you."""
+        """✅ It's on YouTube (or the check screen answered with the Short's link): recorded posted by you, with an
+        ↩️ Undo for notifications.UNDO_SECONDS (review round 1, M1: as Dismiss all info's); after that it is final."""
+        from src.posting_view import SHORT_BUSY, SHORT_UNDO_PREFIX
+        dry = self._short_dry(run_id)
+        if dry:
+            return dry
         out = self.publisher.settle_short(run_id, link)
+        if out["status"] == "busy":
+            return SHORT_BUSY
         if out["status"] == "refused":
             return (f"▶️ Nothing was recorded: {html.escape(out['error'])}. Reply with the Short's YouTube link, or "
                     "tap ✅ It's on YouTube.")
         if out["status"] != "published":
             return "▶️ Nothing changed: this YouTube Short is already settled."
+        row = int(out["row"])
+        self.db.set_setting(SHORT_UNDO_PREFIX + run_id, json.dumps({
+            "row": row, "until": time.time() + notifications.UNDO_SECONDS, "token": notifications.bulk_token([row])}))
         self._short_settled(run_id)
         links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
-        return "▶️ Recorded: the YouTube Short is on YouTube." + (f" {links}" if links else " No link was kept.")
+        return ("▶️ Recorded: the YouTube Short is on YouTube." + (f" {links}" if links else " No link was kept.")
+                + f" Undo for {notifications.UNDO_SECONDS} s.")
+
+    def undo_youtube_short(self, run_id: str, token: str) -> str:
+        """↩️ Undo of "It's on YouTube", within notifications.UNDO_SECONDS and only its own answer (its token): the
+        Short waits for 🔎 Check YouTube Short again (MetaPublisher.unsettle_short) and its Needs-you item is back."""
+        from src.posting_view import SHORT_BUSY, SHORT_UNDO_PREFIX
+        try:
+            record = json.loads(self.db.get_setting(SHORT_UNDO_PREFIX + run_id) or "null")
+        except ValueError:
+            record = None
+        record = record if isinstance(record, dict) else {}
+        if not token or (record.get("undone") or record.get("token")) != token:
+            return "▶️ That Undo was for an earlier answer: nothing changed."
+        if record.get("undone"):
+            return "▶️ Already undone."
+        if time.time() >= float(record.get("until") or 0):
+            return "▶️ Too late to undo: the YouTube Short stays recorded as on YouTube."
+        out = self.publisher.unsettle_short(run_id, int(record.get("row") or 0))
+        if out["status"] == "busy":
+            return SHORT_BUSY
+        if out["status"] != "undone":
+            return "▶️ Nothing changed: the YouTube Short's record moved on since."
+        self.db.set_setting(SHORT_UNDO_PREFIX + run_id, json.dumps({"undone": token}))
+        try:
+            _notice(self, "⚠️ <b>YouTube Short unconfirmed</b>\n"
+                          f"<b>{html.escape(self.db.run_label(run_id))}</b>\nYou undid “It's on YouTube”. Check "
+                          "YouTube Short when you know where it is; the Reel is unaffected.", section="needs",
+                    run=run_id, key=f"short:{run_id}", replace=True, actions=self._short_actions(run_id))
+        except Exception as e:  # noqa: BLE001 - the record is undone; the check stays on Posting
+            log.warning("The undone Short of %s: its item could not be posted: %s", run_id, e)
+        return "▶️ Undone: the YouTube Short waits for 🔎 Check YouTube Short again."
 
     def repost_youtube_short(self, run_id: str) -> str:
         """📤 Not there, post it (control takes its one-use confirmation first): the Retry endpoint for the Short's
@@ -2941,6 +3001,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if not run.get("master_video_path"):
             return "▶️ That run has no rendered Reel."
+        dry = self._short_dry(run_id)
+        if dry:
+            return dry
         if not config.YOUTUBE_SHORTS:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
         broken = self._binding_problem(run_id, require_approval=True)
@@ -2950,6 +3013,17 @@ class PipelineCoordinator:
                                                  Path(run["thumbnail_cover_path"]), Path(run["thumbnail_grid_path"]),
                                                  run["script_payload"])
         out = self.publisher.repost_short(envelope)
+        if out.get("status") == "published" and out.get("how") == "found":
+            self._short_settled(run_id)
+            links = " ".join(html.escape(str(v)) for v in (out.get("post_urls") or {}).values())
+            return f"▶️ Nothing was sent: Upload-Post's records show it on YouTube. {links}"
+        if out.get("status") == "busy":
+            from src.posting_view import SHORT_BUSY
+            return SHORT_BUSY
+        if out.get("status") == "look_again":   # H1: Upload-Post's record stands; nothing was sent
+            note = html.escape(str(out.get("note") or "Upload-Post's record says it may be up"))
+            return (f"▶️ Nothing was sent: {note}. Look in YouTube Studio again, then tap 🔎 Check YouTube Short; "
+                    "it is never uploaded again while Upload-Post's record says it went up or is still going.")
         how = "Upload-Post's retry" if out.get("how") == "retry" else "a new upload"
         if out.get("status") == "published":
             self._short_settled(run_id)
@@ -9638,6 +9712,7 @@ def main(argv=None) -> int:
                          "shfind": getattr(coordinator, "check_youtube_short", None),
                          "shlive": getattr(coordinator, "youtube_short_live", None),
                          "shnot": getattr(coordinator, "repost_youtube_short", None),
+                         "shundo": getattr(coordinator, "undo_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),
@@ -10328,6 +10403,7 @@ def main(argv=None) -> int:
                          "shfind": getattr(coordinator, "check_youtube_short", None),
                          "shlive": getattr(coordinator, "youtube_short_live", None),
                          "shnot": getattr(coordinator, "repost_youtube_short", None),
+                         "shundo": getattr(coordinator, "undo_youtube_short", None),
                          "carpreview": getattr(coordinator, "preview_carousel", None),
                          "carredraw": getattr(coordinator, "redraw_carousel", None),
                          "carspace": getattr(coordinator, "post_carousel_anyway", None),

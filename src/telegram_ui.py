@@ -77,7 +77,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "ttok": ("🎵", "TikTok", "cposts:"), "ttno": ("🎵", "TikTok", "cposts:"),
     # Operator ruling 2026-12-19: a YouTube Short of unknown or failed outcome is looked up, then settled by you
     "shfind": ("🔎", "Check YouTube Short", "cposts:"), "shlive": ("▶️", "YouTube Short", "cposts:"),
-    "shnot": ("▶️", "YouTube Short", "cposts:"),
+    "shnot": ("▶️", "YouTube Short", "cposts:"), "shundo": ("▶️", "YouTube Short", "cposts:"),
 }
 # Callbacks of the panels that are not dashboard screens (design §12): the notifications panel's item, page,
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
@@ -107,7 +107,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "review", "restore", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot"}
+                  "shfind", "shlive", "shnot", "shundo"}
 TRAIL_LIMIT = 12
 
 

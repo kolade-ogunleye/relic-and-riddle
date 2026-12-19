@@ -11891,40 +11891,18 @@ def _obelisk_lying(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, 
                    (xs, y - ts - dz * OBELISK_TAPER + r), (x0, y - t - dz + r)], fill=rim)
 
 
-def _monolith(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, h: float) -> None:
-    """The subject of a height comparison as a drawn monolith (round 4, 2026-11-02: a flat gold rectangle beside the
-    detailed landmark read as a placeholder and a bar chart): a generic rock-cut mass, never a topic's own profile
-    (no sourced silhouette exists), `h` px tall from `base_y`, in the landmarks' flat-illustration finish: a lit GOLD
-    face and a GOLD_DIM shadow plane on its right, coursing and staggered joints in INK, and a stepped top whose
-    highest tier ends exactly at the figure's height."""
+def _height_bar(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, h: float) -> None:
+    """The subject of a height comparison as a plain measure of its height (r4 fixes C, lander ruling 2026-12-19): a
+    bar `h` px tall from `base_y`, its top exactly at the figure's height, in the landmarks' two tones (a lit GOLD face
+    and a GOLD_DIM shade plane on its right), with no building cue. The carved monolith it replaces (round 4,
+    2026-11-02: a stepped top, a cornice, string courses and recessed pilasters) read as an office tower beside the
+    Colossi of Memnon (production, 2026-12-19); the subject's name and figure say what it is. Never a topic's own
+    profile (no sourced silhouette exists)."""
     if h < 2:
         return
-    w = x1 - x0
-    s = max(2.0, min(w * 0.09, h * 0.05))
-    tiers = [(x0, x1, base_y - h * 0.9, base_y), (x0 + s, x1 - s, base_y - h * 0.96, base_y - h * 0.9),
-             (x0 + 2 * s, x1 - 2 * s, base_y - h, base_y - h * 0.96)]
-    lit, shade, ink = (*brand.GOLD, 255), (*brand.GOLD_DIM, 255), (*brand.INK, 150)
-    for a, b, top, bot in tiers:
-        if bot - top < 0.5:
-            continue
-        split = b - (b - a) * 0.28
-        d.rectangle([a, top, b, bot], fill=lit)
-        d.rectangle([split, top, b, bot], fill=shade)
-    if h >= 40:            # a carved mass, not masonry: a plinth, string courses and recessed bays
-        lw = max(1, round(w / 110))
-        body_top = base_y - h * 0.9
-        plinth = base_y - h * 0.1
-        d.rectangle([x0, plinth, x1 - (x1 - x0) * 0.28, plinth + max(2, lw * 2)], fill=shade)   # the plinth's edge
-        course = body_top + (plinth - body_top) * 0.42                                        # a string course
-        d.line([(x0, course), (x1, course)], fill=ink, width=lw)
-        d.line([(x0, body_top + lw), (x1, body_top + lw)], fill=ink, width=lw)                  # the cornice
-        lit_w = (x1 - x0) * 0.72
-        for k in range(4):                                         # carved pilasters: tall recesses on the lit face
-            bx0 = x0 + lit_w * (0.1 + 0.235 * k)
-            bx1 = bx0 + max(1.0, lit_w * 0.06)
-            for ya, yb in ((body_top + 3 * lw, course - 2 * lw), (course + 2 * lw, plinth - 2 * lw)):
-                if yb > ya:
-                    d.rectangle([bx0, ya, bx1, yb], fill=shade)
+    lit, shade = (*brand.GOLD, 255), (*brand.GOLD_DIM, 255)
+    d.rectangle([x0, base_y - h, x1, base_y], fill=lit)
+    d.rectangle([x1 - (x1 - x0) * 0.28, base_y - h, x1, base_y], fill=shade)
 
 
 def _depth_ruler(feet: float, hedge: str, unit: str = "FT",
@@ -12819,7 +12797,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 else:
                     _monolith_lying(d, shaft[0], shaft[0] + blk_w * rise, base_y, blk_h)
             else:
-                _monolith(d, shaft[0], shaft[1], base_y, blk_h * rise)
+                _height_bar(d, shaft[0], shaft[1], base_y, blk_h * rise)
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
                 _silhouette(d, ref_label, ref_cx, base_y, ref_feet * px_ft * rr, ref_grey)
@@ -13162,7 +13140,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                 else:
                     _monolith_lying(d, X(shaft[0]), X(shaft[0] + blk_w * rise), Y(base_y), S(blk_h))
             else:
-                _monolith(d, X(shaft[0]), X(shaft[1]), Y(base_y), S(blk_h * rise))
+                _height_bar(d, X(shaft[0]), X(shaft[1]), Y(base_y), S(blk_h * rise))
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
                 _silhouette(d, ref_label, X(ref_cx), Y(base_y), S(ref_feet * px_ft * rr), brand.STONE_LT)

@@ -206,9 +206,11 @@ def test_height_ruler_marks() -> None:
     assert graphics.height_ruler(60.0) == [(0.0, "0 FT"), (50.0, "50")]
 
 
-def test_monolith_has_a_lit_face_a_shadow_plane_and_carving() -> None:
+def test_height_bar_has_a_lit_face_and_a_shadow_plane() -> None:
+    # changed pin, r4 fixes C item 6 (2026-12-19): the carving (courses, pilasters, stepped top) read as an office
+    # tower beside the Colossi of Memnon; the subject is a plain bar in the same two tones
     im = Image.new("RGB", (300, 400), brand.INK)
-    graphics._monolith(ImageDraw.Draw(im, "RGBA"), 50, 250, 380, 300)
+    graphics._height_bar(ImageDraw.Draw(im, "RGBA"), 50, 250, 380, 300)
     arr = np.asarray(im)
     lit = (np.abs(arr.astype(int) - brand.GOLD).max(-1) < 8).sum()
     shade = (np.abs(arr.astype(int) - brand.GOLD_DIM).max(-1) < 8).sum()

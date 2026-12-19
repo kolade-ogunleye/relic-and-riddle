@@ -112,7 +112,8 @@ function Add-Rejected([string]$Tag, [string]$Reason) {
     $data[$Tag] = [ordered]@{ Reason = $Reason; AtUtc = [datetime]::UtcNow.ToString('o') }
     Write-ContentJson -Path $rejectedPath -Value $data
 }
-function Write-Receipt([string]$Tag, [string]$Outcome, [string]$Previous, [string]$Running, [string]$Reason = '', $Retry = $null) {
+function Write-Receipt([string]$Tag, [string]$Outcome, [string]$Previous, [string]$Running, [string]$Reason = '', $Retry = $null,
+                       [string]$Interrupted = '') {
     $receipt = [ordered]@{
         tag = $Tag; outcome = $Outcome; previous = $Previous; running = $Running; reason = $Reason
         at = [datetime]::UtcNow.ToString('o')
@@ -121,11 +122,16 @@ function Write-Receipt([string]$Tag, [string]$Outcome, [string]$Previous, [strin
         # Not refused: the daemon says it is tried again, or paused until /deploy (Add-ContentReleaseRetry).
         $receipt.retry = $true; $receipt.where = $Retry.Where; $receipt.attempt = $Retry.KindTries
         $receipt.attempts_max = $Retry.KindMax; $receipt.paused = [bool]$Retry.Paused; $receipt.next_at = $Retry.NextAtUtc.ToString('o')
+        if ($Retry.Unrecorded) { $receipt.unrecorded = $true }   # paused because the try could not be recorded
     }
+    if ($Interrupted) { $receipt.interrupted = $Interrupted }  # the phase a restart or power loss cut short
     Write-ContentJson -Path $receiptPath -Value $receipt
 }
 function Get-RetryPlace($Retry) { if ($Retry.Where -eq 'window') { 'in the window' } else { 'beside production' } }
 function Get-RetryNote($Retry) {
+    if ($Retry.Paused -and $Retry.Unrecorded) {
+        return ' Paused, not refused: this try could not be recorded in retry.json, so production is not held for it again: /deploy tries it again, and a newer signed release replaces it.'
+    }
     if ($Retry.Paused) {
         return " Paused after $($Retry.KindTries) tries in a row $(Get-RetryPlace $Retry) that could not finish; not refused: /deploy tries it again, and a newer signed release replaces it."
     }
@@ -137,7 +143,17 @@ function Register-Retry([string]$Tag, [string]$Commit, [string]$Reason, [string]
     $again = Invoke-RetryBookkeeping "recording a try of $Tag" {
         Add-ContentReleaseRetry -Path $retryPath -Tag $Tag -Commit $Commit -Reason $Reason -Where $Where
     }
-    if (-not $again) { $again = Get-ContentReleaseRetryFallback -Where $Where }
+    if (-not $again) {
+        $again = Get-ContentReleaseRetryFallback -Where $Where
+        if ($Where -eq 'window') {
+            # Fail safe (R3 review R2-L1): with no record there is no count, and every idle window would hold
+            # production again for a tag that could not finish. A try in the window that cannot be recorded pauses the
+            # tag instead; Restore-Previous keeps that pause in state.json. Beside production nothing is held, so the
+            # first wait is enough there.
+            $again.Paused = $true
+            $again | Add-Member -NotePropertyName Unrecorded -NotePropertyValue $true
+        }
+    }
     return $again
 }
 function Clear-Retry([string]$Tag) {
@@ -180,7 +196,7 @@ function Clear-Hold {
     Remove-Item -LiteralPath $verifyPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $holdPath -Force -ErrorAction SilentlyContinue
 }
-function Restore-Previous($State, [string]$Reason, [switch]$Retry) {
+function Restore-Previous($State, [string]$Reason, [switch]$Retry, [string]$Interrupted = '') {
     # Back to the release that was running. If that fails too, the hold stays: a half-updated tree
     # must not run. The launcher alerts after 3 hours held; the event below alerts at once.
     # -Retry: the check could not finish, or the deployer was interrupted before the release ran (no verdict on the
@@ -201,14 +217,20 @@ function Restore-Previous($State, [string]$Reason, [switch]$Retry) {
     if ($Retry) {
         $again = Register-Retry -Tag $State.tag -Commit $State.target -Reason $Reason -Where 'window'
         $note = '.' + (Get-RetryNote $again)
-        Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason -Retry $again
+        Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason -Retry $again -Interrupted $Interrupted
     } else {
         Add-Rejected -Tag $State.tag -Reason $Reason
         Clear-Retry $State.tag
-        Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason
+        Write-Receipt -Tag $State.tag -Outcome 'rolled_back' -Previous $State.previous_tag -Running $State.previous_tag -Reason $Reason -Interrupted $Interrupted
     }
     Clear-Hold
-    Write-ContentJson -Path $statePath -Value ([ordered]@{ phase = 'done'; tag = $State.tag; at = [datetime]::UtcNow.ToString('o') })
+    $done = [ordered]@{ phase = 'done'; tag = $State.tag; at = [datetime]::UtcNow.ToString('o') }
+    if ($Retry -and $again.Unrecorded) {
+        # the pause retry.json could not keep: read by the next run before any hold, cleared by /deploy, a newer tag or
+        # an install (each writes state.json afresh)
+        $done.retry_unrecorded = [ordered]@{ tag = $State.tag; commit = $State.target; at = $done.at; reason = $Reason }
+    }
+    Write-ContentJson -Path $statePath -Value $done
     Write-Event 5011 "Release $($State.tag) was not installed and production is back on $($State.previous_tag): $Reason$note"
     $next = $null
     if ($Retry -and -not $again.Paused) { $next = $again.NextAtUtc }
@@ -234,10 +256,10 @@ try {
     if ($state -and $state.phase -eq 'stuck') { Set-Status 'Held after a failed restore; waiting for manual recovery.' $state.tag; exit 1 }
     if ($state -and $state.phase -notin 'done', '') {
         if ($state.phase -in 'holding', 'updating', 'verifying') {
-            Restore-Previous $state "the deployer was interrupted while $($state.phase) (a restart or a power loss is no verdict on the release)" -Retry
+            Restore-Previous $state "the deployer was interrupted while $($state.phase) (a restart or a power loss is no verdict on the release)" -Retry -Interrupted $state.phase
             exit 0
         }
-        Restore-Previous $state "the deployer was interrupted while $($state.phase)"
+        Restore-Previous $state "the deployer was interrupted while $($state.phase)" -Interrupted $state.phase
         exit 1
     }
     if (Test-Path -LiteralPath $holdPath) { Clear-Hold; Write-Log 'Removed a hold left without a deployment in progress.' }
@@ -297,6 +319,20 @@ try {
         Clear-Retry $tag
         Write-Log "${tag}: /deploy tries it again now, after $($retry.Attempts) tries in a row that could not finish."
         $retry = $null
+    }
+    # A try in the window that could not be recorded paused the tag in state.json instead (Register-Retry).
+    $unrecorded = $null
+    if ($state -and $state.retry_unrecorded -and [string]$state.retry_unrecorded.tag -eq $tag -and [string]$state.retry_unrecorded.commit -eq $target) {
+        $unrecorded = $state.retry_unrecorded
+    }
+    if ($unrecorded -and $requested) {
+        Write-ContentJson -Path $statePath -Value ([ordered]@{ phase = 'done'; tag = $tag; at = [datetime]::UtcNow.ToString('o') })
+        Write-Log "${tag}: /deploy tries it again now, after a try in the window that could not finish and could not be recorded."
+        $unrecorded = $null
+    }
+    if ($unrecorded) {
+        Set-Status "$tag is paused: a try in the window could not finish ($($unrecorded.reason)) and could not be recorded in retry.json; not refused: /deploy tries it again, and a newer signed release replaces it." $tag
+        exit 0
     }
     if ($retry -and $retry.Paused) {
         Set-Status "$tag is paused after $($retry.Attempts) tries in a row that could not finish (last: $($retry.Reason)); not refused: /deploy tries it again, and a newer signed release replaces it." $tag

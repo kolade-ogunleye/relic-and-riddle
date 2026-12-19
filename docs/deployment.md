@@ -338,7 +338,10 @@ running release are removed. A next try more than 60 minutes ahead (a clock that
 60 minutes, and tries dated in the future are not counted. A file or entry that cannot be read is no record: at
 the start of a run it is set aside (`retry.json.bad`) or removed, and said once in `logs\Deploy\deployer.log`.
 This is bookkeeping: if it cannot be read or written, that is logged and the verdict stands; it never turns a pass
-or a retry into a refusal. While a tag waits, `status.json` carries `NextAtUtc`, and `/deploy` shows that time in
+or a retry into a refusal. A try in the window that cannot be recorded pauses the tag instead (fail-safe: without a
+count, every idle window would hold production again): the receipt says `paused` and `unrecorded`, event 5011 says
+so, and the pause is kept in `logs\Deploy\state.json` (`retry_unrecorded`), which the next run reads before any
+hold. `/deploy`, a newer signed release and an install clear it, as for any pause. While a tag waits, `status.json` carries `NextAtUtc`, and `/deploy` shows that time in
 UTC and in the operator's zone (`DEFAULT_TIMEZONE`; ABT for `America/Edmonton`).
 
 **Reporting.** Each outcome goes to `control\release.json`, which the daemon announces in
@@ -352,7 +355,7 @@ deployer is doing; `/deploy` includes it in its reply.
 | Installed | `deployed` | "Release … is running" | 5010 | - |
 | Unsigned or wrongly signed tag; check failed beside production | `rejected` | "was not installed … stays on …; the release won't be retried" | 5011 | never |
 | Check failed in the window (exit 1), update failed, daemon did not stay up, deployer interrupted while resuming | `rolled_back` | "was not installed … is back on …; the release won't be retried" | 5011 | never |
-| Check could not finish in the window, or deployer interrupted while holding, updating or verifying (first try in a row) | `rolled_back`, `retry: true`, `where: window`, `attempt`, `attempts_max` (2), `next_at` | one line, without clearing the chat: "↩️ Release … could not finish its check here and was rolled back to …; tried again after HH:MM ABT." | 5011 | after 15/30/60 min, once idle |
+| Check could not finish in the window, or deployer interrupted while holding, updating or verifying (first try in a row) | `rolled_back`, `retry: true`, `where: window`, `attempt`, `attempts_max` (2), `next_at` | one line, without clearing the chat: "↩️ Release … could not finish its check here and was rolled back to …; tried again after HH:MM ABT.", or, interrupted (`interrupted: <phase>`), "↩️ Release … was interrupted (a restart or a power loss) and rolled back to …; trying again after HH:MM ABT." | 5011 | after 15/30/60 min, once idle |
 | Check could not finish beside production (tries 1 to 5 in a row) | none (only `status.json`: "Not refused: try n of 6 beside production …") | nothing | none | after 15/30/60 min, once idle |
 | Sixth try in a row beside production, or second in the window, could not finish | `paused` beside production, or `rolled_back` with `paused: true` in the window | "… is paused (or was not installed), not refused: /deploy tries it again, and a newer signed release replaces it" | 5011 | after `/deploy` |
 

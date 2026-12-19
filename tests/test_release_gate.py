@@ -119,7 +119,16 @@ def test_the_daemon_reports_the_deployers_outcome_once(db, monkeypatch, tmp_path
     ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
                      "next_at": "2026-12-18T18:15:00Z"},
      ["could not finish its check here and was rolled back to v1.0.0-rc9", "tried again after 12:15 ABT"],
-     ["won't be retried", "was not installed", "<b>"]),
+     ["won't be retried", "was not installed", "<b>", "interrupted"]),
+    # a window try a restart or power loss cut short: says so, not "could not finish its check" (R3 review R2-L2)
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": False,
+                     "interrupted": "holding", "next_at": "2026-12-18T18:15:00Z"},
+     ["was interrupted (a restart or a power loss) and rolled back to v1.0.0-rc9", "trying again after 12:15 ABT"],
+     ["could not finish its check", "won't be retried", "<b>"]),
+    # a window try that could not be recorded: paused fail-safe, in full (R3 review R2-L1)
+    ("rolled_back", {"retry": True, "where": "window", "attempt": 1, "attempts_max": 2, "paused": True, "unrecorded": True},
+     ["was not installed", "is back on v1.0.0-rc9", "could not be recorded", "paused, not refused", "/deploy tries it again"],
+     ["won't be retried", "1 times"]),
     # the second window try that could not finish: paused until /deploy, in full
     ("rolled_back", {"retry": True, "where": "window", "attempt": 2, "attempts_max": 2, "paused": True},
      ["was not installed", "is back on v1.0.0-rc9", "2 times in a row", "paused, not refused", "/deploy tries it again"],

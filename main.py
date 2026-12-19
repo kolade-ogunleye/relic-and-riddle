@@ -8485,15 +8485,22 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         # cleared (review L4). The pause and every refusal keep their full notice.
         from src.local_time import show_labelled
         when = show_labelled(receipt["next_at"]) if receipt.get("next_at") else "its next check"
-        text = (f"↩️ Release {tag} could not finish its check here and was rolled back to {running}; "
-                f"tried again after {html.escape(when)}.")
+        if receipt.get("interrupted"):   # a restart or power loss cut the deployment short; no check ran to a stop
+            text = (f"↩️ Release {tag} was interrupted (a restart or a power loss) and rolled back to {running}; "
+                    f"trying again after {html.escape(when)}.")
+        else:
+            text = (f"↩️ Release {tag} could not finish its check here and was rolled back to {running}; "
+                    f"tried again after {html.escape(when)}.")
         quiet = True
     elif receipt.get("outcome") in ("rolled_back", "rejected", "paused"):
         # Only a receipt without "retry" is a refusal. "paused": the deployer's check could not finish 6 times in a
         # row beside production, or twice in the window; it waits for /deploy or a newer signed release (R3).
         where = "is back on" if receipt.get("outcome") == "rolled_back" else "stays on"
         reason = html.escape(str(receipt.get("reason") or "its checks failed")[:400])
-        if receipt.get("retry"):
+        if receipt.get("retry") and receipt.get("unrecorded"):
+            after = ("its try could not be recorded, so the release is paused, not refused: /deploy tries it again, "
+                     "and a newer signed release replaces it.")
+        elif receipt.get("retry"):
             after = (f"its check could not finish {receipt.get('attempt')} times in a row, so the release is paused, "
                      "not refused: /deploy tries it again, and a newer signed release replaces it.")
         else:

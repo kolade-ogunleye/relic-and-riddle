@@ -1047,6 +1047,7 @@ Describe 'The deployer run end to end beside a stand-in launcher (R3)' {
         $receipt.outcome | Should -Be 'rolled_back'
         $receipt.retry | Should -BeTrue
         $receipt.reason | Should -Match "interrupted while $Phase"
+        $receipt.interrupted | Should -Be $Phase
         (Read-ContentReleaseRetry -Path $f.Retry -Tag $f.Tag -Commit $f.Target).WindowTries | Should -Be 1
     }
 
@@ -1062,25 +1063,48 @@ Describe 'The deployer run end to end beside a stand-in launcher (R3)' {
         @((Read-ContentJson -Path $f.Receipt).PSObject.Properties.Name) | Should -Not -Contain 'retry'
     }
 
-    It 'a retry.json that cannot be written changes no verdict: a window stop is still rolled back, released and not refused' {
+    It 'a retry.json that cannot be written changes no verdict, and a window try it cannot record pauses the tag instead of holding again' {
         $f = New-DeployerFixture
         New-Item -ItemType Directory -Path "$($f.Retry).tmp" | Out-Null     # every write of retry.json now fails
-        $run = Invoke-TestDeployer $f -Verdict @{ Passed = $false; ExitCode = 3; Stopped = 'disk'; Detail = 'x' }
+        # beside production: a check that could not finish stays a retry (nothing is held, the first wait is enough)
+        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
         $run.ExitCode | Should -Be 0
+        $run.HoldSeen | Should -BeFalse
+        Get-RejectedTags $f | Should -Not -Contain $f.Tag
+        (Read-ContentJson -Path $f.Status).Status | Should -Match 'Not refused: try 1 of 6'
+
+        # in the window: rolled back, released, not refused, and paused fail-safe since the try cannot be counted
+        $verdict = @{ Passed = $false; ExitCode = 3; Stopped = 'disk'; Detail = 'x' }
+        $run = Invoke-TestDeployer $f -Verdict $verdict
+        $run.ExitCode | Should -Be 0
+        $run.HoldSeen | Should -BeTrue
         Test-Path -LiteralPath $f.Hold | Should -BeFalse
         Get-Head $f | Should -Be $f.Previous
         Get-RejectedTags $f | Should -Not -Contain $f.Tag
-        (Read-ContentJson -Path $f.State).phase | Should -Be 'done'
+        $state = Read-ContentJson -Path $f.State
+        $state.phase | Should -Be 'done'
+        $state.retry_unrecorded.tag | Should -Be $f.Tag
+        $state.retry_unrecorded.commit | Should -Be $f.Target
         $receipt = Read-ContentJson -Path $f.Receipt
+        $receipt.outcome | Should -Be 'rolled_back'
         $receipt.retry | Should -BeTrue
-        $receipt.paused | Should -BeFalse
-        Get-LogCount $f 'Retry bookkeeping failed \(recording a try of v1\.0\.0-rc2\); the verdict stands' | Should -Be 1
-        # beside production too: a check that could not finish stays a retry
-        Remove-Item -LiteralPath $f.Precheck
-        $run = Invoke-TestDeployer $f @{ FAKE_CHECK_EXIT = '3' }
+        $receipt.paused | Should -BeTrue
+        $receipt.unrecorded | Should -BeTrue
+        (Get-Content -LiteralPath $f.EventLog -Raw) | Should -Match '5011 Release v1\.0\.0-rc2 was not installed .*Paused, not refused: this try could not be recorded'
+        Get-LogCount $f 'Retry bookkeeping failed \(recording a try of v1\.0\.0-rc2\); the verdict stands' | Should -Be 2
+
+        # the next run, idle and past any wait: production is not held again
+        $run = Invoke-TestDeployer $f -Verdict $verdict
         $run.ExitCode | Should -Be 0
+        $run.HoldSeen | Should -BeFalse
+        Get-Head $f | Should -Be $f.Previous
+        (Read-ContentJson -Path $f.Status).Status | Should -Match "^$([regex]::Escape($f.Tag)) is paused: a try in the window could not finish"
+
+        # /deploy lifts that pause like any other: the tag is tried at once
+        [ordered]@{ at = [datetime]::UtcNow.ToString('o'); by = 'telegram' } | ConvertTo-Json | Set-Content -LiteralPath $f.Request -Encoding UTF8
+        $run = Invoke-TestDeployer $f -Verdict $verdict
+        $run.HoldSeen | Should -BeTrue
         Get-RejectedTags $f | Should -Not -Contain $f.Tag
-        (Read-ContentJson -Path $f.Status).Status | Should -Match 'Not refused: try 1 of 6'
     }
 
     It 'an entry of retry.json that cannot be read stops no run: no record, said once' {

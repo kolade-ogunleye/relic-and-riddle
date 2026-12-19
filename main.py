@@ -6331,7 +6331,8 @@ class PipelineCoordinator:
             # actions and close it only when they were done (notifications.Outcome). With the switch off, say()
             # leaves the item fields out and the notice is sent exactly as before.
             _notice(self, text, buttons=spacing_buttons(post, {"next": outcome["slot"]}), group="needs",
-                    section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
+                    section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                    due=wait["deadline"].timestamp())   # the panel opens the soonest deadline first
 
     def _spaced_carousel(self, post_id: Any) -> dict[str, Any] | None:
         """The waiting carousel a QF-73 alert's button names, while the plan still keeps it from a slot, or it waited

@@ -56,9 +56,10 @@ def db(tmp_path):
 
 
 def headings(db) -> list[str]:
-    """The list page's headings as the phone shows them (the number and the heading line of each item)."""
-    text, _ = notes.render(db, time.time(), db.run_key)
-    return [notes.plain(line).split(" ", 1)[1] for line in text.splitlines() if line and line[0] in notes.CIRCLED]
+    """The panel's item headings as an item's own view heads them, in the panel's order (Needs you, then info). The
+    phone layout (2026-12-19) lists the others on one short line each; their heading is what opens."""
+    st = notes.panel_items(db, time.time())
+    return [notes.plain(notes._heading(i, db.run_key)) for i in st["needs"] + st["info"]]
 
 
 def heading_of(db, key) -> str:

@@ -46,6 +46,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     # The audience chart (2026-10-29): a photo of the last six Reels' 7-day views, ← back to the overview.
     "cachart": ("📊", "Audience chart", "canalytics:"),
     "cimprove": ("🧭", "Improvements", "cstat:"), "cdigest": ("📰", "Weekly digest", "cstat:"),
+    "impinfo": ("🧭", "Proposal", "cimprove:"),   # one proposal's card, opened from Improvements (2026-12-19)
     "caccounts": ("🔗", "Accounts", "cstat:"), "calerts": ("🔔", "Alerts", "cstat:"), "jobs": ("🧰", "Jobs", "cstat:"),
     "chelp": ("❓", "Help", HOME_CB),
     "runstop": ("⏹", "Cancel run", "jobs:"), "runstopok": ("⏹", "Cancel run", "jobs:"),

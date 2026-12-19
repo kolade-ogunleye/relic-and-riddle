@@ -91,6 +91,18 @@ def drawn(bot, chat):
     return notes().plain(message["text"]), [b["text"] for row in keyboard for b in row]
 
 
+def drawn_all(bot, chat):
+    """The same, and every other open item's own view as a tap on its number shows it: the phone layout
+    (2026-12-19) opens one item and folds info to one line, so what stays in the panel is read item by item."""
+    n = notes()
+    text, buttons = drawn(bot, chat)
+    for item in n.open_items(bot.db):
+        n.set_view(bot.db, 1, item["id"], 1, tapped=bot.layout.clock())
+        text += "\n" + n.plain(n.render(bot.db, bot.layout.clock())[0])
+    n.set_view(bot.db, tapped=bot.layout.clock())
+    return text, buttons
+
+
 def item_page(bot, chat, key):
     """The same, with the newest item of `key` opened on its page (as a tap on its number does)."""
     n = notes()
@@ -219,7 +231,7 @@ def test_an_info_item_open_on_its_page_when_it_leaves_says_where_it_went(db, mon
     text, buttons = drawn(bot, chat)
     assert "Fetching images done" in text
     assert "moved to 📊 Status › 🗒️ Notices" in text and "dealt with" not in text
-    assert buttons == ["← Back to list"]
+    assert buttons == ["← Back"]
     bot._notifications_tap({"id": "late", "from": {"id": 7}, "data": f"n:{item['id']}:x",
                             "message": {"message_id": 101, "chat": {"id": 100}}}, None)
     toast = [d.get("text") for m, d in chat.calls if m == "answerCallbackQuery"][-1]
@@ -238,7 +250,7 @@ def test_needs_you_and_condition_items_never_leave_by_time(db, monkeypatch):
     n.post(db, n.NEEDS, "post-failed:1", "Publish failed", "x", emoji="❌")
     for hours in (13, 25, 400):
         clock.at = T0 + hours * HOUR
-        text, _buttons = drawn(bot, chat)
+        text, _buttons = drawn_all(bot, chat)
         assert "Publish failed" in text and "Weekly digest ready" in text, hours
     assert open_keys(db) == {"post-failed:1", "cond:digest"}
 
@@ -257,7 +269,7 @@ def test_an_info_item_written_again_since_it_was_chosen_does_not_leave(db, monke
         n.post(db, n.INFO, "job:1", "Fetching images done", "14 images.", emoji="🧰")
         return False
     monkeypatch.setattr(bot.layout, "_undo_live", writes_again, raising=False)
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "Fetching images done" in text and "14 images." in text      # written a moment ago: it stays
 
 
@@ -327,14 +339,14 @@ def test_back_online_info_leaves_after_twelve_hours_and_the_needs_you_one_stays(
     bot.layout.clock = clock
     _back_online(db, bot, clock, True, 3)
     clock.at += 12 * HOUR - 600
-    text, _buttons = drawn(bot, chat)
-    assert "Back online" in text and "Nothing needs you · 1 info" in text
+    text, _buttons = drawn_all(bot, chat)
+    assert "Back online" in text and "Nothing needs you" in text and "ℹ️ 1 info" in text
     clock.at += 1200                                        # 12 hours and 10 minutes after it was written
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "Back online" not in text and "All clear" in text
     _back_online(db, bot, clock, False, 3)
     clock.at += 72 * HOUR
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "1 needs you" in text and "Back online" in text
 
 
@@ -360,23 +372,14 @@ def test_a_restart_inside_a_minute_takes_bot_stopped_out_of_the_panel(db, monkey
 
 
 # ------------------------------------------------------------------ 4. numbers and pages
-def test_a_page_holds_no_more_items_than_there_are_numbers():
+def test_every_listed_entry_has_its_own_number():
+    """The phone layout (2026-12-19): Also waiting lists up to LIST_ROOM others under the open one (numbers 2..7),
+    ◀ ▶ past ARROWS_PAST; the info list's number buttons go five a row."""
     n = notes()
-    assert n.PAGE_ITEMS <= len(n.CIRCLED)
+    assert n.LIST_ROOM == n.ARROWS_PAST - 1 and n.INFO_ROOM <= 10
 
 
-def test_a_larger_page_size_still_gives_every_item_its_own_number(db, monkeypatch):
-    """The guard is in the paging itself: were PAGE_ITEMS raised past the ten numbers, a page still holds ten."""
-    n = notes()
-    monkeypatch.setattr(n, "PAGE_ITEMS", 12)
-    ui01a.post_many(db, needs=20, info=30, t0=T0)
-    book = n.pages(n.open_items(db), T0 + 2000)
-    assert max(len(page) for page in book) <= len(n.CIRCLED) and sum(len(page) for page in book) == 50
-    _text, buttons = n.render(db, T0 + 2000)
-    assert len(buttons[0]) == 10 and [b["text"] for b in buttons[0]] == list(n.CIRCLED)
-
-
-def test_fifty_items_number_from_one_on_every_page_and_every_button_opens_its_own_item(db, monkeypatch):
+def test_fifty_items_every_number_opens_its_own_item(db, monkeypatch):
     clock = Clock(monkeypatch, T0 + 5000)
     bot, fake = ui01a.make_bot(db, monkeypatch)
     n = notes()
@@ -384,27 +387,34 @@ def test_fifty_items_number_from_one_on_every_page_and_every_button_opens_its_ow
     bot.layout.ensure()
     items = n.open_items(db)
     assert len(items) == 50
-    book = n.pages(items, clock.at)
-    assert len(book) == 10
-    seen = []
-    for number, page in enumerate(book, 1):
+    st = n.panel_items(db, clock.at)
+    seen = [st["entries"][0][0]["id"]]                                        # the top one, open
+    pages = -(-(len(st["entries"]) - 1) // n.LIST_ROOM)
+    for number in range(1, pages + 1):
         ui01a.tap(bot, f"np:{number}")
-        text = fake.messages[101]["text"]
         markup = json.loads(fake.messages[101]["reply_markup"])["inline_keyboard"]
-        assert f"Page {number} of 10" in text
-        entries = [ln for ln in n.plain(text).splitlines() if ln and ln[0] in n.CIRCLED]
-        assert [ln[0] for ln in entries] == list(n.CIRCLED[:len(page)])       # ① first, on every page
-        assert [b["text"] for b in markup[0]] == list(n.CIRCLED[:len(page)])
-        for k, button in enumerate(markup[0]):
-            item = page[k]
+        row = next(r for r in markup if all(b["text"].isdigit() for b in r))
+        for button in row:
+            item = st["needs"][int(button["text"]) - 1]
             assert button["callback_data"] == f"n:{item['id']}"
-            assert entries[k].endswith(" " + item["title"])                   # the number beside its own item
             ui01a.tap(bot, button["callback_data"])
             opened = fake.messages[101]["text"]
-            assert f"<b>{item['title']}</b>" in opened                        # and its button opens that item
-            assert sum(f"<b>{other['title']}</b>" in opened for other in items) == 1
+            assert opened.startswith(f"❌ <b>{item['title']}</b>")              # its button opens that item
+            assert f"· {button['text']} of 20" in n.plain(opened)
             seen.append(item["id"])
-            ui01a.tap(bot, f"np:{number}")
+            ui01a.tap(bot, "np:1")                                             # the default view again
+    for number in range(1, -(-30 // n.INFO_ROOM) + 1):
+        ui01a.tap(bot, f"np:i{number}")
+        markup = json.loads(fake.messages[101]["reply_markup"])["inline_keyboard"]
+        for row in markup:
+            for button in row:
+                if not button["text"].isdigit():
+                    continue
+                item = st["info"][int(button["text"]) - 1]
+                assert button["callback_data"] == f"n:{item['id']}"
+                ui01a.tap(bot, button["callback_data"])
+                assert fake.messages[101]["text"].startswith(f"📮 <b>{item['title']}</b>")
+                seen.append(item["id"])
     assert sorted(seen) == sorted(i["id"] for i in items)                     # every item, once
 
 
@@ -731,8 +741,11 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
             limit = (12 if key == "service-state" else 24) * HOUR
             assert age < limit + step, (key, age / HOUR)
         drawn = chat.messages[slot_message(db, "notifications")]["text"]
-        checked = [ln for ln in drawn.splitlines() if "checked" in n.plain(ln)]
-        assert len(checked) == 2 and all("still true · checked" in n.plain(ln) for ln in checked), (k, checked)
+        shown = [ln for ln in drawn.splitlines() if "checked" in n.plain(ln)]   # the open one's, if a condition
+        # each condition's own line, as its view (a tap on its number) shows it: the phone layout opens one item
+        checked = shown + [n.checked_line(i, clock.at) for i in n.open_items(db) if i["dedupe_key"].startswith("cond:")]
+        assert len(checked) - len(shown) == 2, (k, checked)
+        assert all("still true · checked" in n.plain(ln) for ln in checked), (k, checked)
         assert all(clock.at - 120 <= s <= clock.at for ln in checked for s in stamps(ln)), (k, checked)
     assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest", "job:2"}
     assert left_at["service-state"] == pytest.approx(12, abs=0.2)
@@ -822,13 +835,13 @@ def test_bot_stopped_stays_until_the_bot_is_back_whoever_draws_the_panel(db, mon
     for hours in (13, 30):
         clock.at = T0 + hours * HOUR
         n.post(db, n.INFO, f"job:{hours}", "Fetching images done", "12 images.", emoji="🧰")   # another process
-        text, _buttons = drawn(bot, chat)
+        text, _buttons = drawn_all(bot, chat)
         assert "Bot stopped" in text and "Buttons work again when it is back" in text, hours
     bot.layout.repost.back(None)
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "Bot stopped" not in text and "Back online" in text and "Was down 30 h 0 min." in text
     clock.at += 12 * HOUR + 600
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "Back online" not in text and "Bot stopped" not in text
 
 
@@ -844,7 +857,7 @@ def test_a_plain_stop_or_outage_and_its_start_say_back_online_as_before(db, monk
     if planned:
         bot.layout.repost.stopping()
         text, _buttons = drawn(bot, chat)
-        assert "Bot stopped" in text and "Nothing needs you · 1 info" in text
+        assert "Bot stopped" in text and "Nothing needs you" in text and "ℹ️ 1 info" in text
     clock.at += minutes * 60
     bot.layout.repost.back(None if planned else last_poll)
     text, buttons = item_page(bot, chat, "service-state")
@@ -897,6 +910,7 @@ def test_the_check_time_alone_is_drawn_every_five_minutes_and_any_change_at_once
             clock.at += every
             bot.layout.tick()
             yield chat.messages[mid]["text"]
+    list(rounds(24))   # a brand-new condition says when it was raised; the first re-check (20 s) says "still true"
     before = len(edits())
     for text in rounds(30 * 60, every=4):
         line = next((ln for ln in text.splitlines() if "checked" in n.plain(ln)), "")
@@ -967,6 +981,7 @@ def test_the_check_time_stays_a_real_checks_when_telegram_refuses_the_edit(db, m
         line = next((ln for ln in chat.messages[message]["text"].splitlines() if "checked" in n.plain(ln)), "")
         assert "still true · checked" in n.plain(line), n.plain(chat.messages[message]["text"])
         return stamps(line)[0]
+    rounds(25)   # a brand-new condition says when it was raised; the first re-check (20 s) says "still true"
     first = shown(mid)
     refuse[0] = "limit"
     rounds(16 * 60)
@@ -1011,7 +1026,7 @@ def test_a_no_slot_notice_is_withdrawn_when_the_plan_gives_the_slot_back_and_ret
     assert r0["id"] in carousel_outlook(db, later)["plan"]                      # the plan gives it a slot again
     text, buttons = item_page(bot, fake, f"post-failed:{r0['id']}")
     assert "This has been dealt with." in text                                  # withdrawn, as resolved
-    assert "has no slot" not in text and "Let it expire" not in " ".join(buttons) and buttons == ["← Back to list"]
+    assert "has no slot" not in text and "Let it expire" not in " ".join(buttons) and buttons == ["← Back"]
     assert n.get(db, first["id"])["state"] == n.RESOLVED
     text, _buttons = drawn(bot, fake)
     assert text.count("Carousel without a slot") == 1 and "1 needs you" in text  # r2's alone, which still has none
@@ -1092,7 +1107,7 @@ def test_a_held_carousel_whose_window_has_passed_no_longer_offers_a_redraw(carou
         assert "Carousel not posted" in text and "no carousel slot is left in its window (until " in text, days
         assert f"(until {post_schedule.fmt(ends)})" in text and "ended" not in text, days   # true before that time too
         assert "This carousel will not post." in text and "1 needs you" in text, days
-        assert [b.removeprefix("📋 ") for b in buttons] == ["Details", "Dismiss", "← Back to list"], days
+        assert [b.removeprefix("📋 ") for b in buttons][:3] == ["Details", "Dismiss", "Later"], days
         if days == 3.5:
             writes = n.revision(c.db)
     assert n.revision(c.db) == writes                                           # written once, then left
@@ -1221,7 +1236,7 @@ def test_a_credit_hold_that_expires_says_its_reason_whole_or_at_a_word_and_no_re
     text, buttons = item_page(bot, fake, key)
     page = " ".join(text.split())
     assert "Carousel not posted" in page and "This carousel will not post." in page
-    assert [b.removeprefix("📋 ") for b in buttons] == ["Details", "Dismiss", "← Back to list"]
+    assert [b.removeprefix("📋 ") for b in buttons][:3] == ["Details", "Dismiss", "Later"]
     for advice in ("Restore or correct", "a redraw", "A redraw", "Redraw"):   # no advice for a button it lacks
         assert advice not in page, advice
     _listed, details = _posting_words(c, "r1")
@@ -1259,11 +1274,11 @@ def test_an_undo_that_cannot_be_looked_up_keeps_its_item_and_the_next_round_asks
     clock.at += 25 * HOUR
     monkeypatch.setattr(bot.layout, "_undo_live", _locked, raising=False)
     with caplog.at_level("WARNING"):
-        text, _buttons = drawn(bot, chat)
+        text, _buttons = drawn_all(bot, chat)
     assert "Approved" in text and "posted:r1" in open_keys(db)
     assert "Could not look up the Undo" in caplog.text and "database is locked" in caplog.text
     monkeypatch.setattr(bot.layout, "_undo_live", lambda item: False, raising=False)   # read again: its Undo has ended
-    text, _buttons = drawn(bot, chat)
+    text, _buttons = drawn_all(bot, chat)
     assert "Approved" not in text and "posted:r1" not in open_keys(db)
 
 

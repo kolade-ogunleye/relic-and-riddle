@@ -4,8 +4,11 @@ src/notifications.py
 The pinned notifications panel's items (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §6.1, §8, §9).
 
 Every sender writes an item here; nothing a sender says becomes a message of its own. The renderer
-(telegram_layout) draws the items into the one pinned panel: a list page (header with the counts, Needs you above
-Info, newest first, numbered items) or one item's page, switched by editing the same message.
+(telegram_layout) draws the items into the one pinned panel, switched by editing the same message. Its default view
+is the phone layout (design note 2026-12-18, operator ruling 2026-12-19): the top Needs-you entry open with its own
+buttons (its heading leads the pin strip), the other entries one line and one number each under it ("Also
+waiting"), and info and parked (Later) items folded to a line each, with their own lists. Acting on the open item
+opens the next one in place, with a line that says what was done (and Undo for a Dismiss or Later).
 
 An item is **Needs you** when nothing happens until the operator acts, or something is wrong that only the operator
 can fix; everything else is **info**. Items with the same `dedupe_key` that are still open are one item (the latest
@@ -32,8 +35,15 @@ log = logging.getLogger(__name__)
 NEEDS, INFO = "needs", "info"
 KEEP = 50                  # items the panel shows; the oldest info items go first, Needs you never
 RETAIN_DAYS = 90           # every row's life in the database (the Notices screen), as alerts had
-PAGE_ITEMS = 5             # items a list page holds
-PAGE_CHARS = 3600          # characters a list page holds after entities (Telegram's limit is 4,096)
+# The phone layout (design note 2026-12-18, operator ruling 2026-12-19): the top Needs-you entry open, the others a line
+# each under it, info and Later folded to a line each.
+PHONE_COLS = 32            # visible units (tg_len) a phone line holds at the largest text size (grill 5)
+LIST_LINE = 32             # an Also waiting / Info / Later line's room, its number included: it never wraps
+OPEN_LINES = 6             # phone lines the open item's body shows open; past them it folds (and pages) (grill 1)
+FOLDED_LINES = 3           # lines a folded (expandable) quote shows closed
+LIST_ROOM = 6              # other Needs-you entries one page of Also waiting lists (numbers 2..7)
+ARROWS_PAST = 7            # ◀ ▶ under Also waiting only with more entries than this
+INFO_ROOM = 10             # lines a page of the info list holds
 TEXT_LIMIT = 4096
 TITLE_LIMIT = 40           # a title shows whole on the list
 # A list heading's room, in Telegram's visible units (tg_len): icon, event, short subject and run, never an ellipsis
@@ -48,8 +58,8 @@ NOTE_LIMIT = 200           # why an action was not done, on the item's page
 MEMBERS_KEEP = 20          # QF-185: the earlier occurrences an aggregated (×n) item keeps, newest last
 MEMBERS_SHOWN = 600        # ... and the characters of them its page shows, folded
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
-UNDO_SECONDS = 30          # Dismiss all info can be undone this long
-RETURN_SECONDS = 120       # the panel returns to list page 1 after this without a tap
+UNDO_SECONDS = 30          # Dismiss all info, and a single Dismiss or Later, can be undone this long
+RETURN_SECONDS = 120       # the panel returns to its default view after this without a tap
 INFO_SECONDS = 24 * 3600   # an info item leaves the panel by itself this long after it was last written (UI-01g)
 BACK_ONLINE_SECONDS = 12 * 3600   # ... and the info "Back online" after this (a night), or once Posting or History opens
 CHECK_FRESH_SECONDS = 120  # a condition's last check counts as "still true" this long (it is checked every 20 s)
@@ -115,7 +125,13 @@ def ensure(db) -> None:
         for column, decl in (("alert", "TEXT"), ("cond_count", "INTEGER"),   # UI-01b: condition items
                              ("note", "TEXT"),    # why the item's last action was not done (shown on its page)
                              ("checked_at", "REAL"),   # UI-01g: when a condition item was last found to hold
-                             ("members", "TEXT")):   # QF-185: an aggregate's earlier occurrences (JSON)
+                             ("members", "TEXT"),   # QF-185: an aggregate's earlier occurrences (JSON)
+                             # The phone panel (design note 2026-12-18, ruling 12-19): Later parks an item until
+                             # parked_until (FOREVER: until it changes); parked_sig is what it said when parked, so
+                             # a write that changes it brings it back. due_at is the item's own deadline and slot_at
+                             # the upcoming post it blocks: the Needs-you order (deadline, then slot, then first seen).
+                             ("parked_until", "REAL"), ("parked_sig", "TEXT"), ("due_at", "REAL"),
+                             ("slot_at", "REAL")):
             if column not in have:
                 conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {decl}")
     _ready.add(path)
@@ -161,16 +177,27 @@ def replaceable(key: str) -> bool:
     return any(key == k or (k.endswith(":") and key.startswith(k)) for k in REPLACEABLE)
 
 
+def said_sig(section: str, title: str, subject: str, body: str) -> str:
+    """What an item says, as a short fingerprint: a parked item (Later) comes back once a write changes it. Spacing
+    and tags are not a change; a word, a number or the section is."""
+    said = "\n".join((section, " ".join(str(title or "").split()), " ".join(str(subject or "").split()),
+                      " ".join(plain(body).split())))
+    return hashlib.sha1(said.encode()).hexdigest()[:16]
+
+
 def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str = "", subject: str = "",
          actions: Sequence[dict[str, str]] = (), run: str | None = None, replace: bool = False,
          now: float | None = None, ring: bool | None = None, alert: str | None = None,
-         cond_count: int | None = None, keep_time: bool = False) -> dict[str, Any]:
+         cond_count: int | None = None, keep_time: bool = False, due_at: float | None = None,
+         slot_at: float | None = None) -> dict[str, Any]:
     """Writes one item and bumps the panel's revision; it never sends. Returns {"id", "push"}: push is True when
     the item should ring (a Needs-you item added, reopened or escalated, its key quiet for 6 h). `ring` overrides
     that rule for an item that is still open (a condition whose count rose rings, an unchanged one does not);
     `alert` is the alert's own line when it differs from the title. `keep_time` leaves an open item's time as it
     was: for a writer that only takes something away (an Undo whose time is up), so the item neither looks new
-    nor starts its day in the panel again (UI-01g)."""
+    nor starts its day in the panel again (UI-01g). `due_at` (the item's own deadline) and `slot_at` (the upcoming
+    post it blocks) order Needs you; an item written without them keeps the ones it had. A parked item (Later)
+    stays parked, and silent, while it says the same; a write that changes what it says brings it back."""
     if section not in (NEEDS, INFO):
         raise ValueError(f"a notification needs a section (needs or info), not {section!r}")
     ensure(db)
@@ -202,21 +229,30 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)
             if ring is not None:
                 push = kept_section == NEEDS and (ring or escalated)
+            parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
+            back = parked and item.get("parked_sig") != said_sig(kept_section, title, subject, body)
+            if parked and not back:
+                push = False   # still parked: it says what it said when parked, so it stays out of the way
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
                             run_id = COALESCE(?, run_id), count = ?, updated_at = ?, pushed_at = ?,
-                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL, members = ?
+                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL, members = ?,
+                            due_at = COALESCE(?, due_at), slot_at = COALESCE(?, slot_at),
+                            parked_until = CASE WHEN ? THEN NULL ELSE parked_until END,
+                            parked_sig = CASE WHEN ? THEN NULL ELSE parked_sig END
                             WHERE id = ?""",
                          (kept_section, emoji, title, subject, body, payload, run, count,
                           float(item["updated_at"]) if keep_time else now,
-                          now if push else item["pushed_at"], int(push), alert, cond_count, members, item["id"]))
+                          now if push else item["pushed_at"], int(push), alert, cond_count, members,
+                          due_at, slot_at, int(back), int(back), item["id"]))
             item_id = item["id"]
         else:
             push = section == NEEDS and ring is not False
             cur = conn.execute("""INSERT INTO notifications (dedupe_key, section, emoji, title, subject, body, actions,
-                                  run_id, count, state, created_at, updated_at, pushed_at, push_pending, alert, cond_count)
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?, ?, ?, ?, ?)""",
+                                  run_id, count, state, created_at, updated_at, pushed_at, push_pending, alert,
+                                  cond_count, due_at, slot_at)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?, ?, ?, ?, ?, ?, ?)""",
                                (key, section, emoji, title, subject, body, payload, run, now, now, now if push else None,
-                                int(push), alert, cond_count))
+                                int(push), alert, cond_count, due_at, slot_at))
             item_id = cur.lastrowid
         _retain(conn, now)
     bump(db)
@@ -532,12 +568,166 @@ def restore(db, item_id: int) -> str:
             "SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs'").fetchone()[0]
         if section == INFO and needs >= KEEP:
             return PANEL_FULL   # review advisory: the row is left as it was (it stays here, restorable later)
-        conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ? WHERE id = ?",
-                     (now, int(item_id)))
+        conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ?, parked_until = NULL, "
+                     "parked_sig = NULL WHERE id = ?", (now, int(item_id)))
         _retain(conn, now)
         after = conn.execute("SELECT state FROM notifications WHERE id = ?", (int(item_id),)).fetchone()[0]
     bump(db)
     return RESTORED if after == OPEN else PANEL_FULL
+
+
+# ------------------------------------------------------------------ Later, the last action and its Undo
+FOREVER = 253402300799.0   # parked_until for "until it changes" (the last second of year 9999)
+LATER = "l"                # n:<id>:l asks how long; n:<id>:<choice> parks (LATER_CHOICES)
+LATER_CHOICES = {"l1": ("For a day", 86400.0), "l7": ("For a week", 7 * 86400.0), "lc": ("Until it changes", None)}
+BRING_BACK = "b"           # n:<id>:b: a parked item back in Needs you (the Later list)
+UNDO_ONE = "u"             # n:<id>:u: the last single Dismiss or Later undone, for UNDO_SECONDS
+OPEN_ONE = "o"             # n:<id>:o: a group's member open alone (its whole text and parts), ← Group back
+LAST_KEY = "notifications-last"
+
+
+def is_parked(item: dict[str, Any], now: float) -> bool:
+    """Whether Later keeps the item out of Needs you now: parked, and its date not reached."""
+    until = item.get("parked_until")
+    return until is not None and float(until) > now
+
+
+def park(db, item_id: int, seconds: float | None, now: float | None = None) -> bool:
+    """Later: the open item leaves Needs you until `seconds` from now (None: until what it says changes), and it
+    does not ring meanwhile. Returns whether it was parked."""
+    ensure(db)
+    now = time.time() if now is None else now
+    item = get(db, item_id)
+    if not item or item["state"] != OPEN:
+        return False
+    until = FOREVER if seconds is None else now + float(seconds)
+    with db._conn() as conn:
+        done = conn.execute("UPDATE notifications SET parked_until = ?, parked_sig = ?, push_pending = 0 "
+                            "WHERE id = ? AND state = 'open'",
+                            (until, said_sig(item["section"], item["title"], item.get("subject") or "",
+                                             item.get("body") or ""), int(item_id))).rowcount
+    if done:
+        bump(db)
+    return bool(done)
+
+
+def unpark(db, item_id: int) -> bool:
+    """A parked item back in Needs you (the Later list's ↩️, or the Undo of Later)."""
+    ensure(db)
+    with db._conn() as conn:
+        done = conn.execute("UPDATE notifications SET parked_until = NULL, parked_sig = NULL WHERE id = ? "
+                            "AND parked_until IS NOT NULL", (int(item_id),)).rowcount
+    if done:
+        bump(db)
+    return bool(done)
+
+
+def set_last(db, item: dict[str, Any], word: str, undo: str = "", now: float | None = None) -> None:
+    """The panel's line about the last action, shown for UNDO_SECONDS under the item that opened next:
+    "Dismissed <subject> · Undo". `undo` is the verb that can be undone (Dismiss, Later), or "" for an action
+    that cannot (its line then only says what happened)."""
+    now = time.time() if now is None else now
+    db.set_setting(LAST_KEY, json.dumps({"id": int(item["id"]), "word": str(word or "Done"),
+                                         "subject": str(item.get("subject") or item.get("title") or ""),
+                                         "undo": undo, "until": now + UNDO_SECONDS}))
+
+
+def last_state(db, now: float | None = None) -> dict[str, Any] | None:
+    """The last action's line while it is shown, or None."""
+    try:
+        state = json.loads(db.get_setting(LAST_KEY) or "null")
+    except ValueError:
+        return None
+    now = time.time() if now is None else now
+    return state if isinstance(state, dict) and float(state.get("until") or 0) > now else None
+
+
+def undo_one(db, item_id: int, now: float | None = None) -> str:
+    """The Undo of the last single Dismiss or Later, bound to its item (n:<id>:u): a dismissed item back in the panel
+    (never one a newer item of its key replaced: QF-200), a parked one back in Needs you. Returns the toast."""
+    now = time.time() if now is None else now
+    try:
+        record = json.loads(db.get_setting(LAST_KEY) or "null") or {}
+    except ValueError:
+        record = {}
+    if not isinstance(record, dict) or int(record.get("id") or 0) != int(item_id) or not record.get("undo"):
+        return "That Undo was for an earlier action: nothing changed."
+    if record.get("used"):
+        return "Already undone"
+    if float(record.get("until") or 0) <= now:
+        return "Too late to undo"
+    db.set_setting(LAST_KEY, json.dumps({**record, "used": True, "until": 0}))
+    if record["undo"] == LATER:
+        return "Back in Needs you" if unpark(db, item_id) else "It is already back."
+    ensure(db)
+    with db._conn() as conn:
+        if _superseded(conn, item_id):
+            return "Not restored: a newer notice replaced it."
+        back = conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL WHERE id = ? AND state = ?",
+                            (int(item_id), DISMISSED)).rowcount
+    if back:
+        bump(db)
+    return "Restored" if back else "It is no longer dismissed."
+
+
+def upcoming_slots(db) -> dict[str, float]:
+    """Each run's soonest upcoming post (a booking still to post: pending or waiting), as a time: an item of that run
+    blocks it. Empty when the bookings cannot be read (the order then falls back to first seen)."""
+    from datetime import datetime
+    out: dict[str, float] = {}
+    try:
+        with db._conn() as conn:
+            rows = conn.execute("SELECT run_id, due_at FROM scheduled_posts WHERE status IN ('pending', 'waiting') "
+                                "AND due_at IS NOT NULL").fetchall()
+    except sqlite3.Error:
+        return out
+    for run_id, due in rows:
+        try:
+            at = datetime.fromisoformat(str(due)).timestamp()
+        except (TypeError, ValueError):
+            continue
+        if run_id and (run_id not in out or at < out[run_id]):
+            out[str(run_id)] = at
+    return out
+
+
+def rank(item: dict[str, Any], slots: dict[str, float]) -> tuple:
+    """Needs you's order (ruling 2026-12-19): an item with a deadline first, soonest first; then one that blocks an
+    upcoming post, soonest slot first; then the rest as they first appeared. A write that does not change what is
+    asked (a re-check, a "still true" stamp, the same text again) never moves an item: no time of writing counts."""
+    first = (float(item.get("created_at") or 0), int(item["id"]))
+    if item.get("due_at"):
+        return (0, float(item["due_at"]), *first)
+    slot = item.get("slot_at") or slots.get(str(item.get("run_id") or ""))
+    if slot:
+        return (1, float(slot), *first)
+    return (2, 0.0, *first)
+
+
+def group_key(item: dict[str, Any]) -> str:
+    """The subject items merge under (grill 6: by subject only, never by text): "" for none, or a count."""
+    subject = " ".join(str(item.get("subject") or "").split()).casefold()
+    return "" if not subject or subject.isdigit() else subject
+
+
+def group_ref(key: str) -> str:
+    return hashlib.sha1(key.encode()).hexdigest()[:6]
+
+
+def entries(items: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Needs-you items, in order, as the panel's entries: items about the same subject are one entry (a group) where
+    the first of them stands; every other item is an entry of its own."""
+    out: list[list[dict[str, Any]]] = []
+    at: dict[str, int] = {}
+    for item in items:
+        key = group_key(item)
+        if key and key in at:
+            out[at[key]].append(item)
+            continue
+        if key:
+            at[key] = len(out)
+        out.append([item])
+    return out
 
 
 # ------------------------------------------------------------------ a sender's message, as an item
@@ -648,7 +838,7 @@ class Outcome(str):
         return reply
 
 
-ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions")   # the clean chat's, for say()
+ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due")   # the clean chat's, for say()
 
 
 def say(send, text: str, **kw: Any) -> Any:
@@ -867,25 +1057,15 @@ def checks(db) -> str:
         return "failed"
 
 
-def header(needs: int, info: int, dismissed: int = 0, checked: str = "ok") -> str:
-    """The first line, which the pin strip shows. The verb agrees with the count. QF-188: an empty panel says All
-    clear only after a scan read every condition ("ok"); a fresh or failed scan says the checks are incomplete, and
-    a failed one says so beside the counts too."""
-    if not needs and not info and not dismissed and checked != "ok":
-        return "🔔 <b>Checks incomplete</b>"
-    return _header(needs, info, dismissed) + (" · checks incomplete" if checked == "failed" else "")
-
-
-def _header(needs: int, info: int, dismissed: int = 0) -> str:
-    if dismissed:
-        lead = f"<b>{needs} {'needs' if needs == 1 else 'need'} you</b>" if needs else "Nothing needs you"
-        return f"🔔 {lead} · {dismissed} info dismissed"
-    if not needs and not info:
-        return "🔔 <b>All clear</b>"
-    if not needs:
-        return f"🔔 Nothing needs you · {info} info"
-    lead = f"<b>{needs} {'needs' if needs == 1 else 'need'} you</b>"
-    return f"🔔 {lead} · {info} info" if info else f"🔔 {lead}"
+def needs_header(count: int, position: int = 0, checked: str = "ok") -> str:
+    """The panel's count line (ruling 2026-12-19): "🔔 8 need you · 1 of 8", the open entry's place among the
+    Needs-you entries, or "🔔 Nothing needs you". QF-188: a failed scan says the checks are incomplete beside it."""
+    if count:
+        text = f"🔔 <b>{count} {'needs' if count == 1 else 'need'} you</b>" + (f" · {position} of {count}"
+                                                                              if position else "")
+    else:
+        text = "🔔 Nothing needs you"
+    return text + (" · checks incomplete" if checked == "failed" else "")
 
 
 def when(ts: float, now: float) -> str:
@@ -902,9 +1082,13 @@ def checked_line(item: dict[str, Any], now: float) -> str:
     item look old, but when it was last found to hold: "still true · checked Sat 14:32". The weekday is always
     there (the entity's format is the one the panel already uses for a day and a time), so a panel nobody has
     drawn for days cannot pass for today's. A check older than CHECK_FRESH_SECONDS claims nothing: "not checked
-    since …" (the conditions could not be derived, or one is still being counted)."""
+    since …" (the conditions could not be derived, or one is still being counted). An item not checked again since
+    it was written (a new one, or one whose text just changed) says when it was written, never "still true"."""
     from .local_time import show
-    at = float(item.get("checked_at") or item["updated_at"])
+    fresh = not item.get("checked_at") or float(item["checked_at"]) <= float(item["updated_at"])
+    at = float(item["updated_at"]) if fresh else float(item["checked_at"])
+    if fresh and now - at < CHECK_FRESH_SECONDS:
+        return when(at, now)
     minute = int(at) // 60 * 60   # the minute it shows: a check every 20 s is then at most one edit a minute
     stamp = f'<tg-time unix="{minute}" format="wt">{html.escape(show(minute, "%a %H:%M"))}</tg-time>'
     return f"still true · checked {stamp}" if now - at < CHECK_FRESH_SECONDS else f"not checked since {stamp}"
@@ -958,44 +1142,59 @@ def lines_of(body: str) -> str:
     return clip(" ".join(lines[:2]) if lines else "", LINES_LIMIT)
 
 
-def list_entry(n: int, item: dict[str, Any], now: float, run_key=None) -> str:
-    lines = lines_of(item.get("body", ""))
-    return "\n".join(x for x in (f"{CIRCLED[n]} {_heading(item, run_key)}", html.escape(lines) if lines else "",
-                                 _meta(item, now)) if x)
+def phone_lines(text: str) -> int:
+    """The lines a text takes on a phone at the largest text size: PHONE_COLS visible units a line, each of its own
+    lines wrapped on its own (a blank line takes none here; the caller counts the gaps it draws)."""
+    return sum(max(1, -(-tg_len(ln) // PHONE_COLS)) for ln in plain(text).splitlines() if ln.strip())
 
 
-def pages(items: Sequence[dict[str, Any]], now: float, run_key=None) -> list[list[dict[str, Any]]]:
-    """Items packed into list pages: at most 5 a page and 3,600 characters with the header and headings; an item
-    is never split across pages, and Needs you comes first (the items' order). The HTML is counted, not only the
-    text Telegram shows, so the presentation layer's 4,000-character cut never shortens a page. A page never holds
-    more items than there are numbers (CIRCLED): every item has its own number and its own button (UI-01g)."""
-    out: list[list[dict[str, Any]]] = []
-    page: list[dict[str, Any]] = []
-    size = 80  # the header, the page line and the section headings
-    for item in items:
-        cost = len(list_entry(0, item, now, run_key)) + 24
-        if page and (len(page) >= min(PAGE_ITEMS, len(CIRCLED)) or size + cost > PAGE_CHARS):
-            out.append(page)
-            page, size = [], 80
-        page.append(item)
-        size += cost
-    if page:
-        out.append(page)
-    return out
+def _fit(room: int, whole: Sequence[str], cut: Sequence[str]) -> str:
+    """The first of `whole` that fits `room` as it is, else the first of `cut` that fits cut at a word (never an
+    ellipsis), else the first text cut to the room."""
+    for text in whole:
+        if text and tg_len(text) <= room:
+            return text
+    for text in cut:
+        short = words_within(text, lambda t: tg_len(t) <= room) if text else ""
+        if short:
+            return short
+    text = next((t for t in (*whole, *cut) if t), "")
+    while text and tg_len(text) > room:
+        text = text[:-1]
+    return text.rstrip(" ,;:·(—-")
 
 
-def page_of(items: Sequence[dict[str, Any]], item_id: int, now: float, run_key=None) -> int | None:
-    """The list page (from 1) that holds an open item, as pages() packs the list; None when it is not open. An
-    item page's "← Back to list" goes there (QF-153), wherever the item was opened or stepped to from."""
-    for no, page in enumerate(pages(items, now, run_key), 1):
-        if any(i["id"] == item_id for i in page):
-            return no
-    return None
+def entry_line(n: int, entry: Sequence[dict[str, Any]]) -> str:
+    """One list line (Also waiting, Info, Later): its number, icon and short name within LIST_LINE visible units,
+    so it never wraps on a phone (grill 5): "subject · title" when both fit, else the subject, else the title, cut
+    at a word. A group (items about one subject) says how many it holds: "Petra · 2 items", or where that would not
+    fit "Claw of Archimedes (2)"."""
+    first = entry[0]
+    lead = f"{n}. " + (f"{first['emoji']} " if first.get("emoji") else "")
+    room = LIST_LINE - tg_len(lead)
+    subject, title = " ".join(str(first.get("subject") or "").split()), " ".join(str(first["title"]).split())
+    if len(entry) > 1:
+        tails = (f" · {len(entry)} items", f" ({len(entry)})")
+        tail = next((t for t in tails if tg_len(subject + t) <= room), tails[-1])
+        name = subject if tg_len(subject + tail) <= room else words_within(subject, lambda t: tg_len(t + tail) <= room)
+        text = name + tail if name else _fit(room, [subject], [subject])
+    elif subject:
+        text = _fit(room, [f"{subject} · {title}", subject], [subject, title])
+    else:
+        text = _fit(room, [title], [title])
+    return html.escape(lead + text)
+
+
+def arrows(page: int, last: int, callback) -> list[dict[str, str]]:
+    """◀ ▶ under a list, only where they lead somewhere (design §6.1); the counter is in the text."""
+    return ([{"text": "◀", "callback_data": callback(page - 1)}] if page > 1 else []) + (
+        [{"text": "▶", "callback_data": callback(page + 1)}] if page < last else [])
 
 
 def pager_row(page: int, last: int, callback) -> list[dict[str, str]]:
-    """Only the arrows that lead somewhere new (design §6.1): ⏮ past page 2, ◀ past page 1, ▶ before the last,
-    ⏭ two or more before it. Each takes an equal share of the row; the counter is in the text."""
+    """The review panel's pager (its pictures, pages and reviews): only the arrows that lead somewhere new (design
+    §6.1): ⏮ past page 2, ◀ past page 1, ▶ before the last, ⏭ two or more before it. The panel's own lists use
+    arrows() (◀ ▶ only, 2026-12-19 ruling)."""
     row = []
     if page > 2:
         row.append({"text": "⏮", "callback_data": callback(1)})
@@ -1017,12 +1216,41 @@ def view(db) -> dict[str, Any]:
 
 
 def set_view(db, page: int = 1, item: int | None = None, came_from: int = 1, tapped: float | None = None,
-             part: int = 1) -> None:
-    """The panel's view: the list page, or the item open (with the list page it came from) and the part of its
-    body shown (a long body is paged: _item_body)."""
+             part: int = 1, *, kind: str = "", group: str = "", choose: int | None = None,
+             advanced: bool = False, alone: bool = False) -> None:
+    """The panel's view (in the database, so the worker and the bot draw the same one): with nothing else, the top
+    Needs-you entry open and page `page` of the others under it; `item` or `group` opens another entry there (an
+    info item opens its own page, a parked one the Later list); `kind` "info" or "later" shows that list at `page`.
+    `part` is the part of a long body shown, `choose` the item whose Later asks how long, and `advanced` marks a view
+    the panel moved to by itself after an action (act-and-advance): it gives way to the top if that item closes;
+    `alone` opens `item`, a member of `group`, by itself (its whole text and parts)."""
     db.set_setting(VIEW_KEY, json.dumps({"page": max(1, int(page)), "item": item, "from": max(1, int(came_from)),
                                          "tapped": time.time() if tapped is None else tapped,
-                                         "part": max(1, int(part))}))
+                                         "part": max(1, int(part)), "list": kind, "group": group,
+                                         "choose": choose, "advanced": bool(advanced), "alone": bool(alone)}))
+
+
+def is_home(state: dict[str, Any]) -> bool:
+    """Whether the panel shows its default view: the top entry open, the first page of the others."""
+    return (int(state.get("page") or 1) == 1 and not state.get("item") and not state.get("list")
+            and not state.get("group") and not state.get("choose"))
+
+
+def open_list(db, ref: str, state: dict[str, Any] | None = None) -> None:
+    """A tap on np:<ref>: "i<p>" the info list, "l<p>" the Later list, "g<group>" a group's page, "<p>" a page of
+    Also waiting under the entry open now (the entry stays open)."""
+    state = view(db) if state is None else state
+    kind, digits = (ref[:1], ref[1:]) if ref[:1] in ("i", "l", "g") else ("", ref)
+    if kind == "g":
+        set_view(db, group=digits)
+        return
+    page = int(digits) if digits.isdigit() else 1
+    if kind:
+        set_view(db, page, kind={"i": "info", "l": "later"}[kind])
+    elif state.get("list"):
+        set_view(db, page)
+    else:
+        set_view(db, page, state.get("item"), group=str(state.get("group") or ""))
 
 
 def _named(db, item: dict[str, Any], seen: dict) -> dict[str, Any]:
@@ -1046,56 +1274,303 @@ def shown_items(db) -> list[dict[str, Any]]:
     return [_named(db, i, seen) for i in open_items(db)]
 
 
-def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[dict[str, str]]]]:
-    """The panel as it stands: the item page when one is open, else the list page in view."""
+def needs_count(db, now: float | None = None) -> int:
+    """Open Needs-you items not parked by Later (the count that, when it rises, brings the panel back to the top)."""
+    ensure(db)
     now = time.time() if now is None else now
-    items = shown_items(db)
+    with db._conn() as conn:
+        return conn.execute("SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs' AND "
+                            "(parked_until IS NULL OR parked_until <= ?)", (now,)).fetchone()[0]
+
+
+def panel_items(db, now: float, items: Sequence[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The open items as the panel sorts them: Needs you in its order (rank) and as entries (groups merged), the
+    info items newest first, and the parked ones (Later) soonest back first."""
+    items = shown_items(db) if items is None else list(items)
+    later = sorted((i for i in items if is_parked(i, now)), key=lambda i: (float(i["parked_until"]), i["id"]))
+    slots = upcoming_slots(db) if any(i["section"] == NEEDS for i in items) else {}
+    needs = sorted((i for i in items if i["section"] == NEEDS and not is_parked(i, now)), key=lambda i: rank(i, slots))
+    info = [i for i in items if i["section"] == INFO and not is_parked(i, now)]
+    return {"needs": needs, "info": info, "later": later, "entries": entries(needs)}
+
+
+def next_view(db, item_id: int, now: float | None = None) -> dict[str, Any]:
+    """Act-and-advance: the view to open once `item_id` leaves, read before it does. The rest of its group (one
+    member left is an entry of its own), else the entry after it, else the one before it; an info item's next info
+    item. {} is the default view."""
+    now = time.time() if now is None else now
+    st = panel_items(db, now)
+    ents = st["entries"]
+    for k, entry in enumerate(ents):
+        if any(i["id"] == int(item_id) for i in entry):
+            rest = [i for i in entry if i["id"] != int(item_id)]
+            nxt = rest if rest else (ents[k + 1] if k + 1 < len(ents) else ents[k - 1] if k > 0 else None)
+            if not nxt:
+                return {}
+            if len(nxt) > 1:
+                return {"group": group_ref(group_key(nxt[0])), "advanced": True}
+            return {"item": nxt[0]["id"], "advanced": True}
+    info = st["info"]
+    for k, item in enumerate(info):
+        if item["id"] == int(item_id):
+            nxt = info[k + 1] if k + 1 < len(info) else info[k - 1] if k > 0 else None
+            return {"item": nxt["id"], "advanced": True} if nxt else {}
+    return {}
+
+
+def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[dict[str, str]]]]:
+    """The panel as it stands (design note 2026-12-18, ruling 12-19): by default the top Needs-you entry open with its
+    own buttons, the other entries one line each under it, info and Later folded to a line each; or the info list,
+    the Later list, or one info item's page."""
+    now = time.time() if now is None else now
+    st = panel_items(db, now)
     state = view(db)
-    undo = undo_state(db, now)
-    needs = sum(1 for i in items if i["section"] == NEEDS)
-    info = len(items) - needs
-    head = header(needs, info, len(undo["ids"]) if undo else 0, checks(db))
-    if state.get("item"):
-        item = get(db, state["item"])
-        if item:
-            item = _named(db, item, {})
-            return _item_page(item, items, head, now, run_key, int(state.get("from") or 1),
-                              int(state.get("part") or 1))
-    return _list_page(items, head, int(state.get("page") or 1), undo, now, run_key)
+    checked = checks(db)
+    item_id = state.get("item")
+    if item_id:
+        item = get(db, int(item_id))
+        item = _named(db, item, {}) if item else None
+        if item and item["state"] == OPEN:
+            if is_parked(item, now):
+                return _later_page(st, now)
+            if item["section"] == INFO:
+                return _info_item(db, item, st, state, now, run_key)
+        elif item and not state.get("advanced"):
+            return _gone_page(item, run_key)
+        else:
+            item_id = None
+    if state.get("list") == "info" and st["info"]:
+        return _info_page(db, st, state, now)
+    if state.get("list") == "later" and st["later"]:
+        return _later_page(st, now)
+    return _needs_view(db, st, state, item_id, now, run_key, checked)
 
 
-def _list_page(items, head, page_no, undo, now, run_key):
-    # QF-200: Undo is its own batch's (nundo:<token>), Dismiss all info the info drawn here (nall:<token>)
-    batch = (undo.get("token") or bulk_token(undo["ids"])) if undo else ""
-    undoing = [{"text": "↩️ Undo", "callback_data": f"nundo:{batch}"}] if undo else []
-    if not items and "Checks incomplete" in head:   # QF-188: nothing is claimed until every condition was read
-        text = head + ("\n\nSome checks could not run yet, so this list may be missing something. They are tried "
-                       "again every 20 seconds.\n<i>New items arrive here; the ones that need you ring once.</i>")
-        return text, ([undoing] if undoing else [])
-    if not items:
-        text = head + "\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the ones that need you ring once.</i>"
-        return text, ([undoing] if undoing else [])
-    book = pages(items, now, run_key)
-    page_no = min(max(1, page_no), len(book))
-    shown = book[page_no - 1]
-    blocks = [head + (f"\n<i>Page {page_no} of {len(book)}</i>" if len(book) > 1 else "")]
-    section = None
-    for n, item in enumerate(shown):
-        entry = list_entry(n, item, now, run_key)
-        if item["section"] != section:
-            section = item["section"]
-            entry = ("<b>Needs you</b>" if section == NEEDS else "<b>Info</b>") + "\n" + entry
-        blocks.append(entry)
-    rows = [[{"text": CIRCLED[n], "callback_data": f"n:{item['id']}"} for n, item in enumerate(shown)]]
-    info = [i for i in items if i["section"] == INFO]
-    if undoing:
-        rows.append(undoing)
-    elif info:
-        rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(info)}"}])
-    pager = pager_row(page_no, len(book), lambda p: f"np:{p}")
+def _footer(db, st: dict[str, Any], now: float) -> tuple[list[str], list[dict[str, str]]]:
+    """The lines under the list and the panel's last row: the last action ("Dismissed <subject> · Undo", for
+    UNDO_SECONDS), info folded to "ℹ️ N info", parked items to "⏸ N later"; Undo, Info (N) and Later (N)."""
+    lines, row = [], []
+    bulk = undo_state(db, now)
+    if bulk:
+        lines.append(f"<i>Dismissed {len(bulk['ids'])} info · Undo</i>")
+        row.append({"text": "↩️ Undo info", "callback_data": f"nundo:{bulk.get('token') or bulk_token(bulk['ids'])}"})
+    said, undo = _last_line(db, now)
+    lines += [said] if said else []
+    row += [undo] if undo else []
+    stopped = _stopped(st)
+    if stopped:   # "Bot stopped" is info, yet the pin must say it: its line stays out of the fold
+        lines.append(_heading(stopped))
+    if st["info"]:
+        lines.append(f"ℹ️ {len(st['info'])} info")
+        row.append({"text": f"ℹ️ Info ({len(st['info'])})", "callback_data": "np:i1"})
+    if st["later"]:
+        lines.append(f"⏸ {len(st['later'])} later")
+        row.append({"text": f"⏸ Later ({len(st['later'])})", "callback_data": "np:l1"})
+    return lines, row
+
+
+def _last_line(db, now: float) -> tuple[str, dict[str, str] | None]:
+    """The last action's line ("Dismissed <subject> · Undo", or "<what was done> · <subject>") and its Undo button
+    (a single Dismiss or Later only), while it is shown."""
+    last = last_state(db, now)
+    if not last:
+        return "", None
+    name = clip(str(last.get("subject") or ""), 40)
+    said = f"{last['word']} {name} · Undo" if last.get("undo") else f"{last['word']} · {name}"
+    undo = {"text": "↩️ Undo", "callback_data": f"n:{int(last['id'])}:{UNDO_ONE}"} if last.get("undo") else None
+    return f"<i>{html.escape(said)}</i>", undo
+
+
+def _stopped(st: dict[str, Any]) -> dict[str, Any] | None:
+    """The open "Bot stopped" item (an info item that leaves only when the bot is back), or None."""
+    return next((i for i in st["info"] if i.get("dedupe_key") == SERVICE_KEY and i.get("title") == STOPPED_TITLE),
+                None)
+
+
+def _entry_callback(entry: Sequence[dict[str, Any]]) -> str:
+    return f"np:g{group_ref(group_key(entry[0]))}" if len(entry) > 1 else f"n:{entry[0]['id']}"
+
+
+def _item_rows(item: dict[str, Any], choose: Any = None, prefix: str = "") -> list[list[dict[str, str]]]:
+    """An item's own buttons: its actions (real verbs only, action_ref-bound), Dismiss (not on a condition, which
+    resolves itself) and Later (a Needs-you item); while its Later asks how long, the choices and ← Back."""
+    from .telegram_ui import label
+    ref = f"n:{item['id']}"
+    if choose is not None and int(choose) == int(item["id"]):
+        verbs = [{"text": label(prefix + text), "callback_data": f"{ref}:{code}"}
+                 for code, (text, _) in LATER_CHOICES.items()] + [{"text": label(prefix + "← Back"),
+                                                                    "callback_data": ref}]
+    else:
+        verbs = [{"text": label(prefix + action_label(a)), "callback_data": f"{ref}:{action_ref(a)}"}
+                 for a in item["actions"]]
+        if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):
+            verbs.append({"text": prefix + "Dismiss", "callback_data": f"{ref}:{DISMISS}"})
+        if item["section"] == NEEDS:
+            verbs.append({"text": prefix + "Later", "callback_data": f"{ref}:{LATER}"})
+    width = -(-len(verbs) // -(-len(verbs) // 3)) if verbs else 3   # at most 3 a row, the rows as even as they go
+    return [verbs[k:k + width] for k in range(0, len(verbs), width)]
+
+
+def _open_item(item: dict[str, Any], part: int, now: float, run_key) -> tuple[str, int, int]:
+    """The open item's lines under its heading: why its last action was not done, the part counter, its body (at
+    most OPEN_LINES lines on a phone open; the rest folded and paged), its earlier occurrences and its time."""
+    refused = f"⚠️ <i>Not done: {html.escape(item['note'])}</i>" if item.get("note") else ""
+    body, count = _item_body(item.get("body", ""), part, OPEN_LINES)
+    part = min(max(1, part), count)
+    shown = f"<i>Part {part} of {count}</i>" if count > 1 else ""
+    return "\n".join(x for x in (refused, shown, body, members_text(item, now), _meta(item, now)) if x), part, count
+
+
+def _steps(item: dict[str, Any], part: int, count: int) -> list[dict[str, str]]:
+    """A long body's parts (QF-216): the whole saved text is reachable, one part a view, in place."""
+    return [{"text": text, "callback_data": f"n:{item['id']}:{PART}{to}"}
+            for text, to, offered in ((f"◀ Part {part - 1}", part - 1, part > 1),
+                                      (f"Part {part + 1} ▶", part + 1, part < count)) if offered]
+
+
+def _needs_view(db, st, state, item_id, now, run_key, checked):
+    """The default view: the open entry first (its heading is the message's first line, so the pin strip leads with
+    it), the count line, its body and buttons; then Also waiting, one line and one number button per other entry
+    (◀ ▶ past ARROWS_PAST entries); then the last action, info and Later, folded."""
+    lines, tail = _footer(db, st, now)
+    ents = st["entries"]
+    if not ents:
+        return _quiet(st, lines, tail, checked)
+    at = 0
+    if state.get("group") and not (state.get("alone") and item_id):
+        at = next((k for k, e in enumerate(ents) if len(e) > 1 and group_ref(group_key(e[0])) == state["group"]), 0)
+    elif item_id:
+        at = next((k for k, e in enumerate(ents) if any(i["id"] == int(item_id) for i in e)), 0)
+    entry, choose = ents[at], state.get("choose")
+    head = needs_header(len(ents), at + 1, checked)
+    back = []
+    if len(entry) > 1 and state.get("alone") and item_id:   # one member of a group, by itself
+        entry = [i for i in entry if i["id"] == int(item_id)] or entry
+        back = [{"text": "← Group", "callback_data": f"np:g{group_ref(group_key(entry[0]))}"}]
+    if len(entry) > 1:
+        first = entry[0]
+        lead = (html.escape(first["emoji"]) + " ") if first.get("emoji") else ""
+        count_ = f" · {len(entry)} items"
+        name = str(first.get("subject") or "")   # the pin strip's line: a subject is capped as a heading is
+        name = words_within(name, lambda t: tg_len(lead + t + count_) <= HEADING_ROOM) or clip(name, HEADING_ROOM)
+        top = f"{lead}<b>{html.escape(name)}</b>{count_}\n{head}"
+        blocks, rows = [], []
+        for m, member in enumerate(entry[:len(CIRCLED)]):
+            short = clip(lines_of(member.get("body", "")), PHONE_COLS * 2)
+            note_ = f"⚠️ <i>Not done: {html.escape(member['note'])}</i>" if member.get("note") else ""
+            heading = _heading({**member, "subject": "", "run_id": None, "place": ""}, run_key)
+            blocks.append("\n".join(x for x in (f"{CIRCLED[m]} {heading}", note_, html.escape(short)) if x))
+            rows += _item_rows(member, choose, CIRCLED[m] + " ")
+        # each member's whole text (a group shows two lines of each): opened by itself, its parts with it
+        rows.append([{"text": f"{CIRCLED[m]} Open", "callback_data": f"n:{member['id']}:{OPEN_ONE}"}
+                     for m, member in enumerate(entry[:len(CIRCLED)])])
+        parts = [top, "\n".join(blocks)]
+    else:
+        item = entry[0]
+        block, part, count = _open_item(item, int(state.get("part") or 1) if item_id else 1, now, run_key)
+        parts = [_heading(item, run_key) + "\n" + head, block]   # the pin strip's line: a capped heading
+        steps = _steps(item, part, count)
+        rows = _item_rows(item, choose) + ([steps] if steps else []) + ([back] if back else [])
+    others = [(k + 1, e) for k, e in enumerate(ents) if k != at]
+    last = max(1, -(-len(others) // LIST_ROOM))
+    page = min(max(1, int(state.get("page") or 1)), last)
+    shown = others[(page - 1) * LIST_ROOM:page * LIST_ROOM]
+    if shown:
+        parts.append("<b>Also waiting</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n"
+                     + "\n".join(entry_line(n, e) for n, e in shown))
+        rows.append([{"text": str(n), "callback_data": _entry_callback(e)} for n, e in shown])
+    if len(ents) > ARROWS_PAST:
+        pager = arrows(page, last, lambda p: f"np:{p}")
+        if pager:
+            rows.append(pager)
+    if lines:
+        parts.append("\n".join(lines))
+    if tail:
+        rows.append(tail)
+    return "\n\n".join(parts), rows
+
+
+def _quiet(st, lines, tail, checked):
+    """Nothing needs you: the count line, then info and Later folded; with nothing at all, what happens next. QF-188:
+    nothing is claimed until every condition was read."""
+    if not st["info"] and not st["later"] and not lines:
+        if checked != "ok":
+            return ("🔔 <b>Checks incomplete</b>\n\nSome checks could not run yet, so this list may be missing "
+                    "something. They are tried again every 20 seconds.\n<i>New items arrive here; the ones that need "
+                    "you ring once.</i>"), ([tail] if tail else [])
+        return ("🔔 <b>All clear</b>\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the "
+                "ones that need you ring once.</i>"), ([tail] if tail else [])
+    stopped = _stopped(st)
+    if stopped:   # the pin strip leads with it when nothing needs you
+        lines = [ln for ln in lines if ln != _heading(stopped)]
+    lead = (_heading(stopped) + "\n") if stopped else ""
+    return lead + needs_header(0, 0, checked) + ("\n\n" + "\n".join(lines) if lines else ""), ([tail] if tail else [])
+
+
+def _number_rows(numbered: Sequence[tuple[int, str]], label_of=str) -> list[list[dict[str, str]]]:
+    buttons = [{"text": label_of(n), "callback_data": cb} for n, cb in numbered]
+    return [buttons[k:k + 5] for k in range(0, len(buttons), 5)]
+
+
+def _info_page(db, st, state, now):
+    """The info list (point 8): one line and one number each, INFO_ROOM a page, Dismiss all info here (no longer on
+    the top level), ← Back to the default view."""
+    info = st["info"]
+    last = max(1, -(-len(info) // INFO_ROOM))
+    page = min(max(1, int(state.get("page") or 1)), last)
+    start = (page - 1) * INFO_ROOM
+    shown = list(enumerate(info[start:start + INFO_ROOM], start + 1))
+    text = (f"ℹ️ <b>{len(info)} info</b>" + (f" · {page} of {last}" if last > 1 else "") + "\n\n"
+            + "\n".join(entry_line(n, [i]) for n, i in shown))
+    rows = _number_rows([(n, f"n:{i['id']}") for n, i in shown])
+    pager = arrows(page, last, lambda p: f"np:i{p}")
     if pager:
         rows.append(pager)
-    return "\n\n".join(blocks), rows
+    rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(info)}"},
+                 {"text": "← Back", "callback_data": "np:1"}])
+    return text, rows
+
+
+def _info_item(db, item, st, state, now, run_key):
+    """One info item's page (QF-153's item page, opened from the info list): its heading first (no position line:
+    QF-153, operator 2026-12-03), its body and buttons, the last action's line (an info item dismissed before it),
+    then ◀ · ← Info · ▶ through the info list."""
+    info = st["info"]
+    k = next((n for n, i in enumerate(info) if i["id"] == item["id"]), 0)
+    block, part, count = _open_item(item, int(state.get("part") or 1), now, run_key)
+    said, undo = _last_line(db, now)
+    text = (_heading(item, run_key, NOTE_LIMIT) + "\n\n" + block
+            + (f"\n\n{said}" if said else ""))
+    steps = _steps(item, part, count)
+    nav = [{"text": "← Info", "callback_data": f"np:i{k // INFO_ROOM + 1}"}]
+    if k > 0:
+        nav.insert(0, {"text": "◀", "callback_data": f"n:{info[k - 1]['id']}"})
+    if k + 1 < len(info):
+        nav.append({"text": "▶", "callback_data": f"n:{info[k + 1]['id']}"})
+    return text, _item_rows(item) + ([steps] if steps else []) + [nav + ([undo] if undo else [])]
+
+
+def _later_page(st, now):
+    """The Later list (point 6): each parked item, when it comes back by itself, and ↩️ to bring it back now."""
+    from .local_time import show
+    later = st["later"]
+    lines = []
+    for n, item in enumerate(later, 1):
+        until = float(item["parked_until"])
+        back = "until it changes" if until >= FOREVER else f"until {show(until, '%a %H:%M')} or a change"
+        lines.append(entry_line(n, [item]) + f"\n<i>   {html.escape(back)}</i>")
+    text = (f"⏸ <b>{len(later)} later</b>\n<i>Each comes back by itself when what it says changes, or at its "
+            "time.</i>\n\n" + "\n".join(lines))
+    rows = _number_rows([(n, f"n:{i['id']}:{BRING_BACK}") for n, i in enumerate(later, 1)], lambda n: f"↩️ {n}")
+    return text, rows + [[{"text": "← Back", "callback_data": "np:1"}]]
+
+
+def _gone_page(item, run_key):
+    """An item opened from the panel that left meanwhile (its time, a Dismiss elsewhere), said as what happened."""
+    mark = "🗒️" if item["state"] == EXPIRED else "✅"
+    gone = GONE_WORDS.get(item["state"], GONE_WORDS[""])
+    back = "np:i1" if item["section"] == INFO else "np:1"
+    return _heading(item, run_key) + f"\n{mark} {gone}", [[{"text": "← Back", "callback_data": back}]]
 
 
 def members_text(item: dict[str, Any], now: float) -> str:
@@ -1134,17 +1609,20 @@ def _linked(body: str) -> str:
     return " ".join("".join(out).split()) + ("</a>" if open_ else "")   # one line, as telegram_ui.quote
 
 
-def _item_body(body: str, part: int = 1) -> tuple[str, int]:
+def _item_body(body: str, part: int = 1, open_lines: int | None = None) -> tuple[str, int]:
     """An item page's text and the number of parts it has: a short body as it is; a long one as its first lines,
     then the rest in one folded quote with its links kept (the whole when its first line is too long to show whole
     above it; never nested: a body with its own quote is kept as it is). Nothing is cut (QF-216: a 5,118-character
     notice lost its failure reason past a 1,200-character quote): a body longer than BODY_ROOM is shown in parts,
-    `part` (from 1) being the one shown."""
+    `part` (from 1) being the one shown. With `open_lines` (the panel's open item: grill 1) the measure is a phone's
+    lines: a body within them shows whole, a longer one opens on what fits above the folded quote's own lines."""
     from .telegram_pages import shown_len, split
     body = (body or "").strip()
     if not body:
         return "", 1
-    if tg_len(body) <= PLAIN_BODY or "<blockquote" in body:
+    short = phone_lines(body) <= open_lines if open_lines else tg_len(body) <= PLAIN_BODY
+    room = max(PHONE_COLS, (open_lines - FOLDED_LINES) * PHONE_COLS) if open_lines else LINES_LIMIT
+    if short or "<blockquote" in body:
         chunks = split(body, BODY_ROOM)
         return chunks[min(max(1, part), len(chunks)) - 1], len(chunks)
     # UI-01h: the opening is said once. The lines shown whole above the quote are not quoted again (a blocked
@@ -1154,13 +1632,13 @@ def _item_body(body: str, part: int = 1) -> tuple[str, int]:
     raw = [plain(ln) for ln in lines]
     shown = 0
     for n in (2, 1):
-        if len(raw) > n and len(" ".join(" ".join(ln.strip(" •") for ln in raw[:n]).split())) <= LINES_LIMIT:
+        if len(raw) > n and len(" ".join(" ".join(ln.strip(" •") for ln in raw[:n]).split())) <= room:
             shown = n
             break
     if not shown:
-        opening, rest = html.escape(lines_of(body)), _linked(body)
+        opening, rest = html.escape(clip(lines_of(body), room)), _linked(body)
     else:
-        opening = html.escape(clip(" ".join(ln.strip(" •") for ln in raw[:shown]), LINES_LIMIT))
+        opening = html.escape(clip(" ".join(ln.strip(" •") for ln in raw[:shown]), room))
         rest = _linked("\n".join(lines[shown:]))
     chunks = split(rest, BODY_ROOM - shown_len(opening) - 1)
     part = min(max(1, part), len(chunks))
@@ -1198,51 +1676,6 @@ def action_label(action: dict[str, str]) -> str:
     return bare[:1].upper() + bare[1:] if bare else text
 
 
-def _item_page(item, items, head, now, run_key, came_from, part=1):
-    open_ = item["state"] == OPEN
-    back = [{"text": "← Back to list", "callback_data": f"np:{came_from}"}]
-    if not open_:   # an item that left by its time while its page was open is said as what happened
-        mark = "🗒️" if item["state"] == EXPIRED else "✅"
-        gone = GONE_WORDS.get(item["state"], GONE_WORDS[""])
-        return head + "\n\n" + _heading(item, run_key) + f"\n{mark} {gone}", [back]
-    # QF-153 (operator 2026-12-03): no "Needs you · N of M" line under the header. It read as a second count and
-    # nothing on the page acted on it; the pin strip now reads "🔔 2 need you · ⛔ Blocked at the release gate…".
-    # The reason an action was not done comes first, under the title (QF-216): a long body never pushes it out.
-    refused = f"⚠️ <i>Not done: {html.escape(item['note'])}</i>" if item.get("note") else ""
-    body, count = _item_body(item.get("body", ""), part)
-    part = min(max(1, part), count)
-    shown = f"<i>Part {part} of {count}</i>" if count > 1 else ""
-    parts = [head, "\n".join(x for x in (_heading(item, run_key, NOTE_LIMIT), refused, shown, body,
-                                         members_text(item, now), _meta(item, now)) if x)]
-    from .telegram_ui import label
-    verbs = [{"text": label(action_label(a)), "callback_data": f"n:{item['id']}:{action_ref(a)}"}
-             for a in item["actions"]]
-    if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):   # a condition resolves itself: no Dismiss
-        verbs.append({"text": "Dismiss", "callback_data": f"n:{item['id']}:{DISMISS}"})
-    rows = [verbs[k:k + 3] for k in range(0, len(verbs), 3)]
-    # A long body's parts (QF-216): the whole saved text is reachable, one part a page, in place.
-    steps = [{"text": text, "callback_data": f"n:{item['id']}:{PART}{to}"}
-             for text, to, offered in ((f"◀ Part {part - 1}", part - 1, part > 1),
-                                       (f"Part {part + 1} ▶", part + 1, part < count)) if offered]
-    return "\n\n".join(parts), rows + ([steps] if steps else []) + [_item_nav(item, items, now, run_key, came_from)]
-
-
 def part_of(verb: str) -> int | None:
     """The part a long item's step button opens (n:<id>:p<k>), or None for any other verb."""
     return int(verb[len(PART):]) if verb.startswith(PART) and verb[len(PART):].isdigit() else None
-
-
-def _item_nav(item, items, now, run_key, came_from) -> list[dict[str, str]]:
-    """An open item page's last row (QF-153): ◀ · ← Back to list · ▶. The arrows step through the list's order
-    (Needs you newest first, then Info newest first, across the sections) and appear only where they lead
-    somewhere (design §6.1); an item has no ⏮/⏭. A step is the list's own "n:<item>" tap, so a neighbour that
-    closed before the tap gets the closed-item page. Back opens the list page that holds the item shown."""
-    where = next((k for k, i in enumerate(items) if i["id"] == item["id"]), None)
-    row = [{"text": "← Back to list", "callback_data": f"np:{page_of(items, item['id'], now, run_key) or came_from}"}]
-    if where is None:
-        return row
-    if where > 0:
-        row.insert(0, {"text": "◀", "callback_data": f"n:{items[where - 1]['id']}"})
-    if where < len(items) - 1:
-        row.append({"text": "▶", "callback_data": f"n:{items[where + 1]['id']}"})
-    return row

@@ -93,7 +93,7 @@ def test_qf188_a_failed_first_scan_says_checks_incomplete_never_all_clear(db, tm
     text = pin(bot, chat)
     assert "All clear" not in text and "Nothing needs you, and there is nothing new" not in text
     # an empty panel says "Checks incomplete"; one with another condition (photo sets) says it beside the counts
-    assert text.startswith("🔔 Checks incomplete") or text.splitlines()[0].endswith("· checks incomplete")
+    assert text.startswith("🔔 Checks incomplete") or text.splitlines()[1].endswith("· checks incomplete")
     assert notes().checks(db) == "failed"
     broken["now"] = False   # the read works again: the next round lists the review and the header claims no gap
     text = pin(bot, chat)
@@ -171,14 +171,17 @@ def test_qf188_an_unchanged_condition_still_writes_nothing(db, tmp_path):
     assert notes().revision(db) == rev
 
 
-def test_qf188_the_header_rule():
+def test_qf188_the_header_rule(db):
     n = notes()
-    assert n.header(0, 0, checked="") == "🔔 <b>Checks incomplete</b>"
-    assert n.header(0, 0, checked="failed") == "🔔 <b>Checks incomplete</b>"
-    assert n.header(0, 0, checked="ok") == "🔔 <b>All clear</b>"
-    assert n.header(2, 0, checked="failed") == "🔔 <b>2 need you</b> · checks incomplete"
-    assert n.header(2, 1, checked="") == "🔔 <b>2 need you</b> · 1 info"
-    assert json.dumps(n.header(0, 3)) == json.dumps("🔔 Nothing needs you · 3 info")
+    assert n.render(db)[0].startswith("🔔 <b>Checks incomplete</b>")          # no scan finished yet
+    n.set_checks(db, False)
+    assert n.render(db)[0].startswith("🔔 <b>Checks incomplete</b>")
+    n.set_checks(db, True)
+    assert n.render(db)[0].startswith("🔔 <b>All clear</b>")
+    assert n.needs_header(2, 1, checked="failed") == "🔔 <b>2 need you</b> · 1 of 2 · checks incomplete"
+    assert n.needs_header(2, 1, checked="") == "🔔 <b>2 need you</b> · 1 of 2"
+    n.post(db, n.INFO, "i", "Info", "x")
+    assert json.dumps(n.plain(n.render(db)[0])) == json.dumps("🔔 Nothing needs you\n\nℹ️ 1 info")
 
 
 # ------------------------------------------------------------------ QF-185
@@ -290,6 +293,13 @@ def shown_buttons(bot, fake):
         "inline_keyboard", []) for b in row}
 
 
+def info_page(bot, fake):
+    """The info list's buttons (Dismiss all info lives there since the phone layout, 2026-12-19), opened by its
+    Info (N) button through the bot's real dispatch."""
+    press(bot, fake, "np:i1")
+    return shown_buttons(bot, fake)
+
+
 TAP = iter(range(1, 10_000))
 
 
@@ -321,10 +331,10 @@ def test_qf200_a_replayed_dismiss_all_never_touches_a_later_arrival_and_undo_res
     n = notes()
     bot, fake = panel_bot(db, monkeypatch)
     a = n.post(db, n.INFO, "info-a", "Info A", "first")["id"]
-    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    dismiss = info_page(bot, fake)["Dismiss all info"]
     assert dismiss.startswith("nall:") and len(dismiss.encode()) <= 64
     assert "1 info dismissed" in press(bot, fake, dismiss)
-    undo = shown_buttons(bot, fake)["↩️ Undo"]
+    undo = shown_buttons(bot, fake)["↩️ Undo info"]
     assert undo.startswith("nundo:") and len(undo.encode()) <= 64
     b = n.post(db, n.INFO, "info-b", "Info B", "arrived after")["id"]
     assert press(bot, fake, dismiss) == "That dismissal was already handled."      # the replay
@@ -339,7 +349,7 @@ def test_qf200_a_dismiss_all_drawn_before_an_arrival_dismisses_nothing(db, monke
     n = notes()
     bot, fake = panel_bot(db, monkeypatch)
     a = n.post(db, n.INFO, "info-a", "Info A", "shown")["id"]
-    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    dismiss = info_page(bot, fake)["Dismiss all info"]
     b = n.post(db, n.INFO, "info-b", "Info B", "not yet drawn")["id"]   # arrives before the panel is redrawn
     assert press(bot, fake, dismiss).startswith("The list changed since it was drawn: nothing was dismissed")
     assert state_of(db, a) == "open" and state_of(db, b) == "open"
@@ -351,8 +361,8 @@ def test_qf200_an_undo_for_an_earlier_dismissal_restores_nothing(db, monkeypatch
     n = notes()
     bot, fake = panel_bot(db, monkeypatch)
     a = n.post(db, n.INFO, "info-a", "Info A", "first")["id"]
-    press(bot, fake, shown_buttons(bot, fake)["Dismiss all info"])
-    first_undo = shown_buttons(bot, fake)["↩️ Undo"]
+    press(bot, fake, info_page(bot, fake)["Dismiss all info"])
+    first_undo = shown_buttons(bot, fake)["↩️ Undo info"]
     b = n.post(db, n.INFO, "info-b", "Info B", "second")["id"]
     from src import control
     control.notices_screen(db, "clear")   # /alerts clear while the first Undo is still live: a second batch
@@ -366,8 +376,8 @@ def test_qf200_undo_never_puts_an_old_approved_beside_posted(db, monkeypatch):
     bot, fake = panel_bot(db, monkeypatch)
     old = n.post(db, n.INFO, "posted:r1", "Approved", "Posts Mon 18:00.\nUndo until 17:45.", subject="Petra",
                  actions=[{"text": "Undo approval", "callback_data": "rvua:r1"}], run="r1")["id"]
-    press(bot, fake, shown_buttons(bot, fake)["Dismiss all info"])
-    undo = shown_buttons(bot, fake)["↩️ Undo"]
+    press(bot, fake, info_page(bot, fake)["Dismiss all info"])
+    undo = shown_buttons(bot, fake)["↩️ Undo info"]
     new = n.post(db, n.INFO, "posted:r1", "Published", "Facebook and Instagram.", subject="Petra", run="r1")["id"]
     assert new != old
     toast = press(bot, fake, undo)
@@ -443,11 +453,11 @@ def test_qf200_r2_an_item_written_again_in_place_since_drawing_is_not_dismissed_
     n = notes()
     bot, fake = panel_bot(db, monkeypatch)
     item = n.post(db, n.INFO, "photos-skipped", "Topics skipped", "• Topic 1: no usable photo", now=1_000.0)["id"]
-    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    dismiss = info_page(bot, fake)["Dismiss all info"]
     again = n.post(db, n.INFO, "photos-skipped", "Topics skipped", "• Topic 2: no usable photo", now=2_000.0)["id"]
     assert again == item and int(n.get(db, item)["count"]) == 2     # a later occurrence folded into the open item
     assert press(bot, fake, dismiss).startswith("The list changed since it was drawn: nothing was dismissed")
     assert state_of(db, item) == "open"
-    fresh = shown_buttons(bot, fake)["Dismiss all info"]             # the redrawn button covers what is shown now
+    fresh = info_page(bot, fake)["Dismiss all info"]             # the redrawn button covers what is shown now
     assert fresh != dismiss and "1 info dismissed" in press(bot, fake, fresh)
     assert state_of(db, item) == "dismissed"

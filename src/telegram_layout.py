@@ -494,8 +494,9 @@ class Layout:
 
     def draw_notifications(self, now: float | None = None, force: bool = False) -> bool:
         """Edits the panel to its current content: debounced 2 s after a write, at most one edit every 3 s, and
-        not at all while Telegram holds edits (429). Back to list page 1 after 2 minutes without a tap, or at once
-        when a Needs-you item arrives while a list page is shown (an open item page is not moved)."""
+        not at all while Telegram holds edits (429). Back to the default view (the top entry open) after 2 minutes
+        without a tap, or at once when a Needs-you item arrives while a list is shown (an item opened is not moved).
+        An edit never rings (editMessageText has no notification)."""
         now = self.clock() if now is None else now
         mid = slot_message(self.db, NOTIFICATIONS)
         if not mid or now < self._held_until:
@@ -504,15 +505,15 @@ class Layout:
         if rev != self._rev_seen:
             self._rev_seen, self._rev_since = rev, now
         state = notes.view(self.db)
-        page, item = int(state.get("page") or 1), state.get("item")
-        needs = sum(1 for i in notes.open_items(self.db) if i["section"] == notes.NEEDS)
+        needs = notes.needs_count(self.db, now)
         seen = int(self.db.get_setting(notes.SEEN_NEEDS_KEY) or 0)
         if needs != seen:
             self.db.set_setting(notes.SEEN_NEEDS_KEY, str(needs))
-            if needs > seen and not item and page != 1:
-                notes.set_view(self.db, 1, None, 1, float(state.get("tapped") or now))
-        if (page != 1 or item) and now - float(state.get("tapped") or 0) >= notes.RETURN_SECONDS:
-            notes.set_view(self.db, 1, None, 1, now)
+            if needs > seen and not state.get("item") and not state.get("group") and not notes.is_home(state):
+                notes.set_view(self.db, tapped=float(state.get("tapped") or now))
+                state = notes.view(self.db)
+        if not notes.is_home(state) and now - float(state.get("tapped") or 0) >= notes.RETURN_SECONDS:
+            notes.set_view(self.db, tapped=now)
         if not force and (now - self._rev_since < DEBOUNCE_SECONDS or now - self._last_edit < EDIT_GAP_SECONDS):
             return False   # still settling (ten writes in a second are one edit), or edited a moment ago
         text, rows = notes.render(self.db, now, self._run_key)
@@ -564,7 +565,7 @@ class Layout:
         waiting = notes.pending_pushes(self.db)
         if not waiting or now - float(self.db.get_setting(LAST_ALERT_KEY) or 0) < ALERT_GAP_SECONDS:
             return None
-        text = alert_text(waiting, sum(1 for i in notes.open_items(self.db) if i["section"] == notes.NEEDS))
+        text = alert_text(waiting, notes.needs_count(self.db, now))
         try:
             result = self.bot._api("sendMessage", data={"chat_id": self.bot.chat_id, "text": text,
                                                         "disable_web_page_preview": "true"})

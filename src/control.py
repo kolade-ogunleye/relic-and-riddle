@@ -3414,7 +3414,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     notes.note(db, item["id"], " ".join(notes.plain(str(reply)).split()))
                 shown = notes.view(db)
                 if shown.get("item") and (notes.get(db, int(shown["item"])) or {}).get("state") != notes.OPEN:
-                    notes.set_view(db, int(shown.get("from") or 1))   # its page is gone with it: back on the list
+                    notes.set_view(db)   # its view is gone with it: the panel's default view (the top entry)
             return reply
         from . import fb_text_post
         if command in fb_text_post.COMMANDS:   # a Facebook text post or photo card: its card and decisions (QF-151)
@@ -5174,10 +5174,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not p:
                 return "That proposal no longer exists."
             text, buttons = improve.card(p)
-            if send_message:
+            buttons = buttons + [[{"text": "← Improvements", "callback_data": "cimprove:"}, HOME]]
+            if send_message:   # in the panel it was tapped in (telegram_bot.PANEL_ACTIONS), never a message of its own
                 send_message(text, buttons)
                 return ""
-            return text
+            return text, buttons
         if command in ("impok", "impno", "imprev"):
             from . import improve
             pid = args.strip()

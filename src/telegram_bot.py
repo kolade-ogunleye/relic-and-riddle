@@ -81,7 +81,11 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
+PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+                 "impinfo"}   # a proposal's card opens in the panel it was tapped in, never as a message (2026-12-19)
+# An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
+# as an item's action answers, so no receipt is left in the chat.
+PROPOSAL_DECISIONS = {"impok", "impno", "imprev"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
@@ -4588,7 +4592,8 @@ class TelegramApprovalBot:
     def notify(self, text: str, buttons: Optional[list] = None, transient: Optional[bool] = None, ttl_minutes: Optional[int] = None,
                record_alert: bool = True, silent: bool = False, group: Optional[str] = None,
                section: str | None = None, key: str | None = None, subject: str | None = None,
-               run: str | None = None, replace: bool = False, actions: list | None = None) -> bool:
+               run: str | None = None, replace: bool = False, actions: list | None = None,
+               due: float | None = None) -> bool:
         """Sends an operational message (HTML), optionally with inline buttons (single or multi-row).
         Never raises: alerts must not break a run. `actions` are the clean chat's item-page buttons for a notice
         that had none of its own (design §10.2); the earlier chat ignores them, as it did before.
@@ -4618,7 +4623,7 @@ class TelegramApprovalBot:
             # The clean chat (UI-01): a sender's notice is an item of the pinned notifications panel, never a
             # message of its own. Only the screens a command draws (studio, unrecorded) still send here.
             return self._post_notice(text, buttons, group, section, key, subject, run, replace, record_alert,
-                                     actions)
+                                     actions, due)
         if not self.is_configured():
             log.info("Notification (Telegram not configured): %s", text)
             if record_alert and hasattr(self.db, "record_alert"):
@@ -4674,10 +4679,11 @@ class TelegramApprovalBot:
 
     def _post_notice(self, text: str, buttons: list | None, group: str | None, section: str | None,
                      key: str | None, subject: str | None, run: str | None, replace: bool,
-                     record_alert: bool, extra: list | None = None) -> bool:
+                     record_alert: bool, extra: list | None = None, due: float | None = None) -> bool:
         """A sender's message as a notifications-panel item (design §8): Needs you for group "needs" (or a
         notice with actions to take), info for the run log and info groups. Its buttons become the item page's
-        actions, its links lines of the body. Returns True, never a message id: nothing was sent."""
+        actions, its links lines of the body; `due`, its deadline, orders Needs you. Returns True, never a message
+        id: nothing was sent."""
         from . import notifications as notes
         text = _MASKER.mask(text)
         emoji, title, parsed_subject, body = notes.parse(text)
@@ -4692,7 +4698,7 @@ class TelegramApprovalBot:
                        else notes.NEEDS if actions else notes.INFO)
         try:
             notes.post(self.db, section, key or "", title, body, emoji=emoji, subject=subject or "",
-                       actions=actions, run=run, replace=replace)
+                       actions=actions, run=run, replace=replace, due_at=due)
         except Exception as e:  # noqa: BLE001 - alerts must not break a run
             log.warning("Could not record the notice %r: %s", title, e)
             return False
@@ -4957,23 +4963,24 @@ class TelegramApprovalBot:
             layout.release()
 
     def _notifications_tap(self, cq: dict[str, Any], command_handler) -> None:
-        """A tap on the notifications panel (n:<item>[:<verb>], np:<page>, nall, nundo). It acts in place with a
-        toast, or opens a dashboard screen in the dashboard; it never sends a message."""
+        """A tap on the notifications panel (n:<item>[:<verb>], np:<page|i…|l…|g…>, nall, nundo). It acts in place
+        with a toast, or opens a dashboard screen in the dashboard; it never sends a message. Every verb names its
+        item (n:<id>:<verb>), so a tap never acts on another item than the one drawn. Acting on an item opens the next
+        one in place (act-and-advance, ruling 2026-12-19), with a line saying what was done."""
         from . import notifications as notes
         data = cq.get("data", "")
         action, _, rest = data.partition(":")
         state = notes.view(self.db)
-        came_from = int(state.get("from") or 1) if state.get("item") else int(state.get("page") or 1)
         answer = ""
         dispatch = None
         acting = None
         if action == "np":
-            notes.set_view(self.db, int(rest) if rest.isdigit() else 1)
+            notes.open_list(self.db, rest, state)
         elif action == "nall":
             # QF-200: the button names the info it was drawn over (nall:<token>); one drawn before carries none and
             # is a list that changed. A replay never dismisses an item that arrived since.
             ids = notes.dismiss_all_info(self.db, token=rest)
-            notes.set_view(self.db, 1)
+            notes.set_view(self.db)
             if ids is None:
                 applied = bool(rest) and rest == self.db.get_setting(notes.BULK_DONE_KEY)
                 answer = ("That dismissal was already handled." if applied
@@ -4994,38 +5001,61 @@ class TelegramApprovalBot:
                           "Restored" if back == batch else
                           f"Restored {back} of {batch}: the others were replaced since, or the panel is full "
                           "(📊 Status › 🗒️ Notices keeps them)")
-            notes.set_view(self.db, 1)
+            notes.set_view(self.db, kind="info")
         elif action == "n":
             ref, _, verb = rest.partition(":")
             item = notes.get(self.db, int(ref)) if ref.isdigit() else None
+            group = str(state.get("group") or "")
+            alone = bool(state.get("alone"))
             if not item:
                 answer = "That item has gone."
-                notes.set_view(self.db, 1)
-            elif not verb:   # from the list, or a ◀/▶ step (QF-153): the page that holds the item is where it returns
-                home = self._item_home(item["id"], came_from)
-                notes.set_view(self.db, home, item["id"], home)
+                notes.set_view(self.db)
+            elif not verb:   # a number, a ◀/▶ step, or ← Back from Later's choices: that item, open in place
+                notes.set_view(self.db, int(state.get("page") or 1) if not state.get("list") else 1, item["id"])
+            elif verb == notes.OPEN_ONE:   # a group's member by itself: its whole text, parts and ← Group
+                notes.set_view(self.db, 1, item["id"], group=notes.group_ref(notes.group_key(item)), alone=True)
+            elif verb == notes.UNDO_ONE:   # the last single Dismiss or Later, undone (its item, by id)
+                answer = notes.undo_one(self.db, item["id"])
+                notes.set_view(self.db, 1, item["id"])
             elif item["state"] != notes.OPEN:
                 # UI-01g: the toast says what the item's page says (an info item that left by its time moved to
                 # Notices; it was not "dealt with")
                 answer = notes.GONE_WORDS.get(item["state"], notes.GONE_WORDS[""])
-                notes.set_view(self.db, came_from, item["id"], came_from)
-            elif verb == notes.DISMISS:   # QF-153: back to the page that holds the item now, not when it opened
-                home = self._item_home(item["id"], came_from)
+                notes.set_view(self.db, 1, item["id"])
+            elif verb == notes.DISMISS:
+                after = notes.next_view(self.db, item["id"])
                 notes.close(self.db, item["id"], notes.DISMISSED)
-                notes.set_view(self.db, home)
+                notes.set_last(self.db, item, "Dismissed", notes.DISMISS)
+                notes.set_view(self.db, **after)
                 answer = "Dismissed"
+            elif verb == notes.LATER:   # how long: a day, a week, or until what it says changes
+                notes.set_view(self.db, 1, item["id"], group=group, choose=item["id"], alone=alone)
+            elif verb in notes.LATER_CHOICES:
+                text, seconds = notes.LATER_CHOICES[verb]
+                if item["section"] != notes.NEEDS:
+                    answer = "Only an item that needs you waits for later."
+                    notes.set_view(self.db, 1, item["id"])
+                else:
+                    after = notes.next_view(self.db, item["id"])
+                    notes.park(self.db, item["id"], seconds)
+                    notes.set_last(self.db, item, "Parked", notes.LATER)
+                    notes.set_view(self.db, **after)
+                    answer = f"Later: {text[:1].lower() + text[1:]}"
+            elif verb == notes.BRING_BACK:
+                answer = "Back in Needs you" if notes.unpark(self.db, item["id"]) else "It is already back."
+                notes.set_view(self.db, 1, item["id"])
             elif notes.part_of(verb):   # another part of a long body (QF-216), in place
-                notes.set_view(self.db, came_from, item["id"], came_from, part=notes.part_of(verb))
+                notes.set_view(self.db, 1, item["id"], part=notes.part_of(verb), group=group, alone=alone)
             elif notes.find_action(item, verb):
                 dispatch = notes.find_action(item, verb)["callback_data"]
-                if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item page stays
-                    notes.set_view(self.db, came_from, item["id"], came_from)
+                if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item stays open
+                    notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
                 else:   # an action: the item closes only once it is done (_act_on_item)
                     acting = item
             else:
                 answer = "That button is no longer offered."
         if acting is not None:
-            self._act_on_item(cq, acting, dispatch, command_handler, came_from)
+            self._act_on_item(cq, acting, dispatch, command_handler, str(state.get("group") or ""))
             return
         if dispatch is None:
             self._answer_callback(cq["id"], answer)
@@ -5036,23 +5066,16 @@ class TelegramApprovalBot:
         if dispatch is not None:
             self._dispatch_in_dashboard(cq, dispatch, command_handler)
 
-    def _item_home(self, item_id: int, fallback: int) -> int:
-        """The list page that holds an open item now (QF-153), as the panel packs it; the fallback when it is closed.
-        Taken just before the item closes, so a list that changed while its page was open returns to the right page."""
-        from . import notifications as notes
-        return notes.page_of(notes.shown_items(self.db), int(item_id), time.time(),
-                             getattr(self.layout, "_run_key", None)) or fallback
-
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,
-                     came_from: int) -> None:
+                     group: str = "") -> None:
         """An item's action (Re-render, Back to the queue, Retry, Resend for review ...), run as a tap on the dashboard.
         The item closes only when the action was done (design §6.1, spec: Needs you stays until handled); when it
         was refused or failed, the item stays open and its page says why, in the handler's own words (design §10.1).
-        The tap gets one toast saying what happened; nothing is sent as a message (design §6.1, §9)."""
+        Done, the next item opens in place with a line saying what was done (act-and-advance). The tap gets one toast
+        saying what happened; nothing is sent as a message (design §6.1, §9)."""
         from . import notifications as notes
         kind, _, target = callback.partition(":")
-        # If the action closes the item, return to the page that held it when tapped (QF-153).
-        entry_home = self._item_home(item["id"], came_from)
+        after = notes.next_view(self.db, item["id"])   # the next item as drawn, read before this one leaves
         acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": []}
         token = _ITEM_ACTION.set(acting)
         error = None
@@ -5068,25 +5091,42 @@ class TelegramApprovalBot:
             done = error is None and self._item_action_done(kind, target)
         reason = acting["reason"] or acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or (
             f"it failed ({type(error).__name__}). Try again, or open Details." if error is not None else "")
-        home = self._item_home(item["id"], entry_home)
         now = notes.get(self.db, item["id"]) or item
-        if now.get("state") != notes.OPEN:   # the action took care of its item itself
-            notes.set_view(self.db, home)
+        if now.get("state") != notes.OPEN or done:
+            if now.get("state") == notes.OPEN and not str(item.get("dedupe_key", "")).startswith("cond:"):
+                notes.close(self.db, item["id"], notes.HANDLED)   # a condition resolves itself
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
-        elif done:
-            if not str(item.get("dedupe_key", "")).startswith("cond:"):   # a condition resolves itself
-                notes.close(self.db, item["id"], notes.HANDLED)
-            notes.set_view(self.db, home)
-            toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
+            notes.set_last(self.db, item, notes.clip(notes.plain(toast), 60))
+            notes.set_view(self.db, **after)
         else:
             notes.note(self.db, item["id"], reason or "the action did not run.")
-            notes.set_view(self.db, home, item["id"], home)
+            notes.set_view(self.db, 1, item["id"], group=group)
             toast = notes.clip(notes.plain(reason), 190) or "Not done"
         self._answer_callback(cq["id"], notes.clip(notes.plain(toast), 190))
         try:
             self.layout.redraw()
         except Exception as e:  # noqa: BLE001 - the item is recorded; the next tick draws it
             log.warning("Could not redraw the notifications panel: %s", e)
+
+    def _proposal_decided(self, cq: dict[str, Any], msg_id: int | None, is_media: bool, reply: Any,
+                          command_handler) -> None:
+        """An improvement proposal's decision (Adopt, Decline, Noted, Queue fix, Revert) in the clean chat: its answer
+        is the tap's toast, and the panel it was tapped in shows the Improvements list again (2026-12-19), so no
+        receipt stays in the chat. A card sent as a message of its own (before this release) leaves, and the list
+        is drawn in the dashboard."""
+        from . import notifications as notes
+        from .telegram_ui import with_nav
+        text = reply[0] if isinstance(reply, tuple) else str(reply or "")
+        self._answer_callback(cq["id"], notes.clip(" ".join(notes.plain(text).split()), 190) or "Done")
+        screen = command_handler("cimprove", "")
+        body, buttons = screen if isinstance(screen, tuple) else (str(screen or ""), [])
+        if msg_id and self._is_dashboard(msg_id):
+            self.show_navigation_panel(msg_id, body, is_media=is_media,
+                                       buttons=with_nav(buttons, self.back_for(msg_id, "cimprove:")))
+            return
+        if msg_id:
+            self.delete_message(msg_id)
+        self.show_dashboard(body, with_nav(buttons, "cstat:"))
 
     @staticmethod
     def _item_outcome(done: bool, reason: str = "") -> None:
@@ -7046,8 +7086,8 @@ class TelegramApprovalBot:
                         self._strip_buttons(msg_id)
                     self._answer_callback(cq['id'], RETIRED_ACTIONS[action])
                 return
-            if action not in ACTIONS:
-                self._answer_callback(cq['id'], 'Working')
+            if action not in ACTIONS and not (action in PROPOSAL_DECISIONS and clean_chat()):
+                self._answer_callback(cq['id'], 'Working')   # a proposal's decision answers with its own words
             if action == 'page':
                 from .telegram_pages import render
                 key, _, number = target.partition(':')
@@ -7264,6 +7304,9 @@ class TelegramApprovalBot:
                     if token is not None and panel[3]:
                         reply = ''
                     self._item_reply(reply)   # an item's action: what its toast (or its page) says
+                    if action in PROPOSAL_DECISIONS and clean_chat():
+                        self._proposal_decided(cq, msg_id, is_media, reply, command_handler)
+                        return
                     self._answer_callback(cq['id'], 'Request checked')
                     if isinstance(reply, tuple):
                         text, buttons = reply

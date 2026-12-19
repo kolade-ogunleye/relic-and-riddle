@@ -91,8 +91,9 @@ def describe_failure(exc: BaseException, root: Path = CODE_ROOT) -> str:
     parts = [type(exc).__name__]
     names: list[str] = []
     for f in own:
-        end = getattr(f, "end_lineno", None) or f.lineno
-        for line in range(f.lineno, end + 1):
+        start = f.lineno or 0
+        end = getattr(f, "end_lineno", None) or start
+        for line in range(start, end + 1):
             names += [n for n in _SETTING.findall(linecache.getline(f.filename, line)) if n not in names]
     if own:
         last = own[-1]

@@ -312,6 +312,20 @@ def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
     return out
 
 
+def video_photos(run_dir: Path) -> int | None:
+    """How many photos the video shows: the distinct source pages of the photos its provenance ledger records
+    (origin "source_media"; a graphic drawn over a photo counts that photo once, a drawn map or timeline none). None
+    when the ledger cannot be read. The card's facts line says this, and the Pictures tab's button counts its own
+    pages (pictures_of: illustrations, Story frames, carousel slides): "2 pictures" on a video of 7 photos counted
+    the Story frames (dev Derinkuyu, 2026-12-18)."""
+    try:
+        assets = json.loads((Path(run_dir) / "provenance.json").read_text(encoding="utf-8")).get("assets") or []
+    except (OSError, ValueError, AttributeError):
+        return None
+    return len({str(a.get("source_url")) for a in assets if isinstance(a, dict) and a.get("origin") == "source_media"
+                and str(a.get("source_url") or "").startswith("http")})
+
+
 # ------------------------------------------------------------------ the panel
 def _serial(fn):
     """One entry at a time into the panel (its own lock). The panel's lock is the innermost of telegram_layout's one
@@ -501,7 +515,7 @@ class ReviewPanel:
             "video_id": old.get("video_id") if same_video else None,
             "cover": str(thumbnail_path), "cover_hash": cover_hash,
             "cover_id": old.get("cover_id") if same_video and cover_hash == old.get("cover_hash") else None,
-            "pictures": pictures, "covers": covers, "fingerprint": delivery.fingerprint,
+            "pictures": pictures, "covers": covers, "photos": video_photos(root), "fingerprint": delivery.fingerprint,
             "width_height": _dims(video_path)}
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -841,9 +855,10 @@ class ReviewPanel:
             facts.append(f"{length:.0f} s")
         if payload.get("word_count"):
             facts.append(f"{int(payload['word_count'])} words")
+        photos = record.get("photos")   # the video's photos; the Pictures button counts its tab's pages
+        if photos:
+            facts.append(f"{photos} photo{'s' if photos != 1 else ''} in the video")
         pictures = len(record.get("pictures") or [])
-        if pictures:
-            facts.append(f"{pictures} picture{'s' if pictures != 1 else ''}")
         rights = [c for c in (release or {}).get("checks") or [] if "rights" in str(c.get("name"))]
         if rights:
             # QF-127: a report saved before the licence table still passes the voice's rights; with the flag, never ✅

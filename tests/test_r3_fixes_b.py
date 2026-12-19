@@ -85,6 +85,32 @@ def test_3_a_tap_on_the_offered_topic_starts_exactly_it(db, assets):
     assert started == [["--topic-id", ready["id"]]]
 
 
+# ------------------------------------------------------------------------------------------------ i2 photos on the card
+def test_i2_the_card_counts_the_photos_the_video_shows_not_the_pictures_tab(tmp_path):
+    """Dev Derinkuyu 2026-12-18: the card said "2 pictures" (its two Story frames) for a video of 7 photos, a drawn
+    map and two graphics over photos already counted."""
+    import json
+
+    from src.review_panel import video_photos
+    page = "https://commons.wikimedia.org/?curid="
+    assets = ([{"origin": "source_media", "source_url": page + str(i)} for i in range(7)]
+              + [{"origin": "source_media", "source_url": page + "3"},          # a graphic over photo 3
+                 {"origin": "source_media", "source_url": ""},                 # the drawn map
+                 {"origin": "original_drawing", "source_url": None}])          # the timeline
+    (tmp_path / "provenance.json").write_text(json.dumps({"assets": assets}), encoding="utf-8")
+    assert video_photos(tmp_path) == 7
+    assert video_photos(tmp_path / "missing") is None
+
+
+def test_i2_the_facts_line_says_photos_in_the_video():
+    import inspect
+
+    from src import review_panel
+    source = inspect.getsource(review_panel)
+    assert 'facts.append(f"{photos} photo{\'s\' if photos != 1 else \'\'} in the video")' in source
+    assert 'facts.append(f"{pictures} picture' not in source
+
+
 # ------------------------------------------------------------------------------------------------ i4 carousel key area
 def _stack(monkeypatch, floor):
     import logging

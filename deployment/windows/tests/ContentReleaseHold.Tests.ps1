@@ -87,7 +87,15 @@ Describe 'Release verification' {
         $script:logs = Join-Path $TestDrive 'logs'
         New-Item -ItemType Directory -Path $script:logs -Force | Out-Null
         $script:python = Join-Path $TestDrive 'python.cmd'
-        Set-Content -LiteralPath $script:python -Value '@exit /b %FAKE_PYTEST_EXIT%' -Encoding ASCII
+        Set-Content -LiteralPath $script:python -Encoding ASCII -Value @(
+            '@echo %*> "%~dp0verify-args.txt"'
+            '@exit /b %FAKE_PYTEST_EXIT%'
+        )
+    }
+    BeforeEach {
+        New-Item -ItemType Directory -Path (Join-Path $script:app 'scripts') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:app 'scripts/release_check.py') -Value 'raise SystemExit(0)' -Encoding ASCII
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'verify-args.txt') -ErrorAction SilentlyContinue
     }
 
     It 'refuses when the tree is not at the requested commit' {
@@ -106,6 +114,36 @@ Describe 'Release verification' {
         } finally { Remove-Item Env:FAKE_PYTEST_EXIT }
         $r.Passed | Should -Be $Passed
         $r.ExitCode | Should -Be $Code
+    }
+
+    It 'runs the tree''s release check, not the whole suite (7 h 27 min on the VM)' {
+        Set-Content -LiteralPath (Join-Path $script:app '.git/HEAD') -Value $script:commit
+        $env:FAKE_PYTEST_EXIT = '0'
+        try {
+            $r = Invoke-ContentReleaseVerification -Python $script:python -AppRoot $script:app -LogDirectory $script:logs -Commit $script:commit
+        } finally { Remove-Item Env:FAKE_PYTEST_EXIT }
+        $r.Detail | Should -Be 'the release check passed'
+        $called = (Get-Content -LiteralPath (Join-Path $TestDrive 'verify-args.txt') -Raw).Trim()
+        $called | Should -BeLike '*scripts\release_check.py*'
+        $called | Should -Not -Match 'pytest'
+    }
+
+    It 'fails by name, running nothing, when the release has no release check' {
+        Set-Content -LiteralPath (Join-Path $script:app '.git/HEAD') -Value $script:commit
+        Remove-Item -LiteralPath (Join-Path $script:app 'scripts/release_check.py')
+        $r = Invoke-ContentReleaseVerification -Python $script:python -AppRoot $script:app -LogDirectory $script:logs -Commit $script:commit
+        $r.Passed | Should -BeFalse
+        $r.Detail | Should -Match 'no release check'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'verify-args.txt') | Should -BeFalse
+    }
+
+    It 'stops the check after 25 minutes by default, inside the deployer''s 30-minute wait' {
+        $tokens = $null; $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1'), [ref]$tokens, [ref]$errors)
+        $function = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-ContentReleaseVerification' }, $true)
+        $timeout = $function.Body.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'TimeoutMinutes' }
+        $timeout.DefaultValue.Extent.Text | Should -Be '25'
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1') -Raw) | Should -Not -Match 'pytest'
     }
 }
 

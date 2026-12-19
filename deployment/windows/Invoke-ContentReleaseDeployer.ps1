@@ -11,12 +11,16 @@ in ContentRuntime\tools\deploy, which this account can read but not change.
    Nothing connects to the VM; the key can read the repository and nothing else.
 2. Takes the newest tag newer than the running one only if it carries an SSH signature from the
    pinned signer (the operator's smartcard). Unsigned or wrongly signed tags are refused.
-3. Runs the offline suite for the release in a separate worktree while production keeps running.
+3. Runs the release's release check (scripts/release_check.py --beside-production: disk, imports,
+   ffmpeg/FriBiDi/fonts and the pinned tests, at most 20 minutes; not the whole suite, which took
+   7 h 27 min on this VM and runs on CI and in the development test before signing) in a separate
+   worktree while production keeps running.
 4. Waits until production is idle (scripts/release_gate.py: no run in flight, no open review, no
    post due, no daemon job, clear of the daily run; and no backup running).
 5. Holds the pipeline through its launcher (control\Pipeline.hold): the worker tree stops while
    the managed task keeps running. Checks the release out, installs changed requirements, then
-   asks the launcher to run the suite under LAB\rr-pipeline$ with production's own settings.
+   asks the launcher to run the release check under LAB\rr-pipeline$ with production's own
+   settings and model (at most 25 minutes; the deployer waits 30).
 6. On a pass it releases the hold, the launcher restarts the daemon on the new release, and the
    daemon must still be running 3 minutes later. On any failure the tree returns to the previous
    release, the hold is released and the tag is not retried.
@@ -191,17 +195,17 @@ try {
         exit 1
     }
 
-    # The release's own suite, beside production (its settings are not readable here; the suite
-    # does not need them and the in-window check repeats it with them).
+    # The release's own release check, beside production (its settings are not readable here, so the
+    # check leaves them and the model out; the in-window check repeats it with them).
     $requirementsChanged = (Invoke-ContentGit -Git $git -App $app -Arguments @('diff', '--quiet', $head, $target, '--', 'requirements.txt', 'requirements.lock')).ExitCode -ne 0
-    # The suite beside production runs once per candidate commit. Without this memo it ran again on every
+    # The check beside production runs once per candidate commit. Without this memo it ran again on every
     # check (2-3 minutes of the VM's CPU each time, beside the run it was waiting for) for as long as
     # production stayed busy, and the status read "Testing ... beside production" long after it had passed
     # (2026-10-24, rc20 behind the daily run).
     $precheckPath = Join-Path $logs "precheck-$tag.json"
     $precheck = Read-ContentJson -Path $precheckPath
     $precheckPassed = [bool]($precheck -and ([string]$precheck.commit -eq $target) -and $precheck.passed)
-    if ($precheckPassed) { Write-Log "$tag passed its suite beside production at $($precheck.at); not repeated." }
+    if ($precheckPassed) { Write-Log "$tag passed its release check beside production at $($precheck.at); not repeated." }
     if (-not $requirementsChanged -and -not $precheckPassed) {
         $tree = Join-Path $staging $tag
         if (Test-Path -LiteralPath $tree) {
@@ -210,15 +214,15 @@ try {
         }
         Assert-ContentGit (Invoke-ContentGit -Git $git -App $app -Arguments @('worktree', 'add', '--detach', $tree, $target)) 'creating the check worktree' | Out-Null
         try {
-            Set-Status "Testing $tag beside production." $tag
-            $suite = Invoke-ContentNative -FilePath $python -ArgumentList @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-n', '4') -WorkingDirectory $tree `
-                -Environment @{ PATH = (Join-Path $root 'bin') + ';' + $env:PATH } -RemoveEnvironment @('RELIC_ENVIRONMENT') -TimeoutSeconds 2400
+            Set-Status "Checking $tag beside production (release check)." $tag
+            $suite = Invoke-ContentReleaseCheck -Python $python -Tree $tree -Arguments @('--beside-production') `
+                -Environment @{ PATH = (Join-Path $root 'bin') + ';' + $env:PATH } -RemoveEnvironment @('RELIC_ENVIRONMENT') -TimeoutSeconds 1500
             Set-Content -LiteralPath (Join-Path $logs "precheck-$tag.log") -Value ($suite.Stdout + $suite.Stderr) -Encoding UTF8
         } finally {
             [void](Invoke-ContentGit -Git $git -App $app -Arguments @('worktree', 'remove', '--force', $tree))
         }
         if ($suite.ExitCode -ne 0) {
-            $reason = "its test suite failed beside production (exit $($suite.ExitCode)); see logs\Deploy\precheck-$tag.log"
+            $reason = "its release check failed beside production (exit $($suite.ExitCode)); see logs\Deploy\precheck-$tag.log"
             Add-Rejected -Tag $tag -Reason $reason
             Write-Receipt -Tag $tag -Outcome 'rejected' -Previous $current -Running $current -Reason $reason
             Write-Event 5011 "Release $tag refused: $reason."
@@ -227,7 +231,7 @@ try {
         }
         Write-ContentJson -Path $precheckPath -Value ([ordered]@{ tag = $tag; commit = $target; passed = $true; at = [datetime]::UtcNow.ToString('o') })
     } elseif ($requirementsChanged) {
-        Write-Log "$tag changes requirements; its suite runs after they are installed, inside the window."
+        Write-Log "$tag changes requirements; its release check runs after they are installed, inside the window."
     }
 
     # The gate comes from the running release (trusted), never from the candidate.
@@ -278,11 +282,12 @@ try {
     $state.phase = 'verifying'; Write-ContentJson -Path $statePath -Value $state
     $since = [datetime]::UtcNow
     Set-Content -LiteralPath $verifyPath -Value $target -Encoding ASCII
-    $verdict = Wait-ContentCondition -Minutes 45 -PollSeconds 5 -Condition {
+    # The launcher's release check stops at 20 minutes and is stopped at 25 (ContentReleaseHold.ps1).
+    $verdict = Wait-ContentCondition -Minutes 30 -PollSeconds 5 -Condition {
         $s = Get-HoldState
         if ($s -and $s.State -eq 'verified' -and $s.Commit -eq $target -and (ConvertTo-ContentUtc $s.AtUtc) -ge $since) { $s }
     }
-    if (-not $verdict) { Restore-Previous $state 'the test suite under the pipeline account gave no result within 45 minutes'; exit 1 }
+    if (-not $verdict) { Restore-Previous $state 'the release check under the pipeline account gave no result within 30 minutes'; exit 1 }
     if (-not $verdict.Passed) { Restore-Previous $state "on this machine under the pipeline account, $($verdict.Detail)"; exit 1 }
 
     $state.phase = 'resuming'; Write-ContentJson -Path $statePath -Value $state
@@ -303,7 +308,7 @@ try {
     }
     Write-ContentJson -Path $statePath -Value ([ordered]@{ phase = 'done'; tag = $tag; at = [datetime]::UtcNow.ToString('o') })
     $note = if ($update.RequirementsChanged) { ' Requirements were updated.' } else { '' }
-    Write-Event 5010 "Release $tag installed (was $current); its suite passed under the pipeline account.$note"
+    Write-Event 5010 "Release $tag installed (was $current); its release check passed under the pipeline account.$note"
     Set-Status "Installed $tag (was $current).$note" $tag
 } catch {
     Write-Log "Deployer error: $_"

@@ -12,6 +12,12 @@ repository holding production's own files from the read-only sample of 8 Novembe
 run and what came out. A step marked **UNVERIFIED** could not be confirmed there or from the code; section 12
 lists each one with who can close it and how.
 
+**Superseded for later releases (18 Dec 2026).** From the stability release on, `Update-ContentReleaseTree.ps1`
+runs the release check (`scripts/release_check.py`, at most 20 minutes; `docs/deployment.md`, "The release check")
+instead of the whole suite in the window. Where this document says the suite runs in the window, takes 7 to 9 hours,
+needs `-WaitMinutes 720` or leaves 3.9 GB of temporary files, that holds for this first release's procedure only;
+the window of a later release is under an hour and `-WaitMinutes 60` covers it.
+
 How this document is laid out: the run sheet below is the operator's front page; sections 0 to 9 are the
 procedure; sections 10 to 14 are decisions, findings and the record of what was rehearsed; appendix A holds the
 reasons and the history of the window's steps, which were taken out of section 6 so that the window can be

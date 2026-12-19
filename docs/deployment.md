@@ -161,8 +161,8 @@ it checks out the release, installs its hashed `requirements.lock` offline from 
 (`--require-hashes --no-deps --only-binary=:all: --no-index`; a missing or mismatched wheel stops the update, there is
 no PyPI fallback, QF-76), places
 `tools/models/realesrgan_x4plus.onnx` (verified SHA-256, see [upscaler](upscaler.md)), runs the
-offline suite and writes `ready <commit>`; on any failure it returns to the previous commit and
-signals that one. Stage beforehand in `<operator-home>\relic-stage`: the release git
+release check (below; not the whole suite) and writes `ready <commit>`; on any failure it returns to the previous
+commit and signals that one. Stage beforehand in `<operator-home>\relic-stage`: the release git
 bundle (fetched into `refs/remotes/stage/release`, which does not touch the running tree), the
 model and the wheels the release adds or changes (on the workstation: `pip download --require-hashes --no-deps
 --only-binary=:all: --platform win_amd64 --python-version 3.11 -d wheels -r requirements.lock`), so the stopped
@@ -183,12 +183,49 @@ there yet, restore the release's copy (`git checkout -- <file>`) and deploy agai
 procedure never changes `.env`, identities, ACLs or the backup task, nor the posting mode:
 production keeps posting live. Rollback: the same procedure with the previous tag and `-Rollback`
 (`Update-ContentReleaseTree.ps1 -Commit <earlier tag> -Rollback`). The tag must be an ancestor of the running commit.
-`-Rollback` writes `ready` only when the earlier commit's own suite passes: for `b85bf5e`, what production ran
+`-Rollback` writes `ready` only when the earlier commit's own check passes: its release check, or, for a release
+from before the release check, its whole suite (hours, as when it shipped: plan the window and `-WaitMinutes` for
+it). For `b85bf5e`, what production ran
 before the first release, it cannot (seven tests of that commit fail today), so that rollback is done by hand until
 the operator has decided how the script should treat it (`docs/reviews/first-release-2026-12/INSTALL.md`, section 8). A
 release that has `requirements.lock` installs from it as above; a release from before the lock installs its
 `requirements.txt` the way it shipped (staged wheels, then PyPI). Without `-Rollback`, or for a commit that is not
 earlier, a release without the lock is refused (QF-76).
+
+### The release check (what an install runs on production)
+
+Installing a release no longer runs the whole test suite on production. On the VM (6 logical processors, 32 GB,
+about 12 GB free) it took 7 h 27 min on 17 Dec 2026 with production stopped, and an earlier try failed after
+2 h 50 min when the suite's temporary files and the growing page file filled the disk. The whole suite runs where it
+belongs: CI (18 shards, lint, and a `windows-latest` job installing the hashed `requirements.lock`) and the
+development test, both before the operator signs.
+
+`scripts/release_check.py` runs instead, the one entry point of all three places an install is checked:
+`Update-ContentReleaseTree.ps1` (the elevated procedure), the release deployer's check beside production
+(`--beside-production`) and the launcher's check inside the deployer's window under `LAB\rr-pipeline$`. It stops
+itself after 20 minutes; it took 89 seconds on the development workstation (18 Dec 2026), which ran the whole
+suite 2.4 to 2.9 times faster than the VM (`docs/reviews/first-release-2026-12/INSTALL.md`, section 3), so expect
+about 4 to 5 minutes on the VM (not yet measured there). In order, the first failure ending it:
+
+| Step | What | Production failure it covers |
+| --- | --- | --- |
+| disk | 5 GB free on the application's volume and the temporary folder's, before anything runs (the pipeline's own pre-flight minimum) | disk exhaustion |
+| settings | `src/config.py` loaded as production loads it (the application root's `.env`, `RELIC_ENVIRONMENT=production`), every setting parsing, the settings the daemon cannot start without present; a failure names the setting and the code line, never a value | production's own settings |
+| imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`) |
+| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the upscaler model's SHA-256 (`tools/MANIFEST.json`) | a missing native library or file |
+| tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
+
+`--beside-production` leaves out the settings and the model, which are the production tree's own (the deployer's
+account is denied `.env`); the launcher's check repeats them inside the window. What the check does not run is the
+rest of the suite (about 16,000 tests of rendering, captions, maps, Telegram, review, scheduling and posting): that
+is the code's behaviour, the same on every machine with the same locked packages, and CI and the development test
+prove it before a release is signed. It calls no provider and no network: the launcher's canary checks the API and
+NVENC as the pipeline starts, and the promotion's step 6 runs `scripts/runtime_probe.py`. A failure that only a
+rendered episode on the VM would show (a GPU driver, a provider) is left to those and to the first run.
+
+The window, by the elevated procedure: the stop (up to 5 minutes), the checkout, hashed install and model (10 to 20
+minutes), the release check (at most 20) and the restart and probe (up to 15): under an hour, so
+`Promote-ContentRelease.ps1`'s default `-WaitMinutes 60` covers the wait for `ready`.
 
 Map data is not in the release either (`tools/` is gitignored). Fetch it once on the VM, from the app root:
 `python scripts/fetch_geodata.py` (country outlines; without them no maps are made),
@@ -223,9 +260,11 @@ production bot) for a tag newer than the running one (`v1.2.3`, `v1.2.3-rcN`; a 
 follows its candidates). It installs it only when:
 1. the annotated tag carries an SSH signature from the pinned signer (anything else is refused
    and never retried);
-2. the release's offline suite passes in a worktree beside production, on 4 workers (once per
+2. the release's release check (`scripts/release_check.py --beside-production`, at most 20 minutes, stopped
+   at 25; see "The release check" above) passes in a worktree beside production (once per
    candidate commit: the pass is remembered in `logs\Deploy\precheck-<tag>.json`, so a release
-   waiting for production to be idle is not tested again every check);
+   waiting for production to be idle is not checked again every time). A release from before the release check
+   is refused here: its whole suite cannot finish within the deployer's limits;
 3. production is idle: no run producing, approved or publishing, no review decision waiting to be
    acted on, no post due within an hour, no daemon job holding a busy lease, clear of the daily run
    (15 minutes before to 15 after), and no backup running. An open, undecided review alone is idle
@@ -237,8 +276,9 @@ It then writes `control\Pipeline.hold`. The launcher stops the daemon's worker t
 managed task keeps running, the deployer checks the release out (installing changed
 requirements from the release's hashed `requirements.lock` with `--require-hashes --no-deps --only-binary=:all:`;
 a forward release without that lock is refused, while a rollback to an earlier commit from before the lock installs
-its `requirements.txt` as it did then, QF-76), and the launcher runs the suite again under `LAB\rr-pipeline$` with production's
-own `.env`. On a pass the hold is cleared, the daemon restarts on the release and must still be
+its `requirements.txt` as it did then, QF-76), and the launcher runs the release check again under `LAB\rr-pipeline$` with production's
+own `.env` and model (stopped at 25 minutes; the deployer waits 30 for its verdict). The pipeline is held for about the
+check's time plus the checkout, minutes rather than hours. On a pass the hold is cleared, the daemon restarts on the release and must still be
 running 3 minutes later. Any failure returns the tree to the previous release, clears the hold and
 records the tag as refused. An interrupted deployment is rolled back on the deployer's next start.
 
@@ -257,9 +297,10 @@ tag (a manual change) pauses automatic deployment until a release is installed a
 `git -c gpg.format=ssh -c gpg.ssh.program=C:/Windows/System32/OpenSSH/ssh-keygen.exe -c user.signingkey="key::$(ssh-add -L)" tag -s v1.0.0-rcN -m "v1.0.0-rcN"`
 (Windows OpenSSH reaches the card through its agent; Git's bundled `ssh-keygen` does not),
 then push the tag. Only sign what passed the suite and the development test. To roll back, sign a
-new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock); for an
+new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock; it may
+not predate the release check, which the deployer and the launcher require); for an
 emergency, the elevated procedure above with `-Rollback` still works, with the one exception named there (a
-target whose own suite no longer passes).
+target whose own suite no longer passes), and verifies a release from before the release check with its whole suite.
 
 **Installation (once).**
 1. Apply lab plays 50, 51 and 54. They provide `LAB\rr-deploy$` and its rights; play 54 also grants it git, the operator's MinGit winget package.

@@ -1,0 +1,39 @@
+# The tests scripts/release_check.py runs on production instead of the whole suite (one path or pytest node id a
+# line, from the repository root; "#" starts a comment). They are the ones whose answer can differ on production's
+# machine, account and settings; everything else is the code's behaviour, proved by CI and the development test
+# before a release is signed. tests/test_release_check.py fails when an entry names a file this release lacks.
+# Measured on the development workstation: about 1 minute serially (docs/deployment.md has the window's figures).
+
+# (b) production's own settings: a test session never reads the tree's .env
+tests/test_env_file_not_read.py
+
+# (c) file system: the real database, output, host-state and music folders, junctions, 8.3 names, tracked files
+tests/test_real_state_guard.py
+tests/test_real_output_guard.py
+tests/test_qf111_runtime_never_writes_tracked.py
+tests/test_stab_retention_unposted.py
+tests/test_production_reset.py
+tests/test_maintenance.py
+
+# (c) Windows identity and platform branches: the msvcrt publication lock, icacls on secret files, DXGI adapters
+tests/test_qf75_windows_paths.py
+tests/test_qf75_untested_modules.py
+tests/test_qf09_lockfile.py
+tests/test_qf93_directml_device.py
+tests/test_publication_recovery.py
+
+# (c) the backup the rr-backup$ account runs (format, queue, restore, retention)
+tests/test_backup.py
+tests/test_backup_auth.py
+tests/test_backup_queue.py
+tests/test_backup_recovery.py
+tests/test_onedrive_backup.py
+tests/test_qf72_backup_freshness.py
+
+# the runtime contract the managed tasks call, the production probe and the deployer's idle gate
+tests/test_service_runtime.py
+tests/test_runtime_probe.py
+tests/test_release_gate.py
+
+# the release check itself
+tests/test_release_check.py

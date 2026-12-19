@@ -14,15 +14,25 @@ Steps: check out the commit (production data files the release does not touch ke
 changes), install requirements offline from the staged wheels against the release's hashed
 requirements.lock (QF-76: every file checked against its sha256, no resolution, no network; a
 missing or mismatched wheel stops the update, there is no PyPI fallback), place the model, run
-the test suite, then write
+the release check, then write
 "ready <commit>". On any failure it returns the tree to the previous commit and signals that one
 instead, so the pipeline restarts on the version that was running.
+
+The release check (scripts/release_check.py, the same one the release deployer and the launcher run)
+replaces the whole test suite, which took 7 h 27 min here with production stopped (17 Dec 2026) and
+once filled the disk. It refuses to start below 5 GB free, loads this host's settings through
+src/config.py without printing a value, imports every module, checks ffmpeg, FriBiDi, the fonts and
+the model, and runs the pinned tests of scripts/release_check_tests.txt; it stops itself after
+20 minutes (about 1.5 minutes on the development workstation). The whole suite runs on CI and in the
+development test before a release is signed.
 
 Rollback: the same procedure with the earlier tag and -Rollback. The target must be an ancestor of
 the running commit. A release that has requirements.lock installs from it exactly as above; a
 release from before the lock installs its requirements.txt the way it always did (staged wheels,
 then PyPI), because it has no lock to check against (QF-76 review O1). Without -Rollback, or for a
-commit that is not earlier, a release without the lock is refused.
+commit that is not earlier, a release without the lock is refused. Likewise a release from before the
+release check is verified with its own whole suite, as it was when it shipped (hours: plan the window
+for it), and only on -Rollback to an earlier commit; any other release without the check is refused.
 #>
 param(
     [Parameter(Mandatory)][string]$Commit,
@@ -88,7 +98,17 @@ try {
     Write-Step 'Upscaler model placed and verified.'
 
     $env:PATH = 'C:\ProgramData\HNSHL\ContentRuntime\bin;' + $env:PATH
-    Invoke-Native { & $python -m pytest -q -p no:cacheprovider -n 4 } 'test suite'
+    if (Test-Path -LiteralPath (Join-Path $App 'scripts\release_check.py')) {
+        # Not the whole suite (7 h 27 min here): the release check, at most 20 minutes (see the help above).
+        Invoke-Native { & $python (Join-Path $App 'scripts\release_check.py') } 'release check'
+        Write-Step 'Release check passed.'
+    } elseif ($Rollback -and $earlier) {
+        # A release from before the release check, verified the way it was when it shipped: its whole suite.
+        Write-Step 'This earlier release has no release check; running its whole suite (hours).'
+        Invoke-Native { & $python -m pytest -q -p no:cacheprovider -n 4 } 'test suite of a release from before the release check'
+    } else {
+        throw 'The release has no release check (scripts\release_check.py); only a rollback to an earlier release (-Rollback) is verified without it.'
+    }
     Set-Content -LiteralPath $HandoffFlag -Value "ready $target" -Encoding ASCII
     Write-Step "ready $target"
 } catch {

@@ -44,10 +44,14 @@ def test_live_scripts_stay_at_the_paths_their_consumers_use():
     live = {f for f, c in rows.items() if c == "live"}
     for consumer, name in (("deployment/windows/Invoke-ContentReleaseDeployer.ps1", "release_gate.py"),
                            ("deployment/windows/Promote-ContentRelease.ps1", "runtime_probe.py"),
+                           ("deployment/windows/Update-ContentReleaseTree.ps1", "release_check.py"),
+                           ("deployment/windows/lib/ContentReleaseDeployer.ps1", "release_check.py"),
+                           ("deployment/windows/runtime/lib/ContentReleaseHold.ps1", "release_check.py"),
                            ("main.py", "eval_prompts.py"), ("src/control.py", "fetch_music.py"),
                            ("src/telegram_images.py", "fetch_commons_images.py"),
                            (".github/workflows/tests.yml", "check_lock.py")):
         assert Path(name).stem in (ROOT / consumer).read_text(encoding="utf-8"), consumer
         assert name in live and (SCRIPTS / name).is_file(), name
-    for name in ("service_runtime.py", "release_gate.py", "runtime_probe.py", "windows_runtime.ps1"):
+    for name in ("service_runtime.py", "release_gate.py", "release_check.py", "runtime_probe.py",
+                 "windows_runtime.ps1"):
         assert name in live and (SCRIPTS / name).is_file(), name

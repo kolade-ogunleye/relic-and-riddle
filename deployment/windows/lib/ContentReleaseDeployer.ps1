@@ -44,6 +44,28 @@ function Invoke-ContentNative {
     } finally { $process.Dispose() }
 }
 
+function Invoke-ContentReleaseCheck {
+    # The release check of a checked-out tree (scripts/release_check.py), the one entry point the elevated procedure
+    # (Update-ContentReleaseTree.ps1) and the launcher (runtime/lib/ContentReleaseHold.ps1) run as well, never the whole
+    # suite: that took 7 h 27 min on the VM. The check stops itself after 20 minutes; $TimeoutSeconds is the backstop
+    # for one that cannot (Invoke-ContentNative stops its process tree and throws). A tree without the check (a release
+    # from before it) fails, by name: its whole suite cannot finish within any limit this deployer has.
+    param(
+        [Parameter(Mandatory)][string]$Python,
+        [Parameter(Mandatory)][string]$Tree,
+        [string[]]$Arguments = @(),
+        [hashtable]$Environment = @{},
+        [string[]]$RemoveEnvironment = @(),
+        [int]$TimeoutSeconds = 1500
+    )
+    $check = Join-Path $Tree 'scripts\release_check.py'
+    if (-not (Test-Path -LiteralPath $check)) {
+        return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'This release has no release check (scripts\release_check.py).' }
+    }
+    Invoke-ContentNative -FilePath $Python -ArgumentList (@($check) + $Arguments) -WorkingDirectory $Tree `
+        -Environment $Environment -RemoveEnvironment $RemoveEnvironment -TimeoutSeconds $TimeoutSeconds
+}
+
 function ConvertTo-ContentReleaseVersion {
     # v1.2.3 or v1.2.3-rcN; a final release sorts after its release candidates. Anything else is
     # not a release tag.

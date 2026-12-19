@@ -280,6 +280,146 @@ Describe 'Hashed dependency install wiring (QF-76)' {
     }
 }
 
+Describe 'Release check, not the whole suite (production ran it for 7 h 27 min)' {
+    BeforeAll {
+        $script:windows = Join-Path $PSScriptRoot '..'
+        $script:tree = Join-Path $TestDrive 'candidate'
+        New-Item -ItemType Directory -Path (Join-Path $script:tree 'scripts') -Force | Out-Null
+        $script:fake = Join-Path $TestDrive 'check-python.cmd'
+        Set-Content -LiteralPath $script:fake -Encoding ASCII -Value @(
+            '@echo %*> "%~dp0check-args.txt"'
+            '@exit /b %FAKE_CHECK_EXIT%'
+        )
+        function Read-Text([string]$Name) { Get-Content -LiteralPath (Join-Path $script:windows $Name) -Raw }
+    }
+    BeforeEach {
+        Set-Content -LiteralPath (Join-Path $script:tree 'scripts/release_check.py') -Value 'raise SystemExit(0)' -Encoding ASCII
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'check-args.txt') -ErrorAction SilentlyContinue
+    }
+
+    It 'runs the tree''s scripts\release_check.py with the arguments given and returns its exit code' -TestCases @(
+        @{ Code = 0 }, @{ Code = 1 }
+    ) {
+        param($Code)
+        $env:FAKE_CHECK_EXIT = [string]$Code
+        try { $r = Invoke-ContentReleaseCheck -Python $script:fake -Tree $script:tree -Arguments @('--beside-production') }
+        finally { Remove-Item Env:FAKE_CHECK_EXIT }
+        $r.ExitCode | Should -Be $Code
+        $called = (Get-Content -LiteralPath (Join-Path $TestDrive 'check-args.txt') -Raw).Trim()
+        $called | Should -BeLike '*scripts\release_check.py --beside-production'
+        $called | Should -Not -Match 'pytest'
+    }
+
+    It 'fails, by name and without running anything, a release that has no release check' {
+        Remove-Item -LiteralPath (Join-Path $script:tree 'scripts/release_check.py')
+        $r = Invoke-ContentReleaseCheck -Python $script:fake -Tree $script:tree
+        $r.ExitCode | Should -Not -Be 0
+        $r.Stderr | Should -Match 'no release check'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'check-args.txt') | Should -BeFalse
+    }
+
+    It 'stops a check that outlives its time limit' {
+        $slow = Join-Path $TestDrive 'slow-python.cmd'
+        Set-Content -LiteralPath $slow -Value '@ping -n 30 127.0.0.1 >nul' -Encoding ASCII
+        { Invoke-ContentReleaseCheck -Python $slow -Tree $script:tree -TimeoutSeconds 1 } | Should -Throw '*exceeded 1 seconds*'
+    }
+
+    It 'the deployer''s check beside production is the release check with a 25-minute backstop, never pytest' {
+        $deployer = Read-Text 'Invoke-ContentReleaseDeployer.ps1'
+        $deployer | Should -Match "Invoke-ContentReleaseCheck -Python \`$python -Tree \`$tree -Arguments @\('--beside-production'\)"
+        $deployer | Should -Match '-RemoveEnvironment @\(''RELIC_ENVIRONMENT''\) -TimeoutSeconds 1500'
+        $deployer | Should -Not -Match 'pytest'
+        (Read-Text 'lib/ContentReleaseDeployer.ps1') | Should -Not -Match "'pytest'"
+        # the launcher's check stops at 25 minutes; the deployer waits 30 for its verdict
+        $deployer | Should -Match 'Wait-ContentCondition -Minutes 30 -PollSeconds 5'
+        $deployer | Should -Match 'gave no result within 30 minutes'
+    }
+
+    It 'the elevated procedure runs the release check; the whole suite only for -Rollback to a release from before it' {
+        $manual = Read-Text 'Update-ContentReleaseTree.ps1'
+        $body = $manual.Substring($manual.IndexOf('param('))
+        $check = $body.IndexOf("Invoke-Native { & `$python (Join-Path `$App 'scripts\release_check.py') } 'release check'")
+        $check | Should -BeGreaterThan 0
+        $older = $body.IndexOf('} elseif ($Rollback -and $earlier) {', $check)
+        $older | Should -BeGreaterThan $check
+        $suite = [regex]::Matches($body, '-m pytest')
+        $suite.Count | Should -Be 1
+        $suite[0].Index | Should -BeGreaterThan $older
+        $suite[0].Index | Should -BeLessThan $body.IndexOf("throw 'The release has no release check")
+        # the check runs inside the try whose catch returns to the previous commit
+        $check | Should -BeLessThan $body.IndexOf('} catch {')
+        $body.IndexOf('try {') | Should -BeLessThan $check
+    }
+}
+
+Describe 'The elevated procedure returns to the previous commit when the release check fails' {
+    BeforeAll {
+        $script:update = Join-Path $PSScriptRoot '../Update-ContentReleaseTree.ps1'
+        $script:basePython = (Get-Command python -ErrorAction SilentlyContinue).Source
+        if ($env:QF_PYTHON) { $script:basePython = $env:QF_PYTHON }
+        function Set-Check([string]$Dir, [int]$Exit) {
+            # a release check that records that it ran, and how, then passes or fails
+            New-Item -ItemType Directory -Path (Join-Path $Dir 'scripts') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Dir 'scripts/release_check.py') -Encoding ASCII -Value @(
+                'import pathlib, sys'
+                'pathlib.Path(sys.argv[0]).resolve().parent.parent.parent.joinpath("check-ran.txt").write_text(" ".join(sys.argv), encoding="ascii")'
+                "raise SystemExit($Exit)"
+            )
+        }
+        function Invoke-Update([string]$App, [string]$Commit) {
+            Push-Location $TestDrive
+            try {
+                & $script:update -Commit $Commit -App $App -Stage $script:stage -HandoffFlag $script:flag -ModelSha256 $script:modelHash *>&1 | Out-Null
+            } catch { $script:updateError = $_ } finally { Pop-Location }
+        }
+    }
+    BeforeEach {
+        $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $script:root | Out-Null
+        $script:stage = Join-Path $script:root 'stage'
+        New-Item -ItemType Directory -Path (Join-Path $script:stage 'wheels') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:stage 'realesrgan_x4plus.onnx') -Value 'model' -Encoding ASCII
+        $script:modelHash = (Get-FileHash (Join-Path $script:stage 'realesrgan_x4plus.onnx')).Hash
+        $script:flag = Join-Path $script:root 'relic-promote.flag'
+        Set-Content -LiteralPath $script:flag -Value 'stopped test' -Encoding ASCII
+        $script:app = Join-Path $script:root 'app'
+        New-Item -ItemType Directory -Path $script:app | Out-Null
+        foreach ($a in @(@('init', '--quiet'), @('config', 'user.email', 't@example.invalid'), @('config', 'user.name', 'Test'),
+                         @('config', 'commit.gpgsign', 'false'), @('config', 'core.autocrlf', 'false'))) {
+            Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments $a) 'setup' | Out-Null
+        }
+        Set-Content -LiteralPath (Join-Path $script:app '.gitignore') -Value @('.venv/', 'tools/') -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $script:app 'requirements.lock') -Value '# nothing to install' -Encoding ASCII
+        Set-Check -Dir $script:app -Exit 0
+        $script:previous = Commit -Dir $script:app -Message 'running release'
+        # the venv python the script runs (.venv\Scripts\python.exe), with the base interpreter's pip
+        & $script:basePython -m venv --system-site-packages --without-pip (Join-Path $script:app '.venv')
+        Remove-Item -LiteralPath (Join-Path $script:root 'check-ran.txt') -ErrorAction SilentlyContinue
+    }
+
+    It 'runs the release check (not pytest), and on its failure checks the previous commit out and signals it' {
+        Set-Check -Dir $script:app -Exit 1
+        $target = Commit -Dir $script:app -Message 'release whose check fails'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('checkout', '--quiet', '--detach', $script:previous)) 'running' | Out-Null
+        Invoke-Update -App $script:app -Commit $target
+        $LASTEXITCODE | Should -Be 1
+        (Get-Content -LiteralPath (Join-Path $script:root 'check-ran.txt') -Raw) | Should -Match 'scripts[\\/]release_check\.py$'
+        (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:previous
+        (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be "ready $($script:previous)"
+    }
+
+    It 'signals the release once its release check passes' {
+        Set-Content -LiteralPath (Join-Path $script:app 'code.py') -Value 'x = 1' -Encoding ASCII
+        $target = Commit -Dir $script:app -Message 'release whose check passes'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('checkout', '--quiet', '--detach', $script:previous)) 'running' | Out-Null
+        Invoke-Update -App $script:app -Commit $target
+        $LASTEXITCODE | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $script:root 'check-ran.txt') | Should -BeTrue
+        (Invoke-ContentGit -Git $script:git -App $script:app -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $target
+        (Get-Content -LiteralPath $script:flag -TotalCount 1).Trim() | Should -Be "ready $target"
+    }
+}
+
 Describe 'Helpers' {
     It 'reads ISO timestamps as UTC whatever the local time zone' {
         (ConvertTo-ContentUtc '2026-10-23T18:00:00.0000000Z') | Should -Be ([datetime]::new(2026, 10, 23, 18, 0, 0, [DateTimeKind]::Utc))

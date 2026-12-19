@@ -41,32 +41,40 @@ function Get-ContentTreeCommit {
 }
 
 function Invoke-ContentReleaseVerification {
-    # The offline test suite for the tree as it now stands, as this account with production's settings.
+    # The release check (scripts/release_check.py) of the tree as it now stands, as this account with production's
+    # settings and model: the one entry point the release deployer and the elevated procedure run too, never the whole
+    # suite (7 h 27 min on this VM; it runs on CI and in the development test before a release is signed). The check
+    # stops itself after 20 minutes; $TimeoutMinutes is the backstop for one that cannot. A tree without the check
+    # (a release from before it) fails by name: its whole suite cannot finish within this limit.
     param(
         [Parameter(Mandatory)][string]$Python,
         [Parameter(Mandatory)][string]$AppRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [Parameter(Mandatory)][string]$Commit,
-        [int]$TimeoutMinutes = 30
+        [int]$TimeoutMinutes = 25
     )
     . (Join-Path $PSScriptRoot 'ContentWorkloadProcess.ps1')
     $actual = Get-ContentTreeCommit -AppRoot $AppRoot
     if ($actual -ne $Commit) { return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the tree is at $actual, not $Commit" } }
+    $check = Join-Path $AppRoot 'scripts\release_check.py'
+    if (-not (Test-Path -LiteralPath $check)) {
+        return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = 'the release has no release check (scripts\release_check.py)' }
+    }
     $name = 'verify-' + $Commit.Substring(0, 12)
     $previous = $env:PYTHONDONTWRITEBYTECODE
     $env:PYTHONDONTWRITEBYTECODE = '1'  # this account has no write access to the code
     try {
-        $run = Start-ContentLoggedProcess -FilePath $Python -Arguments '-m pytest -q -p no:cacheprovider' -WorkingDirectory $AppRoot `
-            -StdoutPath (Join-Path $LogDirectory "$name.stdout.log") -StderrPath (Join-Path $LogDirectory "$name.stderr.log")
+        $run = Start-ContentLoggedProcess -FilePath $Python -Arguments (ConvertTo-ContentCommandLine -ArgumentList @($check)) `
+            -WorkingDirectory $AppRoot -StdoutPath (Join-Path $LogDirectory "$name.stdout.log") -StderrPath (Join-Path $LogDirectory "$name.stderr.log")
     } finally { $env:PYTHONDONTWRITEBYTECODE = $previous }
     try {
         if (-not $run.Process.WaitForExit($TimeoutMinutes * 60 * 1000)) {
             & "$env:SystemRoot/System32/taskkill.exe" /PID $run.Process.Id /T /F | Out-Null
             $run.Process.WaitForExit()
-            return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the test suite exceeded $TimeoutMinutes minutes" }
+            return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the release check exceeded $TimeoutMinutes minutes" }
         }
         $code = Complete-ContentLoggedProcess -Worker $run
-        $detail = if ($code -eq 0) { 'the test suite passed' } else { "the test suite failed (exit $code); see $name.stdout.log" }
+        $detail = if ($code -eq 0) { 'the release check passed' } else { "the release check failed (exit $code); see $name.stdout.log" }
         return [pscustomobject]@{ Passed = ($code -eq 0); ExitCode = $code; Detail = $detail }
     } finally { Close-ContentLoggedProcess -Worker $run }
 }

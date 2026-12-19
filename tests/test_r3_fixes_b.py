@@ -225,8 +225,22 @@ def test_8_a_not_started_record_ends_its_job_and_is_pruned_with_the_others(db):
 def _recorded(monkeypatch):
     import main
     said = []
-    monkeypatch.setattr(main, "not_started", lambda db, title, reason: said.append((title, reason)))
+    monkeypatch.setattr(main, "not_started", lambda co, title, reason: said.append(
+        (title(co.db) if callable(title) else title, reason)))
     return said
+
+
+def test_8_a_record_that_cannot_be_made_never_fails_the_worker(db):
+    """Broad run, round 1: the empty queue's record read coordinator.db at the call, so a coordinator without one
+    raised before the daemon's result was written (test_daemon_wiring). The database and the title are read inside
+    the guard."""
+    import main
+    from types import SimpleNamespace
+    main.not_started(SimpleNamespace(), "Run", "nothing left")                       # no database
+    main.not_started(SimpleNamespace(db=db), lambda db_: 1 / 0, "nothing left")      # a title that cannot be read
+    main.not_started(SimpleNamespace(db=db), lambda db_: "Render X", "nothing left")
+    from src.operator_jobs import Jobs
+    assert [j["title"] for j in Jobs(db).recent()] == ["Render X"]
 
 
 def test_8_a_format_video_formats_leaves_out_and_a_topic_on_hold_are_listed(db, monkeypatch, tmp_path):

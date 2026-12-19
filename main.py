@@ -98,12 +98,15 @@ def _run_title(db, topic_id: str | None) -> str:
     return f"Render {short_title(topic.get('title') or topic['id'])}" if topic else "Run"
 
 
-def not_started(db, title: str, reason: str) -> None:
+def not_started(coordinator, title: str | Callable[[Any], str], reason: str) -> None:
     """A run refused before its run row was made is listed in Jobs with its reason (item (8): it left only a
-    notification). Never fails the worker's exit."""
+    notification). `title` is a name, or a function of the database that gives it. Never fails the worker's exit:
+    the database and the title are read here, inside the guard (a coordinator read at the call left the daemon no
+    result: test_daemon_wiring's empty queue)."""
     try:
         from src.operator_jobs import record_not_started
-        record_not_started(db, title, reason)
+        db = coordinator.db
+        record_not_started(db, title(db) if callable(title) else title, reason)
     except Exception as e:  # noqa: BLE001 - its notification still says why
         log.warning("Could not list the run that did not start in Jobs: %s", e)
 
@@ -9210,7 +9213,7 @@ def main(argv=None) -> int:
             refused = apply_reuse_options(coordinator, args)
             if refused:
                 log.error(refused)
-                not_started(coordinator.db, _run_title(coordinator.db, args.topic_id), refused)
+                not_started(coordinator, lambda db: _run_title(db, args.topic_id), refused)
                 _write_result(getattr(args, "result_file", None), {"status": "refused", "error": refused})
                 return 1
             regenerations = 0
@@ -9222,7 +9225,7 @@ def main(argv=None) -> int:
                 # regeneration started on Greek Fire with Kailasa's feedback attached (2026-10-24).
                 args.topic_id = args.topic_id or regeneration_topic(coordinator.db, previous)
                 if not args.topic_id:
-                    not_started(coordinator.db, "Regenerate", f"Unknown run '{previous}'")
+                    not_started(coordinator, "Regenerate", f"Unknown run '{previous}'")
                     _write_result(getattr(args, "result_file", None), {"status": "refused", "error": f"Unknown run '{previous}'"})
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
@@ -9241,24 +9244,24 @@ def main(argv=None) -> int:
                                         content_format=args.format, _regenerations=regenerations, run_id=getattr(args, "run_id", None),
                                         named=named)
         except QueueEmpty as e:
-            not_started(coordinator.db, "Run", str(e))
+            not_started(coordinator, "Run", str(e))
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})
             return 0  # healthy: nothing new to make
         except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
             log.error("%s", e)
-            not_started(coordinator.db, _run_title(coordinator.db, args.topic_id), str(e))
+            not_started(coordinator, lambda db: _run_title(db, args.topic_id), str(e))
             _write_result(getattr(args, "result_file", None), {"status": "preflight_failed"})
             return PREFLIGHT_EXIT_CODE
         except Exception as e:
             if isinstance(e, TopicOnHold):   # refused before its run row: Jobs says so (review L2)
-                not_started(coordinator.db, _run_title(coordinator.db, args.topic_id), str(e))
+                not_started(coordinator, lambda db: _run_title(db, args.topic_id), str(e))
             _write_result(getattr(args, "result_file", None), {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
         if res.get("status") == "not_ready":   # a named Render refused before its run row (item (8))
-            not_started(coordinator.db, _run_title(coordinator.db, res.get("topic_id")),
+            not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")),
                         f"its photo set is not ready ({res.get('reason')}). Nothing was made or spent.")
         elif res.get("status") == "paused":   # VIDEO_FORMATS leaves this format out (review L2)
-            not_started(coordinator.db, _run_title(coordinator.db, res.get("topic_id")), str(res.get("reason") or ""))
+            not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")), str(res.get("reason") or ""))
         _write_result(getattr(args, "result_file", None), {k: res.get(k) for k in WORKER_RESULT_KEYS if k in res})
         summary_keys = ["status", "run_id", "master_video", "dual_format"]
         out_dict = {k: res.get(k) for k in summary_keys if k in res}
@@ -9282,12 +9285,12 @@ def main(argv=None) -> int:
         except ValueError as e:
             print(f"Refusing: {e}")
             if "coordinator" in locals():   # a Re-render the run's state does not allow (review L2)
-                not_started(coordinator.db, f"Re-render {coordinator.db.run_label(args.run_id)}", str(e))
+                not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
             _write_result(result_file, {"status": "refused", "error": str(e)[:500]})
             return 1
         except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
             log.error("%s", e)
-            not_started(coordinator.db, f"Re-render {coordinator.db.run_label(args.run_id)}", str(e))
+            not_started(coordinator, lambda db: f"Re-render {db.run_label(args.run_id)}", str(e))
             _write_result(result_file, {"status": "preflight_failed"})
             return PREFLIGHT_EXIT_CODE
         except Exception as e:
@@ -9716,7 +9719,7 @@ def main(argv=None) -> int:
             # `batch`: a /produce batch's episode (its launch, or its queued next episode): its outcome moves the batch
             if not manual and is_paused(coordinator.db):
                 log.info("Scheduled run skipped: paused.")
-                not_started(coordinator.db, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
+                not_started(coordinator, "Daily run", "skipped: production is paused. Send /resume to re-enable.")
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
@@ -9736,7 +9739,7 @@ def main(argv=None) -> int:
                     return
                 log.warning("A run is already in progress; skipping.")
                 if not manual:   # QF-70: the daily run is never skipped silently
-                    not_started(coordinator.db, "Daily run", "skipped: another run was still in progress when it was "
+                    not_started(coordinator, "Daily run", "skipped: another run was still in progress when it was "
                                 "due.")
                     notifications.say(bot.notify, "⚠️ <b>Today's run was skipped</b>: another run was still in "
                                       "progress when it was due. Start one from the dashboard when that run ends.",

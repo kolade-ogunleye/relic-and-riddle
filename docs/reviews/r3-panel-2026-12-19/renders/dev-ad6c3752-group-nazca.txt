@@ -1,0 +1,17 @@
+source: development DB, read-only copy  now: 1797658071  view: group:Nazca  open Needs-you items: 21  (one condition scan run first)
+phone height: 9 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 5  button rows: 2  tg_len: 100 of 4096
+lines over 32 units: 0 
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+📂 Nazca Lines · 2 items
+🔔 21 need you
+
+① ⏰ Review timed out · run 69
+② ⏰ Review timed out · run 52
+
+---- buttons ----
+[① Open] | [② Open]
+[← Back]

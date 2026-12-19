@@ -93,15 +93,16 @@ def post_many(db, needs=0, info=0, t0=1_000_000.0):
 
 
 # ------------------------------------------------------------------ the header and the empty state
-@pytest.mark.parametrize("needs, info, expected", [
-    (0, 0, "🔔 <b>All clear</b>"),
-    (0, 14, "🔔 Nothing needs you · 14 info"),
-    (1, 0, "🔔 <b>1 needs you</b>"),
-    (2, 14, "🔔 <b>2 need you</b> · 14 info"),
-    (1, 22, "🔔 <b>1 needs you</b> · 22 info"),
+# The phone layout (ruling 2026-12-19) replaced the list pages: the header counts the Needs-you items, with no
+# position (QF-153); info is folded to its own line (tests/test_r3_panel_phone_2026_12_19.py has the layout's tests).
+@pytest.mark.parametrize("needs, expected", [
+    (0, "🔔 Nothing needs you"),
+    (1, "🔔 <b>1 needs you</b>"),
+    (2, "🔔 <b>2 need you</b>"),
+    (8, "🔔 <b>8 need you</b>"),
 ])
-def test_the_header_counts_with_the_verb_agreeing(needs, info, expected):
-    assert notes().header(needs, info) == expected
+def test_the_header_counts_with_the_verb_agreeing(needs, expected):
+    assert notes().needs_header(needs) == expected
 
 
 def test_the_empty_state_says_what_will_happen_and_has_no_keyboard(db):
@@ -113,92 +114,88 @@ def test_the_empty_state_says_what_will_happen_and_has_no_keyboard(db):
     assert rows == []
 
 
-# ------------------------------------------------------------------ list pages
-@pytest.mark.parametrize("needs, info, page_count", [(2, 14, 4), (3, 9, 3), (1, 22, 5), (1, 5, 2), (1, 8, 2)])
-def test_pages_hold_five_items_with_needs_you_first_newest_first(db, needs, info, page_count):
+# ------------------------------------------------------------------ the default view
+@pytest.mark.parametrize("needs, info", [(2, 14), (3, 9), (1, 22), (9, 5), (0, 8)])
+def test_needs_you_opens_first_and_info_is_one_line(db, needs, info):
     post_many(db, needs, info)
     n = notes()
-    book = n.pages(n.open_items(db), 2_000_000.0)
-    assert len(book) == page_count
-    flat = [i for page in book for i in page]
-    assert all(len(page) <= 5 for page in book)
-    assert [i["section"] for i in flat] == ["needs"] * needs + ["info"] * info
-    assert [i["title"] for i in flat[:needs]] == [f"Needs {k}" for k in reversed(range(needs))]
-    text, _ = n.render(db, now=2_000_000.0)
-    assert f"Page 1 of {page_count}" in text
+    text, rows = n.render(db, now=2_000_000.0)
+    plain = n.plain(text)
+    assert f"ℹ️ {info} info" in plain and "Info 0" not in plain     # info never listed in the default view
+    if needs:
+        assert plain.startswith(f"❌ Needs {needs - 1}\n")              # newest first (design point 2)
+        assert f"🔔 {needs} need" in plain
+        listed = [ln.split(" ", 2)[2] for ln in plain.splitlines() if re.match(r"\d+\. ❌ Needs", ln)]
+        assert listed == [f"Needs {k}" for k in range(needs - 2, -1, -1)][:notes().LIST_ROOM]   # then the next newest
+    else:
+        assert plain.startswith("🔔 Nothing needs you")
+    assert len(text) <= n.TEXT_LIMIT
 
 
-def test_a_page_never_passes_3600_characters_and_an_item_is_never_split(db):
+def test_a_long_body_never_passes_the_message_limit(db):
+    """L8: the limit Telegram enforces is the parsed text's length (entities taken out, UTF-16 units), so that is
+    what is measured, with Telegram's own parse rules (tg_g10's telegram_parse: an unparsable text fails too)."""
+    from test_tg_g10_delivery import telegram_parse, units
     n = notes()
-    long_body = "Word " * 60
+    long_body = "Word & <b>bold</b> 🖼 " * 400
     for k in range(9):
-        n.post(db, n.INFO, f"long{k}", f"Long item {k}", long_body, now=1_000_000.0 + k)
-    for p in range(1, 4):
-        n.set_view(db, p)
-        text, _ = n.render(db, now=2_000_000.0)
-        assert n.tg_len(text) <= n.PAGE_CHARS
-        assert len(text) <= n.TEXT_LIMIT
-    book = n.pages(n.open_items(db), 2_000_000.0)
-    assert sum(len(p) for p in book) == 9
+        n.post(db, n.NEEDS, f"long{k}", f"Long item {k}", long_body, now=1_000_000.0 + k)
+    for p in range(1, 3):
+        for item in (None, n.open_items(db)[3]["id"]):
+            n.set_view(db, p, item)
+            text, _ = n.render(db, now=2_000_000.0)
+            shown, _ = telegram_parse(text)
+            assert units(shown) <= 4096 and units(shown) == n.tg_len(text)
 
 
-@pytest.mark.parametrize("last", range(1, 13))
-def test_the_pager_shows_only_the_arrows_that_lead_somewhere_new(last):
+@pytest.mark.parametrize("last", range(1, 6))
+def test_the_arrows_lead_only_somewhere_new(last):
     n = notes()
     for page in range(1, last + 1):
-        row = [b["text"] for b in n.pager_row(page, last, lambda p: f"np:{p}")]
-        expected = ([("⏮")] if page > 2 else []) + (["◀"] if page > 1 else []) + (["▶"] if page < last else []) \
-            + (["⏭"] if page < last - 1 else [])
-        assert row == expected
-        assert not any(ch.isdigit() for t in row for ch in t)   # the counter is in the text, never a button
+        row = [b["text"] for b in n.arrows(page, last, lambda p: f"np:{p}")]
+        assert row == (["◀"] if page > 1 else []) + (["▶"] if page < last else [])
 
 
-def test_the_list_keyboard_is_exactly_numbers_dismiss_all_info_and_the_pager(db):
+def test_the_default_keyboard_is_the_items_own_the_numbers_and_info(db):
     post_many(db, needs=2, info=14)
-    text, rows = notes().render(db, now=2_000_000.0)
-    assert [b["text"] for b in rows[0]] == ["①", "②", "③", "④", "⑤"]
-    assert all(b["callback_data"].startswith("n:") for b in rows[0])
-    info = [i for i in notes().open_items(db) if i["section"] == "info"]   # QF-200: bound to the info as shown
-    assert rows[1] == [{"text": "Dismiss all info", "callback_data": f"nall:{notes().info_token(info)}"}]
-    assert [b["text"] for b in rows[2]] == ["▶", "⏭"]       # page 1 of 4: each half the row
+    n = notes()
+    text, rows = n.render(db, now=2_000_000.0)
+    top = next(i for i in n.open_items(db) if i["title"] == "Needs 1")   # the newest Needs you opens
+    assert [b["text"] for b in rows[0]] == ["Dismiss", "Later"]
+    assert rows[0][0]["callback_data"] == f"n:{top['id']}:x"
+    assert [b["text"] for b in rows[1]] == ["2"] and rows[1][0]["callback_data"].startswith("n:")
+    assert rows[2] == [{"text": "ℹ️ Info (14)", "callback_data": "np:i1"}]   # Dismiss all info is on the info page
     assert len(rows) == 3
-    assert "<b>Needs you</b>" in text and "<b>Info</b>" in text
-    assert text.index("<b>Needs you</b>") < text.index("<b>Info</b>")
 
 
-def test_needs_you_only_has_no_dismiss_all_info(db):
+def test_needs_you_only_has_no_info_button(db):
     post_many(db, needs=3)
     _, rows = notes().render(db, now=2_000_000.0)
-    assert rows == [[{"text": c, "callback_data": rows[0][k]["callback_data"]} for k, c in enumerate("①②③")]]
+    assert [b["text"] for b in rows[-1]] == ["2", "3"]
 
 
-def test_a_list_item_is_its_heading_two_plain_lines_and_its_time(db):
+def test_an_also_waiting_line_is_its_icon_and_short_name(db):
     n = notes()
+    n.post(db, n.NEEDS, "a", "First", "x", now=1_000_030.0)   # the newest: open
     n.post(db, n.NEEDS, "fail:r1", "Render failed", "Stopped at the voiceover. Nothing was posted.\n"
            "Re-render keeps the script and voiceover.\nA third line stays on the item page.",
            emoji="❌", subject="Göbekli Tepe", now=1_000_000.0)
     text, _ = n.render(db, now=1_000_060.0)
-    assert "① ❌ <b>Render failed</b> · Göbekli Tepe" in text
-    entry = text.split("① ", 1)[1]
-    assert "A third line" not in entry
-    assert '<tg-time unix="1000000" format="r">' in entry
+    assert "\n2. ❌ Göbekli Tepe · failed\n" in text + "\n"   # its subject and kind (L4), one line
+    assert "voiceover" not in text
 
 
-# ------------------------------------------------------------------ item pages
-def test_an_item_page_has_its_actions_dismiss_and_back_to_the_list(db):
+# ------------------------------------------------------------------ the open item
+def test_the_open_item_has_its_actions_dismiss_and_later(db):
     n = notes()
     n.post(db, n.NEEDS, "timeout:r", "Review timed out", "Nothing was posted; the render is kept.", emoji="⏰",
            actions=[{"text": "Resend for review", "callback_data": "resend:4"}], now=1_000_000.0)
     item = n.open_items(db)[0]
-    n.set_view(db, 1, item["id"], 1, tapped=1_000_000.0)
     text, rows = n.render(db, now=1_000_010.0)
-    # 2026-12-03 (QF-153): the "Needs you · 1 of 1" line under the header is gone (operator-approved); the page
-    # is the header, a blank line, then the item
-    assert text.startswith("🔔 <b>1 needs you</b>\n\n⏰ <b>Review timed out</b>") and " of 1" not in text
-    assert [b["text"] for b in rows[0]] == ["Resend for review", "Dismiss"]
+    assert text.startswith("⏰ <b>Review timed out</b>\n🔔 <b>1 needs you</b>\n\nNothing was posted")
+    assert [b["text"] for b in rows[0]] == ["Resend for review", "Dismiss", "Later"]
     ref = n.action_ref({"callback_data": "resend:4"})
     assert rows[0][0]["callback_data"] == f"n:{item['id']}:{ref}" and rows[0][1]["callback_data"] == f"n:{item['id']}:x"
-    assert rows[-1] == [{"text": "← Back to list", "callback_data": "np:1"}]
     assert not any("🏠" in b["text"] for row in rows for b in row)      # D1: no home on the panel
 
 
@@ -206,18 +203,14 @@ def test_at_most_three_actions_a_row(db):
     n = notes()
     acts = [{"text": f"Act {k}", "callback_data": f"cpost:{k}"} for k in range(4)]
     n.post(db, n.NEEDS, "k", "Four things", "", actions=acts, now=1.0)
-    item = n.open_items(db)[0]
-    n.set_view(db, 1, item["id"], 1, tapped=1.0)
     _, rows = n.render(db, now=2.0)
-    assert [len(r) for r in rows] == [3, 2, 1]
+    assert [len(r) for r in rows] == [3, 3]
 
 
 def test_a_long_item_folds_into_one_expandable_quote(db):
     n = notes()
     body = "Not approved: one picture's licence can't be confirmed. " + "The source page now says otherwise. " * 20
     n.post(db, n.NEEDS, "gate:r", "Blocked at the release gate", body, emoji="⛔", now=1.0)
-    item = n.open_items(db)[0]
-    n.set_view(db, 1, item["id"], 1, tapped=1.0)
     text, _ = n.render(db, now=2.0)
     assert text.count("<blockquote expandable>") == 1 and "<blockquote><blockquote" not in text
     assert len(text) <= n.TEXT_LIMIT
@@ -227,11 +220,11 @@ def test_an_item_dealt_with_while_open_says_so_and_offers_only_back(db):
     n = notes()
     n.post(db, n.NEEDS, "k", "Posting error", "x", now=1.0)
     item = n.open_items(db)[0]
-    n.set_view(db, 2, item["id"], 2, tapped=1.0)
+    n.set_view(db, 1, item["id"], tapped=1.0)
     n.close_key(db, "k")
     text, rows = n.render(db, now=2.0)
     assert "✅ This has been dealt with." in text
-    assert rows == [[{"text": "← Back to list", "callback_data": "np:2"}]]
+    assert rows == [[{"text": "← Back", "callback_data": "np:1"}]]
 
 
 # ------------------------------------------------------------------ de-duplication, pushes, retention
@@ -291,8 +284,8 @@ def test_dismiss_all_info_clears_every_page_keeps_needs_you_and_undoes_for_thirt
     ids = n.dismiss_all_info(db, now=5000.0)
     assert len(ids) == 22 and [i["section"] for i in n.open_items(db)] == ["needs"]
     text, rows = n.render(db, now=5010.0)
-    assert text.startswith("🔔 <b>1 needs you</b> · 22 info dismissed")
-    assert rows[1] == [{"text": "↩️ Undo", "callback_data": f"nundo:{n.bulk_token(ids)}"}]   # QF-200: its own batch
+    assert "Dismissed 22 info · Undo" in n.plain(text)
+    assert rows[-1] == [{"text": "↩️ Undo info", "callback_data": f"nundo:{n.bulk_token(ids)}"}]   # QF-200: its batch
     assert n.undo_dismiss_all(db, now=5020.0) == 22 and len(n.open_items(db)) == 23
     n.dismiss_all_info(db, now=6000.0)
     assert n.undo_dismiss_all(db, now=6031.0) == 0 and len(n.open_items(db)) == 1
@@ -304,7 +297,8 @@ def test_a_sender_notice_is_an_item_and_the_panel_is_sent_pinned_and_silent(db, 
     assert bot.notify("❌ <b>Run failed</b>\n\n<b>Petra</b>\nNothing was posted.", group="needs") is True
     sends = fake.sends()
     panel = [d for d in sends if "reply_markup" in d]      # the panel has a keyboard; the alert has none
-    assert len(panel) == 1 and panel[0]["disable_notification"] == "true" and panel[0]["text"].startswith("🔔")
+    assert len(panel) == 1 and panel[0]["disable_notification"] == "true"
+    assert panel[0]["text"].startswith("❌ <b>Run failed</b>\n🔔")   # the pin strip leads with the open item
     assert fake.pinned == [101]
     from src.telegram_layout import slot_message
     assert slot_message(db, "notifications") == 101
@@ -452,17 +446,17 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     n = notes()
     first = n.open_items(db)[0]
     tap(bot, f"n:{first['id']}")
-    # 2026-12-03 (QF-153): the item page no longer has the "Needs you · 1 of 1" line; it shows the item
-    assert f"<b>{first['title']}</b>" in fake.messages[101]["text"] and " of 1" not in fake.messages[101]["text"]
+    # the phone layout (2026-12-19): the open item leads, its count line under it
+    assert fake.messages[101]["text"].startswith(f"❌ <b>{first['title']}</b>\n🔔 <b>1 needs you</b>\n")
     tap(bot, f"n:{first['id']}:x")
     assert n.get(db, first["id"])["state"] == "dismissed"
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]
     assert "Dismissed" in answers
-    tap(bot, "np:2")
-    assert "Page 2 of 2" in fake.messages[101]["text"]
+    tap(bot, "np:i1")
+    assert fake.messages[101]["text"].startswith("ℹ️ <b>9 info</b>")
     info = [i for i in n.open_items(db) if i["section"] == "info"]
     tap(bot, f"nall:{n.info_token(info)}")   # QF-200: the button carries the info it was drawn over
-    assert "9 info dismissed" in fake.messages[101]["text"].splitlines()[0]
+    assert "Dismissed 9 info · Undo" in fake.messages[101]["text"]
     tap(bot, f"nundo:{n.bulk_token([i['id'] for i in info])}")
     assert len(n.open_items(db)) == 9
 

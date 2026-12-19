@@ -1,0 +1,29 @@
+source: development DB, read-only copy  now: 1797667136  view: alone:Test run failed Roman Dodecahedra  open Needs-you items: 20
+phone height: 27 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 16  button rows: 3  tg_len: 670 of 4096
+lines over 32 units: 3 [(0, 46), (3, 88), (4, 301)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the newest item, as no item has a deadline or a slot
+
+---- as the phone shows it ----
+❌ Test run failed · Roman Dodecahedra · run 66
+🔔 13 need you
+
+Nothing was posted. Re-render continues from where it stopped, keeping the fact-checked…
+Nothing was posted. Re-render continues from where it stopped, keeping the fact-checked script, the voiceover, the music and sound and the photos, graphics and motion clips. Reel photo coverage: a photo shown again: beat 8 repeats beat 7. Add distinct photos or revise the storyboard before rendering.
+Thu 21:35
+
+Also waiting · 1 of 2
+1. 🎬 Underground City
+2. 🖼 Photo sets not ready
+3. ⏰ Nazca Lines · timed out
+4. ⏰ Ancient Persian Yakhchāls
+5. ⏰ Toxic Rivers of China’s (2)
+6. 🗄 A release changed files
+
+ℹ️ 8 info
+
+---- buttons ----
+[Re-render] | [Details] | [Dismiss] | [Later]
+[1] | [2] | [3] | [4] | [5] | [6]
+[← Group] | [▶] | [ℹ️ Info (8)]

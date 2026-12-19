@@ -1,0 +1,38 @@
+source: development DB, read-only copy  now: 1797658071  view: default  open Needs-you items: 21  (one condition scan run first)
+phone height: 41 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 19  button rows: 9  tg_len: 511 of 4096
+lines over 32 units: 4 [(0, 42), (4, 52), (6, 58), (8, 58)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+🎬 Underground City of Derinkuyu · 3 items
+🔔 12 need you · 1 of 12
+
+① 🎬 Review waiting
+Closes at Sat 19 Dec 07:09 CST (08:09 EST audience).
+② ⏰ Review timed out
+No decision came within the review window, so nothing was…
+③ ⏰ Review timed out
+No decision came within the review window, so nothing was…
+
+Also waiting · 1 of 2
+2. ⛔ Roman Self-Healing Concrete
+3. 🖼 Piri Reis Map of 1513
+4. ⏰ Nazca Lines · 2 items
+5. ⏰ Richat Structure
+6. ❌ Roman Dodecahedra · 3 items
+7. ❌ Toxic Rivers of China’s (5)
+
+ℹ️ 1 info
+
+---- buttons ----
+[① 🎬 Reviews] | [① Later]
+[② Resend for review] | [② Details]
+[② Dismiss] | [② Later]
+[③ Resend for review] | [③ Details]
+[③ Dismiss] | [③ Later]
+[① Open] | [② Open] | [③ Open]
+[2] | [3] | [4] | [5] | [6] | [7]
+[▶]
+[ℹ️ Info (1)]

@@ -1,0 +1,29 @@
+source: development DB, read-only copy  now: 1797658071  view: alone:Review timed out Underground City of Derinkuyu  open Needs-you items: 21  (one condition scan run first)
+phone height: 28 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 15  button rows: 4  tg_len: 442 of 4096
+lines over 32 units: 2 [(0, 50), (3, 152)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+⏰ Review timed out · Underground City of Derinkuyu
+🔔 21 need you
+
+No decision came within the review window, so nothing was posted. The render is kept: Resend for review brings its card back, with its decision buttons.
+Mon 14:35
+
+Also waiting · 1 of 2
+2. ⏰ 8 reviews timed out
+3. 🖼 Photo sets not ready
+4. ⏰ Nazca Lines · timed out (2)
+5. ⏰ Ancient Persian Yakhchāls
+6. ⏰ Toxic Rivers of China’s (5)
+7. 🗄 A release changed files
+
+ℹ️ 1 info
+
+---- buttons ----
+[Resend for review] | [Details]
+[Dismiss] | [Later]
+[2] | [3] | [4] | [5] | [6] | [7]
+[← Group] | [▶] | [ℹ️ Info (1)]

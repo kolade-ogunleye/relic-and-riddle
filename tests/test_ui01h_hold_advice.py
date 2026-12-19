@@ -217,7 +217,9 @@ def a_run(w, run_id, report, title="Fixture"):
 
 def item_page(db, key):
     item = max((i for i in notifications.recent(db, limit=200) if i["dedupe_key"] == key), key=lambda i: i["id"])
-    notifications.set_view(db, 1, item["id"], 1)
+    # its own view: by itself, even where it shares a subject with another item (a group, 2026-12-19: ① Open)
+    notifications.set_view(db, 1, item["id"], 1, group=notifications.group_ref(notifications.group_key(item)),
+                           alone=True)
     text, rows = notifications.render(db)
     notifications.set_view(db, 1, None, 1)
     return text, [b["text"] for row in rows for b in row]

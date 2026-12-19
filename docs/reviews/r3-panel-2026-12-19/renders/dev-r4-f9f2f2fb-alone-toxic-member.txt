@@ -1,0 +1,29 @@
+source: development DB, read-only copy  now: 1797667136  view: alone:Review timed out Toxic  open Needs-you items: 20
+phone height: 28 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 15  button rows: 4  tg_len: 430 of 4096
+lines over 32 units: 2 [(0, 50), (3, 152)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the newest item, as no item has a deadline or a slot
+
+---- as the phone shows it ----
+⏰ Review timed out · Toxic Rivers of China’s First
+🔔 13 need you
+
+No decision came within the review window, so nothing was posted. The render is kept: Resend for review brings its card back, with its decision buttons.
+Sun 22:23
+
+Also waiting · 1 of 2
+1. 🎬 Underground City
+2. 🖼 Photo sets not ready
+3. ⏰ Nazca Lines · timed out
+4. ⏰ Ancient Persian Yakhchāls
+6. 🗄 A release changed files
+7. 🖼 Dyatlov Pass Mystery
+
+ℹ️ 8 info
+
+---- buttons ----
+[Resend for review] | [Details]
+[Dismiss] | [Later]
+[1] | [2] | [3] | [4] | [6] | [7]
+[← Group] | [▶] | [ℹ️ Info (8)]

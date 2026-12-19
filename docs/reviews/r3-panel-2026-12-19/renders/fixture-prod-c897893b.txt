@@ -1,0 +1,36 @@
+source: fixture:prod  now: 1797650100  view: default  open Needs-you items: 6
+phone height: 41 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 23  button rows: 3  tg_len: 681 of 4096
+lines over 32 units: 8 [(5, 65), (9, 44), (12, 38), (13, 71), (16, 34), (17, 88), (20, 48), (21, 83)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: A provider is unavailable · : the newest written (updated_at), the list's order
+
+---- as the phone shows it ----
+🔔 6 need you · 10 info
+Page 1 of 4
+
+Needs you
+① ⛔ A provider is unavailable
+Kling: out of credit. Top up the account, then runs use it again.
+not checked since Fri 18:01
+
+② 🖼 Photo sets not ready
+Only 1 of 4 queued topics have photos ready.
+not checked since Fri 18:01
+
+③ ❌ Run failed · Hal Saflieni Hypogeum
+Nothing was posted. The fact check found two claims it could not trace.
+18:01
+
+④ ❌ Run failed · Colossi of Memnon
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+18:01
+
+⑤ 🔁 Rejected, can be made again · Ancient Skull
+The script named a museum the sources do not support. The work made so far is kept.
+not checked since Fri 18:01
+
+---- buttons ----
+[①] | [②] | [③] | [④] | [⑤]
+[Dismiss all info]
+[▶] | [⏭]

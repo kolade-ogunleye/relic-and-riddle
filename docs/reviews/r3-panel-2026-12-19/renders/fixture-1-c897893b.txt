@@ -1,0 +1,37 @@
+source: fixture:1  now: 1797650100  view: default  open Needs-you items: 1
+phone height: 35 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 24  button rows: 3  tg_len: 445 of 4096
+lines over 32 units: 4 [(4, 43), (5, 88), (13, 39), (18, 35)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Run failed · Topic number 0 of the week: the newest written (updated_at), the list's order
+
+---- as the phone shows it ----
+🔔 1 needs you · 10 info
+Page 1 of 3
+
+Needs you
+① ❌ Run failed · Topic number 0 of the week
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+18:01
+
+Info
+② 🧰 Music found · Derinkuyu
+3 documentary tracks found.
+18:00
+
+③ 🔁 New version queued · Easter Island
+Starts after the current run.
+18:00
+
+④ 🚀 Updated
+The bot runs the stability release.
+18:00
+
+⑤ 📮 Posted · Petra
+All three platforms are live.
+18:00
+
+---- buttons ----
+[①] | [②] | [③] | [④] | [⑤]
+[Dismiss all info]
+[▶] | [⏭]

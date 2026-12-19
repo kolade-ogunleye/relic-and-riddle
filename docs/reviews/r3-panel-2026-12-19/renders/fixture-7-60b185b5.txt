@@ -1,0 +1,29 @@
+source: fixture:7  now: 1797650100  view: default  open Needs-you items: 7
+phone height: 26 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 15  button rows: 4  tg_len: 378 of 4096
+lines over 32 units: 2 [(0, 41), (3, 88)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Run failed · Topic number 0 of the week: the oldest (first seen) item, as no item has a deadline or a slot
+
+---- as the phone shows it ----
+❌ Run failed · Topic number 0 of the week
+🔔 7 need you · 1 of 7
+
+Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
+18:01
+
+Also waiting
+2. ❌ Topic number 1 of the week
+3. ❌ Topic number 2 of the week
+4. ❌ Topic number 3 of the week
+5. ❌ Topic number 4 of the week
+6. ❌ Topic number 5 of the week
+7. ❌ Topic number 6 of the week
+
+ℹ️ 10 info
+
+---- buttons ----
+[Re-render] | [Details]
+[Dismiss] | [Later]
+[2] | [3] | [4] | [5] | [6] | [7]
+[ℹ️ Info (10)]

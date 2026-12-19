@@ -137,7 +137,7 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     # no Dismiss on a condition: it resolves itself
     notes().set_view(db, 1, item["id"], 1)
     _, rows = notes().render(db)
-    assert [b["text"] for b in rows[0]] == ["🎬 Reviews"] and rows[-1][0]["text"] == "← Back to list"
+    assert [b["text"] for b in rows[0]] == ["🎬 Reviews"]   # its action only: no Dismiss, and no Later (H2)
     with db._conn() as conn:
         conn.execute("UPDATE approvals SET decision = 'approved' WHERE run_id = ?", (run,))
     conditions().sync(db)

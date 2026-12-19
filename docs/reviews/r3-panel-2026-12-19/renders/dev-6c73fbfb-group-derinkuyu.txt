@@ -1,0 +1,18 @@
+source: development DB, read-only copy  now: 1797658071  view: group:Derinkuyu  open Needs-you items: 21  (one condition scan run first)
+phone height: 11 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 6  button rows: 2  tg_len: 144 of 4096
+lines over 32 units: 1 [(0, 42)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+📂 Underground City of Derinkuyu · 3 items
+🔔 21 need you
+
+① ⏳ review · closes 07:09
+② ⏰ Review timed out · run 72
+③ ⏰ Review timed out · run 68
+
+---- buttons ----
+[① Open] | [② Open] | [③ Open]
+[← Back]

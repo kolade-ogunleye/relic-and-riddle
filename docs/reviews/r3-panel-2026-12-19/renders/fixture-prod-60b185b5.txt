@@ -1,0 +1,29 @@
+source: fixture:prod  now: 1797650100  view: default  open Needs-you items: 6
+phone height: 27 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 15  button rows: 4  tg_len: 535 of 4096
+lines over 32 units: 3 [(0, 40), (3, 45), (4, 264)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Carousel without a slot · Lycurgus Cup: the soonest deadline
+
+---- as the phone shows it ----
+⏳ Carousel without a slot · Lycurgus Cup
+🔔 6 need you · 1 of 6
+
+"The Roman Cup That Shifts from Green to Red"
+Its carousel has no slot before its deadline, Thu 24 Dec 6:00 PM: the carousel days are full. ▶️ Post anyway: it posts at Tue 22 Dec 6:00 PM, after the checks every carousel passes. ⏹ Let it expire: nothing is posted. If you do nothing, it expires at its deadline.
+18:01
+
+Also waiting
+2. 🔁 Ancient Skull
+3. ❌ Colossi of Memnon
+4. ❌ Hal Saflieni Hypogeum
+5. 🖼 Photo sets not ready
+6. ⛔ A provider is unavailable
+
+ℹ️ 10 info
+
+---- buttons ----
+[▶️ Post anyway] | [Let it expire]
+[Dismiss] | [Later]
+[2] | [3] | [4] | [5] | [6]
+[ℹ️ Info (10)]

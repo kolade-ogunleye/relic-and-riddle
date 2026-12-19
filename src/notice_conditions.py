@@ -97,6 +97,7 @@ def _reviews(db) -> list[dict[str, Any]]:
                     "run": first["run_id"] if one else "", "body": body, "count": len(pending),
                     "alert": "Review waiting · " + f"{db.run_name(pending[0]['run_id'])} · run "
                              + db.run_key(pending[0]["run_id"]),
+                    "due": first_at if first_at != float("inf") else None,   # the panel's order: deadline first
                     "actions": [_reviews_action(db)]})
     return out
 
@@ -404,12 +405,16 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         last = rows.get(c["key"])
         same = last and (last["title"], last["subject"], last["body"], last["run_id"] or "") == (
             c["title"], c["subject"], c["body"], c.get("run") or "")
+        if last and last["state"] == notes.OPEN and (last.get("due_at") or None) != (c.get("due") or None):
+            # H1/L2: its deadline as it stands now, also on a row written before deadlines were kept, and cleared
+            # once the condition has none; nothing else is written, so it neither rings nor moves by its time
+            notes.set_deadline(db, last["id"], c.get("due") or None)
         if last and same and last["state"] == notes.OPEN and _actions(last) != _actions(c):
             # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
             # without ringing and without moving the item up the list
             notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
                        actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=False,
-                       alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True)
+                       alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True, due_at=c.get("due"))
             counts["updated"] += 1
             continue
         if last and same and (last["state"] == notes.OPEN or last["state"] == notes.DISMISSED):
@@ -418,7 +423,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         ring = None if not last or last["state"] != notes.OPEN else rose
         notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
                    actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=ring,
-                   alert=c.get("alert"), cond_count=int(c.get("count") or 1))
+                   alert=c.get("alert"), cond_count=int(c.get("count") or 1), due_at=c.get("due"))
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():
         if row["state"] == notes.OPEN and key not in keys and not (kept_prefixes and key.startswith(kept_prefixes)):

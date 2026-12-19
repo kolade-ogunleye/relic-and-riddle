@@ -113,7 +113,30 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short
 # unconfirmed" item before shlive or shnot recorded anything (r4 integration review, 2026-12-19).
-OPENS_ONLY = {"runstop", "edit", "fbtask", "fbpask", "shfind"}
+# r5 (2026-12-19): every button an item can carry is sorted into "opens" (here) or "acts" (the rest), by a test
+# (tests/test_r5_item_openers_partition.py): ✏️ Edit text (fbtedit) closed the Facebook text draft's item while the post
+# was still a draft, and nothing reopened it; 🖼 Review the set and Review waiting closed their job result's item as
+# the review opened. Openers outside SCREENS (a look or a question that is not a dashboard screen) count too.
+OPENS_ONLY = {"runstop", "edit", "upload", "review", "restore", "pickbump", "pickdrop", "mreview", "mfmenu", "mnext",
+              "mcancel", "ccar", "filmlist", "postreal", "fbtask", "fbtedit", "fbpask", "shfind"}
+# Askers: an action that asks first in some cases, decided when it runs (Cancel job asks for a long or paid job and
+# cancels a short free one at once). Its handler says it asked (TelegramApprovalBot._item_asked), and the item stays
+# open until the question is answered.
+ASKS_WHEN_TAPPED = {"jobcancel"}
+
+
+def opens_only(callback: str | None) -> bool:
+    """Whether a callback only opens a screen, a question or a look-up (OPENS_ONLY), read with its arguments where the
+    same key both opens and acts: Undo removal (mreview:undo <token>) and a numbered restore (restore:<set> @<rev> <n>)
+    act; a Post the YouTube Short without its confirmation's token (ytshort:<run>) only asks Post Short now? first."""
+    key, _, args = (callback or "").partition(":")
+    if key == "mreview" and args.startswith("undo "):
+        return False
+    if key == "restore" and "@" in args:
+        return False
+    if key == "ytshort" and ":" not in args:
+        return True
+    return key in OPENS_ONLY
 TRAIL_LIMIT = 12
 
 

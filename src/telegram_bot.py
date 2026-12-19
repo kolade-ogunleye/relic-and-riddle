@@ -5131,7 +5131,7 @@ class TelegramApprovalBot:
         from . import notifications as notes
         kind, _, target = callback.partition(":")
         after = notes.next_view(self.db, item["id"])   # the next item as drawn, read before this one leaves
-        acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": []}
+        acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": [], "asked": False}
         token = _ITEM_ACTION.set(acting)
         error = None
         try:
@@ -5147,7 +5147,12 @@ class TelegramApprovalBot:
         reason = acting["reason"] or acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or (
             f"it failed ({type(error).__name__}). Try again, or open Details." if error is not None else "")
         now = notes.get(self.db, item["id"]) or item
-        if now.get("state") != notes.OPEN or done:
+        if acting["asked"] and error is None and now.get("state") == notes.OPEN:
+            # It asked first (telegram_ui.ASKS_WHEN_TAPPED: Cancel job of a long or paid job): nothing is answered
+            # yet, so the item stays open, as an opener's does, with no "not done" note (r5, F2-2)
+            notes.set_view(self.db, 1, item["id"], group=group)
+            toast = next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or acting["said"] or "Opened"
+        elif now.get("state") != notes.OPEN or done:
             if now.get("state") == notes.OPEN and not str(item.get("dedupe_key", "")).startswith("cond:"):
                 notes.close(self.db, item["id"], notes.HANDLED)   # a condition resolves itself
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
@@ -5190,6 +5195,14 @@ class TelegramApprovalBot:
         if acting is not None:
             acting["done"] = bool(done)
             acting["reason"] = "" if done else str(reason or "")
+
+    @staticmethod
+    def _item_asked() -> None:
+        """A branch that ran an item's action only asked a question (telegram_ui.ASKS_WHEN_TAPPED): the item stays
+        open until it is answered."""
+        acting = _ITEM_ACTION.get()
+        if acting is not None:
+            acting["asked"] = True
 
     def _item_action_done(self, kind: str, target: str) -> bool:
         """Whether an item's action did what its item asks, read from the recorded state where there is one (a
@@ -7247,6 +7260,7 @@ class TelegramApprovalBot:
                     from .telegram_ui import with_nav
                     tap = cq.get('_jobtap') or (self.job_tap(action, target, msg_id) if action in JOB_TAPS else {})
                     if 'ask' in tap:   # U-09: a long or paid job asks first; ← goes to Jobs
+                        self._item_asked()   # from an item: it stays open until Yes, cancel or Keep running (r5)
                         text, buttons = self.job_cancel_question(target, tap['ask'])
                         self.show_navigation_panel(msg_id, text, with_nav(buttons, 'jobs:'), is_media)
                         self._answer_callback(cq['id'], 'Cancel this job?')

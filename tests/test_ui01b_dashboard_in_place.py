@@ -424,10 +424,10 @@ def test_a_photo_count_that_finishes_between_ticks_rings_once_and_the_digest_sta
     from src import control
     gate = threading.Event()
 
-    def pool_ready(topic_id, assets_dir=None, beats=None):
+    def pool_readiness(topic_id, assets_dir=None, beats=None):   # what control's count reads
         assert gate.wait(30), "the count was never let go"
-        return False
-    monkeypatch.setattr("src.asset_pipeline.pool_ready", pool_ready)
+        return {"ready": False, "pending": False}
+    monkeypatch.setattr("src.asset_pipeline.pool_readiness", pool_readiness)
     bot, fake = make_bot(db, monkeypatch)
     nudged = []
     monkeypatch.setattr(bot, "nudge", lambda text: nudged.append(text))

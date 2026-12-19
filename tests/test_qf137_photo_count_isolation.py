@@ -58,10 +58,10 @@ from src import control
 
 def test_1_leaves_the_count_behind(db):
     queued = [t for t in db.list_all_topics() if t.get("status") == "queued"]
-    for t in queued:   # every set "known ready", as a test that stubbed pool_ready to True left them
+    for t in queued:   # every set "known ready", as a test that stubbed the readiness to ready left them
         key, stamp = control._ready_key(t)
-        control._READY_CACHE[key] = (stamp, True)
-    control._count_pending["stale"] = {"id": "stale"}
+        control._READY_CACHE[key] = (stamp, True, True)
+    control._count_pending["stale"] = ({"id": "stale"}, None)
     control._count_shown = True
     control.when_pools_counted(lambda: None)   # an earlier test's bot, still listening
 

@@ -22,8 +22,36 @@ def test_the_label_replaces_the_zones_abbreviation(alberta, monkeypatch):
     assert local_time.show(STORED) == "17 Dec 10:58 ABT"
     assert local_time.show(STORED, "%H:%M %Z") == "10:58 ABT"
     assert local_time.show(STORED, "%d %b") == "17 Dec"
-    monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)       # unset: the zone's own abbreviation
-    assert local_time.show(STORED) == "17 Dec 10:58 " + local_time.local(STORED).strftime("%Z")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
+    assert local_time.show(STORED) == "17 Dec 10:58 ABT"   # unset: Alberta Time's built-in label (tzdata: "CST")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "AT", raising=False)
+    assert local_time.show(STORED) == "17 Dec 10:58 AT"    # the setting overrides it
+
+
+def test_the_built_in_label_needs_its_offset_and_other_zones_keep_tzdatas(monkeypatch):
+    """ABT is Alberta's year-round UTC-06:00 (from 1 Nov 2026): its earlier MST/MDT times keep tzdata's labels, and a
+    zone with no built-in label keeps its own abbreviation, with no .env setting."""
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
+    assert local_time.show("2026-12-17T16:58:00+00:00", "%H:%M %Z") == "10:58 ABT"
+    assert local_time.show("2026-07-01T16:58:00+00:00", "%H:%M %Z") == "10:58 MDT"
+    assert local_time.show("2026-01-15T16:58:00+00:00", "%H:%M %Z") == "09:58 MST"
+    monkeypatch.setattr(config, "TIMEZONE", "America/Chicago")
+    assert local_time.show("2026-12-17T16:58:00+00:00", "%H:%M %Z") == "10:58 CST"
+
+
+def test_review_and_undo_clock_times_carry_the_label():
+    """The clock times read in the chat (Review closes, Undo until, Bot stopped, Last heartbeat, a job's time, a run
+    started) say their zone; the <tg-time> stamps Telegram renders in the device's zone are left as they are."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for path, pattern in (("src/review_panel.py", r"Undo until \{show\(until, '%H:%M %Z'\)\}"),
+                          ("src/review_panel.py", r"Review closes \{show\(closes, '%H:%M %Z'\)\}"),
+                          ("src/layout_repost.py", r"Bot stopped \{show\(now, '%H:%M %Z'\)\}"),
+                          ("src/control.py", r"Last heartbeat \{html.escape\(show\(at, '%a %H:%M %Z'\)\)\}"),
+                          ("src/telegram_bot.py", r"started \{show_time\(None, '%H:%M %Z'\)\}")):
+        assert re.search(pattern, (root / path).read_text(encoding="utf-8")), (path, pattern)
 
 
 def test_another_zones_time_keeps_its_own_abbreviation(alberta):

@@ -3,6 +3,7 @@ and photo card (QF-151) and Telegram G2/G9 posting consent, each driven through 
 involved. Every request is stubbed; nothing reaches a network."""
 import html
 import json
+import re
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 
@@ -464,7 +465,8 @@ def test_s_1_post_anyway_names_the_days_feed_post_and_a_feed_post_booked_since_r
     again = desk.tap(_data(asked, f"carspace:{car}:"))
     said = _said(again)
     assert "Nothing was done" in said and not (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
-    assert "That day also has the photo card of" in said and "at 09:00: 2 Facebook feed posts that day" in said
+    assert "That day also has the photo card of" in said   # its time says its zone (review round 1, zone label)
+    assert re.search(r"at 09:00 [A-Z]{2,5}(?: \(\d\d:\d\d [A-Z]{2,5}\))?: 2 Facebook feed posts that day", said)
     final = desk.tap(_data(again, f"carspace:{car}:"))                # Yes on the question as it is now
     assert "Thu 09 May" in _said(final) and (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
     qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 3 * 24, every=60)

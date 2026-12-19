@@ -1,9 +1,11 @@
 """Times shown to the operator, in DEFAULT_TIMEZONE. Stored times stay UTC; posting slots keep the
 audience's POST_TIMEZONE (see post_schedule).
 
-A time in DEFAULT_TIMEZONE is labelled with TIMEZONE_LABEL when it is set (operator ruling 2026-12-19: card times
-show "ABT"; tzdata labels America/Edmonton "CST"), else with the zone's own abbreviation. Every card and screen string
-formats its times through strftime/show here, so "%Z" means that label wherever a time is shown."""
+A time is labelled (operator ruling 2026-12-19: card times say "ABT"), in this order: TIMEZONE_LABEL for a time in
+DEFAULT_TIMEZONE when it is set; else the zone's name in law where tzdata's abbreviation is another zone's
+(BUILT_IN_LABELS: Alberta's year-round UTC-06:00 since 1 Nov 2026 is "ABT", tzdata says "CST"); else the zone's own
+abbreviation. Every card and screen string formats its times through strftime/show here, so "%Z" means that label
+wherever a time is shown."""
 import logging
 from datetime import UTC, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -11,6 +13,11 @@ from zoneinfo import ZoneInfo
 from . import config
 
 log = logging.getLogger(__name__)
+
+# (zone, standard-time UTC offset) -> the label its law gives it, where tzdata's abbreviation names another zone.
+# Alberta Time: Alberta's year-round standard time from 1 Nov 2026 (UTC-06:00, no summer time); tzdata 2026e+
+# abbreviates it "CST". Its earlier MST (UTC-07:00) and MDT (UTC-06:00, summer time) keep tzdata's labels.
+BUILT_IN_LABELS = {("America/Edmonton", timedelta(hours=-6)): "ABT"}
 
 
 def zone() -> ZoneInfo:
@@ -31,11 +38,14 @@ def local(value=None) -> datetime:
 
 
 def label(when: datetime) -> str:
-    """The zone's short code for `when`: TIMEZONE_LABEL for a time in DEFAULT_TIMEZONE when it is set, else the
-    zone's own abbreviation (what "%Z" gives)."""
-    own = when.strftime("%Z")
+    """The zone's short code for `when`: TIMEZONE_LABEL for a time in DEFAULT_TIMEZONE when it is set; else the
+    built-in label of its zone at its offset (BUILT_IN_LABELS); else the zone's own abbreviation (what "%Z" gives)."""
+    key = getattr(when.tzinfo, "key", None)
     custom = str(getattr(config, "TIMEZONE_LABEL", "") or "").strip()
-    return custom if custom and getattr(when.tzinfo, "key", None) == config.TIMEZONE else own
+    if custom and key == config.TIMEZONE:
+        return custom
+    built_in = BUILT_IN_LABELS.get((key, when.utcoffset())) if not when.dst() else None
+    return built_in or when.strftime("%Z")
 
 
 def zone_label() -> str:

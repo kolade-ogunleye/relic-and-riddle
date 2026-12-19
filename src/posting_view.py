@@ -1115,7 +1115,7 @@ def feed_also(db, slot: datetime) -> str:
         return ""
     named = " and ".join(
         f"the {lane_of(p['kind']).noun} of {db.run_label(p['run_id'])} at "
-        f"{post_schedule.booking_time(p['due_at']).astimezone(post_schedule.tz()).strftime('%H:%M')}" for p in posts)
+        f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in posts)
     return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
 
 

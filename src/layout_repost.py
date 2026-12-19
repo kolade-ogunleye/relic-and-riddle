@@ -695,7 +695,7 @@ class Repost:
         from .local_time import show
         now = self.layout.clock()
         self.db.set_setting(STOPPED_KEY, json.dumps({"at": now, "planned": True}))
-        line = f"⏸️ Bot stopped {show(now, '%H:%M')} · buttons work again when it is back"
+        line = f"⏸️ Bot stopped {show(now, '%H:%M %Z')} · buttons work again when it is back"
         text = f"⏸️ <b>{notes.STOPPED_TITLE}</b>\n\n{line.split(' · ', 1)[1].capitalize()}"
         if self._outage_unanswered():
             self._carry_request(f"{text}.\n\n{OUTAGE_STILL}")

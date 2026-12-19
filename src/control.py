@@ -183,7 +183,7 @@ def running_job(db, resource: str):
         for (value,) in conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%'"):
             job = json.loads(value)
             if job.get("resource") == resource and job.get("state") in ("queued", "running") and job.get("owner_pid") == os.getpid():
-                return show_time(job.get("updated_at"), "%H:%M")
+                return show_time(job.get("updated_at"), "%H:%M %Z")
     return None
 
 
@@ -3994,7 +3994,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines = [
                 mode_text,
                 f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
-                f"{show_time(active_prog.get('start_time'), '%H:%M') if active_prog.get('start_time') else 'earlier'}",
+                + (show_time(active_prog.get('start_time'), '%H:%M %Z') if active_prog.get('start_time')
+                   else 'earlier'),
                 "",
             ]
             from .telegram_bot import progress_estimate, step_running_note

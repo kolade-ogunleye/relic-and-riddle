@@ -2326,7 +2326,7 @@ class TelegramApprovalBot:
                 continue
             behind = self.jobs.ahead(job["id"]) if job["state"] == "queued" else 0
             lines.append(f"⏳ {e(job['title'])} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
-                                                      else f"since {show_time(job['updated_at'], '%H:%M')}"))
+                                                      else f"since {show_time(job['updated_at'], '%H:%M %Z')}"))
             from .telegram_ui import label
             buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:
@@ -2339,7 +2339,7 @@ class TelegramApprovalBot:
         if finished:
             lines += ["", "<b>Recent</b>"]
         for job in finished:
-            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M')} {e(job['title'])}"
+            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {e(job['title'])}"
             if job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job.get("error_detail"):
@@ -4536,7 +4536,7 @@ class TelegramApprovalBot:
         """The decided review card, as a receipt that asks why (the reason chips edit this same card)."""
         from .improve import REASONS
         key = self.db.run_key(run_id)
-        when = show_time(time.time(), "%H:%M")
+        when = show_time(time.time(), "%H:%M %Z")
         if decision == "regenerate":
             head = (f"🔄 <b>Regeneration requested</b> by {who} at {when}. A new version is being made; its "
                     "progress card follows, and its review replaces this card. Pick what was wrong so it can act on it.")
@@ -5248,7 +5248,7 @@ class TelegramApprovalBot:
         bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0, step_seconds(self.db, 5, typical))
         text = (
             f"{hourglass()} <b>Progress</b>\n\n"
-            f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M')}\n\n"
+            f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M %Z')}\n\n"
             f"🔄 <b>Step 1/5:</b> <i>{PROGRESS_STEPS[0]}...</i>\n"
             + "".join(f"◽ <b>Step {n}/5:</b> {m}\n" for n, m in enumerate(PROGRESS_STEPS[1:], start=2)) + "\n"
             + ("" if clean_chat() else f"Progress: <code>[{bar}] {pct}%</code>\n")   # the clean chat: no bar (§6.4)
@@ -5374,7 +5374,8 @@ class TelegramApprovalBot:
         milestones = PROGRESS_STEPS
 
         lines = [
-            f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started {show_time(self._progress_start_time.get(run_id), '%H:%M')}",
+            f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
+            f"{show_time(self._progress_start_time.get(run_id), '%H:%M %Z')}",
             "",
         ]
         record = dict(active or {})

@@ -531,8 +531,8 @@ if ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN:   # review REL-BAIT N1: a ty
 META_IS_AI_GENERATED = os.getenv("META_IS_AI_GENERATED", "true").lower() in ("true", "1", "yes")
 DAILY_RUN_TIME = os.getenv("SCHEDULE_DAILY_RUN_TIME", "09:00")
 TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/New_York")
-# The label of a time shown in DEFAULT_TIMEZONE (src/local_time.py): empty, the zone's own abbreviation from tzdata
-# (America/Edmonton's is "CST" since Alberta's year-round time; production sets ABT).
+# The label of a time shown in DEFAULT_TIMEZONE (src/local_time.py). Empty: the zone's name in law where tzdata's
+# abbreviation names another zone (America/Edmonton at UTC-06:00 is "ABT"; tzdata says "CST"), else tzdata's own.
 TIMEZONE_LABEL = os.getenv("TIMEZONE_LABEL", "").strip()
 # Posting slots (daemon only; CLI publishing is immediate). An approved Reel takes the next
 # free day's slot; days alternate between the listed times. Stories follow the Reel; a

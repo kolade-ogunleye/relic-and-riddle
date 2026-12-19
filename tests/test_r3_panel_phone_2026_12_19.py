@@ -1430,8 +1430,10 @@ def test_l7_a_replaced_item_takes_no_room_from_info_nor_from_restore(db, monkeyp
     ("fbtext:5", "Text post not posted", "published"),                # a lane item with no booking left
     ("fbphoto:6", "Photo card not posted", "published"),
     ("fail:run_a", "Upload outcome unknown", "publish_unknown"),      # the worker deadline's own notice
+    ("tiktok-not-booked:run_a", "TikTok not booked", "approved"),     # R5-L1: approved, its bookings all blocked
+    ("short:run_a", "Short not confirmed", "scheduled"),
 ], ids=["short", "short-publishing", "tiktok-not-booked", "posted-with-problems", "fbtext", "fbphoto",
-        "fail-publish-unknown"])
+        "fail-publish-unknown", "approved-bookings-blocked", "short-scheduled"])
 def test_n1_an_item_whose_own_run_is_posting_or_posted_is_never_replaced(db, key, title, own):
     """N1: an item about a run whose own posting is under way, done or of unknown outcome is about its live state on
     the platforms, whatever its key: it stays in Needs you while a newer published run of its topic exists. A render's
@@ -1441,6 +1443,13 @@ def test_n1_an_item_whose_own_run_is_posting_or_posted_is_never_replaced(db, key
     _runs(db, topic, [("run_x", "failed", "2026-12-12T10:00:00+00:00"),
                       ("run_a", own, "2026-12-13T10:00:00+00:00"),
                       ("run_b", "published", "2026-12-14T10:00:00+00:00")])
+    if own == "approved":   # R5-L1: its bookings are all blocked, so no pending slot makes the item timed
+        with db._conn() as conn:
+            for kind in ("reel", "tiktok"):
+                conn.execute("INSERT INTO scheduled_posts (run_id, kind, due_at, status, files_json, detail_json, "
+                             "created_at, updated_at) VALUES ('run_a', ?, '2026-12-20T18:00:00', 'blocked', '[]', "
+                             "'{}', 'x', 'x')", (kind,))
+        assert n.upcoming_slots(db) == {}
     item = n.post(db, n.NEEDS, key, title, "x", emoji="⚠️", subject="Lycurgus Cup", run="run_a", now=T0)
     control = n.post(db, n.NEEDS, "fail:run_x", "Run failed", "x", emoji="❌", subject="Lycurgus Cup", run="run_x",
                      now=T0 + 1)

@@ -770,10 +770,11 @@ def replaced_runs(db, run_ids) -> dict[str, str]:
         return {}
 
 
-POSTING_RUNS = ("publishing", "published", "publish_unknown")
-# a run whose own posting is under way, done or of unknown outcome (N1): its items are about its live state on the
-# platforms (a Short to check in Studio, "posted with problems", a TikTok not booked, a text post or photo card,
-# an upload of unknown outcome), never about its render, so no newer run replaces them
+POSTING_RUNS = ("approved", "scheduled", "publishing", "published", "publish_unknown")
+# a run approved or booked (R5-L1: a live decision, even when none of its bookings is pending, all blocked), or whose
+# own posting is under way, done or of unknown outcome (N1): its items are about its live state on the platforms
+# (a Short to check in Studio, "posted with problems", a TikTok not booked, a text post or photo card, an upload of
+# unknown outcome), never about its render, so no newer run replaces them
 
 
 def _replaced(conn, run_ids) -> dict[str, str]:

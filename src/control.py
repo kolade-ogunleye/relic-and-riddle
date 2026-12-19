@@ -24,7 +24,7 @@ from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_
 from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, STALE_PHOTOS, PoolBusy,
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
-from .db import PipelineDatabase
+from .db import REVIEW_STALE_PREFIX, PipelineDatabase
 from . import anniversaries, config
 from .telegram_images import numbered_topic, topic_ref
 from .topic_store import serialized
@@ -226,10 +226,37 @@ HELP = help_text()
 STATUS_WORDS = {
     "producing": "being made", "pending_approval": "waiting for you", "approved": "approved",
     "published": "published", "simulated": "test run (not posted)", "rejected": "rejected",
-    "regenerate": "regenerated", "timeout": "no decision in time", "failed": "failed",
+    "regenerate": "regenerated", "timeout": "review timed out", "failed": "failed",
     "timed_out": "stopped at its deadline",
     "cancelled": "cancelled by operator", "publish_unknown": "not sure it posted", "scheduled": "scheduled to post",
 }
+
+
+# A review decided but not yet acted on by its worker (its run still reads pending_approval): the decision, in words
+DECIDED_WORDS = {"approved": "approved, being carried out", "rejected": "rejected, being carried out",
+                 "regenerate": "regenerate chosen, being carried out", "cancelled": "cancelled, being carried out"}
+
+
+def run_state_word(db: PipelineDatabase, r: dict[str, Any]) -> str:
+    """A run's state in words, as Status, Reviews and the notifications panel read it (r5, 2026-12-19: the Details
+    card of a run whose review timed out said "Waiting for you" while the panel said "Review timed out"). A review
+    still pending whose window passed is timed out (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX); one decided
+    that its worker has not acted on yet says the decision; otherwise STATUS_WORDS by the run's status."""
+    status = r.get("status")
+    if status == "pending_approval" and r.get("run_id"):
+        try:
+            approval = db.get_approval(r["run_id"])
+            decision = (approval or {}).get("decision")
+            stale = db.get_setting(REVIEW_STALE_PREFIX + r["run_id"])
+        except (sqlite3.Error, AttributeError):   # unreadable: its status as recorded, never a guess
+            approval, decision, stale = {}, "pending", None
+        if approval is None:   # no review recorded in the chat yet: Reviews does not list it, so it waits for nobody
+            return "review not delivered yet"
+        if decision == "timeout" or (decision == "pending" and stale):
+            return STATUS_WORDS["timeout"]
+        if decision in DECIDED_WORDS:
+            return DECIDED_WORDS[decision]
+    return STATUS_WORDS.get(status, status or "unknown")
 
 
 def _fetched_sets(assets_dir: Path) -> List[Path]:
@@ -1270,7 +1297,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
-        word = STATUS_WORDS.get(r["status"], r["status"])
+        word = run_state_word(db, r)
         lines.append(f"{icons.get(r['status'], '•')} {e(word[:1].upper() + word[1:])} · {e(db.run_label(r['run_id']))}")
     if not recent:
         lines.append("None yet.")
@@ -2029,7 +2056,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
         else:
             audience = _audience_line(db, r["run_id"])
             note = e(_audit_text(db, r["run_id"])) + (f" · {e(audience)}" if audience else "")
-        word = STATUS_WORDS.get(r["status"], r["status"])
+        word = run_state_word(db, r)
         cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
         entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
         if cost_line:
@@ -2047,7 +2074,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     e = html.escape
     run_id = db.resolve_run(key)
     r = db.get_run(run_id) or {}
-    word = STATUS_WORDS.get(r.get("status"), r.get("status") or "unknown")
+    word = run_state_word(db, {**r, "run_id": run_id}) if r else "unknown"
     from .run_cost import format_run_cost_line
 
     cost_line = format_run_cost_line(db, run_id)
@@ -4099,7 +4126,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # (a development test stopped from outside, 2026-10-28)
                 said = ("is no longer being made: the process making it ended without finishing. Nothing was posted; "
                         "it is cleared within 10 minutes and its topic goes back to the queue" if status == "producing"
-                        else f"ended: {STATUS_WORDS.get(status, status)}" if status else "is no longer recorded")
+                        else f"ended: {run_state_word(db, run)}" if status else "is no longer recorded")
                 note = f"\n<blockquote expandable>{html.escape(short_reason(run.get('error') or '', 600))}</blockquote>" if run.get("error") else ""
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])

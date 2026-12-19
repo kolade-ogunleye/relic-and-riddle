@@ -447,12 +447,13 @@ def test_qf221_an_empty_digest_names_the_schedulers_day_and_zone(db, monkeypatch
     import main
     monkeypatch.setattr(config, "HEARTBEAT_TIME", "07:30", raising=False)
     monkeypatch.setattr(config, "TIMEZONE", "Europe/London", raising=False)
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "UKT", raising=False)   # the zone by its label (ruling 2026-12-19)
     shown = _screen(db, monkeypatch, "cdigest:", control.ON_DEMAND if on_demand else "Mon 07 Dec 09:00 EST")
     assert "No digest recorded in the last 7 days." in shown and "Monday" not in shown
     if on_demand:
         assert "this bot runs on demand, so it makes none" in shown
     else:
-        assert "The next is made on Sunday at 07:30 Europe/London." in shown
+        assert "The next is made on Sunday at 07:30 UKT." in shown
     assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the day main's CronTrigger schedules
 
 

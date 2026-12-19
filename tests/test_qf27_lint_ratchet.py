@@ -301,3 +301,29 @@ def test_the_gate_without_a_landing_branch(tmp_path, capsys):
     problems = lint_ratchet.gate("origin/none", root=repo)
     assert len(problems) == 1 and "`re` imported but unused" in problems[0], problems
     assert "comparing the working tree with HEAD" in capsys.readouterr().out
+
+
+@needs_ruff
+def test_the_gate_ratchets_the_windows_shards_skip_baselines_too(tmp_path, capsys):
+    """r3: the Windows shards' skip baselines (.github/ci_shard_timings_windows.json) only shrink, like the Linux
+    shards'; a growth in either file fails the gate and names the file; removing a file is a growth too."""
+    assert lint_ratchet.TIMINGS_FILES == ("ci_shard_timings.json", "ci_shard_timings_windows.json")
+    repo, _ = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "landing")
+    script = (lint_ratchet.ROOT / "scripts" / "ci_shards.py").read_text(encoding="utf-8")
+    timings = {"suite": {"skipped": 1}, "files": {"tests/test_a.py": {"seconds": 1.0, "skipped": 1}}}
+    _commit(repo, {"scripts/ci_shards.py": script, ".github/ci_shard_timings.json": timings,
+                   ".github/ci_shard_timings_windows.json": timings}, "both baselines")
+    _git(repo, "checkout", "-q", "-B", "stream")
+    assert lint_ratchet.gate("landing", root=repo) == []
+    grown = {"suite": {"skipped": 2}, "files": {"tests/test_a.py": {"seconds": 1.0, "skipped": 2}}}
+    _commit(repo, {".github/ci_shard_timings_windows.json": grown}, "a Windows skip more")
+    problems = lint_ratchet.gate("landing", root=repo)
+    assert problems == ["a skip baseline grew in .github/ci_shard_timings_windows.json (scripts/ci_shards.py "
+                        "ratchet, above)"], problems
+    assert "tests/test_a.py: 1 -> 2" in capsys.readouterr().out
+    _git(repo, "rm", "-q", ".github/ci_shard_timings_windows.json")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "no Windows baselines")
+    problems = lint_ratchet.gate("landing", root=repo)
+    assert problems == ["a skip baseline grew in .github/ci_shard_timings_windows.json (scripts/ci_shards.py "
+                        "ratchet, above)"], problems

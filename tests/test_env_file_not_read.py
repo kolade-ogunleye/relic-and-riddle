@@ -310,9 +310,10 @@ def test_ci_runs_the_suite_beside_the_made_up_env():
     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     shard = workflow.split("- name: Test suite, this shard's units", 1)[1].split("\n      - name:", 1)[0]
     assert shard.index("python tests/made_up_env.py .") < shard.index("python -m pytest -q -n 4 --dist worksteal")
-    windows = workflow.split("- name: Windows paths and the suites that run through them", 1)[1]
+    windows = workflow.split("- name: Test suite, this Windows shard's units", 1)[1]
     windows = windows.split("\n      - name:", 1)[0]
-    assert windows.index("python tests/made_up_env.py .") < windows.index("python -m pytest -q -n 4")
+    assert windows.index("& $env:RR_PYTHON tests/made_up_env.py .") < windows.index("-m pytest -p no:cacheprovider -q")
+    assert windows.index("-m pytest -p no:cacheprovider -q") < windows.index("tests/made_up_env.py . --remove")
 
 
 IMPORTS_THE_CONFTEST_IN_ITS_BODY = """\

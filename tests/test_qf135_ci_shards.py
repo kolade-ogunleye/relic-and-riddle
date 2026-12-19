@@ -94,6 +94,54 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     assert len(cache) == 1 and "hashFiles('uv.lock', '.github/workflows/tests.yml')" in cache[0]
 
 
+def test_the_full_suite_runs_on_windows_shards_under_productions_conditions():
+    """r3: production is Windows, and failures reached it that CI never saw. The windows job is a matrix of
+    WINDOWS_SHARDS jobs that each collect the whole suite and run the units the same plan assigns them (Windows' own
+    timings and skip baselines), under production's conditions (docs/deployment.md, "Windows CI"); the `test` job
+    proves the Windows shards ran the full collection exactly once, as it does for the Linux shards."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    count = int(re.search(r"^env:\n(?:  .*\n)*?  WINDOWS_SHARDS: (\d+)$", text, re.MULTILINE).group(1))
+    assert count >= 2
+    windows = _job("windows")
+    assert re.search(r"^    runs-on: windows-latest$", windows, re.MULTILINE)
+    assert re.search(r"^    needs: geodata$", windows, re.MULTILINE)
+    assert re.search(r"^        shard: \[(.*)\]$", windows, re.MULTILINE).group(1) == ", ".join(
+        str(i) for i in range(1, count + 1))
+    assert re.search(r"^      fail-fast: false$", windows, re.MULTILINE)
+    steps = _steps(windows)
+    body = "\n".join(steps)
+    for condition in (
+            'python-version: "3.11.9"',                                   # production's interpreter
+            "python -m venv .venv", "RR_PYTHON: 'C:\\Users\\rr ci.LAB\\relic-and-riddle\\.venv\\Scripts\\python.exe'",
+            "git config --local core.autocrlf true", "'* eol=crlf'",       # the CRLF tree, this clone only
+            "New-Item -ItemType Junction -Path $env:RR_WORK",              # reached through a junction
+            "Set-TimeZone -Id 'Mountain Standard Time'", "LongPathsEnabled -Value 0",
+            "chcp 1252", "|cp1252|cp1252|",                               # UTF-8 mode off, the ANSI code page
+            "/deny", "/remove:d", 'PYTHONDONTWRITEBYTECODE: "1"',          # the code tree read-only to the run
+            "--collect-only -q", "scripts/ci_shards.py plan", "--timings .github/ci_shard_timings_windows.json",
+            "-m pytest -p no:cacheprovider -q -n 4 --dist worksteal", "FRIBIDI_DLL_SHA256",
+            "& $env:RR_PYTHON scripts/check_ffmpeg.py", "enableCrossOsArchive: true"):
+        assert condition in body or condition in windows, condition
+    assert "DEFAULT_TIMEZONE: America/Edmonton" in windows and 'PYTHONUTF8: "0"' in windows
+    assert "--deselect" not in windows and "--ignore" not in windows and " -k " not in windows   # nothing left out
+    assert "git config --global" not in windows
+    for step in steps:   # the environment and the suite run on every Windows shard
+        if any(k in step for k in ("pytest", "pip install", "sha256sum", "Set-TimeZone", "autocrlf")):
+            assert _if(step) is None, step
+    once = [s for s in steps if "Invoke-Pester" in s or "unittest discover" in s]
+    assert len(once) == 3 and all(_if(s) == "matrix.shard == 1" for s in once)
+    assert any("shell: powershell" in s for s in once)                # Windows PowerShell 5.1, production's shell
+    upload = [s for s in steps if "actions/upload-artifact" in s]
+    assert len(upload) == 1 and _if(upload[0]) == "always()" and "name: windows-shard-${{ matrix.shard }}" in upload[0]
+    test = _job("test")
+    assert 'test "${{ needs.windows.result }}" = "success"' in test
+    verify = [s for s in _steps(test) if "--timings .github/ci_shard_timings_windows.json" in s]
+    assert verify and '--shards "$WINDOWS_SHARDS"' in verify[0] and _if(verify[0]) == "always()"
+    assert "python scripts/ci_shards.py verify" in verify[0]
+    timings = json.loads((ROOT / ".github" / "ci_shard_timings_windows.json").read_text(encoding="utf-8"))
+    assert "skipped" in timings["suite"] and timings["files"]
+
+
 def _ids(files):
     return [f"{f}::test_{n}" for f, count in files.items() for n in range(count)]
 

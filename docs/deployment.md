@@ -145,6 +145,56 @@ upscaling failed. See [the acceptance record](runtime-acceptance.md). The
 Derinkuyu image pool, actual configured-provider generation, Telegram defects and
 human acceptance are separate gates. See the reconciliation register for status.
 
+## Windows CI (production's conditions)
+
+The `windows` job of `.github/workflows/tests.yml` runs the full test collection
+on `windows-latest` as `WINDOWS_SHARDS` parallel jobs. Each job collects the whole
+suite and runs the units `scripts/ci_shards.py` plans for it, using Windows' own
+timings and skip baselines in `.github/ci_shard_timings_windows.json`. The `test`
+check then proves that the Windows shards ran every collected test exactly once
+and skipped no more than that baseline, as it does for the Linux shards. The lint
+gate lets both skip baselines shrink only. Shard 1 also runs the launcher
+adapter's tests and the Pester suites under pwsh and Windows PowerShell 5.1.
+
+What the job reproduces from production:
+
+- Python 3.11.9, run from a `.venv`, so `sys.executable` is the venv launcher.
+- A CRLF working tree. `.gitattributes` (`eol=lf`) outranks `core.autocrlf`, so
+  the job sets `core.autocrlf=true` and `* eol=crlf` in the clone's own
+  `.git/info/attributes`. Every text file is then CRLF. This is the worst case of
+  production's tree, where files unchanged since 2026-10-24 kept CRLF. The
+  `-text` and binary files stay byte for byte.
+- The checkout reached through a junction, `C:\Users\rr ci.LAB\relic-and-riddle`.
+  The path holds a dot and a space, like a `user.DOMAIN` profile folder. `TEMP`
+  is under the same folder.
+- The system time zone (`Mountain Standard Time`) and
+  `DEFAULT_TIMEZONE=America/Edmonton`. `TZ` stays unset, because the Windows C
+  runtime cannot parse an IANA name.
+- UTF-8 mode off, no `PYTHONIOENCODING` and console code page 1252, so a
+  redirected stdout is cp1252, as in the launcher's logs.
+- Long paths off (`LongPathsEnabled=0`, Windows 11's default).
+- A code tree that is read-only to the test run. The job adds a deny-write ACE
+  for the runner's account, sets `PYTHONDONTWRITEBYTECODE=1` and passes
+  `-p no:cacheprovider`, as `Invoke-ContentReleaseVerification` does.
+- FFmpeg 8.1 (BtbN win64 GPL build from the Linux build's release), MSYS2
+  FriBiDi 1.0.18 for raqm, the YuNet model and the map data, each pinned by
+  SHA-256.
+
+What it cannot reproduce:
+
+- The gMSA identities (`LAB\rr-pipeline$`, `LAB\rr-backup$`), their ACLs and
+  profiles, Session 0 and the scheduled-task launcher. The runner's account is an
+  administrator. It can create symbolic links and take ownership, and git sees it
+  as the checkout's owner. The deny ACE covers writes only.
+- The domain, Wazuh and the lab's network policy.
+- Production's exact mix of CRLF and LF files.
+- The VM's six logical processors, its GPU (NVENC, DirectML, Vulkan) and its disk
+  space.
+- A serial run. The job uses `-n 4` with xdist, while the launcher runs pytest
+  serially.
+- Production's `.env` (the job uses `tests/made_up_env.py`), its database and
+  its usage records.
+
 ## Promoting a release (application-owned procedure)
 
 With the lab handoff complete (lab PR #60), release promotion is the application's procedure.

@@ -15,6 +15,8 @@ concurrency:
 # are not exactly the full collection (scripts/ci_shards.py verify).
 env:
   SHARDS: 18
+  # r3: the full suite again on Windows under production's conditions (the windows job), in this many shards.
+  WINDOWS_SHARDS: 16
   # QF-116's pinned FFmpeg build (the shard job's FFmpeg steps).
   FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-linux64-gpl-8.1.tar.xz
   FFMPEG_SHA256: 86aa72199be1f828fa895e1c854e27241a66e038ba23b091ae3b78b5f00814ac
@@ -259,56 +261,207 @@ jobs:
         run: python scripts/lint_ratchet.py pyright
 
   windows:
-    # QF-75: the Windows-only branches (msvcrt publication lock, icacls on secret files, the ctypes DXGI adapter
-    # list), the backup and lock suites that run through them, the launcher adapter's tests and the Pester suites.
-    name: windows
+    # r3: the FULL suite on Windows, as WINDOWS_SHARDS jobs planned like the Linux shards (scripts/ci_shards.py, with
+    # Windows' own timings and skip baselines in .github/ci_shard_timings_windows.json), under production's
+    # conditions as far as a runner allows (docs/deployment.md, "Windows CI"): Python 3.11.9 in a .venv, a CRLF
+    # working tree, the checkout reached through a junction whose path holds a dot and a space, production's time
+    # zone and DEFAULT_TIMEZONE, the cp1252 code page with UTF-8 mode off, long paths off, and the code tree
+    # read-only to the test run (PYTHONDONTWRITEBYTECODE, no cache provider), as the launcher's verification runs
+    # it. Shard 1 also runs the launcher adapter's tests and the Pester suites under pwsh and Windows PowerShell 5.1.
+    name: windows ${{ matrix.shard }}
+    needs: geodata
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     defaults:
       run:
         shell: pwsh
+    env:
+      # The checkout as the tests see it: a junction (made below) under a profile-like folder whose name holds a
+      # dot and a space (production: %USERPROFILE%\relic-and-riddle, the profile folder named user.DOMAIN).
+      RR_WORK: 'C:\Users\rr ci.LAB\relic-and-riddle'
+      RR_PYTHON: 'C:\Users\rr ci.LAB\relic-and-riddle\.venv\Scripts\python.exe'
+      # Production's own value. TZ stays unset: the Windows C runtime reads TZ only in its POSIX form and would take
+      # "America/Edmonton" as an unknown zone at UTC; the system time zone is set instead (below).
+      DEFAULT_TIMEZONE: America/Edmonton
+      # Production's processes run with UTF-8 mode off and no PYTHONIOENCODING (an empty value is ignored), so a
+      # redirected stdout is the ANSI code page, cp1252: a character outside it fails the write, as there.
+      PYTHONUTF8: "0"
+      PYTHONIOENCODING: ""
+      FFMPEG_WIN_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-03-31-13-11/ffmpeg-n8.1-7-ga3475e2554-win64-gpl-8.1.zip
+      FFMPEG_WIN_SHA256: 052df9b4d96bbe033456a87723d76f0efa14d1b77f01130ba3899332f0a10b9a
+      # Production's FriBiDi (docs/HANDOVER-design.md): MSYS2 UCRT64 mingw-w64-ucrt-x86_64-fribidi 1.0.18-1, the
+      # package and its DLL pinned by SHA-256.
+      FRIBIDI_URL: https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst
+      FRIBIDI_SHA256: 4837d3626349c617aaa2db3d116f9b7ea208b11644f507a6a83eab36bb3ac920
+      FRIBIDI_DLL_SHA256: 4c775e98b38991c93affaf71f088306b37fd2c0d94ff8a90c4906db4669746c9
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-      - name: Install the hashed lock
+      # .gitattributes' "* text=auto eol=lf" outranks core.autocrlf, so core.autocrlf=true alone leaves an LF tree.
+      # Production's tree holds CRLF files (checked out with core.autocrlf=true before the attribute, 2026-10-24, and
+      # unchanged since): this clone's own info/attributes asks for CRLF in every text file (the -text and binary
+      # files stay byte for byte), the worst case of production's mix. This clone only; git status stays clean.
+      - name: Production's working tree, CRLF (core.autocrlf=true in this clone only)
         run: |
-          pip install uv==0.13.8
+          git config --local core.autocrlf true
+          Set-Content -LiteralPath .git/info/attributes -Value '* eol=crlf' -Encoding ascii
+          git rm -r -q --cached .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git reset -q --hard
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dirty = git status --porcelain
+          if ($dirty) { throw "the CRLF checkout is not clean: $dirty" }
+          $crlf = @(git ls-files --eol | Select-String -SimpleMatch 'w/crlf').Count
+          "$crlf tracked files have CRLF line endings in the working tree"
+          if ($crlf -lt 1000 -or -not ([IO.File]::ReadAllText("$PWD/src/config.py")).Contains("`r`n")) { throw 'the tree is not CRLF' }
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.11.9"
+      - name: Runner image
+        id: image
+        run: '"id=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT'
+      # Production runs from a .venv on a per-user 3.11.9; the venv is cached per image, Python, lock and workflow.
+      - name: Installed-lock cache (the .venv)
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ steps.image.outputs.id }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('uv.lock', '.github/workflows/tests.yml') }}
+      - name: Install the hashed lock into .venv
+        run: |
+          if ("${{ steps.python.outputs.python-version }}" -ne '3.11.9') { throw "Python ${{ steps.python.outputs.python-version }} is not production's 3.11.9" }
+          if (-not (Test-Path .venv/Scripts/python.exe)) { python -m venv .venv; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          python -m pip install uv==0.13.8
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$env:RUNNER_TEMP/locked.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Through python -m: the lock pins pip itself, and on Windows pip.exe cannot replace itself when the
-          # image's pip is another version (runner image 20261213: "To modify pip, please run ... python.exe -m pip").
-          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
-      # The deselected tests need Pillow's raqm layout, which needs a FriBiDi DLL this image lacks (the Linux
-      # shards run them all): one draws a card; the others import main, whose src.video_composer measures a caption
-      # font at import (the bot-and-daemon test, three cases under one node id, and the three of
-      # tests/test_real_output_guard.py that build a coordinator or read main's own names).
-      # Beside the made-up .env too (tests/made_up_env.py; see the shards' step).
-      - name: Windows paths and the suites that run through them
+          # Through python -m: the lock pins pip itself, and on Windows pip.exe cannot replace itself.
+          .venv/Scripts/python.exe -m pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
+      - name: FFmpeg archive cache (Windows)
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg-archive
+          key: ffmpeg-win-${{ env.FFMPEG_WIN_SHA256 }}
+      - name: FFmpeg 8.1 and FriBiDi (pinned builds, SHA-256 verified), YuNet face model
+        shell: bash
         run: |
-          python tests/made_up_env.py .
+          set -euo pipefail
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p ~/ffmpeg-archive
+          if [ ! -f ~/ffmpeg-archive/ffmpeg.zip ]; then
+            curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o ~/ffmpeg-archive/ffmpeg.zip "$FFMPEG_WIN_URL"
+          fi
+          echo "$FFMPEG_WIN_SHA256  $HOME/ffmpeg-archive/ffmpeg.zip" | sha256sum --check --strict
+          python - "$HOME/ffmpeg-archive/ffmpeg.zip" "$T/ffmpeg" <<'EOF'
+          import pathlib, sys, zipfile
+          out = pathlib.Path(sys.argv[2])
+          out.mkdir()
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for name in z.namelist():
+                  if name.endswith(("/bin/ffmpeg.exe", "/bin/ffprobe.exe")):
+                      (out / name.rsplit("/", 1)[1]).write_bytes(z.read(name))
+          EOF
+          cygpath -w "$T/ffmpeg" >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$T/fribidi.pkg.tar.zst" "$FRIBIDI_URL"
+          echo "$FRIBIDI_SHA256  $T/fribidi.pkg.tar.zst" | sha256sum --check --strict
+          mkdir "$T/fribidi"
+          /c/msys64/usr/bin/zstd -d -q "$T/fribidi.pkg.tar.zst" -o "$T/fribidi.pkg.tar"
+          tar -xf "$T/fribidi.pkg.tar" -C "$T/fribidi" --strip-components=2 ucrt64/bin/libfribidi-0.dll
+          echo "$FRIBIDI_DLL_SHA256  $T/fribidi/libfribidi-0.dll" | sha256sum --check --strict
+          cygpath -w "$T/fribidi" >> "$GITHUB_PATH"
+          mkdir -p tools
+          curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o tools/yunet.onnx \
+            "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+          echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  tools/yunet.onnx" | sha256sum --check --strict
+      # The Linux geodata job's cache: restorable here because both sides name the same paths and compression.
+      - name: Map data (the geodata job's cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            tools/geo/*.geojson
+            tools/geo/relief/SR_HR.tif
+          key: geo-v1-${{ hashFiles('.github/geodata.sha256', 'scripts/fetch_geodata.py', 'scripts/fetch_marine.py', 'scripts/fetch_relief.py') }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Map data matches .github/geodata.sha256
+        shell: bash
+        run: grep -v '^#' .github/geodata.sha256 | tr -d '\r' | sha256sum --check --strict
+      # Production's host: its time zone (the VM, like the development workstation, keeps Windows' "Mountain
+      # Standard Time"), long paths off (Windows 11's default), the cp1252 ANSI code page; then the junction.
+      - name: Production's host settings and the junction to the checkout
+        run: |
+          Set-TimeZone -Id 'Mountain Standard Time'
+          Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0 -Type DWord
+          New-Item -ItemType Directory -Force -Path (Split-Path $env:RR_WORK) | Out-Null
+          New-Item -ItemType Junction -Path $env:RR_WORK -Target $env:GITHUB_WORKSPACE | Out-Null
+          if ((Get-Item -LiteralPath $env:RR_WORK).LinkType -ne 'Junction') { throw "$env:RR_WORK is not a junction" }
+          Set-Location -LiteralPath $env:RR_WORK
+          chcp 1252 | Out-Null
+          $probe = & $env:RR_PYTHON -c "import locale, os, sys, time; print(sys.version.split()[0], sys.prefix != sys.base_prefix, sys.flags.utf8_mode, sys.stdout.encoding, locale.getpreferredencoding(False), time.tzname[0], os.getcwd(), sep='|')"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pytest -q -n 4 `
-            tests/test_qf75_windows_paths.py tests/test_qf75_untested_modules.py `
-            tests/test_backup.py tests/test_backup_auth.py tests/test_backup_queue.py tests/test_backup_recovery.py `
-            tests/test_onedrive_backup.py tests/test_qf72_backup_freshness.py tests/test_publication_recovery.py `
-            tests/test_qf93_directml_device.py tests/test_qf09_lockfile.py tests/test_maintenance.py `
-            tests/test_production_reset.py tests/test_env_file_not_read.py tests/test_real_state_guard.py `
-            tests/test_real_output_guard.py tests/test_stab_retention_unposted.py `
-            --deselect tests/test_backup_recovery.py::test_restore_marker_blocks_runtime_and_direct_publishers `
-            --deselect tests/test_env_file_not_read.py::test_bot_and_daemon_refuse_by_name_before_anything_else `
-            --deselect tests/test_real_output_guard.py::test_a_run_cycle_whose_clean_up_is_aimed_at_a_real_output_folder_cannot_clear_it `
-            --deselect tests/test_real_output_guard.py::test_a_coordinators_own_clean_up_works_in_the_sessions_scratch_folder `
-            --deselect tests/test_real_output_guard.py::test_every_name_for_the_output_folder_is_sent_to_the_scratch_folder_and_back
-          $status = $LASTEXITCODE
-          python tests/made_up_env.py . --remove
+          "python, venv, utf8 mode, stdout, locale, time zone, cwd: $probe"
+          $expected = "3.11.9|True|0|cp1252|cp1252|Mountain Standard Time|$env:RR_WORK"
+          if ($probe -ne $expected) { throw "not production's conditions: $probe (expected $expected)" }
+          & $env:RR_PYTHON -c "from PIL import features; assert features.check('raqm'), 'no raqm layout (FriBiDi)'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "ffmpeg: $((Get-Command ffmpeg).Source)"
+          if ((Get-Command ffmpeg).Source -ne (Join-Path $env:RUNNER_TEMP 'ffmpeg\ffmpeg.exe')) { throw 'ffmpeg on PATH is not the pinned build' }
+          & $env:RR_PYTHON scripts/check_ffmpeg.py
+      # The full collection, planned like the Linux shards (scripts/ci_shards.py) with Windows' timings. The code tree
+      # is read-only to the run, as to production's verification (ContentReleaseHold.ps1: PYTHONDONTWRITEBYTECODE,
+      # -p no:cacheprovider, an account with no write access to the code): a deny ACE on the checkout for this
+      # account, lifted afterwards. Beside the made-up .env (tests/made_up_env.py; see the shards' step).
+      - name: Test suite, this Windows shard's units (read-only tree)
+        working-directory: ${{ env.RR_WORK }}
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          chcp 1252 | Out-Null
+          $out = Join-Path $env:RUNNER_TEMP 'shard'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          # A temporary folder under the same dotted, spaced profile-like folder (not the runner's 8.3 short name).
+          $env:TEMP = $env:TMP = 'C:\Users\rr ci.LAB\AppData\Local\Temp'
+          New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+          & $env:RR_PYTHON tests/made_up_env.py .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $me = "$env:USERDOMAIN\$env:USERNAME"
+          icacls $env:GITHUB_WORKSPACE /deny "${me}:(OI)(CI)(W,D,DC)" /Q | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $status = 0
+          try {
+            $writable = $true
+            try { [IO.File]::WriteAllText((Join-Path $env:RR_WORK 'write-probe.txt'), 'x') } catch { $writable = $false }
+            if ($writable) { throw 'the code tree is still writable to this run' }
+            'the code tree is read-only to this run'
+            & $env:RR_PYTHON -m pytest -p no:cacheprovider --collect-only -q | Out-File -Encoding utf8 (Join-Path $out 'collected.txt')
+            if ($LASTEXITCODE) { throw "collection failed ($LASTEXITCODE)" }
+            Get-Content (Join-Path $out 'collected.txt') -Tail 1
+            & $env:RR_PYTHON scripts/ci_shards.py plan --collected (Join-Path $out 'collected.txt') --shard ${{ matrix.shard }} --shards $env:WINDOWS_SHARDS --timings .github/ci_shard_timings_windows.json | Out-File -Encoding utf8 (Join-Path $out 'files.txt')
+            if ($LASTEXITCODE) { throw "plan failed ($LASTEXITCODE)" }
+            "windows shard ${{ matrix.shard }}/$env:WINDOWS_SHARDS: $((Get-Content (Join-Path $out 'files.txt')).Count) units"
+            & $env:RR_PYTHON -m pytest -p no:cacheprovider -q -n 4 --dist worksteal "--junitxml=$(Join-Path $out 'junit.xml')" "@$(Join-Path $out 'files.txt')"
+            $status = $LASTEXITCODE
+          } finally {
+            icacls $env:GITHUB_WORKSPACE /remove:d $me /Q | Out-Null
+            & $env:RR_PYTHON tests/made_up_env.py . --remove
+          }
           exit $status
+      - name: Shard results for the aggregate check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Windows launcher adapter tests
-        working-directory: deployment/windows/runtime
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        if: matrix.shard == 1
+        working-directory: ${{ env.RR_WORK }}/deployment/windows/runtime
+        run: '& $env:RR_PYTHON -m unittest discover -s tests -p "test_*.py" -v'
       - name: Pester (deployment/windows)
+        if: matrix.shard == 1
         run: |
           $pester = Get-Module -ListAvailable Pester | Where-Object Version -ge ([version]'5.0') | Sort-Object Version -Descending | Select-Object -First 1
           if (-not $pester) { throw 'Pester 5 is not on this runner image' }
@@ -323,6 +476,7 @@ jobs:
       # .NET Core-only member or PowerShell 7 syntax in what the VM runs fails here (the launcher's gate check did).
       # Its own step and shell: a powershell.exe started from pwsh inherits pwsh's module path.
       - name: Pester under Windows PowerShell 5.1 (deployment/windows; production's shell)
+        if: matrix.shard == 1
         shell: powershell
         run: |
           if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw "This is not Windows PowerShell 5.1: $($PSVersionTable.PSVersion)" }
@@ -341,8 +495,8 @@ jobs:
 
   test:
     # The check name the operator and the lander read ("tests / test"): green only when every shard, the lint gate
-    # and the Windows job passed, and the shards ran the full collection, each test exactly once, with no file
-    # skipping more than its baseline.
+    # and every Windows shard passed, and the Linux shards and the Windows shards each ran the full collection, each
+    # test exactly once, with no file skipping more than its baseline.
     needs: [shard, lint, windows]
     if: always()
     runs-on: ubuntu-latest
@@ -351,7 +505,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Every shard, the lint gate and the Windows job passed
+      - name: Every shard, the lint gate and the Windows shards passed
         run: |
           echo "shards: ${{ needs.shard.result }}, lint: ${{ needs.lint.result }}, windows: ${{ needs.windows.result }}"
           test "${{ needs.shard.result }}" = "success"
@@ -371,5 +525,25 @@ jobs:
         with:
           name: ci-shard-timings
           path: ${{ runner.temp }}/ci_shard_timings.json
+          if-no-files-found: ignore
+          retention-days: 30
+      # r3: the same proof for the Windows shards, against Windows' own timings and skip baselines.
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: windows-shard-*
+          path: ${{ runner.temp }}/windows-shards
+      - name: Every collected test ran exactly once on Windows; no Windows shard skipped more than its baseline
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/windows"
+          for d in "$RUNNER_TEMP"/windows-shards/windows-shard-*; do [ -d "$d" ] && mv "$d" "$RUNNER_TEMP/windows/${d##*/windows-}"; done
+          python scripts/ci_shards.py verify --artifacts "$RUNNER_TEMP/windows" --shards "$WINDOWS_SHARDS" --timings .github/ci_shard_timings_windows.json --refresh "$RUNNER_TEMP/ci_shard_timings_windows.json"
+      - name: Measured Windows timings (to refresh .github/ci_shard_timings_windows.json)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-shard-timings-windows
+          path: ${{ runner.temp }}/ci_shard_timings_windows.json
           if-no-files-found: ignore
           retention-days: 30

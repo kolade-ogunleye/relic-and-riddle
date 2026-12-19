@@ -2664,14 +2664,59 @@ def heartbeat_line(db: PipelineDatabase, on_demand: bool = False) -> Optional[st
         return "💓 Heartbeat time unreadable"
     from .local_time import show
     if datetime.now(UTC) - when > HEARTBEAT_DUE:
-        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M'))}: overdue, "
+        due = None if on_demand else _beat_expected_by(db, when)
+        if due is not None and datetime.now(UTC) <= due:   # a daemon that stayed up since after its last beat
+            up = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+            nxt = show(due - BEAT_GRACE, '%a %H:%M %Z')
+            return (f"💓 Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))} · daemon up since "
+                    f"{html.escape(show(up, '%a %H:%M %Z'))}, next beat {html.escape(nxt)}")
+        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))}: overdue, "
                                        "the daemon may not be running")
-    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M'))}"
+    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M %Z'))}"
 
 
 def record_heartbeat(db: PipelineDatabase) -> None:
     from datetime import datetime, timezone
     db.set_setting(HEARTBEAT_KEY, datetime.now(timezone.utc).isoformat())
+
+
+# The first daemon start since the last daily beat that stayed up DAEMON_UP_AFTER (main: a job that many minutes
+# after the start). Its own key: the overdue rule stays on the daily beat (HEARTBEAT_KEY). A daemon restarted after
+# its beat time (17 Dec: down 09:31-16:58 UTC over the 08:00 beat) is not "overdue" until its first scheduled beat
+# since that start has had its grace; a daemon that keeps restarting without staying up, or whose daily job never runs,
+# still goes overdue (the first start kept is the earliest since the beat, so restarts never move it on).
+DAEMON_UP_KEY = "daemon_up_since_beat"
+DAEMON_UP_AFTER = timedelta(minutes=10)
+BEAT_GRACE = timedelta(hours=1)        # main's heartbeat job may run this late (it has no misfire limit)
+
+
+def record_daemon_up(db: PipelineDatabase, started: datetime) -> None:
+    """A daemon started at `started` stayed up (DAEMON_UP_AFTER): kept unless a start since the last daily beat is
+    kept already (the earliest stands)."""
+    beat = _recorded_time(db.get_setting(HEARTBEAT_KEY))
+    kept = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+    if kept is not None and (beat is None or kept > beat):
+        return
+    db.set_setting(DAEMON_UP_KEY, started.astimezone(UTC).isoformat())
+
+
+def _beat_expected_by(db: PipelineDatabase, beat: datetime) -> datetime | None:
+    """When the daily beat is due at the latest for a daemon that stayed up since after `beat`: its first scheduled
+    beat (HEARTBEAT_TIME in TIMEZONE) after the kept start, plus BEAT_GRACE; None without such a start."""
+    from . import config
+    from .local_time import local
+    up = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+    if up is None or up <= beat:
+        return None
+    try:
+        hour, minute = (int(x) for x in str(config.HEARTBEAT_TIME).split(":"))
+    except ValueError:
+        return None
+    start = local(up)
+    first = start.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if first <= start:
+        first += timedelta(days=1)
+    return first.astimezone(UTC) + BEAT_GRACE
 
 
 def _digest_record(db: PipelineDatabase) -> tuple[dict[str, str] | None, str]:

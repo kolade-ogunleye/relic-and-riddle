@@ -10364,14 +10364,19 @@ def main(argv=None) -> int:
             # QF-115: built again by the same builder once the photo sets it had not counted yet are counted
             bot.startup_card = startup_card
             when_pools_counted(getattr(bot, "pools_counted", None))
-            # The daemon beats as it starts: the daily beat alone left a daemon restarted after its time (17 Dec:
-            # down 09:31-16:58 UTC over the 08:00 beat) with a beat over 26 h old, said "overdue, the daemon may not
-            # be running" on the dashboard of the daemon that was running, until the next day's beat.
-            try:
-                from src.control import record_heartbeat
-                record_heartbeat(coordinator.db)
-            except Exception as e:  # noqa: BLE001 - the daily beat still comes; the start goes on
-                log.warning("Start-up heartbeat not recorded: %s", e)
+            # A daemon restarted after its beat time (17 Dec: down 09:31-16:58 UTC over the 08:00 beat) was said
+            # "overdue, the daemon may not be running" by its own dashboard until the next day's beat. Once it has
+            # stayed up DAEMON_UP_AFTER, its start is kept under its own key (control.record_daemon_up): the overdue
+            # rule stays on the daily beat, excused only until the first beat due since that start.
+            from src.control import DAEMON_UP_AFTER, record_daemon_up
+            daemon_started = datetime.now(UTC)
+
+            def stayed_up():
+                try:
+                    record_daemon_up(coordinator.db, daemon_started)
+                except Exception as e:  # noqa: BLE001 - the daily beat still comes
+                    log.warning("Daemon start not recorded: %s", e)
+            scheduler.add_job(stayed_up, "date", run_date=daemon_started + DAEMON_UP_AFTER, misfire_grace_time=None)
             card_text, card_buttons = startup_card()
             scheduler.add_job(lambda: bot.show_dashboard(card_text, card_buttons))
             scheduler.start()

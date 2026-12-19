@@ -5030,7 +5030,7 @@ def diagram_comparator(card: dict[str, Any], poster: Path, script_payload: dict[
         feet = float(fact["value"]) * (3.28084 if fact.get("unit") == "m" else 1.0)
     except (KeyError, TypeError, ValueError):
         return None
-    ref = graphics.pick_reference(feet) if feet > 0 else None
+    ref = graphics.pick_reference(feet, fact) if feet > 0 else None
     if not ref:
         return None
     name = graphics._landmark_name(ref[0])

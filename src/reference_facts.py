@@ -12,6 +12,20 @@ def references():
     return json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))["references"]
 
 
+# r4 fixes C: the scale fact's references a run's video check found misread or mislabelled (their ids), never drawn
+# again for that run (graphic_repair.exclude_misread_landmarks); every reader of the fact's reference sees the same
+EXCLUDED = "excluded_references"
+PERSON = "R_US_HEIGHT"
+# The person stands in for an excluded landmark up to this many times smaller than the subject (a 60 ft subject: 10.4
+# times, the figure about 44 px on the 9:16 drawing); smaller, it would not read as a person
+PERSON_FALLBACK_MAX_RATIO = 12
+
+
+def excluded(scale_fact):
+    """The reference ids the scale fact excludes (EXCLUDED), as a set."""
+    return {str(x) for x in ((scale_fact or {}).get(EXCLUDED) or []) if x}
+
+
 def selected_reference(scale_fact):
     if not scale_fact:
         return None
@@ -21,8 +35,14 @@ def selected_reference(scale_fact):
     # Within 1/3x-3x of the subject, a landmark at least the subject's size first (the subject is measured up against
     # it: a 107 ft temple against the 305 ft Statue of Liberty, never the 60 ft carved head, which is for the 20-100 ft
     # band it was sourced for), the closest by ratio of those; else the closest by ratio.
-    inside = [r for r in references() if 1 / 3 <= feet / r["feet"] <= 3]
+    gone = excluded(scale_fact)
+    pool = [r for r in references() if r["id"] not in gone]
+    inside = [r for r in pool if 1 / 3 <= feet / r["feet"] <= 3]
     if not inside:
+        # r4 fixes C: with its landmark excluded and none other in the band, the person, where it still reads as one
+        person = next((r for r in pool if r["id"] == PERSON), None) if gone else None
+        if person and 1 <= feet / person["feet"] <= PERSON_FALLBACK_MAX_RATIO:
+            return person
         return None
     taller = [r for r in inside if r["feet"] >= feet]
     return min(taller or inside, key=lambda r: abs(math.log(feet / r["feet"])))

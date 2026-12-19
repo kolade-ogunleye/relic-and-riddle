@@ -22,7 +22,7 @@ import re
 import subprocess
 import uuid
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from itertools import pairwise
@@ -153,7 +153,9 @@ def inset_x1(width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> int:
 
 from .figures import converted_number
 from .reference_facts import (
+    EXCLUDED as EXCLUDED_REFERENCES,
     REFERENCE_FILE,
+    excluded as excluded_references,
     measurement_text,
     reference_note,
     references,
@@ -10794,9 +10796,10 @@ def datum_spans(x0: float, x1: float, around: Sequence[Box], gap: float) -> list
 
 
 # -------------------------------------------------------------------- scale
-def pick_reference(feet: float) -> tuple[str, float, str] | None:
-    """The reference whose size is closest (by ratio) to `feet`, if within 1/3x-3x."""
-    ref = selected_reference({"value": feet, "unit": "ft"})
+def pick_reference(feet: float, fact: dict[str, Any] | None = None) -> tuple[str, float, str] | None:
+    """The reference whose size is closest (by ratio) to `feet`, if within 1/3x-3x, never one the scale `fact`
+    excludes (reference_facts.selected_reference: a landmark the run's video check found misread)."""
+    ref = selected_reference({"value": feet, "unit": "ft", EXCLUDED_REFERENCES: sorted(excluded_references(fact))})
     return (ref["label"], ref["feet"], ref["source_url"]) if ref else None
 
 
@@ -10820,11 +10823,13 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     in the run's one form per unit (typography.run_unit_forms, read through scale_run_form): "ABOUT 138 FEET LONG"
     where the narration says feet. None or empty: no run form (the drawing's own FT / M)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
-    ref = pick_reference(feet) if feet > 0 else None
+    ref = pick_reference(feet, fact) if feet > 0 else None
     if ref is None:
         # freeze cycle 3 (lane A, stress item 1): a recorded decline, never a silent None (the refusal names the rule)
+        gone = sorted(excluded_references(fact))
         err = LayoutError(f"scale graphic declined: no sourced reference landmark within 1/3x-3x of {feet:g} ft "
-                          f"(reference_facts.selected_reference)" if feet > 0 else
+                          + (f"once {', '.join(gone)} was excluded as misread " if gone else "")
+                          + "(reference_facts.selected_reference)" if feet > 0 else
                           f"scale graphic declined: the signed size {fact.get('value')!r} {fact.get('unit')!r} "
                           "is not a positive length")
         err.code = "scale_no_reference" if feet > 0 else "scale_not_positive"
@@ -12132,7 +12137,7 @@ def scale_copy(fact: dict[str, Any]) -> dict[str, Any] | None:
     figure ("ABOUT 138 FT LONG"), its conversion ("42 M") and the line of meaning (scale_meaning_lines, sentence
     case, one string per line); None when the fact draws no scale (no reference in range)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
-    ref = pick_reference(feet)
+    ref = pick_reference(feet, fact)
     if ref is None or feet <= 0:
         return None
     depth = fact.get("dimension") == "depth"
@@ -16526,7 +16531,8 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              retime: Mapping[str, tuple[float, float]] | None = None,
-             retime_refused: dict[str, str] | None = None) -> list[Path]:
+             retime_refused: dict[str, str] | None = None,
+             only: Collection[str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
@@ -16537,7 +16543,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     `speed` times faster (built_at) into retimed/graphic_<name>.x<speed>.mp4, cached per graphic and speed
     (retime_for_beats); no design cards. Its draws add nothing to payload["layout_holds"] (FX-INTEG review F2: the
     shipped design's omissions are the x1 draw's, recorded once); a faster draw refused is named in
-    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships."""
+    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships.
+    `only` (r4 fixes C): only those graphics, drawn again in place (graphic_<stem>.mp4) from the payload as it is now,
+    no design cards; their earlier layout holds and omissions are replaced by this draw's (a scale graphic redrawn
+    without a landmark the video check found misread: graphic_repair.exclude_misread_landmarks)."""
     from .art_direction import use_palette
     from .figures import deck_lead
     use_palette(palette)
@@ -16675,6 +16684,13 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     from .refusal import collecting, hold_rows
     if retime is not None:
         jobs = [(name, job) for name, job in jobs if name in retime]
+    if only is not None:
+        jobs = [(name, job) for name, job in jobs if name in only]
+        stale = {f"graphics/{name}" for name, _job in jobs}
+        surfaces = {surface_of(name, out_of(name)) for name, _job in jobs}
+        if payload.get("layout_holds"):
+            payload["layout_holds"] = [h for h in payload["layout_holds"] if not isinstance(h, dict)
+                                       or (h.get("deck") not in stale and h.get("surface") not in surfaces)]
     with collecting() as omitted:
         if len(jobs) <= 1:
             results = [_run_job(name, job) for name, job in jobs]
@@ -16691,7 +16707,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
     made = [p for p in results if p]
-    if retime is not None:
+    if retime is not None or only is not None:
         return made
     from . import card_composition
     made += card_composition.make_all(payload, work_dir / "design_cards", photo=photo, width=width, height=height, words=words)

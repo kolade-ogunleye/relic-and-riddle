@@ -257,6 +257,36 @@ def drop_reconstruction_aesthetic_findings(report: Optional[QAReport], assets: O
 
 
 
+def scale_line(payload: dict[str, Any]) -> str:
+    """The narration's sentence that states the scale graphic's figure (the line its beat will speak), else the fact."""
+    fact = payload.get("scale_fact") or {}
+    value = fact.get("value")
+    figure = f"{float(value):g}" if isinstance(value, (int, float)) else str(value or "")
+    for sentence in re.split(r"(?<=[.!?])\s+", str(payload.get("narration_script") or "")):
+        if figure and re.search(rf"(?<![\d.]){re.escape(figure)}(?![\d])", sentence.replace(",", "")):
+            return sentence.strip()
+    return " ".join(str(p) for p in (fact.get("subject"), figure, fact.get("unit")) if p)
+
+
+@llm_task("video_qa")
+def review_scale_still(still: Path, line: str) -> QAReport | None:
+    """The video check's judgement of the scale graphic's still on its own, before the video is rendered (r4 fixes C,
+    item 1c): the same prompt, beat tag and 768 px frame as review_render, so a landmark it would read as something
+    else is found while the graphic can still be drawn against another one. One vision call per scale graphic
+    (about 1.1k tokens in, 0.3k out). None when the checker is unavailable or the call fails."""
+    if not Path(still).is_file() or not (free_llm.available() if free_llm.enabled() else claude_available()):
+        return None
+    content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still])}, image_block(still, 768),
+                           {"type": "text", "text": "Report issues by beat number."}]
+    try:
+        report = (free_llm.call(SYSTEM, content, QAReport, role="checker", effort="low", max_tokens=1500)
+                  if free_llm.enabled() else structured_call(SYSTEM, content, QAReport, effort="low", max_tokens=1500))
+        return drop_designed_backdrops(report, [still]) if isinstance(report, QAReport) else None
+    except (LLMError, OSError, ValueError) as e:
+        log.warning("The scale graphic's early check could not run: %s", e)
+        return None
+
+
 def drop_designed_backdrops(report: Optional[QAReport], assets: Optional[List[Any]]) -> Optional[QAReport]:
     """The report without backdrop findings on our own graphics; each dropped one is noted in its summary."""
     if report is None or not assets:

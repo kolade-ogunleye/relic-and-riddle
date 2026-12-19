@@ -7,6 +7,7 @@ This folder is the evidence for the review rounds of `claude/r3-panel`.
 | Fix round 1 | 4016681d | MERGE-AFTER-FIXES on 60b185b5 | H1, H2, M1 to M5, L1 to L8 |
 | Polish round 2 | 6c73fbfb | MERGE-OK on ad6c3752 | R1 to R5 |
 | Round 3 | 2f18ee6c | operator approved, 2026-12-19 | runs a newer run replaced go to Info; group pages show each member's own buttons |
+| Fix round 4 | ba957bcf, f9f2f2fb | MERGE-AFTER-FIXES on cffd69b1 (REVIEW-R3-PANEL-3), operator rulings 2026-12-19 | M1 to M4, L1, L2, L4 to L7; L3 accepted |
 
 Every render is text, as the phone shows the message, with its buttons. Nothing here called Telegram or started a
 bot.
@@ -41,6 +42,8 @@ bot.
 - **Tools:**
   - `render_panel.py <code root> <db copy | fixture:N | fixture:prod> <out> <now> [sync] [view]` writes one render.
   - `fixture_sets.py` holds the fixture sets.
+  - `dev_counts.py <code root> <db copy> [now]` prints the counts and the replaced items, reading only through
+    `mode=ro`.
 
 ## Phone lines
 
@@ -144,6 +147,92 @@ otherwise the page falls back to the numbered list with ① Open.
 | `dev-2f18ee6c-replaced-item.txt` | a replaced item's own page: "⏰ Underground · timed out · replaced by run 73", why, and its own buttons |
 | `dev-2f18ee6c-group-*.txt` | the two group pages with members' buttons |
 | `dev-9dcdee1c-group-toxic-rivers.txt` | the 5-member list it replaces |
+
+## Fix round 4 (REVIEW-R3-PANEL-3)
+
+The renders use a third fresh copy of the development database: SQLite's backup from a `mode=ro` source, then given
+its schema on a work copy. `dev_counts.py` reads it through a `mode=ro` URI only. Both are rendered at 19 Dec 2026
+07:18:56 UTC (`now` 1797667136, the copy's last check plus one minute). The `dev-r4-cffd69b1-*` and
+`dev-r4-f9f2f2fb-*` files are the same copy, the same `now` and the same views, on the code before and after.
+
+### What changed, by finding
+
+| Finding | Change | Test (`tests/test_r3_panel_phone_2026_12_19.py` unless named) |
+|---|---|---|
+| M1, L4 | `replaced_by` moves only an item about a render. It never moves an item with a deadline or a booked slot it holds up (`timed`), a publication outcome (`post-failed:`, `unconfirmed:`, `cond:unconfirmed:`, `cond:notposted:`, `cond:booking-unknown:`), or the reviews waiting. One test serves `panel_items`, `needs_count`, `pending_pushes` and `_retain`. | `test_m1_a_timed_or_publication_item_is_never_replaced` (8 cases); `test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_review_in_needs_you`; the two ui01g carousel tests again expect "1 needs you" |
+| M2 | An inline group page has a row of member numbers ① ②, each opening its member alone (`n:<id>:o`), with its text, its parts and ← Group. | `test_m2_an_inline_group_pages_number_opens_its_member_alone_with_its_text`; `test_rg_…` and `test_p7_…` expect the row |
+| M3 | A replaced line and the replaced page's heading name the item's own run: "run 68 → 73", or "68 → 73" where that keeps more of the subject. The subject is cut at whole words to a name no other open topic starts with, or else to its distinct words. | `test_m3_a_replaced_line_names_its_own_run_…` (3 cases); `test_m3_on_the_dev_shape_…`; `test_rr_derinkuyu_…` |
+| M4 | `.github/ruff_baseline.json`: `src/notifications.py` E501 15 → 13 (`lint_ratchet.py update`); `check` exits 0. | `scripts/lint_ratchet.py check` |
+| L1 | Nothing is written for a replaced item. It is left out of the alert at send time only, and rings once it is back. | `test_rr_a_replaced_item_does_not_ring_while_replaced_and_rings_when_it_comes_back` |
+| L2 | `notifications.snapshot`: the runs and slots read once per draw, and passed to the count (`SEEN_NEEDS`), the render (list and pin) and the push alert. | `test_l2_the_count_and_the_header_agree_when_the_runs_change_between_them` |
+| L3 | Accepted as is (operator ruling): while the newer run is sent to Regenerate, the old items are back in Needs you until its next version reaches review. | none (no change) |
+| L5 | `pack` makes its rows as even as the same number of rows allows: four verbs 2 + 2. A label too long to share a row of two ("② Resend for review", 19 units) gives 1 + 3. | `test_l5_four_verbs_pack_two_and_two`; `test_rg_…` |
+| L6 | `timed` is a deadline or a booked slot only. The refusal names the deadline first, then the booking. The reviews condition with neither may go Later. | `test_l6_later_is_refused_for_a_deadline_or_a_booking_only`; `test_h2_…` gives its reviews item a deadline |
+| L7 | Replaced items take no room in `_retain`, nor in Restore's full-panel check. | `test_l7_a_replaced_item_takes_no_room_from_info_nor_from_restore` |
+
+### Development DB counts (`dev_counts.py`, read-only)
+
+20 open Needs-you items. `needs_count` 13, the panel's Needs you 13, Info 8 (1 info + 7 replaced), Later 0, 11
+entries, 0 alerts waiting. This is the same 13 as round 3. No dev item that a newer run of its topic is in play for
+has a deadline, a booked slot or a publication outcome, so M1 moves none back:
+
+- The Derinkuyu review's run is 73 itself, the newest.
+- The 7 replaced items are 5 "Review timed out" and 2 "Test run failed" items about renders.
+
+| Item | Own run → newer run |
+|---|---|
+| 110, 107 Underground City of Derinkuyu, timed out | 72 → 73, 68 → 73 |
+| 89, 85, 81 Toxic Rivers of China's First Emperor, failed | 64 → 65, 63 → 65, 61 → 65 |
+| 75 Roman Dodecahedra, failed | 59 → 62 |
+| 42 Nazca Lines, timed out | 52 → 69 |
+
+### Phone lines (same copy, same `now`)
+
+| View | cffd69b1 | f9f2f2fb |
+|---|---|---|
+| default view, before a scan | 25 | 25 |
+| default view, after a scan | 25 | 25 |
+| Info list | 16 | 16 |
+| a replaced item's page (107, 110) | 17, 17 | 17, 17 |
+| Roman Dodecahedra group page | 15 | **17** (the ① ② row) |
+| Toxic Rivers group page | 16 | **18** (the ① ② row) |
+| Roman member alone (① from its page) | 27 | 27 |
+| Toxic member alone | 28 | 28 |
+| production fixture (`fixture-prod-f9f2f2fb.txt`) | 25 | 25, identical to 6c73fbfb |
+
+All are within one screen (30). Labels over 28: none. Callbacks over 64 bytes: none.
+
+### What the renders show
+
+- **Info list.** Before, the list had duplicate lines: "2. ⏰ Underground City · → run 73" twice, "❌ Toxic Rivers · → run 65"
+  three times, and "7. ❌ Roman · replaced by run 62". After:
+  - "⏰ Underground City · 72 → 73" and "· 68 → 73";
+  - "❌ Toxic Rivers · run 64 → 65", "· run 63 → 65" and "· run 61 → 65";
+  - "❌ Roman Dodecahedra · 59 → 62": the subject whole, as "Roman" alone is also the start of the open "Roman
+    Self-Healing Concrete";
+  - "⏰ Nazca Lines · run 52 → 69".
+
+  "68 → 73" (without "run") is used only where it keeps more of the subject.
+- **A replaced item's page.** Item 107's heading reads "⏰ Underground City · timed out · run 68 → 73", and item 110's
+  "· run 72 → 73" (both were "⏰ Underground · timed out · replaced by run 73"). Its line says "Run 73, a newer run of
+  this topic, replaced run 68".
+- **Group pages.** Each member's four verbs pack 2 + 2: "[① Re-render | ① Details]" then "[① Dismiss | ① Later]". "②
+  Resend for review" is alone and its three others share a row (1 + 3). Then "[①] | [②]" and "[← Back]".
+- **Before a scan,** the stored Derinkuyu review row has no deadline yet (it was written before deadlines were kept).
+  So under L6 its view offers Later until the first scan, within 20 s of the bot's start, gives it its 07:09 deadline.
+  After a scan, Later is not offered (`dev-r4-f9f2f2fb-after-scan.txt`).
+
+| File | What it shows |
+|---|---|
+| `dev-r4-<version>-before-scan.txt`, `-after-scan.txt` | the default view, without and with one condition scan |
+| `dev-r4-<version>-info-list.txt` | the Info list with the seven replaced items |
+| `dev-r4-<version>-replaced-item-107.txt`, `-110.txt` | the two Derinkuyu timeouts' own pages |
+| `dev-r4-<version>-group-*.txt` | the two group pages |
+| `dev-r4-<version>-alone-*-member.txt` | a member opened alone, as ① or ② opens it |
+| `fixture-prod-f9f2f2fb.txt` | the production fixture (no runs rows, so nothing is replaced) |
+
+The round-3 section above describes "replaced by run <N>" and "→ run <N>" lines. Round 4 replaced both with the
+item's own run (M3).
 
 ## The top item, and why
 

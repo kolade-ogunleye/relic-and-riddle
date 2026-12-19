@@ -1,0 +1,17 @@
+source: development DB, read-only copy  now: 1797667136  view: id:107  open Needs-you items: 20
+phone height: 17 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 5  button rows: 2  tg_len: 327 of 4096
+lines over 32 units: 3 [(0, 46), (2, 116), (3, 152)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the newest item, as no item has a deadline or a slot
+
+---- as the phone shows it ----
+⏰ Underground · timed out · replaced by run 73
+
+Run 73, a newer run of this topic, replaced it: it is back in Needs you if that run fails, is rejected or cancelled.
+No decision came within the review window, so nothing was posted. The render is kept: Resend for review brings its card back, with its decision buttons.
+Sun 23:59
+
+---- buttons ----
+[Resend for review] | [Details] | [Dismiss]
+[◀] | [← Info] | [▶]

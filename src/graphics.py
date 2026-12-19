@@ -10827,9 +10827,12 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if ref is None:
         # freeze cycle 3 (lane A, stress item 1): a recorded decline, never a silent None (the refusal names the rule)
         gone = sorted(excluded_references(fact))
-        err = LayoutError(f"scale graphic declined: no sourced reference landmark within 1/3x-3x of {feet:g} ft "
-                          + (f"once {', '.join(gone)} was excluded as misread " if gone else "")
-                          + "(reference_facts.selected_reference)" if feet > 0 else
+        from .reference_facts import INACTIVE, PERSON_FALLBACK_MAX_RATIO
+        err = LayoutError(f"scale graphic declined: no sourced comparison reads at {feet:g} ft (a landmark within "
+                          f"1/3x-3x, or the person up to {PERSON_FALLBACK_MAX_RATIO:g}x smaller; out of use: "
+                          + ", ".join(sorted(INACTIVE))
+                          + (f"; excluded as misread: {', '.join(gone)}" if gone else "")
+                          + ") (reference_facts.selected_reference)" if feet > 0 else
                           f"scale graphic declined: the signed size {fact.get('value')!r} {fact.get('unit')!r} "
                           "is not a positive length")
         err.code = "scale_no_reference" if feet > 0 else "scale_not_positive"
@@ -11359,6 +11362,8 @@ SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 
 # in the figure face) against their 28 (9:16) / 30 (16:9). Where it has no room at that step it takes the others'
 # ladder (the hierarchy measure, fig_answer_hierarchy.py, names it).
 SCALE_SUBJECT_FIGURE_PX = 38
+SUBJECT_NAME_GAP = 14          # px from the subject's name (over its bar, 9:16 compact; lander D3) down to its figure
+SUBJECT_NAME_MAX = 28          # characters: a longer subject is not named at its bar (lander D3)
 SCALE_REFERENT_NOTE_PX = 30   # a landmark's referent note on 9:16 (it was SCALE_RULER_PX - 4 when the ruler was 34)
 SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes rising (a height)
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
@@ -12166,6 +12171,13 @@ def diagram_label_floor(slide_width: int) -> float:
     return TYPE_FLOOR["carousel"]["label"] * slide_width / CANVASES["carousel"][0]
 
 
+def short_subject(fact: Mapping[str, Any]) -> str:
+    """The scale fact's subject as its bar's name (lander D3, r4 fixes C): capitals, without a leading article, when
+    it has SUBJECT_NAME_MAX characters at most; "" otherwise (never cut short)."""
+    name = re.sub(r"^the\s+", "", " ".join(str(fact.get("subject") or "").split()), flags=re.I).upper()
+    return name if 0 < len(name) <= SUBJECT_NAME_MAX else ""
+
+
 def slide_legend(ground: Image.Image, name: str, figure: str, f_name: Any, f_fig: Any, x: float, line_y: float,
                  floor_y: float, x_max: float, taken: Sequence[Box], lm: Any) -> list[tuple[str, Any]] | None:
     """Review 2 (N3, ruling R2): the slide drawing's legend for its landmark: its name (the text face, stone, capitals)
@@ -12547,6 +12559,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         f_blk = figure_font(max(28, floor))                 # stated quantities on the drawing: the figure face (r8)
         blk_text = scale_run_form(hedge + _short(feet, unit, fact))   # hedged like the figure, signed precision
         f_subj = subject_figure_font(f_blk, blk_text, label_x1 - x0, 2)   # FIG-09: the subject's step
+        # r4 fixes C, lander D3 (2026-12-19): the compact drawing named nothing at the gold bar (its heading states
+        # the figure) and set the landmark's legend under it, so it read as "a 60-foot U.S. adult man" (review F1,
+        # F2): the bar carries its short name over its own figure
+        subj_name = short_subject(fact) if compact and not lying else ""
+        f_nm = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
+        name_room = cap_height(f_nm) + SUBJECT_NAME_GAP if subj_name else 0
         ref_txt_w = tracked_width(landmark_text(ref_label, ref_feet, unit), f_blk, 2)
         c_rule = heading_clear(heads, x0, rule_x, top) + cap_height(f_rule_h) / 2 + 2
 
@@ -12557,7 +12575,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             took 13 % off the landmark): the subject's label, the landmark's top and its figure's label."""
             bw, _bh = subject_extent(feet, pf, block, lying)
             room_ = x1 - (s0 + bw) - 40 - 20
-            c_blk_ = heading_clear(heads, s0 - 30, s0 + bw + 30, top) + 16 + cap_height(f_subj)
+            c_blk_ = heading_clear(heads, s0 - 30, s0 + bw + 30, top) + 16 + cap_height(f_subj) + name_room
             ref_w_ = ref_feet * pf * width_per_px
             rcx_ = s0 + bw + 40 + max(room_, ref_w_) / 2
             c_ref_ = heading_clear(heads, rcx_ - ref_w_ / 2, rcx_ + ref_w_ / 2, top)
@@ -12597,11 +12615,24 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # lane A cycle 1: centred over the subject, its ink kept right of the ruler's tick column
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, 2) / 2)
         lab_cx = min(lab_cx, label_x1 - tracked_width(blk_text, f_subj, 2) / 2)
-        if not compact or _lead_values(blk_text) != _lead_values(figure):
+        if not compact or subj_name or _lead_values(blk_text) != _lead_values(figure):
             # lander ruling (round 5): never two copies of one figure on the compact drawing; the block's figure
-            # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it
+            # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it.
+            # Lander D3 (r4 fixes C, 2026-12-19) overrides it where the bar is named: its name and its figure
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
+        if subj_name:
+            nm_w = tracked_width(subj_name, f_nm, 2)
+            nm_cx = min(max(lab_cx, x0 + nm_w / 2), label_x1 - nm_w / 2)
+            nm_pl = plan_text(ground, (nm_cx, base_y - blk_h - 16 - cap_height(f_subj) - SUBJECT_NAME_GAP), subj_name,
+                              f_nm, brand.STONE_LT, "ms", track=2)
+            lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
+            if nm_w <= label_x1 - x0 and off_mask(lm0, nm_pl.box) and not any(
+                    LayoutConstraintSolver.boxes_intersect(nm_pl.box, q, SCALE_HEAD_AIR) for q in heads):
+                plates.append(("subject_name", nm_pl))
+            else:
+                record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE,
+                            "no clear place over its bar, off the landmark and the heading")
         labelled.add("subject")
         # and the landmark's figure at its top, on a hairline tick (round 3), with its referent note ("GROUND TO TORCH
         # TIP", what the figure measures) as ONE block (referent_block; lander, cycle 2): the text face (BC-3) at its
@@ -12682,11 +12713,21 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                         str(rec_n.get("reason") or "no form holds it"))
         if compact and SCALE_NAMED not in labelled and legend_band and landmark:
             # R4-1: the compact height's or length's landmark named in the legend row in the foot band
-            leg = slide_legend(ground, re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I),
-                               landmark_text(ref_label, ref_feet, unit),
-                               get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label'),
-                               figure_font(max(28, floor)), x0, base_y + foot + SCALE_TEXT_GAP - 18, bottom + 8,
-                               label_x1, [pl.box for _n, pl in plates if not getattr(pl, "empty", False)], None)
+            # lander D3 (r4 fixes C): the legend under its own figure, not under the subject's bar (it read as the
+            # bar's), centred on the landmark where it fits, else kept to its right; the inset edge last
+            lg_name = re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I)
+            lg_fig = landmark_text(ref_label, ref_feet, unit)
+            f_lg = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
+            f_lgf = figure_font(max(28, floor))
+            lg_w = max(min(tracked_width(lg_name.upper(), f_lg, 2), label_x1 - x0), tracked_width(lg_fig, f_lgf, 2))
+            leg = None
+            for lg_x in dict.fromkeys((min(max(ref_cx - lg_w / 2, shaft[1] + 24), label_x1 - lg_w),
+                                       max(shaft[1] + 24, label_x1 - lg_w), x0)):
+                drawn_boxes = [pl.box for _n, pl in plates if not getattr(pl, "empty", False)]
+                leg = slide_legend(ground, lg_name, lg_fig, f_lg, f_lgf, lg_x, base_y + foot + SCALE_TEXT_GAP - 18,
+                                   bottom + 8, label_x1, drawn_boxes, None)
+                if leg:
+                    break
             if leg:
                 plates = [(n_, pl) for n_, pl in plates if not n_.startswith(("ref_label", "ref_note"))] + leg
                 labelled.update(("reference", SCALE_NAMED))
@@ -12751,7 +12792,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     last: list = []
 
     def at_of(name: str) -> float:
-        at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5,
+        at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5, "subject_name": 1.5,
               "ref_label": t_bracket + 0.1 if depth else 2.4, "bracket": t_bracket + 0.1,
               "floor_figure": 1.5}.get(name)
         if at is None:

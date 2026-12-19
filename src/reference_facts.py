@@ -16,9 +16,17 @@ def references():
 # again for that run (graphic_repair.exclude_misread_landmarks); every reader of the fact's reference sees the same
 EXCLUDED = "excluded_references"
 PERSON = "R_US_HEIGHT"
-# The person stands in for an excluded landmark up to this many times smaller than the subject (a 60 ft subject: 10.4
-# times, the figure about 44 px on the 9:16 drawing); smaller, it would not read as a person
-PERSON_FALLBACK_MAX_RATIO = 12
+# The person is drawn only up to this many times smaller than the subject, in its own band and as the stand-in where
+# no landmark fits (selected_reference); smaller, it does not read as a person on a phone. Lander D2 (r4 fixes C,
+# 2026-12-19), measured on the 9:16 render at a 390 pt phone width: the figure stands 150 px (54 pt) at 3x, 112 px
+# (41 pt) at 4x, 90 px (32 pt) at 5x and 43 px (16 pt) at 10.4x (the Colossi); a blind read called it a person "at a
+# glance" at 4x and "barely" at 5x. The floor is 110 px on the 1080 x 1920 frame (40 pt), so 4x.
+PERSON_FALLBACK_MAX_RATIO = 4
+# r4 fixes C, lander D1 (2026-12-19): references kept with their data and drawing but never selected. The Mount
+# Rushmore head fails the likeness gate on every judge (the operator: "That does not look Mount Rushmore"; the video
+# check read it as a moai on run_singing_colossi_of_memnon_1797694835); it returns only through the approved
+# comparator plan, after a blind likeness test.
+INACTIVE = frozenset({"R_RUSHMORE_HEAD"})
 
 
 def excluded(scale_fact):
@@ -33,14 +41,17 @@ def selected_reference(scale_fact):
     if feet <= 0:
         return None
     # Within 1/3x-3x of the subject, a landmark at least the subject's size first (the subject is measured up against
-    # it: a 107 ft temple against the 305 ft Statue of Liberty, never the 60 ft carved head, which is for the 20-100 ft
-    # band it was sourced for), the closest by ratio of those; else the closest by ratio.
-    gone = excluded(scale_fact)
+    # it: a 107 ft temple against the 305 ft Statue of Liberty), the closest by ratio of those; else the closest by
+    # ratio. The person only where it reads (PERSON_FALLBACK_MAX_RATIO), and, where no landmark fits, as the stand-in
+    # within that ratio; else nothing (the scale graphic is declined). Inactive and excluded references never.
+    gone = excluded(scale_fact) | INACTIVE
     pool = [r for r in references() if r["id"] not in gone]
-    inside = [r for r in pool if 1 / 3 <= feet / r["feet"] <= 3]
+
+    def reads(r):
+        return r["id"] != PERSON or feet / r["feet"] <= PERSON_FALLBACK_MAX_RATIO
+    inside = [r for r in pool if 1 / 3 <= feet / r["feet"] <= 3 and reads(r)]
     if not inside:
-        # r4 fixes C: with its landmark excluded and none other in the band, the person, where it still reads as one
-        person = next((r for r in pool if r["id"] == PERSON), None) if gone else None
+        person = next((r for r in pool if r["id"] == PERSON), None)
         if person and 1 <= feet / person["feet"] <= PERSON_FALLBACK_MAX_RATIO:
             return person
         return None

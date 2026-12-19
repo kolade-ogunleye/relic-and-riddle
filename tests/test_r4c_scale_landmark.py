@@ -137,6 +137,24 @@ def test_a_cut_off_or_narration_finding_never_swaps_the_landmark(db, monkeypatch
     assert graphic_repair.misread_landmarks(found, pyramid)
 
 
+def test_rushmore_is_out_of_use_and_the_person_stands_in_only_where_it_reads():
+    """Lander D1 and D2: no height selects the Rushmore head; the person only up to 4 times smaller than the subject
+    (112 px on the 9:16 frame), in its own band or as the stand-in; nothing below that."""
+    assert all((reference_facts.selected_reference(dict(COLOSSI, value=v)) or {}).get("id") != "R_RUSHMORE_HEAD"
+               for v in range(18, 200))
+    assert reference_facts.selected_reference(dict(COLOSSI)) is None                 # 10.4 times: none reads
+    assert reference_facts.selected_reference(dict(COLOSSI, value=20))["id"] == "R_US_HEIGHT"
+    assert reference_facts.selected_reference(dict(COLOSSI, value=23))["id"] == "R_US_HEIGHT"
+    assert reference_facts.selected_reference(dict(COLOSSI, value=24)) is None
+    assert reference_facts.selected_reference(dict(COLOSSI, value=12))["id"] == "R_US_HEIGHT"   # its own band
+    fact = dict(TOWER, excluded_references=["R_LIBERTY"])
+    assert reference_facts.selected_reference(TOWER)["id"] == "R_LIBERTY"
+    assert reference_facts.selected_reference(fact)["id"] == "R_ELIZABETH"           # the next that fits
+    assert reference_facts.selected_reference(dict(fact, excluded_references=["R_LIBERTY", "R_ELIZABETH"]))["id"] \
+        == "R_PYRAMID"
+    assert "R_RUSHMORE_HEAD" in getattr(reference_facts, "INACTIVE", ())      # kept, never selected
+
+
 def test_only_a_finding_that_says_the_drawn_landmark_reads_as_something_else_excludes_it(tmp_path):
     clip = tmp_path / "graphic_scale.mp4"
     clip.write_bytes(b"x")
@@ -155,6 +173,19 @@ def test_only_a_finding_that_says_the_drawn_landmark_reads_as_something_else_exc
     assert not graphic_repair.misread_landmarks([flag(FINDING, tmp_path / "temple.jpg")], TOWER)
     assert not graphic_repair.misread_landmarks([flag(FINDING, severity="minor")], TOWER)
     assert not graphic_repair.misread_landmarks([flag(FINDING)], dict(TOWER, value=3000))   # no landmark drawn
+
+
+def test_a_failed_redraw_keeps_the_landmark_and_says_why():
+    payload = {"scale_fact": dict(TOWER)}
+    clip = Path("graphic_scale.mp4")
+    found = [Flag(3, clip, FINDING, "scale", 6.0, 9.0, "d", "major")]
+    rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [])
+    assert str(rows[0].get("kept")).startswith("the drawing against Elizabeth Tower") and "excluded_references" not in \
+        payload["scale_fact"]
+    payload = {"scale_fact": dict(TOWER, value=103)}               # only the Statue of Liberty fits 103 ft
+    rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [clip])
+    assert rows[0].get("kept") == "no other landmark fits the subject" and "excluded_references" not in \
+        payload["scale_fact"]
 
 
 def test_the_height_subject_is_a_plain_bar_with_no_building_cue():
@@ -310,3 +341,20 @@ def test_a_regenerate_that_keeps_the_script_keeps_the_landmark_excluded(monkeypa
     monkeypatch.setattr(script_library, "reuses", lambda what: True)
     kept = coord._script_from_previous({"from_run": "run_prev", "reason": "pictures"})
     assert kept["scale_fact"]["excluded_references"] == ["R_LIBERTY"]
+
+
+def test_on_9x16_the_bar_is_named_and_each_legend_stands_under_its_own_figure(monkeypatch, tmp_path):
+    """Lander D3 (review F1, F2): the compact 9:16 drawing named nothing at the gold bar and set the landmark's legend
+    under it ("U.S. ADULT MAN" under a 60 ft bar read as a 60-foot man). The bar carries its short name over its
+    figure; the landmark's legend stands under the landmark, right of the bar."""
+    from src import graphics
+    from tests.test_r4_graphics_2026_11_02 import _render
+    fact = dict(COLOSSI, value=20, subject="The Colossi of Memnon")
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    rows = dict(st["plates"])
+    assert rows.get("subject_name") is not None and rows["subject_name"].text == "COLOSSI OF MEMNON"
+    bar = rows["block_label"].box
+    assert rows["subject_name"].box[3] < bar[1]                                       # the name over its figure
+    legend = [p for n, p in st["plates"] if n.startswith("ref_name")]
+    assert legend and "ADULT MAN" in " ".join(p.text for p in legend)
+    assert min(p.box[0] for p in legend) > bar[2] - 10                                # not under the bar

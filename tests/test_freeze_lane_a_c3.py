@@ -84,14 +84,17 @@ def test_data_floor_on_both_orientations(size):
     assert graphics.data_floored(10, w, h) >= need - 1e-6
 
 
-@pytest.mark.parametrize("feet", [20.0, 30.0, 60.0, 100.0, 170.0])
+@pytest.mark.parametrize("feet", [20.0, 23.0, 102.0, 170.0])
 def test_twenty_to_hundred_feet_has_a_sourced_reference(feet):
-    """Stress 1 (real Memnon, 60 ft): a subject of 20-100 ft has a landmark within 1/3x-3x, from a sourced row."""
+    """Stress 1 (real Memnon, 60 ft): a subject of 20-100 ft has a landmark within 1/3x-3x, from a sourced row.
+    Changed pin, r4 fixes C lander D1/D2 (2026-12-19): the Mount Rushmore head, the only landmark of 20-101 ft, is out
+    of use (it fails the likeness gate), and the person stands in only up to 4x smaller (23 ft); 24-101 ft has no
+    comparison until the comparator plan (test_r4c_scale_landmark pins the gap)."""
     ref = graphics.pick_reference(feet)
     assert ref is not None
     row = next(r for r in graphics.references() if r["label"] == ref[0])
     assert row["source_url"].startswith("https://") and row["quote"] and row["feet"] > 0
-    assert 1 / 3 <= feet / row["feet"] <= 3
+    assert 1 / 3 <= feet / row["feet"] <= 3 or (row["id"] == "R_US_HEIGHT" and feet / row["feet"] <= 4)
 
 
 def test_every_reference_has_a_drawing():

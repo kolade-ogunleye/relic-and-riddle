@@ -241,7 +241,8 @@ def test_height_carries_the_shared_ruler_and_the_landmark_note(tmp_path, monkeyp
         # FX-MOTION rounds 4/5b (lander ruling): the Reel's compact form has no line of meaning (the narration names
         # the subject on its beat); its heading states the subject's figure, once, and the landmark is still named
         assert not any(n.startswith("meaning") for n, _p in st["plates"])
-        assert [p.text for _n, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
+        # changed pin, lander D3 (r4 fixes C): the heading, and the bar's own figure under its name
+        assert [p.text for _n, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL", "ABOUT 107 FT"]
         assert note.startswith("STATUE OF LIBERTY")
 
 

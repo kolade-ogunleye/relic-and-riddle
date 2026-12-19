@@ -30,6 +30,15 @@ from PIL import Image, ImageFont
 from src import brand, graphics, then_now, typography
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 
+
+@pytest.fixture(autouse=True)
+def _rushmore_head_drawable(monkeypatch):
+    """Changed pin, r4 fixes C lander D1 (2026-12-19): the Mount Rushmore head is out of selection (it fails the
+    likeness gate) but keeps its data and drawing; these rules are pinned on its sourced figure (the Colossi, 60 ft),
+    so it is selectable here."""
+    from src import reference_facts
+    monkeypatch.setattr(reference_facts, "INACTIVE", frozenset())
+
 ROOT = Path(__file__).resolve().parents[1]
 TALL, WIDE = (1080, 1920), (1920, 1080)
 
@@ -159,12 +168,11 @@ def test_the_subject_is_drawn_at_its_signed_size_and_its_other_dimension_stays_s
     # its label stands over it and clear of the ruler's figures. FX-MOTION round 5b (lander ruling): on the Reel's
     # compact 9:16 form the heading states the subject's signed figure once and the block carries no copy of it; the
     # heading is then the label that stands over the subject, clear of the ruler's figures
+    # changed pin, r4 fixes C lander D3 (2026-12-19): the compact bar is named over its own figure (nothing named
+    # it, and a legend set under it read as its own): the block's label is back on 9:16, under the bar's name
     lab = _el(rec, "block_label")
     if size == TALL:
-        assert lab is None
-        lab = _el(rec, "figure")
-        signed_figure = f"{'ABOUT ' if fact['approximate'] else ''}{fact['value']:g} {fact['unit'].upper()} "
-        assert lab is not None and lab["text"].startswith(signed_figure), (lab, signed_figure)
+        assert _el(rec, "subject_name") is not None
     assert lab is not None and lab["box"][3] <= sy0
     for r in rec["rulers"]:
         rb = r["box"]

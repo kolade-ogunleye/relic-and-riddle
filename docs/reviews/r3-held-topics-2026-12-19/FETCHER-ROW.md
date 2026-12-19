@@ -30,14 +30,18 @@ normal build, independent review and release.
   the evidence table.
 - **Thumbnails.** Ask for a standard Wikimedia thumbnail step: the smallest listed `iiurlwidth`/`iiurlheight`
   that still meets the fetcher's floors (`MIN_PIXELS` 1.5 MP, `MIN_HEIGHT` 1000, and a native 9:16 crop of
-  `NATIVE_VERTICAL_CROP` 1350 px, about 2400 px of height). Originals only on the essential-image path
-  (`preserve_source`).
+  `NATIVE_VERTICAL_CROP` 1350 px, about 2400 px of height). Wikimedia does not serve a step wider than the
+  original, so when no listed step lies between the floor and the original's size, the fetcher takes the original
+  (as it does on the essential-image path, `preserve_source`).
 - **Contact required.** `commons._get` and `download_jpeg` refuse any Wikimedia request while `COMMONS_CONTACT` is
   empty. The topic is held with `fetch_held = "set COMMONS_CONTACT"`, shown by `asset_pipeline.not_ready_reason`.
-  Non-Wikimedia hosts are unaffected (`PLAIN_HEADERS`).
+  Non-Wikimedia hosts are unaffected (`PLAIN_HEADERS`). A startup or readiness line says whether a contact is set
+  ("Commons contact: set" / "not set"), never its value.
 - **Per-host circuit.** A 429 or 503 whose `Retry-After` is longer than the wait opens a circuit for that host
   until the given time. The pass stops with no further request to that host, and the topic's credits record
-  "rate limited until HH:MM (host)". The next pass before that time sends nothing to that host.
+  "rate limited until HH:MM (host)". The reopening time is persisted (host state on disk, or the topic's credits)
+  and read by every process: the daemon's Fetch runs in its own process (`commons.begin_run`), so an in-memory
+  circuit would not survive to the next pass.
 - **Truthful agent.** The agent string names the library and version actually used. No script sends another
   client's string.
 
@@ -50,16 +54,22 @@ normal build, independent review and release.
    - every hit the current rule makes and a `*` term keeps is listed and unchanged.
    Test: a table of at least 20 (term, text, expected) cases.
 2. **Thumbnails.** For a non-essential candidate, the URL that `candidates` yields is a thumbnail. Its long edge is
-   one of Wikimedia's listed steps and is ≥ the floor above. Test: a mocked search of 50 files yields 0
-   original-file URLs outside the essential titles.
+   one of Wikimedia's listed steps and is ≥ the floor above. Tests:
+   - a mocked search of 50 files yields 0 original-file URLs outside the essential titles, apart from those whose
+     original is smaller than the smallest step that meets the floor;
+   - such a file (for example 2600 px tall, where the next listed step that meets the floor is wider than the
+     original) yields its original URL, and is not refused.
 3. **Contact.** With `COMMONS_CONTACT` empty: 0 requests reach a mocked `requests.get` for any Wikimedia host, and
    the topic records `fetch_held`. With it set: the User-Agent matches `RelicAndRiddleBot/<v> (<contact>; ...)
-   python-requests/<installed version>`.
+   python-requests/<installed version>`. The readiness line reads "set" or "not set" and never contains the
+   contact's value (test with a sample contact).
 4. **Back-off.** In a mocked pass of 20 candidates where the first download answers 429 with `Retry-After: 600`:
    - exactly 1 request is sent to that host;
    - the pass ends within 5 s of wall time (sleeps mocked);
    - credits record the reopening time;
-   - a second pass started 1 minute later sends 0 requests to that host.
+   - a second pass started 1 minute later **in a new process** (the state re-read from disk, not from memory) sends
+     0 requests to that host;
+   - a pass started after the reopening time sends requests again.
 5. **No regression.**
    - The QF-54a, QF-73, photo-pool and fetcher suites pass (`pytest -n 4` or fewer workers).
    - `lint_ratchet since --base <base>` shows no growth.
@@ -71,6 +81,9 @@ normal build, independent review and release.
 
 - Topic-agnostic code only; data changes limited to the `*` conversions.
 - No production change in this row, and no request without a contact.
+- **Production readiness.** With "contact required", a production `.env` without `COMMONS_CONTACT` would hold every
+  fetch after release. Agents may not read production's `.env`, so before the release the operator confirms that
+  `COMMONS_CONTACT` is set there, and checks the readiness line after the restart ("Commons contact: set").
 - The pool quality floors stay where they are: moving to thumbnails must not lower `MIN_PIXELS`, `MIN_HEIGHT` or
   the crop floors.
 - The image-review cost is unchanged, as is its input size: thumbnails at or above the floor are what it sees today
@@ -80,6 +93,7 @@ normal build, independent review and release.
 
 ## Time box (Time-bound)
 
+- Target: **the release after next** (the next release carries the held-topics data without this row).
 - One builder session of 4 h or less, plus an independent review.
 - If the thumbnail floor cannot be met by a listed step for more than 10 % of the current pools, stop. Report the
   measured share before changing any floor.

@@ -6,7 +6,7 @@ every curated photo search, and recording one is a network step. The operator ap
 2026-12-19, with the editorial rulings below. Data, evidence and tests only: no source file changed.
 
 Review round 1 (`REVIEW-R3-HELD-TOPICS.md`, MERGE-AFTER-FIXES) and the coordinator's rulings on it are applied in
-the commit after the evidence commit; see "Review round 1". That round sent no request to Wikimedia, Wikidata or
+this commit; see "Review round 1" and "Review round 2". That round sent no request to Wikimedia, Wikidata or
 Commons: everything in it is measured from the recorded `dry/<topic>.json` and the thumbnails already viewed.
 
 ## What changed
@@ -166,7 +166,8 @@ Per topic, from the thumbnails:
 - **rapa_nui**: Ahu Tongariki, Rano Raraku's quarry slope, a moai with its pukao at Tahai. Round 1 refuses every
   moai shown off the island alike, which takes 4 photos out of the pool: photo 4 (a museum gallery with English
   "Do Not Touch" signs; its title names no place, so it is excluded by its file title), photos 12 and 16 (the
-  Louvre's Gallery of the Five Continents) and photo 15 (Bishop Museum). Not usable: photo 7 (park sign). Photo 14,
+  Louvre's Gallery of the Five Continents) and photo 15 (a moai displayed in the Bishop Museum, excluded by its file
+  title). Not usable: photo 7 (park sign). Photo 14,
   "Fabrica de Moais-10", was not viewed: "moai factory" is a common name for Rano Raraku, but it may be a replica
   workshop; the operator's photo review decides.
 
@@ -178,8 +179,7 @@ be credited from committed data (coordinator's ruling F10). Each pooled photo's 
 is in `dry/<topic>.json` (`source_url`). `dry_candidates.py` now records each photo's author, and `contact_sheet.py`
 draws it and refuses a row without one, so a future sheet carries its credits.
 
-The sheets are still in this branch's history (commit `e908a487`). If the branch is pushed to a public ref, the
-lander should squash it or rewrite that commit.
+The sheets were never in the shipped history: this lane lands as one commit made from the final tree.
 
 ### Exclusions corrected
 
@@ -196,12 +196,21 @@ Tongariki's restoration notes) replaced by the replica sites (Nichinan, Sun Mess
 | F2 | Monte Albán: `calle` → `calle monte alban` (it matched "so-called"). | `..._keeps_the_site_itself` ("the so-called Danzantes") |
 | F3 | The three hooks above; Great Zimbabwe's hook says "the Shona's", as its fact says "The Shona built the city". | `test_the_rewritten_hooks_credit_their_builders_and_their_key_facts_answer_them` (exact ruled text, hook rule, credited people named in the facts, the answering fact present) |
 | F4 | Lalibela: `gebre meskel` dropped (the king's throne name; it would drop "commissioned by King Gebre Meskel Lalibela"). | `..._keeps_the_site_itself` |
-| F5 | Rapa Nui: one rule, off-island moai are out. `british museum` replaced by the places that show them (`hoa hakananai`, `moai hava`, `five continents`, `louvre`, `cinquantenaire`, `brussels`, `bishop museum`, `kon-tiki museum`, `museo fonck`) and photo 4's file title, so archival island photographs credited to the British Museum stay. | `..._refuses_what_is_not_the_site` (Louvre, Cinquantenaire, Hoa Hakananai'a, Bishop Museum, photo 4), `..._keeps_the_site_itself` (a Routledge expedition plate in the British Museum's collection) |
+| F5 | Rapa Nui: one rule, off-island moai are out. `british museum` replaced by the places that show them (`hoa hakananai`, `moai hava`, `five continents`, `louvre`, `cinquantenaire`, `museo fonck`) and the file titles of photos 4 and 15 (round 2), so archival island photographs credited to the British Museum stay. | `..._refuses_what_is_not_the_site` (Louvre, Cinquantenaire, Hoa Hakananai'a, Bishop Museum, photo 4), `..._keeps_the_site_itself` (a Routledge expedition plate in the British Museum's collection) |
 | F6 | Palenque: `museo de sitio` dropped; the site museum's own frieze is admitted, as Monte Albán's site-museum stones are. `palenque museum, mexico` still excludes the 5 photos of the modern building. | `..._keeps_the_site_itself` (the frieze), `..._refuses_what_is_not_the_site` ("Palenque Museum, Mexico 06") |
 | F7–F9 | A later source row, not implemented: `FETCHER-ROW.md`. | — |
 | F9 | Release note: after release, the first production run that ranks one of the eight ahead fetches its photos from Commons and runs the paid vision review at run start, before it can be picked. Production fetches with its own contact. A development Fetch of each topic first would let production start from reviewed pools. | `test_a_lifted_hold_reaches_the_ranking_on_the_next_sync` |
 | F10 | `thumbs_curl.sh` removed; the policy statement above; the contact sheets removed (no committed author data); `dry_candidates.py` requires a contact, records authors and stops at a 429; `contact_sheet.py` draws authors. | ruff |
 | CC BY-SA | All eight lifted (coordinator's ruling). | `test_the_new_topics_cite_their_verified_unesco_record_and_their_hold_is_lifted` |
+
+## Review round 2
+
+| Item | Change | Test |
+|---|---|---|
+| R2-1 | Rapa Nui: `brussels` and `kon-tiki museum` dropped, and `bishop museum` replaced by photo 15's exact file title. These institutions hold archives of photographs taken on the island (Métraux's plates in Bishop Museum Bulletin 160, the Heyerdahl expedition of 1955–56, Lavachery's 1934 photographs in Brussels), the archival shot class. `cinquantenaire` still covers the Brussels museum's moai, and `replica` covers the Kon-Tiki Museum's. | `test_the_namesake_rule_keeps_the_site_itself` (Bulletin 160 plate, Heyerdahl excavation, Lavachery photograph), `..._refuses_what_is_not_the_site` (photo 15, Cinquantenaire) |
+| Nit | `contact_sheet.py` draws the Artist value as text: tags and entities removed, as the published credits do (`commons._plain`, `credits.sanitise_credit_text`). | `test_the_evidence_contact_sheet_draws_the_author_as_text` |
+| Nit | README: the history passages describe the single shipped commit. | — |
+| Brief | `FETCHER-ROW.md`: the circuit persists across processes; a readiness line says whether a contact is set (never its value) and the operator confirms production's `.env` before release; the original is used when no thumbnail step fits; the target is the release after next. | — |
 
 ## Not done
 
@@ -246,8 +255,9 @@ New or changed, and what each pins:
   - `test_pre_existing_data_entries_equal_the_parents`: unchanged; the parity record holds the 8 digests (4
     refreshed in round 1).
 
-Fail before, pass after (the two files at this branch's head, run against the trees of `c897893b` and of the
-evidence commit `e908a487`, exported with `git archive`):
+Fail before, pass after (the two test files as each round left them, run against older trees exported with
+`git archive`: round 1's files against `c897893b` and the pre-review evidence commit `e908a487`; round 2's files
+against `c02bc608`, the squashed round-1 commit):
 
 ```
 c897893b data:  28 failed, 221 passed
@@ -263,14 +273,17 @@ e908a487 data:  12 failed, 261 passed  (round 1's cases)
   test_the_rewritten_hooks_credit_their_builders_and_their_key_facts_answer_them
   test_the_namesake_rule_keeps_the_site_itself  [all 7]
   test_the_namesake_rule_refuses_what_is_not_the_site  [Louvre, Cinquantenaire, Bishop Museum, photo 4]
-this branch:    273 passed
+c02bc608 data:   4 failed, 273 passed  (round 2's cases)
+  test_the_namesake_rule_keeps_the_site_itself  [Bulletin 160 plate, Heyerdahl excavation, Lavachery photograph]
+  test_the_evidence_contact_sheet_draws_the_author_as_text
+this commit:    277 passed
 ```
 
 The four refusal cases that pass on `e908a487` (the modern museum building, the Red Queen's sarcophagus and tomb,
 Hoa Hakananai'a) are guards: the round-1 narrowing must keep refusing them.
 
 Wider: every test file that reads `topic_bank`, `image_queries`, `wikidata_snapshot`, `photo_queries` or
-`fetch_hold` (`pytest -n 4`): 44 files, 1674 passed, 8 skipped. `scripts/lint_topic_bank.py`: passed.
+`fetch_hold` (`pytest -n 4`): 44 files, 1678 passed, 8 skipped. `scripts/lint_topic_bank.py`: passed.
 `scripts/lint_ratchet.py since --base c897893b`: OK, nothing grew. Ruff on the evidence scripts: clean.
 
 ## Reproduce

@@ -595,7 +595,7 @@
   "rapa_nui": {
     "queries": ["Rapa Nui moai", "Ahu Tongariki", "Rano Raraku moai quarry", "Easter Island moai"],
     "keywords": ["rapa nui", "easter island", "moai", "tongariki", "rano raraku", "orongo"],
-    "exclude": ["replica", "lego", "hoa hakananai", "moai hava", "five continents", "louvre", "cinquantenaire", "brussels", "bishop museum", "kon-tiki museum", "museo fonck", "file:moai from rapa nui.jpg", "emoji", "souvenir", "theme park", "nichinan", "sun messe", "minamisanriku", "(film)", "movie", "tapati", "festival", "dancer", "mataveri", "airport", "hotel", "street"],
+    "exclude": ["replica", "lego", "hoa hakananai", "moai hava", "five continents", "louvre", "cinquantenaire", "file:moai ma'ea (stone figure), rappa nui (easter island), basalt, bishop museum.jpg", "museo fonck", "file:moai from rapa nui.jpg", "emoji", "souvenir", "theme park", "nichinan", "sun messe", "minamisanriku", "(film)", "movie", "tapati", "festival", "dancer", "mataveri", "airport", "hotel", "street"],
     "wikidata_title": "Rapa Nui National Park",
     "qid": "Q1763364",
     "languages": ["es", "rap"],

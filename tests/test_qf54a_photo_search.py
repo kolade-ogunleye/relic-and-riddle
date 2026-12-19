@@ -123,6 +123,13 @@ SITE_ITSELF = [
     ("monte_alban", "File:Monte Alban Danzantes.jpg The so-called Danzantes, Building L"),
     ("lalibela", "File:Bete Medhane Alem, Lalibela.jpg Commissioned by King Gebre Meskel Lalibela"),
     ("rapa_nui", "File:Moai at Rano Raraku, Easter Island, 1914.jpg Routledge expedition, British Museum collection"),
+    # Review round 2: institutions that hold archives of photographs taken on the island
+    ("rapa_nui", "File:Ahu Akivi, Easter Island, plate 12.jpg Metraux, Ethnology of Easter Island, "
+                 "Bishop Museum Bulletin 160 (1940)"),
+    ("rapa_nui", "File:Excavation at Rano Raraku, Easter Island, 1956.jpg Norwegian Archaeological Expedition "
+                 "1955-56 (Heyerdahl), Kon-Tiki Museum archive"),
+    ("rapa_nui", "File:Moai at Ahu Tongariki, Easter Island, 1934.jpg Photograph by Henri Lavachery, Franco-Belgian "
+                 "expedition 1934-35, held in Brussels"),
 ]
 NOT_THE_SITE = [
     ("palenque", "File:Palenque Museum, Mexico 06.jpg"),
@@ -146,6 +153,19 @@ def test_the_namesake_rule_keeps_the_site_itself(name, text):
 def test_the_namesake_rule_refuses_what_is_not_the_site(name, text):
     # Rapa Nui (review round 1): every moai taken off the island is refused alike, by the place that shows it.
     assert _namesake(name, text)
+
+
+def test_the_evidence_contact_sheet_draws_the_author_as_text():
+    # Review round 2: Commons' Artist value is often a link; the sheet's credit line reads as a name.
+    import importlib.util
+    path = ROOT / "docs/reviews/r3-held-topics-2026-12-19/contact_sheet.py"
+    spec = importlib.util.spec_from_file_location("r3_contact_sheet", path)
+    sheet = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sheet)
+    linked = '<a href="//commons.wikimedia.org/wiki/User:Example" title="User:Example">Jane &amp; John Example</a>'
+    assert sheet.author_text(linked) == "Jane & John Example"
+    assert sheet.author_text("<span>Ana Pérez</span>\n<br>") == "Ana Pérez"
+    assert sheet.author_text("") == sheet.author_text(None) == ""
 
 
 def test_wikidata_supplies_depicts_category_and_local_language_searches(monkeypatch):

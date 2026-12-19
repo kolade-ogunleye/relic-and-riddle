@@ -357,7 +357,8 @@ def _downgradable(row: dict[str, Any], tier: str, planned: str | None, names: li
     never on the illustration tier (a generated picture that still does not show its line failed to generate);
     on a declared stand-in only a finding that says only what the general view shows (stand_in_gap, with `names`
     the coverage row's stand_in_names: the declaration reached the judge, review_render); on a named-subject line
-    only when a detail crop or archive film of the same subject filled it; and only a finding that says the very thing named is not shown (coverage_warning)."""
+    only when a detail crop or archive film of the same subject filled it; and only a finding that says the very
+    thing named is not shown (coverage_warning)."""
     from . import picture_coverage as pc
     if row.get("severity") not in ("minor", "major"):
         return False

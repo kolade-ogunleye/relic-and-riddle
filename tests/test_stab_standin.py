@@ -470,7 +470,8 @@ def test_the_downgrade_cap_holds_for_stand_ins():
 def test_a_stand_in_the_judge_marks_as_only_that_gap_is_not_withdrawn_from_the_re_plan(tmp_path):
     scenes = [tmp_path / f"{i:02d}_commons.jpg" for i in range(1, 10)]
     fit_report = {"stand_in": [{"beat": 7, "to": "07_commons.jpg", "names": NAMES}]}
-    finding = lambda beat, text: SimpleNamespace(beat=beat, issue=text)   # noqa: E731
+    def finding(beat, text):
+        return SimpleNamespace(beat=beat, issue=text)
     assert scene_planner.declared_stand_ins(fit_report, [finding(7, GAP)], scenes) == {7}
     assert scene_planner.declared_stand_ins({"stand_in": [{"beat": 7, "to": "07_commons.jpg"}]},
                                             [finding(7, GAP)], scenes) == set()     # no names recorded

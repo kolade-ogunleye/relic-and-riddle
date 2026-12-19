@@ -1155,7 +1155,8 @@ _INSIDE_VIEW = re.compile(rf"\b{_INSIDE_WORDS}\b", re.IGNORECASE)
 _IN_PLACE = re.compile(rf"\b(?P<head>[\w'-]+)\s+(?:inside\b|(?:in|within)\s+(?:(?:the|a|an|its)\s+)?"
                        rf"(?:[\w'.-]+\s+){{0,3}}?{_INSIDE_WORDS}\b)", re.IGNORECASE)
 _SPACE_HEAD = re.compile(rf"^(?:views?|shots?|photographs?|photos?|images?|perspectives?|looking|seen|taken|"
-                         rf"galler(?:y|ies)|levels?|storeys?|floors?|caves?|mines?|spaces?|walkways?|{_INSIDE_WORDS})$", re.IGNORECASE)
+                         rf"galler(?:y|ies)|levels?|storeys?|floors?|caves?|mines?|spaces?|walkways?|{_INSIDE_WORDS})$",
+                         re.IGNORECASE)
 _THING_INTERIOR = re.compile(r"\b(?:the|with|an|its)\s+interior\s+(?!(?:views?|shots?|of|perspective|photograph|photo|"
                              r"image)\b)[a-z]", re.IGNORECASE)
 # Seen from outside: the outside itself, or the whole of the place. An angle alone (aerial, overhead, elevated) is not

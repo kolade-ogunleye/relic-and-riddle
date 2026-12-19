@@ -901,25 +901,33 @@ def _one_line(text: str) -> str:
     return html.escape(str(text or "")).replace("\r\n", "\n").replace("\n", " ⏎ ")
 
 
-def _schedule_line(posted: dict[str, Any], compact: bool = False) -> str:
+# The forms of a review's close time on the card's slot line, longest first (_with_publish_lines takes the first that
+# leaves the "Also posted" count its room): both zones with the audience's named; both zones; the operator's alone.
+CLOSE_FORMS = ("whole", "zones", "operator")
+
+
+def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
     """'🗓 Slot: Tue 27 Oct 17:00 MDT · review closes Tue 27 Oct 16:40 MDT': the Reel slot an Approve books now
     (post_schedule.next_reel_slot), only when it books one (otherwise that it posts at once, or nothing on a dry
-    run), and when this review closes (QF-43). `compact`: the close time in the operator's zone alone (the audience
-    time in brackets is for the slot; a full card uses this form when the whole one leaves no room for the "Also
-    posted" count, _with_publish_lines)."""
+    run), and when this review closes (QF-43). `close`, one of CLOSE_FORMS: the close time as post_schedule.fmt
+    states it ("whole"); both zones without the word "audience" ("zones": "00:30 ABT (01:30 EST)"); the operator's
+    zone alone ("operator"). The slot's own time is always whole, its audience time in brackets."""
     from . import post_schedule
     from .local_time import show
     if posted.get("error"):   # nothing was worked out: Approve posts nothing (the "Also posted" list says why)
         return ""
 
-    def when(iso: str | None, operator_only: bool = False) -> str:
+    def when(iso: str | None, form: str = "whole") -> str:
         try:
             moment = datetime.fromisoformat(str(iso))
-            return show(moment, "%a %d %b %H:%M %Z") if operator_only else post_schedule.fmt(moment)
         except (TypeError, ValueError):
             return ""
+        if form == "operator":
+            return show(moment, "%a %d %b %H:%M %Z")
+        said = post_schedule.fmt(moment)
+        return said.replace(" audience)", ")") if form == "zones" and said.endswith(" audience)") else said
     slot = when(posted.get("slot"))
-    closes = when(posted.get("closes"), operator_only=compact)
+    closes = when(posted.get("closes"), close)
     if posted.get("scheduling_hold") and posted.get("posting") != "dry_run":   # QF-73: Approve cannot post it yet
         return ("🗓 <b>Waiting:</b> " + html.escape(str(posted["scheduling_hold"]))
                 + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + "\n")
@@ -1223,12 +1231,17 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
 
         def counted(text: str) -> bool:   # the "Also posted" count still fits under the slot line
             return listed_ or not also or _tg_len(with_list(text, -1)) <= page_cap
-        whole, compact = slotted(_schedule_line(posted)), slotted(_schedule_line(posted, compact=True))
-        # The whole line, unless only the compact one (the close time in the operator's zone) leaves the count its
-        # room: the audience time in brackets gains a weekday when the close falls on another day there, which
-        # cost a full card its count for an hour a day in production's zone (r4 integration, CI 50516847280)
-        trial = compact if _tg_len(whole) <= page_cap and not counted(whole) and counted(compact) else whole
-        if _tg_len(trial) <= page_cap:
+        # The longest close form that leaves the count its room (r5, 2026-12-19): the close's audience time gains a
+        # weekday, and from 18Z in production's zone the close keeps its full date beside a booked slot, which cost a
+        # full card its count (r4 last review F1-1). Both zones are kept whenever dropping "audience" is enough
+        # (F1-2). When no form leaves the count room, the count stays and the slot line goes to the reply under the
+        # card (needs_publish_reply): the count is never lost to the clock; a card too full for either keeps the
+        # longest slot line that fits, as before.
+        fitting = [t for t in (slotted(_schedule_line(posted, form)) for form in CLOSE_FORMS) if _tg_len(t) <= page_cap]
+        trial = next((t for t in fitting if counted(t)), None)
+        if trial is None and not (also and not listed_ and counted(card)):
+            trial = fitting[0] if fitting else None
+        if trial is not None:
             card = trial
     if not listed_ and also:
         for trial in (with_list(card, 0), with_list(card, -1)):

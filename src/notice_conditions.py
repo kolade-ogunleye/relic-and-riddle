@@ -38,8 +38,10 @@ def _approval_closes(db, run_id: str, now: float | None = None) -> float | None:
 
 
 def closes_text(at: float) -> str:
-    """A review's close time as its card states it (telegram_bot._schedule_line, post_schedule.fmt): the operator's
-    time, the audience's POST_TIMEZONE time in brackets when the zones differ, each with its zone (M-1)."""
+    """A review's close time in full (post_schedule.fmt): the operator's time, the audience's POST_TIMEZONE time in
+    brackets when the zones differ, each with its zone (M-1). It is the instant the card states; a full card may state
+    it shorter, without the word "audience" or in the operator's zone alone, to keep its "Also posted" count
+    (telegram_bot.CLOSE_FORMS, r5)."""
     from datetime import UTC, datetime
 
     from . import post_schedule

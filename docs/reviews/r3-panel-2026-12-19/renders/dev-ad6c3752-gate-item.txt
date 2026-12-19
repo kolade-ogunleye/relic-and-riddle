@@ -1,0 +1,30 @@
+source: development DB, read-only copy  now: 1797658071  view: item:Blocked at the release gate  open Needs-you items: 21  (one condition scan run first)
+phone height: 27 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 16  button rows: 4  tg_len: 973 of 4096
+lines over 32 units: 2 [(0, 50), (4, 651)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+⛔ Blocked at the release gate · Roman Self-Healing
+🔔 21 need you
+
+not approved (auto-approve flag)
+"Rome's Concrete Mystery: Why Roman Structures Endure 🏛️" (Pantheon) · 28 Nov 03:21 visual_checks: captions: 3.49:1 at 39.54s on the master (needs 4.5:1) visual_checks: beat 2, 0:04-0:09 (minor): The caption says 'DEDICATED IN AD 128', but the text 'DEDICATED' appears as 'DEDICATED' while the narration reads 'dedicated in AD 128' (transcription is missing the initial part of sentence 'At the Pantheon in Rome, Italy, dedicated in AD 128', but the caption card text has 'DEDICATED IN AD 128' with 'DEDICATED' spelled correctly; however, the timeline card in beat 8 matches). Nothing was posted. Its Details say whether and how it can be made again.
+Sat 04:56
+
+Also waiting · 1 of 2
+1. ⏰ Underground · 07:09 (3)
+2. ⏰ 8 reviews timed out
+3. 🖼 Photo sets not ready
+4. ⏰ Nazca Lines · timed out (2)
+5. ⏰ Ancient Persian Yakhchāls
+6. ⏰ Toxic Rivers of China’s (5)
+
+ℹ️ 1 info
+
+---- buttons ----
+[Details] | [Dismiss] | [Later]
+[1] | [2] | [3] | [4] | [5] | [6]
+[▶]
+[ℹ️ Info (1)]

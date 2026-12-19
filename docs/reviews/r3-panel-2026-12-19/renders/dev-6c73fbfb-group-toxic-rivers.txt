@@ -1,4 +1,4 @@
-source: development DB, read-only copy  now: 1797652596  view: group:Toxic Rivers  open Needs-you items: 21  (one condition scan run first)
+source: development DB, read-only copy  now: 1797658071  view: group:Toxic Rivers  open Needs-you items: 21  (one condition scan run first)
 phone height: 15 lines (32 units a line, folded quote 3, a button row 2)
 text lines: 8  button rows: 3  tg_len: 212 of 4096
 lines over 32 units: 1 [(0, 50)]

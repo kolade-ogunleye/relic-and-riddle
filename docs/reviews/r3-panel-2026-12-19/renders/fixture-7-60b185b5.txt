@@ -10,7 +10,7 @@ top item: Run failed · Topic number 0 of the week: the oldest (first seen) item
 🔔 7 need you · 1 of 7
 
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 Also waiting
 2. ❌ Topic number 1 of the week

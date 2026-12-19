@@ -1,104 +1,119 @@
-# Telegram panel, phone layout: review fixes, round 1 (2026-12-19)
+# Telegram panel, phone layout: review fixes (2026-12-19)
 
-The evidence for the fixes to the independent review of `claude/r3-panel` @ 60b185b5 (verdict MERGE-AFTER-FIXES).
-It covers H1 (order), H2 (Later), M1 to M5 and L1 to L8. Every render is text, as the phone shows the message,
-with its buttons. Nothing here called Telegram or started a bot.
+This folder is the evidence for the review rounds of `claude/r3-panel`.
+
+| Round | Commit | Review finding | What it covered |
+|---|---|---|---|
+| Fix round 1 | 4016681d | MERGE-AFTER-FIXES on 60b185b5 | H1, H2, M1 to M5, L1 to L8 |
+| Polish round 2 | 6c73fbfb | MERGE-OK on ad6c3752 | R1 to R5 |
+
+Every render is text, as the phone shows the message, with its buttons. Nothing here called Telegram or started a
+bot.
 
 ## How it was measured
 
 - **Phone height:** 32 UTF-16 units a line; a line wraps at that width. An expandable quote counts as folded
-  (3 lines), and a button row counts as 2 lines. This is the same measure the tests use (`phone_height`).
-  The design's budget is one screen, 30 lines.
-- **Lines over 32:** lines of the shown text that wrap (any wrap is already counted in the phone height).
+  (3 lines), and a button row counts as 2 lines. This is the same measure the tests use (`phone_height`). The
+  design's budget is one screen, 30 lines.
+- **Lines over 32:** lines of the shown text that wrap. Any wrap is already counted in the phone height.
 - **Development DB:** a read-only copy of the development database, made with SQLite's backup from a `mode=ro`
-  source. It is rendered at 19 Dec 2026 03:56 UTC (18 Dec 21:56 Alberta time), the time of its last check plus
-  one minute.
-  - "after a scan" runs one condition scan on the copy first, as the bot does within 20 s of its start.
-  - The copy's rows were written by the stability-release bot (c897893b), which kept no `due_at`.
-- **Fixture:** `tests/panel_phone_data.py`, the production panel of 18 to 19 Dec, rendered at 19 Dec 03:15 UTC, plus
-  sets of 1, 2, 7 and 20 failures of different topics with the same ten info items.
+  source.
+  - It is rendered at 19 Dec 2026 05:27 UTC (18 Dec 23:27 Alberta time), the time of its last check plus one minute.
+  - Times are in the operator zone dev uses (`DEFAULT_TIMEZONE=America/Regina`, given in the process environment;
+    no `.env` was read). The review body reads "07:09 CST (08:09 EST audience)", as it does on dev.
+  - "after a scan" runs one condition scan (`notice_conditions.sync`) on the copy first, as the bot does within
+    20 s of its start.
+  - In this worktree the scan also raises "8 reviews timed out", because the worktree lacks dev's untracked data.
+    That is why a render after a scan says 21 need you where the stored panel says 20.
+- **Fixture:** `tests/panel_phone_data.py`, the production panel of 18 to 19 Dec, rendered at 19 Dec 03:15 UTC.
+  It is joined by sets of 1, 2, 7 and 20 failures of different topics, with the same ten info items.
   - c897893b kept no deadline, so its production-fixture render has the Lycurgus Cup carousel without one.
 - **Code versions:**
-  - c897893b: the stability release, before the phone layout.
-  - 60b185b5: the first phone-layout build, as reviewed.
-  - after: this fix round.
+
+  | Version | What it is |
+  |---|---|
+  | c897893b | the stability release, before the phone layout |
+  | 60b185b5 | the first phone-layout build |
+  | ad6c3752 | after fix round 1 |
+  | 6c73fbfb | after polish round 2 |
+
 - **Tools:**
   - `render_panel.py <code root> <db copy | fixture:N | fixture:prod> <out> <now> [sync] [view]` writes one render.
   - `fixture_sets.py` holds the fixture sets.
 
-## Phone lines, before and after
+## Phone lines
 
-| View | c897893b | 60b185b5 | after |
-|---|---|---|---|
-| dev DB, default view, before a scan | 47 | 33 | 27 |
-| dev DB, default view, after a scan | (47) | 40 | **26** |
-| dev DB, the gate item opened by its number | n/a | n/a | 27 |
-| dev DB, Derinkuyu group page (3 members) | n/a | n/a | 11 |
-| dev DB, Toxic Rivers group page (5 members) | n/a | n/a | 15 |
-| fixture, production panel | 41 | 27 | **25** |
-| fixture, 1 item | 35 | 16 | 16 |
-| fixture, 2 items | 38 | 21 | 21 |
-| fixture, 7 items | 44 | 26 | 26 |
-| fixture, 20 items | 44 | 28 | 28 |
+| View | c897893b | 60b185b5 | ad6c3752 | 6c73fbfb |
+|---|---|---|---|---|
+| dev DB, default view, before a scan | 47 | 33 | 27 | 27 |
+| dev DB, default view, after a scan | n/a | 41 | 27 | **27** |
+| dev DB, a Derinkuyu timeout opened alone from its group page | n/a | n/a | 32 | **28** |
+| dev DB, a Nazca timeout opened alone from its group page | n/a | n/a | 32 | **28** |
+| dev DB, the gate item opened by its number | n/a | n/a | 27 | 27 |
+| dev DB, Derinkuyu group page (3) | n/a | n/a | 11 | 11 |
+| dev DB, Nazca group page (2) | n/a | n/a | 9 | 9 |
+| dev DB, Toxic Rivers group page (5) | n/a | n/a | 15 | 15 |
+| fixture, production panel | 41 | 27 | 25 | 25 |
+| fixture, 1 / 2 / 7 / 20 items | 35 / 38 / 44 / 44 | 16 / 21 / 26 / 28 | 16 / 21 / 26 / 28 | 16 / 21 / 26 / 28 |
 
 Lines over 32 units (wrapping, already counted above):
 
-- dev DB after a scan: c897893b 9, 60b185b5 3, after 1 (the pin strip).
-- fixture, production panel: 8, 3, 3.
-- fixture, 20 items: 10, 2, 2.
+- dev DB after a scan: 60b185b5 4, then 2 and 2. The 6c73fbfb lines over 32 are the pin and the open body.
+- fixture, production panel: 8, 3, 3, 3.
 
 The 12-member group page is measured in
 `test_m2_a_group_page_fits_one_phone_screen_and_every_member_has_its_open[12]`: 3 pages of at most 5 members,
 each at most 30 lines.
 
+## Polish round 2: what the renders show
+
+- **R1.** A deadline's list line uses the ⏳ mark, and keeps "closes <time>" whole with its verb. When room is
+  short, the count goes first, then the kind, then the subject's tail words.
+  - In the gate-item view (6c73fbfb), Derinkuyu's line reads "⏳ Underground · closes 07:09".
+  - ⏰ stays the mark of a timed-out review.
+- **R2.** A timed item's pin keeps its deadline.
+  - The default view's pin reads "🎬 Underground City · review · closes 07:09 (+2)".
+  - The production fixture's pin reads "⏳ Lycurgus Cup · no slot · closes Thu 19:00" (its deadline in the
+    operator zone).
+- **R3.** A member opened alone fits in 28 lines (32 before).
+  - Its own verbs come first: "Resend for review | Details", then "Dismiss | Later", each label whole on a phone.
+  - "← Group | ▶ | ℹ️ Info (1)" share one row.
+- **R4 and R5:** not visible in a still render. They are covered by
+  `test_r4_an_item_back_for_a_booking_stays_out_of_later_when_the_booking_leaves`, and by the refusal reasons in
+  `test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews`.
+
 ## The top item, and why
 
 ### Development DB
 
-- **c897893b** lists by when an item was last written. "Review waiting · Underground City of Derinkuyu" happened
-  to be written last, so it led.
-- **60b185b5, before a scan:** "Blocked at the release gate · Roman Self-Healing Concrete" opened. This is the
-  review's H1.
-  - rank() put the first-seen item on top within the class, and the review row had no deadline.
-  - The gate item is 21 days old.
-- **60b185b5, after a scan:** the review led, but by luck.
-  - The scan's text for the review differs from the stored row ("08:09 EST" against "07:09 CST (08:09 EST
-    audience)"), so the row was written again with its deadline.
-  - With unchanged text, 60b185b5 never gave a row its deadline.
-  - `test_h1_on_the_dev_scenario_the_review_that_closes_opens_not_the_old_gate_item` covers that case, and it
-    fails on 60b185b5.
-- **After, before a scan:** "Review waiting · Underground City of Derinkuyu". No item has a deadline yet, so the
-  newest leads.
-- **After a scan:** the same item, now because it has the soonest deadline.
-  - The scan sets `due_at` on the existing row without writing it again: its created_at, updated_at and text
-    stay as they were.
-  - Its group of three (the review and two timeouts of the same subject) shows as "🎬 Underground City · review ·
-    closes 08:09 (+2)", with a "📂 All 3" button.
-  - The 21-day-old gate item is listed under Also waiting, newest first among the items without a deadline.
+- **c897893b** lists by when an item was last written.
+- **60b185b5, before a scan:** "Blocked at the release gate · Roman Self-Healing Concrete" opened, a 21-day-old
+  item. That is the review's H1: rank() put the first-seen item on top, and the review row had no deadline.
+- **From ad6c3752 on, before a scan:** the newest item leads, "Review waiting · Underground City of Derinkuyu".
+- **From ad6c3752 on, after a scan:** the same item, now because it has the soonest deadline.
+  - The scan sets `due_at` on the existing row without writing it again.
+  - Its group of three (the review and two timeouts of the same subject) shows "(+2)" and "📂 All 3".
 
 ### Fixture
 
-- **Production panel:** "Carousel without a slot · Lycurgus Cup". It has the soonest (only) deadline.
-  - It has no Later button, because a deadline can never be parked (H2).
-  - c897893b led with the newest-written "A provider is unavailable".
-- **Sets of 1 to 20 items:** the newest leads ("Topic number 19" of 20). 60b185b5 led with the oldest
-  ("Topic number 0").
+- **Production panel:** "Carousel without a slot · Lycurgus Cup", which has the soonest (only) deadline and no
+  Later (H2). c897893b led with the newest-written "A provider is unavailable".
+- **Sets of 1 to 20 items:** the newest leads. 60b185b5 led with the oldest.
 
 ## Renders (`renders/`)
 
-| File | What it shows |
-|---|---|
-| `dev-c897893b.txt` | Development DB, c897893b. |
-| `dev-60b185b5-before-scan.txt` | Development DB, 60b185b5, before a scan: the reviewer's view, with the gate item on top. |
-| `dev-60b185b5.txt` | Development DB, 60b185b5, after a scan. |
-| `dev-after-before-scan.txt` | Development DB, this round, before a scan. |
-| `dev-after.txt` | Development DB, this round, after a scan. |
-| `dev-after-gate-item.txt` | The gate item opened by its number. Its own quoted body opens on 6 lines with the rest folded (M3), and the Derinkuyu group's line reads "1. ⏰ Underground · 08:09 (3)". |
-| `dev-after-group-derinkuyu.txt` | The Derinkuyu group's page (M2). |
-| `dev-after-group-toxic-rivers.txt` | The Toxic Rivers group's page: 5 members, one line and one Open each, 4 to a row (M2). |
-| `fixture-<set>-<code>.txt` | The production fixture and the 1, 2, 7 and 20 item sets, for each code version. |
+Each file name is `dev-<version>[-<view>].txt` or `fixture-<set>-<version>.txt`.
 
-Each render file begins with:
+| Name part | What it shows |
+|---|---|
+| `before-scan` | the stored panel, before a condition scan |
+| no view | the default view after one condition scan |
+| `alone-derinkuyu-member`, `alone-nazca-member` | a member opened alone from its group's page |
+| `group-<subject>` | a group's page |
+| `gate-item` | the gate item opened by its number |
+| `fixture-<set>-<version>` | the fixture sets: prod, 1, 2, 7 and 20 |
+
+Each file begins with:
 
 - its phone height;
 - its text lines, button rows and Telegram length;
@@ -108,7 +123,7 @@ Each render file begins with:
 
 ## Not verified here
 
-- No phone, Telegram Web or bot was used. Line wrapping is the 32-unit measure, not a device.
+- No phone, Telegram Web or bot was used. Wrapping is the 32-unit measure, not a device.
+- Button widths: `ROW_ROOM` (a label of at most 30, 18, 12 or 9 units in a row of 1, 2, 3 or 4) is an estimate of
+  what a phone shows whole. It has not been checked on a device.
 - The production database was not used. Production's panel is represented by the fixture.
-- Times are shown in the project's local time (`local_time.show`) as configured on this machine, with no `.env`
-  read. The zone on a deployed host was not checked.

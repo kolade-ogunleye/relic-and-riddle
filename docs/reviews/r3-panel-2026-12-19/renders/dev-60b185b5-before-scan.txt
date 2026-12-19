@@ -1,4 +1,4 @@
-source: development DB, read-only copy  now: 1797652596  view: default  open Needs-you items: 20
+source: development DB, read-only copy  now: 1797658071  view: default  open Needs-you items: 20
 phone height: 33 lines (32 units a line, folded quote 3, a button row 2)
 text lines: 19  button rows: 4  tg_len: 975 of 4096
 lines over 32 units: 5 [(0, 50), (4, 84), (5, 69), (6, 422), (7, 73)]
@@ -14,7 +14,7 @@ not approved (auto-approve flag)
 visual_checks: captions: 3.49:1 at 39.54s on the master (needs 4.5:1)
 visual_checks: beat 2, 0:04-0:09 (minor): The caption says 'DEDICATED IN AD 128', but the text 'DEDICATED' appears as 'DEDICATED' while the narration reads 'dedicated in AD 128' (transcription is missing the initial part of sentence 'At the Pantheon in Rome, Italy, dedicated in AD 128', but the caption card text has 'DEDICATED IN AD 128' with 'DEDICATED' spelled correctly; however, the timeline card in beat 8 matches).
 Nothing was posted. Its Details say whether and how it can be made again.
-Sat 05:56
+Sat 04:56
 
 Also waiting · 1 of 2
 2. 🖼 Piri Reis Map of 1513

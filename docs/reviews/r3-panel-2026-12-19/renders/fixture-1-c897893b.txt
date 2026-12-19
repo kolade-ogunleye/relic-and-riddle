@@ -12,24 +12,24 @@ Page 1 of 3
 Needs you
 ① ❌ Run failed · Topic number 0 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 Info
 ② 🧰 Music found · Derinkuyu
 3 documentary tracks found.
-19:00
+18:00
 
 ③ 🔁 New version queued · Easter Island
 Starts after the current run.
-19:00
+18:00
 
 ④ 🚀 Updated
 The bot runs the stability release.
-19:00
+18:00
 
 ⑤ 📮 Posted · Petra
 All three platforms are live.
-19:00
+18:00
 
 ---- buttons ----
 [①] | [②] | [③] | [④] | [⑤]

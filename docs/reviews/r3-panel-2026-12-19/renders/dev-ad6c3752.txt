@@ -1,0 +1,30 @@
+source: development DB, read-only copy  now: 1797658071  view: default  open Needs-you items: 21  (one condition scan run first)
+phone height: 27 lines (32 units a line, folded quote 3, a button row 2)
+text lines: 15  button rows: 5  tg_len: 361 of 4096
+lines over 32 units: 2 [(0, 48), (3, 52)]
+labels over 28: []  callbacks over 64 bytes: []
+top item: Review waiting · Underground City of Derinkuyu: the soonest deadline
+
+---- as the phone shows it ----
+🎬 Underground City · review · closes 07:09 (+2)
+🔔 21 need you
+
+Closes at Sat 19 Dec 07:09 CST (08:09 EST audience).
+still true · checked Fri 23:27
+
+Also waiting · 1 of 2
+2. ⏰ 8 reviews timed out
+3. 🖼 Photo sets not ready
+4. ⏰ Nazca Lines · timed out (2)
+5. ⏰ Ancient Persian Yakhchāls
+6. ⏰ Toxic Rivers of China’s (5)
+7. 🗄 A release changed files
+
+ℹ️ 1 info
+
+---- buttons ----
+[🎬 Reviews]
+[📂 All 3]
+[2] | [3] | [4] | [5] | [6] | [7]
+[▶]
+[ℹ️ Info (1)]

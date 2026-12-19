@@ -12,23 +12,23 @@ Page 1 of 6
 Needs you
 ① ❌ Run failed · Topic number 19 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 ② ❌ Run failed · Topic number 18 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 ③ ❌ Run failed · Topic number 17 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 ④ ❌ Run failed · Topic number 16 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 ⑤ ❌ Run failed · Topic number 15 of the week
 Nothing was posted. The voice provider refused the request (HTTP 429) after three tries.
-19:01
+18:01
 
 ---- buttons ----
 [①] | [②] | [③] | [④] | [⑤]

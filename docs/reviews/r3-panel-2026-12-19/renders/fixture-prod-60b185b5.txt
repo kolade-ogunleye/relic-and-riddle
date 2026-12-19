@@ -11,7 +11,7 @@ top item: Carousel without a slot · Lycurgus Cup: the soonest deadline
 
 "The Roman Cup That Shifts from Green to Red"
 Its carousel has no slot before its deadline, Thu 24 Dec 6:00 PM: the carousel days are full. ▶️ Post anyway: it posts at Tue 22 Dec 6:00 PM, after the checks every carousel passes. ⏹ Let it expire: nothing is posted. If you do nothing, it expires at its deadline.
-19:01
+18:01
 
 Also waiting
 2. 🔁 Ancient Skull

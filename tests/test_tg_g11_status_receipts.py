@@ -117,6 +117,7 @@ def test_qf198_a_live_reel_with_an_unknown_short_says_the_same_everywhere(db, tm
 
 def test_qf198_an_ambiguous_post_short_now_is_unconfirmed_never_not_posted(live, monkeypatch):
     """The manual Short action said "Short not posted (unknown)" after an ambiguous response."""
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _failed_reel(live, monkeypatch)
     live.db.record_publication(live.db.get_run("rev_a")["topic_id"], "rev_a", "reel-retry", "published",
                                {"retry": "retry1-instagram", "platforms": ["instagram"]})

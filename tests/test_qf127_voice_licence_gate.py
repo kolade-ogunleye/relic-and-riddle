@@ -560,7 +560,7 @@ def test_the_youtube_short_of_a_blocked_master_is_never_uploaded(monkeypatch, db
 @pytest.mark.parametrize("voice", UNLICENSED_MASTERS)
 def test_the_youtube_short_action_answers_not_posted_for_a_blocked_master(monkeypatch, db, tmp_path, voice):
     """The "YouTube Short" button (callback ytshort, both action maps) on a run whose master is not licensed."""
-    monkeypatch.setattr("main.PipelineCoordinator.only_promoted", False, raising=False)   # a live service (r3 L-a)
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     import main
     publisher, uploader, envelope = a_master(monkeypatch, db, tmp_path, voice)
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)

@@ -578,8 +578,8 @@ def test_the_undo_is_registered_as_every_short_button_is():
 def test_a_dry_run_service_refuses_every_short_action_before_any_call(db, short, monkeypatch, tmp_path, why):
     if why == "config":
         monkeypatch.setattr(config, "BOT_RUNS_DRY", True, raising=False)
-    elif why == "process":   # the bot's or daemon's own mode (only_promoted), whatever the database recorded
-        monkeypatch.setattr(main.PipelineCoordinator, "only_promoted", True, raising=False)
+    elif why == "process":   # the bot's or daemon's own mode (runs_dry), whatever the database recorded
+        monkeypatch.setattr(main.PipelineCoordinator, "runs_dry", True, raising=False)
     elif why == "recorded":
         db.set_setting(control.RUNS_DRY_KEY, "true")
     else:
@@ -809,3 +809,39 @@ def test_post_short_now_refuses_on_a_dry_run_service(db, short, monkeypatch, tmp
     api = Api(monkeypatch)
     assert "Nothing was asked or sent" in _coordinator(db, tmp_path).post_youtube_short(RUN)
     assert api.gets == [] and api.posts == []
+
+
+def test_a_dry_daemon_without_post_scheduling_refuses_every_short_action(db, short, monkeypatch, tmp_path):
+    """Review round 3 (R3-1): with POST_SCHEDULING=false the daemon never sets only_promoted (it stays False, as
+    __init__ leaves it), so a guard reading it took a dry-run daemon for a live one. The mode is now set at every
+    start, and the process saying dry is enough, whatever the database recorded."""
+    import apscheduler.schedulers.blocking as blocking
+    from tests import test_daemon_wiring as wiring
+    wiring.FakeScheduler.instances.clear()   # tests/test_daemon_wiring.py's harness: a scheduler that stops at once
+    monkeypatch.setattr(blocking, "BlockingScheduler", wiring.FakeScheduler)
+    bot = SimpleNamespace(register_commands=lambda: None, is_configured=lambda: False, notify=lambda *a, **k: None,
+                          show_dashboard=lambda *a, **k: None, warm_up=lambda: None, _api=lambda *a, **k: {},
+                          send_photo=None, send_audio=None, delete_message=None, chat_id="1")
+    started = SimpleNamespace(telegram_bot=bot, db=db, topic_engine=None, post_due=lambda: None,
+                              audio_engine=SimpleNamespace(voice_quota=lambda: None), confirm_posted=None,
+                              confirm_not_posted=None, simulate_publish=None)
+    real = main.PipelineCoordinator
+    monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: started)
+    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: wiring._stand_in_handler())
+    monkeypatch.setattr(main, "is_paused", lambda db_: False)
+    monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
+    monkeypatch.setattr(main, "POST_SCHEDULING", False)
+    assert main.main(["daemon", "--dry-run", "--time", "07:00"]) == 0
+    assert started.runs_dry is True and not getattr(started, "only_promoted", False)
+    db.set_setting(control.RUNS_DRY_KEY, "false")            # whatever the database says, the process is dry
+    monkeypatch.setattr(main, "PipelineCoordinator", real)   # the Short actions are the real coordinator's
+    api = Api(monkeypatch, retry=(200, {"success": True, "request_id": "up-retry-1"}))
+    coord = _coordinator(db, tmp_path)
+    coord.only_promoted, coord.runs_dry = False, started.runs_dry   # as main leaves them without POST_SCHEDULING
+    handler = _handler(db, coord)
+    text, rows = handler("shfind", db.run_key(RUN))
+    assert "Nothing was asked or sent" in text and not any("shnot:" in (b.get("callback_data") or "")
+                                                            for b in _buttons(rows))
+    for said in (coord.youtube_short_live(RUN), coord.repost_youtube_short(RUN), coord.post_youtube_short(RUN)):
+        assert "Nothing was asked or sent" in said
+    assert api.gets == [] and api.posts == [] and [s for s, _ in _shorts(db)] == ["unknown"]

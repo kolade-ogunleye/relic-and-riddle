@@ -398,6 +398,7 @@ def _posted_reel(live, monkeypatch, shorts=()):
 
 
 def test_qf159_post_short_now_is_a_single_use_confirmation(live, monkeypatch):
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _posted_reel(live, monkeypatch)
     key = live.db.run_key("rev_a")
     live.tap(f"ytshort:{key}")                                              # the older bare button
@@ -440,6 +441,7 @@ def _failed_reel(live, monkeypatch):
 
 
 def test_qf167_retry_reel_states_its_consequence_back_changes_nothing_and_yes_acts_once(live, monkeypatch):
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     reel = _failed_reel(live, monkeypatch)
     key = live.db.run_key("rev_a")
     before = (live.db.list_publications("rev_a"), live.db.list_scheduled_posts(("failed", "published")))
@@ -690,6 +692,7 @@ def test_r2_f3_after_the_retry_posts_posting_shows_it_posted_and_offers_book_aga
 
 
 def test_r2_f4_a_retry_reel_confirmation_is_bound_to_what_follows_it(live, monkeypatch):
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _failed_reel(live, monkeypatch)
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
     key = live.db.run_key("rev_a")

@@ -107,7 +107,7 @@ def test_stories_whose_master_changed_after_approval_are_not_posted(db, approved
 
 
 def test_a_retry_and_the_short_button_post_only_the_approved_review(db, approved, monkeypatch):
-    monkeypatch.setattr("main.PipelineCoordinator.only_promoted", False, raising=False)   # a live service (r3 L-a)
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     folder = approved()
     frame = folder / "stories" / "story_02_reveal.jpg"
     frame.parent.mkdir(exist_ok=True)

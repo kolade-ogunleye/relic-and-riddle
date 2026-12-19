@@ -373,6 +373,7 @@ class PipelineCoordinator:
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
         self.schedule_posts = schedule_posts
         self.only_promoted = False  # a dry-run daemon: booked posts fire only for runs promoted with "Post for real"
+        self.runs_dry: bool | None = None  # this process's own mode (BOT_RUNS_DRY, --dry-run), set at its start
         self.paid_voice_in_dry_run = False  # `--paid-voice`: this dry run may use ElevenLabs
         self.paid_motion_in_dry_run = False  # `--paid-motion`: this dry run may buy a motion clip
         self.reuse_from: Optional[str] = None  # `--reuse-from`: an earlier run of the same topic whose work is reused
@@ -2936,14 +2937,14 @@ class PipelineCoordinator:
         too), checked before any network call: this process's runs are dry runs and you did not promote this run with
         Post for real (the rule _may_post keeps for every post: a promoted run posts for real, so its Short is checked
         as on a live service); or a Short of the run recorded "simulated" (a dry run's). The process's mode is its
-        own (only_promoted: BOT_RUNS_DRY in the bot, --dry-run in the daemon), else the mode recorded on the database
-        (control.runs_are_dry)."""
+        own (runs_dry: BOT_RUNS_DRY in the bot, --dry-run in the daemon, set at its start whatever POST_SCHEDULING) and
+        the mode recorded on the database (control.runs_are_dry): either one saying dry refuses (review round 3,
+        R3-1: only_promoted is set only under POST_SCHEDULING, so it read a dry process as live)."""
         from src.control import runs_are_dry
         shorts = [p.get("status") for p in self.db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
         if "simulated" in shorts:
             return "▶️ Nothing was asked or sent: this YouTube Short was a dry run's (simulated)."
-        mode = getattr(self, "only_promoted", None)
-        dry = mode if isinstance(mode, bool) else runs_are_dry(self.db)
+        dry = getattr(self, "runs_dry", None) is True or runs_are_dry(self.db)
         if dry and not self.db.get_setting(PROMOTED_PREFIX + run_id):
             return ("▶️ Nothing was asked or sent: this service runs dry runs, and this run was not promoted with "
                     "Post for real.")
@@ -9505,6 +9506,7 @@ def main(argv=None) -> int:
         bot = coordinator.telegram_bot
         _report_interrupted(coordinator, bot)  # runs left "producing" by a process that ended
         record_run_mode(db, config.BOT_RUNS_DRY)  # the dashboard masthead says whether these runs post
+        coordinator.runs_dry = bool(config.BOT_RUNS_DRY)  # whatever POST_SCHEDULING: the Short guard reads it
         say_voice_gate(db, bot, config.BOT_RUNS_DRY)  # QF-127: a real process with the licence gate off says so
         say_narrator_identity(db, bot)  # QF-78: one Needs-you item while ElevenLabs' voice is not the narrator
         if not bot.is_configured():
@@ -9803,6 +9805,7 @@ def main(argv=None) -> int:
         bot = coordinator.telegram_bot
         _report_interrupted(coordinator, bot)  # nothing runs in this process yet: any "producing" run is orphaned
         record_run_mode(coordinator.db, bool(args.dry_run))  # the masthead: 📡 LIVE posting or 🧪 dry run
+        coordinator.runs_dry = bool(args.dry_run)  # whatever POST_SCHEDULING: the Short guard reads it
         say_voice_gate(coordinator.db, bot, bool(args.dry_run))  # QF-127: one Needs-you item while the gate is off
         say_narrator_identity(coordinator.db, bot)  # QF-78: dry runs too, a dry run never checks the narrator
         release_note = None  # after an installed release: the notice that opens the one dashboard panel

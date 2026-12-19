@@ -1683,7 +1683,7 @@ class ReviewPanel:
         until = self.undo_until(run_id)
         undo = [{"text": "Undo approval" if decision == "approved" else "Undo", "callback_data": f"rvua:{key}"}] \
             if until and until > self.clock() and decision in ("approved", "rejected") else []
-        then = f"Undo until {show(until, '%H:%M')}." if undo else ""
+        then = f"Undo until {show(until, '%H:%M %Z')}." if undo else ""
         if decision == "approved":
             posted = publishable.shown_record(self.db, run_id)
             body = "\n".join(x for x in (self._posting_line(posted), then) if x)
@@ -1738,7 +1738,7 @@ class ReviewPanel:
         until = self.undo_until(run_id)
         undo = until and until > self.clock()
         notes.post(self.db, notes.INFO, f"posted:{run_id}", "Approved", f"Posts {when}."
-                   + (f"\nUndo until {show(until, '%H:%M')}." if undo else ""), emoji="✅",
+                   + (f"\nUndo until {show(until, '%H:%M %Z')}." if undo else ""), emoji="✅",
                    subject=self.db.run_label(run_id), run=run_id, replace=True, ring=False,
                    actions=[{"text": "Undo approval", "callback_data": f"rvua:{self.db.run_key(run_id)}"}] if undo else [])
         self._kick()
@@ -1751,7 +1751,7 @@ class ReviewPanel:
         from . import notifications as notes
         from .local_time import show
         notice_conditions.sync(self.db)
-        line = notes.clip(f"⏰ Review closes {show(closes, '%H:%M')} · {self.db.run_name(run_id)}", 38)
+        line = notes.clip(f"⏰ Review closes {show(closes, '%H:%M %Z')} · {self.db.run_name(run_id)}", 38)
         with self.db._conn() as conn:
             conn.execute("UPDATE notifications SET push_pending = 1, alert = ? WHERE dedupe_key = ? AND state = 'open'",
                          (line, notice_conditions.PREFIX + "reviews"))   # the alert keeps its ⏰ (design §9)
@@ -1926,7 +1926,8 @@ class ReviewPanel:
                     self._after_decision(run_id, "approved")
                     until = self.undo_until(run_id)
                     from .local_time import show
-                    answer = "Approved" + (f". Undo from the notifications panel until {show(until, '%H:%M')}." if until else ".")
+                    answer = "Approved" + (f". Undo from the notifications panel until {show(until, '%H:%M %Z')}."
+                                           if until else ".")
                     view.update(face=None, notice=None)
                     self.draw(view=view, media=True)
                 else:
@@ -2120,7 +2121,7 @@ class ReviewPanel:
             closes = (self.db.get_approval(run_id) or {}).get("expires_at")
             self._kick()
             return (("Rejection" if decision == "rejected" else "Approval") + " undone. The review is open"
-                    + (f" until {show(float(closes), '%H:%M')}." if closes else " again."))
+                    + (f" until {show(float(closes), '%H:%M %Z')}." if closes else " again."))
         if decision == "approved":
             booked = [p for p in self.db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "reel"]
             until = self.undo_until(run_id)

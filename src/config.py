@@ -236,6 +236,9 @@ def platform_monetised(platform: str) -> bool:
 YOUTUBE_SHORTS_PRIVACY = (os.getenv("YOUTUBE_SHORTS_PRIVACY") or YOUTUBE_PRIVACY).strip().lower()
 if YOUTUBE_SHORTS_PRIVACY not in ("public", "unlisted", "private"):
     YOUTUBE_SHORTS_PRIVACY = YOUTUBE_PRIVACY
+# The channel's id (UC...), not secret: 🔎 Check YouTube Short opens YouTube Studio's Shorts list of this channel
+# (posting_view.studio_url). Empty: Studio itself, which opens the signed-in channel.
+YOUTUBE_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID", "").strip()
 # YouTube's audience-retention curve per Short (src/youtube_analytics.py, read-only consent from the channel
 # owner via scripts/youtube_analytics_auth.py). All three empty = YouTube keeps its counts only. The secret
 # and refresh token are masked in every log line (src/ops.SecretMasker).
@@ -528,6 +531,9 @@ if ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN:   # review REL-BAIT N1: a ty
 META_IS_AI_GENERATED = os.getenv("META_IS_AI_GENERATED", "true").lower() in ("true", "1", "yes")
 DAILY_RUN_TIME = os.getenv("SCHEDULE_DAILY_RUN_TIME", "09:00")
 TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/New_York")
+# The label of a time shown in DEFAULT_TIMEZONE (src/local_time.py). Empty: the zone's name in law where tzdata's
+# abbreviation names another zone (America/Edmonton at UTC-06:00 is "ABT"; tzdata says "CST"), else tzdata's own.
+TIMEZONE_LABEL = os.getenv("TIMEZONE_LABEL", "").strip()
 # Posting slots (daemon only; CLI publishing is immediate). An approved Reel takes the next
 # free day's slot; days alternate between the listed times. Stories follow the Reel; a
 # carousel goes out on the listed weekdays at whichever Reel time that day's Reel isn't using.

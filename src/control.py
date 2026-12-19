@@ -187,7 +187,7 @@ def running_job(db, resource: str):
         for (value,) in conn.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%'"):
             job = json.loads(value)
             if job.get("resource") == resource and job.get("state") in ("queued", "running") and job.get("owner_pid") == os.getpid():
-                return show_time(job.get("updated_at"), "%H:%M")
+                return show_time(job.get("updated_at"), "%H:%M %Z")
     return None
 
 
@@ -1158,8 +1158,9 @@ def digest_due_words(next_run: Optional[str]) -> str:
     promised Monday for a Sunday job); a process with no scheduler makes none."""
     if next_run == ON_DEMAND:
         return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
+    from .local_time import zone_label
     return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
-            f"{html.escape(config.TIMEZONE)}.")
+            f"{html.escape(zone_label())}.")
 
 
 ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
@@ -2260,16 +2261,21 @@ def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | No
 
 
 def issue_consent(db: PipelineDatabase, namespace: str, run_id: str, binding: dict[str, Any] | None,
-                  seconds: float = PROMOTE_CONSENT_SECONDS) -> str | None:
+                  seconds: float = PROMOTE_CONSENT_SECONDS, exclusive: bool = False) -> str | None:
     """A one-use confirmation in `namespace` for this run as `binding` reads it now, good for `seconds`; None when
-    the binding cannot be read (nothing is offered then)."""
+    the binding cannot be read (nothing is offered then). `exclusive`: the run's earlier confirmations in the
+    namespace are revoked as this one is written (one transaction), so only the newest screen's button acts."""
     import secrets
     from .telegram_state import initialize, put
     initialize(db)
     if binding is None:
         return None
     token = secrets.token_urlsafe(6)
-    put(db, namespace, token, {**binding, "run": run_id, "until": clock.time() + seconds})
+    with db._conn() as conn:
+        if exclusive:
+            conn.execute("DELETE FROM telegram_transport WHERE namespace = ? AND json_extract(value, '$.run') = ?",
+                         (namespace, run_id))
+        put(db, namespace, token, {**binding, "run": run_id, "until": clock.time() + seconds}, conn=conn)
     return token
 
 
@@ -2326,6 +2332,15 @@ def _short_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
     shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
     return {**{k: base[k] for k in ("decision", "revision", "card", "fingerprint")}, "shorts": shorts,
             "enabled": bool(config.YOUTUBE_SHORTS), "privacy": config.YOUTUBE_SHORTS_PRIVACY}
+
+
+def _short_repost_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
+    """What a "Not there, post it" answer is for (posting_view.short_check_screen): the Post Short now binding and
+    the Short's own rows, so a row written since (a re-check, a lookup, another answer) makes the answer stale."""
+    base = _short_binding(db, run_id)
+    if base is None:
+        return None
+    return {**base, "rows": [p["id"] for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]}
 
 
 def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2727,14 +2742,59 @@ def heartbeat_line(db: PipelineDatabase, on_demand: bool = False) -> Optional[st
         return "💓 Heartbeat time unreadable"
     from .local_time import show
     if datetime.now(UTC) - when > HEARTBEAT_DUE:
-        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M'))}: overdue, "
+        due = None if on_demand else _beat_expected_by(db, when)
+        if due is not None and datetime.now(UTC) <= due:   # a daemon that stayed up since after its last beat
+            up = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+            nxt = show(due - BEAT_GRACE, '%a %H:%M %Z')
+            return (f"💓 Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))} · daemon up since "
+                    f"{html.escape(show(up, '%a %H:%M %Z'))}, next beat {html.escape(nxt)}")
+        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M %Z'))}: overdue, "
                                        "the daemon may not be running")
-    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M'))}"
+    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M %Z'))}"
 
 
 def record_heartbeat(db: PipelineDatabase) -> None:
     from datetime import datetime, timezone
     db.set_setting(HEARTBEAT_KEY, datetime.now(timezone.utc).isoformat())
+
+
+# The first daemon start since the last daily beat that stayed up DAEMON_UP_AFTER (main: a job that many minutes
+# after the start). Its own key: the overdue rule stays on the daily beat (HEARTBEAT_KEY). A daemon restarted after
+# its beat time (17 Dec: down 09:31-16:58 UTC over the 08:00 beat) is not "overdue" until its first scheduled beat
+# since that start has had its grace; a daemon that keeps restarting without staying up, or whose daily job never runs,
+# still goes overdue (the first start kept is the earliest since the beat, so restarts never move it on).
+DAEMON_UP_KEY = "daemon_up_since_beat"
+DAEMON_UP_AFTER = timedelta(minutes=10)
+BEAT_GRACE = timedelta(hours=1)        # main's heartbeat job may run this late (it has no misfire limit)
+
+
+def record_daemon_up(db: PipelineDatabase, started: datetime) -> None:
+    """A daemon started at `started` stayed up (DAEMON_UP_AFTER): kept unless a start since the last daily beat is
+    kept already (the earliest stands)."""
+    beat = _recorded_time(db.get_setting(HEARTBEAT_KEY))
+    kept = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+    if kept is not None and (beat is None or kept > beat):
+        return
+    db.set_setting(DAEMON_UP_KEY, started.astimezone(UTC).isoformat())
+
+
+def _beat_expected_by(db: PipelineDatabase, beat: datetime) -> datetime | None:
+    """When the daily beat is due at the latest for a daemon that stayed up since after `beat`: its first scheduled
+    beat (HEARTBEAT_TIME in TIMEZONE) after the kept start, plus BEAT_GRACE; None without such a start."""
+    from . import config
+    from .local_time import local
+    up = _recorded_time(db.get_setting(DAEMON_UP_KEY))
+    if up is None or up <= beat:
+        return None
+    try:
+        hour, minute = (int(x) for x in str(config.HEARTBEAT_TIME).split(":"))
+    except ValueError:
+        return None
+    start = local(up)
+    first = start.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if first <= start:
+        first += timedelta(days=1)
+    return first.astimezone(UTC) + BEAT_GRACE
 
 
 def _digest_record(db: PipelineDatabase) -> tuple[dict[str, str] | None, str]:
@@ -2794,7 +2854,9 @@ STARTED_MARKS = ("🟢 Daemon started", "🟢 Bot started")   # the startup card
 def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Optional[str] = None,
                            timezone_str: Optional[str] = None, assets_dir: Path = ASSETS_DIR) -> Tuple[str, List[List[Dict[str, str]]]]:
     """Keep the dashboard heading, with startup state in its body."""
-    started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(timezone_str or 'UTC')}"
+    from .local_time import zone_label   # the operator's zone by its label (TIMEZONE_LABEL), another by its name
+    zone = zone_label() if timezone_str and timezone_str == config.TIMEZONE else (timezone_str or "UTC")
+    started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(zone)}"
                if mode == "daemon" else f"{STARTED_MARKS[1]} (commands and reviews; no scheduled runs)")
     # QF-221: the bot alone has no scheduler, so its card says "On demand", never "Schedule active"
     text, buttons = dashboard_text_and_buttons(db, None if mode == "daemon" else ON_DEMAND, assets_dir=assets_dir)
@@ -4024,7 +4086,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines = [
                 mode_text,
                 f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
-                f"{show_time(active_prog.get('start_time'), '%H:%M') if active_prog.get('start_time') else 'earlier'}",
+                + (show_time(active_prog.get('start_time'), '%H:%M %Z') if active_prog.get('start_time')
+                   else 'earlier'),
                 "",
             ]
             from .telegram_bot import progress_estimate, step_running_note
@@ -4659,6 +4722,40 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
             return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
                     + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
+        if command in ("shfind", "shlive", "shnot", "shundo"):
+            # A Short of unknown or failed outcome (operator ruling 2026-12-19): the lookup, then your answer in
+            # YouTube Studio; only "Not there, post it" sends anything, with its one-use confirmation. "It's on
+            # YouTube" can be undone for notifications.UNDO_SECONDS (shundo, review round 1 M1).
+            action = (run_actions or {}).get(command)
+            if action is None:
+                from .notifications import Outcome
+                return Outcome("That button only works while the daemon is running.", done=False)
+            if command == "shlive":   # the button, or a reply to the check screen with the Short's link
+                ref, _, link = args.strip().partition(" ")
+            else:
+                ref, _, link = args.strip().partition(":")
+            run_id = db.resolve_run(ref)
+            if command == "shfind":
+                text, buttons = action(run_id)
+                return text, buttons + [[HOME]]
+            if command == "shundo":
+                result = action(run_id, link.strip())
+                text, buttons = posting_episode(db, run_id)
+                return f"{result}\n\n{text}", buttons + [[HOME]]
+            if command == "shnot":
+                from .posting_view import SHORT_REPOST_CONSENT
+                stale = take_consent(db, SHORT_REPOST_CONSENT, run_id, link, lambda: _short_repost_binding(db, run_id))
+                if stale:
+                    text, buttons = posting_episode(db, run_id)
+                    return (f"▶️ Nothing was sent. {stale} Tap 🔎 Check YouTube Short to look again.\n\n{text}",
+                            buttons + [[HOME]])
+                result = action(run_id)
+            else:
+                result = action(run_id, link.strip() or None)
+            text, buttons = posting_episode(db, run_id)
+            from .posting_view import short_undo_row
+            undo = short_undo_row(db, run_id) if command == "shlive" else []
+            return f"{result}\n\n{text}", undo + buttons + [[HOME]]
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))
@@ -5074,7 +5171,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 grouped.append({"first": first, "rest": rest, "count": 1, "alert": a})
             for g in grouped:
                 a = g["alert"]
-                ts = show_time(a.get("created_at"), "%d %b %H:%M") if a.get("created_at") else ""
+                ts = show_time(a.get("created_at"), "%d %b %H:%M %Z") if a.get("created_at") else ""   # zone: L-e
                 note = " · removed from chat" if a.get("purged") else ""
                 times = f" · {g['count']} times" if g["count"] > 1 else ""
                 # Each its own look (operator, 2026-10-25: the whole line was bold): what happened in plain words

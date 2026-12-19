@@ -150,12 +150,12 @@ def _first_upper(text: str) -> str:
 def _clock(when: datetime) -> str:
     """'17:00 MDT (19:00 EDT)': the operator's time, the audience's when the zones differ."""
     from . import config
-    from .local_time import local
+    from .local_time import local, strftime   # "%Z": the zone label (TIMEZONE_LABEL in the operator's zone)
     audience = when.astimezone(post_schedule.tz())
     mine = local(when)
     if config.TIMEZONE == config.POST_TIMEZONE:
-        return audience.strftime("%H:%M %Z")
-    return f"{mine.strftime('%H:%M %Z')} ({audience.strftime('%H:%M %Z')})"
+        return strftime(audience, "%H:%M %Z")
+    return f"{strftime(mine, '%H:%M %Z')} ({strftime(audience, '%H:%M %Z')})"
 
 
 def _skipped(db, run_id: str) -> Optional[str]:
@@ -529,9 +529,11 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
     states = {x.get("status") for x in shorts}
     if "unknown" in states and not states & {"published", "simulated"}:
         lines.append(SHORT_UNCONFIRMED)
+        if short_unsettled(shorts):   # found or settled by you, never re-sent blindly (ruling 2026-12-19)
+            row.append(short_check_button(key))
     elif shorts and not states & {"published", "simulated"} and config.YOUTUBE_SHORTS:
-        lines.append("YouTube Short: not posted (it failed)")
-        row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})   # it asks (QF-159)
+        lines.append(SHORT_SAID_FAILED)
+        row.append(short_check_button(key))   # Upload-Post's "failed" is not YouTube's word: it is looked up first
     if row:
         buttons.append(row)
 
@@ -645,10 +647,15 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             shorts = [x for x in pubs if x.get("channel") == "youtube-shorts"]
             if not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts):
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
-                lines.append("  YouTube Short: not posted" + (" (it failed)" if shorts else ""))
-                row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})   # it asks (QF-159)
+                lines.append("  " + (SHORT_SAID_FAILED if shorts else "YouTube Short: not posted"))
+                # one that was sent and failed is looked up and settled by you first (ruling 2026-12-19); one never
+                # sent is posted from here, and it asks (QF-159)
+                row.append(short_check_button(key) if short_unsettled(shorts) else
+                           {"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
             elif not any(x.get("status") in ("published", "simulated") for x in shorts):
                 lines.append("  " + SHORT_UNCONFIRMED)   # the receipt and Runs say the same (QF-198)
+                if short_unsettled(shorts):
+                    row.append(short_check_button(key))
             elif any(x.get("status") == "published" for x in shorts):
                 thumb = _short_thumbnail(pubs, shorts)
                 # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
@@ -1108,7 +1115,7 @@ def feed_also(db, slot: datetime) -> str:
         return ""
     named = " and ".join(
         f"the {lane_of(p['kind']).noun} of {db.run_label(p['run_id'])} at "
-        f"{post_schedule.booking_time(p['due_at']).astimezone(post_schedule.tz()).strftime('%H:%M')}" for p in posts)
+        f"{_clock(post_schedule.booking_time(p['due_at']))}" for p in posts)
     return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
 
 
@@ -1141,20 +1148,95 @@ def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, st
             [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], *[[c] for c in cancels], back])
 
 
-def short_refusal(db, run_id: str) -> str | None:
-    """Why Post Short now is not offered for this run now, or None (confirm_short; the stale tap's answer: N3)."""
+SHORT_CHECK = "🔎 Check YouTube Short"
+SHORT_SENT_BEFORE = ("A YouTube Short was sent before: tap 🔎 Check YouTube Short on Posting first, so it never goes "
+                     "up twice.")
+SHORT_REPOST_CONSENT = "short-repost-consent"   # one "Not there, post it", used once (control.take_consent)
+SHORT_REPOST_SECONDS = 15 * 60                  # time to look in YouTube Studio before the answer
+# Upload-Post's "failed" for a Short is its word, not YouTube's (operator ruling 2026-12-19; review round 6, R6-2)
+SHORT_SAID_FAILED = "YouTube Short: Upload-Post says it failed; look in YouTube Studio, then 🔎 Check YouTube Short"
+SHORT_REPLY_MARK = "[Short {key}]"              # a reply to the check screen carries the Short's link (telegram_bot)
+SHORT_UNDO_PREFIX = "short-live-undo:"          # "It's on YouTube" undoable for notifications.UNDO_SECONDS (main)
+
+
+def short_busy(out: dict) -> str:
+    """The answer while another action on the Short holds its lease (publisher._busy): when it started and when it
+    may be tried again, never that it "is running" (its process may have died: review round 2, L-b)."""
+    from .local_time import show
+    try:
+        started = show(float(out["started"]), "%H:%M %Z")
+        until = show(float(out["until"]), "%H:%M %Z")
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        return "▶️ Another action on this YouTube Short has not finished; try again in a few minutes. Nothing was sent."
+    return (f"▶️ An action on this Short started at {started} and has not finished; try again after {until}. "
+            "Nothing was sent.")
+
+
+def short_sending_line(since: str, timed: bool = True) -> str:
+    """An upload or retry of the Short may still be streaming (publisher.short_still_sending: the process sending it
+    is still running, or, when that cannot be told, its row written before the POST is younger than its worst case;
+    whatever the lease says): when it started, in the operator's zone, and either that its process still runs or when
+    it counts as unknown if no outcome is recorded (review rounds 3 and 5). Plain text."""
+    from datetime import UTC, datetime
+
+    from .local_time import show
+    from .publisher import SHORT_SENDING_SECONDS
+    try:
+        at = datetime.fromisoformat(str(since))
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return "An upload of it is still being sent (its start time cannot be read)"
+    if not timed:
+        return (f"An upload of it is still being sent: it started at {show(at.timestamp(), '%d %b %H:%M %Z')}, and "
+                "the process sending it is still running")
+    return (f"An upload of it is still being sent: it started at {show(at.timestamp(), '%d %b %H:%M %Z')}, and with "
+            f"no outcome recorded it counts as an attempt of unknown outcome from "
+            f"{show(at.timestamp() + SHORT_SENDING_SECONDS, '%H:%M %Z')}")
+
+
+def short_unsettled(shorts: list) -> bool:
+    """A Short whose newest row is "unknown" or "failed", none published or simulated: it is found or settled through
+    🔎 Check YouTube Short (operator ruling 2026-12-19), never re-sent by Post Short now."""
+    states = [x.get("status") for x in shorts]
+    return bool(states) and states[-1] in ("unknown", "failed") and not {"published", "simulated"} & set(states)
+
+
+def short_check_button(key: str) -> dict[str, str]:
+    return {"text": SHORT_CHECK, "callback_data": f"shfind:{key}"}
+
+
+def short_undo_row(db, run_id: str) -> list[list[dict[str, str]]]:
+    """The ↩️ Undo of your "It's on YouTube", while it can still be undone (main.youtube_short_live), else none."""
+    import json
+    import time
+    try:
+        record = json.loads(db.get_setting(SHORT_UNDO_PREFIX + run_id) or "null")
+    except ValueError:
+        return []
+    if not isinstance(record, dict) or record.get("undone") or float(record.get("until") or 0) <= time.time():
+        return []
+    return [[{"text": "↩️ Undo", "callback_data": f"shundo:{db.run_key(run_id)}:{record.get('token')}"}]]
+
+
+def studio_url() -> str:
+    """YouTube Studio's Shorts list for the channel (YOUTUBE_CHANNEL_ID), else Studio, which opens the signed-in
+    channel."""
+    from . import config
+    channel = str(getattr(config, "YOUTUBE_CHANNEL_ID", "") or "").strip()
+    return (f"https://studio.youtube.com/channel/{channel}/videos/short" if channel.startswith("UC")
+            and channel.replace("-", "").replace("_", "").isalnum() else "https://studio.youtube.com/")
+
+
+def _short_hold(db, run_id: str) -> str | None:
+    """Why no Short can be sent for this run now (no Reel, Shorts off, not the review you approved, no account)."""
     from . import config
     from .publisher import attempted_platforms
     from .telegram_state import publication_problem
-    shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
     run = db.get_run(run_id) or {}
-    why = ("It has no rendered Reel." if not run.get("master_video_path") else
-           "The YouTube Short is already posted." if "published" in shorts else
-           "The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
-           if "unknown" in shorts else
-           "YouTube Shorts are turned off (YOUTUBE_SHORTS)." if not config.YOUTUBE_SHORTS else None)
-    if why is not None:
-        return why
+    if not run.get("master_video_path"):
+        return "It has no rendered Reel."
+    if not config.YOUTUBE_SHORTS:
+        return "YouTube Shorts are turned off (YOUTUBE_SHORTS)."
     try:
         broken = publication_problem(db, run_id, require_approval=True)
     except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
@@ -1165,6 +1247,138 @@ def short_refusal(db, run_id: str) -> str | None:
     if "youtube-short" not in attempted_platforms():
         return "No YouTube account is set up for Shorts."
     return None
+
+
+def short_refusal(db, run_id: str) -> str | None:
+    """Why Post Short now is not offered for this run now, or None (confirm_short; the stale tap's answer: N3). A Short
+    sent before (unknown or failed) is found or settled through 🔎 Check YouTube Short instead."""
+    shorts = [p for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+    states = [p.get("status") for p in shorts]
+    run = db.get_run(run_id) or {}
+    why = ("It has no rendered Reel." if not run.get("master_video_path") else
+           "The YouTube Short is already posted." if "published" in states else
+           "The last YouTube Short's outcome is unknown: tap 🔎 Check YouTube Short on Posting, so it never goes "
+           "up twice." if "unknown" in states else None)
+    return why or _short_hold(db, run_id) or (SHORT_SENT_BEFORE if short_unsettled(shorts) else None)
+
+
+def short_attempts(db, run_id: str) -> list[str]:
+    """Every attempt already sent for the Short, oldest first: its kind (the upload, a retry, a new upload), when it
+    was sent (the operator's clock, with its zone) and Upload-Post's last word on it, from the Short's rows (review
+    round 2, N4: a second check never looks like the first). Your answers and their Undo are not attempts."""
+    import json
+    from .local_time import show
+    from .publisher import SHORT_SENDING, short_request_id, short_still_sending
+    first, seen = short_request_id(run_id), {}
+    for row in db.list_publications(run_id):
+        if row.get("channel") != "youtube-shorts":
+            continue
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            said = {}
+        said = said if isinstance(said, dict) else {}
+        if said.get("confirmed_by") == "operator" or said.get("undid") or row.get("status") == "undone":
+            continue
+        rid = str(said.get("request_id") or first)
+        if said.get("last_status") == "retry being sent":   # a retry whose own id never came back
+            rid, kind = f"retry-of:{rid}", "retry"
+        else:
+            kind = "upload" if rid == first else "retry" if said.get("retry_of") else "new upload"
+        word = str(said.get("last_status") or "").strip()
+        state = row.get("status") or "unknown"
+        last = (state if not word or word == state else f"{state}, {word}")
+        if word in SHORT_SENDING and not short_still_sending(row.get("status"), said, row.get("created_at")):
+            last = "outcome unknown: no answer was recorded"   # R3-2: past its worst case, it stays as evidence
+        entry = seen.setdefault(rid, {"kind": kind, "at": row.get("created_at")})
+        entry["last"] = last
+    out = []
+    for entry in seen.values():
+        try:
+            when = show(entry["at"], "%d %b %H:%M %Z")
+        except (TypeError, ValueError):
+            when = "time unknown"
+        out.append(f"{entry['kind']} {when} ({entry['last']})")
+    return out
+
+
+def _attempt_lines(db, run_id: str) -> list[str]:
+    sent = short_attempts(db, run_id)
+    if not sent:
+        return []
+    times = {1: "once", 2: "twice"}.get(len(sent), f"{len(sent)} times")
+    return ["", f"Sent {times}: " + html.escape("; ".join(sent)) + "."]
+
+
+def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dict[str, str]]]]:
+    """What 🔎 Check YouTube Short found (main.check_youtube_short ran the lookup first: Upload-Post's history and
+    retry record). Not found: a one-tap link to YouTube Studio and your answer, ✅ It's on YouTube (a reply with its
+    link keeps the link) or 📤 Not there, post it, the latter with a one-use confirmation of the Short as it is now
+    (SHORT_REPOST_SECONDS; a newer screen's confirmation revokes the older ones). While Upload-Post says it is still
+    uploading or retrying, or says YouTube took it without giving its link ("probably posted"), or could not be asked
+    about every upload, Not there is withheld: Open YouTube Studio, It's on YouTube and Check again only (review
+    round 1, H1/M3)."""
+    from .control import _short_repost_binding, issue_consent
+    e = html.escape
+    key = db.run_key(run_id)
+    label = e(db.run_label(run_id))
+    back = [{"text": "← Episode", "callback_data": f"cpost:{key}"}]
+    if found.get("status") == "busy":
+        text, rows = posting_episode(db, run_id)
+        return short_busy(found) + "\n\n" + text, rows
+    if found.get("status") != "not_found":
+        text, rows = posting_episode(db, run_id)
+        return "Nothing to check: this YouTube Short is settled.\n\n" + text, rows
+    note = str(found.get("note") or "")
+    again = [short_check_button(key) | {"text": "🔎 Check again"}]
+    if found.get("sending"):   # R3-2: Upload-Post may not know it yet, so its word is not awaited
+        lines = [f"🔎 <b>YouTube Short still being sent</b>\n{label}", "",
+                 e(short_sending_line(found["sending"], found.get("sending_timed", True))) + ".",
+                 *_attempt_lines(db, run_id),
+                 "", "Check again later; nothing is sent again while it is being sent. Already on YouTube? Tap ✅ "
+                 "<b>It's on YouTube</b>; to keep its link, reply to this message with it.",
+                 "", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
+        return "\n".join(lines), [[{"text": "▶️ Open YouTube Studio", "url": studio_url()}],
+                                   [{"text": "✅ It's on YouTube", "callback_data": f"shlive:{key}"}], again, back]
+    if found.get("running"):
+        lines = [f"🔎 <b>YouTube Short still uploading</b>\n{label}", "",
+                 "Upload-Post says it is still uploading or retrying it" + (f" ({e(note)})" if note else "") + ".",
+                 *_attempt_lines(db, run_id),
+                 "", "Check again in a few minutes; nothing is sent again while it runs."]
+        return "\n".join(lines), [again, back]
+    studio = [{"text": "▶️ Open YouTube Studio", "url": studio_url()}]
+    live = [{"text": "✅ It's on YouTube", "callback_data": f"shlive:{key}"}]
+    if found.get("probable") or found.get("complete") is False:
+        head = ("🔎 <b>YouTube Short probably posted</b>" if found.get("probable") else
+                "🔎 <b>YouTube Short not confirmed</b>")
+        lines = [f"{head}\n{label}", "",
+                 (e(note) if note else "Upload-Post could not be asked about every upload of it") + ".",
+                 *_attempt_lines(db, run_id), "",
+                 "Look for it in YouTube Studio (Content, Shorts), then tap ✅ <b>It's on YouTube</b>. To keep its "
+                 "link, reply to this message with it.",
+                 "Not there? Tap 🔎 Check again: nothing is sent again while Upload-Post's record says it went up or "
+                 "cannot be read.", "", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
+        return "\n".join(lines), [studio, live, again, back]
+    lines = [f"🔎 <b>YouTube Short not found</b>\n{label}", ""]
+    lines.append("Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
+    lines += _attempt_lines(db, run_id)
+    if any(a.startswith("retry") or a.startswith("new upload") for a in short_attempts(db, run_id)):
+        lines += ["Upload-Post reported those failed or unfinished. That is not YouTube refusing it (on 17 Dec a "
+                  "Short it called failed was live): look in YouTube Studio before you answer."]
+    lines += ["", "Look for it in YouTube Studio (Content, Shorts), then say:",
+              "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
+              "📤 <b>Not there, post it</b>: Upload-Post retries it, or it is uploaded once more as a new upload. It "
+              "goes up on YouTube at once."]
+    hold = _short_hold(db, run_id)
+    token = None if hold else issue_consent(db, SHORT_REPOST_CONSENT, run_id, _short_repost_binding(db, run_id),
+                                            seconds=SHORT_REPOST_SECONDS, exclusive=True)
+    if not token:
+        lines += ["", f"<i>Not there, post it is not offered: {e(hold or 'its files cannot be read now')}</i>"]
+    lines += ["", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
+    rows = [studio, live]
+    if token:
+        rows.append([{"text": "📤 Not there, post it", "callback_data": f"shnot:{key}:{token}"}])
+    return "\n".join(lines), rows + [back]
 
 
 def confirm_short(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:

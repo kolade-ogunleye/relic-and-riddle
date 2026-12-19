@@ -100,6 +100,7 @@ def test_a_short_whose_poll_times_out_records_its_request_id(db, monkeypatch, tm
 
 # ------------------------------------------------------------------ (b) completed: published, item closed
 def test_a_later_completed_answer_publishes_the_short_and_closes_its_item(db, monkeypatch, tmp_path):
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _run_with_unknown_short(db, tmp_path)
     done = {"status": "completed", "results": [{"platform": "youtube", "success": True, "post_url": SHORT_URL}]}
     http = Http(monkeypatch, *[{"status": "retryable", "completed": 0, "total": 1}] * 3, done)
@@ -132,6 +133,7 @@ def test_a_later_completed_answer_publishes_the_short_and_closes_its_item(db, mo
 
 # ------------------------------------------------------------------ (c) failed: failed with the reason
 def test_a_failed_answer_records_the_reason_and_the_short_is_still_refused(db, monkeypatch, tmp_path):
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _run_with_unknown_short(db, tmp_path)
     failed = {"status": "failed", "results": [{"platform": "youtube", "success": False,
                                                "error": "The user has exceeded the number of videos they may upload"}]}

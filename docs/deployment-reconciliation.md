@@ -99,6 +99,14 @@ deleted by this application audit.
    data while preserving paid usage/publication evidence, verify production
    settings, and obtain explicit live-activation instruction.
 
+**Pending launcher reinstall (r3 fixes, December 2026).** The workload launcher now writes a stop receipt
+(`RELIC_STOP_RECEIPT`, `logs\<Workload>\managed-stop.json`) after a stop or release hold, so the bot's next start
+says the operator stopped it rather than "stopped without a clean shutdown". The installed launcher in
+`ContentRuntime\tools` changes only through the elevated `Install-ContentReleaseDeployer.ps1` run (see
+[deployment](deployment.md), "Updating the deployer or launcher"); that install and its approval are the operator's.
+Open question for the lab owner: whether `LAB\rr-pipeline$` may delete the files it creates in
+`ContentRuntime\logs\Pipeline` (no ACL change is asked).
+
 FFmpeg 9.0.2 compatibility is a later upgrade item; 8.1 remains pinned. Lab-owned
 whole-VM recovery and infrastructure cleanup are separate handoffs, not untracked
 application defects. The managed backup intentionally disables desktop sync

@@ -99,6 +99,67 @@ def needs_you(emoji: str, persistent: bool) -> bool:
     return bool(persistent)
 
 
+MANAGED_STOP_FILE = "managed-stop.json"   # under LOG_DIR, unless the launcher names it (RELIC_STOP_RECEIPT)
+MANAGED_STOP_BEFORE = 120.0              # a stop receipt may predate the last recorded poll by this much (clocks)
+MANAGED_STOP_AFTER = 600.0               # and follow it by at most this much (polls are recorded every minute)
+# The stop actions that write a receipt, as the receipt names them, and how the "Back online" item says each
+MANAGED_STOP_ACTIONS = {"windows_runtime Stop": "scripts/windows_runtime.ps1 -Action Stop",
+                        "stop": "the launcher's stop request", "release hold": "the release deployer's hold"}
+
+
+def managed_stop_receipt():
+    """The file a launcher writes when it stops the worker on request: scripts/windows_runtime.ps1 -Action Stop
+    (development) and deployment/windows/runtime/Start-ContentVmWorkload.ps1 on its stop file or a release hold
+    (production, which names it in RELIC_STOP_RECEIPT). Both end the worker tree with taskkill /F, so the bot's own
+    clean-stop record (stopping(), on SIGINT/SystemExit) is never written by them."""
+    import os
+    from pathlib import Path
+    return Path(os.environ.get("RELIC_STOP_RECEIPT") or Path(config.LOG_DIR) / MANAGED_STOP_FILE)
+
+
+def managed_stop(since: float, now: float) -> dict[str, Any] | None:
+    """The managed stop that ended the last run, or None: a stop receipt ({"at_unix": epoch seconds, "action": one of
+    MANAGED_STOP_ACTIONS}) dated from MANAGED_STOP_BEFORE before the last recorded poll (`since`) to MANAGED_STOP_AFTER
+    after it, and not in the future. Returns {"action": its words, "at": epoch}. The receipt is read once and removed:
+    a later crash is never taken for a managed stop. A missing, unreadable or out-of-window receipt, or one that names
+    no stop action, is no managed stop (the outage is reported as before)."""
+    path = managed_stop_receipt()
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    try:
+        path.unlink()
+    except OSError as e:
+        log.warning("Managed-stop receipt %s not removed: %s", path.name, e)
+    try:
+        record = json.loads(raw.decode("utf-8-sig"))
+        at = float(record.get("at_unix"))
+        action = MANAGED_STOP_ACTIONS.get(str(record.get("action") or ""))
+    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        log.warning("Managed-stop receipt %s unreadable: ignored", path.name)
+        return None
+    if action is None:
+        log.warning("Managed-stop receipt %s names no stop action: ignored", path.name)
+        return None
+    if not (since and since - MANAGED_STOP_BEFORE <= at <= since + MANAGED_STOP_AFTER and at <= now + 60):
+        log.info("Managed-stop receipt dated %.0f does not follow the last poll %.0f: not taken as this stop", at,
+                 since)
+        return None
+    return {"action": action, "at": at}
+
+
+def _managed_words(managed: dict[str, Any], since: float) -> str:
+    """What a managed stop's "Back online" says: who stopped it, never that it shut down cleanly (the launcher ends
+    the worker without a signal), and that it had stopped answering first when its last poll was well before the stop
+    (a hung worker the operator stopped)."""
+    from .local_time import show
+    words = f" Stopped by the operator ({managed['action']})."
+    if managed["at"] - since > MANAGED_STOP_BEFORE:
+        words += f" It had not answered since {show(since, '%H:%M %Z')}, before that stop."
+    return words
+
+
 def _json(db, key: str, default):
     try:
         value = json.loads(db.get_setting(key) or "null")
@@ -654,7 +715,7 @@ class Repost:
         from .local_time import show
         now = self.layout.clock()
         self.db.set_setting(STOPPED_KEY, json.dumps({"at": now, "planned": True}))
-        line = f"⏸️ Bot stopped {show(now, '%H:%M')} · buttons work again when it is back"
+        line = f"⏸️ Bot stopped {show(now, '%H:%M %Z')} · buttons work again when it is back"
         text = f"⏸️ <b>{notes.STOPPED_TITLE}</b>\n\n{line.split(' · ', 1)[1].capitalize()}"
         if self._outage_unanswered():
             self._carry_request(f"{text}.\n\n{OUTAGE_STILL}")
@@ -696,6 +757,9 @@ class Repost:
         now = self.layout.clock()
         stopped = _json(self.db, STOPPED_KEY, {}) or {}
         since = float(stopped.get("at") or last_poll or 0)
+        managed = None if stopped.get("planned") else managed_stop(since, now)
+        if managed:   # the operator's stop through a launcher (it ends the worker without a signal): said as that
+            stopped = dict(stopped, planned=True)
         asked = self._outage_unanswered()
         said_stopped = (notes.open_item(self.db, notes.SERVICE_KEY) or {}).get("title") == notes.STOPPED_TITLE
         if not since or now - since < 60:
@@ -713,14 +777,16 @@ class Repost:
         said = (f"{hours} h {minutes} min" if hours else f"{minutes} min")
         unplanned_long = not planned and down > 15 * 60
         if planned and asked:   # a clean stop over an unanswered request: the request stays, and nothing rings
-            self._carry_request(f"🟢 <b>Back online</b>\n\nWas down {said}. {OUTAGE_STILL}")
+            self._carry_request(f"🟢 <b>Back online</b>\n\nWas down {said}."
+                                f"{_managed_words(managed, since) if managed else ''} {OUTAGE_STILL}")
             self.db.set_setting(STOPPED_KEY, "")
             return
         needs = unplanned_long or asked   # an unanswered request stays Needs you, with its button
         # Said through the senders' path (notifications.say, bot.notify: UI-01a); a Needs-you item rings, info does not
         notes.say(self.bot.notify, "🟢 <b>Back online</b>\n\n" + f"Was down {said}."
-                  + ("" if planned else " It stopped without a clean shutdown; check 🗓️ Posting and 📜 History for a "
-                                        "run the schedule may have missed."),
+                  + (_managed_words(managed, since) if managed else "" if planned else
+                     " It stopped without a clean shutdown; check 🗓️ Posting and 📜 History for a run the schedule may "
+                     "have missed."),
                   group="needs" if needs else "info", section=notes.NEEDS if needs else notes.INFO,
                   key=notes.SERVICE_KEY, replace=True, record_alert=False, actions=OUTAGE_ACTIONS if needs else None)
         self.db.set_setting(STOPPED_KEY, "")

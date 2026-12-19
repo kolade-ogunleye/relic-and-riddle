@@ -87,7 +87,7 @@ DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
 ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
-            "newversion", "carredraw", "carspace", "carexpire"}
+            "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot", "shundo"}
 # Replies that only acknowledge (the card or panel itself shows the result): a nudge that leaves on its own,
 # not a message that stays (operator, 2026-10-25: "Sending ... for review again" and "Thanks, noted" stayed).
 NUDGE_REPLIES = {"resend", "whytext", "requeue"}
@@ -2357,7 +2357,7 @@ class TelegramApprovalBot:
                 continue
             behind = self.jobs.ahead(job["id"]) if job["state"] == "queued" else 0
             lines.append(f"⏳ {e(job['title'])} · " + (f"waiting behind {behind} job{'s' * (behind != 1)}" if behind
-                                                      else f"since {show_time(job['updated_at'], '%H:%M')}"))
+                                                      else f"since {show_time(job['updated_at'], '%H:%M %Z')}"))
             from .telegram_ui import label
             buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
         for run in runs:
@@ -2370,7 +2370,7 @@ class TelegramApprovalBot:
         if finished:
             lines += ["", "<b>Recent</b>"]
         for job in finished:
-            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M')} {e(job['title'])}"
+            line = f"{icons.get(job['state'], '•')} {show_time(job['updated_at'], '%H:%M %Z')} {e(job['title'])}"
             if job["state"] == "cancelled":
                 line += " (cancelled)"
             elif job["state"] == NOT_STARTED:   # a run that never started: why, in full (record_not_started)
@@ -4572,7 +4572,7 @@ class TelegramApprovalBot:
         """The decided review card, as a receipt that asks why (the reason chips edit this same card)."""
         from .improve import REASONS
         key = self.db.run_key(run_id)
-        when = show_time(time.time(), "%H:%M")
+        when = show_time(time.time(), "%H:%M %Z")
         if decision == "regenerate":
             head = (f"🔄 <b>Regeneration requested</b> by {who} at {when}. A new version is being made; its "
                     "progress card follows, and its review replaces this card. Pick what was wrong so it can act on it.")
@@ -5284,7 +5284,7 @@ class TelegramApprovalBot:
         bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0, step_seconds(self.db, 5, typical))
         text = (
             f"{hourglass()} <b>Progress</b>\n\n"
-            f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M')}\n\n"
+            f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M %Z')}\n\n"
             f"🔄 <b>Step 1/5:</b> <i>{PROGRESS_STEPS[0]}...</i>\n"
             + "".join(f"◽ <b>Step {n}/5:</b> {m}\n" for n, m in enumerate(PROGRESS_STEPS[1:], start=2)) + "\n"
             + ("" if clean_chat() else f"Progress: <code>[{bar}] {pct}%</code>\n")   # the clean chat: no bar (§6.4)
@@ -5410,7 +5410,8 @@ class TelegramApprovalBot:
         milestones = PROGRESS_STEPS
 
         lines = [
-            f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started {show_time(self._progress_start_time.get(run_id), '%H:%M')}",
+            f"{hourglass()} <b>Progress</b>\n\n<b>{html.escape(topic_title)}</b> · started "
+            f"{show_time(self._progress_start_time.get(run_id), '%H:%M %Z')}",
             "",
         ]
         record = dict(active or {})
@@ -7658,6 +7659,12 @@ class TelegramApprovalBot:
             self.notify("This edit prompt has closed, so nothing was changed.",
                         group="studio", record_alert=False, transient=True)
             return
+        elif is_auth and reply_to and (short_key := re.search('\\[Short (\\d+)\\]', reply_to.get('text') or '')):
+            # The YouTube Short's link, replied to its check screen (posting_view.short_check_screen): "It's on
+            # YouTube" with its link; a link that is not a YouTube address is refused there
+            command = 'shlive'
+            args = f'{short_key.group(1)} ' + next((w for w in text.split() if '://' in w), text.split()[0])
+            audit_payload = f'/shlive {text[:80]}'
         elif reply_to and re.search('\\[run (\\d+)\\]', reply_to.get('text') or '') and (
                 (reply_to.get('text') or '').startswith(('📝', '✅ Reason')) or
                 any(marker in (reply_to.get('text') or '') for marker in ('Why regenerate?', 'Why reject?', '✅ Reason:'))):

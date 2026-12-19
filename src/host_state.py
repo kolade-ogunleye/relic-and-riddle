@@ -122,11 +122,19 @@ def _marker(copy: Path) -> Path:
 
 
 def _record_shipped(path, copy: Path) -> None:
-    """The shipped file's digest (line endings aside) as this host's copy is first made: what the copy started from."""
+    """The shipped file's digest (line endings aside) as this host's copy is first made: what the copy started from.
+    A photo pool's record (credits.json) also keeps the photos it shipped then (_kept_photos), so a later release
+    that drops or rejects one of them is told apart from a photo this host fetched itself."""
     if copy == Path(path) or copy.exists() or _marker(copy).exists():
         return
     copy.parent.mkdir(parents=True, exist_ok=True)
-    _marker(copy).write_text(json.dumps({"sha256": _lf_sha256(path)}), encoding="utf-8")
+    record: dict[str, Any] = {"sha256": _lf_sha256(path)}
+    if Path(path).name == "credits.json":
+        try:
+            record["images"] = sorted(_kept_photos(json.loads(Path(path).read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            pass
+    _marker(copy).write_bytes(json.dumps(record).encode("utf-8"))
 
 
 def write_bytes(path, data: bytes) -> Path:
@@ -144,10 +152,113 @@ def write_json(path, value: Any, indent: int | None = 2, ensure_ascii: bool = Fa
     return write_text(path, json.dumps(value, indent=indent, ensure_ascii=ensure_ascii, **kwargs))
 
 
+# Runtime files under data/host/ that no release ships (as backup_snapshot.SKIP_PARTS)
+RUNTIME_PARTS = {"publication_locks"}
+
+
+def _photo_identity(row: dict) -> str:
+    """A photo as its records know it: its source page (source_url), else its download address, else its file."""
+    return str(row.get("source_url") or row.get("download_url") or row.get("file") or "")
+
+
+def _kept_photos(record: Any) -> set[str]:
+    """The photos a pool record keeps for use (its "images" list)."""
+    rows = record.get("images") if isinstance(record, dict) else None
+    return {_photo_identity(r) for r in rows if isinstance(r, dict)} - {""} if isinstance(rows, list) else set()
+
+
+def _listed_photos(record: Any) -> set[str]:
+    """Every photo a pool record lists, kept or not (images, rejected_by_review, a diversity reserve ...)."""
+    return {_photo_identity(row) for value in (record.values() if isinstance(record, dict) else [])
+            if isinstance(value, list) for row in value if isinstance(row, dict)} - {""}
+
+
+def _shipped_then(rel: str, sha: str | None, before: float | None = None) -> set[str] | None:
+    """The photos the shipped pool record kept when this host's copy was made, from the history of the release this
+    host runs (HEAD, never another branch): the version whose digest the copy's marker recorded; when that version is
+    not in the history (a copy of an uncommitted local file), only the newest version committed at or before the
+    marker was written (`before`, epoch seconds; else the newest), never the union of every version (review round 2,
+    L-d: a photo one version kept for a few hours weeks earlier was said "withdrawn"). None when git cannot be read."""
+    import hashlib
+    import subprocess
+    try:
+        log_out = subprocess.run(["git", "log", "HEAD", "--format=@%ct", "--raw", "--no-abbrev", "-n", "500", "--",
+                                  rel], cwd=_base(), capture_output=True, timeout=20, check=True).stdout.decode()
+        blobs, newest, when = [], None, None
+        for line in log_out.splitlines():
+            if line.startswith("@"):
+                when = float(line[1:] or 0)
+            elif line.startswith(":") and len(line.split()) > 4 and set(line.split()[3]) != {"0"}:
+                blob = line.split()[3]
+                if blob not in blobs:
+                    blobs.append(blob)
+                if newest is None and (before is None or (when is not None and when <= before)):
+                    newest = blob
+        if not blobs:
+            return None
+        out = subprocess.run(["git", "cat-file", "--batch"], cwd=_base(), input="\n".join(blobs).encode() + b"\n",
+                             capture_output=True, timeout=20, check=True).stdout
+    except (OSError, subprocess.SubprocessError, IndexError, UnicodeDecodeError):
+        return None
+    fallback: set[str] | None = None
+    at = 0
+    while at < len(out):
+        head_end = out.find(b"\n", at)
+        head = out[at:head_end].split() if head_end >= 0 else []
+        if len(head) < 3 or head[1] != b"blob":
+            return None
+        size = int(head[2])
+        body = out[head_end + 1:head_end + 1 + size]
+        at = head_end + 1 + size + 1
+        try:
+            kept = _kept_photos(json.loads(body.decode("utf-8")))
+        except ValueError:
+            continue
+        if sha and hashlib.sha256(body.replace(b"\r\n", b"\n")).hexdigest() == sha:
+            return kept
+        if head[0].decode() == newest:
+            fallback = kept
+    return fallback
+
+
+def _nothing_to_take(shipped: Path, copy: Path, rel: str, marker: dict[str, Any]) -> bool:
+    """Whether a photo pool's shipped change differs from this host's copy in metadata only (review, diversity,
+    attribution: the attribution of photos both keep arrives anyway, credits.with_shipped_attribution), so it is not
+    said. It is said (False) when the release:
+    - offers a photo this host's copy does not list at all;
+    - rejects a photo this host keeps (it lists it, but not among its images: a rights takedown, say);
+    - drops a photo this host keeps that it shipped when the copy was made (the marker's "images", else the git
+      history: _shipped_then). Without either, a kept photo the release does not list may have been dropped: said
+      (it cannot be told apart from one this host fetched).
+    An unreadable record is said too."""
+    try:
+        shipped_record = json.loads(shipped.read_text(encoding="utf-8"))
+        host_record = json.loads(copy.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(shipped_record, dict) or not isinstance(shipped_record.get("images", []), list):
+        return False
+    offered, listed = _kept_photos(shipped_record), _listed_photos(shipped_record)
+    host_kept = _kept_photos(host_record)
+    if offered - _listed_photos(host_record):
+        return False                                   # a new photo for this host
+    if (host_kept & listed) - offered:
+        return False                                   # one this host keeps, the release no longer keeps
+    unlisted = host_kept - listed
+    if not unlisted:
+        return True
+    then = set(marker["images"]) if isinstance(marker.get("images"), list) else _shipped_then(
+        rel, marker.get("sha256"), marker.get("_written"))
+    return then is not None and not (unlisted & then)   # kept here, shipped then, gone now: dropped by the release
+
+
 def shipped_changed() -> list[str]:
     """The files (checkout-relative, forward slashes) whose shipped version changed since this host made its own copy,
     so the release's change does not reach this host. A copy with no record (made by hand, or before the record
-    existed) takes today's shipped file as its start: reported only when it changes from now on."""
+    existed) takes today's shipped file as its start: reported only when it changes from now on. Not reported: the
+    runtime files under data/host/ no release ships (RUNTIME_PARTS: publication locks; one at the tracked path, left
+    by an older build, made every lock read as changed), and a photo pool's credits.json whose shipped change is in
+    metadata only (_nothing_to_take: a photo offered, rejected or dropped by the release is said)."""
     root = host_dir()
     if not root.is_dir():
         return []
@@ -159,13 +270,19 @@ def shipped_changed() -> list[str]:
         rel = copy.relative_to(root).as_posix()
         if any(rel == kind or rel.startswith(kind) for kind in NOT_MASKED):
             continue
+        if RUNTIME_PARTS & set(Path(rel).parts):
+            continue
         shipped = _base() / rel
         marker = _marker(copy)
         try:
-            recorded = json.loads(marker.read_text(encoding="utf-8")).get("sha256")
-        except (OSError, ValueError):
+            record = json.loads(marker.read_text(encoding="utf-8"))
+            recorded = record.get("sha256")
+            record = dict(record, _written=marker.stat().st_mtime)   # when the copy was made (L-d)
+        except (OSError, ValueError, AttributeError, TypeError):
             marker.write_text(json.dumps({"sha256": _lf_sha256(shipped)}), encoding="utf-8")
             continue
         if _lf_sha256(shipped) != recorded:
+            if name == "credits.json" and _nothing_to_take(shipped, copy, rel, record):
+                continue
             changed.append(rel)
     return changed

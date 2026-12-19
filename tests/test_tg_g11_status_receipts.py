@@ -88,6 +88,33 @@ def test_qf198_the_review_album_names_only_existing_parts_and_a_dry_run_posts_no
     assert albums[-1][0]["caption"] == "Also posted on approval: 1 Story frame, then the 3-slide carousel"
 
 
+def test_r6_2_a_failed_short_is_upload_posts_word_on_the_receipt_and_the_card(db, tmp_path, monkeypatch):
+    """Review round 6 (R6-2): Upload-Post's "failed" for the Short is not YouTube refusing it (operator ruling
+    2026-12-19). The receipt, the Runs line and the review card's stamp say "Upload-Post says it failed" in its own
+    words and send you to YouTube Studio: never a ❌ "not posted", never its answer dumped."""
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
+    reel = {"status": "published", "post_urls": {"facebook": "https://f/1", "instagram": "https://i/1"}}
+    coord, _, _ = _publishing_coordinator(db, tmp_path, monkeypatch, reel)
+    topic = db.get_run("ui02")["topic_id"]
+
+    def short(envelope, dry_run=False):   # the publisher records the Short's failed outcome, as it does live
+        db.record_publication(topic, "ui02", "youtube-shorts", "failed", {"error": "rejected"})
+        return {"status": "failed", "reason": "Daily upload limit reached",
+                "error": "Upload-Post rejected the Short (400): {'success': False, 'limits': {'daily': 10}}"}
+    coord.publisher.publish_short = short
+    coord.publish_run("ui02")
+    assert coord.telegram_bot.notes[-1] == ("⚠️ Fixture partly confirmed · Instagram Reel and Facebook Reel; YouTube "
+                                            "Short unconfirmed: check before retrying")
+    receipt = _final(coord.telegram_bot)
+    assert "⚠️ YouTube Short: not confirmed (Upload-Post says it failed: Daily upload limit reached)" in receipt
+    stamp = coord.telegram_bot.stamp
+    assert stamp.startswith("⚠️ <b>Approved · posted, partly unconfirmed</b>"), stamp
+    assert ("⚠️ YouTube Short: Upload-Post says it failed (Daily upload limit reached), which is not YouTube refusing "
+            "it: look in YouTube Studio before retrying") in stamp
+    for text in (receipt, stamp):
+        assert "❌" not in text and "not posted" not in text.lower() and "{" not in text
+
+
 def test_qf198_a_live_reel_with_an_unknown_short_says_the_same_everywhere(db, tmp_path, monkeypatch):
     """Facebook and Instagram posted, the Short unknown: Runs said "not YouTube Short" and the stamp ❌."""
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
@@ -117,6 +144,7 @@ def test_qf198_a_live_reel_with_an_unknown_short_says_the_same_everywhere(db, tm
 
 def test_qf198_an_ambiguous_post_short_now_is_unconfirmed_never_not_posted(live, monkeypatch):
     """The manual Short action said "Short not posted (unknown)" after an ambiguous response."""
+    monkeypatch.setattr("src.config.BOT_RUNS_DRY", False)   # a live service, production's shape (r3 L-a)
     _failed_reel(live, monkeypatch)
     live.db.record_publication(live.db.get_run("rev_a")["topic_id"], "rev_a", "reel-retry", "published",
                                {"retry": "retry1-instagram", "platforms": ["instagram"]})
@@ -447,12 +475,13 @@ def test_qf221_an_empty_digest_names_the_schedulers_day_and_zone(db, monkeypatch
     import main
     monkeypatch.setattr(config, "HEARTBEAT_TIME", "07:30", raising=False)
     monkeypatch.setattr(config, "TIMEZONE", "Europe/London", raising=False)
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "UKT", raising=False)   # the zone by its label (ruling 2026-12-19)
     shown = _screen(db, monkeypatch, "cdigest:", control.ON_DEMAND if on_demand else "Mon 07 Dec 09:00 EST")
     assert "No digest recorded in the last 7 days." in shown and "Monday" not in shown
     if on_demand:
         assert "this bot runs on demand, so it makes none" in shown
     else:
-        assert "The next is made on Sunday at 07:30 Europe/London." in shown
+        assert "The next is made on Sunday at 07:30 UKT." in shown
     assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the day main's CronTrigger schedules
 
 

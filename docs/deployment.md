@@ -426,3 +426,17 @@ Start-ScheduledTask RelicAndRiddle-Production-Unattended
 
 The deploy key is kept, so nothing changes on GitHub. Leaving the stop file in place keeps the
 pipeline down.
+
+**Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
+worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the
+launcher writes `ContentRuntime\logs\<Workload>\managed-stop.json` (`{"at_unix", "action": "stop" | "release
+hold"}`) and names it to the worker in `RELIC_STOP_RECEIPT`. The bot's next start reads it once, deletes it, and
+says "Back online · Stopped by the operator (…)" instead of "stopped without a clean shutdown" when the receipt
+is dated within minutes of the bot's last poll (`src/layout_repost.py` `managed_stop`). The write is best effort
+(`lib/ContentWorkloadProcess.ps1` `Write-ContentStopReceipt`): a failure is a warning and never delays the hold
+or stop record. The launcher lives in `ContentRuntime\tools`, which the release deployer does not update: the
+receipt starts only after the elevated reinstall above (`Install-ContentReleaseDeployer.ps1`). Until then
+production behaves as before. The worker deletes the receipt, so `LAB\rr-pipeline$` needs delete on
+`logs\Pipeline` (a question for the lab owner, not an application change; a receipt left behind is ignored at
+later starts once it no longer matches a stop). In development `scripts/windows_runtime.ps1 -Action Stop` writes
+`logs\managed-stop.json` itself, for a worker that Stop actually ended.

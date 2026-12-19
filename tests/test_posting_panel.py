@@ -311,6 +311,24 @@ def test_a_reel_without_its_short_can_post_it_once(db, tmp_path, monkeypatch):
     assert "YouTube Short: not posted" not in control.posting_episode(db, run_id)[0]
 
 
+def test_r6_2_a_short_upload_post_called_failed_is_its_word_on_posting(db, tmp_path, monkeypatch):
+    """Review round 6 (R6-2): a Short Upload-Post called failed is never "not posted (it failed)" on Posting:
+    Upload-Post says it failed, which is not YouTube refusing it (operator ruling 2026-12-19); 🔎 Check YouTube Short
+    first."""
+    from src import config as cfg
+    from src.posting_view import SHORT_SAID_FAILED
+    monkeypatch.setattr(cfg, "YOUTUBE_SHORTS", True)
+    run_id, reel, slot = _booked(db, tmp_path)
+    db.update_run(run_id, "published")
+    db.update_scheduled_post(reel, "published", detail={"posted_at": slot.isoformat()})
+    topic = db.get_run(run_id)["topic_id"]
+    db.record_publication(topic, run_id, "upload-post", "published", {"post_urls": {"facebook": "f", "instagram": "i"}})
+    db.record_publication(topic, run_id, "youtube-shorts", "failed", {"error": "rejected"})
+    text, buttons = control.posting_episode(db, run_id)
+    assert SHORT_SAID_FAILED in text and "not posted" not in text, text
+    assert any(b["callback_data"].startswith("shfind:") for row in buttons for b in row)
+
+
 def test_stories_cancelled_with_a_failed_slot_can_be_booked_again(db, tmp_path):
     # Operator, 2026-10-26: the Reel posted on a retry; its Stories never went to Facebook or Instagram
     run_id, reel, slot = _booked(db, tmp_path)

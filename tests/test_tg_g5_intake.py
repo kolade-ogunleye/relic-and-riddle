@@ -517,7 +517,7 @@ def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, mo
     assert abs(until - (decided + 10 * 60)) < 1                       # the enforceable window, not slot - 15 min
     assert abs(until - tb.undo_until(db.get_approval("ap"))) < 1
     from src.local_time import show
-    assert f"Undo until {show(until, '%H:%M')}." in items(db, "posted:ap")[0]["body"]
+    assert f"Undo until {show(until, '%H:%M %Z')}." in items(db, "posted:ap")[0]["body"]
     db.add_scheduled_post("ap", "reel", slot.isoformat(), [])         # booked: now the booking's own deadline
     assert abs(bot.review.undo_until("ap") - (slot.timestamp() - 15 * 60)) < 1
 

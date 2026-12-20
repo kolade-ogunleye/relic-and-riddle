@@ -207,11 +207,16 @@ Describe 'Deployer task plan' {
     }
 
     It 'says it before any change, so -WhatIf shows it too, and registers the planned state' {
+        # Before step 1's backups and copies, the first change the installer makes, and after the prerequisites.
+        $firstChange = $script:installer.IndexOf('# --- 1-3.')
+        $said = $script:installer.IndexOf('if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }')
+        $said | Should -BeGreaterThan $script:installer.IndexOf("Write-Step 'Prerequisites hold")
+        $said | Should -BeLessThan $firstChange
+        $script:installer.IndexOf('if ($taskPlan.Note) { Write-Step $taskPlan.Note }') | Should -BeLessThan $firstChange
+        $script:installer.IndexOf('$taskPlan = Get-ContentDeployerTaskPlan') | Should -BeLessThan $firstChange
+        $script:installer.Substring(0, $firstChange) | Should -Not -Match 'ShouldProcess\('
+        $script:installer.Substring($firstChange) | Should -Match 'if \(\$taskPlan\.Warning\) \{ Write-Warning \$taskPlan\.Warning \}   # said again last'
         $step6 = $script:installer.Substring($script:installer.IndexOf('# --- 6. Scheduled task'))
-        $said = $step6.IndexOf('if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }')
-        $said | Should -BeGreaterThan 0
-        $said | Should -BeLessThan $step6.IndexOf('ShouldProcess(')
-        $step6.IndexOf('if ($taskPlan.Note) { Write-Step $taskPlan.Note }') | Should -BeLessThan $step6.IndexOf('ShouldProcess(')
         $step6 | Should -Match '\$definition\.Settings\.Enabled = \$taskPlan\.Enabled'
         $step6 | Should -Match "if \(\`$taskPlan\.Arm -and \`$PSCmdlet\.ShouldProcess\(\`$spec\.Name, 'Enable \(arm\) the release deployer task'\)\)"
         $step6 | Should -Not -Match 'Settings\.Enabled = \$true'
@@ -344,11 +349,23 @@ Describe 'The reinstall block in docs/deployment.md' {
         $stopAt = $script:block.IndexOf('New-Item -ItemType File -Path $stop')
         $stopAt | Should -BeGreaterThan 0
         foreach ($check in 'control\Pipeline.hold', 'RelicAndRiddle-ReleaseDeployer-Unattended', 'RelicAndRiddle-ProductionBackup-Unattended',
-                           'scripts\release_gate.py', 'if ($LASTEXITCODE -ne 0) { throw') {
+                           'runtime\lib\ContentReleaseHold.ps1', 'Test-ContentReleaseGate -Python', '-TimeoutSeconds 60',
+                           'if (-not $gate.Idle) { throw', "`$wasRunning = (Get-ScheduledTask `$task).State -eq 'Running'") {
             $script:block.IndexOf($check) | Should -BeGreaterThan 0 -Because $check
             $script:block.IndexOf($check) | Should -BeLessThan $stopAt -Because "$check comes before the stop"
         }
         $script:block.IndexOf('try {') | Should -BeGreaterThan $stopAt
+        # The launcher's gate call: isolated Python, killed with its tree when it overruns (a timeout is busy).
+        $hold = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1') -Raw
+        $hold | Should -Match ([regex]::Escape("@('-I', `$gate, '--db', `$database)"))
+        $hold | Should -Match ([regex]::Escape('did not answer within $TimeoutSeconds s'))
+    }
+
+    It 'restarts only a production that was running before it' {
+        $finally = $script:block.Substring($script:block.IndexOf('} finally {'))
+        $finally.IndexOf('elseif (-not $wasRunning)') | Should -BeGreaterThan 0
+        $finally.IndexOf('elseif (-not $wasRunning)') | Should -BeLessThan $finally.IndexOf('Start-ScheduledTask')
+        $finally | Should -Match ([regex]::Escape('it is left as it was (not started)'))
     }
 
     It 'restarts in its finally, checks the stop file went and the task runs, and says when nothing was installed' {

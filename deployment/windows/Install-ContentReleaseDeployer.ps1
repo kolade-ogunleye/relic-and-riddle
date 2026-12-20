@@ -158,6 +158,13 @@ if ($problems.Count) {
     throw ("Nothing was changed. Fix these first:`n - " + ($problems -join "`n - "))
 }
 Write-Step 'Prerequisites hold: identity, rights, ACLs, signer, and a stopped pipeline.'
+# Step 6's plan, said here before steps 1-5 change anything (-WhatIf too). Never armed as a side effect: a disabled
+# task stays disabled unless -Enable.
+$taskPlan = Get-ContentDeployerTaskPlan -Exists ([bool]$existing.Count) -Enable:$Enable `
+    -Same ([bool]($existing.Count -and (Test-ContentDeployerTaskMatches -Definition $existing[0].Definition -Spec $spec))) `
+    -Enabled ([bool]($existing.Count -and $existing[0].Definition.Settings.Enabled -eq $true))
+if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }
+if ($taskPlan.Note) { Write-Step $taskPlan.Note }
 
 # --- 1-3. Back up what changes, then install the launcher and the deployer. --------------------
 $plans = @(
@@ -226,13 +233,7 @@ if (Test-Path -LiteralPath "$key.pub") {
     Write-Host ('  ' + (Get-Content -LiteralPath "$key.pub" -Raw).Trim())
 }
 
-# --- 6. Scheduled task ---------------------------------------------------------------------------
-# Never armed as a side effect: a disabled task stays disabled unless -Enable, and is said before any change.
-$taskPlan = Get-ContentDeployerTaskPlan -Exists ([bool]$existing.Count) -Enable:$Enable `
-    -Same ([bool]($existing.Count -and (Test-ContentDeployerTaskMatches -Definition $existing[0].Definition -Spec $spec))) `
-    -Enabled ([bool]($existing.Count -and $existing[0].Definition.Settings.Enabled -eq $true))
-if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }
-if ($taskPlan.Note) { Write-Step $taskPlan.Note }
+# --- 6. Scheduled task (planned and said before step 1) --------------------------------------------
 if ($taskPlan.Arm -and $PSCmdlet.ShouldProcess($spec.Name, 'Enable (arm) the release deployer task')) {
     $existing[0].Enabled = $true
     Write-Step "$($spec.Name) enabled: it installs signed releases when production is idle."

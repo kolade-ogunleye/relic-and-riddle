@@ -12278,8 +12278,9 @@ def reads_with_its_bar(block: Box, own: Sequence[Box], others: Sequence[Box], ti
     under "GREAT PYRAMID" and ~79 px over its bar): a bar's words (`block`, its name's lines as one block) read as
     that bar's only while their air to it (`own`: the bar and its own figure's label) is less than their air to every
     other word on the drawing (`others`: the axis figures run on to their ticks' ends, the heading's lines) and, off
-    their seat (not `seated`: risen over the bar), no axis figure (`ticks`) stands level with them, a tick they could
-    be read against. A seated name stands its seat's air (16 px) over its own bar."""
+    their seat (not `seated`: risen over the bar by more than the seat's own air to it), no axis figure (`ticks`)
+    stands level with them, a tick they could be read against. A seated name stands its seat's air (16 px) over its
+    own bar."""
     air = min(box_air(block, o) for o in own)
     if any(box_air(block, o) <= air for o in others):
         return False
@@ -12810,10 +12811,16 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                             and not (clear_ticks and tick_meets(b)) for b in bs):
                         return False
                     # rc84 review P1: and it reads as its bar's: nearer its bar than any other word (the ticks it
-                    # meets on the yield path yield), and, risen, level with no axis figure ("400 - CONDOR ...")
+                    # meets on the yield path yield), and, risen, level with no axis figure ("400 - CONDOR ..."). rc84
+                    # re-review: risen by no more than its seat's own air to its bar, it stands no further from the
+                    # bar than a seated name may, and a seated name may stand level with a figure (the Lighthouse,
+                    # 455 ft lying: a 7 px rise cost three figures)
                     spent = [] if clear_ticks else [r for b in bs for r in tick_meets(b)]
                     kept = [tick_box(r) for _y, r in rulers if not any(r is s for s in spent)]
-                    return reads_with_its_bar(union_box(bs), nm_own, [*kept, *heads], kept, seated=lift == 0)
+                    blk = union_box(bs)
+                    seat = (blk[0], blk[1] + lift, blk[2], blk[3] + lift)
+                    return reads_with_its_bar(blk, nm_own, [*kept, *heads], kept,
+                                              seated=lift <= min(box_air(seat, o) for o in nm_own))
                 if not fits(boxes):
                     return None
                 lines = [(t, planned[(t, lf)][1] if planned[(t, lf)][0] == y else plan_name_line(t, lf, y))

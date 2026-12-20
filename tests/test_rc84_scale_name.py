@@ -240,17 +240,20 @@ def _name_reading(st) -> dict:
 
 
 SEAT = 16 + 2      # px: a name's seat over its bar (nm_y), ink to ink, with a px of rounding either side
+LEVEL_OK = 2 * 16 + 2   # px: risen by no more than its seat's air, a name may stand level with a figure, as seated
 
 
 def _assert_name_reads_as_its_bars(st) -> None:
-    """rc84 review P1's rule: a drawn name stands nearer its own bar than any other word, and off its seat (risen)
-    level with no axis figure; else it is recorded as dropped, never drawn as another element's label."""
+    """rc84 review P1's rule: a drawn name stands nearer its own bar than any other word, and risen past its seat's
+    own air to its bar, level with no axis figure (rc84 re-review: within that, no further from its bar than a seated
+    name, it may stand level as a seated one may); else it is recorded as dropped, never drawn as another element's
+    label."""
     if not _lines(st):
         assert _name_rows(st), st["omitted"]
         return
     r = _name_reading(st)
     assert r["own"] < r["nearest"][0], r
-    assert r["own"] <= SEAT or not r["level"], r
+    assert r["own"] <= LEVEL_OK or not r["level"], r
 
 
 LYING_330 = {"value": 330.0, "unit": "ft", "dimension": "length", "approximate": False}
@@ -373,6 +376,21 @@ def test_a_never_end_form_clear_of_the_ticks_beats_a_kept_form_that_costs_a_figu
     _kept_forms_only(monkeypatch)
     kept = _render(monkeypatch, lambda: graphics.render_scale(dict(fact), tmp_path / "k.mp4", 1080, 1920), fps=1)
     assert [p.text for p in _rulers(kept)] != whole, [p.text for p in _lines(kept)]
+
+
+def test_a_name_risen_within_its_seats_air_may_stand_level_with_a_figure(monkeypatch, tmp_path):
+    """rc84 re-review (level clause): the Lighthouse of Alexandria, 455 ft lying, rose ~7 px; level with "200 -", it
+    took the yield path and "100" to "300" yielded. Risen by no more than its seat's own air to its bar it stands no
+    further from the bar than a seated name may, and may stand level with a figure as a seated one does; nearer its bar
+    than any other word at every lift: ~23 px over its bar, ~44 px from "100 -", the ruler whole."""
+    fact = dict(LYING_330, subject="Lighthouse of Alexandria", value=455.0)
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    assert _lines(st), st["omitted"]
+    assert [p.text for p in _rulers(st)] == ["0 FT", "100", "200", "300", "400"]
+    assert not st["record"]["layout"]["axis_yielded"]
+    r = _name_reading(st)
+    assert SEAT < r["own"] <= LEVEL_OK and r["level"], r
+    _assert_name_reads_as_its_bars(st)
 
 
 def test_a_heights_ground_line_starts_at_its_zero_figure(monkeypatch, tmp_path):

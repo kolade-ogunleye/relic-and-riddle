@@ -360,6 +360,18 @@ def test_a_fine_ruler_is_the_vertical_drawings_alone():
     assert graphics.height_ruler(305.0, fine=True) == graphics.height_ruler(305.0)
 
 
+@pytest.mark.parametrize("top", [40.0, 45.0, 49.9])
+def test_a_fine_ruler_takes_its_step_by_its_count_of_figures(top):
+    """rc84 review: the fine path took the largest of 5, 2, 1 and 0.5 at or under the top, so a top of 40 to 50 units
+    (the round step 50 gives no figure) took 5: eight or nine figures. It takes the step that gives the round step's
+    count, one to RULER_FIGURES: 20, so 20 and 40."""
+    marks = graphics.height_ruler(top, "FT", fine=True)
+    assert [t for _f, t in marks] == ["0 FT", "20", "40"]
+    assert 1 <= len(marks) - 1 <= graphics.RULER_FIGURES
+    for value in (0.7, 1.9, 4.0, 5.5, 9.0, 12.0, 35.0, 45.0, 150.0, 330.0):
+        assert 1 <= len(graphics.height_ruler(value, "FT", fine=True)) - 1 <= max(graphics.RULER_FIGURES, value // 100)
+
+
 def test_the_carousel_drawing_shares_the_fine_ruler_the_ground_line_and_the_bars_figure_row(monkeypatch, tmp_path):
     """rc84 review (scope): the carousel's slide drawing (render_scale drawing_floor) is laid out by
     _render_scale_vertical too, so it takes the fine ruler (P3: the pedestal's ruler read "0 M" alone) and the ground

@@ -11780,20 +11780,22 @@ def _ruler_step(top: float) -> int:
     return 100 if top >= 200 else 50 if top >= 40 else 10
 
 
-FINE_RULER_STEPS = (5, 2, 1, 0.5)   # rc84 P3: a 9:16 ruler under one step of ten, in its own unit
+FINE_RULER_STEPS = (20, 10, 5, 2, 1, 0.5)   # rc84 P3: a 9:16 ruler's finer steps, in its own unit (1-2-5)
+RULER_FIGURES = 3   # the most figures above zero the round step gives under 200 (_ruler_step: tens, then fifties)
 
 
 def height_ruler(top_ft: float, unit: str = "FT", fine: bool = False) -> list[tuple[float, str]]:
     """The height view's shared ruler (round 4): "0 FT" on the baseline and the round steps up to the taller of the
     two (_ruler_step), reading up, so the ratio reads without the caption. Each mark is (its height in feet, its
     label in `unit`): a metre fact's ruler counts metres (cycle 0 round 7, F12). `fine` (the 9:16 drawing; rc84
-    P3: the 4 m pedestal's ruler read "0 M" alone): where the round step leaves no figure above zero, the largest
-    of FINE_RULER_STEPS that gives the ruler one."""
+    P3: the 4 m pedestal's ruler read "0 M" alone): where the round step leaves no figure above zero, the step is
+    chosen by its count of figures, as the round step's are (one to RULER_FIGURES): the largest of FINE_RULER_STEPS
+    that gives the ruler that many (rc84 review: a top of 40 to 50 took 5, eight or nine figures; it takes 20)."""
     k = per_ft(unit)
     top = top_ft * k
     step: float = _ruler_step(top)
     if fine and step > top + 1e-6:
-        step = next((s for s in FINE_RULER_STEPS if s <= top + 1e-6), step)
+        step = next((s for s in FINE_RULER_STEPS if 1 <= math.floor(top / s + 1e-6) <= RULER_FIGURES), step)
     marks = [(0.0, f"0 {unit}")]
     j = 1
     while j * step <= top + 1e-6:

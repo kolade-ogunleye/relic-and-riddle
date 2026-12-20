@@ -23,13 +23,16 @@ Steps, in order; each must pass, and the first failure ends the check:
   native    ffmpeg/ffprobe (scripts/check_ffmpeg.py), Pillow's raqm layout with FriBiDi, every font of
             fonts/license_evidence.json opening with raqm, and the upscaler model and every file tools/MANIFEST.json
             marks required (sha256). Before the imports: a missing FriBiDi is named here, not as the KeyError
-            src/font_engine.py raises when src.video_composer measures a font at import                        (a)
+            src/font_engine.py raises when src.video_composer measures a font at import. And git, which the
+            pinned tests call by name (tests/tracked_writes.py): found as find_git() says, reported with its
+            version and path, and tried on this checkout                                                    (a)(c)
   imports   every module under src/ and main.py imported, with the same settings                                  (a)(b)
   tests     the pinned tests of scripts/release_check_tests.txt: settings isolation, the real-state guard
             (junctions, the real database and folders), Windows paths, locks and ACLs, the backup, the runtime
             contract and the release gate. One pytest process, its temporary folder removed afterwards, run without
             the variables the production launcher sets for the daemon (RELIC_ENVIRONMENT, RELIC_APP_ROOT, the
-            deploy and receipt paths: TESTS_STEP_DROPS), as the suite runs on CI and in development          (b)(c)
+            deploy and receipt paths: TESTS_STEP_DROPS), as the suite runs on CI and in development, and with
+            the folder of the git the native step found on PATH when PATH has none                          (b)(c)
 
 --beside-production (the release deployer's check, in a worktree beside the running production): leaves out the
 settings and the models, which are production's tree's own files (the deployer's account is denied .env); the
@@ -44,9 +47,12 @@ and NVENC when the pipeline starts, and Promote-ContentRelease.ps1 runs scripts/
     python scripts/release_check.py [--beside-production] [--min-free-gb 5] [--time-limit-minutes 20]
 
 Exit status 0 when every step passed; 1 when a step failed (the release is refused); 3 when the check could not
-finish here (too little free disk, or the time limit reached: the deployer tries again later instead of refusing the
-release). No network, no provider call, no write outside the temporary
-folder it removes (and the folders src/config.py creates under the application root, as at every start).
+finish here (too little free disk, the time limit reached, or no git this account can run on this checkout: the
+deployer tries again later instead of refusing the release). git is the check's own tool, not the application's: the
+daemon never calls it, so a host without it says nothing about the release, and putting it right needs no new signed
+tag. A missing FriBiDi or ffmpeg stays exit 1: the release itself cannot run without them. No network, no provider
+call, no write outside the temporary folder it removes (and the folders src/config.py creates under the application
+root, as at every start).
 """
 from __future__ import annotations
 
@@ -72,12 +78,19 @@ TIME_LIMIT_MINUTES = 20.0
 UPSCALER_MODEL = "tools/models/realesrgan_x4plus.onnx"
 STAGES = ("settings", "native", "imports", "tests")
 EXIT_FAILED = 1        # a step failed: the release is refused
-EXIT_NOT_FINISHED = 3  # the check could not finish here (disk, time limit): not a verdict on the release
+EXIT_NOT_FINISHED = 3  # the check could not finish here (disk, time limit, no git): not a verdict on the release
 # Set by the production launcher (deployment/windows/runtime/Start-ContentVmWorkload.ps1) for the daemon, never by a
 # test session. The tests step runs without them, as the suite does on CI and in development: with
 # RELIC_ENVIRONMENT=Production a test of src/maintenance.py met that module's production refusal (review M1).
 TESTS_STEP_DROPS = ("RELIC_ENVIRONMENT", "RELIC_APP_ROOT", "RELIC_RELEASE_RECEIPT", "RELIC_DEPLOY_REQUEST",
-                    "RELIC_DEPLOY_STATUS", "HNSHL_CONTENT_LAUNCHER_PID")
+                    "RELIC_DEPLOY_STATUS", "HNSHL_CONTENT_LAUNCHER_PID", "RELIC_GIT")
+# The git the pinned tests call by name (find_git). GIT_VARIABLE names a git executable outright; MINGIT is where
+# the release deployer's installer looks under the profile that holds the application tree
+# (deployment/windows/lib/ContentDeployerInstall.ps1, Find-ContentDeployerGit: the two must stay the same).
+GIT_VARIABLE = "RELIC_GIT"
+MINGIT = ("AppData", "Local", "Microsoft", "WinGet", "Packages", "Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe",
+          "cmd", "git.exe")
+PROFILE_LIST = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
 # A setting read on a code line: os.getenv("X"), os.environ.get("X"), config._positive_minutes("X", ...)
 _SETTING = re.compile(r"""(?:\bos\.getenv|\bos\.environ\.get|\b_positive_minutes)\(\s*["']([A-Z][A-Z0-9_]*)["']""")
 
@@ -278,16 +291,219 @@ def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> in
     problems += font_problems(code_root)
     if not beside_production:
         problems += model_problems(code_root, app_root)
+    no_git, git_note = git_problems(code_root, app_root)
     if problems:
+        problems += no_git
         print("FAIL native: " + str(len(problems)) + " problem(s):")
         for p in problems:
             print("  " + p)
         return 1
+    if no_git:
+        # Not a verdict on the release (the module's docstring): the check cannot run its tests on this host as it is.
+        print("FAIL native: " + no_git[0])
+        return EXIT_NOT_FINISHED
     from PIL import features
     print(f"native: ffmpeg/ffprobe {check_ffmpeg.RELEASE[0]}.{check_ffmpeg.RELEASE[1]} with the libraries and "
-          f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open"
+          f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open; {git_note}"
           + ("" if beside_production else "; upscaler model and required tools/ files verified"))
     return 0
+
+
+# --- git, for the pinned tests (c) ----------------------------------------------------------------------------------
+
+def _variable(environment, name: str) -> str:
+    """A variable of `environment` by name, whatever its case (a plain dict is not os.environ)."""
+    for key, value in environment.items():
+        if key.upper() == name.upper():
+            return value or ""
+    return ""
+
+
+def _git_on_path(path: str) -> str | None:
+    """The git a process finds by name on `path`: git.exe on Windows (a .cmd or .bat is not started by name)."""
+    name = "git.exe" if os.name == "nt" else "git"
+    for folder in path.split(os.pathsep):
+        candidate = os.path.join(folder.strip('"'), name) if folder.strip() else ""
+        if candidate and os.path.isfile(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
+            return candidate
+    return None
+
+
+def runtime_roots(environment) -> list[Path]:
+    """The runtime folder this process was started from, by what the release deployer and the launcher set: both
+    put <runtime>\\bin first on PATH (Invoke-ContentReleaseDeployer.ps1, Start-ContentVmWorkload.ps1; no later
+    PATH folder is taken for one), and the launcher names <runtime>/control/release.json (RELIC_RELEASE_RECEIPT)
+    and <runtime>/logs/Deploy/status.json (RELIC_DEPLOY_STATUS). Nothing is read here."""
+    roots: list[Path] = []
+    first = _variable(environment, "PATH").split(os.pathsep)[0].strip().strip('"')
+    if first and Path(first).name.lower() == "bin":
+        roots.append(Path(first).parent)
+    for name, above in (("RELIC_RELEASE_RECEIPT", 2), ("RELIC_DEPLOY_STATUS", 3)):
+        value = _variable(environment, name)
+        if value and len(Path(value).parents) >= above:
+            roots.append(Path(value).parents[above - 1])
+    seen, distinct = set(), []
+    for root in roots:
+        key = os.path.normcase(str(root))
+        if key not in seen:
+            seen.add(key)
+            distinct.append(root)
+    return distinct
+
+
+def recorded_git(runtime_root: Path) -> str:
+    """The git the release deployer runs (the `git` of <runtime>\\deploy.json), or "" when there is no such file,
+    this account may not read it or it does not say. PowerShell 5.1 writes the file with a byte-order mark."""
+    try:
+        value = json.loads((runtime_root / "deploy.json").read_text(encoding="utf-8-sig")).get("git")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def main_repository(tree: Path) -> Path | None:
+    """The application root a linked worktree belongs to (the deployer checks a release in
+    <runtime>\\staging\\<tag>, whose .git is a file: "gitdir: <application>/.git/worktrees/<tag>"); None for
+    anything else."""
+    try:
+        first = (tree / ".git").read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, ValueError, IndexError):
+        return None
+    if not first.startswith("gitdir:"):
+        return None
+    gitdir = Path(first[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = tree / gitdir
+    if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+        return gitdir.parent.parent.parent
+    return None
+
+
+def profile_folders() -> list[str]:
+    """Every user profile folder of this machine, as the deployer's installer lists them (the registry's
+    ProfileList); none where there is no such list."""
+    if os.name != "nt":
+        return []
+    import winreg
+    folders = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, PROFILE_LIST) as profiles:
+            for index in range(winreg.QueryInfoKey(profiles)[0]):
+                try:
+                    with winreg.OpenKey(profiles, winreg.EnumKey(profiles, index)) as profile:
+                        folders.append(winreg.ExpandEnvironmentStrings(
+                            str(winreg.QueryValueEx(profile, "ProfileImagePath")[0])))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return [f for f in folders if f]
+
+
+def profile_git(app_root: Path, profiles: list[str]) -> str:
+    """Find-ContentDeployerGit's last rule: MinGit (lab play 54's per-user winget package) in the profile that holds
+    the application tree, the longest such profile; "" when no profile holds it."""
+    def plain(path) -> str:
+        return str(path).replace("\\", "/").rstrip("/").casefold()
+    app = plain(app_root)
+    holders = [p for p in profiles if p and plain(p) and app.startswith(plain(p) + "/")]
+    if not holders:
+        return ""
+    return str(Path(max(holders, key=lambda p: len(plain(p)))).joinpath(*MINGIT))
+
+
+def find_git(code_root: Path, app_root: Path, environment=None, profiles: list[str] | None = None,
+             ) -> tuple[str | None, list[str]]:
+    """(the git executable the pinned tests will run, every place looked at in order). The pinned tests call git by
+    name, and the accounts production's checks run under have none on PATH (the deployer calls its own by full path:
+    v1.0.0-rc84 was refused for it, 20 Dec 2026). The first of these that exists:
+
+      1. git on PATH;
+      2. the executable RELIC_GIT names (the deployer and the launcher pass theirs from the next install on);
+      3. the git of the deployer's deploy.json, in the runtime folder this process was started from
+         (runtime_roots), where this account may read it;
+      4. MinGit in the profile that holds the application tree (profile_git): of --app-root, of this tree, and of
+         the repository this tree is a worktree of.
+
+    Rules 3 and 4 are Find-ContentDeployerGit's, which chose the deployer's git; no other place is tried."""
+    environment = os.environ if environment is None else environment
+    looked: list[str] = []
+    found = _git_on_path(_variable(environment, "PATH"))
+    looked.append("PATH")
+    if found:
+        return found, looked
+    candidates: list[str] = []
+    named = _variable(environment, GIT_VARIABLE).strip().strip('"')
+    looked.append(f"{GIT_VARIABLE} ({named or 'not set'})")
+    if named:
+        candidates.append(named)
+    for root in runtime_roots(environment):
+        recorded = recorded_git(root)
+        if recorded:
+            looked.append(f"the git of {root / 'deploy.json'} ({recorded})")
+            candidates.append(recorded)
+    profiles = profile_folders() if profiles is None else profiles
+    apps: list[Path] = []
+    for app in (app_root, code_root, main_repository(code_root)):
+        if app is not None and app not in apps:
+            apps.append(app)
+    for app in apps:
+        candidate = profile_git(app, profiles)
+        if candidate and candidate not in candidates:
+            looked.append(f"MinGit in the profile that holds {app} ({candidate})")
+            candidates.append(candidate)
+    if len(looked) == 2:
+        looked.append("no deploy.json of a runtime folder could be read, and no user profile holds the application")
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate, looked
+    return None, looked
+
+
+def git_environment(environment: dict[str, str], git: str | None) -> dict[str, str]:
+    """`environment` with the folder of `git` on PATH when PATH has no git: last, so it stands in front of nothing
+    (the runtime's ffmpeg and FriBiDi come first on PATH)."""
+    env = dict(environment)
+    if git and not _git_on_path(_variable(env, "PATH")):
+        name = next((key for key in env if key.upper() == "PATH"), "PATH")
+        env[name] = os.pathsep.join(p for p in (env.get(name, ""), os.path.dirname(os.path.abspath(git))) if p)
+    return env
+
+
+def git_problems(code_root: Path, app_root: Path, environment=None) -> tuple[list[str], str]:
+    """(problems, note). The note is "git <version> at <path>". A problem is one plain line: no git found (with
+    every place looked at), a git that does not run, or one that cannot read this checkout as this account (the
+    pinned tests ask it for the tracked files: tests/tracked_writes.py). The checkout is tried only where there is
+    one (a tree without .git has no tracked files to ask for)."""
+    environment = dict(os.environ if environment is None else environment)
+    git, looked = find_git(code_root, app_root, environment)
+    if not git:
+        return [f"git not found, and the pinned tests cannot run without it (tests/tracked_writes.py). Looked at: "
+                f"{'; '.join(looked)}. Put the folder of git.exe on this account's PATH or name git.exe in "
+                f"{GIT_VARIABLE} (docs/deployment.md, \"The release check\")"], ""
+    env = git_environment(environment, git)
+    try:
+        version = subprocess.run([git, "--version"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", env=env, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [f"git at {git} does not run as this account ({type(e).__name__})"], ""
+    if version.returncode != 0:
+        return [f"git at {git} does not run as this account (exit {version.returncode})"], ""
+    number = version.stdout.strip().removeprefix("git version").strip() or "of an unknown version"
+    note = f"git {number} at {git}"
+    if not (code_root / ".git").exists():
+        return [], note
+    try:
+        listed = subprocess.run([git, "-C", str(code_root), "ls-files", "-z", "--", "scripts/release_check.py"],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+                                timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [f"{note} did not answer about this checkout ({type(e).__name__})"], note
+    if listed.returncode != 0 or not listed.stdout.strip("\0\n "):
+        said = (listed.stderr.strip().splitlines() or ["no file listed"])[0][:300]
+        return [f"{note} cannot read this checkout as this account (git ls-files: exit {listed.returncode}: {said}); "
+                "the pinned tests' tracked-tree guard needs it (tests/tracked_writes.py)"], note
+    return [], note + ", which reads this checkout"
 
 
 # --- pinned tests (b)(c) ------------------------------------------------------------------------------------------
@@ -358,9 +574,13 @@ def tests_environment(environment=None) -> dict[str, str]:
 
 
 def run_tests_step(entries: list[str], code_root: Path, scratch: Path, deadline: float,
-                   environment=None) -> tuple[int | None, str]:
-    """The pinned tests, one serial pytest process in the tree, with tests_environment()."""
-    return run_bounded(tests_command(entries, scratch / "pytest"), code_root, tests_environment(environment), deadline)
+                   environment=None, app_root: Path | None = None) -> tuple[int | None, str]:
+    """The pinned tests, one serial pytest process in the tree, with tests_environment() and the git the native
+    step reported reachable by name (find_git reads the launcher's variables, so before they are dropped)."""
+    environment = dict(os.environ if environment is None else environment)
+    git, _ = find_git(code_root, code_root if app_root is None else app_root, environment)
+    return run_bounded(tests_command(entries, scratch / "pytest"), code_root,
+                       git_environment(tests_environment(environment), git), deadline)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -423,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         for stage in stages:
             step_started = time.monotonic()
             if stage == "tests":
-                code, output = run_tests_step(entries, code_root, scratch, deadline)
+                code, output = run_tests_step(entries, code_root, scratch, deadline, app_root=app_root)
             else:
                 command = [sys.executable, str(Path(__file__).resolve()), "--stage", stage, "--app-root", str(app_root),
                            "--code-root", str(code_root)] + (["--beside-production"] if args.beside_production else [])
@@ -433,6 +653,9 @@ def main(argv: list[str] | None = None) -> int:
             if code is None:
                 return finish(False, f"the {stage} step was stopped at the {args.time_limit_minutes:g}-minute limit",
                               finished=False)
+            if stage == "native" and code == EXIT_NOT_FINISHED:
+                return finish(False, "the native step found no git it can use here, and the pinned tests need one "
+                                     f"(its line above says where it looked; {took:.0f} s)", finished=False)
             if code != 0:
                 return finish(False, f"the {stage} step failed (exit {code}, {took:.0f} s)")
             print(f"-- {stage}: passed in {took:.0f} s", flush=True)

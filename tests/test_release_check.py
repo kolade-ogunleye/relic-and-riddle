@@ -3,6 +3,7 @@ took 7 h 27 min on the VM with production stopped (17 Dec 2026). It must still c
 shown: a module or native library that does not load, a setting of production's own that does not parse (named,
 never shown), too little disk, and the pinned file-system, identity and settings tests. Each test imports the script
 itself, so a tree without it fails each test by name."""
+import json
 import os
 import shutil
 import subprocess
@@ -279,9 +280,10 @@ CHILD_PROBE = "RELIC_RELEASE_CHECK_CHILD_PROBE"
 
 def test_the_tests_step_drops_what_the_launcher_sets_and_keeps_the_rest():
     check = _check()
-    env = check.tests_environment({**LAUNCHER_SETS, "RELIC_APP_ROOT": "x", "PATH": "p", "RELIC_DEPLOY_OTHER": "y"})
+    env = check.tests_environment({**LAUNCHER_SETS, "RELIC_APP_ROOT": "x", "PATH": "p", "RELIC_DEPLOY_OTHER": "y",
+                                   "RELIC_GIT": "g"})
     assert env["PATH"] == "p" and env["PYTHONDONTWRITEBYTECODE"] == "1"
-    assert not {*LAUNCHER_SETS, "RELIC_APP_ROOT", "RELIC_DEPLOY_OTHER"} & set(env)
+    assert not {*LAUNCHER_SETS, "RELIC_APP_ROOT", "RELIC_DEPLOY_OTHER", "RELIC_GIT"} & set(env)
 
 
 def test_the_tests_steps_child_sees_none_of_the_launchers_variables():
@@ -341,3 +343,227 @@ def test_a_grandchild_that_holds_the_output_cannot_hold_the_check_past_its_limit
                 except OSError:
                     pass
     assert code in (None, 0)    # None where the pipe stayed held (Windows); POSIX stops the whole session at once
+
+
+# --- git for the pinned tests: v1.0.0-rc84 was refused on production because the deployer's account has none on PATH --
+
+GIT_NAME = "git.exe" if os.name == "nt" else "git"
+QF111 = "tests/test_qf111_runtime_never_writes_tracked.py"
+
+
+def _file(path, text="made up"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o755)
+    return path
+
+
+def _host(tmp_path):
+    """A made-up production layout: the runtime folder (bin, deploy.json, staging/<tag> as a linked worktree), two
+    profiles, the application tree in the operator's, and MinGit where the deployer's installer looks for it."""
+    check = _check()
+    runtime = tmp_path / "ContentRuntime"
+    operator = tmp_path / "profiles" / "operator.name"
+    app = operator / "relic-and-riddle"
+    tree = runtime / "staging" / "v9.9.9-rc1"
+    (runtime / "bin").mkdir(parents=True)
+    (app / ".git" / "worktrees" / tree.name).mkdir(parents=True)
+    tree.mkdir(parents=True)
+    (tree / ".git").write_text(f"gitdir: {(app / '.git' / 'worktrees' / tree.name).as_posix()}\n", encoding="utf-8")
+    return {"check": check, "runtime": runtime, "app": app, "tree": tree,
+            "profiles": [str(tmp_path / "profiles" / "admin"), str(operator), str(tmp_path / "profiles")],
+            "mingit": operator.joinpath(*check.MINGIT),
+            "recorded": tmp_path / "tools" / "recorded" / "git.exe",
+            "named": tmp_path / "tools" / "named" / "git.exe"}
+
+
+def _record(host, git, bom=True):
+    (host["runtime"] / "deploy.json").write_text(
+        json.dumps({"git": str(git), "ssh": "x"}), encoding="utf-8-sig" if bom else "utf-8")
+
+
+def test_git_on_path_is_used_first_and_nothing_else_is_looked_at(tmp_path):
+    host = _host(tmp_path)
+    check = host["check"]
+    on_path = _file(tmp_path / "onpath" / GIT_NAME)
+    _file(host["named"])
+    env = {"PATH": os.pathsep.join([str(host["runtime"] / "bin"), str(on_path.parent)]),
+           "RELIC_GIT": str(host["named"])}
+    assert check.find_git(host["tree"], host["tree"], env, host["profiles"]) == (str(on_path), ["PATH"])
+    assert check.git_environment(env, str(on_path)) == env                 # PATH is left as it is
+
+
+def test_with_no_git_on_path_it_is_found_through_each_rule_in_order(tmp_path):
+    host = _host(tmp_path)
+    check, tree, app = host["check"], host["tree"], host["app"]
+    deployer = {"PATH": os.pathsep.join([str(host["runtime"] / "bin"), str(tmp_path / "empty")])}   # as the deployer
+    launcher = {"Path": str(tmp_path / "empty"),                                                    # as the launcher
+                "RELIC_RELEASE_RECEIPT": str(host["runtime"] / "control" / "release.json")}
+    status = {"PATH": "", "RELIC_DEPLOY_STATUS": str(host["runtime"] / "logs" / "Deploy" / "status.json")}
+    for made in (host["named"], host["recorded"], host["mingit"]):
+        _file(made)
+    _record(host, host["recorded"])
+
+    # 2. RELIC_GIT, before the deployer's own record and the profile
+    found, looked = check.find_git(tree, tree, {**deployer, "RELIC_GIT": str(host["named"])}, host["profiles"])
+    assert found == str(host["named"]) and looked[0] == "PATH" and "RELIC_GIT" in looked[1]
+    # ... and a RELIC_GIT that names no file is passed over, not trusted
+    gone = str(tmp_path / "gone" / "git.exe")
+    found, _ = check.find_git(tree, tree, {**deployer, "RELIC_GIT": gone}, host["profiles"])
+    assert found == str(host["recorded"])
+
+    # 3. deploy.json's git, from <runtime>\bin first on PATH (the deployer, and the launcher) or the launcher's
+    #    variables; a "bin" further along PATH is not taken for the runtime's
+    for env in (deployer, launcher, status):
+        found, looked = check.find_git(tree, tree, env, host["profiles"])
+        assert found == str(host["recorded"]), env
+        assert any("deploy.json" in line for line in looked)
+    later = {"PATH": os.pathsep.join([str(tmp_path / "empty"), str(host["runtime"] / "bin")])}
+    assert check.runtime_roots(later) == [] and check.runtime_roots(deployer) == [host["runtime"]]
+    assert check.runtime_roots({**launcher, **status, "PATH": deployer["PATH"]}) == [host["runtime"]]
+    _record(host, host["recorded"], bom=False)
+    assert check.find_git(tree, tree, deployer, host["profiles"])[0] == str(host["recorded"])
+
+    # 4. MinGit in the profile that holds the application tree: a deploy.json that cannot be read, says nothing or
+    #    names a file that is gone fails soft. From the deployer's worktree the application is the repository the
+    #    worktree belongs to; under the launcher the tree is the application itself.
+    for text in ("not json {", '{"ssh": "x"}', '{"git": 7}', '["git"]'):
+        (host["runtime"] / "deploy.json").write_text(text, encoding="utf-8")
+        assert check.find_git(tree, tree, deployer, host["profiles"])[0] == str(host["mingit"]), text
+    _record(host, tmp_path / "gone" / "git.exe")
+    assert check.find_git(tree, tree, deployer, host["profiles"])[0] == str(host["mingit"])
+    (host["runtime"] / "deploy.json").unlink()
+    found, looked = check.find_git(tree, tree, deployer, host["profiles"])
+    assert found == str(host["mingit"]) and str(app) in looked[-1]
+    assert check.find_git(app, app, launcher, host["profiles"])[0] == str(host["mingit"])
+    assert check.main_repository(tree) == app and check.main_repository(app) is None
+
+
+def test_the_profile_rule_is_the_installers_own(tmp_path):
+    """Find-ContentDeployerGit (deployment/windows/lib/ContentDeployerInstall.ps1) chose the deployer's git; the
+    check looks in the same place by the same rule: the longest profile that holds the application tree, any case,
+    and never a profile that merely shares the start of its name."""
+    host = _host(tmp_path)
+    check, app = host["check"], host["app"]
+    installer = (ROOT / "deployment" / "windows" / "lib" / "ContentDeployerInstall.ps1").read_text(encoding="utf-8")
+    assert "\\".join(check.MINGIT) in installer
+    assert check.PROFILE_LIST in (ROOT / "deployment" / "windows" / "Install-ContentReleaseDeployer.ps1").read_text(
+        encoding="utf-8")
+    operator = Path(host["profiles"][1])
+    assert check.profile_git(app, host["profiles"]) == str(operator.joinpath(*check.MINGIT))
+    shouted = str(operator).upper()
+    assert check.profile_git(app, [shouted + os.sep]) == str(Path(shouted).joinpath(*check.MINGIT))
+    assert check.profile_git(app, [str(operator)[:-2]]) == ""          # "operator.na" does not hold "operator.name\..."
+    assert check.profile_git(operator, [str(operator)]) == ""          # the profile itself is not a tree inside it
+    assert check.profile_git(tmp_path / "elsewhere" / "relic-and-riddle", [str(operator), ""]) == ""
+    # no git anywhere: every place looked at is said, and nothing else is tried
+    found, looked = check.find_git(host["tree"], host["tree"], {"PATH": str(host["runtime"] / "bin")}, host["profiles"])
+    assert found is None
+    assert looked[:2] == ["PATH", "RELIC_GIT (not set)"] and str(host["mingit"]) in looked[-1] and len(looked) == 3
+
+
+def test_the_gits_folder_goes_last_on_path_and_only_when_path_has_none(tmp_path):
+    check = _check()
+    git = _file(tmp_path / "MinGit" / "cmd" / GIT_NAME)
+    first = str(tmp_path / "ContentRuntime" / "bin")
+    assert check.git_environment({"Path": first, "X": "1"}, str(git)) == {
+        "Path": first + os.pathsep + str(git.parent), "X": "1"}
+    assert check.git_environment({"X": "1"}, str(git)) == {"X": "1", "PATH": str(git.parent)}
+    assert check.git_environment({"PATH": first}, None) == {"PATH": first}
+    with_git = {"PATH": os.pathsep.join([first, str(git.parent)])}
+    assert check.git_environment(with_git, str(tmp_path / "other" / GIT_NAME)) == with_git
+
+
+def _without_git(environment=None):
+    """The environment with every PATH folder that holds a git removed, and no RELIC_GIT: what production's
+    deployer and launcher give the check."""
+    env = {k: v for k, v in (os.environ if environment is None else environment).items() if k.upper() != "RELIC_GIT"}
+    name = next((k for k in env if k.upper() == "PATH"), "PATH")
+    env[name] = os.pathsep.join(d for d in env.get(name, "").split(os.pathsep)
+                                if d and not (Path(d.strip('"')) / GIT_NAME).is_file())
+    assert shutil.which("git", path=env[name]) is None
+    return env
+
+
+def test_the_pinned_tracked_tree_tests_pass_with_git_reached_only_through_the_check(tmp_path):
+    """The incident itself: with no git on PATH the two tests below failed (FileNotFoundError; the guard off) and
+    the release was refused. The tests step now puts the git it found on PATH; here it is found through RELIC_GIT.
+    The guard is really on: test_the_guard_is_on_for_this_suite is one of the two."""
+    check = _check()
+    real = shutil.which(GIT_NAME)
+    if not real:
+        pytest.skip("no git on PATH to stand in for the host's")
+    environment = {**_without_git(), "RELIC_GIT": real}
+    code, out = check.run_tests_step(
+        [f"{QF111}::test_this_hosts_copies_and_runtime_side_files_are_ignored_by_git",
+         f"{QF111}::test_the_guard_is_on_for_this_suite"], ROOT, tmp_path, time.monotonic() + 600, environment)
+    assert code == 0, out
+    assert "2 passed" in out
+
+
+def test_with_no_git_the_native_step_names_it_in_one_line(tmp_path, monkeypatch, capsys):
+    check = _check()
+    monkeypatch.setattr(check, "profile_folders", lambda: [])
+    # nothing of this host's: no <runtime>\\bin on PATH, none of the launcher's variables, no profile
+    problems, note = check.git_problems(ROOT, ROOT, {"PATH": str(tmp_path)})
+    assert len(problems) == 1 and note == ""
+    line = problems[0]
+    assert line.startswith("git not found") and "\n" not in line
+    assert "PATH; RELIC_GIT (not set)" in line and "tests/tracked_writes.py" in line and "docs/deployment.md" in line
+
+    # The step: git alone missing is no verdict on the release (exit 3, one line); beside a problem that is one
+    # (a font, FriBiDi), the step fails as before (exit 1) and names git with it.
+    from scripts import check_ffmpeg
+    monkeypatch.setattr(check_ffmpeg, "check", lambda root: [])
+    monkeypatch.setattr(check, "raqm_problems", lambda: [])
+    monkeypatch.setattr(check, "font_problems", lambda root: [])
+    monkeypatch.setattr(check, "git_problems", lambda code_root, app_root: ([line], ""))
+    capsys.readouterr()
+    assert check.stage_native(ROOT, ROOT, True) == check.EXIT_NOT_FINISHED == 3
+    assert capsys.readouterr().out == f"FAIL native: {line}\n"
+    monkeypatch.setattr(check, "font_problems", lambda root: ["font missing: fonts/Made-Up.ttf"])
+    assert check.stage_native(ROOT, ROOT, True) == check.EXIT_FAILED == 1
+    out = capsys.readouterr().out
+    assert "FAIL native: 2 problem(s):" in out and "font missing" in out and line in out
+
+
+def test_a_git_that_cannot_read_the_checkout_is_named_too(tmp_path):
+    """A tree that says it is a checkout and is none (as git answers for one another account owns: "fatal: ...")."""
+    check = _check()
+    real = check._git_on_path(os.environ.get("PATH", ""))
+    if not real:
+        pytest.skip("no git on PATH")
+    (tmp_path / ".git").write_text("gitdir: not-a-repository\n", encoding="utf-8")
+    problems, note = check.git_problems(tmp_path, tmp_path)
+    assert note.startswith("git ") and f" at {real}" in note
+    assert len(problems) == 1 and "cannot read this checkout as this account" in problems[0] and "\n" not in problems[0]
+    problems, note = check.git_problems(ROOT, ROOT)                       # this checkout is read
+    assert problems == [] and note.endswith("which reads this checkout")
+
+
+@pytest.mark.parametrize("native_exit, expected, verdict", [(3, 3, "DID NOT FINISH"), (1, 1, "FAILED")])
+def test_no_git_ends_the_check_with_exit_3_so_the_tag_is_tried_again_not_refused(
+        tmp_path, monkeypatch, capsys, native_exit, expected, verdict):
+    """Exit 3 is the deployer's "could not finish here" (Invoke-ContentReleaseCheck: Retry; the launcher: Stopped):
+    the tag waits 15, 30, 60 minutes and is paused for the operator after the sixth try beside production or the
+    second in the window, never refused, so git put right on the host installs the same signed tag. Exit 3 is read
+    so only from the native step: pytest's own exit 3 (an internal error) stays a failure."""
+    check = _check()
+    ran = []
+
+    def stub(command, cwd, env, deadline, drain_seconds=30.0):
+        ran.append(command[command.index("--stage") + 1] if "--stage" in command else "tests")
+        return (native_exit, "FAIL native: git not found") if ran[-1] == "native" else (3, "INTERNALERROR")
+
+    monkeypatch.setattr(check, "run_bounded", stub)
+    assert check.main(["--beside-production", "--min-free-gb", "0"]) == expected
+    out = capsys.readouterr().out
+    assert ran == ["native"] and f"Release check {verdict}" in out
+    assert "free disk" not in out        # the installed launcher reads "disk" from that wording (Get-ContentCheckStop)
+    if native_exit == 3:
+        assert "no git" in out.splitlines()[-1]
+        # pytest's exit 3 is not "could not finish"
+        monkeypatch.setattr(check, "STAGES", ("tests",))
+        assert check.main(["--beside-production", "--min-free-gb", "0"]) == 1
+        assert "the tests step failed (exit 3" in capsys.readouterr().out

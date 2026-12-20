@@ -11365,6 +11365,8 @@ SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 
 SCALE_SUBJECT_FIGURE_PX = 38
 SUBJECT_NAME_GAP = 14          # px from the subject's name (over its bar, 9:16 compact; lander D3) down to its figure
 SUBJECT_NAME_LINES = 3         # a bar's name takes up to three balanced lines (lander D3; review G2)
+SCALE_NAME_RISE = 120          # px a lying bar's name may rise over its bar to clear the landmark (rc84 P1)
+SCALE_NAME_RISE_STEP = 4       # px per step of that rise
 SCALE_REFERENT_NOTE_PX = 30   # a landmark's referent note on 9:16 (it was SCALE_RULER_PX - 4 when the ruler was 34)
 SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes rising (a height)
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
@@ -11778,18 +11780,28 @@ def _ruler_step(top: float) -> int:
     return 100 if top >= 200 else 50 if top >= 40 else 10
 
 
-def height_ruler(top_ft: float, unit: str = "FT") -> list[tuple[float, str]]:
+FINE_RULER_STEPS = (20, 10, 5, 2, 1, 0.5)   # rc84 P3: a 9:16 ruler's finer steps, in its own unit (1-2-5)
+RULER_FIGURES = 3   # the most figures above zero the round step gives under 200 (_ruler_step: tens, then fifties)
+
+
+def height_ruler(top_ft: float, unit: str = "FT", fine: bool = False) -> list[tuple[float, str]]:
     """The height view's shared ruler (round 4): "0 FT" on the baseline and the round steps up to the taller of the
     two (_ruler_step), reading up, so the ratio reads without the caption. Each mark is (its height in feet, its
-    label in `unit`): a metre fact's ruler counts metres (cycle 0 round 7, F12)."""
+    label in `unit`): a metre fact's ruler counts metres (cycle 0 round 7, F12). `fine` (the 9:16 drawing; rc84
+    P3: the 4 m pedestal's ruler read "0 M" alone): where the round step leaves no figure above zero, the step is
+    chosen by its count of figures, as the round step's are (one to RULER_FIGURES): the largest of FINE_RULER_STEPS
+    that gives the ruler that many (rc84 review: a top of 40 to 50 took 5, eight or nine figures; it takes 20)."""
     k = per_ft(unit)
     top = top_ft * k
-    step = _ruler_step(top)
+    step: float = _ruler_step(top)
+    if fine and step > top + 1e-6:
+        step = next((s for s in FINE_RULER_STEPS if 1 <= math.floor(top / s + 1e-6) <= RULER_FIGURES), step)
     marks = [(0.0, f"0 {unit}")]
-    v = step
-    while v <= top + 1e-6:
-        marks.append((v / k, f"{v:,}"))
-        v += step
+    j = 1
+    while j * step <= top + 1e-6:
+        v = j * step
+        marks.append((v / k, f"{round(v):,}" if abs(v - round(v)) < 1e-9 else f"{v:g}"))
+        j += 1
     return marks
 
 
@@ -12179,17 +12191,100 @@ def short_subject(fact: Mapping[str, Any]) -> str:
     return re.sub(r"^the\s+", "", name, flags=re.I).upper()
 
 
-def name_forms(name: str, most: int = SUBJECT_NAME_LINES) -> list[list[str]]:
-    """`name` on one line, then on two, then on three lines, each split at the words that balance its lines best."""
+NAME_LONE_WORDS = TALL_STOP_WORDS | frozenset(p.upper() for p in NAME_PARTICLES)   # never a name's line alone
+NAME_LINK_ENDS = frozenset(p.upper() for p in NAME_PARTICLES)   # a weak line end ("CHAMP DE /")
+
+
+def lone_function_line(line: str) -> bool:
+    """A name's line made of function words only ("OF", "OF THE", "DE LA"): the system's closed class
+    (TALL_STOP_WORDS) and a name's lower-case links (NAME_PARTICLES); rc84: "LIGHTHOUSE / OF / ALEXANDRIA"."""
+    words = [w.strip(",;:.").upper() for w in line.split()]
+    return bool(words) and all(w in NAME_LONE_WORDS for w in words)
+
+
+def name_forms(name: str, most: int = SUBJECT_NAME_LINES, measure: Callable[[str], float] = len,
+               per: int = 2) -> list[list[str]]:
+    """`name` on one line, then on two, then on three lines: for each count the `per` splits that balance its lines
+    best (the widest line by `measure`), never one that sets a function word alone on a line (rc84: "LIGHTHOUSE /
+    OF / ALEXANDRIA").
+    rc84 review: the HARD line-end rule (label_never_cuts: no line but the last ends on a never-end word,
+    brand_system.LINE_END_NEVER, or breaks a stated quantity) ranked after width, so "LIGHTHOUSE OF / ALEXANDRIA"
+    was taken for being 1.8 px narrower than "LIGHTHOUSE / OF ALEXANDRIA". A form that breaks it now comes after
+    every form that keeps it, of any line count (rc84 re-review: a never-end form is drawn only where no other form
+    fits clear of the ticks, seated or risen; breaks_line_end tells them apart). Within a count, a lone
+    last word (tracked_wrap's STOP_LONE: "OF THE NAZCA / LINES"; not one that completes a phrase of its own,
+    heading.predicate) and a line ending on a name's link ("CHAMP DE /") rank after the others, then the balance."""
+    from .heading import predicate
+
+    def end(ln: str) -> str:
+        return ln.split()[-1].strip(",;:.").upper()
     words = name.split()
+    never = label_never_cuts(words, range(1, len(words)))
+    lone_last = len(words) >= 3 and not predicate(words[-1], " ".join(words[-3:-1]))
     forms = [[name]] if name else []
+    last_resort: list[list[str]] = []
     for n in range(2, min(most, len(words)) + 1):
-        splits = [list(c) for c in itertools.combinations(range(1, len(words)), n - 1)]
-        if splits:
-            best = min(splits, key=lambda cut: max(len(" ".join(words[a:b])) for a, b in
-                                                    zip([0, *cut], [*cut, len(words)], strict=True)))
-            forms.append([" ".join(words[a:b]) for a, b in zip([0, *best], [*best, len(words)], strict=True)])
-    return forms
+        kept, hard = [], []
+        for cut in itertools.combinations(range(1, len(words)), n - 1):
+            lines = [" ".join(words[a:b]) for a, b in zip((0, *cut), (*cut, len(words)), strict=True)]
+            if any(lone_function_line(ln) for ln in lines):
+                continue
+            soft = ((STOP_LONE if lone_last and cut[-1] == len(words) - 1 else 0)
+                    + sum(end(ln) in NAME_LINK_ENDS for ln in lines[:-1]))
+            key = (sum(c in never for c in cut), soft, max(measure(ln) for ln in lines))
+            (hard if key[0] else kept).append((key, lines))
+        forms += [lines for _k, lines in sorted(kept, key=lambda c: c[0])[:per]]
+        last_resort += [lines for _k, lines in sorted(hard, key=lambda c: c[0])[:per]]
+    return forms + last_resort
+
+
+def breaks_line_end(form: Sequence[str]) -> bool:
+    """A form of name_forms that ends a line but its last on a never-end word (label_never_cuts): its last resort,
+    drawn only where no other form fits clear of the ticks (rc84 re-review: seated or risen)."""
+    words = [w for ln in form for w in ln.split()]
+    cuts = list(itertools.accumulate(len(ln.split()) for ln in form[:-1]))
+    return bool(cuts) and bool(label_never_cuts(words, cuts))
+
+
+def fewest_ticks_form(fallback: Sequence[tuple[Any, Sequence[Any]]],
+                      marks: Sequence[tuple[float, float, Any]]) -> tuple[Any, Sequence[Any]] | None:
+    """rc84 L1: of a bar name's places that meet axis ticks ((its lines, the ruler plates it meets), in form order),
+    the one that costs the fewest (the first of equals), never one that takes the ruler's last figure above zero
+    (`marks`: the ruler's (feet, datum y, plate); a ruler reading "0 FT" alone gives no scale), nor its zero figure
+    (rc84 review: a lying bar's name 40 px over the ground took "0 FT", the datum the ground line yields round). None
+    where every place would take one."""
+    keeps = [(ls, hit) for ls, hit in fallback
+             if not hit or (any(ft > 0 and not any(pl is g for g in hit) for ft, _at, pl in marks)
+                            and not any(ft == 0 and any(pl is g for g in hit) for ft, _at, pl in marks))]
+    return min(keeps, key=lambda c: len(c[1])) if keeps else None
+
+
+def box_air(a: Box, b: Box) -> float:
+    """The clear air between two boxes, the larger of the horizontal and the vertical gap (0 where they touch or
+    overlap): LayoutConstraintSolver.boxes_intersect(a, b, m) is box_air(a, b) < m."""
+    return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+
+
+def union_box(boxes: Iterable[Box]) -> Box:
+    """The box round `boxes` (a stack of lines as one block)."""
+    bs = list(boxes)
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+
+
+def reads_with_its_bar(block: Box, own: Sequence[Box], others: Sequence[Box], ticks: Sequence[Box],
+                       seated: bool) -> bool:
+    """rc84 review P1 (a risen 9:16 name read as another element's label: the condor geoglyph, 330 ft beside the Great
+    Pyramid, rose ~110 px, level with "400 -", ~126 px over its own bar: "400 - CONDOR GEOGLYPH"; the Pharos's ~30 px
+    under "GREAT PYRAMID" and ~79 px over its bar): a bar's words (`block`, its name's lines as one block) read as
+    that bar's only while their air to it (`own`: the bar and its own figure's label) is less than their air to every
+    other word on the drawing (`others`: the axis figures run on to their ticks' ends, the heading's lines) and, off
+    their seat (not `seated`: risen over the bar by more than the seat's own air to it), no axis figure (`ticks`)
+    stands level with them, a tick they could be read against. A seated name stands its seat's air (16 px) over its
+    own bar."""
+    air = min(box_air(block, o) for o in own)
+    if any(box_air(block, o) <= air for o in others):
+        return False
+    return seated or not any(t[1] < block[3] and block[1] < t[3] for t in ticks)
 
 
 def slide_legend(ground: Image.Image, name: str, figure: str, f_name: Any, f_fig: Any, x: float, line_y: float,
@@ -12567,7 +12662,9 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # round 4: the shared ruler (height_ruler) on the baseline's left edge, its figures right-aligned to a
         # line RULE_W in from the inset edge; the monolith and the landmark beside it
         f_rule_h = data_font(rule_px)
-        rule_x = x0 + round(max(ruler_label_width(t, f_rule_h, 1) for _f, t in height_ruler(max(feet, ref_feet), unit))) + 16
+        ruler_h = height_ruler(max(feet, ref_feet), unit, fine=True)   # rc84 P3: never "0 M" alone
+        rule_x = x0 + round(max(ruler_label_width(t, f_rule_h, 1) for _f, t in ruler_h)) + 16
+        name_x0 = rule_x + 10 + SCALE_TEXT_GAP + 1          # review H1: the first x clear of the ticks and their air
         lying = subject_lying(fact)
         s0 = rule_x + 30
         f_blk = figure_font(max(28, floor))                 # stated quantities on the drawing: the figure face (r8)
@@ -12580,9 +12677,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         f_nm = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
         block_figure = not compact or _lead_values(blk_text) != _lead_values(figure)
         # review H2 (r5): the room over the bar is the name's own stack, the fewest lines whose widest fits right of
-        # the ruler's ticks (it reserved one line, so a two- or three-line name over the taller bar always dropped)
-        nm_rows = next((len(f_) for f_ in name_forms(subj_name)
-                        if max(tracked_width(t_, f_nm, 2) for t_ in f_) <= label_x1 - (rule_x + 16)),
+        # the ruler's ticks (it reserved one line, so a two- or three-line name over the taller bar always dropped).
+        # rc84 M1: measured where a name that meets a tick is drawn, clear of the tick column (name_x0); measured
+        # from rule_x + 16 it reserved one line where two were drawn, so over the taller bar the second line climbed
+        # into the heading's air and a tick yielded to a one-line name instead
+        nm_forms = name_forms(subj_name, measure=lambda t_: tracked_width(t_, f_nm, 2)) if subj_name else []
+        nm_rows = next((len(f_) for f_ in nm_forms if max(tracked_width(t_, f_nm, 2) for t_ in f_) <= label_x1 - name_x0),
                        SUBJECT_NAME_LINES) if subj_name else 0
         name_room = max(0.0, nm_rows * cap_height(f_nm) + (nm_rows - 1) * 10 - cap_height(f_subj)
                         + (cap_height(f_subj) + SUBJECT_NAME_GAP if block_figure else 0)) if subj_name else 0
@@ -12613,7 +12713,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         shaft = (s0, s0 + blk_w)
         room = x1 - shaft[1] - 40 - 20                      # beside the subject
         ref_cx = shaft[1] + 40 + max(room, ref_feet * px_ft * width_per_px) / 2
-        for j, (ft, text) in enumerate(height_ruler(max(feet, ref_feet), unit)):
+        for j, (ft, text) in enumerate(ruler_h):
             yy = base_y - ft * px_ft
             # F11 (zero datum): "0 FT" centred on the ground line (rows base_y .. base_y + 3), the line yielding
             # round it; it sat 12 px above the line before, its centre 24 px off the datum
@@ -12642,45 +12742,129 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             # (it holds under D3: the bar is named in the figure's place; review G7)
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
+
+        def tick_box(r: Any) -> Box:       # an axis figure run on to its tick's end (drawn to rule_x + 10)
+            return (r.box[0], r.box[1], max(r.box[2], rule_x + 10), r.box[3])
+        bar_box = (shaft[0], base_y - blk_h, shaft[1], base_y)
+        lab_pl = next((pl for n_, pl in plates if n_ == "block_label" and not getattr(pl, "empty", False)), None)
+        if lab_pl is not None:
+            # rc84 review (the carousel's 4 m pedestal: "4 -" 3 px under the row of "4.0 M", read as one row): an axis
+            # figure on the row of the bar's figure (nearer it in height than the figure stands over its bar) yields
+            # to it (recorded), as a tick yields to the bar's name and to the landmark's words; never the ruler's
+            # last figure above zero
+            lab_b, seat = lab_pl.box, box_air(lab_pl.box, bar_box)
+            on_row = [r for ft, _at, r in ruler_marks
+                      if ft > 0 and max(0.0, r.box[1] - lab_b[3], lab_b[1] - r.box[3]) <= seat]
+            if on_row and fewest_ticks_form([(None, on_row)], ruler_marks):
+                for pl in on_row:
+                    yield_axis_figure(surface_of("scale", out), pl.text, "it would stand on the row of the bar's "
+                                      "figure", axis_out)
+                plates = [(n_, pl) for n_, pl in plates if not any(pl is g for g in on_row)]
+                rulers[:] = [(yy, pl) for yy, pl in rulers if not any(pl is g for g in on_row)]
+                ruler_marks[:] = [m for m in ruler_marks if not any(m[2] is g for g in on_row)]
+        # rc84 review P1: the bar's own words (its figure's label, its name) as blocks, each with its air to the bar;
+        # the landmark's words, placed after them, keep more air from each than it has to its bar (clear_n)
+        bar_words: list[tuple[Box, float]] = [(pl.box, box_air(pl.box, bar_box)) for n_, pl in plates
+                                              if n_ == "block_label" and not getattr(pl, "empty", False)]
         if subj_name:
             lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
             nm_y = base_y - blk_h - 16 - (cap_height(f_subj) + SUBJECT_NAME_GAP if block_figure else 0)
+            nm_own = [bar_box, *(b_ for b_, _a in bar_words)]          # the name's own: its bar and its bar's figure
             # one line, else two or three balanced lines stacked up from the same foot (a longer name met the
             # landmark); a standing bar's name is centred over it, a lying one's set from its start (review G2)
             # review H1 (r5): an axis figure with its tick (drawn to rule_x + 10) keeps SCALE_TEXT_GAP from the name,
             # as G8 keeps it from the landmark's words ("400 -" ran into "OF ALEXANDRIA" over a 330 ft bar)
             def tick_meets(b_: Box) -> list[Any]:
-                return [r for _y, r in rulers if LayoutConstraintSolver.boxes_intersect(
-                    b_, (r.box[0], r.box[1], max(r.box[2], rule_x + 10), r.box[3]), SCALE_TEXT_GAP)]
+                return [r for _y, r in rulers
+                        if LayoutConstraintSolver.boxes_intersect(b_, tick_box(r), SCALE_TEXT_GAP)]
+            nm_step = cap_height(f_nm) + 10
+            planned: dict[tuple[str, float], tuple[float, Any]] = {}
 
-            def name_lines(form: list[str], clear_ticks: bool) -> list[tuple[str, Any]] | None:
-                step = cap_height(f_nm) + 10
+            def plan_name_line(text: str, left: float, y: float) -> Any:   # a line of the name, set from `left`
+                return plan_text(ground, (left + tracked_width(text, f_nm, 2) / 2, y), text, f_nm, brand.STONE_LT,
+                                 "ms", track=2)
+
+            def line_box(text: str, left: float, y: float) -> Box:
+                # a line is planned once, where it is first asked for; a rise moves its box with it (plan_text's box
+                # is its ink about its anchor, the same at any height over the drawing's even ground)
+                if (text, left) not in planned:
+                    planned[(text, left)] = (y, plan_name_line(text, left, y))
+                y0, pl = planned[(text, left)]
+                return (pl.box[0], pl.box[1] + y - y0, pl.box[2], pl.box[3] + y - y0)
+
+            def name_lines(form: list[str], clear_ticks: bool, lift: float = 0.0) -> list[tuple[str, Any]] | None:
                 ws = [tracked_width(text, f_nm, 2) for text in form]
-                wants = [shaft[0] + w_i / 2 if lying else lab_cx for w_i in ws]
+                ys = [nm_y - lift - (len(form) - 1 - i) * nm_step for i in range(len(form))]
+                # right of the ruler's ticks: a standing bar's name centred over it, a lying one's set from its start
+                lefts = [min(max(shaft[0] if lying else lab_cx - w_i / 2, rule_x + 16), label_x1 - w_i) for w_i in ws]
+                boxes = [line_box(t, lf, y) for t, lf, y in zip(form, lefts, ys, strict=True)]
+                if clear_ticks and any(tick_meets(b) for b in boxes):
+                    # a form that meets a tick moves right as a block, SCALE_TEXT_GAP past the tick column (review
+                    # H1). rc84 L2: its lines set from one left edge there, over the bar's own columns, as a lying
+                    # bar's are (centred, a moved standing name hung ~114 px past its bar toward the landmark)
+                    lefts = [min(max(name_x0, shaft[0]), label_x1 - w_i) for w_i in ws]
+                    boxes = [line_box(t, lf, y) for t, lf, y in zip(form, lefts, ys, strict=True)]
 
-                def set_at(left: float, shift: float) -> list[tuple[str, Any]]:
-                    return [(text, plan_text(ground, (min(max(want + shift, left + w_i / 2), label_x1 - w_i / 2),
-                                                      nm_y - (len(form) - 1 - i) * step), text, f_nm, brand.STONE_LT,
-                                             "ms", track=2))
-                            for i, (text, w_i, want) in enumerate(zip(form, ws, wants, strict=True))]
-                # right of the ruler's ticks; a form that meets one moves right as a block (its lines keep their
-                # alignment), SCALE_TEXT_GAP past the tick column
-                lines = set_at(rule_x + 16, 0.0)
-                if clear_ticks and any(tick_meets(p.box) for _t, p in lines):
-                    bound = rule_x + 10 + SCALE_TEXT_GAP + 1
-                    lines = set_at(bound, max(0.0, *(bound - (want - w_i / 2) for w_i, want in zip(ws, wants,
-                                                                                                    strict=True))))
-                if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
-                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads)
-                        and not (clear_ticks and tick_meets(p.box)) for _t, p in lines):
-                    return lines
-                return None
-            # one, two or three lines clear of every tick; else (the name never drops for a tick) the first form
-            # that fits, and the ticks it meets yield, recorded (as G8 yields a figure to the landmark's words)
-            forms = name_forms(subj_name)
-            nm_lines = next((ls for f_ in forms if (ls := name_lines(f_, True))), None) \
-                or next((ls for f_ in forms if (ls := name_lines(f_, False))), None) or []
-            met = [r for _y, r in rulers if any(any(r is q for q in tick_meets(p.box)) for _t, p in nm_lines)]
+                def fits(bs: list[Box]) -> bool:
+                    if not all(b[0] >= x0 - 2 and b[2] <= label_x1 + 2 and off_mask(lm0, b) and not any(
+                            LayoutConstraintSolver.boxes_intersect(b, q, SCALE_HEAD_AIR) for q in heads)
+                            and not (clear_ticks and tick_meets(b)) for b in bs):
+                        return False
+                    # rc84 review P1: and it reads as its bar's: nearer its bar than any other word (the ticks it
+                    # meets on the yield path yield), and, risen, level with no axis figure ("400 - CONDOR ..."). rc84
+                    # re-review: risen by no more than its seat's own air to its bar, it stands no further from the
+                    # bar than a seated name may, and a seated name may stand level with a figure (the Lighthouse,
+                    # 455 ft lying: a 7 px rise cost three figures)
+                    spent = [] if clear_ticks else [r for b in bs for r in tick_meets(b)]
+                    kept = [tick_box(r) for _y, r in rulers if not any(r is s for s in spent)]
+                    blk = union_box(bs)
+                    seat = (blk[0], blk[1] + lift, blk[2], blk[3] + lift)
+                    return reads_with_its_bar(blk, nm_own, [*kept, *heads], kept,
+                                              seated=lift <= min(box_air(seat, o) for o in nm_own))
+                if not fits(boxes):
+                    return None
+                lines = [(t, planned[(t, lf)][1] if planned[(t, lf)][0] == y else plan_name_line(t, lf, y))
+                         for t, lf, y in zip(form, lefts, ys, strict=True)]
+                return lines if [p.box for _t, p in lines] == boxes or fits([p.box for _t, p in lines]) else None
+
+            def costs(ls: list[tuple[str, Any]]) -> list[Any]:
+                return [r for _y, r in rulers if any(any(r is q for q in tick_meets(p.box)) for _t, p in ls)]
+            # one, two or three lines clear of every tick (nm_forms: never a function word alone on a line)
+            # rc84 P1 (the condor, 134 m, beside the pyramid: its stack met the pyramid's foot near the ground): a lying
+            # bar's name rises over the bar's own columns, by the least lift any form needs (fewer lines first at an
+            # equal lift), up to SCALE_NAME_RISE, before a tick yields to it; rc84 review P1: only to a place where it
+            # still reads as its bar's (name_lines: reads_with_its_bar). rc84 re-review: a never-end form is drawn only
+            # where no other form fits clear of the ticks: the kept forms seated, then risen, before the last-resort
+            # forms seated, then risen (the condor, 35 m: "CONDOR / GEOGLYPH OF / ..." seated beat "CONDOR GEOGLYPH / OF
+            # THE NAZCA / LINES" 4 px up); a last-resort form clear of the ticks still beats a kept one that costs a
+            # figure (the Pharos, 330 ft tall: "LIGHTHOUSE OF / ALEXANDRIA" keeps the whole ruler)
+            lifts = range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP) if lying else range(0)
+            nm_lines = next((ls for group in ([f_ for f_ in nm_forms if breaks_line_end(f_) == hard]
+                                              for hard in (False, True))
+                             for lift in (0, *lifts) for f_ in group if (ls := name_lines(f_, True, float(lift)))),
+                            None)
+            why_not = ("no clear place over its bar on one, two or three lines, off the landmark and the heading, "
+                       "where it reads as its bar's (nearer it than any other word; risen, level with no axis figure)")
+            if nm_lines is None:
+                # the name never drops for a tick: the ticks its form meets yield, recorded (as G8 yields a figure to
+                # the landmark's words). rc84 L1: the form that costs the fewest ticks (the first of equals), and
+                # never the last figure above zero (a ruler reading "0 FT" alone gives no scale): where every form
+                # would take it, the name is recorded as dropped
+                fallback = [(ls, costs(ls)) for f_ in nm_forms if (ls := name_lines(f_, False))]
+                pick = fewest_ticks_form(fallback, ruler_marks)
+                for lift in range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP) if lying else ():
+                    if pick:
+                        break
+                    # rc84 review P1: a lying bar's name rises on this path too, the ticks it meets yielding, only to a
+                    # place where it reads as its bar's (Pharos, 330 ft beside the pyramid: seated, it meets the foot)
+                    risen = [(ls, costs(ls)) for f_ in nm_forms if (ls := name_lines(f_, False, float(lift)))]
+                    pick = fewest_ticks_form(risen, ruler_marks)
+                    fallback = fallback or risen
+                nm_lines = pick[0] if pick else []
+                if fallback and not pick:
+                    why_not = ("its only places over its bar would leave the ruler no figure above zero (the ticks "
+                               "yield to the name, never the ruler's last figure)")
+            met = costs(nm_lines)
             for pl in met:
                 yield_axis_figure(surface_of("scale", out), pl.text, "its tick would run into the bar's name",
                                   axis_out)
@@ -12690,9 +12874,10 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 ruler_marks[:] = [m for m in ruler_marks if not any(m[2] is g for g in met)]
             if nm_lines:
                 plates += [("subject_name" if i == 0 else f"subject_name{i}", p) for i, (_t, p) in enumerate(nm_lines)]
+                nm_block = union_box(p.box for _t, p in nm_lines)
+                bar_words.append((nm_block, min(box_air(nm_block, o) for o in nm_own)))
             else:
-                record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE,
-                            "no clear place over its bar on one, two or three lines, off the landmark and the heading")
+                record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE, why_not)
         elif compact and fact.get("subject"):
             record_drop(surface_of("scale", out), f"the subject's name {fact.get('subject')}", SCALE_DROP_RULE,
                         "nothing of it is left to set once its article and aside are dropped")
@@ -12718,9 +12903,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         def clear_n(b: Box) -> bool:
             # freeze cycle 3 (lane A, MG-4: "42 M" over "305 FT / GROUND TO TORCH TIP" ~0 px apart): the heading's
             # lines keep SCALE_HEAD_AIR from the landmark's figure and note, the drawing's own words 6 px
+            # rc84 review P1: and more air from each of the bar's words than they have to their bar, so the bar's
+            # name never reads as the landmark's (the Pharos's ~30 px under "GREAT PYRAMID", ~79 px over its bar)
             return (c_box[0] <= b[0] and b[2] <= c_box[2] and c_box[1] <= b[1] and b[3] <= c_box[3]
                     and not any(LayoutConstraintSolver.boxes_intersect(b, q, 6) for q in [*taken, subj])
                     and not any(LayoutConstraintSolver.boxes_intersect(b, q, SCALE_HEAD_AIR) for q in heads)
+                    and not any(LayoutConstraintSolver.boxes_intersect(b, q, air + 1) for q, air in bar_words)
                     and off_mask(lm, b))
         fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, note,
                                                      max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0,
@@ -12847,7 +13035,18 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor,
                                       derive=False, landmark=False)
     withdraw_drawn_landmark(surface_of("scale", out), plates, ref_label, ref_feet, unit)
+    # rc84 (L1, the record's truth): a first layout pass that dropped the bar's name or yielded an axis figure, laid
+    # out again (the foot band, the derived figure withheld) where they are drawn, leaves no row saying they are not
+    from .refusal import withdraw
+    if any(n_.startswith("subject_name") for n_, _pl in plates):
+        withdraw(surface_of("scale", out), f"the subject's name {short_subject(fact)}")
+    for _ft, _at, pl in ruler_marks:
+        withdraw(surface_of("scale", out), f"the axis figure {pl.text}")
     line_spans = datum_spans(x0, x1, zero_boxes, 8)          # the ground line yields round its zero label (F11)
+    if not depth:
+        # rc84 P2: a height's ground line starts at its "0 FT" (a few px of it showed left of a narrower "0 M": "-0 M");
+        # a depth's surface runs on through the section on both sides
+        line_spans = [(a_, b_) for a_, b_ in line_spans if not any(b_ <= z[0] for z in zero_boxes)]
     ruler_rows = [ruler_record(f"ruler{j}", pl, round(ft * per_ft(unit), 6), at, line_spans if ft == 0 else ())
                   for j, (ft, at, pl) in enumerate(ruler_marks)]
     t_drop_end = SCALE_SETTLE

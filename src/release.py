@@ -858,7 +858,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
-                "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed figures agree",
+                "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",
                 "release_report": "Release report", "youtube_thumbnail": "YouTube thumbnail",
                 "caption_length": "Caption length", "sync_drift": "Sound sync", "true_peak": "Loudest peak",
@@ -866,7 +866,9 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "dimensions": "Picture size", "duration": "Length", "thumbnail_cover_path": "Cover picture",
                 "thumbnail_grid_path": "Grid picture",
                 # r5: each is listed under "✅ Passed" too, so it names what was checked, never what a fault would be
-                # ("Picture black", "Audio dropout" read as faults found on a passed list)
+                # ("Picture black", "Audio dropout" read as faults found on a passed list); and on the blocked list and
+                # the hold line, so it never states a result either ("Signed figures agree" named a held run's
+                # disagreeing values as agreeing: signed_figures_agree is "Signed-figures check", r5 review F3)
                 "picture_black": "Black-frame check", "picture_freeze": "Frozen-picture check",
                 "picture_bars": "Bars check", "picture_range": "Picture levels", "picture_flash": "Flash check",
                 "picture_colour": "Colour tags", "audio_dropout": "Sound dropout check",

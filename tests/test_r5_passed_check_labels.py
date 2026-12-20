@@ -46,6 +46,27 @@ def test_a_passed_checks_name_never_reads_as_a_failure(name):
     assert not fault or label.endswith(" check"), f"{name} is listed as passed as {label!r}"
 
 
-def test_signed_figures_that_agree_are_listed_as_agreeing():
-    assert release.plain_check("signed_figures_agree") == "Signed figures agree"
+# The name a check is listed by on every list: a neutral "... check", never a result (r5 review F3: "Signed figures
+# agree" named a held run's two disagreeing values as agreeing on the blocked list and the hold line)
+NEUTRAL = re.compile(r"\b(agree\w*|pass\w*|ok|fine|good|clean|match\w*)\b", re.I)
+
+
+@pytest.mark.parametrize("name", sorted(_check_names()))
+def test_a_checks_name_never_states_its_result(name):
+    label = release.plain_check(name)
+    assert not NEUTRAL.search(label), f"{name} is named {label!r}, which reads wrong on the other list"
+
+
+def test_signed_figures_read_right_when_they_disagree_and_when_they_agree():
+    from src.review_evidence import ReviewEvidence
+    disagree = ["'8–13 tonnes' (narration) and '8 to 15 tonnes' (caption) state one quantity two ways"]
+    held = {"status": "needs_review", "dry_run": False,
+            "checks": [{"name": "signed_figures_agree", "status": "needs_review", "detail": disagree}]}
+    assert release.plain_block_reasons(held) == ["Signed-figures check: " + disagree[0]]
+    evidence = ReviewEvidence(held, {}, release.blocking_checks(held))
+    assert evidence.hold == "A check blocks this version: Signed-figures check"
+    passed = {"status": "pass", "checks": [{"name": "signed_figures_agree", "status": "pass",
+                                            "detail": "No two signed values state one quantity two ways."}]}
+    assert release.blocking_checks(passed) == []
+    assert release.plain_check("signed_figures_agree") == "Signed-figures check"   # the "✅ Passed" list's name
 

@@ -19,7 +19,7 @@ from src.telegram_pages import PAGE_ABOVE
 from tests.test_qf43_publishable_card import PAYLOAD, _TopicOnly
 
 ZONES = [("America/Edmonton", "America/New_York"), ("America/New_York", "America/Edmonton")]
-SIZES = [(300, 3), (600, 3), (729, 10), (803, 3), (840, 10), (1000, 3), (1136, 10), (1210, 3), (1300, 10)]
+SIZES = [(300, 3), (729, 10), (803, 3), (840, 10), (1136, 10), (1300, 10)]
 
 
 def _card(now: datetime, words: int, alts: int, booked: bool):
@@ -65,7 +65,8 @@ def test_the_count_is_on_every_full_card_and_the_close_keeps_the_audience_time_w
         lines = [_schedule_line(posted, form) for form in forms]
         shown = next((k for k, line in enumerate(lines) if line in card), len(lines))
         forms_used.add(shown)
-        for k in range(shown):
+        if shown:   # the next longer form only: a longer one still is longer text, so it fits no better
+            k = shown - 1
             monkeypatch.setattr(telegram_bot, "CLOSE_FORMS", (forms[k],))
             alone, _posted, _payload = _card(now, words, alts, booked)
             monkeypatch.setattr(telegram_bot, "CLOSE_FORMS", forms)

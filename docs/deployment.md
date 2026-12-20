@@ -360,11 +360,11 @@ development test, both before the operator signs.
 `scripts/release_check.py` runs instead, the one entry point of all three places an install is checked:
 `Update-ContentReleaseTree.ps1` (the elevated procedure), the release deployer's check beside production
 (`--beside-production`) and the launcher's check inside the deployer's window under `LAB\rr-pipeline$`. It stops
-itself after 20 minutes. On the development workstation (18 Dec 2026) it took 89 to 93 seconds when the machine was
-otherwise quiet and 185 to 323 seconds under load from other jobs (the review's runs); that workstation ran the whole
-suite 2.4 to 2.9 times faster than the VM (`docs/reviews/first-release-2026-12/INSTALL.md`, section 3), so expect
-about 4 minutes on the VM with production stopped and up to about 15 beside a production render (not yet measured
-there: read the step timings it prints in the first window). Exit status 1 is a verdict (a step failed: the release
+itself after 20 minutes. Measured on the production VM (20 Dec 2026, the machine quiet, beside production, git found
+by the profile rule): native 11 s, imports 14 s, tests 225 s (420 passed, 13 skipped), the whole check 253 s. That
+is with the tracked-files guard on and the check's own nested test runs, both new with v1.0.0-rc85. A first try
+beside a production render takes longer, its time growing with the load, and can reach the 20-minute limit: that
+is a retry once production is idle (exit 3), not a refusal. Exit status 1 is a verdict (a step failed: the release
 is refused); 3 means it could not finish here (too little free disk, its time limit, or, beside production, no git
 it can use), which the deployer retries later instead of refusing the tag. In order, the first failure ending it:
 
@@ -528,14 +528,15 @@ tag (a manual change) pauses automatic deployment until a release is installed a
 **Releasing.** Tag a reviewed commit and sign it with the smartcard key:
 `git -c gpg.format=ssh -c gpg.ssh.program=C:/Windows/System32/OpenSSH/ssh-keygen.exe -c user.signingkey="key::$(ssh-add -L)" tag -s v1.0.0-rcN -m "v1.0.0-rcN"`
 (Windows OpenSSH reaches the card through its agent; Git's bundled `ssh-keygen` does not),
-then push the tag. Only sign what passed the suite and the development test, and
-`python scripts/release_check.py --beside-production` run in a git worktree of that commit with git off PATH
-(every PATH folder that holds a `git.exe` removed, `RELIC_GIT` not set: what the deployer's account has; it must
-either pass, finding git by the rules of "The release check", or stop at the native step naming git, never fail a
-pinned test), and the same without `--beside-production` (the window: it must pass, with the git line and the
-named skips). To roll back, sign a
+then push the tag. Only sign what passed the suite and the development test, and this run on the production VM, in
+a git worktree of the exact commit to be signed: `python scripts/release_check.py --beside-production` with git
+off PATH (every PATH folder that holds a `git.exe` removed, `RELIC_GIT` not set: what the deployer's account has).
+It must pass, finding git by the rules of "The release check", or stop at the native step naming git; it must never
+fail a pinned test. Where a tree has its own settings and model (the development checkout), the same run without
+`--beside-production` shows the window: it must pass, with the git line and the named skips. To roll back, sign a
 new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock; it may
-not predate the release check, which the deployer and the launcher require); for an
+not predate the release check, which the deployer and the launcher require, and to install automatically it must be
+v1.0.0-rc85 or later: an earlier release's check fails in the window, where the pipeline account has no git); for an
 emergency, the elevated procedure above with `-Rollback` still works, with the one exception named there (a
 target whose own suite no longer passes), and verifies a release from before the release check with its whole suite.
 

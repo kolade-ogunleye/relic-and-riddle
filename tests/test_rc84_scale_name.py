@@ -256,10 +256,11 @@ def _assert_name_reads_as_its_bars(st) -> None:
 LYING_330 = {"value": 330.0, "unit": "ft", "dimension": "length", "approximate": False}
 
 
-@pytest.mark.parametrize("subject, named", [("condor geoglyph of the Nazca Lines", False),
-                                            ("Lighthouse of Alexandria", True),
-                                            ("Mausoleum of Mohammed Adil Shah", True)])
-def test_a_risen_name_never_reads_as_another_elements_label(monkeypatch, tmp_path, subject, named):
+@pytest.mark.parametrize("subject, value, named", [("condor geoglyph of the Nazca Lines", 330.0, False),
+                                                   ("condor geoglyph of the Nazca Lines", 455.0, False),
+                                                   ("Lighthouse of Alexandria", 330.0, True),
+                                                   ("Mausoleum of Mohammed Adil Shah", 330.0, True)])
+def test_a_risen_name_never_reads_as_another_elements_label(monkeypatch, tmp_path, subject, value, named):
     """rc84 review P1 (MUST): a lying bar's name rose up to SCALE_NAME_RISE however far that took it from its bar.
     Beside the Great Pyramid at 330 ft the condor geoglyph's rose ~110 px, level with "400 -" and the pyramid's apex,
     ~126 px over its bar ("400 - CONDOR GEOGLYPH"); the Pharos's and the Mausoleum's ~30 px under "GREAT PYRAMID"
@@ -267,8 +268,9 @@ def test_a_risen_name_never_reads_as_another_elements_label(monkeypatch, tmp_pat
     level with no axis figure; else the fallback: the ticks it meets yield (it may rise there too, under the same
     rule; never the zero figure nor the last above it), or it is dropped and recorded. The Pharos's and the
     Mausoleum's names sit 30-47 px over their bar, "100" to "300" yielding (as on 928de8b6, which kept the Pharos's);
-    the condor's, wider, has no such place and is recorded (as on 928de8b6)."""
-    fact = dict(LYING_330, subject=subject)
+    the condor's, wider, has no such place and is recorded (as on 928de8b6), at 455 ft too (risen ~58 px, ~74 px over
+    its bar, 46 px from "200 -")."""
+    fact = dict(LYING_330, subject=subject, value=value)
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
                                                             narration="It runs about 330 feet."), fps=1)
     _assert_name_reads_as_its_bars(st)
@@ -318,6 +320,59 @@ def test_the_landmarks_words_keep_more_air_from_the_name_than_it_has_to_its_bar(
     own = _name_reading(st)["own"]
     words = [p for n, p in st["plates"] if n.startswith(("ref_label", "ref_note", "ref_name"))]
     assert words and min(_gap(blk, p.box) for p in words) > own, (own, [(p.text, _gap(blk, p.box)) for p in words])
+
+
+def test_a_never_end_form_is_told_from_the_kept_forms():
+    """rc84 re-review: the caller tries the kept forms (seated, then risen) before the last-resort ones, told apart by
+    the HARD line-end rule."""
+    assert graphics.breaks_line_end(["CONDOR", "GEOGLYPH OF", "THE NAZCA LINES"])
+    assert graphics.breaks_line_end(["TOWER OF", "THE WINDS"])
+    assert not graphics.breaks_line_end(["CONDOR GEOGLYPH", "OF THE NAZCA", "LINES"])
+    assert not graphics.breaks_line_end(["LIGHTHOUSE OF ALEXANDRIA"])
+    forms = graphics.name_forms("TOWER OF THE WINDS", measure=_label_px)
+    hard = [graphics.breaks_line_end(f) for f in forms]
+    assert hard == sorted(hard) and any(hard), list(zip(forms, hard, strict=True))
+
+
+CONDOR_35M = {"value": 35.0, "unit": "m", "dimension": "length", "subject": "condor geoglyph of the Nazca Lines",
+              "approximate": False}
+
+
+@pytest.mark.parametrize("excluded", [[], ["R_PYRAMID"]])
+def test_a_kept_form_risen_beats_a_never_end_form_seated(monkeypatch, tmp_path, excluded):
+    """rc84 re-review (MUST, rule 2's order): the condor geoglyph at 35 m was drawn "CONDOR / GEOGLYPH OF / THE NAZCA
+    LINES" seated: every form was tried seated before any rose, so a last-resort form at its seat beat a kept one
+    4 px up. A never-end form is drawn only where no other form fits clear of the ticks: "CONDOR GEOGLYPH / OF THE
+    NAZCA / LINES", 4 px up, the ruler whole, ~18 px over its bar and ~46 px from "0 M"."""
+    fact = dict(CONDOR_35M, excluded_references=excluded)
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    assert [p.text for p in _lines(st)] == ["CONDOR GEOGLYPH", "OF THE NAZCA", "LINES"], st["omitted"]
+    assert [p.text for p in _rulers(st)] == ["0 M", "50"]
+    assert not st["record"]["layout"]["axis_yielded"]
+    _assert_name_reads_as_its_bars(st)
+
+
+def _kept_forms_only(monkeypatch):
+    forms = graphics.name_forms
+    monkeypatch.setattr(graphics, "name_forms",
+                        lambda *a, **k: [f for f in forms(*a, **k) if not graphics.breaks_line_end(f)])
+
+
+@pytest.mark.parametrize("case", ["long34", "tower330"])
+def test_a_never_end_form_clear_of_the_ticks_beats_a_kept_form_that_costs_a_figure(monkeypatch, tmp_path, case):
+    """rc84 re-review: the rule is that a never-end form is drawn only where no other form fits clear of the ticks;
+    it still comes before the tick-yield fallback. The Pharos (330 ft tall) and the Tower of the Winds (330 ft lying)
+    keep their never-end form and the whole ruler; with the kept forms alone a figure would yield."""
+    fact, lines = {"long34": (dict(PHAROS), ["LIGHTHOUSE OF", "ALEXANDRIA"]),
+                   "tower330": (dict(LYING_330, subject="Tower of the Winds"), ["TOWER OF", "THE WINDS"])}[case]
+    whole = ["0 FT", "100", "200", "300", "400"]
+    st = _render(monkeypatch, lambda: graphics.render_scale(dict(fact), tmp_path / "s.mp4", 1080, 1920), fps=1)
+    assert [p.text for p in _lines(st)] == lines, st["omitted"]
+    assert [p.text for p in _rulers(st)] == whole and not st["record"]["layout"]["axis_yielded"]
+    _assert_name_reads_as_its_bars(st)
+    _kept_forms_only(monkeypatch)
+    kept = _render(monkeypatch, lambda: graphics.render_scale(dict(fact), tmp_path / "k.mp4", 1080, 1920), fps=1)
+    assert [p.text for p in _rulers(kept)] != whole, [p.text for p in _lines(kept)]
 
 
 def test_a_heights_ground_line_starts_at_its_zero_figure(monkeypatch, tmp_path):

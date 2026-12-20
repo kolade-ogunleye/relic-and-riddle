@@ -12210,7 +12210,8 @@ def name_forms(name: str, most: int = SUBJECT_NAME_LINES, measure: Callable[[str
     rc84 review: the HARD line-end rule (label_never_cuts: no line but the last ends on a never-end word,
     brand_system.LINE_END_NEVER, or breaks a stated quantity) ranked after width, so "LIGHTHOUSE OF / ALEXANDRIA"
     was taken for being 1.8 px narrower than "LIGHTHOUSE / OF ALEXANDRIA". A form that breaks it now comes after
-    every form that keeps it, of any line count: it is drawn only where no other form fits. Within a count, a lone
+    every form that keeps it, of any line count (rc84 re-review: a never-end form is drawn only where no other form
+    fits clear of the ticks, seated or risen; breaks_line_end tells them apart). Within a count, a lone
     last word (tracked_wrap's STOP_LONE: "OF THE NAZCA / LINES"; not one that completes a phrase of its own,
     heading.predicate) and a line ending on a name's link ("CHAMP DE /") rank after the others, then the balance."""
     from .heading import predicate
@@ -12235,6 +12236,14 @@ def name_forms(name: str, most: int = SUBJECT_NAME_LINES, measure: Callable[[str
         forms += [lines for _k, lines in sorted(kept, key=lambda c: c[0])[:per]]
         last_resort += [lines for _k, lines in sorted(hard, key=lambda c: c[0])[:per]]
     return forms + last_resort
+
+
+def breaks_line_end(form: Sequence[str]) -> bool:
+    """A form of name_forms that ends a line but its last on a never-end word (label_never_cuts): its last resort,
+    drawn only where no other form fits clear of the ticks (rc84 re-review: seated or risen)."""
+    words = [w for ln in form for w in ln.split()]
+    cuts = list(itertools.accumulate(len(ln.split()) for ln in form[:-1]))
+    return bool(cuts) and bool(label_never_cuts(words, cuts))
 
 
 def fewest_ticks_form(fallback: Sequence[tuple[Any, Sequence[Any]]],
@@ -12814,14 +12823,19 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             def costs(ls: list[tuple[str, Any]]) -> list[Any]:
                 return [r for _y, r in rulers if any(any(r is q for q in tick_meets(p.box)) for _t, p in ls)]
             # one, two or three lines clear of every tick (nm_forms: never a function word alone on a line)
-            nm_lines = next((ls for f_ in nm_forms if (ls := name_lines(f_, True))), None)
-            if nm_lines is None and lying:
-                # rc84 P1 (the condor, 134 m, beside the pyramid: its stack met the pyramid's foot near the ground): a
-                # lying bar's name rises over the bar's own columns, by the least lift any form needs (fewer lines
-                # first at an equal lift), up to SCALE_NAME_RISE, before a tick yields to it; rc84 review P1: only to a
-                # place where it still reads as its bar's (name_lines: reads_with_its_bar)
-                nm_lines = next((ls for lift in range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP)
-                                 for f_ in nm_forms if (ls := name_lines(f_, True, float(lift)))), None)
+            # rc84 P1 (the condor, 134 m, beside the pyramid: its stack met the pyramid's foot near the ground): a lying
+            # bar's name rises over the bar's own columns, by the least lift any form needs (fewer lines first at an
+            # equal lift), up to SCALE_NAME_RISE, before a tick yields to it; rc84 review P1: only to a place where it
+            # still reads as its bar's (name_lines: reads_with_its_bar). rc84 re-review: a never-end form is drawn only
+            # where no other form fits clear of the ticks: the kept forms seated, then risen, before the last-resort
+            # forms seated, then risen (the condor, 35 m: "CONDOR / GEOGLYPH OF / ..." seated beat "CONDOR GEOGLYPH / OF
+            # THE NAZCA / LINES" 4 px up); a last-resort form clear of the ticks still beats a kept one that costs a
+            # figure (the Pharos, 330 ft tall: "LIGHTHOUSE OF / ALEXANDRIA" keeps the whole ruler)
+            lifts = range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP) if lying else range(0)
+            nm_lines = next((ls for group in ([f_ for f_ in nm_forms if breaks_line_end(f_) == hard]
+                                              for hard in (False, True))
+                             for lift in (0, *lifts) for f_ in group if (ls := name_lines(f_, True, float(lift)))),
+                            None)
             why_not = ("no clear place over its bar on one, two or three lines, off the landmark and the heading, "
                        "where it reads as its bar's (nearer it than any other word; risen, level with no axis figure)")
             if nm_lines is None:

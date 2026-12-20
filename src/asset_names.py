@@ -22,7 +22,8 @@ from collections.abc import Callable, Iterator
 
 IMAGE = r"(?:jpe?g|png|webp|tiff?)"
 # A photo of the topic's set and the copies made from it (scripts/fetch_commons_images.py names them NN_commons)
-PHOTO_FILE = re.compile(rf"(?<![\w.-])(\d{{1,3}})_commons(?:_[0-9a-f]{{6,}})?\.{IMAGE}\b", re.I)
+# (a cached copy carries one digest or more: 02_commons_7f635014d80374ae_9688ec3252a7e114.jpg, production sample)
+PHOTO_FILE = re.compile(rf"(?<![\w.-])(\d{{1,3}})_commons(?:_[0-9a-f]{{6,}})*\.{IMAGE}\b", re.I)
 # A host's absolute path: a drive (C:\..., C:/...), a UNC share or a POSIX home/temp folder. Cut at whitespace,
 # quotes and brackets (a path with spaces leaves its last words, which name no folder).
 ABSOLUTE_PATH = re.compile(r"(?:(?<![\w/])[A-Za-z]:[\\/]|(?<![\w:/\\])\\\\[\w.$-]+\\|(?<![\w:/.])"
@@ -36,7 +37,13 @@ _RUN_FILES: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     (re.compile(rf"thumbnail_profile_grid\.{IMAGE}", re.I), lambda m: "the profile-grid cover"),
     (re.compile(rf"graphic_([a-z]+)(?:_[a-z0-9]+)*\.(?:mp4|mov|{IMAGE})", re.I),
      lambda m: f"the {m[1].lower()} graphic"),
-    (re.compile(rf"beat0*(\d+)_\d+\.{IMAGE}", re.I), lambda m: f"beat {m[1]}'s picture"),
+    # A beat's picture as beat_images fetches it (beatNN_N; gapNN_N and lineNN_N, its searches again), and its cached
+    # copies (one digest or more, r5 review F4: "shown instead (beat05_2_d375732b7b74337a.jpg)" on a real Pictures note)
+    (re.compile(rf"(?:beat|gap|line)0*(\d+)_\d+(?:_[0-9a-f]{{6,}})*\.{IMAGE}", re.I),
+     lambda m: f"beat {m[1]}'s picture"),
+    # A beat's moving shot (parallax.render_scenes' scene_NN.mp4, one per beat): by its beat, as the checks name it,
+    # never "photo N" (a scene's number is not its photo's /photos number; real Photo rights finding, r5 review F4)
+    (re.compile(r"scene_0*(\d+)\.mp4", re.I), lambda m: f"beat {m[1]}'s moving shot"),
     (re.compile(r"[a-z0-9_]+_master\.mp4", re.I), lambda m: "the video"),
 ]
 _SEP = r"(?:[\w.-]+[\\/])*"   # a relative folder before the file (carousel/carousel_slide_03.jpg)

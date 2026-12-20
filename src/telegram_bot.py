@@ -4269,6 +4269,8 @@ class TelegramApprovalBot:
         Telegram acknowledged it (QF-220: a 503 was remembered as sent, and the refusal it carried was lost).
         Returns whether Telegram acknowledged this answer."""
         # Telegram shows only the first answer and rejects the rest; each rejected call still costs a round trip.
+        # A toast names an asset as the operator knows it, never a file or a host path (r5 review F4)
+        text = operator_text(_MASKER.mask(str(text or ""))) if text else ""
         acting = _ITEM_ACTION.get()
         if acting is not None and acting["cq"] == cq_id:   # an item's action: one toast once its outcome is known
             acting["toasts"].append(str(text or ""))
@@ -5440,7 +5442,7 @@ class TelegramApprovalBot:
                 prog_data = {   # a run's progress is routine: silent (QF-71)
                     "chat_id": self.chat_id,
                     "disable_notification": "true",
-                    "text": text,
+                    "text": operator_text(_MASKER.mask(text)),   # as the edit path draws it (r5 review F4)
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps(markup),
                 }
@@ -5595,7 +5597,7 @@ class TelegramApprovalBot:
                 heal_data = {   # the progress card drawn again: silent, as it was (QF-71)
                     "chat_id": self.chat_id,
                     "disable_notification": "true",
-                    "text": text,
+                    "text": operator_text(_MASKER.mask(text)),   # as the edit path draws it (r5 review F4)
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons)}),
                 }
@@ -6302,7 +6304,7 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return False
         try:
-            nudge_data = {"chat_id": self.chat_id, "text": _MASKER.mask(text), "parse_mode": "HTML"}
+            nudge_data = {"chat_id": self.chat_id, "text": operator_text(_MASKER.mask(text)), "parse_mode": "HTML"}
             if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS") and "needs" in config.TELEGRAM_TOPICS:
                 nudge_data["message_thread_id"] = config.TELEGRAM_TOPICS["needs"]
             res = self._api("sendMessage", data=nudge_data)
@@ -6788,7 +6790,8 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return False
         cached_id = self.db.get_cached_telegram_media(cache_key) if cache_key else None
-        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
+        # fitted by format_payload; an asset named as the operator knows it, as the edit path does (r5 review F4)
+        data = {"chat_id": self.chat_id, "caption": operator_text(_MASKER.mask(caption)), "parse_mode": "HTML"}
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:
@@ -7260,7 +7263,7 @@ class TelegramApprovalBot:
                     self._answer_callback(cq['id'], 'Updated')
                 except ValueError as exc:
                     # The tap was already acknowledged, so the reason goes in the panel where it is seen.
-                    self._answer_callback(cq['id'], str(exc)[:150])
+                    self._answer_callback(cq['id'], operator_text(str(exc))[:150])   # named before it is cut
                     current = wizard.load(chat_id, user_id)
                     if isinstance(exc, TopicSwitch):   # an older wizard button while the choice is open (QF-218)
                         self.show_navigation_panel(msg_id, *upload_switch_screen(exc))

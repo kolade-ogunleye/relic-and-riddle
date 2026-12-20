@@ -1353,14 +1353,21 @@ def ai_line_room(posted: Any) -> int:
 
 def needs_publish_reply(card: str, posted: Any) -> bool:
     """Whether the reply under the card must carry what Approve posts: the card shows the "Also posted" list only in
-    part, or not at all, or has no slot line (_with_publish_lines)."""
+    part, or not at all, or no form of the slot line (_with_publish_lines, slot_shown)."""
     if not isinstance(posted, dict):
         return False
     also = _also_posted(posted, posted.get("copy") or {})
-    slot = _schedule_line(posted)
     ai = _ai_label_line(posted)   # QF-65a: a card showing the brief AI line has the whole one in the reply
-    return (bool(also and listed(ALSO_HEAD, also) not in card) or bool(slot and slot not in card)
+    return (bool(also and listed(ALSO_HEAD, also) not in card) or not slot_shown(card, posted)
             or bool(ai and ai not in card))
+
+
+def slot_shown(card: str, posted: dict[str, Any]) -> bool:
+    """Whether the card states the slot line in any of its forms (CLOSE_FORMS), or has none to state. The reply under
+    the card carries the whole line only when no form is on the card, so it never repeats it (r5 review F5)."""
+    if not _schedule_line(posted):
+        return True
+    return any(_schedule_line(posted, form) in card for form in CLOSE_FORMS)
 
 
 def _caption_previews(card: str) -> int:
@@ -4187,7 +4194,7 @@ class TelegramApprovalBot:
                     also = _also_posted(posted, posted.get("copy") or {})
                     full = "\n\n" + listed(ALSO_HEAD, also) + "\n" if also else ""
                 slot = _schedule_line(posted) if isinstance(posted, dict) else ""
-                slot = "" if slot in card_text else slot
+                slot = "" if not slot or slot_shown(card_text, posted) else slot   # never repeated (r5 review F5)
                 # The whole AI-label line when the card had room only for its brief form (QF-65a); the full
                 # card text (CARD_LIST_MORE) already carries it.
                 ai = _ai_label_line(posted)

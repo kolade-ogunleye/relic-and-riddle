@@ -10891,7 +10891,7 @@ def landmark_photo(label: str) -> Image.Image | None:
     return _PHOTO_CACHE[rel]
 
 
-def _draw_target(d) -> Image.Image | None:
+def _draw_canvas(d) -> Image.Image | None:
     """The image a Draw paints on (raster.Draw's im, PIL's ImageDraw's _image)."""
     im = getattr(d, "im", None)
     return im if isinstance(im, Image.Image) else getattr(d, "_image", None)
@@ -10901,7 +10901,7 @@ def _paste_photo(d, photo: Image.Image, cx: float, base_y: float, h: float, colo
     """`photo` `h` px tall, centred on cx, standing on base_y; its width in px. The brand colour (STONE_LT, the
     drawing's own tone) pastes the photo; any other colour fills its outline in that colour (a mask, a test)."""
     w = h * photo.width / photo.height
-    target = _draw_target(d)
+    target = _draw_canvas(d)
     size = (max(1, round(w)), max(1, round(h)))
     if target is None or size[1] < 2:
         return w

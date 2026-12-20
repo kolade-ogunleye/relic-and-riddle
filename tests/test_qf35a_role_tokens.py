@@ -40,12 +40,6 @@ ALLOW = {
     ("graphics", "name_places", "(0, 3, 4)"): "an empty array's shape",
     ("graphics", "_rock_ground", "[3, 3, 4]"): "a brightness ramp added to the brand INK sky, not a colour",
     ("graphics", "__init__", "(0, 0, 1, 1)"): "a bounding box fallback",
-    # the landmark style (landmark proto): the Statue of Liberty's foundation steps and pedestal courses, in the
-    # drawing's own units (y0, y1, half widths / shade split), not colours
-    ("graphics", "_draw_liberty", "(45, 105, 148, 138)"): "foundation step geometry (y0, y1, half widths)",
-    ("graphics", "_draw_liberty", "(105, 160, 128, 118)"): "foundation step geometry (y0, y1, half widths)",
-    ("graphics", "_draw_liberty", "(160, 213, 110, 102)"): "foundation step geometry (y0, y1, half widths)",
-    ("graphics", "_draw_liberty", "(98, 213, 250, 56)"): "pedestal course geometry (half width, y0, y1, shade x)",
     ("graphics", "landmark_mask", "(255, 255, 255)"): ("the mask's ink on a black analysis image (lane A c2: the pixels "
                                                        "the referent note keeps off), never drawn on a frame"),
     ("multi_format", "diagram_room", "(0, 0, 1, 1)"): "a unit bounding box (lane D c2: the room for a 1 x 1 drawing)",

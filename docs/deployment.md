@@ -512,9 +512,13 @@ target whose own suite no longer passes), and verifies a release from before the
 2. During a promotion, while `Promote-ContentRelease.ps1` waits for `ready <commit>` and the pipeline is stopped, open a second **elevated** window on the VM in the release checkout and run:
    ```powershell
    $repo = 'git@github.com:<owner>/relic-and-riddle.git'               # the release repository
-   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -WhatIf   # review what it would change
-   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo
+   $git = '<operator-home>\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git -WhatIf   # review what it would change
+   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git
    ```
+   `-Git` is the daily operator's MinGit (play 54). This window runs as another administrator, so its `$HOME` is not
+   that profile; without `-Git` the installer takes the git of an existing `deploy.json`, then MinGit in the profile
+   that holds the application tree, and stops before changing anything if neither exists.
 
 The installer first checks every prerequisite and changes nothing if one fails:
 - the identity, its batch logon right and its ACLs;
@@ -543,23 +547,37 @@ Until this is installed, releases use the elevated procedure above.
 its library, the signer list or a launcher file installs the application tree as usual, but the
 installed copies in `tools` and `tools\deploy` stay as they were: the deployer cannot change them.
 Re-run the installer from the release checkout, elevated, with the pipeline stopped the way the
-promotion stops it (when the release gate is idle and the deployer has nothing in progress):
+promotion stops it (when the release gate is idle and the deployer has nothing in progress).
+Paste the block **as one block**, with nothing after it: the restart is in its `finally`, so production
+starts again however the installer ends (a refused prerequisite, an error or Ctrl+C). An installer that
+threw once left production stopped when these lines were run one by one (2026-12-20).
 
 ```powershell
 $root = 'C:\ProgramData\HNSHL\ContentRuntime'
-Set-Location <operator-home>\relic-and-riddle                       # at the release tag
-New-Item -ItemType File -Path "$root\control\Pipeline.stop" -Force | Out-Null
-while ((Get-ScheduledTask RelicAndRiddle-Production-Unattended).State -eq 'Running') { Start-Sleep 3 }
-(Get-ScheduledTask RelicAndRiddle-ProductionBackup-Unattended).State       # must not be Running
+$stop = "$root\control\Pipeline.stop"
 $repo = 'git@github.com:<owner>/relic-and-riddle.git'                     # the release repository
-.\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -WhatIf  # lists only what differs
-.\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo
-Remove-Item "$root\control\Pipeline.stop" -Force
-Start-ScheduledTask RelicAndRiddle-Production-Unattended
+$git = '<operator-home>\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+Set-Location <operator-home>\relic-and-riddle                            # at the release tag
+$stoppedBefore = Test-Path -LiteralPath $stop                              # someone else's stop is left alone
+New-Item -ItemType File -Path $stop -Force | Out-Null
+try {
+    while ((Get-ScheduledTask RelicAndRiddle-Production-Unattended).State -eq 'Running') { Start-Sleep 3 }
+    if ((Get-ScheduledTask RelicAndRiddle-ProductionBackup-Unattended).State -eq 'Running') { throw 'The backup is running: try again after it.' }
+    .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git -WhatIf   # lists only what differs
+    if ((Read-Host 'Install these changes? (y/N)') -eq 'y') {
+        .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git
+    }
+} finally {
+    if (-not $stoppedBefore) {
+        Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue
+        Start-ScheduledTask RelicAndRiddle-Production-Unattended
+        Write-Host "Production: $((Get-ScheduledTask RelicAndRiddle-Production-Unattended).State)"   # Running
+    } else { Write-Host 'The stop file was there before: production stays stopped.' }
+}
 ```
 
-The deploy key is kept, so nothing changes on GitHub. Leaving the stop file in place keeps the
-pipeline down.
+The deploy key is kept, so nothing changes on GitHub. A stop file that was in place before the block
+stays, and keeps the pipeline down.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

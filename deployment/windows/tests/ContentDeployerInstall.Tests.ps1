@@ -14,7 +14,7 @@ BeforeAll {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         return $dir
     }
-    function New-Definition([string]$Arguments, [int]$Triggers = 2) {
+    function New-Definition([string]$Arguments, [int]$Triggers = 2, [bool]$Enabled = $true) {
         $spec = Get-ContentDeployerTaskSpec -Root 'C:\R' -PowerShell 'C:\W\powershell.exe'
         $trigger = @(
             [pscustomobject]@{ Type = 8; Delay = 'PT2M'; Enabled = $true; Repetition = [pscustomobject]@{ Interval = ''; Duration = '' } }
@@ -26,7 +26,7 @@ BeforeAll {
             Principal        = [pscustomobject]@{ LogonType = 1; RunLevel = 0 }
             Actions          = @([pscustomobject]@{ Path = $spec.Executable; Arguments = $(if ($Arguments) { $Arguments } else { $spec.Arguments }) })
             Triggers         = $trigger
-            Settings         = [pscustomobject]@{ ExecutionTimeLimit = 'PT2H'; MultipleInstances = 2; StartWhenAvailable = $true }
+            Settings         = [pscustomobject]@{ ExecutionTimeLimit = 'PT2H'; MultipleInstances = 2; StartWhenAvailable = $true; Enabled = $Enabled }
         }
     }
 }
@@ -151,6 +151,73 @@ Describe 'Task specification' {
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '') -Spec $spec | Should -BeTrue
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '-File "C:\elsewhere.ps1"') -Spec $spec | Should -BeFalse
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Triggers 3) -Spec $spec | Should -BeFalse
+    }
+
+    It 'treats a disabled task as drift, so the installer registers it again enabled' {
+        # Production, 2026-12-20: a disabled deployer task was reported "already registered as specified"
+        # and left disabled; the deployer had not run since late October.
+        $spec = Get-ContentDeployerTaskSpec -Root 'C:\R' -PowerShell 'C:\W\powershell.exe'
+        Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Enabled $false) -Spec $spec | Should -BeFalse
+        $script:installer | Should -Match '\$definition\.Settings\.Enabled = \$true'
+        $script:installer | Should -Match 'was disabled: it is registered again, enabled'
+    }
+}
+
+Describe 'Git discovery' {
+    # Production, 2026-12-20: -Git defaulted to MinGit under $HOME, but the installer runs elevated as
+    # another administrator, so $HOME was that administrator's profile and the install threw.
+    BeforeAll {
+        $script:minGit = 'AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+        function New-Profile([string]$Name, [switch]$WithGit) {
+            $dir = Join-Path $TestDrive "profiles\$Name"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            if ($WithGit) {
+                $git = Join-Path $dir $script:minGit
+                New-Item -ItemType Directory -Path (Split-Path $git -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $git -Value 'x'
+            }
+            return $dir
+        }
+    }
+
+    It 'finds MinGit in the profile that holds the application tree, not in another administrator''s' {
+        $operator = New-Profile 'op.erator' -WithGit
+        $admin = New-Profile 't1-admin' -WithGit
+        $found = Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -Profiles @($admin, $operator)
+        $found.Path | Should -Be (Join-Path $operator $script:minGit)
+    }
+
+    It 'prefers the git an existing deploy.json names' {
+        $operator = New-Profile 'op2' -WithGit
+        $other = Join-Path $TestDrive 'tools\git.exe'
+        New-Item -ItemType Directory -Path (Split-Path $other -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $other -Value 'x'
+        $settings = Join-Path $TestDrive 'deploy.json'
+        Set-Content -LiteralPath $settings -Value (@{ git = $other } | ConvertTo-Json)
+        (Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -SettingsPath $settings -Profiles @($operator)).Path | Should -Be $other
+    }
+
+    It 'uses an explicit -Git as given and never replaces a missing one with a guess' {
+        $operator = New-Profile 'op3' -WithGit
+        $missing = Join-Path $TestDrive 'nowhere\git.exe'
+        $found = Find-ContentDeployerGit -Explicit $missing -AppRoot (Join-Path $operator 'relic-and-riddle') -Profiles @($operator)
+        $found.Path | Should -Be ''
+        @($found.Looked) | Should -Be @($missing)
+    }
+
+    It 'reports what it looked at when no git exists' {
+        $operator = New-Profile 'op4'
+        $found = Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -SettingsPath (Join-Path $TestDrive 'absent.json') -Profiles @($operator)
+        $found.Path | Should -Be ''
+        @($found.Looked) | Should -Be @((Join-Path $operator $script:minGit))
+        (Find-ContentDeployerGit -AppRoot 'D:\elsewhere\relic-and-riddle' -Profiles @($operator)).Looked.Count | Should -Be 0
+    }
+
+    It 'has no default taken from the elevated session''s profile, and stops before any change naming -Git' {
+        $script:installer | Should -Not -Match '\$Git = [^\r\n]*\$HOME'
+        $script:installer | Should -Match "git was not found \(\`$looked\)\. Pass the daily operator's MinGit git\.exe with -Git\."
+        $script:installer.IndexOf('Find-ContentDeployerGit') | Should -BeLessThan $script:installer.IndexOf('# --- 1-3.')
+        $script:installer.IndexOf('Find-ContentDeployerGit') | Should -BeLessThan $script:installer.IndexOf('New-ContentDeployerSettings -Git')
     }
 }
 

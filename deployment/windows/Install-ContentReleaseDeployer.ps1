@@ -37,8 +37,10 @@ param(
     # The pinned principal in release\allowed_signers; empty takes that file's only principal.
     [string]$Signer = '',
     [ValidateRange(1, 60)][int]$CheckMinutes = 2,
-    # MinGit, the operator's per-user winget package (lab play 54, content_git_base).
-    [string]$Git = (Join-Path $HOME 'AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe')
+    # The daily operator's MinGit git.exe, the per-user winget package (lab play 54, content_git_base).
+    # Empty finds it without this elevated session's own $HOME (Find-ContentDeployerGit): the git of an
+    # existing deploy.json, then MinGit in the profile that holds the application tree.
+    [string]$Git = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($env:COMPUTERNAME -ne 'CONTENTCLIENTWI') { throw 'The deployer installation is restricted to CONTENTCLIENTWI.' }
@@ -73,6 +75,16 @@ $deployerFiles = @{
 $problems = [Collections.Generic.List[string]]::new()
 $manifest = Get-Content -LiteralPath (Join-Path $root 'launch.json') -Raw | ConvertFrom-Json
 $app = [string]$manifest.app_root
+# This session runs elevated as another administrator: its $HOME is not the operator's profile.
+$profiles = @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' |
+    ForEach-Object { [string]$_.GetValue('ProfileImagePath') } | Where-Object { $_ })
+$gitFound = Find-ContentDeployerGit -Explicit $Git -AppRoot $app -SettingsPath (Join-Path $root 'deploy.json') -Profiles $profiles
+if (-not $gitFound.Path) {
+    $looked = if (@($gitFound.Looked).Count) { @($gitFound.Looked) -join '; ' } else { "no git in deploy.json and no profile holds $app" }
+    throw "Nothing was changed: git was not found ($looked). Pass the daily operator's MinGit git.exe with -Git."
+}
+$Git = $gitFound.Path
+Write-Step "git: $Git"
 try { $deployer = [Security.Principal.NTAccount]::new('LAB\rr-deploy$').Translate([Security.Principal.SecurityIdentifier]) }
 catch { throw 'LAB\rr-deploy$ does not exist on this host yet: apply lab plays 50, 51 and 54 first.' }
 
@@ -87,7 +99,6 @@ try {
     if ($batch -notmatch [regex]::Escape("*$($deployer.Value)")) { $problems.Add('LAB\rr-deploy$ lacks the batch logon right (lab play 51).') }
 } finally { Remove-Item -LiteralPath $rights -Force -ErrorAction SilentlyContinue }
 
-if (-not (Test-Path -LiteralPath $Git -PathType Leaf)) { $problems.Add("git is not at $Git.") }
 foreach ($tool in $ssh, $keygen) { if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { $problems.Add("$tool is missing.") } }
 $gitBase = Split-Path (Split-Path $Git -Parent) -Parent
 $expectations = @(
@@ -214,6 +225,9 @@ if (Test-Path -LiteralPath "$key.pub") {
 $registered = $existing.Count -and (Test-ContentDeployerTaskMatches -Definition $existing[0].Definition -Spec $spec)
 if ($registered) { Write-Step "$($spec.Name) is already registered as specified." }
 elseif ($PSCmdlet.ShouldProcess($spec.Name, 'Register the release deployer task')) {
+    if ($existing.Count -and $existing[0].Definition.Settings.Enabled -ne $true) {
+        Write-Step "$($spec.Name) was disabled: it is registered again, enabled (to undo, disable or unregister it)."
+    }
     $definition = $scheduler.NewTask(0)
     $definition.RegistrationInfo.Description = $spec.Description
     $definition.Principal.UserId = $spec.Identity

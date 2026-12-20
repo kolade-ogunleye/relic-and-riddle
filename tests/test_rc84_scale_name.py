@@ -35,6 +35,8 @@ PHAROS = {"value": 330, "unit": "ft", "dimension": "height", "subject": "Lightho
 # taller than Elizabeth Tower (316 ft) with the pyramid excluded: the bar governs the drawing's height
 OLD_PHAROS = {"value": 320, "unit": "ft", "dimension": "height", "subject": "Lighthouse of old Alexandria",
               "approximate": False, "excluded_references": ["R_PYRAMID"]}
+PED4M = {"value": 4.0, "unit": "m", "dimension": "height", "subject": "pedestal of the Colossi of Memnon",
+         "approximate": False}
 YIELD_REASON = "its tick would run into the bar's name"
 
 
@@ -86,21 +88,65 @@ def test_no_name_form_sets_a_function_word_alone_on_a_line(name):
             assert not any(set(ln.split()) <= FUNCTION_WORDS for ln in form), form
 
 
-def test_lighthouse_of_alexandria_has_its_two_line_form_with_of_at_the_line_end():
-    """rc84 ruling: "LIGHTHOUSE OF / ALEXANDRIA" is a form of its own, tried before any three-line form."""
-    forms = graphics.name_forms("LIGHTHOUSE OF ALEXANDRIA")
-    assert ["LIGHTHOUSE OF", "ALEXANDRIA"] in forms
-    assert all(len(f) <= 2 for f in forms)          # its only three-line split sets "OF" alone
+def _label_px(text: str) -> float:
+    return graphics.tracked_width(text, graphics.get_font(graphics.brand.TEXT_FONT, 28, weight=700, role="label"), 2)
+
+
+NEVER_END = {"A", "AN", "THE", "OF", "IN", "ON", "AT", "TO", "BY", "FOR", "FROM", "NEAR", "WITH", "INTO", "ONTO",
+             "VIA", "PER"}     # an oracle of its own: the operator's ruled never-end list (brand_system.LINE_END_NEVER)
+
+
+def _never_ends(form) -> int:
+    return sum(ln.split()[-1] in NEVER_END for ln in form[:-1])
+
+
+@pytest.mark.parametrize("name, first_two_line", [
+    ("LIGHTHOUSE OF ALEXANDRIA", ["LIGHTHOUSE", "OF ALEXANDRIA"]),
+    ("PEDESTAL OF THE COLOSSI OF MEMNON", ["PEDESTAL OF THE COLOSSI", "OF MEMNON"]),
+    ("TEMPLE OF THE SUN", ["TEMPLE", "OF THE SUN"]),
+    ("MAUSOLEUM OF MOHAMMED ADIL SHAH", ["MAUSOLEUM", "OF MOHAMMED ADIL SHAH"]),
+    ("CONDOR GEOGLYPH OF THE NAZCA LINES", ["CONDOR GEOGLYPH", "OF THE NAZCA LINES"])])
+def test_a_never_end_line_end_is_the_last_resort(name, first_two_line):
+    """rc84 review (MUST, label_never_cuts' HARD rule): a line ending on a never-end word won over a balanced form for
+    being narrower ("LIGHTHOUSE OF / ALEXANDRIA" beat "LIGHTHOUSE / OF ALEXANDRIA" by 1.8 px; "PEDESTAL OF / THE
+    COLOSSI OF MEMNON", "TEMPLE OF / THE SUN"). Every form that keeps the rule, of any line count, comes before any
+    form that breaks it, which is drawn only where no other fits."""
+    forms = graphics.name_forms(name, measure=_label_px)
+    ends = [_never_ends(f) for f in forms]
+    assert ends == sorted(ends, key=bool), list(zip(forms, ends, strict=True))
+    assert next(f for f in forms if len(f) == 2) == first_two_line
+
+
+def test_a_lone_last_word_ranks_after_a_form_without_one():
+    """rc84 review: "CONDOR GEOGLYPH / OF THE NAZCA / LINES" left "LINES" alone on its last line where a three-line
+    form without one exists. The heading engine's no-lone-row rule on the last row (tracked_wrap's STOP_LONE) ranks
+    it after them, at any balance; a word that completes a phrase of its own (a participle) may stand alone."""
+    three = [f for f in graphics.name_forms("CONDOR GEOGLYPH OF THE NAZCA LINES", measure=_label_px) if len(f) == 3]
+    assert three[0] == ["CONDOR", "GEOGLYPH", "OF THE NAZCA LINES"]
+    assert three.index(["CONDOR GEOGLYPH", "OF THE NAZCA", "LINES"]) > 0
+    lone = [f for f in graphics.name_forms("GOL GUMBAZ'S CENTRAL DOME", measure=_label_px) if len(f) == 3]
+    assert lone[0] == ["GOL", "GUMBAZ'S", "CENTRAL DOME"]
+
+
+def test_the_pedestals_name_ends_no_line_on_a_never_end_word(monkeypatch, tmp_path):
+    """rc84 review: the 4 m pedestal's 9:16 name was "PEDESTAL OF / THE COLOSSI OF MEMNON"; a two-line form that
+    keeps the rule fits, so it is drawn."""
+    st = _render(monkeypatch, lambda: graphics.render_scale(dict(PED4M), tmp_path / "s.mp4", 1080, 1920), fps=1)
+    lines = [p.text for p in _lines(st)]
+    assert " ".join(lines) == "PEDESTAL OF THE COLOSSI OF MEMNON" and not _never_ends(lines), lines
 
 
 def test_the_pharos_name_is_drawn_without_a_lone_of(monkeypatch, tmp_path):
     """long34 (330 ft against the Great Pyramid): it was drawn "LIGHTHOUSE / OF / ALEXANDRIA"; it is drawn on two
-    lines, "LIGHTHOUSE OF / ALEXANDRIA", clear of every tick."""
+    lines, clear of every tick. rc84 review: "LIGHTHOUSE OF /" ends on a never-end word, so it is the last resort:
+    "LIGHTHOUSE / OF ALEXANDRIA" is tried first, and here its second line (2 px wider) meets the pyramid."""
     st = _render(monkeypatch, lambda: graphics.render_scale(dict(PHAROS), tmp_path / "s.mp4", 1080, 1920,
                                                             narration="The Lighthouse of Alexandria rose about 330 "
                                                                       "feet."), fps=1)
     lines = [p.text for p in _lines(st)]
     assert lines == ["LIGHTHOUSE OF", "ALEXANDRIA"], (lines, st["omitted"])
+    forms = [f for f in graphics.name_forms("LIGHTHOUSE OF ALEXANDRIA") if len(f) == 2]
+    assert forms.index(["LIGHTHOUSE", "OF ALEXANDRIA"]) < forms.index(lines)
     assert _tick_gaps(st)[0][0] >= graphics.SCALE_TEXT_GAP
 
 

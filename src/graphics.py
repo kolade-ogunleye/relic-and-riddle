@@ -12190,7 +12190,7 @@ def short_subject(fact: Mapping[str, Any]) -> str:
 
 
 NAME_LONE_WORDS = TALL_STOP_WORDS | frozenset(p.upper() for p in NAME_PARTICLES)   # never a name's line alone
-NAME_ARTICLE_ENDS = frozenset(("A", "AN", "THE")) | frozenset(p.upper() for p in NAME_PARTICLES)   # a weak line end
+NAME_LINK_ENDS = frozenset(p.upper() for p in NAME_PARTICLES)   # a weak line end ("CHAMP DE /")
 
 
 def lone_function_line(line: str) -> bool:
@@ -12204,24 +12204,35 @@ def name_forms(name: str, most: int = SUBJECT_NAME_LINES, measure: Callable[[str
                per: int = 2) -> list[list[str]]:
     """`name` on one line, then on two, then on three lines: for each count the `per` splits that balance its lines
     best (the widest line by `measure`), never one that sets a function word alone on a line (rc84: "LIGHTHOUSE /
-    OF / ALEXANDRIA"; "LIGHTHOUSE OF / ALEXANDRIA" is a form of its own). A line ending on an article or a name's
-    link ("PEDESTAL OF THE /", "CHAMP DE /") ranks after the others; at an equal width, fewer lines ending on a
-    never-end word ("LIGHTHOUSE OF /") first."""
-    from .brand_system import LINE_END_NEVER
+    OF / ALEXANDRIA").
+    rc84 review: the HARD line-end rule (label_never_cuts: no line but the last ends on a never-end word,
+    brand_system.LINE_END_NEVER, or breaks a stated quantity) ranked after width, so "LIGHTHOUSE OF / ALEXANDRIA"
+    was taken for being 1.8 px narrower than "LIGHTHOUSE / OF ALEXANDRIA". A form that breaks it now comes after
+    every form that keeps it, of any line count: it is drawn only where no other form fits. Within a count, a lone
+    last word (tracked_wrap's STOP_LONE: "OF THE NAZCA / LINES"; not one that completes a phrase of its own,
+    heading.predicate) and a line ending on a name's link ("CHAMP DE /") rank after the others, then the balance."""
+    from .heading import predicate
 
     def end(ln: str) -> str:
         return ln.split()[-1].strip(",;:.").upper()
     words = name.split()
+    never = label_never_cuts(words, range(1, len(words)))
+    lone_last = len(words) >= 3 and not predicate(words[-1], " ".join(words[-3:-1]))
     forms = [[name]] if name else []
+    last_resort: list[list[str]] = []
     for n in range(2, min(most, len(words)) + 1):
-        cands = []
+        kept, hard = [], []
         for cut in itertools.combinations(range(1, len(words)), n - 1):
             lines = [" ".join(words[a:b]) for a, b in zip((0, *cut), (*cut, len(words)), strict=True)]
-            if not any(lone_function_line(ln) for ln in lines):
-                cands.append(((sum(end(ln) in NAME_ARTICLE_ENDS for ln in lines[:-1]), max(measure(ln) for ln in lines),
-                               sum(end(ln).lower() in LINE_END_NEVER for ln in lines[:-1])), lines))
-        forms += [lines for _k, lines in sorted(cands, key=lambda c: c[0])[:per]]
-    return forms
+            if any(lone_function_line(ln) for ln in lines):
+                continue
+            soft = ((STOP_LONE if lone_last and cut[-1] == len(words) - 1 else 0)
+                    + sum(end(ln) in NAME_LINK_ENDS for ln in lines[:-1]))
+            key = (sum(c in never for c in cut), soft, max(measure(ln) for ln in lines))
+            (hard if key[0] else kept).append((key, lines))
+        forms += [lines for _k, lines in sorted(kept, key=lambda c: c[0])[:per]]
+        last_resort += [lines for _k, lines in sorted(hard, key=lambda c: c[0])[:per]]
+    return forms + last_resort
 
 
 def fewest_ticks_form(fallback: Sequence[tuple[Any, Sequence[Any]]],

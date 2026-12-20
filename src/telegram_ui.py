@@ -173,6 +173,24 @@ def typed_callback(command: str | None, args: str = "") -> str | None:
     return data if replayable(data) else None
 
 
+def from_item_screen(trail: Sequence[str], opened: Sequence[str], callback: str | None) -> bool:
+    """Whether `callback`, drawn on a panel whose path is `trail`, is the screen a notification item opened with
+    path `opened` (rc84 item 2), or another page of it, so its ← goes back to the item: the same path to it, the
+    same screen at its end."""
+    if not opened or not trail or len(trail) != len(opened) or list(trail[:-1]) != list(opened[:-1]):
+        return False
+    key = (callback or "").partition(":")[0]
+    return trail[-1].partition(":")[0] == key == opened[-1].partition(":")[0]
+
+
+def left_item_screen(trail: Sequence[str], opened: Sequence[str]) -> bool:
+    """Whether the panel's path `trail` has left the screen an item opened (path `opened`): home, or back past
+    it, or elsewhere. A screen opened from it (deeper) has not: ← there comes back to it."""
+    if len(trail) < len(opened) or list(trail[:len(opened) - 1]) != list(opened[:-1]):
+        return True
+    return trail[len(opened) - 1].partition(":")[0] != opened[-1].partition(":")[0]
+
+
 def answered_from(trail: Sequence[str]) -> str | None:
     """Where ← goes from an action's answer (rc84 item 4): the newest screen of the path that is not a question
     (an "...ask" screen asks before an action; going back to it would offer the action again), else None (🏠 alone)."""
@@ -212,6 +230,8 @@ def back_button(parent: Optional[str]) -> Optional[Dict[str, str]]:
     """← to the parent screen (named, so the operator knows where it goes)."""
     if not parent or parent == HOME_CB:
         return None
+    if parent.partition(":")[0] == "n":   # rc84 item 2: the notification item the screen was opened from
+        return {"text": "← Notification", "callback_data": parent}
     found = SCREENS.get(parent.partition(":")[0])
     return {"text": label(f"← {found[1]}") if found else "← Back", "callback_data": parent}
 

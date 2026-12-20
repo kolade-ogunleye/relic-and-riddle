@@ -1777,6 +1777,9 @@ class TelegramApprovalBot:
         self._panel_screen: Dict[int, str] = {}
         self._panel_origin: Dict[int, Optional[str]] = {}
         self._panel_trail: Dict[int, List[str]] = {}  # the screens shown, Dashboard first: ← goes back along it
+        # rc84 item 2: a screen a notification item opened (Details): {"item": its id, "trail": the path with it
+        # last}. While the panel shows it there, its ← is ← Notification, back to that item (back_for)
+        self._panel_note: dict[int, dict[str, Any]] = {}
         self._panel_lock = threading.RLock()  # bookkeeping only (revisions, aliases, trail): never across a request
         # Posting or moving the one panel is serialized on its own lock, the ticker's redraw and a run's receipt on
         # theirs, so the poll thread never waits on a Telegram request another thread is making (review, 2026-10-25).
@@ -2274,7 +2277,8 @@ class TelegramApprovalBot:
         self._panel_aliases[current] = new_id
         self._record_kind(new_id, media=False)
         self._panel_revisions[new_id] = self._panel_revisions.get(current, 0)
-        for screens in (self._panel_screen, self._panel_origin, self._panel_trail):  # the same panel, a new message
+        for screens in (self._panel_screen, self._panel_origin, self._panel_trail,   # the same panel, a new message
+                        self._panel_note):
             if current in screens:
                 screens[new_id] = screens[current]
         # The replacement is the newest screen, so it is the one panel: an older panel elsewhere goes too.
@@ -4946,7 +4950,8 @@ class TelegramApprovalBot:
                 if before:
                     before = int(before)
                     self._panel_aliases[before] = int(new)
-                    for cache in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_revisions,
+                    for cache in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_note,
+                                  self._panel_revisions,
                                   self.__dict__.setdefault("_content", {})):
                         if before in cache:
                             cache[int(new)] = cache[before]
@@ -5131,6 +5136,11 @@ class TelegramApprovalBot:
         answer = ""
         dispatch = None
         acting = None
+        opened_from = None   # the item whose button opens a screen (rc84 item 2: that screen's ← comes back to it)
+        tapped = (cq.get("message") or {}).get("message_id")
+        # rc84 item 2: ← Notification, tapped on a screen an item opened in the dashboard: the item, and the
+        # dashboard as it was before that screen
+        returning = action == "n" and ":" not in rest and bool(tapped) and self._is_dashboard(tapped)
         if action == "np":
             answer = notes.open_list(self.db, rest, state)   # a group that no longer is says so (L7)
         elif action == "nall":
@@ -5211,6 +5221,7 @@ class TelegramApprovalBot:
                 dispatch = notes.find_action(item, verb)["callback_data"]
                 if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item stays open
                     notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
+                    opened_from = item["id"]
                 else:   # an action: the item closes only once it is done (_act_on_item)
                     acting = item
             else:
@@ -5225,7 +5236,31 @@ class TelegramApprovalBot:
         except Exception as e:  # noqa: BLE001 - the tap's own action still runs
             log.warning("Could not redraw the notifications panel: %s", e)
         if dispatch is not None:
+            if opened_from is not None:
+                cq["_from_item"] = opened_from   # rc84 item 2: the screen's ← comes back to this item
             self._dispatch_in_dashboard(cq, dispatch, command_handler)
+        elif returning:
+            self._back_from_item_screen(cq, command_handler)
+
+    def _back_from_item_screen(self, cq: dict[str, Any], command_handler) -> None:
+        """← Notification (rc84 item 2): the item is open again in the notifications panel (above), and the
+        dashboard shows what it showed before the item's screen opened (Details over Posting: Posting again), the
+        Dashboard when that is not known."""
+        stored = self.db.get_setting("telegram_dashboard_id")
+        if not (stored and stored.isdigit()):
+            return
+        with self._panel_lock:
+            mid = self._current_panel(int(stored))
+            opened = self._panel_note.pop(mid, None)
+            before = list((opened or {}).get("trail") or [])[:-1]
+            callback = before[-1] if before else "cdash:"
+            self._panel_trail[mid] = before or [callback]
+            self._panel_screen[mid] = callback
+            self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
+            revision = self._panel_revisions[mid]
+        message = {"message_id": mid, "chat": {"id": self.chat_id}}
+        self._process_update({"callback_query": {"id": cq["id"], "from": cq.get("from") or {}, "message": message,
+                                                 "data": callback, "_revision": revision}}, command_handler)
 
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,
                      group: str = "") -> None:
@@ -5401,12 +5436,15 @@ class TelegramApprovalBot:
         with self._panel_lock:
             self._panel_screen[mid] = "cdash:"
             self._panel_trail[mid] = ["cdash:"]
+            self._panel_note.pop(mid, None)
         self.show_dashboard()
         return True
 
     def _dispatch_in_dashboard(self, cq: dict[str, Any], callback: str, command_handler) -> None:
         """Runs an item's action as a tap on the dashboard, so its screen or result is drawn there (the item
-        page stays where it is)."""
+        page stays where it is). A screen an item's button opened (cq["_from_item"]: that item) goes back to the
+        item with its ← while the dashboard shows it (rc84 item 2)."""
+        from_item = cq.get("_from_item")
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             self.show_dashboard()
@@ -5417,14 +5455,22 @@ class TelegramApprovalBot:
                                       "and tap again")
             self._answer_callback(cq["id"], "The dashboard is not available; open it with /dashboard")
             return
-        from .telegram_ui import step
+        from .telegram_ui import replayable, step
         with self._panel_lock:
             mid = self._current_panel(int(stored))
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
             revision = self._panel_revisions[mid]
             self._panel_origin[mid] = self._panel_screen.get(mid)
             self._panel_screen[mid] = callback
-            self._panel_trail[mid] = step(self._panel_trail.get(mid, []), callback)
+            before = list(self._panel_trail.get(mid, []))
+            self._panel_trail[mid] = step(before, callback)
+            if from_item is not None and replayable(callback):
+                trail = self._panel_trail[mid]
+                if not trail or trail[-1] != callback:   # stepped back onto it: its path is the one before, then it
+                    trail = self._panel_trail[mid] = before + [callback]
+                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail)}
+            else:
+                self._panel_note.pop(mid, None)
         message = {"message_id": mid, "chat": {"id": self.chat_id}}
         update = {"callback_query": {"id": cq["id"], "from": cq.get("from") or {}, "message": message,
                                      "data": callback, "_revision": revision}}
@@ -6804,7 +6850,7 @@ class TelegramApprovalBot:
         with self._panel_lock:
             self._panel_aliases[gone] = new_id
             self._panel_revisions[new_id] = self._panel_revisions.get(gone, 0)
-            for screens in (self._panel_screen, self._panel_origin, self._panel_trail):
+            for screens in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_note):
                 if gone in screens:
                     screens[new_id] = screens[gone]
         self._record_kind(new_id, media=True)
@@ -7164,8 +7210,11 @@ class TelegramApprovalBot:
                                 self._panel_screen[mid] = cq["data"]
                                 self._dashboard_touched = time.time()
                             if cq.get("data"):
-                                from .telegram_ui import step
+                                from .telegram_ui import left_item_screen, step
                                 self._panel_trail[mid] = step(self._panel_trail.get(mid, []), cq["data"])
+                                opened = self._panel_note.get(mid)
+                                if opened and left_item_screen(self._panel_trail[mid], opened["trail"]):
+                                    self._panel_note.pop(mid, None)   # rc84 item 2: its path was left
                             self._record_kind(mid, media=bool(message.get("photo") or message.get("audio") or message.get("video") or message.get("document") or message.get("animation")))
                 msg = update.get("message") or {}
                 action = (cq or {}).get("data", "").partition(":")[0]
@@ -8173,8 +8222,12 @@ class TelegramApprovalBot:
 
     def back_for(self, message_id, callback):
         """Where ← goes from `callback` shown in this panel: the screen it was opened from, else its parent."""
-        from .telegram_ui import came_from
-        trail = self._panel_trail.get(self._current_panel(message_id), []) if message_id else []
+        from .telegram_ui import came_from, from_item_screen
+        mid = self._current_panel(message_id) if message_id else None
+        trail = self._panel_trail.get(mid, []) if message_id else []
+        opened = self._panel_note.get(mid) if message_id else None
+        if opened and from_item_screen(trail, opened["trail"], callback):
+            return f"n:{opened['item']}"   # rc84 item 2: Details opened from a notification goes back to it
         return came_from(trail, callback)
 
     def answer_back(self, message_id) -> str | None:

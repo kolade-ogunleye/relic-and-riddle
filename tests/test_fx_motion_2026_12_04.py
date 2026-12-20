@@ -141,30 +141,30 @@ def _said(t0, t1, step=0.3):
     return out
 
 
-def test_planner_lengthens_a_beat_into_the_pause_before_the_next_line(tmp_path, records):
-    """rc85 (production Borobudur runs 57 and 58): the cut after a graphic moves later only into the pause before
-    the next line, never past its first word (it used to move onto a word of the next line: the map stayed under
-    "the complex aligns ..." and its caption)."""
+def test_the_cut_after_a_graphic_stays_at_the_next_lines_first_word(tmp_path, records):
+    """rc85 (production Borobudur runs 57 and 58): the cut after a graphic is never moved (it used to move later
+    onto a word of the next line: the map stayed under "the complex aligns ..." and its caption). segment_beats ends
+    each beat at the next line's first word, so the pause before that line is already the graphic's own; with no
+    pause after the line before, the shortfall is recorded and the build plays at SPEED_MAX."""
     clip = _graphic_map(tmp_path, records)
     from src.scene_planner import MIN_BEAT, fit_graphic_beats, late_cuts
     short = gt.short_by(clip, 3.533)
     assert short > 0
-    nxt = round(7.733 + short + 0.4, 3)          # the next line begins after a pause longer than the shortfall
-    words = _said(0.0, 4.0) + _said(4.2, 7.4) + _said(nxt, 14.0)
     beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 14.0}]
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     durations = [b["end"] - b["start"] for b in beats]
+    # a pause before the next line longer than the shortfall: the cut still stays
+    nxt = round(7.733 + short + 0.4, 3)
+    words = _said(0.0, 4.2) + _said(4.2, 7.4) + _said(nxt, 14.0)
     nb, nd, moves = fit_graphic_beats(beats, scenes, durations, words)
-    assert [m["cut"] for m in moves] == ["later"]
-    assert nd[1] == pytest.approx(durations[1] + short) and gt.short_by(clip, nd[1]) == 0
-    assert nd[2] >= MIN_BEAT and sum(nd) == pytest.approx(sum(durations))
-    assert nb[1]["end"] <= nxt and late_cuts(nb, nd, words) == []
-    # no pause before the next line: its first word is at the cut, so the cut stays (the build plays at SPEED_MAX)
+    assert [m["cut"] for m in moves] == ["kept"] and nd == durations
+    assert moves[0]["short_s"] == pytest.approx(short, abs=1e-3) and late_cuts(nb, nd, words) == []
+    # the next line's first word at the cut: the cut stays
     words2 = _said(0.0, 4.2) + _said(4.2, 7.733, step=0.3533) + _said(7.733, 14.0)
     _b, nd2, moves2 = fit_graphic_beats(beats, scenes, durations, words2)
     assert [m["cut"] for m in moves2] == ["kept"] and nd2 == durations
     assert late_cuts(_b, nd2, words2) == []
-    # no room either way when the next shot is at its floor and the line before ends at the cut
+    # the next shot at its floor and the line before ending at the cut: nothing moves
     beats3 = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 7.733 + MIN_BEAT}]
     _b, nd3, moves3 = fit_graphic_beats(beats3, scenes, [4.2, 3.533, MIN_BEAT], words2)
     assert moves3[0]["cut"] == "kept" and nd3 == [4.2, 3.533, MIN_BEAT]
@@ -200,11 +200,11 @@ def test_a_planned_beat_is_never_recorded_short_for_its_frame_rounding(tmp_path,
     graphic_timing.needed, allow the frame its cuts may land short by."""
     clip = _graphic_map(tmp_path, records)
     from src.scene_planner import fit_graphic_beats
-    words = _said(0.0, 7.4) + _said(10.5, 15.0)    # a long pause before the next line
+    words = _said(0.0, 1.0) + _said(4.2, 7.733) + _said(7.733, 15.0)    # a long pause after the line before
     beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 15.0}]
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     _b, nd, moves = fit_graphic_beats(beats, scenes, [b["end"] - b["start"] for b in beats], words)
-    assert moves[0]["cut"] == "later"
+    assert [m["cut"] for m in moves] == ["earlier"]
     assert gt.fit(records["map"], nd[1])["decision"] == "retimed"
     shown = nd[1] - 1 / 30                                                    # the composer's cut, a frame short
     assert gt.fit(records["map"], shown + gt.FRAME_TOLERANCE_S)["decision"] == "retimed"

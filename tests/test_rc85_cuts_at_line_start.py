@@ -1,7 +1,7 @@
 """rc85: every cut lands at or before the first word of the line it opens. Production Borobudur run 58 (rc84): the map
 beat's line "Rising across Central Java, Indonesia," ends where "the complex aligns ..." begins (7.96 s), but the
-map was too short to read at its fastest build, so fit_graphic_beats moved its cut later onto a word of the next
-line (8.72 s, "aligns"): the map stayed under the next line and its caption, and the video check blocked the run.
+map was too short to read at its fastest build, so rc84's fit_graphic_beats moved its cut later onto a word of the
+next line (8.72 s, "aligns"): the map stayed under the next line and its caption, and the video check blocked the run.
 The word timings are the production run's (tests/fixtures/rc85_borobudur58_words.json)."""
 import json
 from pathlib import Path

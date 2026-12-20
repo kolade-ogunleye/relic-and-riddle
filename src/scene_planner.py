@@ -2477,14 +2477,14 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
                       ) -> tuple[list[dict[str, Any]], list[float], list[dict[str, Any]]]:
     """FX-MOTION F01: a graphic whose words cannot be read on its beat even with its build played at
     graphic_timing.SPEED_MAX gets a longer beat where the narration allows, by the least that covers the shortfall:
-    the cut after it moves later into the pause before the next line, never past that line's first word, and then
-    the cut before it moves earlier into the pause after the line before, HOLD_CUT_MARGIN clear of its last word. The
-    shots beside it keep `min_beat` and are not themselves graphics. rc85 (production Borobudur runs 57 and 58): the
-    cut after a map was moved later onto a word of the next line, so the map stayed 0.3 to 0.8 s into "the complex
-    aligns ..." and the next line's caption showed over it; the video check blocked the run. Every cut now lands at
-    or before the first word of the line after it (late_cuts). Returns (beats, durations, moves); a shortfall the
-    pauses cannot cover is recorded with "cut": "kept" and what is left of it (the composer then shows the graphic
-    at SPEED_MAX)."""
+    the cut before it moves earlier into the pause after the line before, HOLD_CUT_MARGIN clear of that line's last
+    word. The shot before keeps `min_beat` and is not itself a graphic. The cut after it stays: segment_beats ends
+    each beat at the next line's first word, so the pause before the next line is already the graphic's own.
+    rc85 (production Borobudur runs 57 and 58): rc84 moved the cut after a map later onto a word of the next line,
+    so the map stayed 0.3 to 0.8 s into "the complex aligns ..." and the next line's caption showed over it; the
+    video check blocked the run. Every cut now lands at or before the first word of the line after it (late_cuts).
+    Returns (beats, durations, moves); a shortfall the pause cannot cover is recorded with "cut": "kept" and what is
+    left of it (the composer then shows the graphic at SPEED_MAX)."""
     from . import graphic_timing
     n = len(scenes)
     if not words or len(beats) != n or len(durations) != n:
@@ -2492,7 +2492,7 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
     beats, durations = [dict(b) for b in beats], [float(d) for d in durations]
     moves: list[dict[str, Any]] = []
 
-    def free(j: int) -> bool:   # a shot beside the graphic that may give it time
+    def free(j: int) -> bool:   # the shot before the graphic, which may give it time
         return 0 <= j < n and not Path(scenes[j]).stem.startswith("graphic_")
 
     for k in range(n):
@@ -2502,28 +2502,14 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         short = graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
-        start, end = float(beats[k]["start"]), float(beats[k]["end"])
-        later = earlier = 0.0
-        if free(k + 1):
-            nxt_end = float(beats[k + 1]["end"])
-            first = next((float(w["start"]) for w in words if end - 1e-6 <= float(w["start"]) < nxt_end - 1e-6),
-                         nxt_end)
-            later = max(0.0, min(short, first - end, durations[k + 1] - min_beat))
-        if free(k - 1) and short - later > 1e-6:
+        start = float(beats[k]["start"])
+        earlier = 0.0
+        if free(k - 1):
             prev_start = float(beats[k - 1]["start"])
             said = [float(w["start"]) + float(w.get("dur", 0.0)) for w in words
                     if prev_start - 1e-6 <= float(w["start"]) < start - 1e-6]
             floor = max([prev_start + min_beat, *(t + HOLD_CUT_MARGIN for t in said)])
-            earlier = max(0.0, min(short - later, start - floor))
-        if later > 1e-6:
-            durations[k] += later
-            durations[k + 1] -= later
-            beats[k]["end"] = end + later
-            beats[k + 1]["start"] = end + later
-            moves.append({"beat": k + 1, "clip": clip.name, "cut": "later", "seconds": round(later, 3),
-                          "short_s": round(short, 3)})
-            log.info("Beat %d: %s's cut moved %.2f s later, into the pause before the next line.", k + 1, clip.name,
-                     later)
+            earlier = max(0.0, min(short, start - floor))
         if earlier > 1e-6:
             durations[k] += earlier
             durations[k - 1] -= earlier
@@ -2533,7 +2519,7 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
                           "short_s": round(short, 3)})
             log.info("Beat %d: %s's cut moved %.2f s earlier, into the pause after the line before.", k + 1,
                      clip.name, earlier)
-        left = short - later - earlier
+        left = short - earlier
         if left > 1e-6:
             moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(left, 3)})
             log.info("Beat %d: %s needs %.2f s more to be read; no pause beside it is long enough (its cuts stay at "

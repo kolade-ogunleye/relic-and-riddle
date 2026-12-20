@@ -50,6 +50,9 @@ def main(root: Path, files: list[Path]) -> dict:
                     t["late_cuts"] += len(late)
                     t["placements_with_a_late_cut"] += bool(late)
                     t["max_late_s"] = max([t["max_late_s"], *(r["late_s"] for r in late)])
+                    for m in _moves:
+                        t.setdefault("moves", {}).setdefault(m["cut"], 0)
+                        t["moves"][m["cut"]] += 1
                     left = sum(m["short_s"] for m in _moves if m["cut"] == "kept")
                     t["placements_still_short"] = t.get("placements_still_short", 0) + (left > 1e-6)
                     t["shortfall_left_s"] = round(t.get("shortfall_left_s", 0.0) + left, 3)

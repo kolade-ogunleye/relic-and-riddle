@@ -685,7 +685,9 @@ def test_in_the_window_without_git_the_tests_that_need_git_skip_by_name(tmp_path
     tests skip under the named reason, and the marker's own test passes (git really is unusable there)."""
     check = _check()
     from tests import tracked_writes
-    environment = _without_git()
+    # the nested run stands for production's window, which has neither of CI's variables (the marker's own test
+    # fails wherever they are set: CI never runs without git)
+    environment = {k: v for k, v in _without_git().items() if k.upper() not in ("CI", "GITHUB_ACTIONS")}
     monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: (None, ["PATH"]))
     code, out = check.run_tests_step(_qf111_and_the_marker_test(), ROOT, tmp_path, time.monotonic() + 600,
                                      environment, window=True)

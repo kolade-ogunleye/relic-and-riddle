@@ -7170,6 +7170,21 @@ class TelegramApprovalBot:
             log.debug('Could not record callback audit: %s', ea)
         return ok
 
+    def _end_typed_wait(self, said: bool = False) -> None:
+        """rc86 A20: a bare /ask or /issue waits for the operator's next message; any other command or any button
+        ends that wait, so text typed later is not saved as the question or report (it was, for 10 minutes, whatever
+        was done in between). `said`: the tap was on another panel, so the dashboard still shows the prompt: it
+        says the wait is over. The review panel's own typed input is not this wait: its panel says what it waits for."""
+        from .review_panel import INPUT
+        with self._panel_lock:
+            waiting = self._awaiting
+            if not waiting or waiting[0] == INPUT:
+                return
+            self._awaiting = None
+        if said and clean_chat() and waiting[1] > time.time():
+            self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: you "
+                                "tapped a button instead. Send the command again to start over.", [[DONE_BUTTON]])
+
     def _audit_typed(self, msg: dict[str, Any], payload: str, kind: str = 'typed') -> None:
         """rc86 A4: the operator's own text that decided or changed something without the command path's audit row
         (words typed to the review panel, `/photos N upload` arming the wizard) is written to the audit log as a
@@ -7260,6 +7275,7 @@ class TelegramApprovalBot:
                         continue
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")) and message.get("message_id"):
+                        self._end_typed_wait(said=not self._is_dashboard(message["message_id"]))   # rc86 A20
                         with self._panel_lock:
                             mid = self._current_panel(message["message_id"])
                             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
@@ -7981,6 +7997,8 @@ class TelegramApprovalBot:
         if text.startswith('/'):
             command, _, args = text[1:].partition(' ')
             command = command.split('@')[0].lower()
+            if is_auth and not (command in {'ask', 'issue'} and not args.strip()):
+                self._end_typed_wait()   # rc86 A20: another command ends a bare /ask or /issue's wait for text
             if command in {'ask', 'issue'} and not args.strip() and is_auth:
                 # Help can only send the bare command: the next message is the question or report.
                 if clean_chat() and self.review.armed():

@@ -1982,7 +1982,8 @@ def write_contact_sheet(
 
 
 def unreadable_tiles(topic_dir: Path, images: list[dict[str, Any]]) -> list[tuple[int, str]]:
-    """(sheet number, file) of each photo of the sheet whose file cannot be decoded."""
+    """(sheet number, how /photos names it: "photo 3, <title>") of each photo of the sheet whose file cannot be
+    decoded (never its file name, which is not its sheet number: r5 item 6)."""
     from PIL import Image
     bad = []
     for n, row in enumerate(sheet_order(topic_dir, images), 1):
@@ -1990,7 +1991,7 @@ def unreadable_tiles(topic_dir: Path, images: list[dict[str, Any]]) -> list[tupl
             with Image.open(topic_dir / row["file"]) as im:
                 im.load()
         except (OSError, ValueError, Image.DecompressionBombError):
-            bad.append((n, str(row["file"])))
+            bad.append((n, dropped_name(n, row)))
     return bad
 
 

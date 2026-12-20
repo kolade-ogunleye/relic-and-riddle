@@ -9,7 +9,7 @@ opens a question or a flow: telegram_ui.OPENS_ONLY."""
 import pytest
 import test_ui01a_notifications_panel as ui01a
 
-from src import config, notifications, telegram_ui
+from src import config, notifications
 
 
 @pytest.fixture(autouse=True)
@@ -44,11 +44,8 @@ def test_checking_a_short_keeps_its_item_open_until_an_answer_is_recorded(db, mo
     assert notifications.get(db, item["id"])["state"] != notifications.OPEN
 
 
-@pytest.mark.parametrize("callback", sorted(telegram_ui.OPENS_ONLY))
-def test_a_screen_that_only_opens_is_never_run_as_an_items_action(callback):
-    assert callback in telegram_ui.SCREENS and callback in telegram_ui.NOT_REPLAYABLE
-    assert not telegram_ui.replayable(f"{callback}:x")                  # ← still never repeats it
-    assert notifications.opens_a_screen(f"{callback}:x")               # the item stays open when it is tapped
+# Every opener, in SCREENS or not, is sorted and tapped on an item in tests/test_r5_item_openers_partition.py (r5: the
+# membership check that stood here asserted only what OPENS_ONLY listed, so ✏️ Edit text was never asked about).
 
 
 @pytest.mark.parametrize("callback", ["shlive", "shnot", "shundo", "fbtgo", "fbpgo", "fbtok", "fbpno", "ttok", "ttno",

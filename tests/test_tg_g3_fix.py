@@ -509,7 +509,9 @@ def test_one_unreadable_photo_does_not_block_its_sheet(pictures, db, monkeypatch
     before = len(sent)
     chat.type(handler, "/photos 1 review")
     assert len(sent) == before + 1                     # the sheet went out, naming the bad tile
-    assert f"#{_tile_number(pictures, 'tile-5.png')} tile-5.png" in sent[-1][1]
+    # named as /photos names it, never by its file (r5 item 6: a file's number is not its sheet number)
+    assert f"Cannot be opened: photo {_tile_number(pictures, 'tile-5.png')}, " in sent[-1][1]
+    assert "tile-5.png" not in sent[-1][1]
     with Image.open(directory / credits.CONTACT_SHEET) as drawn:
         assert drawn.size[0] > 0
     number = _tile_number(pictures, "tile-5.png")

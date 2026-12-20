@@ -605,7 +605,10 @@ class ReviewPanel:
     def face(self, view: dict[str, Any]) -> tuple[str, list[list[dict[str, Any]]], dict[str, Any] | None]:
         """(caption, keyboard rows, picture) for the face in view; picture is None for the video. The caption
         always fits Telegram's 1,024 characters (fit_caption)."""
-        caption, rows, picture = self._face(view)
+        from .asset_names import naming_for, topic_dir_of
+        run = self.db.get_run(view.get("run")) if view.get("run") else None
+        with naming_for(topic_dir_of((run or {}).get("topic_id"))):   # its photos by their sheet numbers (r5 item 6)
+            caption, rows, picture = self._face(view)
         for row in rows:
             for button in row:
                 data = button.get("callback_data", "")
@@ -756,7 +759,8 @@ class ReviewPanel:
         # carry the whole sentence), and with it the note that holds the sensitivity chip (QF-73) comes next: the
         # two lines the panel must show stand before any note that may be cut for room.
         voice_flag = overclaim_flag(_run_json(_run_dir(self.db, view["run"]), "voice.json"), short=True)
-        kept = [_plain(payload[k]) for k in V2_NOTE_KEYS
+        from .asset_names import operator_text   # a photo by its /photos sheet number, never its file (r5 item 6)
+        kept = [operator_text(_plain(payload[k])) for k in V2_NOTE_KEYS
                 if payload.get(k) and _plain(payload[k]) and not (voice_flag and k == "voice_note")]
         chip = [n for n in kept if voice_flag and SENSITIVE_CHIP in n]
         from .provider_watch import voice_change_line
@@ -807,6 +811,20 @@ class ReviewPanel:
                 held = held or n not in pinned
                 continue
             shown.append(line)
+        if unshown and not shown:
+            # r5: none fitted whole, and "…and N more" under "Notes to check · N" listed no note at all: the top
+            # note, cut at a word to the room, else the count alone
+            first, name = unshown[0]
+            mark, after = ("⛔ " if name is not None else "• "), unshown[1:]
+            blocked_after = len({nm for _, nm in after if nm is not None})
+            tail = (f"…and {len(after)} more" + (f" ({blocked_after} blocking)" if blocked_after else "")
+                    + ": Checks lists them all.") if after else ""
+            room_left = room - visible_len(mark) - (visible_len(tail) + 1 if tail else 0)
+            if room_left >= NOTE_FLOOR:
+                return [mark + _e(cut(first, room_left)), *([tail] if tail else [])]
+            checks = len({nm for _, nm in unshown if nm is not None})
+            count = f"{len(unshown)} note{'s' if len(unshown) != 1 else ''}"
+            return [count + (f" ({checks} blocking)" if checks else "") + ": open Checks."]
         if unshown:
             checks = len({name for _, name in unshown if name is not None})
             shown.append(f"…and {len(unshown)} more" + (f" ({checks} blocking)" if checks else "")

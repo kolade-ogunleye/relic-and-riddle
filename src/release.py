@@ -843,8 +843,11 @@ def check_problems(check, key: str = "detail", surface: str = "") -> list:
     # A video-check finding says where it is and how serious ("beat 6, 0:21-0:26 (minor): ...").
     found = [(f"{i['where']}" + (f" ({i['severity']})" if i.get("severity") else "") + ": " if isinstance(i, dict) and i.get("where") else "")
              + plain_finding(i) for i in items]
-    # A file is named, not its whole path (asset_rights lists the files still awaiting review).
-    found = [Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f for f in found]
+    # A file is named, not its whole path (asset_rights lists the files still awaiting review), and as the operator
+    # knows it: a photo by its /photos sheet number, a slide or frame by its name, never a host path (r5 item 6)
+    from .asset_names import operator_text
+    found = [operator_text(Path(f).name if " " not in f and ("/" in f or "\\" in f) and Path(f).suffix else f)
+             for f in found]
     return [hold_advice.for_surface(f, surface) for f in found if f] or ["no detail recorded"]
 
 
@@ -861,13 +864,22 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
-                "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed figures disagree",
+                "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",
                 "release_report": "Release report", "youtube_thumbnail": "YouTube thumbnail",
                 "caption_length": "Caption length", "sync_drift": "Sound sync", "true_peak": "Loudest peak",
                 "loudness": "Loudness", "sample_rate": "Sound format", "channels": "Sound channels",
                 "dimensions": "Picture size", "duration": "Length", "thumbnail_cover_path": "Cover picture",
-                "thumbnail_grid_path": "Grid picture"}
+                "thumbnail_grid_path": "Grid picture",
+                # r5: each is listed under "✅ Passed" too, so it names what was checked, never what a fault would be
+                # ("Picture black", "Audio dropout" read as faults found on a passed list); and on the blocked list and
+                # the hold line, so it never states a result either ("Signed figures agree" named a held run's
+                # disagreeing values as agreeing: signed_figures_agree is "Signed-figures check", r5 review F3)
+                "picture_black": "Black-frame check", "picture_freeze": "Frozen-picture check",
+                "picture_bars": "Bars check", "picture_range": "Picture levels", "picture_flash": "Flash check",
+                "picture_colour": "Colour tags", "audio_dropout": "Sound dropout check",
+                "audio_phone": "Phone speaker sound", "ingest_picture": "Photo intake",
+                "graphic_colour_vision": "Colour vision"}
 
 
 def plain_check(name) -> str:

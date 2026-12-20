@@ -1950,7 +1950,7 @@ def fit_note(report: Dict[str, Any]) -> str:
                "archive_film": f"archive film is shown instead ({u.get('filled_by', 'a clip')})",
                "map": "the locator map is shown instead",
                "generated_art": "a labelled illustration is shown instead"}.get(
-            u.get("fallback"), f"{u.get('picture', 'its photo')} kept")
+            u.get("fallback"), f"its planned photo stays: {u.get('picture', 'its photo')}")
         said.append(f"beat {u['beat']}: “{clip(u.get('line', ''), 70)}”: no licensed photo shows it ({how})")
     more = len(unshown) - FIT_NOTE_MAX_BEATS
     return (f"{FIT_NOTE_LABEL}: " + "; ".join(said) + (f"; and {more} more" if more > 0 else "")

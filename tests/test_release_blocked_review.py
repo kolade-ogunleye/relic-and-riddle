@@ -54,7 +54,9 @@ def test_require_release_names_what_was_found(monkeypatch):
     monkeypatch.setattr(release, "write_release_report", lambda run, dry_run=False: _report())
     with pytest.raises(ValueError) as err:
         release.require_release({}, dry_run=True)
-    assert str(err.value) == "Release blocked: visual_checks: " + DESYNC["issue"]
+    # r5 item 6: the graphic by its name, never its file ("the graphic graphic_map.mp4" was the file)
+    assert str(err.value) == "Release blocked: visual_checks: " + DESYNC["issue"].replace(
+        "the graphic graphic_map.mp4", "the map graphic")
     monkeypatch.setattr(release, "write_release_report", lambda run, dry_run=False: _report("pass"))
     assert release.require_release({}, dry_run=True)["status"] == "pass"
 

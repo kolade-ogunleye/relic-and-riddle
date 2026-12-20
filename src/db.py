@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -36,6 +36,12 @@ RUN_OUTAGE_PREFIX = "run-outage:"
 # is not picked again (by the schedule, a Render or Try again on a fresh start) while that run is still failed with
 # its outage, so the topic is never made twice; 🔁 Try again (Re-render) on its item is the way back.
 OUTAGE_HOLD_PREFIX = "outage-hold:"
+# Why production will not pick a queued topic now (PipelineDatabase.topic_holds): its review timed out, its review is
+# undecided, a provider outage stopped its run, or an editorial hold or sensitive spacing (topic_policy.topic_problem)
+HOLD_TIMEOUT, HOLD_REVIEW, HOLD_OUTAGE, HOLD_EDITORIAL = "timeout", "review", "outage", "editorial"
+HOLD_WORDS = {HOLD_TIMEOUT: "Held: its review timed out · Resend or Reject it (Reviews)",
+              HOLD_REVIEW: "Held: its review waits for your decision (Reviews)",
+              HOLD_OUTAGE: "Waits for 🔁 Try again on its stopped run (Notifications)"}
 # A review decision the worker is about to act on (its decision time), and the decisions a card's Undo may reopen
 # while the worker has not claimed them (undo_review_decision; main.undone_before_acting)
 REVIEW_CLAIM_PREFIX = "review-claim:"
@@ -412,6 +418,61 @@ class PipelineDatabase:
             "updated_at": row["updated_at"],
         }
 
+    def _topic_holds(self, conn: sqlite3.Connection, rows: Sequence[Any]) -> dict[str, str]:
+        """{topic id: hold kind} for the candidate `rows` production will not pick now (ranked_topics leaves them out;
+        topic_holds says why to the screens). One reading for both, so Queue never labels a held topic "Ready to
+        render" beside "No topic has its photos ready" (r5, 2026-12-19)."""
+        ids = {r["id"] for r in rows}
+        holds: dict[str, str] = {}
+        # A render whose review timed out waits for Resend or Reject; its topic is not made again meanwhile
+        # (a later run produced it a second time while the first render still waited: 2026-10-23 audit).
+        for r in conn.execute("SELECT topic_id FROM runs WHERE status = 'timeout' AND updated_at >= ?",
+                              ((datetime.now(UTC) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat(),)):
+            holds[r[0]] = HOLD_TIMEOUT
+        # QF-70: a render whose review is still undecided, open or stale, holds its topic for as long as it
+        # waits (a stale review is never failed, and its topic is queued again): a 12-hour review left its topic
+        # "in_production" past STALE_PRODUCTION_HOURS, when it could be picked and made a second time.
+        for r in conn.execute("SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id "
+                              "WHERE r.status = 'pending_approval' AND a.decision = 'pending'"):
+            if r[0] in ids:
+                holds.setdefault(r[0], HOLD_REVIEW)
+        # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
+        for r in conn.execute(
+                "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
+                "JOIN settings o ON o.key = ? || r.run_id "
+                "WHERE h.key LIKE ? AND r.status = 'failed' AND COALESCE(o.value, '') != ''",
+                (len(OUTAGE_HOLD_PREFIX) + 1, RUN_OUTAGE_PREFIX, OUTAGE_HOLD_PREFIX + "%")):
+            if r[0] in ids:
+                holds.setdefault(r[0], HOLD_OUTAGE)
+        # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
+        from .topic_policy import topic_problem
+        for r in rows:
+            if r["id"] not in holds and topic_problem(conn, r["id"]):
+                holds[r["id"]] = HOLD_EDITORIAL
+        return holds
+
+    def topic_holds(self) -> dict[str, str]:
+        """{topic id: why production will not pick it now} for the queued (or stale in-production) topics that
+        ranked_topics leaves out, in words a screen shows after "⏸ " (Queue, the Dashboard, Pictures). Empty when
+        none is held."""
+        stale_before = (datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
+        from .topic_policy import topic_problem
+        with self._conn() as conn:
+            rows = conn.execute("SELECT id FROM topics WHERE status = 'queued' "
+                                "OR (status = 'in_production' AND updated_at < ?)", (stale_before,)).fetchall()
+            holds = self._topic_holds(conn, rows)
+            words = {}
+            for topic_id, kind in holds.items():
+                if topic_id not in {r["id"] for r in rows}:
+                    continue
+                if kind == HOLD_EDITORIAL:
+                    problem = topic_problem(conn, topic_id) or "On hold"
+                    words[topic_id] = problem if problem.startswith("On hold") else (
+                        "Held: " + problem[:1].lower() + problem[1:])
+                else:
+                    words[topic_id] = HOLD_WORDS[kind]
+        return words
+
     def ranked_topics(self) -> List[Dict[str, Any]]:
         """
         Topics in the order production would pick them using a 4-pillar round-robin scheduler:
@@ -449,44 +510,23 @@ class PipelineDatabase:
             # (dev, 2026-10-23). A rehearsed topic now waits behind those not yet made.
             rehearsed = dict(conn.execute(
                 "SELECT topic_id, COUNT(*) FROM runs WHERE status = 'simulated' GROUP BY topic_id").fetchall())
-            # A render whose review timed out waits for Resend or Reject; its topic is not made again meanwhile
-            # (a later run produced it a second time while the first render still waited: 2026-10-23 audit).
-            held = {r[0] for r in conn.execute(
-                "SELECT topic_id FROM runs WHERE status = 'timeout' AND updated_at >= ?",
-                ((datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat(),))}
-            # QF-70: a render whose review is still undecided, open or stale, holds its topic for as long as it
-            # waits (a stale review is never failed, and its topic is queued again): a 12-hour review left its topic
-            # "in_production" past STALE_PRODUCTION_HOURS, when it could be picked and made a second time.
-            waiting = {r[0] for r in conn.execute(
-                "SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id "
-                "WHERE r.status = 'pending_approval' AND a.decision = 'pending'")} & {r["id"] for r in rows}
-            held |= waiting
-            # RC-LLMFAIL M3: a topic whose run a provider outage stopped late waits for Try again (Re-render) on it
-            outage_held = {r[0] for r in conn.execute(
-                "SELECT substr(h.key, ?) FROM settings h JOIN runs r ON r.run_id = h.value "
-                "JOIN settings o ON o.key = ? || r.run_id "
-                "WHERE h.key LIKE ? AND r.status = 'failed' AND COALESCE(o.value, '') != ''",
-                (len(OUTAGE_HOLD_PREFIX) + 1, RUN_OUTAGE_PREFIX, OUTAGE_HOLD_PREFIX + "%"))} & {r["id"] for r in rows}
-            outage_held -= held
-            held |= outage_held
-            # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
-            from .topic_policy import topic_problem
-            editorial_held = {r["id"] for r in rows if r["id"] not in held and topic_problem(conn, r["id"])}
+            holds = self._topic_holds(conn, rows)
             # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
             # with three of them and zero publications
             marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists
             set_aside = conn.execute(f"SELECT COUNT(*) FROM topics WHERE status IN ({marks}) "
                                      "AND COALESCE(times_published, 0) = 0", SET_ASIDE_STATUSES).fetchone()[0]
-        rows = [r for r in rows if r["id"] not in held | editorial_held]
+        rows = [r for r in rows if r["id"] not in holds]
+        kinds = set(holds.values())
 
         if not rows:
-            if editorial_held:
+            if kinds & {HOLD_EDITORIAL}:
                 raise QueueEmpty("Every topic left is on an editorial hold or waits for a clear day between sensitive "
                                  "topics (reconcile any unconfirmed publication).")
-            if outage_held and not held - outage_held:
+            if kinds == {HOLD_OUTAGE}:
                 raise QueueEmpty("Every topic left waits for 🔁 Try again on a run a provider outage stopped "
                                  "(its item in Notifications).")
-            if held:  # not empty: what is left waits for a decision on a timed-out (stale) review
+            if kinds:  # not empty: what is left waits for a decision on a timed-out (stale) review
                 raise QueueEmpty("Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
             if set_aside:
                 raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "

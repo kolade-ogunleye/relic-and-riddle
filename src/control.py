@@ -24,7 +24,7 @@ from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_
 from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, STALE_PHOTOS, PoolBusy,
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
-from .db import PipelineDatabase
+from .db import REVIEW_STALE_PREFIX, PipelineDatabase
 from . import anniversaries, config
 from .telegram_images import numbered_topic, topic_ref
 from .topic_store import serialized
@@ -200,8 +200,10 @@ def job_button(db, resource: str, label: str, running: str = "⏳ Fetching… ·
 
 
 def short_reason(error: str, limit: int = 280) -> str:
-    """A failure reason for the dashboard: no exception class name, and cut at a word, never mid-word."""
-    text = re.sub(r"^[A-Z]\w*(Error|Exception):\s*", "", (error or "").strip())
+    """A failure reason for the dashboard: no exception class name, no host path or asset file (r5 item 6), and cut at
+    a word, never mid-word."""
+    from .asset_names import operator_text
+    text = operator_text(re.sub(r"^[A-Z]\w*(Error|Exception):\s*", "", (error or "").strip()))
     if len(text) <= limit:
         return text
     return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
@@ -226,10 +228,54 @@ HELP = help_text()
 STATUS_WORDS = {
     "producing": "being made", "pending_approval": "waiting for you", "approved": "approved",
     "published": "published", "simulated": "test run (not posted)", "rejected": "rejected",
-    "regenerate": "regenerated", "timeout": "no decision in time", "failed": "failed",
+    "regenerate": "regenerated", "timeout": "review timed out", "failed": "failed",
     "timed_out": "stopped at its deadline",
     "cancelled": "cancelled by operator", "publish_unknown": "not sure it posted", "scheduled": "scheduled to post",
 }
+
+
+# A review decided but not yet acted on by its worker (its run still reads pending_approval): the decision, in words
+DECIDED_WORDS = {"approved": "approved, being carried out", "rejected": "rejected, being carried out",
+                 "regenerate": "regenerate chosen, being carried out", "cancelled": "cancelled, being carried out"}
+
+
+UNDELIVERED = "undelivered"   # run_state: a review not yet recorded in the chat
+
+
+def run_state(db: PipelineDatabase, r: dict[str, Any]) -> str:
+    """A run's state as run_state_word words it, as a key: "timeout" for a review still pending whose window passed
+    (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX), "decided:<decision>" for one decided that its worker has not
+    acted on yet, UNDELIVERED for a review not yet in the chat; otherwise the run's status. Status's icon reads the same
+    key, so the icon and the word never say two things (r5 review F6)."""
+    status = r.get("status")
+    if status == "pending_approval" and r.get("run_id"):
+        try:
+            approval = db.get_approval(r["run_id"])
+            decision = (approval or {}).get("decision")
+            stale = db.get_setting(REVIEW_STALE_PREFIX + r["run_id"])
+        except (sqlite3.Error, AttributeError):   # unreadable: its status as recorded, never a guess
+            approval, decision, stale = {}, "pending", None
+        if approval is None:   # no review recorded in the chat yet: Reviews does not list it, so it waits for nobody
+            return UNDELIVERED
+        if decision == "timeout" or (decision == "pending" and stale):
+            return "timeout"
+        if decision in DECIDED_WORDS:
+            return "decided:" + decision
+    return str(status or "")
+
+
+def run_state_word(db: PipelineDatabase, r: dict[str, Any], state: str | None = None) -> str:
+    """A run's state in words, as Status, Reviews and the notifications panel read it (r5, 2026-12-19: the Details
+    card of a run whose review timed out said "Waiting for you" while the panel said "Review timed out"). A review
+    still pending whose window passed is timed out (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX); one decided
+    that its worker has not acted on yet says the decision; otherwise STATUS_WORDS by the run's status. `state`:
+    run_state's key, when the caller has it already."""
+    state = run_state(db, r) if state is None else state
+    if state == UNDELIVERED:
+        return "review not delivered yet"
+    if state.startswith("decided:"):
+        return DECIDED_WORDS[state.partition(":")[2]]
+    return STATUS_WORDS.get(state, state or "unknown")
 
 
 def _fetched_sets(assets_dir: Path) -> List[Path]:
@@ -381,7 +427,9 @@ def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
 
 
 def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = None) -> str:
-    review, short, unreadable, approved = [], [], [], 0
+    review, short, unreadable, approved, held = [], [], [], 0, []
+    # approved, yet production will not pick it now (r5, 2026-12-19)
+    holds = db.topic_holds() if db is not None and hasattr(db, "topic_holds") else {}
     topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
     sets = sorted(_fetched_sets(assets_dir), key=lambda d: topics.get(d.name, (len(topics) + 1,))[0])
 
@@ -401,6 +449,8 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         # as approved here and failed at run start (production 2026-10-28).
         if r["ready"] or r["pending"]:
             approved += 1
+            if d.name in holds:
+                held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
             from .image_review import rights_held_text
             held = rights_held_text(r["rights_held"])
@@ -410,6 +460,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         else:
             short.append(label)
     lines = [f"<b>Photo sets</b> · {approved} approved · {len(review)} to review · {len(short)} short"]
+    if held:   # the Queue's hold reason, so an approved set is never taken for one a Render can start
+        lines += ["", f"<b>Approved but held</b> · {len(held)} · production will not pick them now"]
+        lines += shown_and_more(held)
     if review:
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
@@ -1143,9 +1196,36 @@ def making_line(db, active: dict) -> str:
             f"{active.get('total_steps', 5)}")
 
 
-def queue_line(queued: int, ready: int | None) -> str:
-    """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115)."""
-    return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready")
+def queue_line(queued: int, ready: int | None, held: int = 0) -> str:
+    """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115). `held` of the ready
+    ones production will not pick now (db.topic_holds): said, so "3 with photos ready" never stands beside "No topic
+    has its photos ready to render" (r5, 2026-12-19)."""
+    return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready"
+                                             + (f" ({held} held: Queue says why)" if held and ready else ""))
+
+
+def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[str, str],
+               assets_dir: Path | None = None, startable: bool = True) -> int:
+    """How many of `topics` have a photo set a run could start on (the queue's "🟢 Ready to render"; ready only
+    without `startable`, as ready_pools counts) yet are held (db.topic_holds): counted from the sets already
+    counted, never waiting on a count."""
+    n = 0
+    for t in topics:
+        if t["id"] in holds:
+            try:
+                n += bool(_counted(t, assets_dir, startable=startable))
+            except Exception:  # noqa: BLE001 - a set that cannot be read is not ready, as ready_pools counts it
+                pass
+    return n
+
+
+def no_offer_words(held: int) -> str:
+    """Why there is no one-tap Render: no topic production can pick has a ready photo set; with `held` ready ones
+    held (an undecided or timed-out review, an outage, an editorial hold or sensitive spacing), that they are."""
+    if not held:
+        return "No topic has its photos ready to render"
+    return (f"No topic production can pick has its photos ready to render: {held} with photos ready "
+            f"{'is' if held == 1 else 'are'} held (Queue says why)")
 
 
 DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
@@ -1239,8 +1319,12 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
-        word = STATUS_WORDS.get(r["status"], r["status"])
-        lines.append(f"{icons.get(r['status'], '•')} {e(word[:1].upper() + word[1:])} · {e(db.run_label(r['run_id']))}")
+        # the icon reads the state the word says (r5 review F6: 🎬 beside "Review timed out"): a timed-out review's ⌛,
+        # a decision not carried out yet its decision's icon, a review not delivered yet a review's
+        state = run_state(db, r)
+        word = run_state_word(db, r, state)
+        icon = icons.get("pending_approval" if state == UNDELIVERED else state.removeprefix("decided:"), "•")
+        lines.append(f"{icon} {e(word[:1].upper() + word[1:])} · {e(db.run_label(r['run_id']))}")
     if not recent:
         lines.append("None yet.")
 
@@ -1304,8 +1388,9 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     from . import improve
     from .release import release_problems
     out: List[str] = []
+    from .asset_names import naming_for, operator_text, topic_dir_of
     if r.get("status") == "timed_out" and r.get("error"):   # its deadline is why it stopped, whatever its gate said
-        out.append(clip_words(str(r["error"]), 240))
+        out.append(clip_words(operator_text(str(r["error"]), topic_dir_of(r.get("topic_id"))), 240))
     fb = improve.operator_feedback(db, r["run_id"]) or {}
     if fb.get("reason") or fb.get("text"):
         # "Other" is the button that asks for your words: your words say it, not the button's name
@@ -1314,10 +1399,11 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     report = _read_run_json(r["run_id"], "release_report.json")
     # UI-01h: in a failed run's words; this screen offers Make again or names the queue, never Edit or a re-send
     from .hold_advice import FAILED, for_surface
-    if report:
-        out += release_problems(report, dry_run=True, surface=FAILED)[:4]
-    if not out and r.get("error"):
-        out.append(clip_words(current_names(for_surface(str(r["error"]), FAILED)), 240))   # at a word, never mid-word
+    with naming_for(topic_dir_of(r.get("topic_id"))):   # its photos by their sheet numbers, never a file (r5 item 6)
+        if report:
+            out += release_problems(report, dry_run=True, surface=FAILED)[:4]
+        if not out and r.get("error"):   # at a word, never mid-word
+            out.append(clip_words(operator_text(current_names(for_surface(str(r["error"]), FAILED))), 240))
     return out or ["no reason recorded"]
 
 
@@ -1998,7 +2084,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
         else:
             audience = _audience_line(db, r["run_id"])
             note = e(_audit_text(db, r["run_id"])) + (f" · {e(audience)}" if audience else "")
-        word = STATUS_WORDS.get(r["status"], r["status"])
+        word = run_state_word(db, r)
         cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
         entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
         if cost_line:
@@ -2016,7 +2102,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     e = html.escape
     run_id = db.resolve_run(key)
     r = db.get_run(run_id) or {}
-    word = STATUS_WORDS.get(r.get("status"), r.get("status") or "unknown")
+    word = run_state_word(db, {**r, "run_id": run_id}) if r else "unknown"
     from .run_cost import format_run_cost_line
 
     cost_line = format_run_cost_line(db, run_id)
@@ -2485,6 +2571,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
     ready = ready_pools(db, queued, wait=count_wait(), assets_dir=assets_dir)   # None: still being counted (QF-115)
+    holds = db.topic_holds()   # queued topics production will not pick now, and why
     pending, timed_out = reviews_waiting(db)
     try:
         from . import improve
@@ -2518,7 +2605,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     from . import provider_status
     needs += provider_status.dashboard_lines()  # a provider shut by a limit or cap, said here not only in the log
     if queued and ready is not None and ready < len(queued) and ready < 3:
-        needs.append(f"🖼 Only {ready} queued topic(s) have photos ready")
+        held = held_ready(db, queued, holds, assets_dir, startable=False)   # said, so never read as startable
+        needs.append(f"🖼 Only {ready} queued topic(s) have photos ready"
+                     + (f" ({held} held: Queue says why)" if held else ""))
     # a failed run's reason in its words (UI-01h): its item offers Re-render, not Edit
     from .hold_advice import FAILED, for_surface
     recent = db.list_recent_runs(limit=1)
@@ -2575,7 +2664,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                  + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
         lines.append(making_line(db, active))
-    lines.append(queue_line(len(queued), ready))
+    lines.append(queue_line(len(queued), ready, held_ready(db, queued, holds, assets_dir, startable=False)))
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
@@ -2584,7 +2673,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         elif offer_counting and ready is not None:   # (the queue line says it when the queued sets are counted)
             lines.append(f"🖼 Render: {COUNTING_POOLS}")
         elif not offer and not offer_counting and not active:
-            lines.append("🖼 No topic has its photos ready to render")
+            lines.append("🖼 " + no_offer_words(held_ready(db, queued, holds, assets_dir)))
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -3117,12 +3206,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
     def render_queue_text_and_buttons(show_all: bool = False, page: int = 0,
                                       starting: Optional[str] = None) -> Tuple[str, List[Dict[str, str]]]:
         busy = busy_topic(starting)
+        holds = db.topic_holds()   # what production will not pick now, and why (the ranking's own reading)
 
         def _readiness(topic_id: str) -> str:
             if topic_id == busy:
                 return "🔄 In production"
-            if db.outage_hold(topic_id):   # RC-LLMFAIL M3: never picked while its stopped run waits
-                return "⏸ Waits for 🔁 Try again on its stopped run (Notifications)"
+            if topic_id in holds:   # never "Ready to render" for a topic production will not pick (r5, 2026-12-19)
+                photos = _photos(topic_id)
+                return f"⏸ {holds[topic_id]}" + ("" if photos.startswith("🟢") else f" · {photos}")
+            return _photos(topic_id)
+
+        def _photos(topic_id: str) -> str:
             try:
                 td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
                 if td.exists():
@@ -3185,7 +3279,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 elif offer_counting:   # Refresh shows the Render once the sets are counted
                     lines.append(f"🖼 <i>Render: {COUNTING_POOLS}</i>\n")
                 else:
-                    lines.append("🖼 <i>No topic has its photos ready to render</i>\n")
+                    # the labels' own reading of the held sets, so the line and the labels agree
+                    held_n = sum(t["id"] in holds and _photos(t["id"]).startswith("🟢") for t in queued)
+                    lines.append(f"🖼 <i>{no_offer_words(held_n)}</i>\n")
             remaining = [t for t in queued if t["id"] != next_t["id"]]
             if remaining:
                 lines.append("<b>Other queued topics</b>")
@@ -3451,7 +3547,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         from .credits import unreadable_tiles
         bad = unreadable_tiles(topic_dir, credits["images"])
         if bad:   # named, so the operator can drop or replace them while reviewing the rest
-            caption += "\n⚠️ Cannot be opened: " + ", ".join(f"#{n} {html.escape(name)}" for n, name in bad[:4])
+            caption += "\n⚠️ Cannot be opened: " + "; ".join(html.escape(name) for _n, name in bad[:4])
         if revision != review_digest(topic_dir):
             raise StalePhotoSelection(STALE_PHOTOS)
         key = f"{ref}@{revision}"
@@ -4060,7 +4156,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # (a development test stopped from outside, 2026-10-28)
                 said = ("is no longer being made: the process making it ended without finishing. Nothing was posted; "
                         "it is cleared within 10 minutes and its topic goes back to the queue" if status == "producing"
-                        else f"ended: {STATUS_WORDS.get(status, status)}" if status else "is no longer recorded")
+                        else f"ended: {run_state_word(db, run)}" if status else "is no longer recorded")
                 note = f"\n<blockquote expandable>{html.escape(short_reason(run.get('error') or '', 600))}</blockquote>" if run.get("error") else ""
                 return (f"ℹ️ This progress card is no longer current: {html.escape(db.run_label(run['run_id']) if run else 'the run')} "
                         f"{html.escape(said)}.{note}", [[HOME]])

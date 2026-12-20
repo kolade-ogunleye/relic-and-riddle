@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import requests
 
+from .asset_names import names_topic_of, operator_text
 from .local_time import show as show_time
 from .telegram_images import topic_ref as photo_topic_ref
 from . import config
@@ -901,25 +902,46 @@ def _one_line(text: str) -> str:
     return html.escape(str(text or "")).replace("\r\n", "\n").replace("\n", " ⏎ ")
 
 
-def _schedule_line(posted: dict[str, Any], compact: bool = False) -> str:
+# The forms of a review's slot line, longest first (_with_publish_lines takes the first of the three close forms that
+# leaves the "Also posted" count its room, else the longest form that fits: QF-43, the slot line before the count):
+# the close in both zones with the audience's named; in both zones; in the operator's alone; then "compact", the slot
+# and the close each a weekday and a time in the operator's zone ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), which
+# keeps the slot line on a card too full for the others (r5 review F1), never taken for the count's sake.
+CLOSE_FORMS = ("whole", "zones", "operator", "compact")
+
+
+def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
     """'🗓 Slot: Tue 27 Oct 17:00 MDT · review closes Tue 27 Oct 16:40 MDT': the Reel slot an Approve books now
     (post_schedule.next_reel_slot), only when it books one (otherwise that it posts at once, or nothing on a dry
-    run), and when this review closes (QF-43). `compact`: the close time in the operator's zone alone (the audience
-    time in brackets is for the slot; a full card uses this form when the whole one leaves no room for the "Also
-    posted" count, _with_publish_lines)."""
+    run), and when this review closes (QF-43). `close`, one of CLOSE_FORMS: the close time as post_schedule.fmt
+    states it ("whole"); both zones without the word "audience" ("zones": "00:30 ABT (01:30 EST)"); the operator's
+    zone alone ("operator"). In those three the slot's own time is whole, its audience time in brackets. "compact":
+    the slot and the close in the operator's zone only, each its weekday and time, the zone label said once ("Sat
+    18:00 ABT · closes Sun 01:30"; a slot more than six days after the close keeps its date); a slot's anniversary
+    reason is left to the review panel's whole line."""
     from . import post_schedule
     from .local_time import show
     if posted.get("error"):   # nothing was worked out: Approve posts nothing (the "Also posted" list says why)
         return ""
 
-    def when(iso: str | None, operator_only: bool = False) -> str:
+    def moment_of(iso: str | None) -> datetime | None:
         try:
-            moment = datetime.fromisoformat(str(iso))
-            return show(moment, "%a %d %b %H:%M %Z") if operator_only else post_schedule.fmt(moment)
+            return datetime.fromisoformat(str(iso))
         except (TypeError, ValueError):
+            return None
+
+    def when(iso: str | None, form: str = "whole") -> str:
+        moment = moment_of(iso)
+        if moment is None:
             return ""
+        if form == "operator":
+            return show(moment, "%a %d %b %H:%M %Z")
+        said = post_schedule.fmt(moment)
+        return said.replace(" audience)", ")") if form == "zones" and said.endswith(" audience)") else said
+    if close == "compact":
+        return _compact_schedule_line(posted, moment_of(posted.get("slot")), moment_of(posted.get("closes")))
     slot = when(posted.get("slot"))
-    closes = when(posted.get("closes"), operator_only=compact)
+    closes = when(posted.get("closes"), close)
     if posted.get("scheduling_hold") and posted.get("posting") != "dry_run":   # QF-73: Approve cannot post it yet
         return ("🗓 <b>Waiting:</b> " + html.escape(str(posted["scheduling_hold"]))
                 + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + "\n")
@@ -932,6 +954,30 @@ def _schedule_line(posted: dict[str, Any], compact: bool = False) -> str:
     # Q3: other Reels with an unreadable time are a note, never a hold on this booking
     note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
     return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + note + "\n"
+
+
+def _compact_schedule_line(posted: dict[str, Any], slot: datetime | None, closes: datetime | None) -> str:
+    """_schedule_line's "compact" form: the slot and the review's close in the operator's zone, each a weekday and a
+    time, the zone label once ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), about 40 characters, so a full card keeps
+    the decision's deadline and the posting time (r5 review F1). A slot is named by its weekday alone only within the
+    operator's next six days (today and the five after, each weekday once); any other keeps its date, so a slot a
+    week out never reads as today (r5 re-review N1: it was measured from the close, which can be tomorrow)."""
+    from .local_time import local, show
+    slot_said = ""
+    if slot is not None:
+        far = not 0 <= (local(slot).date() - local().date()).days <= 5
+        slot_said = show(slot, "%a %d %b %H:%M %Z" if far else "%a %H:%M %Z")
+    held = posted.get("scheduling_hold") and posted.get("posting") != "dry_run"   # QF-73: Approve cannot post it yet
+    if held:
+        slot_said = ""   # the hold is said instead of a slot
+    close_said = show(closes, "%a %H:%M" if slot_said else "%a %H:%M %Z") if closes is not None else ""
+    tail = f" · <b>closes</b> {html.escape(close_said)}" if close_said else ""
+    if held:
+        return "🗓 <b>Waiting:</b> " + html.escape(str(posted["scheduling_hold"])) + tail + "\n"
+    line = "🗓 <b>Slot:</b> " + (html.escape(slot_said) if slot_said else "none, a dry run posts nothing"
+                                 if posted.get("posting") == "dry_run" else "posted as soon as you approve")
+    note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
+    return line + tail + note + "\n"
 
 
 def _posted_hashtags_line(posted: dict[str, Any]) -> str:
@@ -1175,7 +1221,8 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
       (whole; its first items and "…and N more"; its count): the reply under the card has it whole
       (needs_publish_reply);
     - on the card waiting for a decision only (`reserve` 0), in the room CARD_PAGE_LIMIT keeps for a decision's
-      badge: the slot line under the title, then (when no form of the list fit) the list's count. The card stays
+      badge: the slot line under the title (its close shortened, CLOSE_FORMS, where only that leaves the count room;
+      the compact form where no other fits), then (when no form of the list fit) the list's count. The card stays
       one message under telegram_pages.PAGE_ABOVE; the decided card, rebuilt with its badge, has neither (its
       receipt says what was booked). A card the findings already push past that keeps them in the reply.
     - the AI-label line (QF-65a) under the title, on every card with the record: brief (the label and its first
@@ -1223,12 +1270,20 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
 
         def counted(text: str) -> bool:   # the "Also posted" count still fits under the slot line
             return listed_ or not also or _tg_len(with_list(text, -1)) <= page_cap
-        whole, compact = slotted(_schedule_line(posted)), slotted(_schedule_line(posted, compact=True))
-        # The whole line, unless only the compact one (the close time in the operator's zone) leaves the count its
-        # room: the audience time in brackets gains a weekday when the close falls on another day there, which
-        # cost a full card its count for an hour a day in production's zone (r4 integration, CI 50516847280)
-        trial = compact if _tg_len(whole) <= page_cap and not counted(whole) and counted(compact) else whole
-        if _tg_len(trial) <= page_cap:
+        # The longest form that leaves the count its room (r5, 2026-12-19): the close's audience time gains a weekday,
+        # and from 18Z in production's zone the close keeps its full date beside a booked slot, which cost a full card
+        # its count (r4 last review F1-1). Both zones are kept whenever dropping "audience" is enough (F1-2). When no
+        # form leaves the count room, QF-43's order holds: the slot line (the review's deadline and the posting time,
+        # what the decision needs) stays on the card in the longest form that fits, and the count, which only points
+        # at the reply, yields (r5 review F1). Only a card with no room for even the compact form sends the slot line
+        # in the reply (needs_publish_reply).
+        # The compact form is that last resort only: it is never taken to make room for the count, which would trade
+        # the close's date and audience time for a pointer to the reply.
+        fitting = [(form, t) for form, t in ((form, slotted(_schedule_line(posted, form))) for form in CLOSE_FORMS)
+                   if _tg_len(t) <= page_cap]
+        trial = next((t for form, t in fitting if form != "compact" and counted(t)),
+                     fitting[0][1] if fitting else None)
+        if trial is not None:
             card = trial
     if not listed_ and also:
         for trial in (with_list(card, 0), with_list(card, -1)):
@@ -1299,14 +1354,21 @@ def ai_line_room(posted: Any) -> int:
 
 def needs_publish_reply(card: str, posted: Any) -> bool:
     """Whether the reply under the card must carry what Approve posts: the card shows the "Also posted" list only in
-    part, or not at all, or has no slot line (_with_publish_lines)."""
+    part, or not at all, or no form of the slot line (_with_publish_lines, slot_shown)."""
     if not isinstance(posted, dict):
         return False
     also = _also_posted(posted, posted.get("copy") or {})
-    slot = _schedule_line(posted)
     ai = _ai_label_line(posted)   # QF-65a: a card showing the brief AI line has the whole one in the reply
-    return (bool(also and listed(ALSO_HEAD, also) not in card) or bool(slot and slot not in card)
+    return (bool(also and listed(ALSO_HEAD, also) not in card) or not slot_shown(card, posted)
             or bool(ai and ai not in card))
+
+
+def slot_shown(card: str, posted: dict[str, Any]) -> bool:
+    """Whether the card states the slot line in any of its forms (CLOSE_FORMS), or has none to state. The reply under
+    the card carries the whole line only when no form is on the card, so it never repeats it (r5 review F5)."""
+    if not _schedule_line(posted):
+        return True
+    return any(_schedule_line(posted, form) in card for form in CLOSE_FORMS)
 
 
 def _caption_previews(card: str) -> int:
@@ -2098,9 +2160,10 @@ class TelegramApprovalBot:
         return message_id, media, self._panel_revisions.get(message_id, 0)
 
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
-        """A text screen must not keep an unrelated cover/audio attachment."""
+        """A text screen must not keep an unrelated cover/audio attachment. No screen names an asset by its file or
+        a host path (asset_names.operator_text, r5 item 6)."""
         from .telegram_pages import panel as paginate
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         current = self._current_panel(message_id)
         with self._dashboard_lock:
             stored = self.db.get_setting("telegram_dashboard_id")
@@ -2171,7 +2234,7 @@ class TelegramApprovalBot:
                 return True
         screen_data = {
             "chat_id": self.chat_id,
-            "text": safe_html_truncate(_MASKER.mask(text), 4000),
+            "text": safe_html_truncate(operator_text(_MASKER.mask(text)), 4000),
             "parse_mode": "HTML",
             "disable_web_page_preview": "true",
             "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}),
@@ -2585,7 +2648,7 @@ class TelegramApprovalBot:
         media_input = {
             "type": "photo",
             "media": media_path_or_file_id if is_file_id else "attach://photo_file",
-            "caption": safe_html_truncate(_MASKER.mask(caption), 1024),
+            "caption": safe_html_truncate(operator_text(_MASKER.mask(caption)), 1024),
             "parse_mode": "HTML",
         }
         data = {
@@ -2956,6 +3019,7 @@ class TelegramApprovalBot:
         return better if fits else card
 
     @staticmethod
+    @names_topic_of("script_payload")   # its photos by their /photos sheet numbers (r5 item 6)
     def _card_text(script_payload: Dict[str, Any], run_id: str, release: Optional[Dict[str, Any]], cap: Optional[int],
                    limit: int = CARD_PAGE_LIMIT, credits: bool = True, extras: bool = False) -> str:
         """The review card at findings cap `cap`. `credits=False`: the card as it was before the credits list
@@ -3044,6 +3108,7 @@ class TelegramApprovalBot:
             if not note_val:
                 return ""
             raw = str(note_val).replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").strip()
+            raw = operator_text(raw)   # a photo by its sheet number, never its file (r5 item 6)
             if ":" in raw:
                 lbl, _, rest = raw.partition(":")
                 # The emoji stays outside the bold, as on every other line of the card ("🛡️ <b>Integrity
@@ -3718,6 +3783,7 @@ class TelegramApprovalBot:
                                                  posted=evidence.posted, run_dir=run_dir)
         return {"blocks": blocks, "posted": posted, "blocked": blocked}
 
+    @names_topic_of("payload")   # its photos by their /photos sheet numbers (r5 item 6)
     def _build_review_rich_blocks(self, run_id: str, payload: dict[str, Any], release: dict[str, Any] | None,
                                   blocked: bool, posted: dict[str, Any] | None = None,
                                   run_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -3807,7 +3873,7 @@ class TelegramApprovalBot:
                  if line.startswith("• ")]
         from .voice_licence import NOT_LICENSED, overclaim_flag, record_licensed
         voice_flag = overclaim_flag(_run_json(run_dir, "voice.json"))   # QF-127: a saved "licensed" the table denies
-        found += [_plain(payload[k]) for k in V2_NOTE_KEYS if payload.get(k) and _plain(payload[k])
+        found += [operator_text(_plain(payload[k])) for k in V2_NOTE_KEYS if payload.get(k) and _plain(payload[k])
                   and not (voice_flag and k == "voice_note")]   # the saved note still says "Commercially Licensed"
         if voice_flag:   # said among the findings, not only in the details row
             found.append(voice_flag)
@@ -4129,7 +4195,7 @@ class TelegramApprovalBot:
                     also = _also_posted(posted, posted.get("copy") or {})
                     full = "\n\n" + listed(ALSO_HEAD, also) + "\n" if also else ""
                 slot = _schedule_line(posted) if isinstance(posted, dict) else ""
-                slot = "" if slot in card_text else slot
+                slot = "" if not slot or slot_shown(card_text, posted) else slot   # never repeated (r5 review F5)
                 # The whole AI-label line when the card had room only for its brief form (QF-65a); the full
                 # card text (CARD_LIST_MORE) already carries it.
                 ai = _ai_label_line(posted)
@@ -4211,6 +4277,16 @@ class TelegramApprovalBot:
         Telegram acknowledged it (QF-220: a 503 was remembered as sent, and the refusal it carried was lost).
         Returns whether Telegram acknowledged this answer."""
         # Telegram shows only the first answer and rejects the rest; each rejected call still costs a round trip.
+        # A toast names an asset as the operator knows it, never a file or a host path (r5 review F4). A name is longer
+        # than its file ("one of the topic's photos" for 26_commons.png), so a toast the naming changed is fitted
+        # again within Telegram's 200 characters (notifications.toast); one it left alone is as its caller fitted it
+        # (r5 re-review N2: a 197-character toast became 208, and Telegram refuses it)
+        masked = _MASKER.mask(str(text or "")) if text else ""
+        named = operator_text(masked) if masked else ""
+        if named != masked:
+            from .notifications import toast as fit_toast
+            named = fit_toast(named)
+        text = named
         acting = _ITEM_ACTION.get()
         if acting is not None and acting["cq"] == cq_id:   # an item's action: one toast once its outcome is known
             acting["toasts"].append(str(text or ""))
@@ -4679,7 +4755,7 @@ class TelegramApprovalBot:
             if record_alert and hasattr(self.db, "record_alert"):
                 self.db.record_alert(text, message_id=None, kind="transient" if transient else "persistent")
             return False
-        text = _MASKER.mask(text)  # error details can carry a credential; the chat never sees one
+        text = operator_text(_MASKER.mask(text))  # error details can carry a credential, or a host path; never shown
         # No message is a dead end: one tap back to the panel, whether or not it carries buttons of its own
         # (a timeout notice or a proposal card had only its actions: 2026-10-25 overhaul).
         buttons = navigation_buttons(buttons) if buttons else [DONE_BUTTON]
@@ -4737,7 +4813,12 @@ class TelegramApprovalBot:
         Needs you. Returns True, never a message
         id: nothing was sent."""
         from . import notifications as notes
-        text = _MASKER.mask(text)
+        from .asset_names import topic_dir_of
+        try:   # a run's notice names its topic's photos by their sheet numbers; any other, no file or path (r5 item 6)
+            topic = topic_dir_of((self.db.get_run(self.db.resolve_run(run)) or {}).get("topic_id")) if run else None
+        except Exception:  # noqa: BLE001 - alerts must not break a run: named without the topic
+            topic = None
+        text = operator_text(_MASKER.mask(text), topic)
         emoji, title, parsed_subject, body = notes.parse(text)
         subject = subject or parsed_subject
         links = notes.links_from(buttons)
@@ -4826,7 +4907,7 @@ class TelegramApprovalBot:
             return None
         self.__dict__.setdefault("_copied", {})[name] = content   # what the new copy shows (adopt_copies)
         text, buttons = content
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         return {"chat_id": self.chat_id, "text": safe_html_truncate(text, 4000), "parse_mode": "HTML",
                 "disable_web_page_preview": "true",
                 "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []})}
@@ -5132,7 +5213,7 @@ class TelegramApprovalBot:
         from . import notifications as notes
         kind, _, target = callback.partition(":")
         after = notes.next_view(self.db, item["id"])   # the next item as drawn, read before this one leaves
-        acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": []}
+        acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": [], "asked": False}
         token = _ITEM_ACTION.set(acting)
         error = None
         try:
@@ -5148,7 +5229,12 @@ class TelegramApprovalBot:
         reason = acting["reason"] or acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or (
             f"it failed ({type(error).__name__}). Try again, or open Details." if error is not None else "")
         now = notes.get(self.db, item["id"]) or item
-        if now.get("state") != notes.OPEN or done:
+        if acting["asked"] and error is None and now.get("state") == notes.OPEN:
+            # It asked first (telegram_ui.ASKS_WHEN_TAPPED: Cancel job of a long or paid job): nothing is answered
+            # yet, so the item stays open, as an opener's does, with no "not done" note (r5, F2-2)
+            notes.set_view(self.db, 1, item["id"], group=group)
+            toast = next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or acting["said"] or "Opened"
+        elif now.get("state") != notes.OPEN or done:
             if now.get("state") == notes.OPEN and not str(item.get("dedupe_key", "")).startswith("cond:"):
                 notes.close(self.db, item["id"], notes.HANDLED)   # a condition resolves itself
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
@@ -5191,6 +5277,14 @@ class TelegramApprovalBot:
         if acting is not None:
             acting["done"] = bool(done)
             acting["reason"] = "" if done else str(reason or "")
+
+    @staticmethod
+    def _item_asked() -> None:
+        """A branch that ran an item's action only asked a question (telegram_ui.ASKS_WHEN_TAPPED): the item stays
+        open until it is answered."""
+        acting = _ITEM_ACTION.get()
+        if acting is not None:
+            acting["asked"] = True
 
     def _item_action_done(self, kind: str, target: str) -> bool:
         """Whether an item's action did what its item asks, read from the recorded state where there is one (a
@@ -5365,7 +5459,7 @@ class TelegramApprovalBot:
                 prog_data = {   # a run's progress is routine: silent (QF-71)
                     "chat_id": self.chat_id,
                     "disable_notification": "true",
-                    "text": text,
+                    "text": operator_text(_MASKER.mask(text)),   # as the edit path draws it (r5 review F4)
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps(markup),
                 }
@@ -5520,7 +5614,7 @@ class TelegramApprovalBot:
                 heal_data = {   # the progress card drawn again: silent, as it was (QF-71)
                     "chat_id": self.chat_id,
                     "disable_notification": "true",
-                    "text": text,
+                    "text": operator_text(_MASKER.mask(text)),   # as the edit path draws it (r5 review F4)
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons)}),
                 }
@@ -6030,7 +6124,7 @@ class TelegramApprovalBot:
                 return True  # a newer content is already shown: this older one is not sent after it
         text, buttons = content
         from .telegram_pages import panel as paginate
-        text, buttons = paginate(self.db, _MASKER.mask(text), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
         markup = {"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}
         data = {
             "chat_id": self.chat_id,
@@ -6227,7 +6321,7 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return False
         try:
-            nudge_data = {"chat_id": self.chat_id, "text": _MASKER.mask(text), "parse_mode": "HTML"}
+            nudge_data = {"chat_id": self.chat_id, "text": operator_text(_MASKER.mask(text)), "parse_mode": "HTML"}
             if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS") and "needs" in config.TELEGRAM_TOPICS:
                 nudge_data["message_thread_id"] = config.TELEGRAM_TOPICS["needs"]
             res = self._api("sendMessage", data=nudge_data)
@@ -6537,7 +6631,7 @@ class TelegramApprovalBot:
         data = {
             "chat_id": self.chat_id,
             "message_id": message_id,
-            "caption": safe_html_truncate(_MASKER.mask(caption), 1024),
+            "caption": safe_html_truncate(operator_text(_MASKER.mask(caption)), 1024),
             "parse_mode": "HTML",
             "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons) if buttons else []}),
         }
@@ -6713,7 +6807,8 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return False
         cached_id = self.db.get_cached_telegram_media(cache_key) if cache_key else None
-        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
+        # fitted by format_payload; an asset named as the operator knows it, as the edit path does (r5 review F4)
+        data = {"chat_id": self.chat_id, "caption": operator_text(_MASKER.mask(caption)), "parse_mode": "HTML"}
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:
@@ -7185,7 +7280,7 @@ class TelegramApprovalBot:
                     self._answer_callback(cq['id'], 'Updated')
                 except ValueError as exc:
                     # The tap was already acknowledged, so the reason goes in the panel where it is seen.
-                    self._answer_callback(cq['id'], str(exc)[:150])
+                    self._answer_callback(cq['id'], operator_text(str(exc))[:150])   # named before it is cut
                     current = wizard.load(chat_id, user_id)
                     if isinstance(exc, TopicSwitch):   # an older wizard button while the choice is open (QF-218)
                         self.show_navigation_panel(msg_id, *upload_switch_screen(exc))
@@ -7248,6 +7343,7 @@ class TelegramApprovalBot:
                     from .telegram_ui import with_nav
                     tap = cq.get('_jobtap') or (self.job_tap(action, target, msg_id) if action in JOB_TAPS else {})
                     if 'ask' in tap:   # U-09: a long or paid job asks first; ← goes to Jobs
+                        self._item_asked()   # from an item: it stays open until Yes, cancel or Keep running (r5)
                         text, buttons = self.job_cancel_question(target, tap['ask'])
                         self.show_navigation_panel(msg_id, text, with_nav(buttons, 'jobs:'), is_media)
                         self._answer_callback(cq['id'], 'Cancel this job?')

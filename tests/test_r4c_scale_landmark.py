@@ -24,6 +24,10 @@ from src.models import QAIssue, QAReport
 
 from tests.test_d16_graphic_repair import _photos, _setup
 
+from omission_ledger import omission_ledger
+
+_AUTOUSE = (omission_ledger,)   # autouse: the omission ledger opens round each test, as make_all opens it
+
 COLOSSI = {"value": 60, "unit": "ft", "dimension": "height", "subject": "Colossi of Memnon", "approximate": False}
 TOWER = {"value": 290, "unit": "ft", "dimension": "height", "subject": "Test tower", "approximate": False}
 FINDING = ("The scale graphic labels the comparison figure as 'Statue of Liberty 305 FEET' while displaying what "

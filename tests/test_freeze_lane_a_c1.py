@@ -169,9 +169,15 @@ def test_the_subject_is_drawn_at_its_signed_size_and_its_other_dimension_stays_s
     # compact 9:16 form the heading states the subject's signed figure once and the block carries no copy of it; the
     # heading is then the label that stands over the subject, clear of the ruler's figures
     # changed pin, r4 fixes C lander D3 (2026-12-19): the compact bar is named over its own figure (nothing named
-    # it, and a legend set under it read as its own): the block's label is back on 9:16, under the bar's name
+    # it, and a legend set under it read as its own): a standing subject's block label is back on 9:16, under the
+    # bar's name (two lines where one meets the landmark); a lying one keeps the round 5b form
     lab = _el(rec, "block_label")
-    if size == TALL:
+    if size == TALL and fact["dimension"] == "length":
+        assert lab is None
+        lab = _el(rec, "figure")
+        signed_figure = f"{'ABOUT ' if fact['approximate'] else ''}{fact['value']:g} {fact['unit'].upper()} "
+        assert lab is not None and lab["text"].startswith(signed_figure), (lab, signed_figure)
+    elif size == TALL:
         assert _el(rec, "subject_name") is not None
     assert lab is not None and lab["box"][3] <= sy0
     for r in rec["rulers"]:

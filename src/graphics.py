@@ -12622,14 +12622,28 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
         if subj_name:
-            nm_w = tracked_width(subj_name, f_nm, 2)
-            nm_cx = min(max(lab_cx, x0 + nm_w / 2), label_x1 - nm_w / 2)
-            nm_pl = plan_text(ground, (nm_cx, base_y - blk_h - 16 - cap_height(f_subj) - SUBJECT_NAME_GAP), subj_name,
-                              f_nm, brand.STONE_LT, "ms", track=2)
             lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
-            if nm_w <= label_x1 - x0 and off_mask(lm0, nm_pl.box) and not any(
-                    LayoutConstraintSolver.boxes_intersect(nm_pl.box, q, SCALE_HEAD_AIR) for q in heads):
-                plates.append(("subject_name", nm_pl))
+            nm_y = base_y - blk_h - 16 - cap_height(f_subj) - SUBJECT_NAME_GAP
+            words = subj_name.split()
+            # one line, else two balanced lines stacked up from the same foot (a longer name met the landmark)
+            forms = [[subj_name]] + sorted(([" ".join(words[:k]), " ".join(words[k:])] for k in range(1, len(words))),
+                                           key=lambda ls: abs(len(ls[0]) - len(ls[1])))[:1]
+            nm_lines: list[tuple[str, Any]] = []
+            for form in forms:
+                step = cap_height(f_nm) + 10
+                lines = []
+                for i, text in enumerate(form):
+                    w_i = tracked_width(text, f_nm, 2)
+                    cx_i = min(max(lab_cx, x0 + w_i / 2), label_x1 - w_i / 2)
+                    lines.append((text, plan_text(ground, (cx_i, nm_y - (len(form) - 1 - i) * step), text,
+                                                  f_nm, brand.STONE_LT, "ms", track=2)))
+                if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
+                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads)
+                       for _t, p in lines):
+                    nm_lines = lines
+                    break
+            if nm_lines:
+                plates += [("subject_name" if i == 0 else f"subject_name{i}", p) for i, (_t, p) in enumerate(nm_lines)]
             else:
                 record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE,
                             "no clear place over its bar, off the landmark and the heading")
@@ -12796,7 +12810,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
               "ref_label": t_bracket + 0.1 if depth else 2.4, "bracket": t_bracket + 0.1,
               "floor_figure": 1.5}.get(name)
         if at is None:
-            at = (0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
+            at = (1.5 if name.startswith("subject_name") else 0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
                   else (t_bracket + 0.2 if depth else 2.5) if name.startswith("ref_note") else SCALE_MEANING_AT)
         return at
     if _TIMING_ONLY.get():   # FX-MOTION round 3: the authoring check's reading record, nothing drawn

@@ -303,7 +303,8 @@ def test_a_measurement_check_failing_is_the_checker_not_the_video():
                             {"name": "media_measurement", "status": "fail"},
                             {"name": "picture_freeze", "status": "fail"}])
     assert "• Picture, Sound, Video file: the check could not measure the video. Regenerate runs it again." in said
-    assert "• Frozen-picture check: in the video itself. Regenerate makes a new render, and it is checked again." in said
+    assert ("• Frozen-picture check: in the video itself. Regenerate makes a new render, and it is checked again."
+            in said)
     assert said.count("in the video itself") == 1
 
 

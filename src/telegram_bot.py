@@ -5302,6 +5302,11 @@ class TelegramApprovalBot:
                     ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked"))
                     if p["id"] == int(target)), None)
                 return bool(post) and post.get("status") == "published"
+            ref = target.partition(":")[0].strip()
+            if kind == "movepost" and ref.isdigit():
+                # Book again on a "Not posted" item (r5 item4): done only once its booking is no longer blocked; a
+                # "⏭ Not booked again" keeps the item open with its reason (r5 integration)
+                return not any(p["id"] == int(ref) for p in self.db.list_scheduled_posts(("blocked",)))
         except Exception as e:  # noqa: BLE001 - not known: the item stays open (never lost)
             log.warning("Could not tell whether the %s action was done: %s", kind, e)
             return False

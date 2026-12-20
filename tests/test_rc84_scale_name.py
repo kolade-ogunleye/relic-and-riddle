@@ -349,13 +349,39 @@ def test_the_pedestals_ruler_carries_a_figure_above_zero(monkeypatch, tmp_path):
     assert " ".join(p.text for p in _lines(st)) == "PEDESTAL OF THE COLOSSI OF MEMNON"
 
 
-def test_a_fine_ruler_is_the_nine_sixteen_drawings_alone():
-    """P3 keeps 16:9 as it was: height_ruler's round steps are unchanged unless `fine` is asked for."""
+def test_a_fine_ruler_is_the_vertical_drawings_alone():
+    """P3 keeps 16:9 as it was: height_ruler's round steps are unchanged unless `fine` is asked for, and only the
+    vertical drawing asks (_render_scale_vertical: the Reel's 9:16 and the carousel's slide drawing, drawing_floor;
+    _render_scale_wide draws 16:9)."""
     assert graphics.height_ruler(4.0 * 3.28084, "M") == [(0.0, "0 M")]
     assert [t for _f, t in graphics.height_ruler(4.0 * 3.28084, "M", fine=True)] == ["0 M", "2", "4"]
     assert [t for _f, t in graphics.height_ruler(7.0, "FT", fine=True)] == ["0 FT", "5"]
     assert [t for _f, t in graphics.height_ruler(1.75 * 3.28084, "M", fine=True)] == ["0 M", "1"]
     assert graphics.height_ruler(305.0, fine=True) == graphics.height_ruler(305.0)
+
+
+def test_the_carousel_drawing_shares_the_fine_ruler_the_ground_line_and_the_bars_figure_row(monkeypatch, tmp_path):
+    """rc84 review (scope): the carousel's slide drawing (render_scale drawing_floor) is laid out by
+    _render_scale_vertical too, so it takes the fine ruler (P3: the pedestal's ruler read "0 M" alone) and the ground
+    line from its zero figure (P2). Its "4 -" stood 3 px under the row of the bar's figure ("4.0 M"), nearer it in
+    height than the figure stands over its bar, and read as one row with it: the axis figure yields, recorded on the
+    sidecar and the ledger, as a tick yields to the bar's name; "2" keeps the ruler's scale."""
+    st = _render(monkeypatch, lambda: graphics.render_scale(dict(PED4M), tmp_path / "s.mp4", 1296, 1100,
+                                                            drawing_floor=graphics.diagram_label_floor(1440)), fps=1)
+    plates = dict(st["plates"])
+    assert plates["block_label"].text.startswith("4.0 M")
+    assert [p.text for p in _rulers(st)] == ["0 M", "2"]
+    yielded = st["record"]["layout"]["axis_yielded"]
+    assert [r["text"] for r in yielded] == ["4"] and "row of the bar's figure" in yielded[0]["reason"]
+    assert any(r.get("omitted") == "the axis figure 4" for r in st["omitted"])
+    lab = plates["block_label"].box
+    assert all(max(p.box[1] - lab[3], lab[1] - p.box[3]) > SEAT for p in _rulers(st))   # no figure on its row
+    zero = next(r for r in st["record"]["rulers"] if r["value"] == 0)
+    z_box = next(p.box for p in _rulers(st) if p.text.startswith("0 "))
+    frame = np.asarray(st["frames"][-1]).astype(int)
+    bone = np.abs(frame - np.array(graphics.brand.BONE)).sum(axis=2) < 60
+    y = round(zero["datum"])
+    assert not bone[y - 3:y + 3, :int(z_box[0])].any()                  # no stub left of "0 M"
 
 
 def test_a_moved_standing_name_is_set_from_one_left_edge_over_its_bar(monkeypatch, tmp_path):

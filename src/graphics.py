@@ -12734,6 +12734,22 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         def tick_box(r: Any) -> Box:       # an axis figure run on to its tick's end (drawn to rule_x + 10)
             return (r.box[0], r.box[1], max(r.box[2], rule_x + 10), r.box[3])
         bar_box = (shaft[0], base_y - blk_h, shaft[1], base_y)
+        lab_pl = next((pl for n_, pl in plates if n_ == "block_label" and not getattr(pl, "empty", False)), None)
+        if lab_pl is not None:
+            # rc84 review (the carousel's 4 m pedestal: "4 -" 3 px under the row of "4.0 M", read as one row): an axis
+            # figure on the row of the bar's figure (nearer it in height than the figure stands over its bar) yields
+            # to it (recorded), as a tick yields to the bar's name and to the landmark's words; never the ruler's
+            # last figure above zero
+            lab_b, seat = lab_pl.box, box_air(lab_pl.box, bar_box)
+            on_row = [r for ft, _at, r in ruler_marks
+                      if ft > 0 and max(0.0, r.box[1] - lab_b[3], lab_b[1] - r.box[3]) <= seat]
+            if on_row and fewest_ticks_form([(None, on_row)], ruler_marks):
+                for pl in on_row:
+                    yield_axis_figure(surface_of("scale", out), pl.text, "it would stand on the row of the bar's "
+                                      "figure", axis_out)
+                plates = [(n_, pl) for n_, pl in plates if not any(pl is g for g in on_row)]
+                rulers[:] = [(yy, pl) for yy, pl in rulers if not any(pl is g for g in on_row)]
+                ruler_marks[:] = [m for m in ruler_marks if not any(m[2] is g for g in on_row)]
         # rc84 review P1: the bar's own words (its figure's label, its name) as blocks, each with its air to the bar;
         # the landmark's words, placed after them, keep more air from each than it has to its bar (clear_n)
         bar_words: list[tuple[Box, float]] = [(pl.box, box_air(pl.box, bar_box)) for n_, pl in plates

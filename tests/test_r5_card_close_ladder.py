@@ -97,6 +97,7 @@ def test_the_close_forms_say_the_same_instant_shorter_each_time(monkeypatch):
     monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
     monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
     now = datetime(2026, 12, 19, 18, 30, tzinfo=UTC)   # booked slot Sat 18:00 ABT; the review closes Sun 00:30 ABT
+    _operator_now(monkeypatch, now)   # the compact form names the slot by its weekday from the operator's today
     _card_text, posted, _payload = _card(now, 900, 10, True)
     whole, zones, operator, compact = (_schedule_line(posted, form).strip() for form in telegram_bot.CLOSE_FORMS)
     assert whole.endswith("review closes</b> Sun 20 Dec 00:30 ABT (01:30 EST audience)")
@@ -162,6 +163,7 @@ def test_a_card_too_full_for_every_other_form_keeps_the_compact_slot_line(monkey
     monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
     monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
     monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
+    _operator_now(monkeypatch, datetime(2026, 12, 19, 18, 30, tzinfo=UTC))   # the compact form reads today
     card, posted, _payload = _card(datetime(2026, 12, 19, 18, 30, tzinfo=UTC), 840, 10, True)
     bare = re.sub(r"🗓 <b>Slot:</b>[^\n]*\n", "", card, count=1)
     bare = re.sub(r"\n📤 <b>Also posted:</b>[^\n]*\n", "", bare, count=1)

@@ -28,6 +28,19 @@ PERSON_FALLBACK_MAX_RATIO = 4
 # comparator plan, after a blind likeness test.
 INACTIVE = frozenset({"R_RUSHMORE_HEAD"})
 
+# r4 fixes C, lander ruling on review G5 (2026-12-19): the likeness question asks whether a drawing reads as what is
+# drawn, never as words no drawing can show (a nationality, "Great"); the person is never asked (D2 gates it by its
+# measured size). A reference without an entry is asked by its label, its bracketed note dropped.
+LIKENESS = {"R_LIBERTY": "the Statue of Liberty", "R_ELIZABETH": "a Gothic clock tower like Big Ben",
+            "R_PYRAMID": "a pyramid", "R_RUSHMORE_HEAD": "the carved heads of Mount Rushmore"}
+
+
+def likeness_name(ref):
+    """What the drawing of `ref` must read as for a viewer, or "" for the person (never asked)."""
+    if ref["id"] == PERSON:
+        return ""
+    return LIKENESS.get(ref["id"]) or re.sub(r"\s*\([^)]*\)", "", str(ref.get("label") or "")).strip()
+
 
 def excluded(scale_fact):
     """The reference ids the scale fact excludes (EXCLUDED), as a set."""

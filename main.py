@@ -4616,14 +4616,16 @@ class PipelineCoordinator:
         bounded by video_qa.SCALE_STILL_TIMEOUT_S, and a timeout or an error leaves the run as it was. Returns the
         recorded rows ([] when nothing changed)."""
         from src import graphic_repair, video_qa
-        from src.reference_facts import selected_reference
+        from src.reference_facts import likeness_name, selected_reference
         still = Path(run_dir) / "graphics" / "graphic_scale.jpg"
         ref = selected_reference(payload.get("scale_fact")) if isinstance(payload.get("scale_fact"), dict) else None
-        if ref is None or not still.is_file():
+        if ref is None or not still.is_file() or not likeness_name(ref):   # the person is never asked (review G5)
             return []
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            job = pool.submit(video_qa.review_scale_still, still, video_qa.scale_line(payload), ref["label"])
+            # in the run's context (review G1): its cost is the run's and stage's, and a free-only guard holds
+            job = pool.submit(contextvars.copy_context().run, video_qa.review_scale_still, still,
+                              video_qa.scale_line(payload), likeness_name(ref))
             report = job.result(timeout=video_qa.SCALE_STILL_TIMEOUT_S)
         except Exception as e:  # noqa: BLE001 - advisory: a timeout or a failure never holds the run
             log.warning("Scale graphic's early check left behind (%s); the video check judges the render.", e)
@@ -4634,7 +4636,7 @@ class PipelineCoordinator:
             return []
         reads_as = " ".join(str(report.comparison_reads_as or "something else").split())
         miss = {"beat": 0, "id": ref["id"], "label": ref["label"],
-                "finding": f"the comparison drawing reads as {reads_as}, not as {video_qa.plain_label(ref['label'])}"}
+                "finding": f"the comparison drawing reads as {reads_as}, not as {likeness_name(ref)}"}
         rows = graphic_repair.exclude_landmarks(
             [miss], payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
         if rows:

@@ -168,17 +168,16 @@ def test_the_subject_is_drawn_at_its_signed_size_and_its_other_dimension_stays_s
     # its label stands over it and clear of the ruler's figures. FX-MOTION round 5b (lander ruling): on the Reel's
     # compact 9:16 form the heading states the subject's signed figure once and the block carries no copy of it; the
     # heading is then the label that stands over the subject, clear of the ruler's figures
-    # changed pin, r4 fixes C lander D3 (2026-12-19): the compact bar is named over its own figure (nothing named
-    # it, and a legend set under it read as its own): a standing subject's block label is back on 9:16, under the
-    # bar's name (two lines where one meets the landmark); a lying one keeps the round 5b form
+    # r4 fixes C, lander D3 and review G2/G7 (2026-12-19): on 9:16 every bar, a length's too, is named by its name
+    # alone (one to three lines), over it
     lab = _el(rec, "block_label")
-    if size == TALL and fact["dimension"] == "length":
+    if size == TALL:
         assert lab is None
+        nm = _el(rec, "subject_name")
+        assert nm is not None and nm["box"][3] <= sy0, nm
         lab = _el(rec, "figure")
         signed_figure = f"{'ABOUT ' if fact['approximate'] else ''}{fact['value']:g} {fact['unit'].upper()} "
         assert lab is not None and lab["text"].startswith(signed_figure), (lab, signed_figure)
-    elif size == TALL:
-        assert _el(rec, "subject_name") is not None
     assert lab is not None and lab["box"][3] <= sy0
     for r in rec["rulers"]:
         rb = r["box"]

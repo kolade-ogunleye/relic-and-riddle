@@ -289,16 +289,17 @@ def plain_label(label: str) -> str:
 def review_scale_still(still: Path, line: str, label: str = "") -> ScaleStillReport | None:
     """The video check's judgement of the scale graphic's still on its own, before the video is rendered (r4 fixes C,
     item 1c): the same prompt, beat tag and 768 px frame as review_render, its findings filtered the same way (designed
-    backdrops, source labels; review F9), plus one direct likeness question on the comparison drawing labelled
-    `label` (review F4: an answer, not a reading of free text). One vision call per scale graphic (about 1.2k tokens
-    in, 0.3k out). None when the checker is unavailable or the call fails."""
+    backdrops, source labels; review F9), plus one direct likeness question: does the comparison drawing read as
+    `label`, what it is drawn as (reference_facts.likeness_name: "a pyramid", never "Great Pyramid"; review F4, G5).
+    One vision call per scale graphic (about 1.2k tokens in, 0.3k out). None when the checker is unavailable or the
+    call fails."""
     if not Path(still).is_file() or not (free_llm.available() if free_llm.enabled() else claude_available()):
         return None
     content: list[dict] = [{"type": "text", "text": beat_prompt(1, {"text": line}, [still])}, image_block(still, 768)]
     if label:
         name = plain_label(label)
         content.append({"type": "text", "text":
-                        f"The scale card's comparison drawing is labelled {name!r}. In comparison_reads_as_label, say "
+                        f"The scale card's comparison drawing is drawn as {name}. In comparison_reads_as_label, say "
                         f"whether a viewer would recognise that drawing as {name} if it had no label; in "
                         "comparison_reads_as, say in a few words what it reads as."})
     content.append({"type": "text", "text": "Report issues by beat number."})

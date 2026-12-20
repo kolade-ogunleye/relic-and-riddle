@@ -15,6 +15,7 @@ are fixed, sourced values (REFERENCES; docs/sources.md).
 import concurrent.futures
 import contextlib
 import dataclasses
+import itertools
 import logging
 import math
 import os
@@ -11363,7 +11364,7 @@ SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 
 # ladder (the hierarchy measure, fig_answer_hierarchy.py, names it).
 SCALE_SUBJECT_FIGURE_PX = 38
 SUBJECT_NAME_GAP = 14          # px from the subject's name (over its bar, 9:16 compact; lander D3) down to its figure
-SUBJECT_NAME_MAX = 28          # characters: a longer subject is not named at its bar (lander D3)
+SUBJECT_NAME_LINES = 3         # a bar's name takes up to three balanced lines (lander D3; review G2)
 SCALE_REFERENT_NOTE_PX = 30   # a landmark's referent note on 9:16 (it was SCALE_RULER_PX - 4 when the ruler was 34)
 SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes rising (a height)
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
@@ -12172,10 +12173,23 @@ def diagram_label_floor(slide_width: int) -> float:
 
 
 def short_subject(fact: Mapping[str, Any]) -> str:
-    """The scale fact's subject as its bar's name (lander D3, r4 fixes C): capitals, without a leading article, when
-    it has SUBJECT_NAME_MAX characters at most; "" otherwise (never cut short)."""
-    name = re.sub(r"^the\s+", "", " ".join(str(fact.get("subject") or "").split()), flags=re.I).upper()
-    return name if 0 < len(name) <= SUBJECT_NAME_MAX else ""
+    """The scale fact's subject as its bar's name (lander D3, r4 fixes C): capitals, without a leading article or a
+    bracketed aside ("Lighthouse of Alexandria (Pharos)" -> "LIGHTHOUSE OF ALEXANDRIA"; review G2); never cut short."""
+    name = re.sub(r"\s*\([^)]*\)", "", " ".join(str(fact.get("subject") or "").split())).strip()
+    return re.sub(r"^the\s+", "", name, flags=re.I).upper()
+
+
+def name_forms(name: str, most: int = SUBJECT_NAME_LINES) -> list[list[str]]:
+    """`name` on one line, then on two, then on three lines, each split at the words that balance its lines best."""
+    words = name.split()
+    forms = [[name]] if name else []
+    for n in range(2, min(most, len(words)) + 1):
+        splits = [list(c) for c in itertools.combinations(range(1, len(words)), n - 1)]
+        if splits:
+            best = min(splits, key=lambda cut: max(len(" ".join(words[a:b])) for a, b in
+                                                    zip([0, *cut], [*cut, len(words)], strict=True)))
+            forms.append([" ".join(words[a:b]) for a, b in zip([0, *best], [*best, len(words)], strict=True)])
+    return forms
 
 
 def slide_legend(ground: Image.Image, name: str, figure: str, f_name: Any, f_fig: Any, x: float, line_y: float,
@@ -12561,10 +12575,10 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         f_subj = subject_figure_font(f_blk, blk_text, label_x1 - x0, 2)   # FIG-09: the subject's step
         # r4 fixes C, lander D3 (2026-12-19): the compact drawing named nothing at the gold bar (its heading states
         # the figure) and set the landmark's legend under it, so it read as "a 60-foot U.S. adult man" (review F1,
-        # F2): the bar carries its short name over its own figure
-        subj_name = short_subject(fact) if compact and not lying else ""
+        # F2): every bar, a length's too, carries its name, alone (review G2, G7: the heading states the figure)
+        subj_name = short_subject(fact) if compact else ""
         f_nm = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
-        name_room = cap_height(f_nm) + SUBJECT_NAME_GAP if subj_name else 0
+        name_room = max(0.0, cap_height(f_nm) - cap_height(f_subj)) if subj_name else 0
         ref_txt_w = tracked_width(landmark_text(ref_label, ref_feet, unit), f_blk, 2)
         c_rule = heading_clear(heads, x0, rule_x, top) + cap_height(f_rule_h) / 2 + 2
 
@@ -12615,26 +12629,26 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # lane A cycle 1: centred over the subject, its ink kept right of the ruler's tick column
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, 2) / 2)
         lab_cx = min(lab_cx, label_x1 - tracked_width(blk_text, f_subj, 2) / 2)
-        if not compact or subj_name or _lead_values(blk_text) != _lead_values(figure):
+        block_figure = not compact or _lead_values(blk_text) != _lead_values(figure)
+        if block_figure:
             # lander ruling (round 5): never two copies of one figure on the compact drawing; the block's figure
-            # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it.
-            # Lander D3 (r4 fixes C, 2026-12-19) overrides it where the bar is named: its name and its figure
+            # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it
+            # (it holds under D3: the bar is named in the figure's place; review G7)
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
         if subj_name:
             lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
-            nm_y = base_y - blk_h - 16 - cap_height(f_subj) - SUBJECT_NAME_GAP
-            words = subj_name.split()
-            # one line, else two balanced lines stacked up from the same foot (a longer name met the landmark)
-            forms = [[subj_name]] + sorted(([" ".join(words[:k]), " ".join(words[k:])] for k in range(1, len(words))),
-                                           key=lambda ls: abs(len(ls[0]) - len(ls[1])))[:1]
+            nm_y = base_y - blk_h - 16 - (cap_height(f_subj) + SUBJECT_NAME_GAP if block_figure else 0)
+            # one line, else two or three balanced lines stacked up from the same foot (a longer name met the
+            # landmark); a standing bar's name is centred over it, a lying one's set from its start (review G2)
             nm_lines: list[tuple[str, Any]] = []
-            for form in forms:
+            for form in name_forms(subj_name):
                 step = cap_height(f_nm) + 10
                 lines = []
                 for i, text in enumerate(form):
                     w_i = tracked_width(text, f_nm, 2)
-                    cx_i = min(max(lab_cx, rule_x + 16 + w_i / 2), label_x1 - w_i / 2)   # right of the ruler's ticks
+                    want = shaft[0] + w_i / 2 if lying else lab_cx
+                    cx_i = min(max(want, rule_x + 16 + w_i / 2), label_x1 - w_i / 2)   # right of the ruler's ticks
                     lines.append((text, plan_text(ground, (cx_i, nm_y - (len(form) - 1 - i) * step), text,
                                                   f_nm, brand.STONE_LT, "ms", track=2)))
                 if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
@@ -12647,7 +12661,11 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 plates += [("subject_name" if i == 0 else f"subject_name{i}", p) for i, (_t, p) in enumerate(nm_lines)]
             else:
                 record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE,
-                            "no clear place over its bar, off the landmark and the heading")
+                            "no clear place over its bar on one, two or three lines, off the landmark, the ruler's "
+                            "figures and the heading")
+        elif compact and fact.get("subject"):
+            record_drop(surface_of("scale", out), f"the subject's name {fact.get('subject')}", SCALE_DROP_RULE,
+                        "nothing of it is left to set once its article and aside are dropped")
         labelled.add("subject")
         # and the landmark's figure at its top, on a hairline tick (round 3), with its referent note ("GROUND TO TORCH
         # TIP", what the figure measures) as ONE block (referent_block; lander, cycle 2): the text face (BC-3) at its
@@ -12748,8 +12766,11 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 labelled.update(("reference", SCALE_NAMED))
     if compact:   # R4-1: the axis figures yield to the landmark's words
         lm_boxes = [pl.box for n_, pl in plates if n_.startswith(("ref_label", "ref_note", "ref_name"))]
-        gone = [pl for n_, pl in plates if n_.startswith("ruler")
-                and any(LayoutConstraintSolver.boxes_intersect(pl.box, b, 6) for b in lm_boxes)]
+        # review G8: a figure with its tick (drawn to shaft[0] - 3 on a depth, rule_x + 10 on a height), kept
+        # SCALE_TEXT_GAP clear of the landmark's words ("300 -" ran into "ELIZABETH TOWER": only its figure was clear)
+        tick_x1 = shaft[0] - 3 if depth else rule_x + 10
+        gone = [pl for n_, pl in plates if n_.startswith("ruler") and any(LayoutConstraintSolver.boxes_intersect(
+            (pl.box[0], pl.box[1], max(pl.box[2], tick_x1), pl.box[3]), b, SCALE_TEXT_GAP) for b in lm_boxes)]
         for pl in gone:
             yield_axis_figure(surface_of("scale", out), pl.text, "it would stand on the landmark's label", axis_out)
         if gone:

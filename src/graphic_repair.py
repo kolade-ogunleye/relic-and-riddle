@@ -337,11 +337,14 @@ LANDMARK_WORDS = {"liberty": ("statue of liberty", "liberty"), "elizabeth": ("el
 # Review F4: a finding acts only where it says the drawing reads as something else or carries the wrong label, never
 # on a cut-off, a placement or a narration mismatch ("The graphic compares the mine's depth to the Great Pyramid's
 # height, but the narration discusses ...", Wieliczka beat 6, dev run 1792974672)
+# Review G4: only cues that say what the drawing reads as; weak words ("stylized", "generic", "incorrect", "rather
+# than", "does not show") are not cues, and a "labelled as" counts only when a landmark's name follows it (LABEL_CUE)
 MISREAD_CUES = re.compile(
-    r"\b(looks? (?:more )?like|resembl\w*|reads? as|read as|instead of|rather than|mislabel\w*|incorrect\w*"
-    r"|(?:does not|doesn't|do not|not) (?:look|read|resemble|match|depict|show|recogni[sz]e)\w*|not recogni[sz]able"
-    r"|(?:while|but) (?:display|show|depict|draw)\w*|labell?ed as|labels? (?:\w+ ){0,3}as|stylized|stylised"
-    r"|unrecogni[sz]able|generic|moai|mannequin|idol)\b")
+    r"\b(looks? (?:more )?like|resembl\w*|reads? as|read as|instead of|mislabel\w*"
+    r"|(?:does not|doesn't|do not|not) (?:look|read|resemble|depict|recogni[sz]e)\w*|not recogni[sz]able"
+    r"|(?:while|but) (?:display|show|depict|draw)\w*|unrecogni[sz]able|not the landmark|moai|mannequin|idol)\b")
+LABEL_CUE = re.compile(r"\b(labell?ed as|labels? (?:\w+ ){0,3}as)\b")
+CUE_REACH = 60          # characters either side of a cue that its landmark (or the comparison drawing) is named in
 SCALE_WORDS = re.compile(r"\b(comparison|reference|landmark|scale)\s+(figure|drawing|object|landmark|silhouette|head"
                          r"|illustration|image)s?\b")
 
@@ -376,11 +379,19 @@ def names_landmark(text: str, names: Sequence[str]) -> bool:
 
 def misread_finding(finding: str, severity: str, names: Sequence[str]) -> bool:
     """A major or critical finding that says the scale graphic's comparison drawing reads as something other than its
-    label (MISREAD_CUES), naming that landmark (names_landmark) or the comparison drawing itself (SCALE_WORDS)."""
+    label: a cue (MISREAD_CUES; LABEL_CUE only when that landmark's name follows it) with that landmark named
+    (names_landmark) or the comparison drawing itself (SCALE_WORDS) within CUE_REACH of it, in the same sentence or
+    clause (review G4: a cue in one clause and the landmark in another is not a misread)."""
     if str(severity or "").lower() not in ("major", "critical"):
         return False
-    low = str(finding or "").lower()
-    return bool(MISREAD_CUES.search(low)) and (names_landmark(low, names) or bool(SCALE_WORDS.search(low)))
+    for clause in re.split(r"[.;!?:]\s|[.;!?]$", str(finding or "").lower()):
+        for cue in MISREAD_CUES.finditer(clause):
+            near = clause[max(0, cue.start() - CUE_REACH):cue.end() + CUE_REACH]
+            if names_landmark(near, names) or SCALE_WORDS.search(near):
+                return True
+        if any(names_landmark(clause[cue.end():cue.end() + CUE_REACH], names) for cue in LABEL_CUE.finditer(clause)):
+            return True
+    return False
 
 
 def misread_landmarks(found: Sequence[Flag], scale_fact: dict[str, Any] | None) -> list[dict[str, Any]]:

@@ -16,6 +16,7 @@ are the landmark it is drawn against.
 """
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from src import graphic_repair, reference_facts
@@ -159,6 +160,28 @@ def test_rushmore_is_out_of_use_and_the_person_stands_in_only_where_it_reads():
     assert "R_RUSHMORE_HEAD" in getattr(reference_facts, "INACTIVE", ())      # kept, never selected
 
 
+NOT_MISREADS = (   # review G4's false-positive probes, each a major finding on the scale graphic
+    ("liberty", "The Statue of Liberty silhouette is stylized but clearly recognisable; the subject bar lacks a name."),
+    ("pyramid", "The narration line is generic and never mentions the Great Pyramid shown on screen."),
+    ("liberty", "The figure for the Statue of Liberty is incorrect: 305 ft includes the pedestal, the narration says "
+                "151 ft."),
+    ("liberty", "The subject bar is labelled as 'ABOUT 290 FEET' but the narration says 300 feet; the Statue of "
+                "Liberty is fine"),
+    ("person", "The subject bar does not show a human scale at all; the U.S. adult man is far too small to read."),
+    ("person", "The beat shows a man-made tower rather than the temple named in the narration."),
+)
+
+
+@pytest.mark.parametrize(("kind", "finding"), NOT_MISREADS)
+def test_a_cue_and_a_landmark_in_different_clauses_or_a_weak_word_is_not_a_misread(kind, finding):
+    """Review G4: the matcher acts only where a cue that says what the drawing reads as and the landmark (or the
+    comparison drawing) stand together in one clause; "stylized", "generic", "incorrect", "rather than" and "does not
+    show" are not cues, and "labelled as" counts only with a landmark's name after it."""
+    assert not graphic_repair.misread_finding(finding, "major", graphic_repair.LANDMARK_WORDS[kind])
+    assert graphic_repair.misread_finding("Labelled as Big Ben but shows a church spire.", "major",
+                                          graphic_repair.LANDMARK_WORDS["elizabeth"])
+
+
 def test_only_a_finding_that_says_the_drawn_landmark_reads_as_something_else_excludes_it(tmp_path):
     clip = tmp_path / "graphic_scale.mp4"
     clip.write_bytes(b"x")
@@ -260,9 +283,9 @@ def test_the_scale_still_is_asked_whether_its_landmark_reads_and_a_misread_one_i
     monkeypatch.setattr(video_qa, "review_scale_still", judge)
     coord, redrawn = _coordinator(monkeypatch, payload, still)
     rows = coord._early_scale_check(payload, {}, tmp_path, None, {}, None)
-    assert asked == [("graphic_scale.jpg", "It stood about 290 feet tall.", "Statue of Liberty (total)")]
+    assert asked == [("graphic_scale.jpg", "It stood about 290 feet tall.", "the Statue of Liberty")]   # its kind
     assert payload["scale_fact"]["excluded_references"] == ["R_LIBERTY"] and redrawn == ["R_ELIZABETH"]
-    assert rows[0]["finding"] == "the comparison drawing reads as a street lamp, not as Statue of Liberty"
+    assert rows[0]["finding"] == "the comparison drawing reads as a street lamp, not as the Statue of Liberty"
     assert payload["self_healing_actions"][-1] == {"attempt": 0, "before_render": True, "landmark_excluded": rows}
     assert [r["id"] for r in graphic_repair.recorded_exclusions(tmp_path)] == ["R_LIBERTY"]
     # a drawing that reads as its label, or a report with only free-text findings, changes nothing
@@ -273,6 +296,21 @@ def test_the_scale_still_is_asked_whether_its_landmark_reads_and_a_misread_one_i
         coord, redrawn = _coordinator(monkeypatch, clean, still)
         assert coord._early_scale_check(clean, {}, tmp_path / "x", None, {}, None) == [] and not redrawn
         assert "excluded_references" not in clean["scale_fact"]
+
+
+def test_the_likeness_question_names_what_is_drawn_and_never_asks_about_the_person(monkeypatch, tmp_path):
+    """Review G5 (lander ruling): the question asks whether a drawing reads as what is drawn ("a pyramid", never
+    "Great Pyramid", whose word no drawing shows); the person is never asked, D2 gating it by its measured size."""
+    from src import video_qa
+    still = _still(tmp_path)
+    asked = []
+    monkeypatch.setattr(video_qa, "review_scale_still", lambda path, line, label="": asked.append(label))
+    for value, want in ((500, ["a pyramid"]), (20, [])):
+        asked.clear()
+        payload = {"scale_fact": {**TOWER, "value": value}, "narration_script": " ".join(LINES)}
+        coord, _redrawn = _coordinator(monkeypatch, payload, still)
+        assert coord._early_scale_check(payload, {}, tmp_path, None, {}, None) == []
+        assert asked == want, (value, asked)
 
 
 def test_the_early_check_never_holds_the_run(monkeypatch, tmp_path):
@@ -289,6 +327,22 @@ def test_the_early_check_never_holds_the_run(monkeypatch, tmp_path):
         t0 = time.perf_counter()
         assert coord._early_scale_check(payload, {}, tmp_path, None, {}, None) == []
         assert time.perf_counter() - t0 < 2 and not redrawn and "excluded_references" not in payload["scale_fact"]
+
+
+def test_the_early_check_runs_in_the_runs_context(monkeypatch, tmp_path):
+    """Review G1: the early check's call runs on its own thread in the run's context, so its cost is the run's and
+    its stage's, and a caller's free-only guard holds (a bare submit saw no run, no stage and no guard)."""
+    from src import free_llm, run_cost, video_qa
+    still = _still(tmp_path)
+    seen = []
+    monkeypatch.setattr(video_qa, "review_scale_still", lambda *a: seen.append(
+        (run_cost.current_run_id(), run_cost.current_stage(), free_llm.paid_fallback_allowed())) or None)
+    payload = {"scale_fact": dict(TOWER), "narration_script": " ".join(LINES)}
+    coord, _redrawn = _coordinator(monkeypatch, payload, still)
+    monkeypatch.setattr(free_llm, "ALLOW_PAID_FALLBACK", True)
+    with run_cost.run_context("run_probe_1"), run_cost.stage_context("media"), free_llm.free_only():
+        assert coord._early_scale_check(payload, {}, tmp_path, None, {}, None) == []
+    assert seen == [("run_probe_1", "media", False)]
 
 
 def test_the_early_check_drops_source_label_findings_as_the_video_check_does(monkeypatch, tmp_path):
@@ -349,16 +403,56 @@ def test_a_regenerate_that_keeps_the_script_keeps_the_landmark_excluded(monkeypa
 
 def test_on_9x16_the_bar_is_named_and_each_legend_stands_under_its_own_figure(monkeypatch, tmp_path):
     """Lander D3 (review F1, F2): the compact 9:16 drawing named nothing at the gold bar and set the landmark's legend
-    under it ("U.S. ADULT MAN" under a 60 ft bar read as a 60-foot man). The bar carries its short name over its
-    figure; the landmark's legend stands under the landmark, right of the bar."""
+    under it ("U.S. ADULT MAN" under a 60 ft bar read as a 60-foot man). The bar carries its name, alone (review G7:
+    the heading states its figure), over it; the landmark's legend stands under the landmark, right of the bar."""
+    import numpy as np
     from src import graphics
     from tests.test_r4_graphics_2026_11_02 import _render
     fact = dict(COLOSSI, value=20, subject="The Colossi of Memnon")
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
     rows = dict(st["plates"])
     assert rows.get("subject_name") is not None and rows["subject_name"].text == "COLOSSI OF MEMNON"
-    bar = rows["block_label"].box
-    assert rows["subject_name"].box[3] < bar[1]                                       # the name over its figure
+    assert "block_label" not in rows
+    frame = np.asarray(st["frames"][-1]).astype(int)
+    band = frame[int(frame.shape[0] * 0.3):int(frame.shape[0] * 0.48)]   # under the heading, over the ground
+    ys, xs = np.nonzero(np.abs(band - np.array(graphics.brand.GOLD)).sum(axis=2) < 40)
+    bar = (xs.min(), ys.min() + int(frame.shape[0] * 0.3), xs.max())                  # the gold bar: left, top, right
+    name = rows["subject_name"].box
+    assert name[3] < bar[1] and name[0] < bar[2] and name[2] > bar[0]                 # the name over its bar
     legend = [p for n, p in st["plates"] if n.startswith("ref_name")]
     assert legend and "ADULT MAN" in " ".join(p.text for p in legend)
     assert min(p.box[0] for p in legend) > bar[2] - 10                                # not under the bar
+
+
+@pytest.mark.parametrize(("fact", "name"), [
+    ({"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True},
+     "UNFINISHED OBELISK"),
+    ({"value": 330, "unit": "ft", "dimension": "height", "subject": "Lighthouse of Alexandria (Pharos)",
+      "approximate": True}, "LIGHTHOUSE OF ALEXANDRIA")], ids=["aswan-length", "pharos-long-name"])
+def test_every_9x16_bar_is_named_a_lengths_and_a_long_names_too(monkeypatch, tmp_path, fact, name):
+    """Review G2 (lander ruling: every bar is named, lengths included): a lying bar was never named and a name over
+    28 characters was dropped without a record ("Lighthouse of Alexandria (Pharos)"). The name drops its bracketed
+    aside and takes one to three lines; only where no form fits is it recorded."""
+    from src import graphics
+    from tests.test_r4_graphics_2026_11_02 import _render
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    lines = [p.text for n, p in st["plates"] if n.startswith("subject_name")]
+    assert " ".join(lines) == name and "block_label" not in dict(st["plates"]), (lines, st["omitted"])
+
+
+def test_an_axis_figure_and_its_tick_keep_clear_of_the_landmarks_words(monkeypatch, tmp_path):
+    """Review G8: with Liberty excluded, Kailasa (107 ft) is drawn against Elizabeth Tower, and the axis "300" kept
+    its own box 6 px clear of the legend while its tick ran into "ELIZABETH TOWER". A figure and its tick (ruler
+    figures stand 14 px left of the tick, which runs 24 px past them) keep SCALE_TEXT_GAP from the landmark's words."""
+    from src import graphics
+    from tests.test_r4_graphics_2026_11_02 import _render
+    fact = {"value": 107, "unit": "ft", "dimension": "height", "subject": "Kailasa Temple", "approximate": True,
+            "excluded_references": ["R_LIBERTY"]}
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    words = [p.box for n, p in st["plates"] if n.startswith(("ref_label", "ref_note", "ref_name"))]
+    assert words and any("ELIZABETH" in p.text for n, p in st["plates"] if n.startswith(("ref_", "ref")))
+    for n, p in st["plates"]:
+        if n.startswith("ruler"):
+            reach = (p.box[0], p.box[1], p.box[2] + 24, p.box[3])
+            clear = graphics.LayoutConstraintSolver.boxes_intersect
+            assert not any(clear(reach, b, graphics.SCALE_TEXT_GAP) for b in words), (p.text, p.box, words)

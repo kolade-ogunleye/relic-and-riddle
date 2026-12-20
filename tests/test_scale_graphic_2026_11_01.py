@@ -30,8 +30,9 @@ def test_scale_says_what_the_comparison_means(tmp_path: Path, monkeypatch, fact,
     # meaning; the 9:16 Reel's compact form leaves the sentence to the narration and labels the landmark instead
     wide = _record(graphics.render_scale(fact, tmp_path / "scale_wide.mp4", width=1920, height=1080))
     wide_texts = {e["name"]: e["text"] for e in wide["elements"]}
-    # freeze lane A cycle 3: a 32 m subject now compares with the nearer sourced landmark (the 60 ft Rushmore head),
-    # whose sentence goes on after the subject's figure: the subject and its signed figure still lead it
+    # freeze lane A cycle 3: a 32 m subject compares with the nearer sourced landmark (the Statue of Liberty since
+    # r4 lander D1 took the Rushmore head out of use), whose sentence goes on after the subject's figure: the subject
+    # and its signed figure still lead it
     said = " ".join(t for n, t in sorted(wide_texts.items()) if n.startswith("meaning"))   # its rows, in order
     assert said.startswith(first.rstrip(".,")), said
     out = graphics.render_scale(fact, tmp_path / "scale.mp4")

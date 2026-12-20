@@ -14,6 +14,7 @@ and Elizabeth Tower (316 ft).
 The stage is the real render loop offline (tests/test_d16_graphic_repair._setup), with a scale graphic whose bytes
 are the landmark it is drawn against.
 """
+import json
 from pathlib import Path
 
 import pytest
@@ -456,3 +457,52 @@ def test_an_axis_figure_and_its_tick_keep_clear_of_the_landmarks_words(monkeypat
             reach = (p.box[0], p.box[1], p.box[2] + 24, p.box[3])
             clear = graphics.LayoutConstraintSolver.boxes_intersect
             assert not any(clear(reach, b, graphics.SCALE_TEXT_GAP) for b in words), (p.text, p.box, words)
+
+
+def _gap(a, b) -> float:
+    """The clear air between two boxes: the larger of their horizontal and vertical separations (0 where they touch)."""
+    return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+
+
+@pytest.mark.parametrize(("fact", "narration", "name"), [
+    ({"value": 330, "unit": "ft", "dimension": "height", "subject": "Lighthouse of Alexandria (Pharos)",
+      "approximate": True}, "The Lighthouse of Alexandria rose about 330 feet.", "LIGHTHOUSE OF ALEXANDRIA"),
+    ({"value": 178.0, "unit": "ft", "dimension": "height", "subject": "Mausoleum of Mohammed Adil Shah",
+      "approximate": True}, "The interior hall forms a single chamber measuring roughly 135.5 feet (41.3 meters) "
+     "across and 178 feet (54 meters) in height from the floor to the dome's apex.",
+     "MAUSOLEUM OF MOHAMMED ADIL SHAH")],
+    ids=["pharos-330ft", "gol-gumbaz-178ft"])
+def test_a_bars_name_keeps_clear_of_every_axis_tick_and_figure(monkeypatch, tmp_path, fact, narration, name):
+    """Review H1 (r5): the name sat about 8 px from an axis tick's dash, so it read as the tick's value ("400 -
+    LIGHTHOUSE OF ALEXANDRIA" over a 330 ft bar, "200 - OF MOHAMMED" over 178 ft). Every axis figure, its box run on
+    to the tick's end (rule_x + 10; figures stand 14 px left of the tick, which runs 24 px past them), keeps
+    SCALE_TEXT_GAP from every line of the name; the name is drawn whole, never dropped for a tick."""
+    from src import graphics
+    from tests.test_r4_graphics_2026_11_02 import _render
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
+                                                            narration=narration), fps=1)
+    lines = [p for n, p in st["plates"] if n.startswith("subject_name")]
+    assert " ".join(p.text for p in lines) == name, ([p.text for p in lines], st["omitted"])
+    rulers = [p for n, p in st["plates"] if n.startswith("ruler")]
+    assert len(rulers) >= 2
+    tick_end = max(p.box[2] for p in rulers) + 24
+    gaps = [(_gap(ln.box, (r.box[0], r.box[1], max(r.box[2], tick_end), r.box[3])), r.text, ln.text)
+            for ln in lines for r in rulers]
+    assert min(gaps)[0] >= graphics.SCALE_TEXT_GAP, sorted(gaps)[:3]
+
+
+def test_a_two_or_three_line_name_over_the_taller_bar_is_drawn(monkeypatch, tmp_path):
+    """Review H2 (r5): the layout reserved one name line over the bar, so a name needing two or three lines over a
+    subject taller than its comparison always dropped (the Colossi's 4 m pedestal against the person). The room over
+    the bar is the name's own stack."""
+    from src import graphics
+    from tests.test_r4_graphics_2026_11_02 import _render
+    fact = {"value": 4.0, "unit": "m", "dimension": "height", "subject": "pedestal of the Colossi of Memnon",
+            "approximate": False}
+    narration = ("Reaching a total height of 18 meters including their 4-meter pedestals, each colossus weighs an "
+                 "estimated 720 tons.")
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
+                                                            narration=narration), fps=1)
+    lines = [p.text for n, p in st["plates"] if n.startswith("subject_name")]
+    assert " ".join(lines) == "PEDESTAL OF THE COLOSSI OF MEMNON", (lines, st["omitted"])
+    assert not [r for r in st["omitted"] if "subject's name" in json.dumps(r, default=str)]

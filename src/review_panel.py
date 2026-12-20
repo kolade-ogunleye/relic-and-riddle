@@ -635,6 +635,13 @@ class ReviewPanel:
         notice = f"\n<i>{_e(view['notice'])}</i>" if view.get("notice") else ""
         if face in ("reject", "regen"):
             return self._reason_face(view, index, total, key, title, payload)
+        if face == "limit":
+            # rc86 A1: Regenerate at the limit opens no reason step (the worker would make nothing): the face says
+            # so, the review stays open and undecided, and the way back is its Summary
+            from .control import NO_MORE_VERSIONS, no_more_versions_words
+            text = (f"{self._head(index, total, 'sum')}\n{title}\n\n🔄 <b>{NO_MORE_VERSIONS}</b>\n"
+                    f"{no_more_versions_words()}")
+            return text, [[{"text": "← Back to the review", "callback_data": f"rvt:{key}:sum"}]], None
         if face == "noted":
             labels = reason_labels()
             regen = view.get("decision") == "regenerate"
@@ -1591,6 +1598,8 @@ class ReviewPanel:
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
+            if self._no_more_versions(view, run_id, decision):   # rc86 A1: typed, as tapped
+                return True
             if not self._decide(view, message_id, decision, f"telegram:{prompt['user']}"):
                 self._toast_into(view, "This review is no longer waiting for a decision.")
                 return True
@@ -1636,6 +1645,19 @@ class ReviewPanel:
             current.update(notice=self.REFUSED, resend=[current.get("run"), current.get("revision")])
             self.draw(view=current)
         return self.REFUSED
+
+    def _no_more_versions(self, view: dict[str, Any], run_id: str, wanted: str = "regenerate") -> str | None:
+        """rc86 A1: a Regenerate on a video that has had every new version it may have is refused before anything
+        is decided: the face says so (it goes back to the Summary by its button, or by itself like a reason step),
+        the review stays open and nothing is queued. Returns the toast, or None when a new version can be made."""
+        from .control import NO_MORE_VERSIONS, regeneration_limit_reached
+        if wanted != "regenerate" or not regeneration_limit_reached(self.db, run_id):
+            return None
+        self._disarm()
+        view.update(run=run_id, tab="sum", face="limit", face_until=self.clock() + REASON_SECONDS, input=None,
+                    notice=None, opened=self.clock())
+        self.draw(view=view, media=view.get("media") == "photo")
+        return NO_MORE_VERSIONS
 
     def _toast_into(self, view: dict[str, Any], words: str) -> None:
         view.update(face=None, input=None, notice=words)
@@ -1816,7 +1838,7 @@ class ReviewPanel:
             return
         view = self.view()
         changed = False
-        if view.get("face") in ("reject", "regen") and now >= float(view.get("face_until") or 0):
+        if view.get("face") in ("reject", "regen", "limit") and now >= float(view.get("face_until") or 0):
             view.update(face=None)
             changed = True
         if view.get("face") == "carwait" and view.get("drawn_by") not in (None, self._process()):
@@ -1956,6 +1978,8 @@ class ReviewPanel:
                     self.draw(view=view, media=True)
                 else:
                     answer = self._refused_decision(view)
+            elif action == "rvg" and (refused := self._no_more_versions(view, run_id)):
+                answer = refused
             elif action in ("rvr", "rvg"):
                 view.update(run=run_id, tab="sum", face="reject" if action == "rvr" else "regen",
                             face_until=self.clock() + REASON_SECONDS, prompt=secrets.token_urlsafe(6),
@@ -1975,6 +1999,8 @@ class ReviewPanel:
                     answer = "Tap Reject or Regenerate first."
                 elif arg not in reason_labels():
                     answer = "That reason is no longer offered."
+                elif refused := self._no_more_versions(view, run_id, wanted):   # a reason step drawn before the limit
+                    answer = refused
                 elif arg == "other":
                     view.update(face="words", decision=wanted, notice=None)
                     self._arm(view, str(sender["id"]), INPUT_SECONDS)
@@ -1995,6 +2021,8 @@ class ReviewPanel:
             elif action == "rvn":
                 if view.get("face") != "regen":
                     answer = "Tap Regenerate first."
+                elif refused := self._no_more_versions(view, run_id):
+                    answer = refused
                 elif self._decide(view, message_id, "regenerate", by):
                     decision = "regenerate"
                     self._after_decision(run_id, "regenerate")

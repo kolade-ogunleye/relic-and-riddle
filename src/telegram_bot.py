@@ -4536,6 +4536,12 @@ class TelegramApprovalBot:
                 from .review_evidence import MADE_BEFORE_HOLD
                 self._refuse_on_card(cq, run_id, hold + ("" if hold == MADE_BEFORE_HOLD else ". Resend it for review."))
                 return None
+        if decision == "regenerate":
+            # rc86 A1: refused before it is decided, as on the review panel: the card keeps its buttons
+            from .control import NO_MORE_VERSIONS, no_more_versions_words, regeneration_limit_reached
+            if regeneration_limit_reached(self.db, run_id):
+                self._answer_callback(cq["id"], f"{NO_MORE_VERSIONS}. " + no_more_versions_words().replace("\n", " "))
+                return None
         applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:
             existing = (self.db.get_approval(run_id) or {}).get("decision", "unknown")

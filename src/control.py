@@ -823,6 +823,32 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     return out
 
 
+MAX_REGENERATIONS = 2             # the new versions one video may have (a chain of Regenerates)
+REGENERATIONS_PREFIX = "regenerations:"   # settings row: a run's place in its chain (written by main.run_cycle)
+NO_MORE_VERSIONS = "No more new versions"
+
+
+def regenerations_of(db: PipelineDatabase, run_id: str | None) -> int:
+    """How many new versions came before `run_id` in its chain: 0 for a first render."""
+    try:
+        return int(db.get_setting(REGENERATIONS_PREFIX + str(run_id)) or 0) if run_id else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def regeneration_limit_reached(db: PipelineDatabase, run_id: str | None) -> bool:
+    """Whether `run_id` is the last new version its video may have: a Regenerate decided on it makes nothing (the
+    worker refuses the next one), so every place that records that decision refuses it first (rc86 A1: production,
+    20 Dec, a review at the limit was consumed with "New version started")."""
+    return regenerations_of(db, run_id) >= MAX_REGENERATIONS
+
+
+def no_more_versions_words() -> str:
+    """Why Regenerate is refused at the limit and what still works, in the review's own words."""
+    return (f"This video has had {MAX_REGENERATIONS}, the most allowed.\n"
+            "Approve it, edit its text, or reject it.")
+
+
 REGEN_STARTING_PREFIX = "regen_starting:"   # settings row: a regeneration's worker is starting it (epoch seconds)
 REGEN_TAP_GRACE_SECONDS = 180    # from the tap to the worker's own start record: the worker is launched, then imports
 REGEN_STARTING_SECONDS = 15 * 60  # a start record this old is a worker that died: the item is said after all

@@ -59,6 +59,8 @@ from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, 
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
+from src.control import regeneration_limit_reached
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
@@ -80,7 +82,6 @@ def fact_sheet_path(topic_id: str) -> Path:
     from src.fact_sheet import chosen
     return chosen(pipeline_config.DATA_DIR / "fact_sheets" / f"{topic_id}.json")
 
-MAX_REGENERATIONS = 2
 # Ends of a run that are outcomes, not failures (the run command exits 0 for these).
 class PreflightRefused(SystemExit):
     """P-02: the pre-flight refused the run (its Needs-you item, keyed "preflight", already says why). A SystemExit, as
@@ -707,6 +708,9 @@ class PipelineCoordinator:
                         self._operator_feedback = None
             log.warning("Regeneration limit reached for '%s'.", tid)
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
+            # rc86 A1: said, never a topic set aside in silence (the review refuses a Regenerate at the limit first)
+            _notice(self, regeneration_limit_notice(self.db, run_id), section="needs", key=f"regen-limit:{run_id}",
+                    run=run_id)
 
         if content_format == "dual":
             log.info("Dual-format requested; producing child 16:9 widescreen documentary...")
@@ -9282,6 +9286,18 @@ def _begin_audit(db, run_id: str) -> None:
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
 
 
+def regeneration_limit_notice(db, run_id: str) -> str:
+    """What is said when a new version of `run_id` is refused because its video has had them all, and the fresh start
+    that works for its topic as it stands (set aside, or still in the queue)."""
+    from src.db import SET_ASIDE_STATUSES
+    topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
+    then = ("Its topic is set aside: restore it from Queue › Restorable for a fresh start."
+            if topic.get("status") in SET_ASIDE_STATUSES else
+            "Render the topic again from the queue for a fresh start.")
+    return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
+            f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. {then}")
+
+
 @contextlib.contextmanager
 def regeneration_starting(db, run_id: str):
     """The start record of a regeneration of `run_id` (control.REGEN_STARTING_PREFIX), from before it waits for the
@@ -9740,10 +9756,10 @@ def main(argv=None) -> int:
                 # regeneration counted as the first: 2026-10-23 audit).
                 regenerations = int(coordinator.db.get_setting("regenerations:" + previous) or 0) + 1
                 if regenerations > MAX_REGENERATIONS:
-                    coordinator.telegram_bot.notify(
-                        f"🔁 <b>Regeneration limit reached</b> ({MAX_REGENERATIONS}) for {html.escape(coordinator.db.run_label(previous))}. "
-                        "Nothing new was made; Render the topic again from the queue for a fresh start.",
-                        group="runs")
+                    # rc86 A1: a Needs-you item (it rings): as an Info line nothing said the new version never came
+                    notifications.say(
+                        coordinator.telegram_bot.notify, regeneration_limit_notice(coordinator.db, previous),
+                        group="needs", section="needs", key=f"regen-limit:{previous}", run=previous)
                     _write_result(getattr(args, "result_file", None), {"status": "regeneration_limit"})
                     return 0
             # A topic named without a regeneration or reused work is a Render of that topic (QF-173)
@@ -10879,6 +10895,11 @@ def main(argv=None) -> int:
         elif args.review_action in ("approve", "reject", "regenerate"):
             decision = {"approve": "approved", "reject": "rejected", "regenerate": "regenerate"}[args.review_action]
             appr = db.get_approval(args.run_id) or {}
+            if decision == "regenerate" and regeneration_limit_reached(db, args.run_id):
+                # rc86 A1: refused here as on the review panel: the worker would make nothing
+                print(f"Refusing: {args.run_id} has had {MAX_REGENERATIONS} new versions, the most allowed. "
+                      "The review stays open: approve, edit or reject it.")
+                return 1
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None
             if stale:

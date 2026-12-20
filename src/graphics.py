@@ -12655,19 +12655,21 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
 
             def name_lines(form: list[str], clear_ticks: bool) -> list[tuple[str, Any]] | None:
                 step = cap_height(f_nm) + 10
-                lines = []
-                for i, text in enumerate(form):
-                    w_i = tracked_width(text, f_nm, 2)
-                    want = shaft[0] + w_i / 2 if lying else lab_cx
-                    y_i = nm_y - (len(form) - 1 - i) * step
-                    p = None
-                    # right of the ruler's ticks; a line that meets one moves on, SCALE_TEXT_GAP past the tick column
-                    for left in (rule_x + 16, rule_x + 10 + SCALE_TEXT_GAP + 1):
-                        cx_i = min(max(want, left + w_i / 2), label_x1 - w_i / 2)
-                        p = plan_text(ground, (cx_i, y_i), text, f_nm, brand.STONE_LT, "ms", track=2)
-                        if not (clear_ticks and tick_meets(p.box)):
-                            break
-                    lines.append((text, p))
+                ws = [tracked_width(text, f_nm, 2) for text in form]
+                wants = [shaft[0] + w_i / 2 if lying else lab_cx for w_i in ws]
+
+                def set_at(left: float, shift: float) -> list[tuple[str, Any]]:
+                    return [(text, plan_text(ground, (min(max(want + shift, left + w_i / 2), label_x1 - w_i / 2),
+                                                      nm_y - (len(form) - 1 - i) * step), text, f_nm, brand.STONE_LT,
+                                             "ms", track=2))
+                            for i, (text, w_i, want) in enumerate(zip(form, ws, wants, strict=True))]
+                # right of the ruler's ticks; a form that meets one moves right as a block (its lines keep their
+                # alignment), SCALE_TEXT_GAP past the tick column
+                lines = set_at(rule_x + 16, 0.0)
+                if clear_ticks and any(tick_meets(p.box) for _t, p in lines):
+                    bound = rule_x + 10 + SCALE_TEXT_GAP + 1
+                    lines = set_at(bound, max(0.0, *(bound - (want - w_i / 2) for w_i, want in zip(ws, wants,
+                                                                                                    strict=True))))
                 if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
                         LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads)
                         and not (clear_ticks and tick_meets(p.box)) for _t, p in lines):

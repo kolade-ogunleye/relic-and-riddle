@@ -119,7 +119,7 @@ HEADING_CONTEXT_NOTE = (
     "the subject has); list that claim, tagged [title], and judge it as the instructions say.")
 
 
-def heading_context(payload: Dict[str, Any]) -> str:
+def heading_context(payload: dict[str, Any]) -> str:
     """doc-S1: a chapter heading's act (its cited facts and narration), as a block of the checkers' prompt, or "".
     It is never a published surface (surfaces() leaves it out), so it never enters the copy's fingerprint."""
     ctx = payload.get("heading_context") or {}

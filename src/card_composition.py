@@ -772,7 +772,8 @@ def gated_chapters(chapters: list[dict], sheet_path) -> list[dict]:
     if sheet_path is None:
         return []
     shown = _verified_gates(sheet_path)
-    return [c for c in chapters if c.get("act_number") in shown and _same_line(shown[c["act_number"]], c.get("title", ""))]
+    return [c for c in chapters
+            if c.get("act_number") in shown and _same_line(shown[c["act_number"]], c.get("title", ""))]
 
 
 # A chapter-list line in a description: an optional bullet, timestamp and "Act 4:" / "Chapter 4 -" / "4." label,

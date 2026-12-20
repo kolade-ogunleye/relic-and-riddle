@@ -177,9 +177,7 @@ def test_a_false_heading_is_never_shown_even_after_a_false_retitle(tmp_path, mon
     assert [c["act_number"] for c in card_composition.gated_chapters(chapters, target)] == [2, 3, 4, 5]
 
     def encode(images, out, count, width, height):
-        last = None
-        for last in images:
-            pass
+        last = list(images)[-1]
         last.convert("RGB").save(out.with_suffix(".jpg"))
         out.write_bytes(b"offline chapter encoder fixture")
     monkeypatch.setattr(dc, "_encode", encode)

@@ -8,16 +8,8 @@
       "context": "Ground to torch tip, including pedestal and foundation; rounded to whole feet.",
       "statement": "The Statue of Liberty measures 305 feet 1 inch (92.99 metres) from ground to torch tip, approximately 305 feet.",
       "quote": "Ground to tip of torch 305'1\" 92.99m",
-      "source_url": "https://home.nps.gov/stli/learn/historyculture/statue-statistics.htm"
-    },
-    {
-      "id": "R_ELIZABETH",
-      "label": "Elizabeth Tower",
-      "feet": 316.0,
-      "context": "Tower height, approximately 316 feet.",
-      "statement": "UK Parliament gives Elizabeth Tower's height as 96.3 metres, or 316 feet.",
-      "quote": "Elizabeth Tower (96.3m, 316ft)",
-      "source_url": "https://www.parliament.uk/about/living-heritage/building/palace/architecture/palacestructure/towers-of-parliament/"
+      "source_url": "https://home.nps.gov/stli/learn/historyculture/statue-statistics.htm",
+      "photo": "comparators/statue_of_liberty.png"
     },
     {
       "id": "R_PYRAMID",
@@ -35,7 +27,8 @@
       "context": "Carved head height, chin to crown of George Washington's head.",
       "statement": "The National Park Service gives the carved head of George Washington on Mount Rushmore as 60 feet (18.3 metres) tall.",
       "quote": "The head of George Washington is 60 feet (18.3 m) tall",
-      "source_url": "https://www.nps.gov/moru/learn/kidsyouth/how-big-are-the-heads.htm"
+      "source_url": "https://www.nps.gov/moru/learn/kidsyouth/how-big-are-the-heads.htm",
+      "photo": "comparators/mount_rushmore_washington.png"
     },
     {
       "id": "R_US_HEIGHT",

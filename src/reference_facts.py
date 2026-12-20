@@ -22,17 +22,18 @@ PERSON = "R_US_HEIGHT"
 # (41 pt) at 4x, 90 px (32 pt) at 5x and 43 px (16 pt) at 10.4x (the Colossi); a blind read called it a person "at a
 # glance" at 4x and "barely" at 5x. The floor is 110 px on the 1080 x 1920 frame (40 pt), so 4x.
 PERSON_FALLBACK_MAX_RATIO = 4
-# r4 fixes C, lander D1 (2026-12-19): references kept with their data and drawing but never selected. The Mount
-# Rushmore head fails the likeness gate on every judge (the operator: "That does not look Mount Rushmore"; the video
-# check read it as a moai on run_singing_colossi_of_memnon_1797694835); it returns only through the approved
-# comparator plan, after a blind likeness test.
-INACTIVE = frozenset({"R_RUSHMORE_HEAD"})
+# References kept with their data but never selected (none today). r4 fixes C, lander D1 (2026-12-19) put the Mount
+# Rushmore head here: its drawing failed the likeness gate on every judge (the video check read it as a moai on
+# run_singing_colossi_of_memnon_1797694835). rc85 comparators (2026-12-20): it returns as an NPS photo cut-out of
+# Washington's head. The Catalog of Copyright Entries lists the four heads (Works of Art 1941, G 38930-38933) with no
+# renewal in 1968-70; lander ruling: public domain by non-renewal (docs/reviews/rc85-comparators-2026-12-20).
+INACTIVE: frozenset = frozenset()
 
 # r4 fixes C, lander ruling on review G5 (2026-12-19): the likeness question asks whether a drawing reads as what is
 # drawn, never as words no drawing can show (a nationality, "Great"); the person is never asked (D2 gates it by its
 # measured size). A reference without an entry is asked by its label, its bracketed note dropped.
-LIKENESS = {"R_LIBERTY": "the Statue of Liberty", "R_ELIZABETH": "a Gothic clock tower like Big Ben",
-            "R_PYRAMID": "a pyramid", "R_RUSHMORE_HEAD": "the carved heads of Mount Rushmore"}
+LIKENESS = {"R_LIBERTY": "the Statue of Liberty", "R_PYRAMID": "a pyramid",
+            "R_RUSHMORE_HEAD": "George Washington's carved head on Mount Rushmore"}
 
 
 def likeness_name(ref):

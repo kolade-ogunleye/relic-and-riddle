@@ -100,6 +100,9 @@ def test_twenty_to_hundred_feet_has_a_sourced_reference(feet):
 def test_every_reference_has_a_drawing():
     for r in graphics.references():
         kind = graphics._landmark_kind(r["label"])
+        if r.get("photo"):      # rc85 comparators: a photo cut-out stands for the drawing
+            assert graphics.landmark_photo(r["label"]) is not None
+            continue
         assert kind in graphics._LANDMARK_DRAWINGS and kind in graphics.SILHOUETTE_WIDTH
 
 

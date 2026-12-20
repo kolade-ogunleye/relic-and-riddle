@@ -479,21 +479,34 @@ def _folder(path) -> str:
     return os.path.normcase(os.path.realpath(str(path).strip('"')))
 
 
-def _without_git(environment=None):
+def _without_git(links, environment=None):
     """The environment with every PATH folder that holds a git removed, and no RELIC_GIT: what production's
-    deployer and launcher give the check. Skips where that cannot stand for a host without git: a folder that
-    holds git and the interpreter or the shell as well (/usr/bin on Linux) cannot be taken off PATH for a pytest."""
+    deployer and launcher give the check. Where such a folder holds the interpreter or the shell as well (/usr/bin
+    on Linux), taking it off PATH takes those two with it, so `links` goes last on PATH in its place: a new folder
+    of links to those two and to nothing else, which leaves git as absent as on a host without one. Windows keeps
+    the plain removal (git has a folder of its own there, and CI's account cannot make links): it skips if they
+    ever share one."""
     env = {k: v for k, v in (os.environ if environment is None else environment).items() if k.upper() != "RELIC_GIT"}
     name = next((k for k in env if k.upper() == "PATH"), "PATH")
     folders = [d for d in env.get(name, "").split(os.pathsep) if d]
     removed = {_folder(d) for d in folders if (Path(d.strip('"')) / GIT_NAME).is_file()}
     shell = os.environ.get("ComSpec") if os.name == "nt" else shutil.which("sh")
-    needed = {_folder(Path(p).parent) for p in (sys.executable, getattr(sys, "_base_executable", None), shell) if p}
-    if removed & needed:
-        shared = ", ".join(sorted(removed & needed))
+    tools = [p for p in (sys.executable, getattr(sys, "_base_executable", None), shell)
+             if p and _folder(Path(p).parent) in removed]
+    if tools and os.name == "nt":
+        shared = ", ".join(sorted({_folder(Path(p).parent) for p in tools}))
         pytest.skip(f"git shares a PATH folder with the interpreter or the shell here ({shared}): taking it off PATH "
                     "would not leave a pytest that can start, so this run cannot stand for a host without git")
-    env[name] = os.pathsep.join(d for d in folders if _folder(d) not in removed)
+    kept = [d for d in folders if _folder(d) not in removed]
+    if tools:
+        Path(links).mkdir(parents=True, exist_ok=True)
+        for tool in tools:
+            link = Path(links) / Path(tool).name
+            if not link.is_symlink():
+                link.symlink_to(tool)
+        assert sorted(f.name for f in Path(links).iterdir()) == sorted({Path(tool).name for tool in tools})
+        kept.append(str(links))
+    env[name] = os.pathsep.join(kept)
     assert shutil.which("git", path=env[name]) is None
     return env
 
@@ -513,7 +526,7 @@ def test_the_pinned_tracked_tree_tests_pass_with_git_reached_only_through_the_ch
     the release was refused. The tests step now puts the git it found on PATH; here it is found through RELIC_GIT.
     The guard is really on: test_the_guard_is_on_for_this_suite is one of the two."""
     check = _check()
-    environment = {**_without_git(), "RELIC_GIT": _real_git()}
+    environment = {**_without_git(tmp_path / "tools"), "RELIC_GIT": _real_git()}
     code, out = check.run_tests_step(
         [f"{QF111}::test_this_hosts_copies_and_runtime_side_files_are_ignored_by_git",
          f"{QF111}::test_the_guard_is_on_for_this_suite"], ROOT, tmp_path, time.monotonic() + 600, environment)
@@ -696,7 +709,8 @@ def test_in_the_window_without_git_the_tests_that_need_git_skip_by_name(tmp_path
     from tests import tracked_writes
     # the nested run stands for production's window, which has neither of CI's variables (the marker's own test
     # fails wherever they are set: CI never runs without git)
-    environment = {k: v for k, v in _without_git().items() if k.upper() not in ("CI", "GITHUB_ACTIONS")}
+    environment = {k: v for k, v in _without_git(tmp_path / "tools").items()
+                   if k.upper() not in ("CI", "GITHUB_ACTIONS")}
     monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: (None, ["PATH"]))
     code, out = check.run_tests_step(_qf111_and_the_marker_test(), ROOT, tmp_path, time.monotonic() + 600,
                                      environment, window=True)

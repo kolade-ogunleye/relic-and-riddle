@@ -102,6 +102,8 @@ PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropo
 # An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
 # as an item's action answers, so no receipt is left in the chat.
 PROPOSAL_DECISIONS = {"impok", "impno", "imprev"}
+# A photo set's own actions (its sheet's buttons): refused for a set that is gone, their way on is Pictures.
+PHOTO_SET_ACTIONS = {"imgok", "keep", "drop", "unkeep", "photoundo", "phundo"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
@@ -7694,7 +7696,19 @@ class TelegramApprovalBot:
                     else:
                         log.warning('The action %s failed: %s', action, _MASKER.mask(str(e)))
                         what = JOB_TITLES.get(action) or (screen_name(f"{action}:") or "That").split(" ", 1)[-1]
-                        self.notify(f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}', group="studio")
+                        text = (refusal_screen(e, tapped=True)[0] if refusal_of(e) else
+                                f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}')
+                        if clean_chat() and msg_id and self._is_dashboard(msg_id):
+                            # rc86 A10: an action refused on a screen answers on that screen, as its answer would
+                            # (rc84 item 4), with a way on: it was left as it stood, and an Info item "That did not
+                            # work" was filed. A photo action whose set is gone goes to Pictures, never back to it.
+                            from .telegram_images import UnknownReference
+                            from .telegram_ui import nav
+                            photos = "cimages:" if action in PHOTO_SET_ACTIONS else None
+                            back = photos if isinstance(e, UnknownReference) else self.answer_back(msg_id) or photos
+                            self.show_navigation_panel(msg_id, text, is_media=is_media, buttons=nav(back))
+                        else:
+                            self.notify(text, group="studio")
             return
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()

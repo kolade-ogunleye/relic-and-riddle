@@ -1,0 +1,62 @@
+"""rc86 bot fixes 1, A10: a refused photo action answers on the screen it was tapped on.
+
+Approve, keep or drop tapped for a set that is not there (no set, a set that is gone, an unknown topic) left the
+navigator as it stood and filed an Info item "That did not work: ...". A stale keep or drop on a set that exists
+already answered on the navigator ("These photos changed. Open the current set."); the refused ones now do too, with a
+way on, and file nothing. The real handler runs behind the real bot."""
+import json
+
+import pytest
+
+from src import control, notifications
+from tests.test_tg_g4_fix import SyncPool, _pool
+from tests.test_ui01b_dashboard_in_place import clean_chat as clean_chat
+from tests.test_ui01b_dashboard_in_place import make_bot
+
+
+def _rig(db, monkeypatch, tmp_path):
+    assets = tmp_path / "assets"
+    first, second, _ = db.list_all_topics()
+    _pool(assets / first["id"])                                        # the first topic has a set, the second none
+    bot, wire = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo, assets_dir=assets)
+    return bot, wire, handle, bot.show_dashboard("the photo sheet"), first["id"], second["id"]
+
+
+def _tap(bot, handle, panel, data):
+    bot._process_update({"callback_query": {"id": f"tap-{data}", "data": data, "from": {"id": 7},
+                                            "message": {"message_id": panel, "chat": {"id": 100}}}}, handle)
+
+
+def _rows(db):
+    with db._conn() as conn:
+        return conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
+
+
+@pytest.mark.parametrize(("data", "words"), [
+    ("imgok:{none}", "This topic has no fetched images; open /photos to fetch or upload"),      # no set
+    ("imgok:~deadbeefdeadbeefdead:deadbeef", "No unique fetched image set; open /photos"),      # a set that is gone
+    ("keep:{none} @deadbeef 1", "This topic has no fetched images; open /photos to fetch or upload"),
+    ("drop:nosuchtopic @deadbeef 1", "This topic has no fetched images; open /photos to fetch or upload"),
+])
+def test_a_refused_photo_action_answers_on_the_navigator_and_files_no_item(db, tmp_path, monkeypatch, data, words):
+    bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
+    before = _rows(db)
+    _tap(bot, handle, panel, data.format(none=none))
+    shown = wire.messages[panel]
+    assert shown["text"] == f"🤔 That is no longer here.\n{words}"       # base: still "the photo sheet"
+    rows = json.loads(shown["reply_markup"])["inline_keyboard"]
+    assert [[b["callback_data"] for b in row] for row in rows] == [["cimages:", "cdash:"]]     # a way on, and home
+    assert _rows(db) == before                                          # base: 1 new row, "That did not work"
+    assert not [i for i in notifications.open_items(db) if "did not work" in (i["title"] + i["body"])]
+    assert not any("did not work" in str(d.get("text") or "") for _, d in wire.calls)
+
+
+def test_a_stale_tap_on_a_set_that_exists_still_offers_the_current_set(db, tmp_path, monkeypatch):
+    """The answer the refused ones now sit beside (itself unchanged by this row), on the same navigator."""
+    bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
+    _tap(bot, handle, panel, f"keep:{none} @deadbeef 1")
+    assert wire.messages[panel]["text"].startswith("🤔 That is no longer here.")    # base: "the photo sheet"
+    _tap(bot, handle, panel, f"drop:{has_set} @deadbeef 1")
+    assert wire.messages[panel]["text"].startswith("These photos changed. Open the current set.")

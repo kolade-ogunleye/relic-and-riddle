@@ -806,6 +806,20 @@ def _approved(shown: str | None, text: str) -> bool:
     return shown is not None and (shown.rstrip() == text.rstrip() or strip_bait(shown)[0].rstrip() == text.rstrip())
 
 
+def approved_over_limits(copy: dict[str, str]) -> list[str]:
+    """Each approved string over its platform's limit now ("the reel.title is 300 characters, over its 255"): the
+    builders cut the strings they build, never an approved one (r5 review F8). Tags: their number."""
+    from .credits import CAPTION_MAX, YOUTUBE_DESCRIPTION_MAX
+    limits = {"reel.title": 255, "reel.caption": CAPTION_MAX, "reel.facebook_caption": CAPTION_MAX,
+              "reel.first_comment": CAPTION_MAX, "short.title": 100, "short.description": YOUTUBE_DESCRIPTION_MAX,
+              "youtube.title": 100, "youtube.description": YOUTUBE_DESCRIPTION_MAX}
+    over = [f"the {label} is {len(copy[label]):,} characters, over its {limit:,}"
+            for label, limit in limits.items() if isinstance(copy.get(label), str) and len(copy[label]) > limit]
+    over += [f"the {label} has {n} tags, over its 30" for label in ("short.tags", "youtube.tags")
+             if isinstance(copy.get(label), str) and (n := len([t for t in copy[label].split(", ") if t])) > 30]
+    return over
+
+
 def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool,
                    payload: dict[str, Any] | None = None) -> None:
     """Raises ValueError when the envelope carries a field outside the allowlist, or (when a review card was sent)
@@ -819,6 +833,11 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
                          screen="booking")
     if held:   # no retry changes it (review REL-BAIT F1): blocked, with Make a new version and Cancel
         raise ReleaseBlocked(" ".join(held))
+    if isinstance(metadata.get(APPROVED_COPY), dict):
+        over = approved_over_limits(card_copy(metadata, youtube=youtube))
+        if over:   # r5 review F8: never cut: the builders' own cuts made it fit, so only a lower limit holds it
+            raise ReleaseBlocked("Not posted: " + "; ".join(over) + ". Make a new version: it comes to you for "
+                                 "review first.")
     if record is None:
         return
     if record.get("error"):

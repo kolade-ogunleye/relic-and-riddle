@@ -199,3 +199,162 @@ def test_a_blocked_reel_still_held_is_not_booked_again(stone, monkeypatch):
     said = coordinator.move_post(reel, booking_revision(due))
     assert said.startswith("⏭ Not booked again") and "changed after you approved" in said
     assert [p["status"] for p in db.list_scheduled_posts(("blocked",)) if p["id"] == reel] == ["blocked"]
+
+
+@pytest.mark.parametrize("posted", ["published", "publish_unknown", "a published Reel row"])
+def test_book_again_never_books_a_reel_that_posted_or_may_have(stone, monkeypatch, posted):
+    """Review F1: publish_run's duplicate guard reads the run's status; Book again neither resets it nor books."""
+    from src.posting_view import booking_revision
+    db, run_dir = stone
+    coordinator, reel = _blocked_reel(db, run_dir, monkeypatch)
+    if posted == "a published Reel row":
+        db.record_publication("stone_city", "run_stone", "upload-post+facebook-page", "published", {})
+    else:
+        db.update_run("run_stone", posted)
+    status = db.get_run("run_stone")["status"]
+    due = next(p for p in db.list_scheduled_posts(("blocked",)) if p["id"] == reel)["due_at"]
+    said = coordinator.move_post(reel, booking_revision(due))
+    assert said.startswith("⏭ Not booked again") and "could post it twice" in said, said
+    assert db.get_run("run_stone")["status"] == status
+    assert [p["status"] for p in db.list_scheduled_posts(("blocked",)) if p["id"] == reel] == ["blocked"]
+    assert not [p for p in db.list_scheduled_posts(("pending", "waiting"), run_id="run_stone")]   # no Story either
+
+
+def _credited_differently(monkeypatch, credit):
+    """The ledger-credited path: the credited caption does not start with this release's base."""
+    from main import PipelineCoordinator
+    real = PipelineCoordinator._carousel_post
+
+    def rewritten(payload, slides=None, hashtags=None, credits=None):
+        _, comment = real(payload, slides, hashtags=hashtags, credits=credits)
+        return "Swipe the rooms.\n\n" + credit, comment
+    monkeypatch.setattr(PipelineCoordinator, "_carousel_post", staticmethod(rewritten))
+
+
+def test_an_approved_carousel_carries_its_photo_credits_on_every_platform(stone, monkeypatch):
+    """Review F2: the credit lines are added to each approved text itself, and each text sent is checked."""
+    db, run_dir = stone
+    coordinator, sent, post = _carousel_coordinator(db, run_dir, monkeypatch)
+    _send(db, monkeypatch, CAROUSEL)
+    approved = _approve(db)
+    credit = "Photo: Stone gate by A. Person, CC BY 4.0, via Wikimedia Commons"
+    _credited_differently(monkeypatch, credit)
+    assert post() == "published"
+    caption = sent[-1]
+    for name, text in caption.by_platform.items():
+        assert text.startswith(approved[f"carousel.{name}"].rstrip()) and text.endswith("\n\n" + credit), name
+
+
+def test_an_approved_carousel_whose_credits_do_not_fit_is_held(stone, monkeypatch):
+    db, run_dir = stone
+    coordinator, sent, post = _carousel_coordinator(db, run_dir, monkeypatch)
+    _send(db, monkeypatch, CAROUSEL)
+    _approve(db)
+    _credited_differently(monkeypatch, "Photo: " + "x" * 2300)
+    assert post() == "failed" and sent == []
+    assert "over the 2,200 a caption holds" in str(coordinator.alerts[-1])
+
+
+def _approve_in_telegram(db):
+    """Approved on card 300 through the database's own decision (as the card's Approve does)."""
+    import time
+
+    from src.telegram_state import put, review_fingerprint
+    with db._conn() as conn:
+        conn.execute("UPDATE approvals SET telegram_message_id=300, decision='pending', expires_at=? "
+                     "WHERE run_id='run_stone'", (time.time() + 3600,))
+    put(db, "review-card", "run_stone:300", review_fingerprint(db, "run_stone"))
+    assert db.decide_telegram_review("run_stone", 300, "approved", "telegram:555")
+
+
+def test_a_record_rewritten_after_approval_is_refused_whatever_its_own_digest(stone, monkeypatch):
+    """Review F3: the approval binds the record's digest; a record re-saved (its digest consistent) or copied from
+    another run is refused. An approval made before r5 has no bound digest and is checked as before."""
+    from src.telegram_state import COPY_ALTERED, publication_problem
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    _approve_in_telegram(db)
+    assert publication_problem(db, "run_stone") is None
+    record = publishable.load_record(db, "run_stone")
+    forged = dict(record["copy"], **{"reel.facebook_caption": "A text nobody approved.\n\nWhat does it hide?"})
+    publishable.save_record(db, "run_stone", dict(record, copy=forged))
+    assert publication_problem(db, "run_stone") == COPY_ALTERED
+    with pytest.raises(ReleaseBlocked, match="altered"):
+        main_coordinator(db)._require_binding("run_stone")
+
+
+def main_coordinator(db):
+    import main
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db = db
+    return c
+
+
+def test_an_approval_made_before_r5_is_never_locked_out(stone, monkeypatch):
+    from src.telegram_state import COPY_ALTERED, get, publication_problem, put
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    _approve(db)                                   # as rc82 approved it: no digest bound with the approval
+    assert get(db, "review-copy-approved", "run_stone:300") is None
+    assert publication_problem(db, "run_stone") is None
+    raw = get(db, publishable.REVIEW_COPY, "run_stone")
+    raw["copy"] = dict(raw["copy"], **{"reel.title": "Changed"})
+    put(db, publishable.REVIEW_COPY, "run_stone", raw)
+    assert publication_problem(db, "run_stone") == COPY_ALTERED       # today's check still holds for it
+
+
+def test_the_slot_gate_reads_the_approved_text(stone, monkeypatch):
+    """Review F4: the release gate checks the credits of the text the slot sends, the approved one."""
+    import src.release
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    approved = _approve(db)
+    c = main_coordinator(db)
+    monkeypatch.setattr(c, "_recheck_facts", lambda run, retry_now=False: None)
+    monkeypatch.setattr(c, "_ledger_gate", lambda run: None)
+    seen = []
+    monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: seen.append(run) or {})
+    c._require_release(db.get_run("run_stone"))
+    assert seen[-1][publishable.APPROVED_COPY] == approved
+
+
+def test_an_interrupted_tiktok_is_recorded_with_its_approved_caption(stone, monkeypatch):
+    """Review F7."""
+    from src import posting_view
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    record = publishable.load_record(db, "run_stone")
+    publishable.save_record(db, "run_stone", dict(record, copy=dict(record["copy"], **{
+        "tiktok.caption": "The approved TikTok text."})))
+    _approve(db)
+    assert posting_view._tiktok_text(db, {"run_id": "run_stone"}, {}) == "The approved TikTok text."
+
+
+def test_an_approved_string_over_its_limit_now_is_held_never_cut(stone, monkeypatch):
+    """Review F8."""
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    record = publishable.load_record(db, "run_stone")
+    publishable.save_record(db, "run_stone", dict(record, copy=dict(record["copy"], **{"reel.title": "T" * 300})))
+    _approve(db)
+    with pytest.raises(ReleaseBlocked, match="reel.title is 300 characters, over its 255"):
+        _envelope(db, run_dir)
+
+
+def test_an_approved_carousel_sends_the_alt_texts_its_card_showed(stone, monkeypatch):
+    """Review F6: the card's alt texts, when it showed one for every slide of the request."""
+    import json
+    db, run_dir = stone
+    _carousel_coordinator(db, run_dir, monkeypatch)
+    _send(db, monkeypatch, CAROUSEL)
+    record = publishable.load_record(db, "run_stone")
+    alts = {f"alt.instagram.{n}": f"Approved alt text {n}." for n in (1, 2, 3)}
+    publishable.save_record(db, "run_stone", dict(record, copy=dict(record["copy"], **alts)))
+    _approve(db)
+    files = [str(p) for p in sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))]
+    publisher.MetaPublisher(db=db, publishers=[]).publish_photos("run_stone", "stone_city", "carousel", files,
+                                                                 caption="Swipe the rooms.", platforms=["instagram"],
+                                                                 dry_run=True)
+    sent = [json.loads(p["response_payload_json"]) for p in db.list_publications("run_stone")
+            if p["status"] == "simulated"]
+    assert sent and sent[-1]["alt_text"] == list(alts.values()), sent

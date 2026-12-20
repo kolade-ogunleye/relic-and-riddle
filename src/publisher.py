@@ -2338,6 +2338,15 @@ class MetaPublisher:
         if kind != "story":  # Stories take no alt text through Upload-Post
             from .multi_format import slide_alt_text
             alt_texts = {key: [slide_alt_text(Path(p)) for p in batch] for batch, _, key in batches}
+            # r5 review F6: an approved card's alt texts, when it showed one for every slide of the request
+            from . import publishable
+            approved = (publishable.approved_card_copy(self.db, run_id) or {}) if kind == "carousel" else {}
+            for batch, batch_platforms, key in batches:
+                name = "facebook" if batch_platforms == ["facebook"] else "instagram"
+                shown = [approved.get(f"alt.{name}.{n}") for n in range(1, len(batch) + 1)]
+                if batch and all(isinstance(a, str) and a for a in shown) and not approved.get(
+                        f"alt.{name}.{len(batch) + 1}"):
+                    alt_texts[key] = shown
         if dry_run:  # the real plan, each request recorded as it would be sent, nothing sent
             for i, (batch, batch_platforms, key) in zip(parts, batches):
                 self.db.record_publication(topic_id, run_id, channel, "simulated",

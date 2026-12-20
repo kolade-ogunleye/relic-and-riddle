@@ -1663,6 +1663,9 @@ def _tiktok_text(db, post: dict[str, Any], detail: dict[str, Any]) -> str:
         return text
     from . import publishable
     from .publisher import tiktok_fields
+    approved = (publishable.approved_card_copy(db, post["run_id"]) or {}).get("tiktok.caption")
+    if approved:   # r5 review F7: what the approved card showed is what was sent, whatever this release writes
+        return approved
     run = db.get_run(post["run_id"]) or {}
     meta = publishable.envelope_metadata(run.get("script_payload") or {},
                                          publishable.topic_for(db, run.get("topic_id") or ""))

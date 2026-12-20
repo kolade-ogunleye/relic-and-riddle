@@ -2630,11 +2630,14 @@ class PipelineCoordinator:
         lines = self._rebook_stories(post["run_id"], slot) if blocked else []
         if blocked:
             notifications.resolve(self.db, f"post-held:{post['id']}")   # its "Not posted" item: booked again now
-            if (self.db.get_run(post["run_id"]) or {}).get("status") != "scheduled":
+            if (self.db.get_run(post["run_id"]) or {}).get("status") in ("approved", "failed"):
                 self.db.update_run(post["run_id"], "scheduled")
         verb = "booked again for" if blocked else "moved to"
         return (f"⏭ {html.escape(self.db.run_label(post['run_id']))} {verb} {html.escape(post_schedule.fmt(slot))}."
                 + "".join(f"\n{html.escape(x)}" for x in lines))
+
+    REBOOKABLE = ("scheduled", "approved", "failed")   # the run statuses a held booking leaves (review F1)
+    REEL_CHANNELS = ("upload-post", "instagram-graph", "facebook-page")   # a Reel's publication rows (publisher)
 
     def _rebook_problem(self, post: dict[str, Any]) -> str:
         """Why a blocked Reel booking cannot be booked again now, or "": the approval's binding, then the envelope
@@ -2644,6 +2647,15 @@ class PipelineCoordinator:
         run = self.db.get_run(post["run_id"]) or {}
         if not run.get("master_video_path"):
             return "its run has no rendered video"
+        # never a second upload (review F1): publish_run's own guard reads these statuses, and a booking set pending
+        # again would post at its slot what already posted, or what may have
+        reel = [pub for pub in self.db.list_publications(post["run_id"])
+                if set(str(pub.get("channel") or "").split("+")) & set(self.REEL_CHANNELS)]
+        last = {pub.get("channel"): pub.get("status") for pub in reel}   # each channel's latest
+        if (run.get("status") not in self.REBOOKABLE or any(pub.get("status") == "published" for pub in reel)
+                or {"unknown", "publishing"} & set(last.values())):
+            return ("its Reel has posted, or its upload's outcome is not known yet, so booking it again could post "
+                    "it twice: see its Posting page")
         broken = self._binding_problem(post["run_id"])
         if broken:
             return broken
@@ -2660,6 +2672,7 @@ class PipelineCoordinator:
         """The Stories (and TikTok) of a blocked Reel booked again: those still booked moved with it; one cancelled
         meanwhile ("the Reel did not post") is booked again after its new slot, as _book_followers books them. Never
         a second booking of one still booked or posted."""
+        from src import content_ledger
         from src.release import story_frames
         run = self.db.get_run(run_id) or {}
         live = {p["kind"] for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown",
@@ -2670,8 +2683,21 @@ class PipelineCoordinator:
         stories = [str(p) for p in story_frames(Path(run["master_video_path"]).parent)] if run.get(
             "master_video_path") else []
         if stories and "story" not in live:
+            # REL-LEDGER, as _book_followers books them (review F5): checked against the other posts, recorded booked
+            try:
+                plan = (content_ledger.run_plans(run, self._ledger_platforms(), kinds=("story",)).get("story")
+                        if run.get("topic_id") else None)
+            except Exception as e:   # noqa: BLE001 - fail open, said once (_book_followers' review F2)
+                self._ledger_error(run_id, "story", e)
+                plan = None
+            verdict = self._ledger_check(run, "story", plan) if plan is not None else None
+            if verdict is not None and not verdict.ok:
+                lines.append(f"📱 Stories: not booked ({verdict})")
+                return lines
             when = post_schedule.story_time(slot)
-            self.db.add_scheduled_post(run_id, "story", when.astimezone(UTC).isoformat(), stories)
+            booked = self.db.add_scheduled_post(run_id, "story", when.astimezone(UTC).isoformat(), stories)
+            if plan is not None:
+                content_ledger.record_booked(self.db, plan, booked)
             lines.append(f"📱 {len(stories)} Story frames: {post_schedule.fmt(when)}")
         return lines
 
@@ -6159,9 +6185,27 @@ class PipelineCoordinator:
             # Lander ruling r5: each platform posts the caption its approved card showed, with the same credit lines
             # after it; never this release's rebuild of the text (publisher.ApprovedCaptions)
             from src.publisher import ApprovedCaptions
-            built = publishable.carousel_base(payload, final).rstrip()
-            credits = caption[len(built):] if caption.startswith(built) else ""
-            by_platform = {p: text.rstrip() + credits if credits else text for p, text in approved.items()}
+            # the credit lines are those of the caption made above that its base does not hold (as _carousel_post or
+            # _ledger_credited_carousel placed them), added to each approved text it lacks them in (review F2)
+            base_lines = {ln.strip() for ln in publishable.carousel_base(payload, final).splitlines()}
+            credit_lines = [ln for ln in caption.splitlines() if ln.strip() and ln.strip() not in base_lines]
+            by_platform = {}
+            for name, text in approved.items():
+                have = {ln.strip() for ln in text.splitlines()}
+                missing = list(dict.fromkeys(ln for ln in credit_lines if ln.strip() not in have))
+                sent = text.rstrip() + "\n\n" + "\n".join(missing) if missing else text
+                have = {ln.strip() for ln in sent.splitlines()}
+                # the text sent is checked as the caption above was: every credit line in it, within the limit
+                lacking = [ln for ln in slide_lines if ln.strip() not in have
+                           and not (ln in by_line and credit_present(by_line[ln], sent))]
+                if lacking or len(sent) > self.CAROUSEL_CAPTION_MAX:
+                    why = (f"still lacks {len(lacking)} credit line(s) of its photos" if lacking else
+                           f"is {len(sent):,} characters, over the {self.CAROUSEL_CAPTION_MAX:,} a caption holds")
+                    raise CarouselCreditHold(
+                        f"its {name.title()} caption as approved, with the credits of its photos added, {why}. A "
+                        "credit its licence asks for is never shortened, left out or moved to a comment, and the "
+                        "caption was approved with its review and cannot be changed now", final=True)
+                by_platform[name] = sent
             caption = ApprovedCaptions(by_platform.get("instagram", caption), by_platform)
         return caption, comment
 
@@ -7002,6 +7046,11 @@ class PipelineCoordinator:
             if run.get("run_id"):
                 self._require_binding(run["run_id"])   # QF-114: only the review you approved posts
             self._recheck_facts(run, retry_now=retry_now)
+        if not dry_run and run.get("run_id"):
+            from src import publishable   # r5 review F4: the gate reads the approved text's credits, as the slot sends
+            approved = publishable.approved_card_copy(self.db, run["run_id"])
+            if approved is not None:
+                run = {**run, publishable.APPROVED_COPY: approved}
         checked = require_release(run, dry_run=dry_run)
         if not dry_run and run.get("run_id"):
             self._ledger_gate(run)

@@ -1149,6 +1149,19 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id
                             AND status IN ('pending_approval', 'producing'))""",
                 (decision, _now(), actor, run_id, message_id, now, revision, revision))
+            if cur.rowcount == 1 and decision == "approved":
+                # r5 review F3: the posting copy approved is bound to this approval, in its own transaction: the
+                # record's digest as it is now, so a record rewritten afterwards (whatever its own digest) is refused
+                # (telegram_state.copy_problem, APPROVED_COPY_DIGEST)
+                try:
+                    conn.execute("""INSERT OR REPLACE INTO telegram_transport
+                        SELECT 'review-copy-approved', ? || ':' || ?,
+                               json_object('copy_digest', json_extract(value, '$.copy_digest')), ?
+                        FROM telegram_transport WHERE namespace='review-copy' AND key=?
+                        AND json_extract(value, '$.copy_digest') IS NOT NULL""",
+                                 (str(run_id), str(message_id), now, str(run_id)))
+                except sqlite3.OperationalError:   # no card records in this database (a command-line one)
+                    pass
             return cur.rowcount == 1
 
     def undo_review_decision(self, run_id, decision, message_id, within_seconds, window_seconds=None, *,

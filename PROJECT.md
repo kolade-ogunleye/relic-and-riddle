@@ -57,6 +57,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/anniversaries.py` | Verified anniversary dates per topic (two independent sources by provenance), flagged ahead for a Reel slot or an on-this-day text post. |
 | `src/archive_film.py` | Real archive film for a topic, found where its rights are stated, held for the operator's approval (operator, 2026-10-28: Archive.org and Europeana as...) |
 | `src/art_direction.py` | Art direction for the graphics (quality step 2, operator 2026-10-24): one look per topic, derived rather than hand-picked, and one grammar for every graphic... |
+| `src/asset_names.py` | Assets named as the operator knows them on every operator screen: a topic photo by its /photos sheet name, a file the run made by its plain name, never a file name or a host path (r5). |
 | `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
 | `src/atomic_files.py` | Atomic replacement of small application metadata files. |
 | `src/audience.py` | How the published videos actually did, measured where the platforms measure it. |

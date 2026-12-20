@@ -5205,6 +5205,12 @@ class PipelineCoordinator:
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
                                                                        "withdrawn_graphics": pending})
             payload["caption"] = caption
+            # rc85: a cut after the first word of the line it opens keeps the shot before under that line's words and
+            # caption (production Borobudur: a map 0.8 s into the next line). None is made; any left is recorded.
+            from src.scene_planner import late_cuts
+            payload["late_cuts"] = late_cuts(beats, durations, words, tolerance=0.5 / config.VIDEO_FPS)
+            if payload["late_cuts"]:
+                log.warning("Cut(s) after their line's first word: %s", payload["late_cuts"])
             from src.scene_planner import hold_note, storyboard_opening_note
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),

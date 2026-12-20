@@ -1,0 +1,45 @@
+{
+ "narrations": 65,
+ "graphic_placements": 3940,
+ "before": {
+  "late_cuts": 3010,
+  "placements_with_a_late_cut": 3010,
+  "max_late_s": 2.653,
+  "placements_still_short": 930,
+  "shortfall_left_s": 854.61,
+  "shortfall_asked_s": 2655.56
+ },
+ "after": {
+  "late_cuts": 0,
+  "placements_with_a_late_cut": 0,
+  "max_late_s": 0.0,
+  "placements_still_short": 3293,
+  "shortfall_left_s": 2193.462,
+  "shortfall_asked_s": 2655.56
+ },
+ "borobudur58_map_beat_short_0.27": {
+  "before": {
+   "cuts": [
+    5.32,
+    8.72,
+    12.4
+   ],
+   "late": [
+    {
+     "beat": 3,
+     "cut": 8.72,
+     "first_word": 7.96,
+     "late_s": 0.76
+    }
+   ]
+  },
+  "after": {
+   "cuts": [
+    5.32,
+    7.96,
+    12.4
+   ],
+   "late": []
+  }
+ }
+}

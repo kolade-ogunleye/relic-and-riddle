@@ -125,36 +125,82 @@ def test_no_record_plays_as_before(tmp_path):
     assert gt.fit(gt.read(tmp_path / "graphic_x.mp4"), 3.0)["decision"] == "no record"
 
 
-def test_planner_lengthens_a_beat_onto_a_word(tmp_path, records):
+def _graphic_map(tmp_path, records):
     clip = tmp_path / "graphic_map.mp4"
     clip.write_bytes(b"")
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
-    from src.scene_planner import MIN_BEAT, fit_graphic_beats
-    words = [{"word": f"w{i}", "start": round(0.3 * i, 3), "dur": 0.25} for i in range(60)]
-    beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 12.6}]
+    return clip
+
+
+def _said(t0, t1, step=0.3):
+    """Words every `step` s from t0 to before t1."""
+    out, t = [], t0
+    while t < t1 - 1e-9:
+        out.append({"word": f"w{len(out)}", "start": round(t, 3), "dur": 0.25})
+        t += step
+    return out
+
+
+def test_planner_lengthens_a_beat_into_the_pause_before_the_next_line(tmp_path, records):
+    """rc85 (production Borobudur runs 57 and 58): the cut after a graphic moves later only into the pause before
+    the next line, never past its first word (it used to move onto a word of the next line: the map stayed under
+    "the complex aligns ..." and its caption)."""
+    clip = _graphic_map(tmp_path, records)
+    from src.scene_planner import MIN_BEAT, fit_graphic_beats, late_cuts
+    short = gt.short_by(clip, 3.533)
+    assert short > 0
+    nxt = round(7.733 + short + 0.4, 3)          # the next line begins after a pause longer than the shortfall
+    words = _said(0.0, 4.0) + _said(4.2, 7.4) + _said(nxt, 14.0)
+    beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 14.0}]
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     durations = [b["end"] - b["start"] for b in beats]
-    short = gt.short_by(clip, durations[1])
-    assert short > 0
     nb, nd, moves = fit_graphic_beats(beats, scenes, durations, words)
-    assert moves and moves[0]["cut"] == "later"
-    assert nd[1] >= durations[1] + short - 1e-6 and gt.short_by(clip, nd[1]) == 0
+    assert [m["cut"] for m in moves] == ["later"]
+    assert nd[1] == pytest.approx(durations[1] + short) and gt.short_by(clip, nd[1]) == 0
     assert nd[2] >= MIN_BEAT and sum(nd) == pytest.approx(sum(durations))
-    assert any(abs(w["start"] - nb[1]["end"]) < 1e-9 for w in words)       # the cut lands on a word's start
-    # no room: the next shot is at its floor
-    beats2 = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 7.733 + MIN_BEAT}]
-    _b, nd2, moves2 = fit_graphic_beats(beats2, scenes, [4.2, 3.533, MIN_BEAT], words)
-    assert moves2[0]["cut"] == "kept" and nd2 == [4.2, 3.533, MIN_BEAT]
+    assert nb[1]["end"] <= nxt and late_cuts(nb, nd, words) == []
+    # no pause before the next line: its first word is at the cut, so the cut stays (the build plays at SPEED_MAX)
+    words2 = _said(0.0, 4.2) + _said(4.2, 7.733, step=0.3533) + _said(7.733, 14.0)
+    _b, nd2, moves2 = fit_graphic_beats(beats, scenes, durations, words2)
+    assert [m["cut"] for m in moves2] == ["kept"] and nd2 == durations
+    assert late_cuts(_b, nd2, words2) == []
+    # no room either way when the next shot is at its floor and the line before ends at the cut
+    beats3 = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 7.733 + MIN_BEAT}]
+    _b, nd3, moves3 = fit_graphic_beats(beats3, scenes, [4.2, 3.533, MIN_BEAT], words2)
+    assert moves3[0]["cut"] == "kept" and nd3 == [4.2, 3.533, MIN_BEAT]
+
+
+def test_planner_lengthens_a_beat_into_the_pause_after_the_line_before(tmp_path, records):
+    """rc85: with no pause after it, the cut before the graphic moves earlier into the pause after the line before,
+    HOLD_CUT_MARGIN clear of its last word; what neither pause covers is recorded "kept"."""
+    clip = _graphic_map(tmp_path, records)
+    from src.scene_planner import HOLD_CUT_MARGIN, fit_graphic_beats, late_cuts
+    short = gt.short_by(clip, 3.533)
+    last_end = round(4.2 - short - HOLD_CUT_MARGIN - 0.2, 3)   # the line before ends well before the cut
+    words = _said(0.0, last_end - 0.25) + _said(4.2, 7.733, step=0.3533) + _said(7.733, 14.0)
+    beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 14.0}]
+    scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
+    durations = [b["end"] - b["start"] for b in beats]
+    nb, nd, moves = fit_graphic_beats(beats, scenes, durations, words)
+    assert [m["cut"] for m in moves] == ["earlier"]
+    assert nb[1]["start"] == pytest.approx(4.2 - short) and gt.short_by(clip, nd[1]) == 0
+    assert nb[0]["end"] >= max(w["start"] + w["dur"] for w in words if w["start"] < 4.2) + HOLD_CUT_MARGIN - 1e-9
+    assert late_cuts(nb, nd, words) == []
+    # a pause shorter than the shortfall gives what it has; the rest is recorded
+    tight = round(4.2 - short / 2 - HOLD_CUT_MARGIN, 3)
+    words2 = [w for w in words if w["start"] >= 4.2] + [{"word": "end.", "start": tight - 0.25, "dur": 0.25}]
+    words2.sort(key=lambda w: w["start"])
+    nb2, nd2, moves2 = fit_graphic_beats(beats, scenes, durations, words2)
+    assert [m["cut"] for m in moves2] == ["earlier", "kept"]
+    assert moves2[1]["short_s"] == pytest.approx(short / 2, abs=2e-3) and late_cuts(nb2, nd2, words2) == []
 
 
 def test_a_planned_beat_is_never_recorded_short_for_its_frame_rounding(tmp_path, records):
-    """Round 2 A1: the planner fits the beat itself (no frame of margin: a cut is not moved a whole word later for
-    it); the composer's fit, and graphic_timing.needed, allow the frame its cuts may land short by."""
-    clip = tmp_path / "graphic_map.mp4"
-    clip.write_bytes(b"")
-    Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
+    """Round 2 A1: the planner fits the beat itself (no frame of margin); the composer's fit, and
+    graphic_timing.needed, allow the frame its cuts may land short by."""
+    clip = _graphic_map(tmp_path, records)
     from src.scene_planner import fit_graphic_beats
-    words = [{"word": f"w{i}", "start": round(i / 30 * 3, 4), "dur": 0.05} for i in range(200)]
+    words = _said(0.0, 7.4) + _said(10.5, 15.0)    # a long pause before the next line
     beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 15.0}]
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     _b, nd, moves = fit_graphic_beats(beats, scenes, [b["end"] - b["start"] for b in beats], words)

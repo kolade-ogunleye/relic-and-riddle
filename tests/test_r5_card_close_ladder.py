@@ -110,11 +110,23 @@ def test_the_close_forms_say_the_same_instant_shorter_each_time(monkeypatch):
     assert len(re.sub(r"<[^>]+>", "", compact)) <= 42
 
 
+def _operator_now(monkeypatch, now: datetime) -> None:
+    """local_time's clock fixed at `now` (the compact form names a slot by its weekday from the operator's today)."""
+    from src import local_time
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now
+    monkeypatch.setattr(local_time, "datetime", Fixed)
+
+
 def test_the_compact_form_unbooked_on_hold_and_far_ahead(monkeypatch):
     monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
     monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
     monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
-    now = datetime(2026, 12, 19, 18, 30, tzinfo=UTC)
+    now = datetime(2026, 12, 19, 18, 30, tzinfo=UTC)   # Sat 19 Dec 12:30 ABT
+    _operator_now(monkeypatch, now)
     _card_text, posted, _payload = _card(now, 900, 10, False)
     assert _schedule_line(posted, "compact") == (
         "🗓 <b>Slot:</b> posted as soon as you approve · <b>closes</b> Sun 00:30 ABT\n")   # the label on the close
@@ -122,6 +134,24 @@ def test_the_compact_form_unbooked_on_hold_and_far_ahead(monkeypatch):
     assert _schedule_line(held, "compact") == "🗓 <b>Waiting:</b> the Reel queue is full · <b>closes</b> Sun 00:30 ABT\n"
     far = {**posted, "slot": (now + timedelta(days=12)).isoformat(), "posting": "scheduled"}
     assert _schedule_line(far, "compact").startswith("🗓 <b>Slot:</b> Thu 31 Dec 12:30 ABT · <b>closes</b> Sun 00:30")
+
+
+
+@pytest.mark.parametrize("days, said", [
+    (0, "Sat 12:30 ABT"), (1, "Sun 12:30 ABT"), (5, "Thu 12:30 ABT"),     # this week: each weekday once
+    (6, "Fri 25 Dec 12:30 ABT"), (7, "Sat 26 Dec 12:30 ABT"), (8, "Sun 27 Dec 12:30 ABT")])
+def test_a_compact_slot_names_its_date_unless_it_is_within_the_operators_next_six_days(monkeypatch, days, said):
+    """r5 re-review N1: at Sat 11:30 ABT with the review closing Sun 00:30, a slot next Saturday read "Sat 12:30 ABT":
+    today, in an hour. The weekday alone is measured from the operator's today, not from the close."""
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+    monkeypatch.setattr(config, "POST_TIMEZONE", "America/New_York")
+    monkeypatch.setattr(config, "TIMEZONE_LABEL", "", raising=False)
+    now = datetime(2026, 12, 19, 17, 30, tzinfo=UTC)   # Sat 19 Dec 11:30 ABT
+    _operator_now(monkeypatch, now)
+    _card_text, posted, _payload = _card(now, 900, 10, False)
+    posted = {**posted, "closes": "2026-12-20T06:30:00+00:00", "posting": "scheduled",   # closes Sun 00:30 ABT
+              "slot": (datetime(2026, 12, 19, 18, 30, tzinfo=UTC) + timedelta(days=days)).isoformat()}
+    assert _schedule_line(posted, "compact") == f"🗓 <b>Slot:</b> {said} · <b>closes</b> Sun 00:30\n"
 
 
 def test_a_card_too_full_for_every_other_form_keeps_the_compact_slot_line(monkeypatch):

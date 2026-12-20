@@ -959,12 +959,13 @@ def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
 def _compact_schedule_line(posted: dict[str, Any], slot: datetime | None, closes: datetime | None) -> str:
     """_schedule_line's "compact" form: the slot and the review's close in the operator's zone, each a weekday and a
     time, the zone label once ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), about 40 characters, so a full card keeps
-    the decision's deadline and the posting time (r5 review F1). A slot more than six days after the close keeps its
-    date (a weekday alone would name the wrong week)."""
+    the decision's deadline and the posting time (r5 review F1). A slot is named by its weekday alone only within the
+    operator's next six days (today and the five after, each weekday once); any other keeps its date, so a slot a
+    week out never reads as today (r5 re-review N1: it was measured from the close, which can be tomorrow)."""
     from .local_time import local, show
     slot_said = ""
     if slot is not None:
-        far = closes is not None and (local(slot).date() - local(closes).date()).days > 6
+        far = not 0 <= (local(slot).date() - local().date()).days <= 5
         slot_said = show(slot, "%a %d %b %H:%M %Z" if far else "%a %H:%M %Z")
     held = posted.get("scheduling_hold") and posted.get("posting") != "dry_run"   # QF-73: Approve cannot post it yet
     if held:

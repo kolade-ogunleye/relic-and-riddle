@@ -365,16 +365,29 @@ otherwise quiet and 185 to 323 seconds under load from other jobs (the review's 
 suite 2.4 to 2.9 times faster than the VM (`docs/reviews/first-release-2026-12/INSTALL.md`, section 3), so expect
 about 4 minutes on the VM with production stopped and up to about 15 beside a production render (not yet measured
 there: read the step timings it prints in the first window). Exit status 1 is a verdict (a step failed: the release
-is refused); 3 means it could not finish here (too little free disk, or its time limit), which the deployer retries
-later instead of refusing the tag. In order, the first failure ending it:
+is refused); 3 means it could not finish here (too little free disk, its time limit, or no git it can use), which
+the deployer retries later instead of refusing the tag. In order, the first failure ending it:
 
 | Step | What | Production failure it covers |
 | --- | --- | --- |
 | disk | 5 GB free on the application's volume and the temporary folder's, before anything runs (the pipeline's own pre-flight minimum) | disk exhaustion |
 | settings | `src/config.py` loaded as production loads it (the application root's `.env`, `RELIC_ENVIRONMENT=production`), every setting parsing, and the pre-flight's own offline list of settings the daemon cannot start without (`PreFlightHealthChecker.offline_missing`) plus a voice key; a failure names the setting and the code line, never a value | production's own settings |
-| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the SHA-256 of the upscaler model and of every file `tools/MANIFEST.json` marks required (`tools/yunet.onnx`, the privacy blur's face detector). Before the imports, so a missing FriBiDi is named here | a missing native library or file |
+| native | ffmpeg/ffprobe 8.1 with what `src/` uses (`scripts/check_ffmpeg.py`), Pillow's raqm layout with FriBiDi, every font of `fonts/license_evidence.json`, the SHA-256 of the upscaler model and of every file `tools/MANIFEST.json` marks required (`tools/yunet.onnx`, the privacy blur's face detector). Before the imports, so a missing FriBiDi is named here. And git, for the pinned tests (below) | a missing native library or file |
 | imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`: named by the code line that refuses it) |
 | tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards, without the variables the launcher sets for the daemon (`RELIC_ENVIRONMENT`, `RELIC_APP_ROOT`, the deploy and receipt paths), as the suite runs on CI: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
+
+**git.** The pinned tests call `git` by name (the tracked-tree guard, `tests/tracked_writes.py`), and neither
+`LAB\rr-deploy$` nor `LAB\rr-pipeline$` has one on PATH: the deployer calls its own by full path, and v1.0.0-rc84
+was refused for it (20 Dec 2026: 2 failed). The check finds git itself, in this order: `git` on PATH; the
+executable `RELIC_GIT` names; the `git` of the deployer's `deploy.json` (found from `<runtime>\bin` on PATH or the
+launcher's `RELIC_*` paths, where the account may read it); MinGit in the profile that holds the application tree
+(the installer's own rule, `Find-ContentDeployerGit`). The native step prints `git <version> at <path>` and tries
+it on the checkout, and the tests step puts its folder last on PATH. From the next elevated install the deployer
+and the launcher also pass `RELIC_GIT` and that folder themselves. With no git, or one that cannot read the
+checkout as that account (not on its PATH, no access to it, or git's ownership check on a tree another account
+owns), the native step says so in one line and the check exits 3, not 1: git is the check's tool, not the
+application's, so the tag waits (15, 30, 60 minutes; paused for the operator after the sixth try beside production
+or the second in the window) and installs once the host is put right, with no new signed tag.
 
 `--beside-production` leaves out the settings and the model, which are the production tree's own (the deployer's
 account is denied `.env`); the launcher's check repeats them inside the window. What the check does not run is the
@@ -501,7 +514,11 @@ tag (a manual change) pauses automatic deployment until a release is installed a
 **Releasing.** Tag a reviewed commit and sign it with the smartcard key:
 `git -c gpg.format=ssh -c gpg.ssh.program=C:/Windows/System32/OpenSSH/ssh-keygen.exe -c user.signingkey="key::$(ssh-add -L)" tag -s v1.0.0-rcN -m "v1.0.0-rcN"`
 (Windows OpenSSH reaches the card through its agent; Git's bundled `ssh-keygen` does not),
-then push the tag. Only sign what passed the suite and the development test. To roll back, sign a
+then push the tag. Only sign what passed the suite and the development test, and
+`python scripts/release_check.py --beside-production` run in a git worktree of that commit with git off PATH
+(every PATH folder that holds a `git.exe` removed, `RELIC_GIT` not set: what the deployer's account has; it must
+either pass, finding git by the rules of "The release check", or stop at the native step naming git, never fail a
+pinned test). To roll back, sign a
 new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock; it may
 not predate the release check, which the deployer and the launcher require); for an
 emergency, the elevated procedure above with `-Rollback` still works, with the one exception named there (a

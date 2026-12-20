@@ -12228,11 +12228,40 @@ def fewest_ticks_form(fallback: Sequence[tuple[Any, Sequence[Any]]],
                       marks: Sequence[tuple[float, float, Any]]) -> tuple[Any, Sequence[Any]] | None:
     """rc84 L1: of a bar name's places that meet axis ticks ((its lines, the ruler plates it meets), in form order),
     the one that costs the fewest (the first of equals), never one that takes the ruler's last figure above zero
-    (`marks`: the ruler's (feet, datum y, plate); a ruler reading "0 FT" alone gives no scale). None where every
-    place would take it."""
+    (`marks`: the ruler's (feet, datum y, plate); a ruler reading "0 FT" alone gives no scale), nor its zero figure
+    (rc84 review: a lying bar's name 40 px over the ground took "0 FT", the datum the ground line yields round). None
+    where every place would take one."""
     keeps = [(ls, hit) for ls, hit in fallback
-             if not hit or any(ft > 0 and not any(pl is g for g in hit) for ft, _at, pl in marks)]
+             if not hit or (any(ft > 0 and not any(pl is g for g in hit) for ft, _at, pl in marks)
+                            and not any(ft == 0 and any(pl is g for g in hit) for ft, _at, pl in marks))]
     return min(keeps, key=lambda c: len(c[1])) if keeps else None
+
+
+def box_air(a: Box, b: Box) -> float:
+    """The clear air between two boxes, the larger of the horizontal and the vertical gap (0 where they touch or
+    overlap): LayoutConstraintSolver.boxes_intersect(a, b, m) is box_air(a, b) < m."""
+    return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+
+
+def union_box(boxes: Iterable[Box]) -> Box:
+    """The box round `boxes` (a stack of lines as one block)."""
+    bs = list(boxes)
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+
+
+def reads_with_its_bar(block: Box, own: Sequence[Box], others: Sequence[Box], ticks: Sequence[Box],
+                       seated: bool) -> bool:
+    """rc84 review P1 (a risen 9:16 name read as another element's label: the condor geoglyph, 330 ft beside the Great
+    Pyramid, rose ~110 px, level with "400 -", ~126 px over its own bar: "400 - CONDOR GEOGLYPH"; the Pharos's ~30 px
+    under "GREAT PYRAMID" and ~79 px over its bar): a bar's words (`block`, its name's lines as one block) read as
+    that bar's only while their air to it (`own`: the bar and its own figure's label) is less than their air to every
+    other word on the drawing (`others`: the axis figures run on to their ticks' ends, the heading's lines) and, off
+    their seat (not `seated`: risen over the bar), no axis figure (`ticks`) stands level with them, a tick they could
+    be read against. A seated name stands its seat's air (16 px) over its own bar."""
+    air = min(box_air(block, o) for o in own)
+    if any(box_air(block, o) <= air for o in others):
+        return False
+    return seated or not any(t[1] < block[3] and block[1] < t[3] for t in ticks)
 
 
 def slide_legend(ground: Image.Image, name: str, figure: str, f_name: Any, f_fig: Any, x: float, line_y: float,
@@ -12690,38 +12719,68 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             # (it holds under D3: the bar is named in the figure's place; review G7)
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
+
+        def tick_box(r: Any) -> Box:       # an axis figure run on to its tick's end (drawn to rule_x + 10)
+            return (r.box[0], r.box[1], max(r.box[2], rule_x + 10), r.box[3])
+        bar_box = (shaft[0], base_y - blk_h, shaft[1], base_y)
+        # rc84 review P1: the bar's own words (its figure's label, its name) as blocks, each with its air to the bar;
+        # the landmark's words, placed after them, keep more air from each than it has to its bar (clear_n)
+        bar_words: list[tuple[Box, float]] = [(pl.box, box_air(pl.box, bar_box)) for n_, pl in plates
+                                              if n_ == "block_label" and not getattr(pl, "empty", False)]
         if subj_name:
             lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
             nm_y = base_y - blk_h - 16 - (cap_height(f_subj) + SUBJECT_NAME_GAP if block_figure else 0)
+            nm_own = [bar_box, *(b_ for b_, _a in bar_words)]          # the name's own: its bar and its bar's figure
             # one line, else two or three balanced lines stacked up from the same foot (a longer name met the
             # landmark); a standing bar's name is centred over it, a lying one's set from its start (review G2)
             # review H1 (r5): an axis figure with its tick (drawn to rule_x + 10) keeps SCALE_TEXT_GAP from the name,
             # as G8 keeps it from the landmark's words ("400 -" ran into "OF ALEXANDRIA" over a 330 ft bar)
             def tick_meets(b_: Box) -> list[Any]:
-                return [r for _y, r in rulers if LayoutConstraintSolver.boxes_intersect(
-                    b_, (r.box[0], r.box[1], max(r.box[2], rule_x + 10), r.box[3]), SCALE_TEXT_GAP)]
+                return [r for _y, r in rulers
+                        if LayoutConstraintSolver.boxes_intersect(b_, tick_box(r), SCALE_TEXT_GAP)]
+            nm_step = cap_height(f_nm) + 10
+            planned: dict[tuple[str, float], tuple[float, Any]] = {}
+
+            def plan_name_line(text: str, left: float, y: float) -> Any:   # a line of the name, set from `left`
+                return plan_text(ground, (left + tracked_width(text, f_nm, 2) / 2, y), text, f_nm, brand.STONE_LT,
+                                 "ms", track=2)
+
+            def line_box(text: str, left: float, y: float) -> Box:
+                # a line is planned once, where it is first asked for; a rise moves its box with it (plan_text's box
+                # is its ink about its anchor, the same at any height over the drawing's even ground)
+                if (text, left) not in planned:
+                    planned[(text, left)] = (y, plan_name_line(text, left, y))
+                y0, pl = planned[(text, left)]
+                return (pl.box[0], pl.box[1] + y - y0, pl.box[2], pl.box[3] + y - y0)
 
             def name_lines(form: list[str], clear_ticks: bool, lift: float = 0.0) -> list[tuple[str, Any]] | None:
-                step = cap_height(f_nm) + 10
                 ws = [tracked_width(text, f_nm, 2) for text in form]
-
-                def set_at(lefts: list[float]) -> list[tuple[str, Any]]:
-                    return [(text, plan_text(ground, (left + w_i / 2, nm_y - lift - (len(form) - 1 - i) * step), text,
-                                             f_nm, brand.STONE_LT, "ms", track=2))
-                            for i, (text, w_i, left) in enumerate(zip(form, ws, lefts, strict=True))]
+                ys = [nm_y - lift - (len(form) - 1 - i) * nm_step for i in range(len(form))]
                 # right of the ruler's ticks: a standing bar's name centred over it, a lying one's set from its start
-                lines = set_at([min(max(shaft[0] if lying else lab_cx - w_i / 2, rule_x + 16), label_x1 - w_i)
-                                for w_i in ws])
-                if clear_ticks and any(tick_meets(p.box) for _t, p in lines):
+                lefts = [min(max(shaft[0] if lying else lab_cx - w_i / 2, rule_x + 16), label_x1 - w_i) for w_i in ws]
+                boxes = [line_box(t, lf, y) for t, lf, y in zip(form, lefts, ys, strict=True)]
+                if clear_ticks and any(tick_meets(b) for b in boxes):
                     # a form that meets a tick moves right as a block, SCALE_TEXT_GAP past the tick column (review
                     # H1). rc84 L2: its lines set from one left edge there, over the bar's own columns, as a lying
                     # bar's are (centred, a moved standing name hung ~114 px past its bar toward the landmark)
-                    lines = set_at([min(max(name_x0, shaft[0]), label_x1 - w_i) for w_i in ws])
-                if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
-                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads)
-                        and not (clear_ticks and tick_meets(p.box)) for _t, p in lines):
-                    return lines
-                return None
+                    lefts = [min(max(name_x0, shaft[0]), label_x1 - w_i) for w_i in ws]
+                    boxes = [line_box(t, lf, y) for t, lf, y in zip(form, lefts, ys, strict=True)]
+
+                def fits(bs: list[Box]) -> bool:
+                    if not all(b[0] >= x0 - 2 and b[2] <= label_x1 + 2 and off_mask(lm0, b) and not any(
+                            LayoutConstraintSolver.boxes_intersect(b, q, SCALE_HEAD_AIR) for q in heads)
+                            and not (clear_ticks and tick_meets(b)) for b in bs):
+                        return False
+                    # rc84 review P1: and it reads as its bar's: nearer its bar than any other word (the ticks it
+                    # meets on the yield path yield), and, risen, level with no axis figure ("400 - CONDOR ...")
+                    spent = [] if clear_ticks else [r for b in bs for r in tick_meets(b)]
+                    kept = [tick_box(r) for _y, r in rulers if not any(r is s for s in spent)]
+                    return reads_with_its_bar(union_box(bs), nm_own, [*kept, *heads], kept, seated=lift == 0)
+                if not fits(boxes):
+                    return None
+                lines = [(t, planned[(t, lf)][1] if planned[(t, lf)][0] == y else plan_name_line(t, lf, y))
+                         for t, lf, y in zip(form, lefts, ys, strict=True)]
+                return lines if [p.box for _t, p in lines] == boxes or fits([p.box for _t, p in lines]) else None
 
             def costs(ls: list[tuple[str, Any]]) -> list[Any]:
                 return [r for _y, r in rulers if any(any(r is q for q in tick_meets(p.box)) for _t, p in ls)]
@@ -12730,10 +12789,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             if nm_lines is None and lying:
                 # rc84 P1 (the condor, 134 m, beside the pyramid: its stack met the pyramid's foot near the ground): a
                 # lying bar's name rises over the bar's own columns, by the least lift any form needs (fewer lines
-                # first at an equal lift), up to SCALE_NAME_RISE, before a tick yields to it
+                # first at an equal lift), up to SCALE_NAME_RISE, before a tick yields to it; rc84 review P1: only to a
+                # place where it still reads as its bar's (name_lines: reads_with_its_bar)
                 nm_lines = next((ls for lift in range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP)
                                  for f_ in nm_forms if (ls := name_lines(f_, True, float(lift)))), None)
-            why_not = "no clear place over its bar on one, two or three lines, off the landmark and the heading"
+            why_not = ("no clear place over its bar on one, two or three lines, off the landmark and the heading, "
+                       "where it reads as its bar's (nearer it than any other word; risen, level with no axis figure)")
             if nm_lines is None:
                 # the name never drops for a tick: the ticks its form meets yield, recorded (as G8 yields a figure to
                 # the landmark's words). rc84 L1: the form that costs the fewest ticks (the first of equals), and
@@ -12741,6 +12802,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 # would take it, the name is recorded as dropped
                 fallback = [(ls, costs(ls)) for f_ in nm_forms if (ls := name_lines(f_, False))]
                 pick = fewest_ticks_form(fallback, ruler_marks)
+                for lift in range(SCALE_NAME_RISE_STEP, SCALE_NAME_RISE + 1, SCALE_NAME_RISE_STEP) if lying else ():
+                    if pick:
+                        break
+                    # rc84 review P1: a lying bar's name rises on this path too, the ticks it meets yielding, only to a
+                    # place where it reads as its bar's (Pharos, 330 ft beside the pyramid: seated, it meets the foot)
+                    risen = [(ls, costs(ls)) for f_ in nm_forms if (ls := name_lines(f_, False, float(lift)))]
+                    pick = fewest_ticks_form(risen, ruler_marks)
+                    fallback = fallback or risen
                 nm_lines = pick[0] if pick else []
                 if fallback and not pick:
                     why_not = ("its only places over its bar would leave the ruler no figure above zero (the ticks "
@@ -12755,6 +12824,8 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 ruler_marks[:] = [m for m in ruler_marks if not any(m[2] is g for g in met)]
             if nm_lines:
                 plates += [("subject_name" if i == 0 else f"subject_name{i}", p) for i, (_t, p) in enumerate(nm_lines)]
+                nm_block = union_box(p.box for _t, p in nm_lines)
+                bar_words.append((nm_block, min(box_air(nm_block, o) for o in nm_own)))
             else:
                 record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE, why_not)
         elif compact and fact.get("subject"):
@@ -12782,9 +12853,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         def clear_n(b: Box) -> bool:
             # freeze cycle 3 (lane A, MG-4: "42 M" over "305 FT / GROUND TO TORCH TIP" ~0 px apart): the heading's
             # lines keep SCALE_HEAD_AIR from the landmark's figure and note, the drawing's own words 6 px
+            # rc84 review P1: and more air from each of the bar's words than they have to their bar, so the bar's
+            # name never reads as the landmark's (the Pharos's ~30 px under "GREAT PYRAMID", ~79 px over its bar)
             return (c_box[0] <= b[0] and b[2] <= c_box[2] and c_box[1] <= b[1] and b[3] <= c_box[3]
                     and not any(LayoutConstraintSolver.boxes_intersect(b, q, 6) for q in [*taken, subj])
                     and not any(LayoutConstraintSolver.boxes_intersect(b, q, SCALE_HEAD_AIR) for q in heads)
+                    and not any(LayoutConstraintSolver.boxes_intersect(b, q, air + 1) for q, air in bar_words)
                     and off_mask(lm, b))
         fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, note,
                                                      max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0,

@@ -167,27 +167,111 @@ def test_the_fallback_takes_the_form_that_costs_the_fewest_ticks():
     assert graphics.fewest_ticks_form([("free", []), ("short", [c])], marks)[0] == "free"
     assert graphics.fewest_ticks_form([("all", [a, b, c])], marks) is None
     assert graphics.fewest_ticks_form([("all", [a, b, c]), ("two", [b, c])], marks)[0] == "two"
+    # rc84 review: nor the zero figure, the datum the ground line yields round (a name 40 px over the ground took it)
+    assert graphics.fewest_ticks_form([("datum", [zero]), ("high", [b])], marks)[0] == "high"
+    assert graphics.fewest_ticks_form([("datum", [zero, a])], marks) is None
 
 
-def test_the_condor_beside_the_pyramid_is_named(monkeypatch, tmp_path):
+def _block(boxes) -> tuple:
+    bs = list(boxes)
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+
+
+def _name_reading(st) -> dict:
+    """The drawn name as one block: its air to its own bar (found in the last frame's gold under it), its air to the
+    nearest other word on the drawing (an axis figure run on to its tick's end, the heading, the landmark's words),
+    and the axis figures level with it."""
+    lines = _lines(st)
+    blk = _block(p.box for p in lines)
+    bar = _bar(st, lines)
+    rulers = _rulers(st)
+    tick_end = max(p.box[2] for p in rulers) + 24
+    others = [((p.box[0], p.box[1], max(p.box[2], tick_end), p.box[3]) if n.startswith("ruler") else p.box, p.text)
+              for n, p in st["plates"] if not n.startswith(("subject_name", "block_label"))]
+    return {"own": _gap(blk, (bar[0], bar[1], bar[2], bar[1] + 4)),
+            "nearest": min((_gap(blk, b), t) for b, t in others),
+            "level": [p.text for p in rulers if p.box[1] < blk[3] and blk[1] < p.box[3]]}
+
+
+SEAT = 16 + 2      # px: a name's seat over its bar (nm_y), ink to ink, with a px of rounding either side
+
+
+def _assert_name_reads_as_its_bars(st) -> None:
+    """rc84 review P1's rule: a drawn name stands nearer its own bar than any other word, and off its seat (risen)
+    level with no axis figure; else it is recorded as dropped, never drawn as another element's label."""
+    if not _lines(st):
+        assert _name_rows(st), st["omitted"]
+        return
+    r = _name_reading(st)
+    assert r["own"] < r["nearest"][0], r
+    assert r["own"] <= SEAT or not r["level"], r
+
+
+LYING_330 = {"value": 330.0, "unit": "ft", "dimension": "length", "approximate": False}
+
+
+@pytest.mark.parametrize("subject, named", [("condor geoglyph of the Nazca Lines", False),
+                                            ("Lighthouse of Alexandria", True),
+                                            ("Mausoleum of Mohammed Adil Shah", True)])
+def test_a_risen_name_never_reads_as_another_elements_label(monkeypatch, tmp_path, subject, named):
+    """rc84 review P1 (MUST): a lying bar's name rose up to SCALE_NAME_RISE however far that took it from its bar.
+    Beside the Great Pyramid at 330 ft the condor geoglyph's rose ~110 px, level with "400 -" and the pyramid's apex,
+    ~126 px over its bar ("400 - CONDOR GEOGLYPH"); the Pharos's and the Mausoleum's ~30 px under "GREAT PYRAMID"
+    and 50-79 px over their bar. A lift is taken only while the name stays nearer its bar than any other word and
+    level with no axis figure; else the fallback: the ticks it meets yield (it may rise there too, under the same
+    rule; never the zero figure nor the last above it), or it is dropped and recorded. The Pharos's and the
+    Mausoleum's names sit 30-47 px over their bar, "100" to "300" yielding (as on 928de8b6, which kept the Pharos's);
+    the condor's, wider, has no such place and is recorded (as on 928de8b6)."""
+    fact = dict(LYING_330, subject=subject)
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
+                                                            narration="It runs about 330 feet."), fps=1)
+    _assert_name_reads_as_its_bars(st)
+    assert bool(_lines(st)) == named, st["omitted"]
+    assert [p.text for p in _rulers(st)][:1] == ["0 FT"] and len(_rulers(st)) >= 2
+
+
+def test_the_condor_beside_the_pyramid_is_named_only_where_it_reads_as_its_bars(monkeypatch, tmp_path):
     """P1 (nazca_lines_runway_paradox, nazca-biomorph-sizes): the condor, 134 m, lies beside the Great Pyramid; its
-    name met the pyramid's foot near the ground on every form and was dropped. It rises over the bar's own columns,
-    set from the bar's start, off the landmark and clear of every tick."""
+    name meets the pyramid's foot near the ground on every form. Risen 64 px it stood level with "100 -", ~79 px over
+    its bar and 46 px from that figure: the same misreading as the 330 ft condor's (review P1). No lift keeps it nearer
+    its bar than the ruler's figures and the seated forms meet the pyramid, so it is dropped and recorded, the ruler
+    whole, as on 928de8b6; never drawn reading as the "100" figure's label."""
     fact = {"value": 134.0, "unit": "m", "dimension": "length", "subject": "condor geoglyph of the Nazca Lines",
             "approximate": False}
     narration = ("Among more than 70 figurative animal and plant geoglyphs, the spider measures 47 meters long, the "
                  "hummingbird 93 meters, and the condor 134 meters.")
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
                                                             narration=narration), fps=1)
+    _assert_name_reads_as_its_bars(st)
+    assert [p.text for p in _rulers(st)] == ["0 M", "50", "100"]
+
+
+def test_a_risen_name_that_reads_as_its_bars_is_kept(monkeypatch, tmp_path):
+    """The rule is no ban on rising: a name that meets the landmark at its seat and stays nearer its bar than any other
+    word when it rises is drawn risen (the condor geoglyph at 107 ft: ~8 px up, ~23 px over its bar, ~48 px from the
+    nearest axis figure)."""
+    fact = {"value": 107.0, "unit": "ft", "dimension": "length", "subject": "condor geoglyph of the Nazca Lines",
+            "approximate": False}
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
+    assert " ".join(p.text for p in _lines(st)) == "CONDOR GEOGLYPH OF THE NAZCA LINES", st["omitted"]
+    _assert_name_reads_as_its_bars(st)
+    assert _name_reading(st)["own"] > SEAT                               # risen off its seat
+
+
+def test_the_landmarks_words_keep_more_air_from_the_name_than_it_has_to_its_bar(monkeypatch, tmp_path):
+    """rc84 review P1: the landmark's figure and note are placed after the name, 6 px clear of it (clear_n), so a name
+    could stand nearer "GREAT PYRAMID" than its bar. They keep more air from each of the bar's words than that word
+    has to its bar."""
+    monkeypatch.setattr(graphics, "reads_with_its_bar", lambda *a, **k: True)   # the old lift: any rise that fits
+    fact = dict(LYING_330, subject="Lighthouse of Alexandria")
+    st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920,
+                                                            narration="It runs about 330 feet."), fps=1)
     lines = _lines(st)
-    assert " ".join(p.text for p in lines) == "CONDOR GEOGLYPH OF THE NAZCA LINES", st["omitted"]
-    assert not _name_rows(st)
-    assert max(p.box[0] for p in lines) - min(p.box[0] for p in lines) <= 4    # set from one left edge
-    assert _tick_gaps(st)[0][0] >= graphics.SCALE_TEXT_GAP
-    bar = _bar(st, lines)                                               # the lying bar: left, top, right
-    assert max(p.box[3] for p in lines) < bar[1]                         # over it
-    assert min(p.box[0] for p in lines) < bar[2]                         # in its columns
-    assert bar[1] - max(p.box[3] for p in lines) <= 16 + graphics.SCALE_NAME_RISE
+    assert lines, st["omitted"]
+    blk = _block(p.box for p in lines)
+    own = _name_reading(st)["own"]
+    words = [p for n, p in st["plates"] if n.startswith(("ref_label", "ref_note", "ref_name"))]
+    assert words and min(_gap(blk, p.box) for p in words) > own, (own, [(p.text, _gap(blk, p.box)) for p in words])
 
 
 def test_a_heights_ground_line_starts_at_its_zero_figure(monkeypatch, tmp_path):

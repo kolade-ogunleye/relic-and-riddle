@@ -973,8 +973,9 @@ class PipelineCoordinator:
 
     def _await_reason(self, run_id: str, wait_seconds: int = 120, detail_seconds: Optional[int] = None) -> Dict[str, Any]:
         """After Regenerate, waits briefly for your reason chip (and words) so the new run can act on it.
-        Under "Other" the words decide what is kept (revises_script), so it waits up to detail_seconds more for
-        them, ending as soon as they come (production 2026-10-26, Roman concrete: Other at 14:22:41, the run
+        Under "Other" the words decide what is kept (revises_script), and a reason whose card asks for a note
+        (improve.NOTE_ASKED) waits for it, so it waits up to detail_seconds more, ending as soon as they come or
+        Done is tapped (production 2026-10-26, Roman concrete: Other at 14:22:41, the run
         began at 14:22:45, the words came at 14:22:52, and the script was kept word for word three runs in a
         row). The decided card then says what the new version keeps and redoes."""
         from src import improve
@@ -985,13 +986,15 @@ class PipelineCoordinator:
         while fb is None and time.monotonic() < deadline:
             time.sleep(3)
             fb = improve.operator_feedback(self.db, run_id)
-        if fb and fb.get("reason") == "other" and not fb.get("text") and live:
-            # Counted from the Regenerate tap, so a regeneration started long after it waits only briefly.
+        if improve.waiting_for_words(fb) and live:
+            # Counted from the Regenerate tap, so a regeneration started long after it waits only briefly. rc85: a
+            # reason whose card asks for a note ("type it now, or tap Done") waits too, until the note, Done or the
+            # window's end (production rc83/rc84: Pictures started at the tap; the note 20 s later was not used).
             words_by = time.monotonic() + (reason_window(self.db, run_id, REGEN_DETAIL_SECONDS)
                                            if detail_seconds is None else detail_seconds)
-            log.info("Reason Other without words; waiting up to %.0fs for them before deciding what to keep.",
-                     max(0.0, words_by - time.monotonic()))
-            while not (fb or {}).get("text") and time.monotonic() < words_by:
+            log.info("Reason %s without a note; waiting up to %.0fs for it (or Done) before starting.",
+                     fb.get("reason") or "none", max(0.0, words_by - time.monotonic()))
+            while improve.waiting_for_words(fb) and time.monotonic() < words_by:
                 time.sleep(3)
                 fb = improve.operator_feedback(self.db, run_id) or fb
         fb = dict(fb or {})

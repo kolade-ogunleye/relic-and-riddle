@@ -1982,14 +1982,16 @@ class ReviewPanel:
                 elif self._decide(view, message_id, wanted, by):
                     decision = wanted
                     from .improve import record_reason
-                    record_reason(self.db, run_id, arg, wanted)
+                    # rc85: the card asks for a note; the new version starts on the note, Done or the window's end
+                    record_reason(self.db, run_id, arg, wanted, note_asked=regen)
                     self._after_decision(run_id, wanted, arg)
                     from .telegram_bot import REGEN_DETAIL_SECONDS
                     seconds = REGEN_DETAIL_SECONDS if regen else REJECT_NOTE_SECONDS
                     view.update(face="noted", decision=wanted, reason=arg, notice=None)
                     self._arm(view, str(sender["id"]), seconds)
                     self.draw(view=view)
-                    answer = ("New version started" if regen else "Rejected") + f" ({reason_labels()[arg]})"
+                    answer = (f"New version ({reason_labels()[arg]}): type a note or tap Done to start it" if regen
+                              else f"Rejected ({reason_labels()[arg]})")
                 else:
                     answer = self._refused_decision(view)
             elif action == "rvn":
@@ -1997,6 +1999,8 @@ class ReviewPanel:
                     answer = "Tap Regenerate first."
                 elif self._decide(view, message_id, "regenerate", by):
                     decision = "regenerate"
+                    from .improve import note_done
+                    note_done(self.db, run_id)   # rc85: no note is coming, so the new version does not wait for one
                     self._after_decision(run_id, "regenerate")
                     view.update(face=None, notice=None)
                     self.draw(view=view, media=True)
@@ -2004,9 +2008,13 @@ class ReviewPanel:
                 else:
                     answer = self._refused_decision(view)
             elif action == "rvd":
+                regen = view.get("face") == "noted" and view.get("decision") == "regenerate"
+                if view.get("face") == "noted" and view.get("run") == run_id:
+                    from .improve import note_done
+                    note_done(self.db, run_id, view.get("decision") or "regenerate")   # rc85: starts the new version
                 view.update(face=None, input=None, notice=None)
                 self.draw(view=view, media=True)
-                answer = "Done"
+                answer = "Starting the new version" if regen else "Done"
             elif action == "rvu":
                 answer = self._undo_item(run_id, command_handler)
             elif action == "rve":

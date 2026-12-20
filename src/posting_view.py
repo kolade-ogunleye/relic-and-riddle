@@ -4,7 +4,7 @@ src/posting_view.py
 The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on
 its own line; one episode's posts in plain words, with confirmations before anything is posted or cancelled; and
 🗓 Slots, the coming week's posting slots with what is booked in each and which are free, including the slot each
-waiting carousel will actually take (only the newest eligible one posts in a carousel slot).
+waiting carousel will actually take (one posts in a carousel slot: the one whose deadline is earliest).
 """
 import html
 import json
@@ -23,6 +23,9 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
           "unknown": "not sure it posted: check the platform", "cancelled": "cancelled", "posting": "posting now",
           "expired": "expired (it waited over 7 days)", "blocked": "held: it can't post as it is"}
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
+NO_SLOT = "no carousel slot before its deadline"   # rc86: why one expired that only lost its slots to other carousels
+PLAN_REASONS = (SPACING, NO_SLOT)     # an expiry the carousel plan caused: its booking's "spacing_why" says how
+AFTER_REEL = "after its Reel, in a carousel slot"   # a waiting carousel with no planned slot, nothing held against it
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
 KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞", "tiktok": "🎵"}
 SHORT_UNCONFIRMED = "YouTube Short: unconfirmed; check YouTube before retrying"
@@ -107,12 +110,12 @@ def _short_thumbnail(pubs, shorts) -> str:
 def expiry_words(p: dict[str, Any]) -> str:
     """Why an expired booking expired, as its expiry recorded it (UI-01g round 3: a carousel held at its slot with
     no carousel slot left in its window, found by the posting loop or by a Redraw tap), with the end of its window;
-    "" for a booking whose expiry recorded no reason (it waited past its deadline: STATUS's words) and for
-    sensitive-topic spacing, which status_words words from its own record. Only a reason the expiry itself wrote
-    (with its expired_at) counts, never one left in the detail from before."""
+    "" for a booking whose expiry recorded no reason (it waited past its deadline: STATUS's words) and for one the
+    carousel plan left without a slot (PLAN_REASONS), which status_words words from its own record. Only a reason
+    the expiry itself wrote (with its expired_at) counts, never one left in the detail from before."""
     detail = p.get("detail") or {}
     reason = str(detail.get("reason") or "")
-    if p["status"] != "expired" or not detail.get("expired_at") or not reason or reason == SPACING:
+    if p["status"] != "expired" or not detail.get("expired_at") or not reason or reason in PLAN_REASONS:
         return ""
     end = post_schedule._parse(detail.get("window_end"))
     return reason + (f" (until {post_schedule.fmt(end)})" if end else "")
@@ -123,12 +126,11 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
     words = STATUS.get(p["status"], p["status"])
     if expiry_words(p):   # UI-01g round 3: its true reason, not "it waited over 7 days"
         return "expired: " + expiry_words(p)
-    if p["status"] == "expired" and (p.get("detail") or {}).get("reason") == SPACING:   # QF-73: its true reason
+    if p["status"] == "expired" and (p.get("detail") or {}).get("reason") in PLAN_REASONS:   # QF-73: its true reason
         why = (p.get("detail") or {}).get("spacing_why")
         why = why if isinstance(why, dict) else None
         if (p.get("detail") or {}).get("by") == "operator":
-            return "expired: you let it expire (" + (SPACING if (why or {}).get("kind", "spacing") == "spacing"
-                                                     else "no carousel slot before its deadline") + ")"
+            return "expired: you let it expire (" + expiry_reason(why) + ")"
         return "expired: " + why_words(why, past=True)
     if p["status"] != "cancelled":
         return words
@@ -141,6 +143,16 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
         words += "; its Reel has posted since: " + (f"tap {REBOOK_LABEL} below" if on_episode
                                                      else "open the episode to book it again")
     return words
+
+
+def expiry_reason(why: dict[str, Any] | None) -> str:
+    """The reason an expiring carousel's booking stores when the carousel plan left it no slot: SPACING when
+    sensitive-topic spacing held it back, NO_SLOT when it only lost its slots to other carousels (rc86: a slot loss
+    was stored as spacing). `why` is its wait's "why"; a record without one dates from QF-73, when only spacing had
+    one."""
+    return SPACING if (why or {}).get("kind", "spacing") == "spacing" else NO_SLOT
+
+
 SLOT_DAYS = 7
 SLOT_GRACE = timedelta(hours=3)          # main.MISSED_SLOT_GRACE: how long after its time a slot may still post
 PROMOTED_PREFIX = "promoted:"            # main.PROMOTED_PREFIX: a dry run promoted to real posting
@@ -178,16 +190,17 @@ def _skipped(db, run_id: str) -> Optional[str]:
 def wont_post(db, run_id: str, outlook: dict[str, Any] | None = None) -> Optional[str]:
     """Why a booked post will not go out though its countdown runs, or None: the daemon skips the run (_skipped),
     or (QF-73) the carousel plan gives its waiting carousel no slot before its deadline, for sensitive-topic spacing
-    or because a carousel you chose to post anyway takes its slot (carousel_outlook: one answer for every screen,
-    the Needs-you alert and its expiry)."""
+    or because other carousels take every slot of its window (carousel_outlook: one answer for every screen, the
+    Needs-you alert and its expiry; told as the alert is: no_slot_told)."""
     skipped = _skipped(db, run_id)
     if skipped:
         return skipped
     for post in db.list_scheduled_posts(("waiting",), run_id=run_id):
         wait = spacing_wait(db, post, outlook=outlook)
-        if not wait or wait["state"] != "posted" or wait["earliest"] or wait["unconfirmed"]:
+        if not wait or not no_slot_told(wait) or wait["unconfirmed"]:
             continue   # it posts at its planned slot, or nothing is known until the other publication is
-        then ="post it anyway, or it expires then" if wait["next"] else "it expires then"
+        then = ("this is the plan as booked, and it changes if the bookings do" if not acts_offered(wait) else
+                "post it anyway, or it expires then" if wait["next"] else "it expires then")
         if wait["kind"] == "spacing":
             return (f"its carousel is waiting for {SPACING} and no spaced slot comes before its deadline, "
                     f"{post_schedule.fmt(wait['deadline'])}" + (f" ({why_words(wait['why'])})" if wait["lost"] else "")
@@ -219,19 +232,23 @@ def _spacing_reason(db, post: dict[str, Any], slot: datetime) -> str:
     return db.topic_problem(topic_id, slot, run_id=post["run_id"], spacing_only=True) if topic_id else ""
 
 
-def _rank(post: dict[str, Any], overrides: Any = (), lead: Any = None, ahead: Any = ()) -> tuple:
+def _rank(post: dict[str, Any], deadline: datetime, reel_at: datetime, overrides: Any = (), lead: Any = None,
+          ahead: Any = ()) -> tuple:
     """The daemon's order at a carousel slot (main._post_carousel_if_due takes the plan's pick): a carousel given
-    priority (QF-81's redraw, QF-73's Post anyway) first, then the newest. Among those given priority, the earlier
-    choice goes first (QF-73b: its "priority_at"; one recorded without a time counts as the earliest), so a later
-    choice never moves a slot a reply already named; a "what if" (`overrides`, or `ahead` for one that keeps its
-    spacing check: QF-73b round 2), not chosen yet, counts as chosen now, after every earlier choice. `lead` asks what
-    if that carousel went before every other."""
+    priority (QF-81's redraw, QF-73's Post anyway) first, then the one whose `deadline` is earliest (rc86: the newest
+    went first, so a newer carousel that still had a later slot took an older one's last slot; ties: the earlier Reel,
+    `reel_at`, then the lower booking id). Among those given priority, the earlier choice goes first (QF-73b: its
+    "priority_at"; one recorded without a time counts as the earliest), so a later choice never moves a slot a reply
+    already named; a "what if" (`overrides`, or `ahead` for one that keeps its spacing check: QF-73b round 2), not
+    chosen yet, counts as chosen now, after every earlier choice. `lead` asks what if that carousel went before every
+    other."""
     detail = post.get("detail") or {}
     if post["id"] == lead:
         return (True, float("inf"), post["id"])
     if not detail.get("priority"):
-        asked = post["id"] in overrides or post["id"] in ahead
-        return (asked, float("-inf") if asked else 0.0, post["id"])
+        if post["id"] in overrides or post["id"] in ahead:
+            return (True, float("-inf"), post["id"])
+        return (False, -deadline.timestamp(), -reel_at.timestamp(), -post["id"])
     chosen = post_schedule._parse(detail.get("priority_at") or detail.get("spacing_override_at"))
     return (True, -chosen.timestamp() if chosen else 0.0, post["id"])
 
@@ -256,11 +273,12 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     you chose Post anyway for it; `feed_rule=False` asks where they would go without that rule (the daemon's notice).
 
     Returns {"plan": {booking id: slot}, "over": the ids spacing is set aside for, "chosen": the ids Post anyway was
-    chosen for (with or without spacing set aside), "now", "waits": {booking id:
-    wait}, "refused": {booking id: [(slot, spacing's reason), ...]}}. A wait is given for a carousel spacing refused
-    at a slot (in the plan, or earlier at its slot: its booking's "waiting_for"), one you chose to post anyway that
-    gets no slot, one a carousel you chose to post anyway displaced (it would otherwise have taken that slot), and
-    (QF-73b) one that loses every slot to other carousels, newer ones as a rule: {"kind": "spacing" | "slot",
+    chosen for (with or without spacing set aside), "now", "waits": {booking id: wait}, "refused": {booking id:
+    [(slot, spacing's reason), ...]}, "load": (the waiting carousels whose deadline is still ahead, the carousel slots
+    still to come inside any of their windows: load_line)}. A wait is given for a carousel spacing refused at a slot
+    (in the plan, or earlier at its slot: its booking's "waiting_for"), one you chose to post anyway that gets no
+    slot, one a carousel you chose to post anyway displaced (it would otherwise have taken that slot), and (QF-73b)
+    one that loses every slot to other carousels, whose deadlines are earlier as a rule: {"kind": "spacing" | "slot",
     "reason": spacing's words, "why": what keeps it from a slot (why_words), "lost": a slot it lost is named,
     "earliest": its planned slot or None (none before its deadline), "deadline", "state": its Reel's, "unconfirmed":
     spacing waits for an unconfirmed publication, "override": Post anyway was chosen}."""
@@ -274,7 +292,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     waiting = [p for p in waiting if reels[p["id"]][0] in ("posted", "booked")]   # a Reel that won't post: no slot yet
     over = {p["id"] for p in waiting if (p.get("detail") or {}).get("spacing_override")} | overrides
     chosen = over | ahead | {p["id"] for p in waiting if (p.get("detail") or {}).get("post_anyway")}
-    out: dict[str, Any] = {"plan": {}, "waits": {}, "over": over, "chosen": chosen, "now": now, "refused": {}}
+    out: dict[str, Any] = {"plan": {}, "waits": {}, "over": over, "chosen": chosen, "now": now, "refused": {},
+                           "load": (0, 0)}
     if not waiting:
         return out
     runs = {p["id"]: db.get_run(p["run_id"]) or {} for p in waiting}
@@ -282,6 +301,10 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     sensitive = {t: bool((db.get_topic_by_id(t) or {}).get("sensitivity")) for t in set(topics.values()) if t}
     deadlines = {p["id"]: post_schedule.carousel_deadline(reels[p["id"]][1]) for p in waiting}
     seen: dict[int, dict[str, Any]] = {p["id"]: {"refused": "", "lost": None, "displaced": None} for p in waiting}
+
+    def rank(p: dict[str, Any]) -> tuple:
+        return _rank(p, deadlines[p["id"]], reels[p["id"]][1], overrides, lead, ahead)
+    slots = 0   # the carousel slots still to come inside a waiting carousel's window
     plan: dict[int, datetime] = out["plan"]
     shown: list[tuple[Any, datetime]] = []   # (topic, slot) of each sensitive carousel the plan posts
     taken = db.get_setting("carousel_posted_on")
@@ -295,6 +318,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         day += timedelta(days=1)
         if not slot or slot + SLOT_GRACE <= now or taken == slot.date().isoformat():
             continue
+        slots += any(post_schedule.carousel_may_take(slot, reels[p["id"]][1]) for p in waiting)
         eligible = []
         feed_day = slot.astimezone(post_schedule.tz()).date() in feed
         for p in waiting:
@@ -318,7 +342,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
                 eligible.append(p)
         if not eligible:
             continue
-        win = max(eligible, key=lambda p: _rank(p, overrides, lead, ahead))
+        win = max(eligible, key=rank)
         plan[win["id"]] = slot
         if sensitive.get(topics[win["id"]]):
             shown.append((topics[win["id"]], slot))
@@ -327,8 +351,9 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
             seen[p["id"]]["lost"] = seen[p["id"]]["lost"] or (slot, win)
         plain = [p for p in rest if p["id"] not in chosen]
         if win["id"] in chosen and plain:   # the one that would have taken it, but for Post anyway
-            runner = max(plain, key=lambda p: _rank(p, overrides, lead, ahead))
+            runner = max(plain, key=rank)
             seen[runner["id"]]["displaced"] = seen[runner["id"]]["displaced"] or (slot, win)
+    out["load"] = (sum(1 for p in waiting if deadlines[p["id"]] >= now), slots)
     for p in waiting:
         pid, s, detail = p["id"], seen[p["id"]], p.get("detail") or {}
         # spacing held it back: at a slot of the plan, or (no slot left to plan) at an earlier slot, its booking says
@@ -338,14 +363,14 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         if pid not in plan and not (spaced or pid in chosen or s["displaced"] or s["lost"]
                                     or isinstance(detail.get("spacing_why"), dict)):
             continue   # no slot of its window is left to plan, and nothing was ever said about it
-        # QF-73b: one that only loses to other carousels (newer ones, as a rule) has a wait as well: the screens and
-        # the Needs-you notice say so, never "after its Reel" up to a silent expiry (QF-110: never silent)
+        # QF-73b: one that only loses to other carousels (their deadlines earlier, as a rule) has a wait as well: the
+        # screens and the Needs-you notice say so, never "after its Reel" up to a silent expiry (QF-110: never silent)
         kind = "spacing" if spaced else "slot"
         lost = s["displaced"] or s["lost"]
         why: dict[str, Any] = {"kind": kind, "chosen": pid in chosen}
         if pid not in plan and lost:
             why.update(slot=lost[0].isoformat(), to=db.run_label(lost[1]["run_id"]), to_chosen=lost[1]["id"] in chosen,
-                       newer=lost[1]["id"] > pid)
+                       sooner=deadlines[lost[1]["id"]] < deadlines[pid])
         elif pid not in plan and not s["refused"] and isinstance(detail.get("spacing_why"), dict):
             why = detail["spacing_why"]   # no slot is left to plan: the record its booking keeps says why
         refused = s["refused"] if s["refused"] != UNCONFIRMED else ""
@@ -359,14 +384,57 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     return out
 
 
-def carousel_plan(db, now: Optional[datetime] = None, days: int = SLOT_DAYS + 7) -> Dict[int, datetime]:
+def carousel_plan(db, now: Optional[datetime] = None, days: int = SLOT_DAYS + 7,
+                  outlook: dict[str, Any] | None = None) -> Dict[int, datetime]:
     """The carousel slot each waiting carousel will take, as the daemon picks them (carousel_outlook: one per
-    carousel slot, priority first, then the newest eligible; post_schedule.carousel_may_take, from 48 h to 7 days
+    carousel slot, priority first, then the earliest deadline; post_schedule.carousel_may_take, from 48 h to 7 days
     after its Reel posts or, while it hasn't, after its Reel's slot; sensitive-topic spacing unless you chose Post
-    anyway). A carousel with no slot before it expires is left out; so is a slot more than `days` days ahead."""
+    anyway). A carousel with no slot before it expires is left out; so is a slot more than `days` days ahead.
+    `outlook`: the plan already asked for at `now`."""
     now = now or datetime.now(timezone.utc)
     end = now.astimezone(post_schedule.tz()).date() + timedelta(days=days)
-    return {pid: slot for pid, slot in carousel_outlook(db, now)["plan"].items() if slot.date() < end}
+    plan = (outlook or carousel_outlook(db, now))["plan"]
+    return {pid: slot for pid, slot in plan.items() if slot.date() < end}
+
+
+def no_slot_told(wait: dict[str, Any]) -> bool:
+    """Whether a wait the plan gives no slot is said now (the Needs-you item, the Won't-post warning, the episode's
+    lines: one rule). One that only loses its slots to other carousels is said as soon as that is so, while its Reel
+    is only booked too (rc86: it was said once its Reel had posted, days later); sensitive-topic spacing is said
+    once its Reel has posted, when its window is known."""
+    return not wait["earliest"] and (wait["state"] == "posted" or wait["kind"] == "slot")
+
+
+def acts_offered(wait: dict[str, Any]) -> bool:
+    """Whether Post anyway and Let it expire are offered for a wait that is said: once its Reel has posted, as
+    before rc86. Until then the plan is a forecast: a Post anyway chosen on it named slots that did not hold, and
+    moved slots later replies had named (measured: docs/reviews/rc86-carousel-2026-12-20, "Post anyway")."""
+    return wait["state"] == "posted"
+
+
+def load_line(outlook: dict[str, Any]) -> str:
+    """One line for Posting and Slots when more carousels wait than carousel slots come before their deadlines (so
+    some cannot post whatever the order), else ""."""
+    waiting, slots = outlook["load"]
+    if waiting <= slots:
+        return ""
+    return f"🖼 {waiting} carousels waiting, {slots} slot{'' if slots == 1 else 's'} before their deadlines"
+
+
+def carousel_receipt(db, post_id: int, now: datetime | None = None,
+                     may_post: Any = None) -> tuple[datetime | None, str]:
+    """What a reply says of a waiting carousel just booked, re-timed or redrawn (rc86: the approval receipt, Post
+    now and Redraw named post_schedule.first_carousel_slot, a slot the plan may give to another carousel): (the slot
+    the carousel plan gives it, "") or (None, why it has none, as Posting words it: its wait, with the carousel that
+    takes its slot, and that a notice follows when one does (no_slot_told); "" when the plan holds nothing against
+    it: no slot of its window is left, or its run is not posted by this bot)."""
+    outlook = carousel_outlook(db, now, may_post=may_post)
+    wait = outlook["waits"].get(post_id)
+    slot = outlook["plan"].get(post_id)
+    if slot or not wait:
+        return slot, ""
+    return None, (spacing_words(wait) + (": " + why_words(wait["why"]) if wait["kind"] == "slot" else "")
+                  + ("; a notice says what you can do" if no_slot_told(wait) and not wait["unconfirmed"] else ""))
 
 
 def post_anyway_outcome(db, post: dict[str, Any], now: datetime | None = None,
@@ -428,8 +496,9 @@ def why_words(why: dict[str, Any] | None, past: bool = False) -> str:
     other = str(why.get("to") or "another episode")
     if why.get("to_chosen"):
         who = f"the carousel of {other}, which you " + ("also " if why.get("chosen") else "") + "chose to post anyway,"
-    else:
-        who = f"a newer carousel ({other})" if why.get("newer") else f"the carousel of {other}, which goes first,"
+    else:   # a record without "sooner" lost its slot under the order of its day (before rc86: the newest first)
+        who = f"the carousel of {other}, " + ("whose deadline is earlier," if why.get("sooner")
+                                              else "which goes first,")
     if why.get("kind", "spacing") == "spacing":
         return f"{SPACING} held it back, then {who} {took} its spaced slot, {slot}"
     return f"{who} {took} its " + ("only " if why.get("chosen") else "") + f"carousel slot, {slot}"
@@ -466,7 +535,7 @@ def _post_line(db, p: Dict[str, Any], plan: Dict[int, datetime], outlook: dict[s
         if wait:   # QF-73: the wait and its reason, never a slot it will not take
             return f"{icon} {name} {POST_ICON['waiting']} <i>{html.escape(spacing_words(wait, slot))}</i>"
         return f"{icon} {name} {POST_ICON['waiting']} " + (
-            html.escape(_when(slot.isoformat())) if slot else "<i>after its Reel, in a carousel slot</i>")
+            html.escape(_when(slot.isoformat())) if slot else f"<i>{AFTER_REEL}</i>")
     return f"{icon} {name} {POST_ICON.get(p['status'], '•')} {html.escape(status_words(db, p))}"
 
 
@@ -484,6 +553,8 @@ def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
         lines.append(PAUSED_LINE)
     outlook = carousel_outlook(db)   # QF-73: one plan for every line and its warnings
     plan = outlook["plan"]
+    if load_line(outlook):
+        lines.append(load_line(outlook))
     if not episodes:
         lines += ["", "Nothing booked or posted yet. An approved episode is booked into the next free slot; "
                       "🗓 Slots shows the week."]
@@ -587,7 +658,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             else:
                 why = _first_upper(why_words(wait["why"]))
             lines.append(f"  <i>{e(why)}. Its deadline: {e(post_schedule.fmt(wait['deadline']))}.</i>")
-            if wait["state"] == "posted" and not wait["earliest"]:
+            if no_slot_told(wait) and not acts_offered(wait):
+                lines.append("  <i>Its Reel has not posted yet: this is the plan as booked, and it changes if the "
+                             "bookings do. Post anyway and Let it expire are offered once it has posted.</i>")
+            elif no_slot_told(wait):
                 lines.append(f"  <i>Post anyway posts it at {e(post_schedule.fmt(wait['next']))}; if you do nothing, "
                              "it expires at its deadline.</i>" if wait["next"] else "  <i>No carousel slot is left for "
                              "it before its deadline, so it expires then.</i>")
@@ -595,7 +669,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         elif p["status"] == "waiting":
             slot = plan.get(p["id"])
             lines.append("  Slot: " + (e(_when(slot.isoformat())) if slot else
-                                       "the first carousel slot 48 h after its Reel posts (the newest waiting carousel goes first)"))
+                                       "the first carousel slot 48 h after its Reel posts (the waiting carousel whose "
+                                       "deadline is earliest goes first)"))
         elif p.get("due_at"):
             lines.append(f"  Slot: {e(_when(p['due_at']))}")
         if p["status"] == "published":
@@ -603,8 +678,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             links = _post_links(db, run_id, p["kind"])
             if links:
                 lines.append(f"  {links}")
-        elif p["status"] != "blocked" and detail.get("reason") != SPACING:   # a blocked one lists its reasons below;
-            # a carousel expired for spacing says so in its status
+        elif p["status"] != "blocked" and detail.get("reason") not in PLAN_REASONS:   # a blocked one lists its
+            # reasons below; a carousel the plan left without a slot says so in its status
             note = post_error(detail)
             if expiry_words(p) and note == clip_words(str(detail.get("reason")), 300):
                 note = ""   # its status already says why it expired
@@ -673,7 +748,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             if row:
                 buttons.append(row)
             followers = [x for x in posts if x["kind"] in ("story", "carousel")]
-            spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") == SPACING
+            spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") in PLAN_REASONS
                          for x in followers)   # QF-73: its own line gives the reason; nothing was cancelled
             # QF-195: an uploading part ("posting") is live: never "cancelled", never booked again beside it
             if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
@@ -1095,7 +1170,7 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         if not outcome["slot"]:
             return "Post anyway", "", "That carousel has no carousel slot left before its deadline, so it can't post."
         aside = ("setting sensitive-topic spacing aside for this carousel only" if sets_spacing_aside(post, outlook)
-                 else "ahead of newer episodes' carousels")
+                 else "ahead of the other waiting carousels")
         gone = [_booking(db, str(pid)) for pid in outcome["displaced"]]
         lost = "; ".join(db.run_label(g["run_id"]) for g in gone if g)
         also = feed_also(db, outcome["slot"])   # round 2 S-1: Post anyway sets the feed rule aside; it is said
@@ -1107,7 +1182,7 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
     if post["status"] != "failed" or not detail.get("held"):
         return "Redraw carousel", "", "That carousel is not held any more."
     return ("Redraw carousel", "Its held slides are discarded and it is drawn again for its next carousel slot, "
-            "ahead of newer episodes; the new drawing is checked again there before it posts.", None)
+            "ahead of the other waiting carousels; the new drawing is checked again there before it posts.", None)
 
 
 def feed_also(db, slot: datetime) -> str:
@@ -1550,7 +1625,8 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
                 undated_kinds.add(kind)
         elif start <= day < start + timedelta(days=7):
             bookings.setdefault(day, []).append((due, p))
-    plan = {slot.date(): pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7).items()}
+    outlook = carousel_outlook(db, now)
+    plan = {slot.date(): pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7, outlook=outlook).items()}
     waiting = {p["id"]: p for p in db.list_scheduled_posts(("waiting",))}
     lines = ["🗓 <b>Slots</b> · " + ("the next 7 days" if week == 0 else f"week of {start.strftime('%a %d %b')}"),
              "<i>Your time, the audience's (US Eastern) in brackets.</i>"]
@@ -1590,7 +1666,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         rows += _other_free_slots(db, day, reel_at, kinds, now)
         lines += [line for _, line in sorted(rows, key=lambda r: r[0])]
     summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel slot(s) this week."
-    lines.insert(2, summary)
+    lines[2:2] = [summary] + ([load_line(outlook)] if load_line(outlook) else [])
     nav = []
     if week > 0:
         nav.append({"text": "◀ Earlier", "callback_data": f"cslots:{week - 1}"})

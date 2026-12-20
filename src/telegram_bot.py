@@ -5259,8 +5259,10 @@ class TelegramApprovalBot:
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
             revision = self._panel_revisions[mid]
         message = {"message_id": mid, "chat": {"id": self.chat_id}}
+        # The bot's own redraw, not a tap: ← Notification was audited when it was tapped (_audit_tap)
         self._process_update({"callback_query": {"id": cq["id"], "from": cq.get("from") or {}, "message": message,
-                                                 "data": callback, "_revision": revision}}, command_handler)
+                                                 "data": callback, "_revision": revision, "_synthetic": True}},
+                             command_handler)
 
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,
                      group: str = "") -> None:
@@ -7112,11 +7114,14 @@ class TelegramApprovalBot:
         """Writes a tap to the audit log (🛡 Activity) as the navigator's taps are written, allowed or denied, and
         returns whether its sender may act. Every panel's taps come through here: the review panel's, the pinned
         notifications panel's and the progress panel's were dispatched before the navigator's audit, so Activity
-        never showed an Approve, a Dismiss or a Cancel run (rc84 item 5)."""
+        never showed an Approve, a Dismiss or a Cancel run (rc84 item 5). A redraw the bot makes itself
+        (cq["_synthetic"]: ← Notification's dashboard put back) is checked but not written: no one tapped it."""
         user_id = str(cq.get('from', {}).get('id', ''))
         chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
         username = str(cq.get('from', {}).get('username', '') or cq.get('from', {}).get('first_name', ''))
         ok = self._authorized(user_id, chat_id)
+        if cq.get('_synthetic'):
+            return ok
         try:
             self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query',
                                        payload=cq.get('data', ''), status='allowed' if ok else 'denied')

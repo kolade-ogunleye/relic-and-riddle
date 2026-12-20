@@ -51,7 +51,7 @@ def test_run_actions_answer_on_the_episode_card(db, monkeypatch, command, answer
     assert text.split("\n\n", 1)[1] == control.posting_episode(db, "run_p")[0]
 
 
-@pytest.mark.parametrize("command", ["carexpire", "carredraw", "carspace"])   # control.BOOKING_ANSWERS
+@pytest.mark.parametrize("command", ["carexpire", "carredraw", "carspace"])   # control's booking actions
 def test_booking_actions_answer_on_their_episode_card(db, monkeypatch, command):
     _run(db)
     monkeypatch.setattr(control, "take_consent", lambda *a, **k: "")   # an asked one: its question answered Yes

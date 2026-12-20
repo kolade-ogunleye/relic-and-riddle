@@ -2150,7 +2150,6 @@ EPISODE_ACTIONS = {"retryreel", "fbcaptions", "fbcover", "ytshort", "rebook", "y
 # (Post now, Post for real and Make a new version, confirmed on their question, came as a message of their own under
 # the question still asking; the carousel's Post anyway, Redraw and Let it expire too)
 EPISODE_ANSWERS = EPISODE_ACTIONS | {"postnow", "promote", "newversion"}
-BOOKING_ANSWERS = {"carredraw", "carspace", "carexpire"}   # named by their booking: answered on its episode's card
 
 
 def on_episode(db: PipelineDatabase, run_id: str | None, result: Any) -> Any:

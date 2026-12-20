@@ -242,7 +242,8 @@ def test_height_carries_the_shared_ruler_and_the_landmark_note(tmp_path, monkeyp
         # the subject on its beat); its heading states the subject's figure, once, and the landmark is still named
         assert not any(n.startswith("meaning") for n, _p in st["plates"])
         assert [p.text for _n, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
-        assert dict(st["plates"])["subject_name"].text == "KAILASA TEMPLE"   # r4 fixes C, D3 and G7: named, once
+        # r4 fixes C, D3 and G7: named, once; changed pin, r5 review H1: its lines kept clear of the axis ticks
+        assert " ".join(p.text for n, p in st["plates"] if n.startswith("subject_name")) == "KAILASA TEMPLE"
         assert note.startswith("STATUE OF LIBERTY")
 
 

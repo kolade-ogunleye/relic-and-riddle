@@ -311,8 +311,10 @@ def test_height_labels_the_landmarks_figure_at_its_top(tmp_path, monkeypatch, si
     else:
         # FX-MOTION rounds 4 and 5b (lander ruling): the Reel's compact form has no meaning, and its heading states
         # the subject's figure once (the block's label would repeat it); the landmark is named at its figure
-        # r4 fixes C, lander D3 and review G7 (2026-12-19): the compact bar is named, by its name alone
-        assert not meaning and "block_label" not in rows and rows["subject_name"].text == "KAILASA TEMPLE"
+        # r4 fixes C, lander D3 and review G7 (2026-12-19): the compact bar is named, by its name alone; changed pin,
+        # r5 review H1: on two lines, as its one-line form has no place SCALE_TEXT_GAP clear of the "100" tick
+        assert not meaning and "block_label" not in rows
+        assert " ".join(p.text for n, p in st["plates"] if n.startswith("subject_name")) == "KAILASA TEMPLE"
         assert [p.text for _, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
         named = " ".join(p.text for n, p in st["plates"] if n.startswith("ref_note"))
         assert named.startswith("STATUE OF LIBERTY"), named

@@ -86,17 +86,40 @@ def test_activity_and_notices_say_their_zone(db):
     assert re.search(r"[A-Z][a-z]{2} \d\d [A-Z][a-z]{2} \d\d:\d\d (ABT|MST|MDT) · ", text), text
 
 
+# A line that says its zone's label once: the review card's compact slot line (rc83, r5 review F1) labels the slot
+# and leaves the close beside it bare ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), as finish_label's "made → done"
+# carries one label at the end. Its close is labelled when there is no slot to carry it.
+LABEL_ONCE_PER_LINE = ('"%a %H:%M" if slot_said else "%a %H:%M %Z"',)
+
+
 def test_no_operator_clock_time_is_formatted_without_its_zone():
     """Source guard for the class: every show()/show_time() format with a clock time has "%Z", but for the
-    <tg-time> fallbacks (Telegram draws those in the device's zone)."""
+    <tg-time> fallbacks (Telegram draws those in the device's zone) and a line that says the label once."""
     root = Path(__file__).resolve().parent.parent
     bare = []
     for path in [root / "main.py", *sorted((root / "src").glob("*.py"))]:
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "tg-time" in line or "fallback" in line:
+            if "tg-time" in line or "fallback" in line or any(s in line for s in LABEL_ONCE_PER_LINE):
                 continue
             for call in re.finditer(r"\b(?:show|show_time|show_labelled)\((.*)", line):
                 fmts = re.findall(r"""["']([^"']*%H[^"']*)["']""", call.group(1))
                 if any("%Z" not in f for f in fmts) and "show_labelled" not in call.group(0):
                     bare.append(f"{path.name}:{n}")
     assert not bare, bare
+
+
+def test_the_compact_slot_line_says_its_zone_once():
+    """rc83's compact slot line (r5 review F1) already says the zone, once, on the slot: rc84 item 1 adds no second
+    label to its close; with no slot to carry it, the close says it."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.telegram_bot import _compact_schedule_line
+    slot = datetime.now(timezone.utc) + timedelta(days=1)
+    closes = slot - timedelta(hours=2)
+    zone = r"(?:ABT|MST|MDT)"
+    both = _compact_schedule_line({"posting": "live"}, slot, closes)
+    assert len(re.findall(zone, both)) == 1, both
+    assert re.search(r"Slot:</b> [A-Z][a-z]{2} \d\d:\d\d " + zone + r" · <b>closes</b> [A-Z][a-z]{2} \d\d:\d\d\n$",
+                     both), both
+    held = _compact_schedule_line({"posting": "live", "scheduling_hold": "the Reel before it"}, slot, closes)
+    assert re.search(r"closes</b> [A-Z][a-z]{2} \d\d:\d\d " + zone + r"\n$", held), held

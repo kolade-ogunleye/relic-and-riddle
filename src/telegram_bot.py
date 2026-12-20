@@ -2419,6 +2419,11 @@ class TelegramApprovalBot:
         destination = [navigation if navigation is not None else self.navigation_target()]
         # Back to the screen whose button started the job; for a typed command (no panel), by what it is.
         origin = self._panel_origin.get(self._current_panel(destination[0][0])) if destination[0] else None
+        if origin and origin.partition(":")[0] == (resource or "").partition(":")[0]:
+            # rc86 A11: started from its own screen (Try again, or the same button twice): that screen is no way
+            # back from its card ("← Covers" on Covers); the screen above it is
+            from .telegram_ui import parent_of
+            origin = parent_of(origin)
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
         def announce(job, behind=0):
@@ -5278,10 +5283,12 @@ class TelegramApprovalBot:
             return
         with self._panel_lock:
             mid = self._current_panel(int(stored))
-            opened = self._panel_note.pop(mid, None)
-            before = list((opened or {}).get("trail") or [])[:-1]
-            callback = before[-1] if before else "cdash:"
-            self._panel_trail[mid] = before or [callback]
+            opened = self._panel_note.pop(mid, None) or {}
+            before = list(opened.get("trail") or [])[:-1]
+            callback = opened.get("before") or "cdash:"
+            if not before or before[-1] != callback:   # rc86 A11: the path did not end on what the dashboard showed
+                before = [callback]
+            self._panel_trail[mid] = before
             self._panel_screen[mid] = callback
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
             revision = self._panel_revisions[mid]
@@ -5489,7 +5496,8 @@ class TelegramApprovalBot:
             mid = self._current_panel(int(stored))
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
             revision = self._panel_revisions[mid]
-            self._panel_origin[mid] = self._panel_screen.get(mid)
+            shown = self._panel_screen.get(mid)   # what the dashboard shows now, before this screen
+            self._panel_origin[mid] = shown
             self._panel_screen[mid] = callback
             before = list(self._panel_trail.get(mid, []))
             self._panel_trail[mid] = step(before, callback)
@@ -5497,7 +5505,13 @@ class TelegramApprovalBot:
                 trail = self._panel_trail[mid]
                 if not trail or trail[-1] != callback:   # stepped back onto it: its path is the one before, then it
                     trail = self._panel_trail[mid] = before + [callback]
-                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail)}
+                # rc86 A11: ← Notification puts a screen back only when it is the one the dashboard showed. A job's
+                # card or an action's answer is no step of the path (fetchimages is not a screen), so under one the
+                # path still ends on an older screen that has nothing to do with the item (the weekly digest went
+                # "back" to a topic's pictures): the Dashboard is what ← shows then.
+                known = bool(before) and before[-1] == shown
+                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail),
+                                         "before": before[-1] if known else "cdash:"}
             else:
                 self._panel_note.pop(mid, None)
         message = {"message_id": mid, "chat": {"id": self.chat_id}}
@@ -7671,7 +7685,7 @@ class TelegramApprovalBot:
                             # never as a message of its own under a panel still asking the question; ← goes back to
                             # the screen the question was asked from
                             self.show_navigation_panel(msg_id, reply, is_media=is_media,
-                                                       buttons=nav(self.answer_back(msg_id)))
+                                                       buttons=nav(self.answer_back(msg_id, f"{action}:{target}")))
                         else:
                             self.notify(reply, buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
                 except Exception as e:
@@ -8330,11 +8344,12 @@ class TelegramApprovalBot:
             return f"n:{opened['item']}"   # rc84 item 2: Details opened from a notification goes back to it
         return came_from(trail, callback)
 
-    def answer_back(self, message_id) -> str | None:
+    def answer_back(self, message_id, drawn: str | None = None) -> str | None:
         """Where ← goes from an action's answer drawn in this panel: the last screen of its path that only shows
-        something (telegram_ui.answered_from): the episode a Post now was asked on, never the question again."""
+        something (telegram_ui.answered_from): the episode a Post now was asked on, never the question again, nor
+        the screen `drawn` itself."""
         from .telegram_ui import answered_from
-        return answered_from(self._panel_trail.get(self._current_panel(message_id), []) if message_id else [])
+        return answered_from(self._panel_trail.get(self._current_panel(message_id), []) if message_id else [], drawn)
 
     def _run_panel_command(self, handler, action, target, message_id, is_media, revision, late=False):
         if action == "fetchimages":   # the job is keyed by the topic, not by how it was named (TG-G4 review S2-2)

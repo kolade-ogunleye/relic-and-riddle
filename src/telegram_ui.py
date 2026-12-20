@@ -191,12 +191,15 @@ def left_item_screen(trail: Sequence[str], opened: Sequence[str]) -> bool:
     return trail[len(opened) - 1].partition(":")[0] != opened[-1].partition(":")[0]
 
 
-def answered_from(trail: Sequence[str]) -> str | None:
+def answered_from(trail: Sequence[str], drawn: str | None = None) -> str | None:
     """Where ← goes from an action's answer (rc84 item 4): the newest screen of the path that is not a question
-    (an "...ask" screen asks before an action; going back to it would offer the action again), else None (🏠 alone)."""
+    (an "...ask" screen asks before an action; going back to it would offer the action again), else None (🏠 alone).
+    `drawn`: the callback whose answer is being drawn. When it is itself a screen of the path (Progress answers with
+    plain text), it is not its own way back (rc86 A11: Progress offered "← Progress")."""
+    own = SCREENS.get((drawn or "").partition(":")[0], (None, None))[1]
     for callback in reversed(list(trail or [])):
         key = callback.partition(":")[0]
-        if replayable(callback) and not key.endswith("ask") and key != "cdash":
+        if replayable(callback) and not key.endswith("ask") and key != "cdash" and SCREENS[key][1] != own:
             return callback
     return None
 

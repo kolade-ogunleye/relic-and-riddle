@@ -239,11 +239,14 @@ DECIDED_WORDS = {"approved": "approved, being carried out", "rejected": "rejecte
                  "regenerate": "regenerate chosen, being carried out", "cancelled": "cancelled, being carried out"}
 
 
-def run_state_word(db: PipelineDatabase, r: dict[str, Any]) -> str:
-    """A run's state in words, as Status, Reviews and the notifications panel read it (r5, 2026-12-19: the Details
-    card of a run whose review timed out said "Waiting for you" while the panel said "Review timed out"). A review
-    still pending whose window passed is timed out (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX); one decided
-    that its worker has not acted on yet says the decision; otherwise STATUS_WORDS by the run's status."""
+UNDELIVERED = "undelivered"   # run_state: a review not yet recorded in the chat
+
+
+def run_state(db: PipelineDatabase, r: dict[str, Any]) -> str:
+    """A run's state as run_state_word words it, as a key: "timeout" for a review still pending whose window passed
+    (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX), "decided:<decision>" for one decided that its worker has not
+    acted on yet, UNDELIVERED for a review not yet in the chat; otherwise the run's status. Status's icon reads the same
+    key, so the icon and the word never say two things (r5 review F6)."""
     status = r.get("status")
     if status == "pending_approval" and r.get("run_id"):
         try:
@@ -253,12 +256,26 @@ def run_state_word(db: PipelineDatabase, r: dict[str, Any]) -> str:
         except (sqlite3.Error, AttributeError):   # unreadable: its status as recorded, never a guess
             approval, decision, stale = {}, "pending", None
         if approval is None:   # no review recorded in the chat yet: Reviews does not list it, so it waits for nobody
-            return "review not delivered yet"
+            return UNDELIVERED
         if decision == "timeout" or (decision == "pending" and stale):
-            return STATUS_WORDS["timeout"]
+            return "timeout"
         if decision in DECIDED_WORDS:
-            return DECIDED_WORDS[decision]
-    return STATUS_WORDS.get(status, status or "unknown")
+            return "decided:" + decision
+    return str(status or "")
+
+
+def run_state_word(db: PipelineDatabase, r: dict[str, Any], state: str | None = None) -> str:
+    """A run's state in words, as Status, Reviews and the notifications panel read it (r5, 2026-12-19: the Details
+    card of a run whose review timed out said "Waiting for you" while the panel said "Review timed out"). A review
+    still pending whose window passed is timed out (QF-70: db.timed_out_reviews, REVIEW_STALE_PREFIX); one decided
+    that its worker has not acted on yet says the decision; otherwise STATUS_WORDS by the run's status. `state`:
+    run_state's key, when the caller has it already."""
+    state = run_state(db, r) if state is None else state
+    if state == UNDELIVERED:
+        return "review not delivered yet"
+    if state.startswith("decided:"):
+        return DECIDED_WORDS[state.partition(":")[2]]
+    return STATUS_WORDS.get(state, state or "unknown")
 
 
 def _fetched_sets(assets_dir: Path) -> List[Path]:
@@ -1299,8 +1316,12 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
-        word = run_state_word(db, r)
-        lines.append(f"{icons.get(r['status'], '•')} {e(word[:1].upper() + word[1:])} · {e(db.run_label(r['run_id']))}")
+        # the icon reads the state the word says (r5 review F6: 🎬 beside "Review timed out"): a timed-out review's ⌛,
+        # a decision not carried out yet its decision's icon, a review not delivered yet a review's
+        state = run_state(db, r)
+        word = run_state_word(db, r, state)
+        icon = icons.get("pending_approval" if state == UNDELIVERED else state.removeprefix("decided:"), "•")
+        lines.append(f"{icon} {e(word[:1].upper() + word[1:])} · {e(db.run_label(r['run_id']))}")
     if not recent:
         lines.append("None yet.")
 

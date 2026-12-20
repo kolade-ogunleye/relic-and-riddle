@@ -68,3 +68,30 @@ def test_a_timed_out_reviews_details_never_says_waiting_for_you(db):
     assert _details_word(db, run_id) == "Review timed out"
     assert _status_word(db, run_id) == "Review timed out"
 
+
+
+def _status_icon(db, run_id):
+    """The icon on Status's "Recent runs" line of the run."""
+    tail = " · " + html.escape(db.run_label(run_id))
+    recent = control.status_text(db, None).split("<b>Recent runs</b>\n", 1)[1]
+    return next(ln for ln in recent.split("\n") if ln.endswith(tail)).split(" ", 1)[0]
+
+
+# r5 review F6: Status's icon read the run's status (pending_approval's 🎬) beside the state word ("Review timed out",
+# "Approved, being carried out"). It reads the same state as the word: each word has one icon, the one its state has.
+STATE_ICONS = {"Review timed out": "⌛", "Approved, being carried out": "👍", "Rejected, being carried out": "✖",
+               "Waiting for you": "🎬", "Review not delivered yet": "🎬"}
+
+
+@pytest.mark.parametrize("review", REVIEW_STATES)
+def test_statuss_icon_follows_the_state_word(db, review):
+    run_id = _run(db, "pending_approval", review)
+    word = _status_word(db, run_id)
+    assert _status_icon(db, run_id) == STATE_ICONS[word], (word, _status_icon(db, run_id))
+
+
+@pytest.mark.parametrize("status", sorted(control.STATUS_WORDS))
+def test_a_runs_icon_and_word_say_one_state_whatever_its_status(db, status):
+    run_id = _run(db, status, "timeout")
+    word, icon = _status_word(db, run_id), _status_icon(db, run_id)
+    assert (word == "Review timed out") == (icon == "⌛"), (status, word, icon)

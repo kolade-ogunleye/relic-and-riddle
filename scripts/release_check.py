@@ -618,11 +618,13 @@ def run_tests_step(entries: list[str], code_root: Path, scratch: Path, deadline:
     environment = dict(os.environ if environment is None else environment)
     app_root = code_root if app_root is None else app_root
     git, _ = find_git(code_root, app_root, environment)
-    env = git_environment(tests_environment(environment), git)
-    env[TREE_VARIABLE] = Path(code_root).as_posix()
     without_git = window and bool(git_problems(code_root, app_root, environment)[0])
+    env = tests_environment(environment)
     if without_git:
-        env[WITHOUT_GIT_VARIABLE] = Path(code_root).as_posix()
+        env[WITHOUT_GIT_VARIABLE] = Path(code_root).as_posix()   # and a git that cannot be used is not put on PATH
+    else:
+        env = git_environment(env, git)
+    env[TREE_VARIABLE] = Path(code_root).as_posix()
     return run_bounded(tests_command(entries, scratch / "pytest", show_skips=without_git), code_root, env, deadline)
 
 

@@ -502,7 +502,7 @@ def _real_git():
     """The git of this run, or a skip: by name in the one run that has none by design (the release check's install
     window, for an account without git: tests/tracked_writes.without_git)."""
     from tests import tracked_writes
-    real = shutil.which(GIT_NAME)
+    real = None if tracked_writes.without_git() else shutil.which(GIT_NAME)
     if not real:
         pytest.skip(tracked_writes.without_git() or "no git on PATH to stand in for the host's")
     return real
@@ -656,6 +656,12 @@ def test_beside_production_the_tests_step_never_runs_without_git(monkeypatch):
     check.run_tests_step(["tests/test_release_gate.py"], ROOT, ROOT, time.monotonic() + 5, {"PATH": ""})
     assert check.WITHOUT_GIT_VARIABLE not in seen["env"] and seen["env"][check.TREE_VARIABLE] == ROOT.as_posix()
     assert {check.TREE_VARIABLE, check.WITHOUT_GIT_VARIABLE} <= set(check.TESTS_STEP_DROPS)
+    # in the window, a git that is there and cannot be used (seen, not runnable) is not put on PATH for the tests
+    monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: (str(ROOT / "made-up" / GIT_NAME), ["PATH"]))
+    check.run_tests_step(["tests/test_release_gate.py"], ROOT, ROOT, time.monotonic() + 5, {"PATH": "p"}, window=True)
+    assert seen["env"]["PATH"] == "p" and seen["env"][check.WITHOUT_GIT_VARIABLE] == ROOT.as_posix()
+    check.run_tests_step(["tests/test_release_gate.py"], ROOT, ROOT, time.monotonic() + 5, {"PATH": "p"})
+    assert seen["env"]["PATH"] == "p" + os.pathsep + str(ROOT / "made-up")
 
 
 def test_no_run_but_the_checks_window_without_git_carries_the_marker():

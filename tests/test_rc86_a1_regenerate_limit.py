@@ -203,6 +203,7 @@ def test_the_worker_s_refusal_is_a_needs_you_item_that_rings(db, monkeypatch, to
     assert rang == ["🔔 Regeneration limit reached · Topic 1"], rang        # it rings (an Info item sends nothing)
     assert (item["title"], item["subject"]) == ("Regeneration limit reached", "Topic 1")
     assert item["body"] == f"This video has had 2 new versions, the most allowed, so nothing new was made. {then}"
+    assert item["actions"] == [{"text": "📋 Queue", "callback_data": "qrefresh:"}]   # where its fresh start is
 
 
 def test_a_cycle_at_the_limit_tells_the_operator_that_its_topic_was_set_aside(db, tmp_path, monkeypatch):
@@ -216,8 +217,8 @@ def test_a_cycle_at_the_limit_tells_the_operator_that_its_topic_was_set_aside(db
                         lambda require_live=False, dry_run=False: {"all_passed": True, "details": {}})
     monkeypatch.setattr(coord, "_collect_findings", lambda *a, **k: None)
     monkeypatch.setattr(coord, "_finish_progress", lambda *a, **k: None)
-    monkeypatch.setattr(coord, "_produce_and_publish",
-                        lambda topic, run_id, *a, **k: {"status": "regenerate", "run_id": run_id, "topic_id": topic["id"]})
+    monkeypatch.setattr(coord, "_produce_and_publish", lambda topic, run_id, *a, **k: {
+        "status": "regenerate", "run_id": run_id, "topic_id": topic["id"]})
     said = []
     coord._alert = lambda text, **kw: said.append((text, kw))
     result = coord.run_cycle("01_topic", auto_approve=False, dry_run=True, run_id="run_01_topic_1",
@@ -226,6 +227,7 @@ def test_a_cycle_at_the_limit_tells_the_operator_that_its_topic_was_set_aside(db
     assert db.get_topic_by_id("01_topic")["status"] == "failed"            # as before: set aside
     [(text, kw)] = [(t, k) for t, k in said if k.get("key") == "regen-limit:run_01_topic_1"]
     assert kw["section"] == "needs" and kw["group"] == "needs" and kw["run"] == "run_01_topic_1"
+    assert kw["actions"] == [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
     assert "Regeneration limit reached" in text and "Its topic is set aside: restore it from Queue › Restorable" in text
 
 

@@ -710,7 +710,7 @@ class PipelineCoordinator:
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             # rc86 A1: said, never a topic set aside in silence (the review refuses a Regenerate at the limit first)
             _notice(self, regeneration_limit_notice(self.db, run_id), section="needs", key=f"regen-limit:{run_id}",
-                    run=run_id)
+                    run=run_id, actions=REGENERATION_LIMIT_ACTIONS)
 
         if content_format == "dual":
             log.info("Dual-format requested; producing child 16:9 widescreen documentary...")
@@ -9286,6 +9286,10 @@ def _begin_audit(db, run_id: str) -> None:
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
 
 
+# The limit notice's one button (design §14.2: a Needs-you item offers its action): its fresh start is in the queue
+REGENERATION_LIMIT_ACTIONS = [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+
+
 def regeneration_limit_notice(db, run_id: str) -> str:
     """What is said when a new version of `run_id` is refused because its video has had them all, and the fresh start
     that works for its topic as it stands (set aside, or still in the queue)."""
@@ -9759,7 +9763,8 @@ def main(argv=None) -> int:
                     # rc86 A1: a Needs-you item (it rings): as an Info line nothing said the new version never came
                     notifications.say(
                         coordinator.telegram_bot.notify, regeneration_limit_notice(coordinator.db, previous),
-                        group="needs", section="needs", key=f"regen-limit:{previous}", run=previous)
+                        group="needs", section="needs", key=f"regen-limit:{previous}", run=previous,
+                        actions=REGENERATION_LIMIT_ACTIONS)
                     _write_result(getattr(args, "result_file", None), {"status": "regeneration_limit"})
                     return 0
             # A topic named without a regeneration or reused work is a Render of that topic (QF-173)

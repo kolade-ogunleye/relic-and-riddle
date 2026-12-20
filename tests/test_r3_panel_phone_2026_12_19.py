@@ -289,7 +289,8 @@ def test_p5_a_critical_confirm_stays_a_question_and_the_item_stays_open(db, monk
     tap(bot, f"n:{top['id']}:{n.action_ref(top['actions'][0])}")
     assert opened == ["carspaceask:7"]
     assert n.get(db, top["id"])["state"] == n.OPEN
-    assert n.plain(render(db, time.time())[0]).startswith("⏳ Lycurgus Cup · no slot · closes")
+    # drawn at the data's own clock: at the real one the fixed DEADLINE (24 Dec) passes and "closes" becomes "closed"
+    assert n.plain(render(db)[0]).startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}")
 
 
 def test_p5_a_tap_names_its_item_never_the_one_in_its_place(db, monkeypatch):

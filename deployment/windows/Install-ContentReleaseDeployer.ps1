@@ -24,7 +24,9 @@ Then it:
 4. writes deploy.json (git, ssh, repository, signer, check interval);
 5. creates the read-only deploy key secrets\Deploy\github_ed25519 if it does not exist and prints
    its public half (the private half is never printed);
-6. registers RelicAndRiddle-ReleaseDeployer-Unattended as LAB\rr-deploy$, every minute and at boot.
+6. registers RelicAndRiddle-ReleaseDeployer-Unattended as LAB\rr-deploy$, every minute and at boot. A task
+   that is already registered keeps its enabled state: a DISABLED one stays disabled (and is said so) unless
+   -Enable arms it.
 
 It does not start the deployer, change the pipeline or backup tasks, read .env, or touch the
 database or the backup. Add the printed public key to GitHub as a read-only deploy key, then
@@ -40,7 +42,10 @@ param(
     # The daily operator's MinGit git.exe, the per-user winget package (lab play 54, content_git_base).
     # Empty finds it without this elevated session's own $HOME (Find-ContentDeployerGit): the git of an
     # existing deploy.json, then MinGit in the profile that holds the application tree.
-    [string]$Git = ''
+    [string]$Git = '',
+    # Enable (arm) the deployer task when it is registered but disabled. Without it a disabled task stays
+    # disabled: disabling it is the documented way to pause automatic deployment.
+    [switch]$Enable
 )
 $ErrorActionPreference = 'Stop'
 if ($env:COMPUTERNAME -ne 'CONTENTCLIENTWI') { throw 'The deployer installation is restricted to CONTENTCLIENTWI.' }
@@ -222,18 +227,23 @@ if (Test-Path -LiteralPath "$key.pub") {
 }
 
 # --- 6. Scheduled task ---------------------------------------------------------------------------
-$registered = $existing.Count -and (Test-ContentDeployerTaskMatches -Definition $existing[0].Definition -Spec $spec)
-if ($registered) { Write-Step "$($spec.Name) is already registered as specified." }
-elseif ($PSCmdlet.ShouldProcess($spec.Name, 'Register the release deployer task')) {
-    if ($existing.Count -and $existing[0].Definition.Settings.Enabled -ne $true) {
-        Write-Step "$($spec.Name) was disabled: it is registered again, enabled (to undo, disable or unregister it)."
-    }
+# Never armed as a side effect: a disabled task stays disabled unless -Enable, and is said before any change.
+$taskPlan = Get-ContentDeployerTaskPlan -Exists ([bool]$existing.Count) -Enable:$Enable `
+    -Same ([bool]($existing.Count -and (Test-ContentDeployerTaskMatches -Definition $existing[0].Definition -Spec $spec))) `
+    -Enabled ([bool]($existing.Count -and $existing[0].Definition.Settings.Enabled -eq $true))
+if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }
+if ($taskPlan.Note) { Write-Step $taskPlan.Note }
+if ($taskPlan.Arm -and $PSCmdlet.ShouldProcess($spec.Name, 'Enable (arm) the release deployer task')) {
+    $existing[0].Enabled = $true
+    Write-Step "$($spec.Name) enabled: it installs signed releases when production is idle."
+}
+if ($taskPlan.Register -and $PSCmdlet.ShouldProcess($spec.Name, "Register the release deployer task ($(if ($taskPlan.Enabled) { 'enabled' } else { 'kept disabled' }))")) {
     $definition = $scheduler.NewTask(0)
     $definition.RegistrationInfo.Description = $spec.Description
     $definition.Principal.UserId = $spec.Identity
     $definition.Principal.LogonType = 1
     $definition.Principal.RunLevel = 0
-    $definition.Settings.Enabled = $true
+    $definition.Settings.Enabled = $taskPlan.Enabled
     $definition.Settings.StartWhenAvailable = $true
     $definition.Settings.ExecutionTimeLimit = $spec.ExecutionTimeLimit
     $definition.Settings.MultipleInstances = $spec.MultipleInstances
@@ -251,7 +261,9 @@ elseif ($PSCmdlet.ShouldProcess($spec.Name, 'Register the release deployer task'
     $action.Arguments = $spec.Arguments
     $action.WorkingDirectory = $spec.WorkingDirectory
     $folder.RegisterTaskDefinition($spec.Name, $definition, 6, $spec.Identity, $null, 1) | Out-Null
-    Write-Step "$($spec.Name) registered as $($spec.Identity) (every minute and at boot). It waits while the stop file is in place."
+    if ($taskPlan.Enabled) { Write-Step "$($spec.Name) registered as $($spec.Identity) (every minute and at boot). It waits while the stop file is in place." }
+    else { Write-Warning "$($spec.Name) registered again as $($spec.Identity), still DISABLED: it will not install releases. Pass -Enable to arm it." }
 }
 
 Write-Step 'Installed. Next: add the deploy key on GitHub (read-only), then finish the promotion. The deployer reports in logs\Deploy\status.json and /deploy.'
+if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }   # said again last, so it is not lost above

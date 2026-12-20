@@ -1646,6 +1646,12 @@ Set-Content -LiteralPath $HOME\relic-promote.flag -Value 'ready <release-commit>
 
 ## 10. The automatic deployer stays disabled
 
+> **Superseded (rc84, 2026-12-20).** Finding B1 was fixed in rc83 and the operator armed the deployer on
+> 2026-12-20, so the rule below no longer holds; it is kept as the record of this install. Since rc84 the installer
+> never arms or disarms the deployer as a side effect: a disabled task stays disabled (and the installer warns, under
+> `-WhatIf` too) unless `-Enable` is passed, so the "disable it again straight afterwards" step below is not needed
+> any more. See `docs/deployment.md`, "Automatic release deployment".
+
 Rule for this release: the task `RelicAndRiddle-ReleaseDeployer-Unattended` is absent or `Disabled` until the
 in-window suite limit is fixed (finding B1), and later releases use this elevated procedure.
 

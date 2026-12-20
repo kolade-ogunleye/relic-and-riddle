@@ -153,13 +153,69 @@ Describe 'Task specification' {
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Triggers 3) -Spec $spec | Should -BeFalse
     }
 
-    It 'treats a disabled task as drift, so the installer registers it again enabled' {
-        # Production, 2026-12-20: a disabled deployer task was reported "already registered as specified"
-        # and left disabled; the deployer had not run since late October.
+    It 'compares the definition only: whether the task is enabled is the plan''s to decide' {
         $spec = Get-ContentDeployerTaskSpec -Root 'C:\R' -PowerShell 'C:\W\powershell.exe'
-        Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Enabled $false) -Spec $spec | Should -BeFalse
-        $script:installer | Should -Match '\$definition\.Settings\.Enabled = \$true'
-        $script:installer | Should -Match 'was disabled: it is registered again, enabled'
+        Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Enabled $false) -Spec $spec | Should -BeTrue
+    }
+}
+
+Describe 'Deployer task plan' {
+    # Production, 2026-12-20: a disabled deployer task was reported "already registered as specified". Disabling it
+    # is the documented way to pause automatic deployment, so the installer never arms it as a side effect.
+    It 'leaves a disabled, matching task disabled and says so loudly' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $false
+        $plan.Register | Should -BeFalse
+        $plan.Arm | Should -BeFalse
+        $plan.Warning | Should -Be 'The release deployer task is registered but DISABLED: it will not install releases. Pass -Enable to arm it.'
+        $plan.Note | Should -Not -Match 'already registered as specified'
+    }
+
+    It 'arms a disabled task only with -Enable' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $false -Enable
+        $plan.Arm | Should -BeTrue
+        $plan.Register | Should -BeFalse
+        $plan.Warning | Should -Be ''
+        $plan.Note | Should -Match 'DISABLED; -Enable arms it'
+    }
+
+    It 'leaves an enabled, matching task untouched' {
+        foreach ($enable in $false, $true) {
+            $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $true -Enable:$enable
+            $plan.Register | Should -BeFalse
+            $plan.Arm | Should -BeFalse
+            $plan.Warning | Should -Be ''
+            $plan.Note | Should -Be 'The release deployer task is already registered as specified, and enabled.'
+        }
+    }
+
+    It 're-registers a differing task in its own state: disabled stays disabled unless -Enable' {
+        $kept = Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $false
+        $kept.Register | Should -BeTrue
+        $kept.Enabled | Should -BeFalse
+        $kept.Warning | Should -Match 'DISABLED.*Pass -Enable to arm it'
+        $armed = Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $false -Enable
+        $armed.Register | Should -BeTrue
+        $armed.Enabled | Should -BeTrue
+        (Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $true).Enabled | Should -BeTrue
+    }
+
+    It 'registers a new task enabled, as the first installation does' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $false
+        $plan.Register | Should -BeTrue
+        $plan.Enabled | Should -BeTrue
+        $plan.Arm | Should -BeFalse
+    }
+
+    It 'says it before any change, so -WhatIf shows it too, and registers the planned state' {
+        $step6 = $script:installer.Substring($script:installer.IndexOf('# --- 6. Scheduled task'))
+        $said = $step6.IndexOf('if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }')
+        $said | Should -BeGreaterThan 0
+        $said | Should -BeLessThan $step6.IndexOf('ShouldProcess(')
+        $step6.IndexOf('if ($taskPlan.Note) { Write-Step $taskPlan.Note }') | Should -BeLessThan $step6.IndexOf('ShouldProcess(')
+        $step6 | Should -Match '\$definition\.Settings\.Enabled = \$taskPlan\.Enabled'
+        $step6 | Should -Match "if \(\`$taskPlan\.Arm -and \`$PSCmdlet\.ShouldProcess\(\`$spec\.Name, 'Enable \(arm\) the release deployer task'\)\)"
+        $step6 | Should -Not -Match 'Settings\.Enabled = \$true'
+        $script:installer | Should -Match '\[switch\]\$Enable'
     }
 }
 
@@ -264,5 +320,43 @@ Describe 'Installer safety' {
 
     It 'takes over no task registered under another identity' {
         $script:installer | Should -Match 'exists with another identity \(\$stored\); not overwritten'
+    }
+}
+
+Describe 'The reinstall block in docs/deployment.md' {
+    # Review of rc84 item 1: the block checks read-only before it stops anything, restarts production in its
+    # finally, and is one statement so a refusal ends all of it.
+    BeforeAll {
+        $doc = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../docs/deployment.md') -Raw) -replace "`r`n", "`n"
+        $section = $doc.Substring($doc.IndexOf('**Updating the deployer or launcher.**'))
+        $script:block = [regex]::Match($section, '(?s)```powershell\n(.*?)\n```').Groups[1].Value
+    }
+
+    It 'parses under this shell as one statement' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:block, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        @($ast.EndBlock.Statements).Count | Should -Be 1
+        $script:block | Should -Match "^& \{\n    \`$ErrorActionPreference = 'Stop'"
+    }
+
+    It 'refuses, read-only, before it writes the stop file' {
+        $stopAt = $script:block.IndexOf('New-Item -ItemType File -Path $stop')
+        $stopAt | Should -BeGreaterThan 0
+        foreach ($check in 'control\Pipeline.hold', 'RelicAndRiddle-ReleaseDeployer-Unattended', 'RelicAndRiddle-ProductionBackup-Unattended',
+                           'scripts\release_gate.py', 'if ($LASTEXITCODE -ne 0) { throw') {
+            $script:block.IndexOf($check) | Should -BeGreaterThan 0 -Because $check
+            $script:block.IndexOf($check) | Should -BeLessThan $stopAt -Because "$check comes before the stop"
+        }
+        $script:block.IndexOf('try {') | Should -BeGreaterThan $stopAt
+    }
+
+    It 'restarts in its finally, checks the stop file went and the task runs, and says when nothing was installed' {
+        $finally = $script:block.Substring($script:block.IndexOf('} finally {'))
+        $finally | Should -Match 'Remove-Item -LiteralPath \$stop'
+        $finally | Should -Match 'if \(Test-Path -LiteralPath \$stop\) \{\s+Write-Warning'
+        $finally | Should -Match "if \(\`$state -eq 'Running'\)"
+        $script:block | Should -Match "\} else \{ Write-Host 'Not installed\.' \}"
+        $script:block | Should -Match '-Git \$git'
     }
 }

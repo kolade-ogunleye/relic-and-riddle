@@ -155,9 +155,8 @@ function Get-ContentDeployerTaskSpec {
 }
 
 function Test-ContentDeployerTaskMatches {
-    # Compares a registered task definition (COM object or test double) with the spec. A disabled task
-    # is no match: one left disabled was reported "already registered as specified" and the deployer
-    # had not run for weeks (production, 2026-12-20); re-registering it enables it.
+    # Compares a registered task definition (COM object or test double) with the spec. Whether the task is
+    # enabled is not part of the comparison: Get-ContentDeployerTaskPlan decides that.
     param([Parameter(Mandatory)]$Definition, [Parameter(Mandatory)]$Spec)
     $actions = @($Definition.Actions)
     $triggers = @($Definition.Triggers)
@@ -170,5 +169,34 @@ function Test-ContentDeployerTaskMatches {
         $triggers.Count -eq 2 -and $boot.Count -eq 1 -and $repeat.Count -eq 1 -and
         $Definition.Settings.ExecutionTimeLimit -eq $Spec.ExecutionTimeLimit -and
         $Definition.Settings.MultipleInstances -eq $Spec.MultipleInstances -and
-        $Definition.Settings.StartWhenAvailable -and $Definition.Settings.Enabled -eq $true)
+        $Definition.Settings.StartWhenAvailable)
+}
+
+function Get-ContentDeployerTaskPlan {
+    # What step 6 does with the deployer task. The installer never arms the deployer as a side effect: a disabled
+    # task is a documented state (docs/deployment.md, "To undo: disable or unregister the deployer task") and stays
+    # disabled, re-registered disabled if its definition differs, unless -Enable. Production, 2026-12-20: a disabled
+    # task was reported "already registered as specified" and the deployer had not run since late October, so a
+    # disabled task is always said, loudly, before anything is done. A new task is registered enabled, as
+    # "Installation (once)" describes.
+    #   Register: register the definition again; Enabled: the state it is registered with;
+    #   Arm: enable the existing (matching, disabled) task; Warning / Note: said before any change, -WhatIf too.
+    param([Parameter(Mandatory)][bool]$Exists, [bool]$Same = $false, [bool]$Enabled = $false, [switch]$Enable)
+    $disabled = $Exists -and -not $Enabled
+    $warning = ''
+    $note = ''
+    if ($disabled -and -not $Enable) {
+        $warning = 'The release deployer task is registered but DISABLED: it will not install releases. Pass -Enable to arm it.'
+    }
+    if ($disabled -and $Enable) {
+        $note = 'The release deployer task is DISABLED; -Enable arms it: it will install signed releases when production is idle.'
+    }
+    elseif ($Exists -and $Same -and $Enabled) { $note = 'The release deployer task is already registered as specified, and enabled.' }
+    [pscustomobject]@{
+        Register = (-not $Exists) -or (-not $Same)
+        Enabled  = (-not $Exists) -or $Enabled -or [bool]$Enable
+        Arm      = $Exists -and $Same -and $disabled -and [bool]$Enable
+        Warning  = $warning
+        Note     = $note
+    }
 }

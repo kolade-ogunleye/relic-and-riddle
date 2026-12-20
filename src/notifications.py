@@ -1263,13 +1263,22 @@ def needs_header(count: int, checked: str = "ok") -> str:
     return text + (" · checks incomplete" if checked == "failed" else "")
 
 
-def due_text(due: float, now: float, short: bool = False, zone: bool = False) -> str:
+def other_day(due: float, now: float) -> bool:
+    """Whether a deadline falls on another day than today, in the operator's zone."""
+    from .local_time import show
+    return show(float(due), "%Y%m%d") != show(float(now), "%Y%m%d")
+
+
+def due_text(due: float, now: float, short: bool = False, zone: bool = False, day: bool = False) -> str:
     """A deadline as a list line says it: "closes 07:09" within a day ("closes Sat 07:09" past it, "closed …" once it
     passed); `short` gives the time alone, for a line with no room for the word. A pin or list line has no room for
     the zone's label (rc84 item 1: on the 12-19 phone layout it cost the subject its words, "The Roman" became "no
-    slot"); a sentence (`zone`) says it: "07:09 ABT"."""
+    slot"); a sentence (`zone`) says it: "07:09 ABT". `day` (the open item's heading, rc86 A8): the weekday is named
+    whenever the deadline is not today, not only a day or more away: "closes 15:29" for tomorrow's 15:29, read at
+    15:56, said a time that had passed."""
     from .local_time import show
-    clock = "%H:%M" if abs(float(due) - now) < 86400 else "%a %H:%M"   # no zone: a line's own budget
+    far = abs(float(due) - now) >= 86400 or (day and other_day(due, now))
+    clock = "%a %H:%M" if far else "%H:%M"   # no zone: a line's own budget
     at = show(float(due), clock + " %Z" if zone else clock)
     return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
 
@@ -1841,21 +1850,30 @@ def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> st
     full = _heading(item, run_key, HEADING_ROOM - tg_len(extra))
     if not due:
         return full + extra
-    tail = f" · {due_text(due, now)}"
-    if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
-        return full + html.escape(tail) + extra
+    # rc86 A8: a deadline that is not today names its day, and its zone when the heading keeps its room for it (rc84
+    # item 1: the label never costs the subject a word); today's heading is as it was
+    tails = [f" · {due_text(due, now, day=True)}"]
+    if other_day(due, now):
+        tails.insert(0, f" · {due_text(due, now, zone=True, day=True)}")
+    for tail in tails:
+        if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
+            return full + html.escape(tail) + extra
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
     subject = " ".join(str(item.get("subject") or "").split())
     run = f" · run {run_key(item['run_id']) if run_key else item['run_id']}" if (
         item.get("run_id") and "· run " in plain(full)) else ""   # the run, where the heading names it (F3)
-    for end, least in ((f" · {kind_word(item)}{run}{tail}{extra}", 2), (f" · {kind_word(item)}{tail}{extra}", 1)):
-        if not subject or (end != f" · {kind_word(item)}{tail}{extra}" and not run):
-            continue
-        name = subject if tg_len(lead + subject + end) <= HEADING_ROOM else words_within(
-            subject, lambda t, end=end: tg_len(lead + t + end) <= HEADING_ROOM, least=least)
-        if name:
-            return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
-    return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tail + extra)
+    for tail in tails:
+        for end, least in ((f" · {kind_word(item)}{run}{tail}{extra}", 2), (f" · {kind_word(item)}{tail}{extra}", 1)):
+            if not subject or (end != f" · {kind_word(item)}{tail}{extra}" and not run):
+                continue
+            whole = tg_len(lead + subject + end) <= HEADING_ROOM
+            if not whole and tail != tails[-1]:
+                continue   # the zone's label only beside the whole subject
+            name = subject if whole else words_within(
+                subject, lambda t, end=end: tg_len(lead + t + end) <= HEADING_ROOM, least=least)
+            if name:
+                return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
+    return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tails[-1] + extra)
 
 
 def _needs_view(db, st, state, item_id, now, run_key, checked):

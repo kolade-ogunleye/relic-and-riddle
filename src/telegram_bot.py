@@ -7151,7 +7151,7 @@ class TelegramApprovalBot:
             self._standalone_handler = handler
         return handler
 
-    def _audit_tap(self, cq: dict[str, Any]) -> bool:
+    def _audit_tap(self, cq: dict[str, Any], ignored: bool = False) -> bool:
         """Writes a tap to the audit log (🛡 Activity) as the navigator's taps are written, allowed or denied, and
         returns whether its sender may act. Every panel's taps come through here: the review panel's, the pinned
         notifications panel's and the progress panel's were dispatched before the navigator's audit, so Activity
@@ -7164,8 +7164,10 @@ class TelegramApprovalBot:
         if cq.get('_synthetic'):
             return ok
         try:
+            # rc86 A19: a tap that names nothing (no data) is the operator's, but nothing is allowed by it
             self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query',
-                                       payload=cq.get('data', ''), status='allowed' if ok else 'denied')
+                                       payload=cq.get('data', ''),
+                                       status='denied' if not ok else 'ignored' if ignored else 'allowed')
         except Exception as ea:  # noqa: BLE001 - the tap is still acted on
             log.debug('Could not record callback audit: %s', ea)
         return ok
@@ -7184,6 +7186,54 @@ class TelegramApprovalBot:
         if said and clean_chat() and waiting[1] > time.time():
             self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: you "
                                 "tapped a button instead. Send the command again to start over.", [[DONE_BUTTON]])
+
+    def _for_another_bot(self, addressed: str) -> bool:
+        """rc86 A19: whether a command's "@name" names another bot than this one. This bot's name is asked of
+        Telegram once (getMe), the first time a command carries a name; while it is not known (the request failed)
+        the command is run as before, never dropped on a guess."""
+        name = addressed.strip().lower()
+        if not name:
+            return False
+        own = self.__dict__.get('_own_username')
+        if not own:
+            try:
+                me = self._api('getMe')
+            except RuntimeError as e:
+                log.debug('Could not ask Telegram for the bot\'s name: %s', e)
+                return False
+            own = str(me.get('username') or '').lower() if isinstance(me, dict) else ''
+            if not own:
+                return False
+            self._own_username = own
+        return name != own
+
+    STRANGER_ROWS = 10        # rc86 A19: audit rows in STRANGER_WINDOW seconds for messages that are not commands
+    STRANGER_WINDOW = 600.0   # from people who are not the operator, all of them together
+
+    def _audit_stranger(self, msg: dict[str, Any]) -> None:
+        """rc86 A19: a message that is not a command, from someone who is not the operator (plain text, a photo, a
+        sticker), leaves one denied audit row, as their commands do: what kind of message, never its content. At
+        most STRANGER_ROWS rows in STRANGER_WINDOW seconds, so a stranger cannot flood the log; the next row
+        written says how many were left out."""
+        now = time.time()
+        state = self.__dict__.setdefault('_stranger_rows', [now, 0, 0])   # window start, rows written, left out
+        if now - state[0] >= self.STRANGER_WINDOW:
+            state[0], state[1] = now, 0
+        if state[1] >= self.STRANGER_ROWS:
+            state[2] += 1
+            return
+        sender = msg.get('from', {})
+        kind = next((k for k in ('text', 'photo', 'sticker', 'document', 'video', 'audio', 'voice', 'animation')
+                     if msg.get(k)), 'message')
+        try:
+            self.db.record_audit_event(
+                user_id=str(sender.get('id', '')), chat_id=str(msg.get('chat', {}).get('id', '')),
+                username=str(sender.get('username', '') or sender.get('first_name', '')), event_type='message',
+                payload=kind + (f' (+{state[2]} earlier not written)' if state[2] else ''), status='denied')
+        except sqlite3.Error as ea:
+            log.debug('Could not record the audit row: %s', ea)
+            return
+        state[1], state[2] = state[1] + 1, 0
 
     def _audit_typed(self, msg: dict[str, Any], payload: str, kind: str = 'typed') -> None:
         """rc86 A4: the operator's own text that decided or changed something without the command path's audit row
@@ -7267,6 +7317,10 @@ class TelegramApprovalBot:
                     if unusable:   # QF-220: answered truthfully, before any lookup
                         self._answer_callback(cq["id"], unusable)
                         continue
+                    if not cq["data"].strip():   # rc86 A19: no data: written as ignored (denied for anyone else)
+                        ok = self._audit_tap(cq, ignored=True)
+                        self._answer_callback(cq["id"], UNKNOWN_BUTTON if ok else "Not authorized.")
+                        continue
                     if offline and self._stale_tap(cq["data"]):
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
                         # when it comes back (review of 2026-10-25); a decision (first wins) or a screen still does.
@@ -7321,7 +7375,11 @@ class TelegramApprovalBot:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
                 media_upload = msg.get("caption") and any(msg.get(k) for k in ("photo","document","video","audio","voice"))
-                if (media_upload and self._authorized(msg.get("from",{}).get("id"), msg.get("chat",{}).get("id"))) or action in {"cov","covlock"}:
+                # rc86 A19: a cover tap is answered and queued only for the operator (it was "Working" and a job row
+                # for anyone, then denied); anyone else's falls through to the refusal every other tap gets
+                cover_tap = action in {"cov", "covlock"} and self._authorized(
+                    (cq or {}).get("from", {}).get("id"), ((cq or {}).get("message") or {}).get("chat", {}).get("id"))
+                if (media_upload and self._authorized(msg.get("from",{}).get("id"), msg.get("chat",{}).get("id"))) or cover_tap:
                     if cq:
                         self._answer_callback(cq["id"], "Working")
                     self._submit_update(update, command_handler)
@@ -7382,9 +7440,12 @@ class TelegramApprovalBot:
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
             data_str = cq.get('data', '')
             action, _, target = data_str.partition(':')
-            ok = self._audit_tap(cq)
+            ok = self._audit_tap(cq, ignored=not data_str.strip())
             if not ok:
                 self._answer_callback(cq['id'], 'Not authorized.')
+                return
+            if not data_str.strip():   # rc86 A19: a button with no data runs nothing ("Unknown command /")
+                self._answer_callback(cq['id'], UNKNOWN_BUTTON)
                 return
             from .review_panel import REVIEW_ACTIONS
             if action in REVIEW_ACTIONS and clean_chat():
@@ -7743,6 +7804,10 @@ class TelegramApprovalBot:
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
         user_id = str(msg.get('from', {}).get('id', ''))
+        if (msg.get('from') and not self._authorized(user_id, msg.get('chat', {}).get('id', ''))
+                and not (typed or (msg.get('caption') or '').strip()).startswith('/')):
+            self._audit_stranger(msg)   # rc86 A19: checked first; their commands are written (denied) further down
+            return
         if (clean_chat() and typed and not typed.startswith('/') and command_handler is not None
                 and self._authorized(user_id, msg.get('chat', {}).get('id', ''))
                 and (prompt := self.review.waiting_input(user_id))
@@ -7996,7 +8061,12 @@ class TelegramApprovalBot:
                         remembered = waiting[2] if waiting[0] == 'issue' and len(waiting) > 2 else None
         if text.startswith('/'):
             command, _, args = text[1:].partition(' ')
-            command = command.split('@')[0].lower()
+            command, _, addressed = command.partition('@')
+            command = command.lower()
+            if self._for_another_bot(addressed):
+                # rc86 A19: "/pause@some_other_bot" is another bot's command: not run, not answered, not deleted
+                log.info('Ignoring /%s addressed to @%s.', command[:40], addressed[:40])
+                return
             if is_auth and not (command in {'ask', 'issue'} and not args.strip()):
                 self._end_typed_wait()   # rc86 A20: another command ends a bare /ask or /issue's wait for text
             if command in {'ask', 'issue'} and not args.strip() and is_auth:

@@ -14,7 +14,8 @@ read 2026-10-28), so the 1-day snapshot always came too late (production, every 
   reach, shares, follows, profile visits, replies, navigation. Metrics Meta marks "in development"
   are requested one by one, so one unsupported metric never empties the rest.
 - Facebook video insights (META_PAGE_ACCESS_TOKEN, else META_ACCESS_TOKEN): plays, average time
-  watched, retention curve, follows.
+  watched, retention curve, follows. As for Instagram, a batch Meta refuses is asked again one metric
+  at a time, so one metric Meta retired never empties the rest.
 - Upload-Post post analytics (by the request id it published with): the fallback for Reels and
   Stories and the source for YouTube (the Short and the documentary) and carousels.
 
@@ -73,7 +74,10 @@ IG_STORY_METRICS = ("views", "reach", "shares", "total_interactions", "follows",
 # insights are the FEED ones (its child photos have none). QF-81: carousels were never measured from the Graph.
 IG_CAROUSEL_METRICS = ("views", "reach", "saved", "shares", "likes", "comments", "total_interactions")
 # developers.facebook.com/docs/graph-api/reference/video/video_insights (Reels, lifetime period).
-FB_METRICS = ("blue_reels_play_count", "fb_reels_total_plays", "post_impressions_unique",
+# post_impressions_unique is gone: Graph API v25.0's changelog removes it from Video Insights, and asking for it
+# failed the whole request, so no Facebook Reel was measured from the Graph (production, 2026-12-20). Rows stored
+# before keep it (derived() still reads it as reach).
+FB_METRICS = ("blue_reels_play_count", "fb_reels_total_plays",
               "post_video_avg_time_watched", "post_video_followers", "post_video_retention_graph")
 MIN_FOR_PATTERNS = 12
 PUBLISHED_CHANNELS = ("upload-post", "instagram-graph", "facebook-page", "youtube-shorts",
@@ -289,27 +293,33 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
 
 
 # ------------------------------------------------------------------ sources
-def instagram_insights(media_id: str, story: bool = False, carousel: bool = False) -> Dict[str, Any]:
-    """The media's insights; raises RuntimeError (Meta's own message) when none could be read."""
-    metrics = IG_STORY_METRICS if story else IG_CAROUSEL_METRICS if carousel else IG_METRICS
-    base = f"{GRAPH}/{config.META_GRAPH_VERSION}/{media_id}/insights"
-    out: Dict[str, Any] = {}
-    errors: List[str] = []
+def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tuple[dict[str, Any], list[str]]:
+    """({metric: value}, errors) from a Graph insights edge. One metric Meta does not take (unsupported for the
+    media, or retired) fails the whole request, so a refused batch is asked again one metric at a time."""
+    errors: list[str] = []
     try:
-        rows = _get(base, {"metric": ",".join(metrics), "access_token": config.META_ACCESS_TOKEN}).get("data", [])
+        rows = _get(base, {"metric": ",".join(metrics), "access_token": token}).get("data", [])
     except RuntimeError as first:
         errors.append(str(first))
         rows = []
-        for m in metrics:  # one unsupported metric fails the whole request; ask one by one
+        for m in metrics:
             try:
-                rows += _get(base, {"metric": m, "access_token": config.META_ACCESS_TOKEN}).get("data", [])
+                rows += _get(base, {"metric": m, "access_token": token}).get("data", [])
             except RuntimeError as e:
                 errors.append(f"{m}: {e}")
-                log.debug("IG metric %s unavailable: %s", m, e)
+                log.debug("%s metric %s unavailable: %s", kind, m, e)
+    out: dict[str, Any] = {}
     for r in rows:
         values = r.get("values")
         out[r.get("name")] = values[0].get("value") if values else (r.get("total_value") or {}).get("value")
-    out = {k: v for k, v in out.items() if k and v is not None}
+    return {k: v for k, v in out.items() if k and v is not None}, errors
+
+
+def instagram_insights(media_id: str, story: bool = False, carousel: bool = False) -> Dict[str, Any]:
+    """The media's insights; raises RuntimeError (Meta's own message) when none could be read."""
+    metrics = IG_STORY_METRICS if story else IG_CAROUSEL_METRICS if carousel else IG_METRICS
+    out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{media_id}/insights", metrics,
+                            config.META_ACCESS_TOKEN, "IG")
     if not out:
         # Meta: unavailable insights are an empty data set, not 0; a story under 5 viewers is error #10.
         raise RuntimeError(errors[0] if errors else "no insights returned yet (Meta can lag up to 48 hours)")
@@ -322,12 +332,10 @@ def facebook_insights(video_id: str) -> Dict[str, Any]:
     token = _fb_token()
     if not is_configured(token):
         return {}
-    body = _get(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights",
-                {"metric": ",".join(FB_METRICS), "access_token": token})
-    out = {r.get("name"): (r.get("values") or [{}])[0].get("value") for r in body.get("data", [])}
-    out = {k: v for k, v in out.items() if k and v is not None}
+    out, errors = _insights(f"{GRAPH}/{config.META_GRAPH_VERSION}/{video_id}/video_insights", FB_METRICS,
+                            token, "FB")
     if not out:
-        raise RuntimeError("no video insights returned yet (Meta can lag up to 48 hours)")
+        raise RuntimeError(errors[0] if errors else "no video insights returned yet (Meta can lag up to 48 hours)")
     out["video_id"] = video_id
     return out
 
@@ -1036,8 +1044,8 @@ def facebook_reach_lines(rows: dict[tuple, dict[str, Any]]) -> list[str]:
     """Facebook's Reel reach as a share of Instagram's for the same episodes (the Facebook-gallery decision's
     number, rulings 2026-11-10 Q4). When Facebook's rows carry no reach (Upload-Post's Facebook Reel metrics are
     views, likes and comments only), it says so plainly and gives, labelled as such, Facebook's Reel views as a share
-    of Instagram's instead. Instagram's reach (accounts reached, estimated) and Facebook's (post_impressions_unique)
-    are close but not the same measure, and the line says so."""
+    of Instagram's instead. Instagram's reach (accounts reached, estimated) and Facebook's (post_impressions_unique,
+    in rows measured before Meta retired it) are close but not the same measure, and the line says so."""
     from statistics import median
     fb_rows = {run: v for (run, label), v in rows.items() if label == "facebook"}
     ig_rows = {run: v for (run, label), v in rows.items() if label == "instagram"}

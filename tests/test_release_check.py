@@ -560,9 +560,15 @@ def test_a_git_that_cannot_read_the_checkout_is_named_too(tmp_path):
     assert problems == [] and note.endswith("which reads this checkout")
 
 
-@pytest.mark.parametrize("native_exit, expected, verdict", [(3, 3, "DID NOT FINISH"), (1, 1, "FAILED")])
+@pytest.mark.parametrize("native_exit, native_said, expected, verdict", [
+    (3, "FAIL native: git not found, and the pinned tests cannot run without it", 3, "DID NOT FINISH"),
+    (1, "FAIL native: git not found, and the pinned tests cannot run without it", 1, "FAILED"),
+    # an exit 3 that is not the step's own git line (a library that aborts with 3) is a failure, never a retry
+    (3, "Fatal Python error: Aborted", 1, "FAILED"),
+    (3, "FAIL native: 1 problem(s):\n  font missing: fonts/git-made-up.ttf", 1, "FAILED"),
+])
 def test_no_git_ends_the_check_with_exit_3_so_the_tag_is_tried_again_not_refused(
-        tmp_path, monkeypatch, capsys, native_exit, expected, verdict):
+        tmp_path, monkeypatch, capsys, native_exit, native_said, expected, verdict):
     """Exit 3 is the deployer's "could not finish here" (Invoke-ContentReleaseCheck: Retry; the launcher: Stopped):
     the tag waits 15, 30, 60 minutes and is paused for the operator after the sixth try beside production or the
     second in the window, never refused, so git put right on the host installs the same signed tag. Exit 3 is read
@@ -572,14 +578,17 @@ def test_no_git_ends_the_check_with_exit_3_so_the_tag_is_tried_again_not_refused
 
     def stub(command, cwd, env, deadline, drain_seconds=30.0):
         ran.append(command[command.index("--stage") + 1] if "--stage" in command else "tests")
-        return (native_exit, "FAIL native: git not found") if ran[-1] == "native" else (3, "INTERNALERROR")
+        return (native_exit, native_said) if ran[-1] == "native" else (3, "INTERNALERROR")
 
     monkeypatch.setattr(check, "run_bounded", stub)
     assert check.main(["--beside-production", "--min-free-gb", "0"]) == expected
     out = capsys.readouterr().out
     assert ran == ["native"] and f"Release check {verdict}" in out
+    assert native_said in out            # the step's output is shown whatever is made of its exit status
     assert "free disk" not in out        # the installed launcher reads "disk" from that wording (Get-ContentCheckStop)
-    if native_exit == 3:
+    if expected == 1 and native_exit == 3:
+        assert "the native step failed (exit 3" in out
+    if expected == 3:
         assert "no git" in out.splitlines()[-1]
         # pytest's exit 3 is not "could not finish"
         monkeypatch.setattr(check, "STAGES", ("tests",))
@@ -768,3 +777,63 @@ def test_git_is_told_to_trust_the_tree_under_check_and_only_then(tmp_path, monke
     monkeypatch.undo()
     assert problems == [] and note == "git 9.9.9 at made-up-git, which reads this checkout"
     assert ran[1][:5] == ["made-up-git", *trust, "-C", str(ROOT)] and ran[1][5] == "ls-files"
+
+
+# --- review of 20 Dec 2026: the check's own echo on production's cp1252 stdout, and the native step's git lines ------
+
+@pytest.mark.parametrize("step_exit, expected", [(0, 0), (1, 1)])
+def test_a_character_cp1252_lacks_in_a_steps_output_never_changes_the_checks_exit(monkeypatch, step_exit, expected):
+    """Production's redirected stdout is cp1252 with strict errors. A step's output that holds U+FFFD (a line
+    decoded with errors="replace") or any other character cp1252 lacks was a UnicodeEncodeError in the check's own
+    echo: exit 1, a passing release refused. It is written escaped, and the check ends with the step's own result."""
+    import io
+    check = _check()
+    said = "skipped: cannot create a link at caf\ufffd \u4e2d\u6587 \u2192 elsewhere"
+    with pytest.raises(UnicodeEncodeError):
+        print(said, file=io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict"))    # what it was
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict"))
+    monkeypatch.setattr(check, "run_bounded", lambda command, cwd, env, deadline: (step_exit, said))
+    result = check.main(["--beside-production", "--min-free-gb", "0"])
+    sys.stdout.flush()
+    written = raw.getvalue().decode("cp1252")
+    monkeypatch.undo()
+    assert result == expected
+    assert "caf\\ufffd \\u4e2d\\u6587 \\u2192 elsewhere" in written
+    assert ("Release check passed" if expected == 0 else "the native step failed (exit 1") in written
+    # a stream that cannot be reconfigured (a test's, a tool's) is left as it is
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", object())
+    check.safe_output()
+
+
+def test_every_line_git_alone_stops_the_native_step_with_is_the_one_the_check_reads(tmp_path, monkeypatch, capsys):
+    """Exit 3 of the native step means "no usable git" only with the step's own git line (NATIVE_STOPPED_FOR_GIT):
+    each of git_problems()'s lines makes one."""
+    check = _check()
+    from scripts import check_ffmpeg
+    lines = []
+    monkeypatch.setattr(check, "profile_folders", lambda: [])
+    lines.append(check.git_problems(ROOT, ROOT, {"PATH": str(tmp_path)})[0][0])                   # not found
+    made_up = _file(tmp_path / "made-up" / GIT_NAME)
+    monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: (str(made_up), ["PATH"]))
+    lines.append(check.git_problems(ROOT, ROOT, {"PATH": str(tmp_path)})[0][0])                   # does not run
+
+    def answers(command, **options):
+        if command[1:] == ["--version"]:
+            return type("Ran", (), {"returncode": 0, "stdout": "git version 9.9.9\n", "stderr": ""})()
+        return type("Ran", (), {"returncode": 128, "stdout": "", "stderr": "fatal: detected dubious ownership\n"})()
+
+    monkeypatch.setattr(check.subprocess, "run", answers)
+    lines.append(check.git_problems(ROOT, ROOT, {"PATH": str(tmp_path)})[0][0])                   # cannot read
+    monkeypatch.undo()
+    assert len(lines) == 3 and "does not run" in lines[1] and "dubious ownership" in lines[2]
+    monkeypatch.setattr(check_ffmpeg, "check", lambda root: [])
+    monkeypatch.setattr(check, "raqm_problems", lambda: [])
+    monkeypatch.setattr(check, "font_problems", lambda root: [])
+    for line in lines:
+        monkeypatch.setattr(check, "git_problems", lambda code_root, app_root, line=line: ([line], ""))
+        capsys.readouterr()
+        assert check.stage_native(ROOT, ROOT, True) == check.EXIT_NOT_FINISHED
+        assert capsys.readouterr().out.startswith(check.NATIVE_STOPPED_FOR_GIT), line

@@ -104,6 +104,9 @@ TESTS_STEP_DROPS = ("RELIC_ENVIRONMENT", "RELIC_APP_ROOT", "RELIC_RELEASE_RECEIP
 TREE_VARIABLE = "RELIC_RELEASE_CHECK_TREE"
 WITHOUT_GIT_VARIABLE = "RELIC_RELEASE_CHECK_WITHOUT_GIT"
 WINDOW_WITHOUT_GIT = "git: not available to this account; the tracked-files guard runs in the check beside production"
+# How the native step's line begins when git alone stopped it (every line of git_problems() begins "git "). Its
+# exit 3 is read as "could not finish here" only together with this line: any other exit 3 of that step is a failure.
+NATIVE_STOPPED_FOR_GIT = "FAIL native: git "
 # The git the pinned tests call by name (find_git). GIT_VARIABLE names a git executable outright; MINGIT is where
 # the release deployer's installer looks under the profile that holds the application tree
 # (deployment/windows/lib/ContentDeployerInstall.ps1, Find-ContentDeployerGit: the two must stay the same).
@@ -323,8 +326,9 @@ def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> in
         return 1
     if no_git:
         # Not a verdict on the release (the module's docstring): the check cannot run its tests on this host as it is.
-        print("FAIL native: " + no_git[0])
-        return EXIT_NOT_FINISHED
+        line = "FAIL native: " + no_git[0]
+        print(line)
+        return EXIT_NOT_FINISHED if line.startswith(NATIVE_STOPPED_FOR_GIT) else EXIT_FAILED
     from PIL import features
     print(f"native: ffmpeg/ffprobe {check_ffmpeg.RELEASE[0]}.{check_ffmpeg.RELEASE[1]} with the libraries and "
           f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open"
@@ -628,7 +632,23 @@ def run_tests_step(entries: list[str], code_root: Path, scratch: Path, deadline:
     return run_bounded(tests_command(entries, scratch / "pytest", show_skips=without_git), code_root, env, deadline)
 
 
+def safe_output() -> None:
+    """What this process prints can always be written: a character its output's encoding lacks is written escaped
+    (backslashreplace), never raised. Production's redirected stdout is cp1252 with strict errors (this script does
+    not import src.config, which is what switches the application's processes to UTF-8), and the check echoes its
+    steps' output: a path, an operating-system message in a skip reason, or the U+FFFD of a line decoded with
+    errors="replace" would otherwise end a passing check with a UnicodeEncodeError, exit 1, and refuse the tag."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)   # a stream that cannot be reconfigured is left as it is
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="backslashreplace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    safe_output()
     parser = argparse.ArgumentParser(description="The release check production runs instead of the whole suite.")
     parser.add_argument("--beside-production", action="store_true",
                         help="the deployer's check in a worktree beside production: no settings, no models")
@@ -699,7 +719,8 @@ def main(argv: list[str] | None = None) -> int:
             if code is None:
                 return finish(False, f"the {stage} step was stopped at the {args.time_limit_minutes:g}-minute limit",
                               finished=False)
-            if stage == "native" and code == EXIT_NOT_FINISHED:
+            if stage == "native" and code == EXIT_NOT_FINISHED and any(
+                    line.startswith(NATIVE_STOPPED_FOR_GIT) for line in output.splitlines()):
                 return finish(False, "the native step found no git it can use here, and the pinned tests need one "
                                      f"(its line above says where it looked; {took:.0f} s)", finished=False)
             if code != 0:

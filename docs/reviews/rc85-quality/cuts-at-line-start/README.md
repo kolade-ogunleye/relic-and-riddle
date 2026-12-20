@@ -68,7 +68,8 @@ asks for (the picture changes when its line starts); a line long enough for the 
 - `compose_video` rounds each cut to the nearest frame (up to half a frame, 17 ms, after the word): left as is.
 
 Files: `measure.py`, `measurements.json`. Tests:
-`tests/test_rc85_cuts_at_line_start.py` (production word timings, `tests/fixtures/rc85_borobudur58_words.json`; 7
+`tests/test_rc85_cuts_at_line_start.py` (production word timings only, words replaced by same-length placeholders,
+`tests/fixtures/rc85_borobudur58_words.json`; 7
 tests, 5 fail on rc84's `fit_graphic_beats`), `tests/test_fx_motion_2026_12_04.py` (the planner cases that asserted
 the old move onto a word now assert that the cut after a graphic stays and the cut before it moves earlier; three
 cases).

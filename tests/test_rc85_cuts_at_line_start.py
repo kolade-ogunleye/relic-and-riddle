@@ -2,7 +2,8 @@
 beat's line "Rising across Central Java, Indonesia," ends where "the complex aligns ..." begins (7.96 s), but the
 map was too short to read at its fastest build, so rc84's fit_graphic_beats moved its cut later onto a word of the
 next line (8.72 s, "aligns"): the map stayed under the next line and its caption, and the video check blocked the run.
-The word timings are the production run's (tests/fixtures/rc85_borobudur58_words.json)."""
+The word timings are the production run's, timings only (tests/fixtures/rc85_borobudur58_words.json: every start and
+duration kept exactly, each word a placeholder of the same length with its punctuation and capitals)."""
 import json
 from pathlib import Path
 
@@ -23,10 +24,12 @@ def _plan(graphic_beats, tmp_path):
 
 def test_the_production_map_beat_keeps_its_cut_at_the_next_line(monkeypatch, tmp_path):
     beats, scenes, durations = _plan({1}, tmp_path)
-    assert beats[2]["text"].startswith("the complex aligns") and beats[2]["start"] == pytest.approx(7.96)
+    # the next line opens on word 16 ("the", 7.96 s); the map's line is words 11 to 15
+    assert beats[1]["word_span"] == [11, 16] and beats[2]["word_span"][0] == 16
+    assert beats[2]["start"] == pytest.approx(7.96) == WORDS[16]["start"]
     monkeypatch.setattr(graphic_timing, "short_by", lambda clip, seconds: 0.7 if seconds < 2.64 + 0.7 - 1e-6 else 0.0)
     nb, nd, moves = fit_graphic_beats(beats, scenes, durations, WORDS)
-    # the line before ends at 5.28 s ("temple." 4.36 + 0.92) and the map's line starts at 5.32 s: no pause either side
+    # the line before ends at 5.28 s (word 10: 4.36 + 0.92) and the map's line starts at 5.32 s: no pause either side
     assert [m["cut"] for m in moves] == ["kept"] and moves[0]["short_s"] == pytest.approx(0.7)
     assert sum(nd[:2]) == pytest.approx(7.96)
     assert late_cuts(nb, nd, WORDS) == []

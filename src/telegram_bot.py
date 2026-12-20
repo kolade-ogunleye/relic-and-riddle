@@ -51,6 +51,18 @@ DECISIONS = {"approved", "regenerate", "rejected", "cancelled"}   # what a revie
 TELEGRAM_VIDEO_LIMIT_MB = 49.0
 REASON_CARD_HOURS = 2  # a decided review's reason card survives /clear this long (the window for a reply)
 STALE_COMMAND_SECONDS = 600  # commands queued while the bot was down longer than this are not replayed
+# What a message someone sent carries (Bot API Message): text, a caption or a piece of media or content. A message
+# with none of these is a service message Telegram writes itself ("auto-delete timer changed", a pin, a member or
+# title change, a forum topic, a video chat ...): nobody typed it, so it is never answered (rc84 item 8: the bot
+# answered "auto-delete timer changed" with "Type a command…").
+MESSAGE_CONTENT_KEYS = frozenset({
+    "text", "caption", "photo", "document", "video", "audio", "voice", "sticker", "animation", "video_note",
+    "contact", "location", "venue", "poll", "dice", "game", "story", "paid_media", "checklist", "invoice"})
+
+
+def service_message(msg: dict[str, Any] | None) -> bool:
+    """Whether `msg` is a Telegram service message (MESSAGE_CONTENT_KEYS: it carries nothing anyone sent)."""
+    return bool(msg) and not any(msg.get(key) for key in MESSAGE_CONTENT_KEYS)
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
@@ -7216,6 +7228,12 @@ class TelegramApprovalBot:
                                           "after a wait")
 
     def _process_update(self, update, command_handler):
+        if not update.get('callback_query') and service_message(update.get('message')):
+            # Telegram's own line (auto-delete timer changed, a member or title change): nothing to answer, nothing
+            # to say was not acted on (rc84 item 8)
+            log.debug('Telegram service message ignored: %s',
+                      ', '.join(sorted(k for k in update['message'] if k not in ('message_id', 'from', 'chat', 'date'))))
+            return
         sent = (update.get('message') or {}).get('date')
         if sent and time.time() - sent > STALE_COMMAND_SECONDS:
             log.info('Skipping a message sent %d min ago while the bot was offline.', (time.time() - sent) // 60)

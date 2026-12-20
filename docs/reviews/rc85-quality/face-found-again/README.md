@@ -97,7 +97,10 @@ one, where every living face has the colour of its surroundings; it was not ship
 
 Files: `measure.py`, `measurements.json`, `borobudur_faces.json`, `beat_faces.json`, `full_scan.py`,
 `full_scan.json`, `borobudur03_before_after.jpg` (half size: the photo and the box's surroundings, before and
-after), `borobudur19_visitors_still_blurred.jpg`, `small_visitors_still_blurred.jpg` (review round 1).
+after; trees only). The visitor results (Borobudur 19's 11 faces, and the small visitors of review round 1) are
+recorded as counts, paths-free box sizes and scores, not as pictures: no crop of a real person's face is committed,
+and the production sample never is (its photos appear in `beat_faces.json` and `full_scan.json` only as
+"production sample" and a SHA-256 prefix).
 Tests: `tests/test_rc85_face_found_again.py` (16; on acc59587 the first 9 fail; on 4b295b18 the 7 round-1 tests
 fail: the stub small box, and the six real beat-image visitors, which run where `RR_FIXTURE_REPO` names the
 development checkout and the production sample and skip elsewhere);

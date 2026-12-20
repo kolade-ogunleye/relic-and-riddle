@@ -3,8 +3,8 @@
 ## Defect
 
 Production Borobudur run 58: the narration "the complex aligns ..." starts at 7.96 s (`words.json`), but the map
-stays until about 8.7 s, so beat 3's caption shows over beat 2's map (`borobudur58_before_after.jpg`, frames 8.2 s
-and 8.6 s from the run's review proxy). The video check blocked the run as a major. Run 57 shows the same lag at
+stays until about 8.7 s, so beat 3's caption shows over beat 2's map (the run's review proxy at 8.2 s and 8.6 s;
+production frames are not committed, so this is recorded as times only). The video check blocked the run as a major. Run 57 shows the same lag at
 8.2 s (frames only; no word timeline was copied).
 
 ## Root cause
@@ -67,7 +67,7 @@ asks for (the picture changes when its line starts); a line long enough for the 
   script could give, a line as long as the graphic's reading at `SPEED_MAX`. Not changed here.
 - `compose_video` rounds each cut to the nearest frame (up to half a frame, 17 ms, after the word): left as is.
 
-Files: `measure.py`, `measurements.json`, `borobudur58_before_after.jpg`. Tests:
+Files: `measure.py`, `measurements.json`. Tests:
 `tests/test_rc85_cuts_at_line_start.py` (production word timings, `tests/fixtures/rc85_borobudur58_words.json`; 7
 tests, 5 fail on rc84's `fit_graphic_beats`), `tests/test_fx_motion_2026_12_04.py` (the planner cases that asserted
 the old move onto a word now assert that the cut after a graphic stays and the cut before it moves earlier; three

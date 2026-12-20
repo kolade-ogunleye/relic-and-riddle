@@ -1,8 +1,8 @@
 {
- "what": "Review round 1 additions to the labelled set: the small visitors' faces production beat images lost under the first version of the second look, every beat-image box rc85 still clears, and the one real face a darkened or half-contrast variant would clear at the second look. Photos as '<source>:<path>' (development checkout, read-only production sample) with a SHA-256 prefix.",
+ "what": "Review round 1 additions to the labelled set: the small visitors' faces production beat images lost under the first version of the second look, every beat-image box rc85 still clears, and the one real face a darkened or half-contrast variant would clear at the second look. Development photos as 'development:<path>'; production-sample photos by their SHA-256 prefix only (the sample is never committed, its paths included).",
  "photos": [
   {
-   "photo": "production sample:output/run_roman_self_healing_concrete_1793024565/beat_images/beat04_3.jpg",
+   "photo": "production sample",
    "sha256_16": "d99f65a4b9d55a09",
    "candidates": [
     {
@@ -32,7 +32,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_wieliczka_salt_mine_1793538298/beat_images/beat10_2.jpg",
+   "photo": "production sample",
    "sha256_16": "a6577d4dad818368",
    "candidates": [
     {
@@ -74,7 +74,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_roman_self_healing_concrete_1793019615/beat_images/beat04_1.jpg",
+   "photo": "production sample",
    "sha256_16": "dc0fd1bf21676873",
    "candidates": [
     {
@@ -350,7 +350,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_antikythera_mechanism_1792933211/beat_images/gap12_1.jpg",
+   "photo": "production sample",
    "sha256_16": "c0d3f39ff6b6f5e4",
    "candidates": [
     {
@@ -368,7 +368,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_antikythera_mechanism_1792951635/beat_images/gap08_2.jpg",
+   "photo": "production sample",
    "sha256_16": "c0d3f39ff6b6f5e4",
    "candidates": [
     {
@@ -386,7 +386,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_antikythera_mechanism_1793351963/beat_images/line04_2.jpg",
+   "photo": "production sample",
    "sha256_16": "c0d3f39ff6b6f5e4",
    "candidates": [
     {
@@ -404,7 +404,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_antikythera_mechanism_1793412278/beat_images/beat03_3.jpg",
+   "photo": "production sample",
    "sha256_16": "acd409c8db2d7cb0",
    "candidates": [
     {
@@ -422,7 +422,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_voynich_manuscript_1793365215/beat_images/line05_1.jpg",
+   "photo": "production sample",
    "sha256_16": "d29bcda9b581b172",
    "candidates": [
     {
@@ -440,7 +440,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_wieliczka_salt_mine_1793538298/beat_images/beat10_1.jpg",
+   "photo": "production sample",
    "sha256_16": "c150af765654787d",
    "candidates": [
     {
@@ -458,7 +458,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_wieliczka_salt_mine_1793541015/beat_images/beat05_1.jpg",
+   "photo": "production sample",
    "sha256_16": "8ed54a6fb28860ee",
    "candidates": [
     {
@@ -476,7 +476,7 @@
    ]
   },
   {
-   "photo": "production sample:output/run_wieliczka_salt_mine_1793541015/beat_images/beat05_2.jpg",
+   "photo": "production sample",
    "sha256_16": "c150af765654787d",
    "candidates": [
     {
@@ -494,7 +494,7 @@
    ]
   },
   {
-   "photo": "production sample:assets/amber_room_heist/08_commons.jpg",
+   "photo": "production sample",
    "sha256_16": "8a10b7abeba550b1",
    "candidates": [
     {

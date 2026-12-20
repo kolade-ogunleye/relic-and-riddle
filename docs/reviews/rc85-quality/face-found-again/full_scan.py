@@ -88,13 +88,13 @@ def _variants(job: tuple[str, list[list[int]]]) -> list[dict]:
 
 
 def _rel(path: str) -> str:
-    """A photo as "<source>:<path in its checkout>" (no local folders in the record)."""
+    """A photo as "development:<path in the checkout>", or "production sample" alone (its paths are not recorded)."""
     p = path.replace("\\", "/")
     for mark, name in (("/prod-export-data/", "production sample"), ("/output/", "development"),
                        ("/assets/", "development")):
         if mark in p:
             cut = p.index(mark) + (len(mark) if name == "production sample" else 1)
-            return f"{name}:{p[cut:]}"
+            return name if name == "production sample" else f"{name}:{p[cut:]}"
     return Path(p).name
 
 

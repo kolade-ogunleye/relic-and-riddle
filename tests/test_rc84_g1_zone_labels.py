@@ -111,10 +111,10 @@ def test_no_operator_clock_time_is_formatted_without_its_zone():
 def test_the_compact_slot_line_says_its_zone_once():
     """rc83's compact slot line (r5 review F1) already says the zone, once, on the slot: rc84 item 1 adds no second
     label to its close; with no slot to carry it, the close says it."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     from src.telegram_bot import _compact_schedule_line
-    slot = datetime.now(timezone.utc) + timedelta(days=1)
+    slot = datetime.now(UTC) + timedelta(days=1)
     closes = slot - timedelta(hours=2)
     zone = r"(?:ABT|MST|MDT)"
     both = _compact_schedule_line({"posting": "live"}, slot, closes)

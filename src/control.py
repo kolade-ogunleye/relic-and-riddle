@@ -453,8 +453,8 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
                 held.append(f"{label} · {html.escape(holds[d.name])}")
         elif reviewed or r["rights_short"]:   # short because of photos held back for rights: a review cannot help
             from .image_review import rights_held_text
-            held = rights_held_text(r["rights_held"])
-            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {held}" if held else ""))
+            rights = rights_held_text(r["rights_held"])   # its own name: `held` is the list above (rc86 A2)
+            short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable" + (f" · {rights}" if rights else ""))
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
         else:

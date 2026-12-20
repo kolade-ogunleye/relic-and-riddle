@@ -1566,7 +1566,7 @@ def step_seconds(db, total: int, typical: Optional[float], content_format: str =
     return None
 
 
-def run_format(db, run_id: Optional[str]) -> str:
+def run_format(db, run_id: str | None) -> str:
     """The run's content format ("reel" when it is unknown)."""
     try:
         run = db.get_run(run_id) if run_id and hasattr(db, "get_run") else None
@@ -7244,8 +7244,8 @@ class TelegramApprovalBot:
         if not update.get('callback_query') and service_message(update.get('message')):
             # Telegram's own line (auto-delete timer changed, a member or title change): nothing to answer, nothing
             # to say was not acted on (rc84 item 8)
-            log.debug('Telegram service message ignored: %s',
-                      ', '.join(sorted(k for k in update['message'] if k not in ('message_id', 'from', 'chat', 'date'))))
+            log.debug('Telegram service message ignored: %s', ', '.join(sorted(
+                k for k in update['message'] if k not in ('message_id', 'from', 'chat', 'date'))))
             return
         sent = (update.get('message') or {}).get('date')
         if sent and time.time() - sent > STALE_COMMAND_SECONDS:

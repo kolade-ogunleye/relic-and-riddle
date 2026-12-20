@@ -109,7 +109,8 @@ def test_the_live_estimate_reads_the_run_s_own_format(db, monkeypatch):
     db.set_setting(db._progress_history_key("deep_dive"), "[[100.0, 100.0, 100.0, 700.0, 0.0]]")
     seen = []
     real = telegram_bot.step_seconds
-    monkeypatch.setattr(telegram_bot, "step_seconds", lambda d, t, ty, fmt="reel": seen.append(fmt) or real(d, t, ty, fmt))
+    monkeypatch.setattr(telegram_bot, "step_seconds",
+                        lambda d, t, ty, fmt="reel": seen.append(fmt) or real(d, t, ty, fmt))
     monkeypatch.setattr(telegram_bot, "typical_run_seconds", lambda **k: 1000.0)
     import time
     telegram_bot.progress_estimate(db, {"run_id": "run_d", "start_time": time.time(),

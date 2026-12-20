@@ -1417,7 +1417,7 @@ class PipelineDatabase:
         fmt = (content_format or "reel").strip().lower().replace("-", "_")
         return self.PROGRESS_HISTORY_KEY if fmt == "reel" else f"{self.PROGRESS_HISTORY_KEY}:{fmt}"
 
-    def record_progress_history(self, run_id: str, keep: int = 8, content_format: Optional[str] = None) -> None:
+    def record_progress_history(self, run_id: str, keep: int = 8, content_format: str | None = None) -> None:
         """At a run's successful end: how long each progress step took, for the next runs' estimates, kept per
         format (the run's own unless `content_format` names it). Read from the raw record, whatever the run's status:
         a run is set pending_approval before its progress ends, and get_active_progress drops a record whose run is

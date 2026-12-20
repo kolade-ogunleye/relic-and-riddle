@@ -695,11 +695,13 @@ class PipelineCoordinator:
         if result["status"] == "regenerate":
             if _regenerations < MAX_REGENERATIONS:
                 log.info("Regeneration requested; starting a fresh run for '%s'.", tid)
-                self._operator_feedback = self._await_reason(run_id)
-                try:
-                    return self.run_cycle(tid, auto_approve, dry_run, require_live, content_format, _regenerations + 1)
-                finally:
-                    self._operator_feedback = None
+                with regeneration_starting(self.db, run_id):   # rc84 item 6: never "did not start" while it starts
+                    self._operator_feedback = self._await_reason(run_id)
+                    try:
+                        return self.run_cycle(tid, auto_approve, dry_run, require_live, content_format,
+                                              _regenerations + 1)
+                    finally:
+                        self._operator_feedback = None
             log.warning("Regeneration limit reached for '%s'.", tid)
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
 
@@ -2437,11 +2439,13 @@ class PipelineCoordinator:
         preflight travels with it (a regeneration after a resume ran without it: review, 2026-10-25)."""
         run = self.db.get_run(run_id) or {}
         log.info("Regeneration requested; starting a fresh run for '%s'.", run.get("topic_id"))
-        self._operator_feedback = self._await_reason(run_id)
-        try:
-            return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live, run.get("content_format") or "reel", 1)
-        finally:
-            self._operator_feedback = None
+        with regeneration_starting(self.db, run_id):   # rc84 item 6: its own start record, before the reason wait
+            self._operator_feedback = self._await_reason(run_id)
+            try:
+                return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live,
+                                      run.get("content_format") or "reel", 1)
+            finally:
+                self._operator_feedback = None
 
     def _upright_photos(self, topic: Dict[str, Any]) -> set:
         """Photos stored turned over (fetched before 2026-10-25) are fetched again upright; returns those that could
@@ -9294,6 +9298,28 @@ def _begin_audit(db, run_id: str) -> None:
         improve.begin_attempt(db, run_id)
     except Exception as e:  # noqa: BLE001 - the audit never costs a run
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
+
+
+@contextlib.contextmanager
+def regeneration_starting(db, run_id: str):
+    """The start record of a regeneration of `run_id` (control.REGEN_STARTING_PREFIX), from before it waits for the
+    reason chip until it ends: the panel's "Regenerate did not start" waits while it is there (rc84 item 6). Removed
+    when the regeneration returns or raises; one a killed worker leaves is stale after control.REGEN_STARTING_SECONDS.
+    Never fails the run."""
+    from src.control import REGEN_STARTING_PREFIX
+    key = REGEN_STARTING_PREFIX + run_id
+    try:
+        db.set_setting(key, str(time.time()))
+    except Exception as e:  # noqa: BLE001 - the tap's grace still holds
+        log.warning("The start record of the regeneration of %s was not written: %s", run_id, e)
+    try:
+        yield
+    finally:
+        try:
+            with db._conn() as conn:
+                conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        except Exception as e:  # noqa: BLE001 - it goes stale by itself
+            log.warning("The start record of the regeneration of %s was not removed: %s", run_id, e)
 
 
 def _record_step_lengths(db, run_id: str) -> None:

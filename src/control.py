@@ -810,6 +810,44 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     return out
 
 
+REGEN_STARTING_PREFIX = "regen_starting:"   # settings row: a regeneration's worker is starting it (epoch seconds)
+REGEN_TAP_GRACE_SECONDS = 180    # from the tap to the worker's own start record: the worker is launched, then imports
+REGEN_STARTING_SECONDS = 15 * 60  # a start record this old is a worker that died: the item is said after all
+
+
+def regeneration_starting(db: PipelineDatabase, run: dict[str, Any], now: float | None = None) -> bool:
+    """Whether a run sent back with Regenerate (or Make a new version) is still starting its new version, so "Regenerate
+    did not start" is not said yet (rc84 item 6: the 20 s scan ran between the tap and the new run's row, and posted a
+    Needs-you item that resolved itself seconds later; Hal 18 Dec, Colossi 18 Dec). Starting means: the worker's own
+    start record is there (regenerate_from writes it before it waits for the reason chip, and removes it when it ends),
+    or the tap was less than REGEN_TAP_GRACE_SECONDS ago (the worker is launched after the decision is acted on)."""
+    if run.get("status") != "regenerate":
+        return False
+    now = clock.time() if now is None else now
+    try:
+        started = float(db.get_setting(REGEN_STARTING_PREFIX + str(run["run_id"])) or 0)
+    except (TypeError, ValueError):
+        started = 0.0
+    if started and now - started < REGEN_STARTING_SECONDS:
+        return True
+    taps = [run.get("updated_at")]
+    try:
+        approval = db.get_approval(run["run_id"]) if hasattr(db, "get_approval") else None
+    except Exception:  # noqa: BLE001 - the run's own time is still known
+        approval = None
+    if approval and approval.get("decision") == "regenerate":
+        taps.append(approval.get("decision_timestamp"))
+    for tap in taps:
+        try:
+            at = datetime.fromisoformat(str(tap).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+        if now - at.timestamp() < REGEN_TAP_GRACE_SECONDS:   # a tap stamped a moment ahead (another clock) counts
+            return True
+    return False
+
+
 def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
     """The newest of rerenderable_runs: the one Re-render on the dashboard offers."""
     runs = rerenderable_runs(db)

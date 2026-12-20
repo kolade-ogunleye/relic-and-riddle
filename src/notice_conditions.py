@@ -215,6 +215,8 @@ def _late(db) -> list[dict[str, Any]]:
     for late in control.rerenderable_runs(db) if not active else []:
         if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
             continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
+        if control.regeneration_starting(db, late):
+            continue   # rc84 item 6: its new version is still starting, so nothing "did not start" yet
         what = {"rejected": "Rejected, can be made again", "regenerate": "Regenerate did not start",
                 "timed_out": "Stopped at its deadline"}.get(late.get("status"), "")
         what = what or ("Failed after rendering" if late.get("master_video_path") else "Failed after its fact check")

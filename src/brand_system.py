@@ -837,6 +837,8 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:slide_legend": "A",
     "graphics:_render_cross_section.compose": "A",
     "graphics:_render_scale_vertical.compose": "A",
+    # r5 review H1: the bar's name, sized by its caller (the drawing's name size), planned per form clear of the ticks
+    "graphics:_render_scale_vertical.name_lines.set_at": "A",
     "graphics:_render_timeline_tall": "A",
     "graphics:_stat_clip": "A",
     "graphics:_text": "A",

@@ -350,6 +350,9 @@
  "graphics:_render_scale_vertical.compose": [
   28.0
  ],
+ "graphics:_render_scale_vertical.name_lines.set_at": [
+  28.0
+ ],
  "graphics:_render_scale_wide": [
   38.0
  ],

@@ -41,7 +41,8 @@ NOT_CANCELLED = "⏹ Not cancelled: the Reel has started posting or has posted. 
 # The same for a Stories or carousel booking whose upload has begun or ended (QF-69b): {name} is POST_NAME's word
 NOT_CANCELLED_PHOTOS = "⏹ Not cancelled: its {name} upload has begun or has ended. Posting shows what happened."
 BLOCKED_NEXT = ("Trying again won't change this. Make a new version (it comes to you for review first), or cancel "
-                "the booking. Its slot is free for other episodes.")
+                "the booking. Its slot is free for other episodes. Once its cause is put right (a release that fixes "
+                "it), Book again checks it and books the next free slot.")
 
 
 def legacy_new_version(db, run_id: str) -> bool:
@@ -67,9 +68,13 @@ def new_version_button(db, run_id: str) -> dict[str, str]:
 
 
 def blocked_buttons(db, post: dict[str, Any]) -> list[list[dict[str, str]]]:
-    """What can work on a blocked booking: a new version (it asks first), cancelling it (asks first), the details."""
+    """What can work on a blocked booking: a new version (it asks first); booking it again at the next free slot,
+    which checks it now and books it only when nothing holds it any more (r5: a release that fixes its cause, lander
+    ruling 2026-12-19; its Stories are booked again with it); cancelling it (asks first); the details."""
     key = db.run_key(post["run_id"])
     return [[new_version_button(db, post["run_id"])],
+            [{"text": "⏭ Book again: next free slot",   # bound to the time shown: a replay books it once (QF-197)
+              "callback_data": f"movepost:{post['id']}:{booking_revision(post.get('due_at'))}"}],
             [{"text": "⏹ Cancel booking", "callback_data": f"cancelask:{post['id']}"},
              {"text": "📋 Details", "callback_data": f"cpost:{key}"}]]
 
@@ -610,8 +615,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             # a held booking's words (UI-01h; a reason stored before them is said in them too)
             lines += [f"  • {e(for_surface(str(r), BOOKED))}" for r in reasons]
             lines.append(f"  <i>{e(BLOCKED_NEXT)}</i>")
-            new_version, (cancel, _details) = blocked_buttons(db, p)   # Details is this screen
-            buttons += [new_version, [cancel]]
+            new_version, again, (cancel, _details) = blocked_buttons(db, p)   # Details is this screen
+            buttons += [new_version, again, [cancel]]
         if p["kind"] == "reel" and p["status"] == "pending":
             buttons.append([{"text": "⚡ Post now", "callback_data": f"postnowask:{key}"}])
             buttons.append([{"text": "⏭ Next free slot",   # bound to the time shown: a replay moves it once (QF-197)

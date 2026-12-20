@@ -603,7 +603,7 @@
    "E501": 5
   },
   "src/operator_jobs.py": {
-   "E501": 2,
+   "E501": 1,
    "UP017": 1
   },
   "src/ops.py": {

@@ -1,7 +1,7 @@
 """Cooperative operator jobs. Cancellation never claims a remote request was refunded."""
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, timedelta, timezone
 import json
 import os
 import threading
@@ -19,16 +19,75 @@ class JobCancelled(Exception):
     pass
 
 
-def live_job_count(connection):
-    """Read-only reload guard; ambiguous process access must also block stopping."""
+# rc85 (dev, 2026-12-20): a job record from 2026-10-22 stayed "running" after its process died; its PID was later
+# reused by a process whose identity could not be read ("unknown"), so the record counted as live and
+# windows_runtime.ps1 -Action Stop refused. A process whose identity cannot be read is still taken as the owner
+# (it may be: the guard stays cautious), but only for a record written since this machine last started and within
+# UNKNOWN_OWNER_MAX_AGE: no operator job lasts that long (a run stops at RUN_DEADLINE_MINUTES plus its grace, 4 h by
+# default), and no process survives a restart.
+UNKNOWN_OWNER_MAX_AGE = timedelta(hours=24)
+
+
+def boot_time() -> datetime | None:
+    """When this machine last started (UTC), or None when it cannot be read. On Windows the tick count includes
+    sleep and hibernation, and a fast-startup boot may keep counting: then the time is earlier than the real start,
+    which only makes a record look newer (the guard stays cautious)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.GetTickCount64.restype = ctypes.c_ulonglong
+            return datetime.now(UTC) - timedelta(milliseconds=int(kernel.GetTickCount64()))
+        from pathlib import Path
+        for line in Path("/proc/stat").read_text().splitlines():
+            if line.startswith("btime "):
+                return datetime.fromtimestamp(int(line.split()[1]), UTC)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _written(job) -> datetime | None:
+    """The latest time the job's record was written (updated_at, running_at), or None."""
+    stamps = []
+    for key in ("updated_at", "running_at"):
+        try:
+            stamp = datetime.fromisoformat(str(job.get(key)))
+        except (TypeError, ValueError):
+            continue
+        stamps.append(stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC))
+    return max(stamps) if stamps else None
+
+
+def owner_state(job, now: datetime | None = None) -> str:
+    """Whether the process that ran an unfinished job is still running it: "live" (its PID's process has the
+    recorded identity), "unverified" (a process holds the PID and its identity cannot be read, and the record is
+    recent: it may be the owner), or "gone" (no process, another process, or an unreadable one holding the PID of a
+    record written before this machine last started or more than UNKNOWN_OWNER_MAX_AGE ago)."""
     from .process_state import identity
+    observed = identity(job.get("owner_pid", 0))
+    if observed is None:
+        return "gone"
+    if observed != "unknown":
+        return "live" if observed == job.get("owner_identity") else "gone"
+    written = _written(job)
+    if written is None:
+        return "unverified"
+    now = now or datetime.now(UTC)
+    boot = boot_time()
+    if (boot is not None and written < boot) or now - written > UNKNOWN_OWNER_MAX_AGE:
+        return "gone"
+    return "unverified"
+
+
+def live_job_count(connection):
+    """Read-only reload guard; ambiguous process access must also block stopping (owner_state "unverified"), unless
+    the record predates this machine's start or is older than UNKNOWN_OWNER_MAX_AGE."""
     count = 0
     for row in connection.execute("SELECT value FROM settings WHERE key LIKE 'operator_job:%'"):
         job = json.loads(row[0])
-        if job["state"] in {"queued", "running", "cancelling"}:
-            observed = identity(job.get("owner_pid", 0))
-            if observed is not None and observed in {job.get("owner_identity"), "unknown"}:
-                count += 1
+        if job["state"] in {"queued", "running", "cancelling"} and owner_state(job) != "gone":
+            count += 1
     return count
 
 
@@ -224,9 +283,7 @@ class Jobs:
 
     def _effective(self, job):
         if job["state"] in {"queued", "running", "cancelling"} and job.get("id") not in self.active:
-            from .process_state import identity
-            observed = identity(job.get("owner_pid", 0))
-            job["state"] = "interrupted" if observed is None or observed not in {job.get("owner_identity"), "unknown"} else "unverified"
+            job["state"] = "interrupted" if owner_state(job) == "gone" else "unverified"
         return job
 
     def recent(self):

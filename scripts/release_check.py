@@ -25,18 +25,30 @@ Steps, in order; each must pass, and the first failure ends the check:
             marks required (sha256). Before the imports: a missing FriBiDi is named here, not as the KeyError
             src/font_engine.py raises when src.video_composer measures a font at import. And git, which the
             pinned tests call by name (tests/tracked_writes.py): found as find_git() says, reported with its
-            version and path, and tried on this checkout                                                    (a)(c)
+            version and path, and tried on this checkout (trusting exactly this tree, as the deployer's own
+            git calls do). Beside production it is required; in the install window an account without it is
+            said in one line and the check goes on (below)                                                  (a)(c)
   imports   every module under src/ and main.py imported, with the same settings                                  (a)(b)
   tests     the pinned tests of scripts/release_check_tests.txt: settings isolation, the real-state guard
             (junctions, the real database and folders), Windows paths, locks and ACLs, the backup, the runtime
             contract and the release gate. One pytest process, its temporary folder removed afterwards, run without
             the variables the production launcher sets for the daemon (RELIC_ENVIRONMENT, RELIC_APP_ROOT, the
             deploy and receipt paths: TESTS_STEP_DROPS), as the suite runs on CI and in development, and with
-            the folder of the git the native step found on PATH when PATH has none                          (b)(c)
+            the folder of the git the native step found on PATH when PATH has none. In the install window,
+            for an account with no usable git, the tests that need git are skipped by name                  (b)(c)
 
 --beside-production (the release deployer's check, in a worktree beside the running production): leaves out the
 settings and the models, which are production's tree's own files (the deployer's account is denied .env); the
 launcher runs the whole check again, with them, under LAB\\rr-pipeline$ inside the window.
+
+git by account (least privilege): the deployer's account has git, by design, and its check beside production
+requires one that reads the checkout: there the tracked-files guard (tests/tracked_writes.py) is really on. The
+pipeline account has none and gets none. In the install window (no --beside-production) a git that is missing or
+cannot read the checkout does not stop the check: the native step says WINDOW_WITHOUT_GIT in one line, and the
+tests step hands its pytest WITHOUT_GIT_VARIABLE, on which alone the tests that need git skip, by name (and only
+while git really is unusable in that pytest: tests/tracked_writes.without_git). Where git is usable in the window
+(the elevated procedure), everything runs as beside production. Every git call on the tree under check passes
+-c safe.directory=<tree> (the native step's own; the tests' through TREE_VARIABLE, which only this check sets).
 
 What it does not run is the rest of the suite (about 16,000 tests: rendering, captions, maps, Telegram, review,
 scheduling, posting). That is behaviour of the code, the same on every machine with the same locked packages, and
@@ -47,12 +59,12 @@ and NVENC when the pipeline starts, and Promote-ContentRelease.ps1 runs scripts/
     python scripts/release_check.py [--beside-production] [--min-free-gb 5] [--time-limit-minutes 20]
 
 Exit status 0 when every step passed; 1 when a step failed (the release is refused); 3 when the check could not
-finish here (too little free disk, the time limit reached, or no git this account can run on this checkout: the
-deployer tries again later instead of refusing the release). git is the check's own tool, not the application's: the
-daemon never calls it, so a host without it says nothing about the release, and putting it right needs no new signed
-tag. A missing FriBiDi or ffmpeg stays exit 1: the release itself cannot run without them. No network, no provider
-call, no write outside the temporary folder it removes (and the folders src/config.py creates under the application
-root, as at every start).
+finish here (too little free disk, the time limit reached, or, beside production, no git this account can run on
+this checkout: the deployer tries again later instead of refusing the release). git is the check's own tool, not the
+application's: the daemon never calls it, so a host without it says nothing about the release, and putting it right
+needs no new signed tag. A missing FriBiDi or ffmpeg stays exit 1: the release itself cannot run without them. No
+network, no provider call, no write outside the temporary folder it removes (and the folders src/config.py creates
+under the application root, as at every start).
 """
 from __future__ import annotations
 
@@ -83,7 +95,15 @@ EXIT_NOT_FINISHED = 3  # the check could not finish here (disk, time limit, no g
 # test session. The tests step runs without them, as the suite does on CI and in development: with
 # RELIC_ENVIRONMENT=Production a test of src/maintenance.py met that module's production refusal (review M1).
 TESTS_STEP_DROPS = ("RELIC_ENVIRONMENT", "RELIC_APP_ROOT", "RELIC_RELEASE_RECEIPT", "RELIC_DEPLOY_REQUEST",
-                    "RELIC_DEPLOY_STATUS", "HNSHL_CONTENT_LAUNCHER_PID", "RELIC_GIT")
+                    "RELIC_DEPLOY_STATUS", "HNSHL_CONTENT_LAUNCHER_PID", "RELIC_GIT", "RELIC_RELEASE_CHECK_TREE",
+                    "RELIC_RELEASE_CHECK_WITHOUT_GIT")
+# What only this check hands the pytest it starts (tests/tracked_writes.py reads them; no other run carries them,
+# and a carried one is dropped before the step sets its own). TREE_VARIABLE: the tree under check, which the
+# tests' git calls then trust by name (-c safe.directory=<tree>). WITHOUT_GIT_VARIABLE: the same tree, set only in
+# the install window when this account has no git that reads the checkout: the tests that need git skip on it.
+TREE_VARIABLE = "RELIC_RELEASE_CHECK_TREE"
+WITHOUT_GIT_VARIABLE = "RELIC_RELEASE_CHECK_WITHOUT_GIT"
+WINDOW_WITHOUT_GIT = "git: not available to this account; the tracked-files guard runs in the check beside production"
 # The git the pinned tests call by name (find_git). GIT_VARIABLE names a git executable outright; MINGIT is where
 # the release deployer's installer looks under the profile that holds the application tree
 # (deployment/windows/lib/ContentDeployerInstall.ps1, Find-ContentDeployerGit: the two must stay the same).
@@ -292,6 +312,9 @@ def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> in
     if not beside_production:
         problems += model_problems(code_root, app_root)
     no_git, git_note = git_problems(code_root, app_root)
+    window_without_git = bool(no_git) and not beside_production
+    if window_without_git:
+        no_git = []     # the pipeline account keeps no git (the module's docstring): said below, never a problem
     if problems:
         problems += no_git
         print("FAIL native: " + str(len(problems)) + " problem(s):")
@@ -304,8 +327,11 @@ def stage_native(code_root: Path, app_root: Path, beside_production: bool) -> in
         return EXIT_NOT_FINISHED
     from PIL import features
     print(f"native: ffmpeg/ffprobe {check_ffmpeg.RELEASE[0]}.{check_ffmpeg.RELEASE[1]} with the libraries and "
-          f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open; {git_note}"
+          f"filters src/ uses; raqm with FriBiDi {features.version('fribidi')}; fonts open"
+          + ("" if window_without_git else f"; {git_note}")
           + ("" if beside_production else "; upscaler model and required tools/ files verified"))
+    if window_without_git:
+        print(WINDOW_WITHOUT_GIT)
     return 0
 
 
@@ -470,6 +496,13 @@ def git_environment(environment: dict[str, str], git: str | None) -> dict[str, s
     return env
 
 
+def trust(tree: Path) -> list[str]:
+    """git's arguments that trust exactly `tree`, as the deployer's own git calls on this repository do
+    (Invoke-ContentGit: -c safe.directory=<path with forward slashes>): the tree may belong to another account
+    (git's ownership check), and the check runs its code anyway. On the command line only, for this one call."""
+    return ["-c", "safe.directory=" + Path(tree).as_posix()]
+
+
 def git_problems(code_root: Path, app_root: Path, environment=None) -> tuple[list[str], str]:
     """(problems, note). The note is "git <version> at <path>". A problem is one plain line: no git found (with
     every place looked at), a git that does not run, or one that cannot read this checkout as this account (the
@@ -494,9 +527,9 @@ def git_problems(code_root: Path, app_root: Path, environment=None) -> tuple[lis
     if not (code_root / ".git").exists():
         return [], note
     try:
-        listed = subprocess.run([git, "-C", str(code_root), "ls-files", "-z", "--", "scripts/release_check.py"],
-                                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-                                timeout=120, check=False)
+        listed = subprocess.run([git, *trust(code_root), "-C", str(code_root), "ls-files", "-z", "--",
+                                 "scripts/release_check.py"], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env, timeout=120, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         return [f"{note} did not answer about this checkout ({type(e).__name__})"], note
     if listed.returncode != 0 or not listed.stdout.strip("\0\n "):
@@ -525,8 +558,10 @@ def pinned_problems(code_root: Path, entries: list[str]) -> list[str]:
     return problems
 
 
-def tests_command(entries: list[str], basetemp: Path) -> list[str]:
-    return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp", str(basetemp), *entries]
+def tests_command(entries: list[str], basetemp: Path, show_skips: bool = False) -> list[str]:
+    """show_skips: every skipped test is listed with its reason (the window without git: the skips are named)."""
+    return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp", str(basetemp),
+            *(["-rs"] if show_skips else []), *entries]
 
 
 # --- the check ----------------------------------------------------------------------------------------------------
@@ -574,13 +609,21 @@ def tests_environment(environment=None) -> dict[str, str]:
 
 
 def run_tests_step(entries: list[str], code_root: Path, scratch: Path, deadline: float,
-                   environment=None, app_root: Path | None = None) -> tuple[int | None, str]:
+                   environment=None, app_root: Path | None = None, window: bool = False) -> tuple[int | None, str]:
     """The pinned tests, one serial pytest process in the tree, with tests_environment() and the git the native
-    step reported reachable by name (find_git reads the launcher's variables, so before they are dropped)."""
+    step reported reachable by name (find_git reads the launcher's variables, so before they are dropped). The
+    tests' git calls trust this tree by name (TREE_VARIABLE). window: the install window, where alone an account
+    with no git that reads the checkout runs the tests without it (WITHOUT_GIT_VARIABLE; the native step said so);
+    everywhere else, and in the window with a usable git, nothing is skipped."""
     environment = dict(os.environ if environment is None else environment)
-    git, _ = find_git(code_root, code_root if app_root is None else app_root, environment)
-    return run_bounded(tests_command(entries, scratch / "pytest"), code_root,
-                       git_environment(tests_environment(environment), git), deadline)
+    app_root = code_root if app_root is None else app_root
+    git, _ = find_git(code_root, app_root, environment)
+    env = git_environment(tests_environment(environment), git)
+    env[TREE_VARIABLE] = Path(code_root).as_posix()
+    without_git = window and bool(git_problems(code_root, app_root, environment)[0])
+    if without_git:
+        env[WITHOUT_GIT_VARIABLE] = Path(code_root).as_posix()
+    return run_bounded(tests_command(entries, scratch / "pytest", show_skips=without_git), code_root, env, deadline)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -643,7 +686,8 @@ def main(argv: list[str] | None = None) -> int:
         for stage in stages:
             step_started = time.monotonic()
             if stage == "tests":
-                code, output = run_tests_step(entries, code_root, scratch, deadline, app_root=app_root)
+                code, output = run_tests_step(entries, code_root, scratch, deadline, app_root=app_root,
+                                              window=not args.beside_production)
             else:
                 command = [sys.executable, str(Path(__file__).resolve()), "--stage", stage, "--app-root", str(app_root),
                            "--code-root", str(code_root)] + (["--beside-production"] if args.beside_production else [])

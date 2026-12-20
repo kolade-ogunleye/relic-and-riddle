@@ -12,6 +12,18 @@ the database); this guard keeps it that way for every code path the suite reache
   at its end with its start and fails the run when such a path changed.
 
 The guard is off when the tests do not run in a git checkout (then there is no tracked tree to protect).
+
+The release check (scripts/release_check.py) is the one run that tells this module anything, through two variables
+only it sets, for the pytest it starts:
+
+- TREE_VARIABLE names the tree under check. Every git call here on that tree (git_command) then trusts exactly it
+  on the command line (-c safe.directory=<tree>), as the release deployer's own git calls on the repository do: the
+  tree may belong to another account, which git otherwise refuses to read. No other run passes that argument.
+- WITHOUT_GIT_VARIABLE is set only by the check in the install window, for an account that has no git (the
+  pipeline account keeps none: least privilege). There the guard cannot be on, and the tests that need git skip
+  under WITHOUT_GIT_REASON (without_git) instead of failing; the guard ran where the account has git, in the
+  deployer's check beside production, on CI and in development. The variable alone skips nothing: while git is
+  usable the guard is on and every test runs, as strict as ever.
 """
 from __future__ import annotations
 
@@ -24,6 +36,10 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TREE_VARIABLE = "RELIC_RELEASE_CHECK_TREE"                  # scripts/release_check.py's own names for them
+WITHOUT_GIT_VARIABLE = "RELIC_RELEASE_CHECK_WITHOUT_GIT"
+WITHOUT_GIT_REASON = ("the release check in the install window, as an account that has no git: the tracked-files "
+                      "guard runs in the check beside production (" + WITHOUT_GIT_VARIABLE + ")")
 # Bound once: a test may stub subprocess.run on the module it tests (it is the same module object).
 _run = subprocess.run
 # O_TEMPORARY (Windows): the file is deleted when its handle closes, also when it was opened only to read.
@@ -61,10 +77,37 @@ def _in_this_checkout(filename: str) -> bool:
     return os.path.normcase(filename).startswith(os.path.normcase(str(ROOT)))
 
 
+def _names(variable: str, root: Path) -> bool:
+    """Whether the release check's `variable` names the tree at `root`."""
+    value = os.environ.get(variable)
+    if not value:
+        return False
+    try:
+        return _norm(value) == _norm(root)
+    except Unplaced:
+        return False
+
+
+def git_command(root: Path, *arguments: str) -> list[str]:
+    """git on the checkout at `root`. Under the release check, for the tree it checks (TREE_VARIABLE), git is told
+    to trust exactly that tree; in every other run the command is the plain one."""
+    trust = ["-c", "safe.directory=" + Path(root).as_posix()] if _names(TREE_VARIABLE, root) else []
+    return ["git", *trust, "-C", str(root), *arguments]
+
+
+def without_git() -> str | None:
+    """Why a test that needs git is skipped, or None: it runs. Skipped only in the pytest the release check starts
+    in the install window for an account without git (WITHOUT_GIT_VARIABLE names this tree), and only while git
+    really is unusable here (the guard could not be put on). With a usable git the variable changes nothing."""
+    if not _names(WITHOUT_GIT_VARIABLE, ROOT) or install().active:
+        return None
+    return WITHOUT_GIT_REASON
+
+
 def tracked_files(root: Path = ROOT) -> set[str] | None:
     """The tracked files of the checkout at `root`, normalised; None when it is not a git checkout."""
     try:
-        out = _run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, timeout=60)
+        out = _run(git_command(root, "ls-files", "-z"), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -110,7 +153,7 @@ def ignored(path: str, root: Path = ROOT) -> bool:
     try:
         # No timeout: with one, Popen.wait polls with time.sleep, which a test may have stubbed to fail (an edit
         # never waits in place: test_audit_gaps_2026_10_28). check-ignore answers at once.
-        out = _run(["git", "-C", str(root), "check-ignore", "-q", "--", path], capture_output=True)
+        out = _run(git_command(root, "check-ignore", "-q", "--", path), capture_output=True)
     except (OSError, subprocess.SubprocessError):
         return False
     return out.returncode == 0
@@ -201,8 +244,8 @@ def tree_state(root: Path = ROOT) -> dict[str, str] | None:
     """{path the release owns that differs from HEAD (a changed tracked file, or a new file git does not ignore): a
     hash of its bytes now (or "deleted")}; None outside a git checkout."""
     try:
-        out = _run(["git", "-C", str(root), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                             capture_output=True, timeout=120)
+        out = _run(git_command(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
+                   capture_output=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:

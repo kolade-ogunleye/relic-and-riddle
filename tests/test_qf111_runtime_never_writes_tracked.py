@@ -110,12 +110,15 @@ def test_a_topic_added_in_telegram_leaves_the_shipped_bank_as_it_is(checkout, mo
 
 
 def test_this_hosts_copies_and_runtime_side_files_are_ignored_by_git():
+    from tests import tracked_writes
+    if tracked_writes.without_git():     # only the release check's install window, for an account without git
+        pytest.skip(tracked_writes.without_git())
     paths = ["data/host/data/music/library.json", "data/host/assets/x/credits.json", "docs/issues/iss_new.md",
              "docs/issues/evidence/evidence_new.jpg", "docs/improvements/queue.md", "data/prompt_patches.json",
              "data/topics/topic_bank.transaction.json", "assets/x/callout_locate.json", "assets/x/01.jpg.quality.json",
              "assets/x/01.jpg.presentation.json", "assets/x/01.jpg.source", "assets/x/.orientation_backup/01.jpg"]
-    out = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "--no-index", *paths], capture_output=True, text=True,
-                         check=False)
+    out = subprocess.run(tracked_writes.git_command(ROOT, "check-ignore", "--no-index", *paths), capture_output=True,
+                         text=True, check=False)
     ignored = {line.strip() for line in out.stdout.splitlines()}
     assert ignored == set(paths), sorted(set(paths) - ignored)
 
@@ -145,8 +148,11 @@ def test_the_guard_refuses_a_write_to_a_release_owned_path(tmp_path):
 
 
 def test_the_guard_is_on_for_this_suite():
-    """Every test of the suite runs under the guard when the suite runs in a git checkout (CI always does)."""
+    """Every test of the suite runs under the guard when the suite runs in a git checkout (CI always does). The one
+    run without it is named: the release check's install window, for an account that has no git."""
     from tests import tracked_writes
+    if tracked_writes.without_git():
+        pytest.skip(tracked_writes.without_git())
     guard = tracked_writes._guard
     assert guard is not None and guard.active
     assert tracked_writes._norm(ROOT / "src" / "config.py") in guard.tracked

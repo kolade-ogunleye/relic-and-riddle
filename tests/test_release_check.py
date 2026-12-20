@@ -475,15 +475,37 @@ def test_the_gits_folder_goes_last_on_path_and_only_when_path_has_none(tmp_path)
     assert check.git_environment(with_git, str(tmp_path / "other" / GIT_NAME)) == with_git
 
 
+def _folder(path) -> str:
+    return os.path.normcase(os.path.realpath(str(path).strip('"')))
+
+
 def _without_git(environment=None):
     """The environment with every PATH folder that holds a git removed, and no RELIC_GIT: what production's
-    deployer and launcher give the check."""
+    deployer and launcher give the check. Skips where that cannot stand for a host without git: a folder that
+    holds git and the interpreter or the shell as well (/usr/bin on Linux) cannot be taken off PATH for a pytest."""
     env = {k: v for k, v in (os.environ if environment is None else environment).items() if k.upper() != "RELIC_GIT"}
     name = next((k for k in env if k.upper() == "PATH"), "PATH")
-    env[name] = os.pathsep.join(d for d in env.get(name, "").split(os.pathsep)
-                                if d and not (Path(d.strip('"')) / GIT_NAME).is_file())
+    folders = [d for d in env.get(name, "").split(os.pathsep) if d]
+    removed = {_folder(d) for d in folders if (Path(d.strip('"')) / GIT_NAME).is_file()}
+    shell = os.environ.get("ComSpec") if os.name == "nt" else shutil.which("sh")
+    needed = {_folder(Path(p).parent) for p in (sys.executable, getattr(sys, "_base_executable", None), shell) if p}
+    if removed & needed:
+        shared = ", ".join(sorted(removed & needed))
+        pytest.skip(f"git shares a PATH folder with the interpreter or the shell here ({shared}): taking it off PATH "
+                    "would not leave a pytest that can start, so this run cannot stand for a host without git")
+    env[name] = os.pathsep.join(d for d in folders if _folder(d) not in removed)
     assert shutil.which("git", path=env[name]) is None
     return env
+
+
+def _real_git():
+    """The git of this run, or a skip: by name in the one run that has none by design (the release check's install
+    window, for an account without git: tests/tracked_writes.without_git)."""
+    from tests import tracked_writes
+    real = shutil.which(GIT_NAME)
+    if not real:
+        pytest.skip(tracked_writes.without_git() or "no git on PATH to stand in for the host's")
+    return real
 
 
 def test_the_pinned_tracked_tree_tests_pass_with_git_reached_only_through_the_check(tmp_path):
@@ -491,10 +513,7 @@ def test_the_pinned_tracked_tree_tests_pass_with_git_reached_only_through_the_ch
     the release was refused. The tests step now puts the git it found on PATH; here it is found through RELIC_GIT.
     The guard is really on: test_the_guard_is_on_for_this_suite is one of the two."""
     check = _check()
-    real = shutil.which(GIT_NAME)
-    if not real:
-        pytest.skip("no git on PATH to stand in for the host's")
-    environment = {**_without_git(), "RELIC_GIT": real}
+    environment = {**_without_git(), "RELIC_GIT": _real_git()}
     code, out = check.run_tests_step(
         [f"{QF111}::test_this_hosts_copies_and_runtime_side_files_are_ignored_by_git",
          f"{QF111}::test_the_guard_is_on_for_this_suite"], ROOT, tmp_path, time.monotonic() + 600, environment)
@@ -531,9 +550,8 @@ def test_with_no_git_the_native_step_names_it_in_one_line(tmp_path, monkeypatch,
 def test_a_git_that_cannot_read_the_checkout_is_named_too(tmp_path):
     """A tree that says it is a checkout and is none (as git answers for one another account owns: "fatal: ...")."""
     check = _check()
+    _real_git()
     real = check._git_on_path(os.environ.get("PATH", ""))
-    if not real:
-        pytest.skip("no git on PATH")
     (tmp_path / ".git").write_text("gitdir: not-a-repository\n", encoding="utf-8")
     problems, note = check.git_problems(tmp_path, tmp_path)
     assert note.startswith("git ") and f" at {real}" in note
@@ -567,3 +585,178 @@ def test_no_git_ends_the_check_with_exit_3_so_the_tag_is_tried_again_not_refused
         monkeypatch.setattr(check, "STAGES", ("tests",))
         assert check.main(["--beside-production", "--min-free-gb", "0"]) == 1
         assert "the tests step failed (exit 3" in capsys.readouterr().out
+
+
+# --- lander's rulings, 20 Dec 2026. A: the pipeline account keeps no git, so in the install window the check goes on
+# --- without it and the tests that need git skip by name; B: git is told to trust the tree under check --------------
+
+def _qf111_and_the_marker_test():
+    return [f"{QF111}::test_this_hosts_copies_and_runtime_side_files_are_ignored_by_git",
+            f"{QF111}::test_the_guard_is_on_for_this_suite",
+            "tests/test_release_check.py::test_no_run_but_the_checks_window_without_git_carries_the_marker"]
+
+
+def test_in_the_window_an_account_without_git_is_said_in_one_line_and_the_check_goes_on(monkeypatch, capsys):
+    """Beside production no usable git stops the check (exit 3: the deployer's account has git by design). In the
+    install window it does not: the pipeline account has none and gets none."""
+    check = _check()
+    from scripts import check_ffmpeg
+    monkeypatch.setattr(check_ffmpeg, "check", lambda root: [])
+    for name in ("raqm_problems", "font_problems", "model_problems"):
+        monkeypatch.setattr(check, name, lambda *args: [])
+    monkeypatch.setattr(check, "git_problems", lambda code_root, app_root: (["git not found, and ..."], ""))
+    capsys.readouterr()
+    assert check.stage_native(ROOT, ROOT, False) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2 and lines[0].startswith("native: ") and "git" not in lines[0]
+    assert lines[1] == check.WINDOW_WITHOUT_GIT == (
+        "git: not available to this account; the tracked-files guard runs in the check beside production")
+    assert check.stage_native(ROOT, ROOT, True) == check.EXIT_NOT_FINISHED         # beside production: as before
+    assert capsys.readouterr().out.startswith("FAIL native: git not found")
+    # with a usable git the window's step is the one beside production's, with the model: nothing is said or left out
+    monkeypatch.setattr(check, "git_problems", lambda code_root, app_root: ([], "git 9.9.9 at made-up"))
+    assert check.stage_native(ROOT, ROOT, False) == 0
+    out = capsys.readouterr().out
+    assert "; git 9.9.9 at made-up; upscaler model" in out and check.WINDOW_WITHOUT_GIT not in out
+
+
+@pytest.mark.parametrize("arguments, usable, marked", [
+    ([], False, True),                              # the install window, no git for this account: the one case
+    ([], True, False),                              # the window with a usable git: everything runs
+    (["--beside-production"], True, False),
+])
+def test_only_the_window_without_git_hands_its_pytest_the_marker(monkeypatch, capsys, arguments, usable, marked):
+    check = _check()
+    started = {}
+
+    def stub(command, cwd, env, deadline, drain_seconds=30.0):
+        started["tests" if "pytest" in command else command[command.index("--stage") + 1]] = (command, env)
+        return 0, ""
+
+    monkeypatch.setattr(check, "run_bounded", stub)
+    monkeypatch.setattr(check, "git_problems", lambda *args: ([] if usable else ["git not found"], ""))
+    # a marker this process carries (a nested run) is never passed on: the step sets its own or none
+    monkeypatch.setenv(check.WITHOUT_GIT_VARIABLE, "carried")
+    monkeypatch.setenv(check.TREE_VARIABLE, "carried")
+    assert check.main([*arguments, "--min-free-gb", "0"]) == 0
+    command, env = started["tests"]
+    assert env[check.TREE_VARIABLE] == ROOT.as_posix()          # the tree the tests' git calls trust, in every mode
+    assert (env.get(check.WITHOUT_GIT_VARIABLE) == ROOT.as_posix()) is marked
+    assert check.WITHOUT_GIT_VARIABLE in env or not marked
+    assert ("-rs" in command) is marked                         # the skips are listed with their reason
+    assert "Release check passed" in capsys.readouterr().out
+
+
+def test_beside_production_the_tests_step_never_runs_without_git(monkeypatch):
+    """The default of run_tests_step is the strict one: only main(), in the window, asks for the other."""
+    check = _check()
+    seen = {}
+    monkeypatch.setattr(check, "run_bounded", lambda command, cwd, env, deadline: seen.update(env=env) or (0, ""))
+    monkeypatch.setattr(check, "git_problems", lambda *args: (["git not found"], ""))
+    check.run_tests_step(["tests/test_release_gate.py"], ROOT, ROOT, time.monotonic() + 5, {"PATH": ""})
+    assert check.WITHOUT_GIT_VARIABLE not in seen["env"] and seen["env"][check.TREE_VARIABLE] == ROOT.as_posix()
+    assert {check.TREE_VARIABLE, check.WITHOUT_GIT_VARIABLE} <= set(check.TESTS_STEP_DROPS)
+
+
+def test_no_run_but_the_checks_window_without_git_carries_the_marker():
+    """CI and development never carry WITHOUT_GIT_VARIABLE: a run that does is the release check's own pytest in the
+    install window, where git really is unusable. Anywhere else this test fails, and nothing was skipped for it."""
+    from tests import tracked_writes
+    marker = os.environ.get(tracked_writes.WITHOUT_GIT_VARIABLE)
+    if marker is None:
+        assert tracked_writes.without_git() is None
+        return
+    assert not (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")), "CI never runs its tests without git"
+    assert tracked_writes._norm(marker) == tracked_writes._norm(ROOT), "the marker names another tree"
+    assert not tracked_writes.install().active, (
+        f"{tracked_writes.WITHOUT_GIT_VARIABLE} is set and git is usable here: only scripts/release_check.py sets it, "
+        "in the install window, for an account without git")
+    assert tracked_writes.without_git() == tracked_writes.WITHOUT_GIT_REASON
+
+
+def test_in_the_window_without_git_the_tests_that_need_git_skip_by_name(tmp_path, monkeypatch):
+    """The window's tests step as the pipeline account gets it: no git on PATH and none found. The two tracked-tree
+    tests skip under the named reason, and the marker's own test passes (git really is unusable there)."""
+    check = _check()
+    from tests import tracked_writes
+    environment = _without_git()
+    monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: (None, ["PATH"]))
+    code, out = check.run_tests_step(_qf111_and_the_marker_test(), ROOT, tmp_path, time.monotonic() + 600,
+                                     environment, window=True)
+    assert code == 0, out
+    assert "1 passed, 2 skipped" in out
+    assert out.count(tracked_writes.WITHOUT_GIT_REASON[:60]) == 2 and "SKIPPED [1]" in out
+    # beside production the same host is not let through: the two tests fail, as on 20 Dec 2026
+    code, out = check.run_tests_step(_qf111_and_the_marker_test()[:2], ROOT, tmp_path, time.monotonic() + 600,
+                                     environment)
+    assert code == 1 and "2 failed" in out, out
+
+
+def test_the_marker_skips_nothing_while_git_is_usable_and_a_run_that_carries_it_fails(tmp_path):
+    """The skip cannot be triggered by setting the variable: with git usable the guard is on, both tracked-tree tests
+    run, and the run fails on the marker's own test (a CI or development run never carries it)."""
+    check = _check()
+    _real_git()
+    env = check.tests_environment(dict(os.environ))
+    env[check.TREE_VARIABLE] = env[check.WITHOUT_GIT_VARIABLE] = ROOT.as_posix()
+    code, out = check.run_bounded(check.tests_command(_qf111_and_the_marker_test(), tmp_path / "pytest",
+                                                      show_skips=True), ROOT, env, time.monotonic() + 600)
+    assert code == 1, out
+    assert "1 failed, 2 passed" in out and "skipped" not in out.splitlines()[-1]
+    assert "is set and git is usable here" in out or "CI never runs its tests without git" in out
+
+
+def test_git_is_told_to_trust_the_tree_under_check_and_only_then(tmp_path, monkeypatch):
+    """Ruling B, with a made-up git that records what it is asked: under the release check (TREE_VARIABLE names this
+    tree) every git call on the tree carries -c safe.directory=<tree>, the trust the deployer's Invoke-ContentGit
+    declares; in any other run, and for any other tree, the command is the plain one. Never through GIT_CONFIG_*."""
+    check = _check()
+    from tests import tracked_writes
+    assert (check.TREE_VARIABLE, check.WITHOUT_GIT_VARIABLE) == (
+        tracked_writes.TREE_VARIABLE, tracked_writes.WITHOUT_GIT_VARIABLE)
+    trust = ["-c", "safe.directory=" + ROOT.as_posix()]
+    asked = []
+
+    class Answer:
+        returncode, stdout, stderr = 0, b"", b""
+
+    monkeypatch.setattr(tracked_writes, "_run", lambda command, **options: asked.append(command) or Answer())
+
+    def before_the_tree():
+        asked.clear()
+        tracked_writes.tracked_files()
+        tracked_writes.ignored(str(ROOT / "data" / "x.json"))
+        tracked_writes.tree_state()
+        assert [c[c.index("-C"):][:2] for c in asked] == [["-C", str(ROOT)]] * 3
+        return [c[:c.index("-C")] for c in asked]
+
+    monkeypatch.delenv(check.TREE_VARIABLE, raising=False)
+    assert before_the_tree() == [["git"]] * 3                               # CI, development: nothing added
+    monkeypatch.setenv(check.TREE_VARIABLE, str(tmp_path))
+    assert before_the_tree() == [["git"]] * 3                               # the check of another tree
+    monkeypatch.setenv(check.TREE_VARIABLE, ROOT.as_posix())
+    assert before_the_tree() == [["git", *trust]] * 3                       # the check of this tree
+    assert tracked_writes.git_command(ROOT, "check-ignore", "--no-index", "a") == [
+        "git", *trust, "-C", str(ROOT), "check-ignore", "--no-index", "a"]
+    assert tracked_writes.git_command(tmp_path, "ls-files") == ["git", "-C", str(tmp_path), "ls-files"]
+    qf111 = (ROOT / QF111).read_text(encoding="utf-8")
+    assert 'tracked_writes.git_command(ROOT, "check-ignore", "--no-index", *paths)' in qf111
+    assert '["git"' not in qf111 and '["git"' not in (ROOT / "tests" / "tracked_writes.py").read_text(
+        encoding="utf-8").replace('return ["git", *trust, "-C", str(root), *arguments]', "")
+    for path in ("scripts/release_check.py", "tests/tracked_writes.py", QF111):
+        assert "GIT_CONFIG_" not in (ROOT / path).read_text(encoding="utf-8"), path
+
+    # the check's own try of git on the checkout
+    ran = []
+
+    def made_up_git(command, **options):
+        ran.append(command)
+        said = "git version 9.9.9\n" if command[1:] == ["--version"] else "scripts/release_check.py\0"
+        return type("Ran", (), {"returncode": 0, "stdout": said, "stderr": ""})()
+
+    monkeypatch.setattr(check, "find_git", lambda *args, **kwargs: ("made-up-git", ["PATH"]))
+    monkeypatch.setattr(check.subprocess, "run", made_up_git)
+    problems, note = check.git_problems(ROOT, ROOT, {"PATH": ""})
+    monkeypatch.undo()
+    assert problems == [] and note == "git 9.9.9 at made-up-git, which reads this checkout"
+    assert ran[1][:5] == ["made-up-git", *trust, "-C", str(ROOT)] and ran[1][5] == "ls-files"

@@ -7062,6 +7062,22 @@ class TelegramApprovalBot:
             self._standalone_handler = handler
         return handler
 
+    def _audit_tap(self, cq: dict[str, Any]) -> bool:
+        """Writes a tap to the audit log (🛡 Activity) as the navigator's taps are written, allowed or denied, and
+        returns whether its sender may act. Every panel's taps come through here: the review panel's, the pinned
+        notifications panel's and the progress panel's were dispatched before the navigator's audit, so Activity
+        never showed an Approve, a Dismiss or a Cancel run (rc84 item 5)."""
+        user_id = str(cq.get('from', {}).get('id', ''))
+        chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
+        username = str(cq.get('from', {}).get('username', '') or cq.get('from', {}).get('first_name', ''))
+        ok = self._authorized(user_id, chat_id)
+        try:
+            self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query',
+                                       payload=cq.get('data', ''), status='allowed' if ok else 'denied')
+        except Exception as ea:  # noqa: BLE001 - the tap is still acted on
+            log.debug('Could not record callback audit: %s', ea)
+        return ok
+
     def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25,
                   *, review_wait: bool = False) -> None:
         """One long-poll: applies approval clicks for any run and answers authorized /commands."""
@@ -7158,8 +7174,7 @@ class TelegramApprovalBot:
                     self._delete_soon(msg.get("message_id"))
                     continue
                 if clean and cq and action in PROGRESS_ACTIONS:
-                    message = cq.get("message") or {}
-                    if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
@@ -7167,8 +7182,7 @@ class TelegramApprovalBot:
                 if clean and cq and action in REVIEW_ACTIONS:
                     # A standalone waiter owns this batch. Finish each review tap in update order
                     # before polling again or handing the worker's run back.
-                    message = cq.get("message") or {}
-                    if not self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if not self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         self._answer_callback(cq["id"], "Not authorized.")
                     elif review_wait:
                         self.review.tap(cq, command_handler)
@@ -7176,8 +7190,7 @@ class TelegramApprovalBot:
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
-                    message = cq.get("message") or {}
-                    if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         handed = self._dispatch_tap(cq, settled,
                                                     lambda tap=cq: self._notifications_tap(tap, command_handler))
                     else:
@@ -7243,14 +7256,9 @@ class TelegramApprovalBot:
         if cq:
             user_id = str(cq.get('from', {}).get('id', ''))
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
-            username = str(cq.get('from', {}).get('username', '') or cq.get('from', {}).get('first_name', ''))
             data_str = cq.get('data', '')
             action, _, target = data_str.partition(':')
-            ok = self._authorized(user_id, chat_id)
-            try:
-                self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query', payload=data_str, status='allowed' if ok else 'denied')
-            except Exception as ea:
-                log.debug('Could not record callback audit: %s', ea)
+            ok = self._audit_tap(cq)
             if not ok:
                 self._answer_callback(cq['id'], 'Not authorized.')
                 return

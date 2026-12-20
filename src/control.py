@@ -694,7 +694,16 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "cideas": "Topic ideas", "cdisc": "UNESCO marvels", "cprop": "Waiting ideas", "cpropose": "Research ideas",
                "cimages": "Images", "cmusic": "Music", "cstat": "Full status", "jobs": "Jobs", "jobcancel": "Cancel job",
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
-               "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover"}
+               "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
+               # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
+               "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
+               "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
+               "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
+               "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
+               "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run"}
+NOTE_VERB_NAMES = {"": "Open notification", "x": "Dismiss notification", "l": "Later?", "b": "Bring back",
+                   "u": "Undo", "o": "Open in the group"}
 
 
 def audit_action_name(payload: str) -> str:
@@ -705,6 +714,10 @@ def audit_action_name(payload: str) -> str:
     # "Images", and Alerts, Audience or Help had none: review, 2026-10-25); actions keep their own.
     from .telegram_ui import SCREENS
     key = payload.partition(":")[0]
+    if key == "n":   # a notification item's tap: n:<id>[:<verb>]; its other verbs are the item's own buttons
+        verb = payload.split(":")[2] if payload.count(":") >= 2 else ""
+        return NOTE_VERB_NAMES.get(verb, "Later" if verb.startswith("l") else "Notification part" if verb[:1] == "p"
+                                   and verb[1:].isdigit() else "Notification button")
     return SCREENS[key][1] if key in SCREENS else AUDIT_NAMES.get(key, "")
 
 

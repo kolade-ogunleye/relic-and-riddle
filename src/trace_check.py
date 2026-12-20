@@ -550,6 +550,14 @@ def _no_claims(summary: str, pairs: list[tuple[str, str]]) -> Findings:
 @llm_task("trace_check_act")
 def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bool, List[str]]:
     """Checks a single narrative act's narration against the fact sheet."""
+    passed, findings, _ = trace_act(act_text, sheet, act_number)
+    return passed, findings
+
+
+@llm_task("trace_check_act")
+def trace_act(act_text: str, sheet: dict[str, Any], act_number: int) -> tuple[bool, list[str], list[str]]:
+    """check_act, with the ids of the facts the act's traced claims rest on, in order of first use (doc-S2: an act
+    may restate at most a few facts an earlier act told)."""
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
         f"<act_{act_number}_narration>\n{act_text}\n</act_{act_number}_narration>"
@@ -557,12 +565,13 @@ def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bo
     report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000)
     report = _validate_trace(report, sheet)
     if not report.claims:
-        return False, [f"Act {act_number}: no claims were reviewed."]
+        return False, [f"Act {act_number}: no claims were reviewed."], []
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
     findings = [f"'{c.claim}' (Act {act_number}; {c.verdict}: {c.note})" for c in bad]
     findings += [f"'{r['claim']}' (Act {act_number}; {r['why']})"   # rc87: as the whole package's check
                  for r in disputed_readings([("narration", act_text)], sheet)]
-    return not findings, findings
+    traced = list(dict.fromkeys(i for c in report.claims if c.verdict == "traced" for i in c.fact_ids))
+    return not findings, findings, traced
 
 
 

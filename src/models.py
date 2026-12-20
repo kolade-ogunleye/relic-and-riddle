@@ -285,14 +285,49 @@ class DocumentaryAct(BaseModel):
     claim_fact_ids: List[str] = []           # e.g. ["F1", "F3", "F5"] from fact sheet
 
 
+class ActPlan(BaseModel):
+    """One act of a documentary's outline (doc-S2): what it tells, from which facts, before a word is written."""
+    act_number: int
+    act_title: str                           # the chapter heading
+    purpose: str                             # what this act tells, in one line
+    fact_ids: list[str]                      # the sheet's facts this act tells; each fact belongs to one act
+    visual_intent: str
+    graphic_type: Literal["map", "blueprint_callout", "cross_section", "timeline", "numbers", "none"] | None = "none"
+
+
+class DocumentaryOutline(BaseModel):
+    """The documentary's outline, written first (doc-S2): its packaging and each act's plan."""
+    title: str
+    youtube_title: str
+    description: str
+    tags: list[str]
+    closing_debate_question: str
+    acts: list[ActPlan]
+    youtube_headline: list[str] | None = None
+
+
+class ActDraft(BaseModel):
+    """One act's narration, written (or rewritten) on its own against its plan (doc-S2)."""
+    narration_text: str
+    claim_fact_ids: list[str] = []
+
+
+class DocumentaryRetitle(BaseModel):
+    """New titles for a documentary whose narration passed but whose title or a heading does not set (doc-S2)."""
+    title: str
+    youtube_title: str
+    act_titles: list[str]
+    youtube_headline: list[str] | None = None
+
+
 class DeepDivePackage(BaseModel):
-    """The full 5-act long-form documentary script package (~3:30 to 5:00 minutes)."""
+    """The full long-form documentary script package: 5-8 acts, 8:00-12:00 as its evidence allows (doc-S2)."""
     topic_id: str
     title: str                               # e.g. "The Underground City of Derinkuyu"
     youtube_title: str                       # e.g. "The 18-Story Subterranean Metropolis: How Derinkuyu Protected 20,000 People"
     description: str                         # Multi-paragraph YouTube / Facebook In-Stream description with chapter timestamps
     tags: List[str]                          # SEO tags
-    acts: List[DocumentaryAct]               # Exactly 5 acts
+    acts: List[DocumentaryAct]               # 5-8 acts (documentary_length.LengthPlan.acts)
     closing_debate_question: str             # High-engagement MSI closing question
     sources: List[Source]
     # Lane B cycle 3 follow-up: the 16:9 thumbnail's own short headline (one or two lines, line 2 the payoff), held to

@@ -23,11 +23,13 @@ def main():
     bank = json.loads((DATA_DIR / "topics/topic_bank.json").read_text(encoding="utf-8"))
     topics = bank.get("topics", []) if isinstance(bank, dict) else bank
     topic = next(t for t in topics if t["id"] == args.topic_id)
-    sheet_path = DATA_DIR / "fact_sheets" / f"{args.topic_id}.json"
-    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
     engine = ScriptEngine()
     feedback = args.feedback.read_text(encoding="utf-8") if args.feedback else ""
     package = engine.generate_deep_dive(topic, feedback=feedback)
+    # doc-S2: the documentary is written and checked on its own deep sheet (fact_sheet.build(deep=True))
+    from src.fact_sheet import current_path
+    sheet_path = current_path(args.topic_id, deep=True)
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
     (args.output / "documentary_package.json").write_text(package.model_dump_json(indent=2), encoding="utf-8")
     passed, issues = engine.verify_deep_dive_act_by_act(package, topic)
     payload = {"title": package.title, "youtube_title": package.youtube_title,

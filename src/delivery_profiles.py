@@ -36,8 +36,10 @@ PROFILES: Dict[str, DeliveryProfile] = {
         aspect_ratio="16:9",
         width=1920,
         height=1080,
-        duration_min=180.0,
-        duration_max=360.0,
+        # doc-S2: 8:00-15:00, the documentary's length plan (src/documentary_length.py: 8:00-12:00 of narration) with
+        # room for its chapter cards and end tail; the release gate measures the master against these bounds
+        duration_min=480.0,
+        duration_max=900.0,
         target_lufs=-14.0,
         target_true_peak=-1.5,
         audio_channels=2,

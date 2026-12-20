@@ -290,7 +290,9 @@ def test_the_documentary_plans_first_and_a_resumed_one_keeps_its_held_music_line
     coordinator = object.__new__(main.PipelineCoordinator)
     coordinator.db, coordinator.telegram_bot = db, None
     coordinator.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None)
-    coordinator.script_engine = SimpleNamespace(generate_deep_dive=lambda t, feedback="": pkg,
+    from src.documentary_length import plan as length_plan   # doc-S2: a topic that supplies a documentary
+    coordinator.script_engine = SimpleNamespace(documentary_length=lambda t, **k: length_plan(54, None),
+                                                generate_deep_dive=lambda t, feedback="": pkg,
                                                 verify_deep_dive_act_by_act=lambda p, t: (True, []))
     coordinator.audio_engine = SimpleNamespace(
         generate_narration=voice, get_duration=lambda p: 17.0, voice_quota=lambda: {"tier": "free"},

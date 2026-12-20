@@ -1283,8 +1283,10 @@ class PipelineCoordinator:
         run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Produces a 3:30 - 5:00 min 16:9 widescreen broadcast documentary according to the 5 pillars:
-        - Act-by-act chunked fact verification (5 acts)
+        Produces an 8:00 - 12:00 min 16:9 widescreen broadcast documentary according to the 5 pillars:
+        - Its length set by its supply (doc-S2: src/documentary_length.py): the deep fact sheet's facts and the
+          approved pictures; under the floor the topic stays Reel-only and its progress card says so
+        - Act-by-act chunked fact verification (5-8 acts, outlined first, each act checked and rewritten on its own)
         - Sidechain audio ducking with multi-movement score
         - 16:9 aspect-aware compositing (blurred backdrops for vertical/square photos)
         - The production encoder on every machine (libx264, QF-134)
@@ -1353,11 +1355,28 @@ class PipelineCoordinator:
                 hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
                 log.info("Deep-Dive scene media: %d items.", len(scene_media))
 
+                # doc-S2: the length the topic's supply sets (its deep fact sheet's facts, its approved pictures and the
+                # graphics the planner places), before a word is written; under the floor the topic stays Reel-only
+                from src.scene_planner import MAX_GRAPHICS
+                from src.fact_sheet import current_path as sheet_path
+                length = self.script_engine.documentary_length(topic, photos=len(scene_media), graphics=MAX_GRAPHICS)
+                if not length.documentary:
+                    note = length.reel_only_note()
+                    log.info("Documentary for '%s' not made: %s", tid, note)
+                    step(1, note)
+                    self.db.update_run(run_id, "failed", error=note)
+                    finish(False, note, outcome="reel_only")
+                    return {"run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid, "status": "reel_only",
+                            "reason": note}
+                step(1, f"Writing the documentary: {length.summary()}")
+
                 from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
                 from src.models import DeepDivePackage
                 checkpoints = Checkpoints(run_dir)
-                script_inputs = {"topic": topic_inputs(topic), "research_and_rules": file_inputs([
-                    fact_sheet_path(tid), Path("src/script_engine.py"), Path("src/trace_check.py")])}
+                script_inputs = {"topic": topic_inputs(topic), "length": length.words,
+                                 "research_and_rules": file_inputs([
+                                     fact_sheet_path(tid), sheet_path(tid, deep=True), Path("src/script_engine.py"),
+                                     Path("src/trace_check.py"), Path("src/documentary_length.py")])}
                 package_path = run_dir / "verified_deep_dive.json"
                 if checkpoints.reusable("deep_script", script_inputs):
                     deep_dive_pkg = DeepDivePackage.model_validate_json(package_path.read_text(encoding="utf-8"))
@@ -1397,7 +1416,7 @@ class PipelineCoordinator:
                             # longer sent back
                             fit_ctx["thumbnail"], yt_problems = signed_youtube_headline(
                                 getattr(deep_dive_pkg, "youtube_headline", None), fit_ctx["thumbnail"],
-                                fit_ctx, hero_img, getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                                fit_ctx, hero_img, getattr(self.script_engine, "deep_sheet", lambda _t: None)(topic))
                             # lane B cycle 3: the Reel cover on the title's lines, the YouTube thumbnail on its
                             # ranked headline chain (any signed line that sets), so only a chain that fails whole
                             # costs a retry
@@ -1461,7 +1480,7 @@ class PipelineCoordinator:
                 thumbnail_copy = documentary_cover(deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
                 thumbnail_copy, yt_problems = signed_youtube_headline(
                     getattr(deep_dive_pkg, "youtube_headline", None), thumbnail_copy, fit_ctx, hero_img,
-                    getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                    getattr(self.script_engine, "deep_sheet", lambda _t: None)(topic))
                 if yt_problems:
                     log.warning("Deep dive: the YouTube headline is left out (the title's lines set the thumbnail): %s",
                                 "; ".join(yt_problems))
@@ -1493,12 +1512,11 @@ class PipelineCoordinator:
                 self.db.update_run(run_id, "producing", script_payload=payload)
 
                 # Each authored chapter title receives its own signed fact gate before voice spending, against the
-                # sheet the acts were verified on (fact_sheet.path_for, where script_engine._sheet keeps it). No acts,
-                # or no sheet: no chapter cards, as before QF-25.
+                # sheet the acts were verified on (doc-S2: the deep sheet, fact_sheet.path_for(deep=True), where
+                # script_engine.deep_sheet keeps it). No acts, or no sheet: no chapter cards, as before QF-25.
                 from src import card_composition
-                from src.fact_sheet import current_path
                 chapter_sheet = card_composition.check_chapter_fields(
-                    payload, current_path(tid), run_dir / "card-fact-sheet.json")
+                    payload, sheet_path(tid, deep=True), run_dir / "card-fact-sheet.json")
                 if chapter_sheet is not None:
                     payload["design_card_sheet"] = str(chapter_sheet)
 

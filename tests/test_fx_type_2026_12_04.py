@@ -131,6 +131,10 @@ def _deep_dive(db, tmp_path, monkeypatch, drafts):
             return None
 
     class Writer:
+        def documentary_length(self, topic, photos, graphics=0):   # doc-S2: a topic that supplies a documentary
+            from src.documentary_length import plan
+            return plan(54, None)
+
         def generate_deep_dive(self, topic, feedback=""):
             feedbacks.append(feedback)
             ok, titles = next(it)

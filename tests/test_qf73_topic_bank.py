@@ -350,6 +350,67 @@ def test_ranking_skips_held_topics_and_sensitive_ones_while_an_upload_is_unknown
         sensitive_db.ranked_topics()
 
 
+def test_selection_judges_a_sensitive_topic_on_the_day_its_run_would_post(sensitive_db, monkeypatch):
+    """r4 fixes C (production 2026-12-19): Amber Room (sensitive, photos ready) was passed over because Gol Gumbaz
+    (sensitive) was booked on TODAY's audience day, while Amber's Reel could only take the next free slot, three days
+    on, which the spacing allows. Selection now judges the day the booking would give it; the booking's own check
+    is unchanged."""
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    now = datetime(2030, 5, 10, 13, tzinfo=UTC)                     # 09:00 in New York, before the day's slot
+    today = datetime(2030, 5, 10, 22, tzinfo=UTC)
+    sensitive_db.add_scheduled_post("r0", "reel", today.isoformat(), [])              # sensitive, booked today
+    for days in (1, 2):                                                               # not sensitive: the next days
+        sensitive_db.create_run(f"r2d{days}", "2")
+        sensitive_db.update_run(f"r2d{days}", "approved")
+        sensitive_db.add_scheduled_post(f"r2d{days}", "reel", (today + timedelta(days=days)).isoformat(), [])
+    from src import topic_policy
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+    monkeypatch.setattr(topic_policy, "datetime", Clock)                              # the selection's clock
+    assert "1" in [t["id"] for t in sensitive_db.ranked_topics()]                     # its slot: 13 May, clear
+    with pytest.raises(ValueError, match="clear audience-calendar day"):              # the booking still holds it
+        sensitive_db.add_scheduled_post("r1", "reel", (today + timedelta(days=1)).isoformat(), [])
+
+
+def test_a_named_render_judges_the_spacing_on_the_day_selection_does(sensitive_db, monkeypatch, tmp_path):
+    """r4 fixes C review F5: the Queue's Render on the topic selection would pick was refused ("sensitive topics need
+    a clear audience-calendar day between them"), because render_blocker judged the spacing today."""
+    from src import control, topic_policy
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    now = datetime(2030, 5, 10, 13, tzinfo=UTC)
+    today = datetime(2030, 5, 10, 22, tzinfo=UTC)
+    sensitive_db.add_scheduled_post("r0", "reel", today.isoformat(), [])
+    for days in (1, 2):
+        sensitive_db.create_run(f"r2d{days}", "2")
+        sensitive_db.update_run(f"r2d{days}", "approved")
+        sensitive_db.add_scheduled_post(f"r2d{days}", "reel", (today + timedelta(days=days)).isoformat(), [])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+    monkeypatch.setattr(topic_policy, "datetime", Clock)
+    topic = sensitive_db.get_topic_by_id("1")
+    assert "1" in [t["id"] for t in sensitive_db.ranked_topics()]
+    assert control.render_blocker(sensitive_db, topic, tmp_path) == ""
+    # a first slot that is too close still refuses it, in the same words
+    sensitive_db.add_scheduled_post("r1x", "reel", (today + timedelta(days=3)).isoformat(), [])
+    sensitive_db.create_run("r1x", "0")
+    assert "clear audience-calendar day" in control.render_blocker(sensitive_db, topic, tmp_path)
+
+
+def test_selection_still_holds_a_sensitive_topic_whose_first_slot_is_too_close(sensitive_db, monkeypatch):
+    monkeypatch.setattr(config, "POST_SCHEDULING", True)
+    now = datetime(2030, 5, 10, 13, tzinfo=UTC)
+    sensitive_db.add_scheduled_post("r0", "reel", datetime(2030, 5, 10, 22, tzinfo=UTC).isoformat(), [])
+    # 10 May is taken, so the first free slot is 11 May: next to the sensitive Reel
+    assert "1" not in [t["id"] for t in sensitive_db.ranked_topics(now=now)]
+    assert "2" in [t["id"] for t in sensitive_db.ranked_topics(now=now)]
+
+
 def test_the_sync_keeps_editorial_fields_and_the_operators_state(sensitive_db):
     sensitive_db.record_topic_status("0", "rejected")
     sensitive_db._seed_topics_from_json()
@@ -1301,3 +1362,75 @@ def test_the_review_panel_shows_the_sensitivity_chip_and_the_waiting_line(sensit
     live = publishable.card_record(payload, db, run_dir=root, topic_id="0", posting=posted["posting"],
                                    master=root / "master.mp4", cover=root / "thumbnail_cover.jpg", run_id="sens")
     assert posted["scheduling_hold"] == live["scheduling_hold"]
+
+
+def test_a_run_that_finds_nothing_names_the_hold_on_a_ready_topic(sensitive_db, monkeypatch):
+    """r4 fixes C (production 2026-12-19): the skipped run said "No queued topic has an approved photo pool" while
+    Amber Room's pool was ready and the sensitive spacing held it. The reason now names the hold; with no held topic
+    ready, the photo pools are the reason, as before."""
+    import main
+    from src import asset_pipeline, topic_engine
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = sensitive_db
+    passed = {"details": {}, "all_passed": True}
+    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: passed})()
+    coordinator.lifecycle_manager = type("Life", (), {"purge_intermediate_assets": lambda self: None})()
+    monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
+        monkeypatch.setattr(main, name, lambda *a, **k: None)
+    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
+    monkeypatch.setattr(asset_pipeline, "first_ready", lambda topics, assets_dir=None, skipped=None: None)
+    ready = {"held"}
+    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(content_format="reel")
+    assert "Held subject: On hold: Photo searches pending" in str(said.value)
+    assert "No queued topic has an approved photo pool" not in str(said.value)
+    ready.clear()
+    with pytest.raises(QueueEmpty, match="No queued topic has an approved photo pool"):
+        coordinator.run_cycle(content_format="reel")
+
+
+def _empty_run_reason(sensitive_db, monkeypatch, ready, unusable):
+    """run_cycle's QueueEmpty detail when nothing could run: `ready` held pools are ready, and first_ready skips the
+    queued topics in `unusable` (an approved pool a video cannot use)."""
+    import main
+    from src import asset_pipeline, topic_engine
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db = sensitive_db
+    passed = {"details": {}, "all_passed": True}
+    coordinator.health_checker = type("Health", (), {"run_all": lambda self, **k: passed})()
+    coordinator.lifecycle_manager = type("Life", (), {"purge_intermediate_assets": lambda self: None})()
+    monkeypatch.setattr(config, "effective_format", lambda fmt: fmt)
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
+        monkeypatch.setattr(main, name, lambda *a, **k: None)
+    monkeypatch.setattr(main, "_notice", lambda *a, **k: None)
+    monkeypatch.setattr(topic_engine, "demote_thin", lambda ranked: (ranked, []))
+
+    def first_ready(topics, assets_dir=None, skipped=None):
+        for t in topics:
+            if t["id"] in unusable and skipped is not None:
+                skipped.append((t, "8 of 14 lines have a photo"))
+    monkeypatch.setattr(asset_pipeline, "first_ready", first_ready)
+    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
+    with pytest.raises(QueueEmpty) as said:
+        coordinator.run_cycle(content_format="reel")
+    return str(said.value)
+
+
+def test_an_empty_run_names_approved_pools_it_skipped_and_not_as_missing(sensitive_db, monkeypatch):
+    """r4 fixes C review F10: "The others have no approved photo pool yet" was said of topics first_ready skipped
+    because their approved pool cannot make a video."""
+    queued = [t["id"] for t in sensitive_db.ranked_topics()]
+    assert queued
+    # every queued topic was skipped, and one held topic is ready
+    said = _empty_run_reason(sensitive_db, monkeypatch, {"held"}, set(queued))
+    assert "Held subject: On hold: Photo searches pending" in said
+    assert "cannot make a video" in said and "8 of 14 lines have a photo" in said
+    assert "no approved photo pool" not in said
+    # no held topic ready: the skipped pools are the reason, not a missing pool
+    said = _empty_run_reason(sensitive_db, monkeypatch, set(), set(queued))
+    assert "cannot make a video" in said and "no approved photo pool" not in said
+    # some queued topics skipped, the others without a pool: both are said
+    said = _empty_run_reason(sensitive_db, monkeypatch, set(), {queued[0]})
+    assert "cannot make a video" in said and "The others have no approved photo pool yet" in said

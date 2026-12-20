@@ -18,6 +18,15 @@ import pytest
 from src import figure_gate, graphics, multi_format, refusal
 from omission_ledger import omission_ledger  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def _rushmore_head_drawable(monkeypatch):
+    """Changed pin, r4 fixes C lander D1 (2026-12-19): the Mount Rushmore head is out of selection (it fails the
+    likeness gate) but keeps its data and drawing; these rules are pinned on its sourced figure (the Colossi, 60 ft),
+    so it is selectable here."""
+    from src import reference_facts
+    monkeypatch.setattr(reference_facts, "INACTIVE", frozenset())
+
 ROOT = Path(__file__).resolve().parents[1]
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}
 ASWAN = "The obelisk would have stood between roughly 137 and 138 feet (41.75 to 42 m) tall."

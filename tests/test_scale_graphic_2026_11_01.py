@@ -38,7 +38,9 @@ def test_scale_says_what_the_comparison_means(tmp_path: Path, monkeypatch, fact,
     rec = _record(out)
     texts = {e["name"]: e["text"] for e in rec["elements"]}
     assert texts["figure"].startswith("ABOUT ")
-    assert not [n for n in texts if n.startswith(("meaning", "figure_metric", "subject"))]
+    # changed pin, r4 fixes C lander D3 (2026-12-19): the subject line stays off the compact form, but its bar is named
+    # (subject_name, one or two lines) over its own figure
+    assert not [n for n in texts if n.startswith(("meaning", "figure_metric")) or n == "subject"]
     assert any(n.startswith(("ref_label", "ref_name")) for n in texts)   # the landmark labelled on the drawing
     x0, y0, x1, y1 = graphics.get_text_box(1080, 1920)
     for e in rec["elements"]:

@@ -311,7 +311,8 @@ def test_height_labels_the_landmarks_figure_at_its_top(tmp_path, monkeypatch, si
     else:
         # FX-MOTION rounds 4 and 5b (lander ruling): the Reel's compact form has no meaning, and its heading states
         # the subject's figure once (the block's label would repeat it); the landmark is named at its figure
-        assert not meaning and "block_label" not in rows
+        # r4 fixes C, lander D3 and review G7 (2026-12-19): the compact bar is named, by its name alone
+        assert not meaning and "block_label" not in rows and rows["subject_name"].text == "KAILASA TEMPLE"
         assert [p.text for _, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
         named = " ".join(p.text for n, p in st["plates"] if n.startswith("ref_note"))
         assert named.startswith("STATUE OF LIBERTY"), named
@@ -607,7 +608,7 @@ def test_tall_height_sets_the_metres_under_the_figure(tmp_path, monkeypatch) -> 
     _no_collisions(st["plates"])
     st = _render(monkeypatch, lambda: graphics.render_scale(HEIGHT, tmp_path / "s.mp4"))
     rows = dict(st["plates"])
-    assert not {"figure_metric", "block_label"} & set(rows)
+    assert not {"figure_metric", "block_label"} & set(rows) and "subject_name" in rows   # r4 fixes C, D3 and G7
     assert rows["figure"].text == "ABOUT 107 FT TALL"
     assert rows["ref_label"].box[1] - rows["figure"].box[3] >= graphics.SCALE_TEXT_GAP
     _no_collisions(st["plates"])
@@ -728,7 +729,8 @@ def test_the_9x16_height_figure_keeps_its_height(tmp_path, monkeypatch) -> None:
     rows = dict(st["plates"])
     # FX-MOTION rounds 4 and 5b (lander ruling): the Reel's compact heading is the figure alone, which states the
     # subject's figure once (no subject line, metres row or block label)
-    assert not {"subject", "figure_metric", "block_label"} & set(rows)
+    # r4 fixes C, lander D3 and review G7: the bar is named at its top, by its name alone
+    assert not {"subject", "figure_metric", "block_label"} & set(rows) and "subject_name" in rows
     heads = [rows["figure"].box]
     words = [n for n in rows if n == "ref_label" or n.startswith("ref_note")]
     assert "ref_label" in words and len(words) > 1                              # the landmark's figure, named

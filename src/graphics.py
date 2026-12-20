@@ -15,6 +15,7 @@ are fixed, sourced values (REFERENCES; docs/sources.md).
 import concurrent.futures
 import contextlib
 import dataclasses
+import itertools
 import logging
 import math
 import os
@@ -22,7 +23,7 @@ import re
 import subprocess
 import uuid
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from itertools import pairwise
@@ -153,7 +154,9 @@ def inset_x1(width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> int:
 
 from .figures import converted_number
 from .reference_facts import (
+    EXCLUDED as EXCLUDED_REFERENCES,
     REFERENCE_FILE,
+    excluded as excluded_references,
     measurement_text,
     reference_note,
     references,
@@ -10794,9 +10797,10 @@ def datum_spans(x0: float, x1: float, around: Sequence[Box], gap: float) -> list
 
 
 # -------------------------------------------------------------------- scale
-def pick_reference(feet: float) -> tuple[str, float, str] | None:
-    """The reference whose size is closest (by ratio) to `feet`, if within 1/3x-3x."""
-    ref = selected_reference({"value": feet, "unit": "ft"})
+def pick_reference(feet: float, fact: dict[str, Any] | None = None) -> tuple[str, float, str] | None:
+    """The reference whose size is closest (by ratio) to `feet`, if within 1/3x-3x, never one the scale `fact`
+    excludes (reference_facts.selected_reference: a landmark the run's video check found misread)."""
+    ref = selected_reference({"value": feet, "unit": "ft", EXCLUDED_REFERENCES: sorted(excluded_references(fact))})
     return (ref["label"], ref["feet"], ref["source_url"]) if ref else None
 
 
@@ -10820,11 +10824,16 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     in the run's one form per unit (typography.run_unit_forms, read through scale_run_form): "ABOUT 138 FEET LONG"
     where the narration says feet. None or empty: no run form (the drawing's own FT / M)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
-    ref = pick_reference(feet) if feet > 0 else None
+    ref = pick_reference(feet, fact) if feet > 0 else None
     if ref is None:
         # freeze cycle 3 (lane A, stress item 1): a recorded decline, never a silent None (the refusal names the rule)
-        err = LayoutError(f"scale graphic declined: no sourced reference landmark within 1/3x-3x of {feet:g} ft "
-                          f"(reference_facts.selected_reference)" if feet > 0 else
+        gone = sorted(excluded_references(fact))
+        from .reference_facts import INACTIVE, PERSON_FALLBACK_MAX_RATIO
+        err = LayoutError(f"scale graphic declined: no sourced comparison reads at {feet:g} ft (a landmark within "
+                          f"1/3x-3x, or the person up to {PERSON_FALLBACK_MAX_RATIO:g}x smaller; out of use: "
+                          + ", ".join(sorted(INACTIVE))
+                          + (f"; excluded as misread: {', '.join(gone)}" if gone else "")
+                          + ") (reference_facts.selected_reference)" if feet > 0 else
                           f"scale graphic declined: the signed size {fact.get('value')!r} {fact.get('unit')!r} "
                           "is not a positive length")
         err.code = "scale_no_reference" if feet > 0 else "scale_not_positive"
@@ -11354,6 +11363,8 @@ SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 
 # in the figure face) against their 28 (9:16) / 30 (16:9). Where it has no room at that step it takes the others'
 # ladder (the hierarchy measure, fig_answer_hierarchy.py, names it).
 SCALE_SUBJECT_FIGURE_PX = 38
+SUBJECT_NAME_GAP = 14          # px from the subject's name (over its bar, 9:16 compact; lander D3) down to its figure
+SUBJECT_NAME_LINES = 3         # a bar's name takes up to three balanced lines (lander D3; review G2)
 SCALE_REFERENT_NOTE_PX = 30   # a landmark's referent note on 9:16 (it was SCALE_RULER_PX - 4 when the ruler was 34)
 SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes rising (a height)
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
@@ -11886,40 +11897,18 @@ def _obelisk_lying(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, 
                    (xs, y - ts - dz * OBELISK_TAPER + r), (x0, y - t - dz + r)], fill=rim)
 
 
-def _monolith(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, h: float) -> None:
-    """The subject of a height comparison as a drawn monolith (round 4, 2026-11-02: a flat gold rectangle beside the
-    detailed landmark read as a placeholder and a bar chart): a generic rock-cut mass, never a topic's own profile
-    (no sourced silhouette exists), `h` px tall from `base_y`, in the landmarks' flat-illustration finish: a lit GOLD
-    face and a GOLD_DIM shadow plane on its right, coursing and staggered joints in INK, and a stepped top whose
-    highest tier ends exactly at the figure's height."""
+def _height_bar(d: ImageDraw.ImageDraw, x0: float, x1: float, base_y: float, h: float) -> None:
+    """The subject of a height comparison as a plain measure of its height (r4 fixes C, lander ruling 2026-12-19): a
+    bar `h` px tall from `base_y`, its top exactly at the figure's height, in the landmarks' two tones (a lit GOLD face
+    and a GOLD_DIM shade plane on its right), with no building cue. The carved monolith it replaces (round 4,
+    2026-11-02: a stepped top, a cornice, string courses and recessed pilasters) read as an office tower beside the
+    Colossi of Memnon (production, 2026-12-19); the subject's name and figure say what it is. Never a topic's own
+    profile (no sourced silhouette exists)."""
     if h < 2:
         return
-    w = x1 - x0
-    s = max(2.0, min(w * 0.09, h * 0.05))
-    tiers = [(x0, x1, base_y - h * 0.9, base_y), (x0 + s, x1 - s, base_y - h * 0.96, base_y - h * 0.9),
-             (x0 + 2 * s, x1 - 2 * s, base_y - h, base_y - h * 0.96)]
-    lit, shade, ink = (*brand.GOLD, 255), (*brand.GOLD_DIM, 255), (*brand.INK, 150)
-    for a, b, top, bot in tiers:
-        if bot - top < 0.5:
-            continue
-        split = b - (b - a) * 0.28
-        d.rectangle([a, top, b, bot], fill=lit)
-        d.rectangle([split, top, b, bot], fill=shade)
-    if h >= 40:            # a carved mass, not masonry: a plinth, string courses and recessed bays
-        lw = max(1, round(w / 110))
-        body_top = base_y - h * 0.9
-        plinth = base_y - h * 0.1
-        d.rectangle([x0, plinth, x1 - (x1 - x0) * 0.28, plinth + max(2, lw * 2)], fill=shade)   # the plinth's edge
-        course = body_top + (plinth - body_top) * 0.42                                        # a string course
-        d.line([(x0, course), (x1, course)], fill=ink, width=lw)
-        d.line([(x0, body_top + lw), (x1, body_top + lw)], fill=ink, width=lw)                  # the cornice
-        lit_w = (x1 - x0) * 0.72
-        for k in range(4):                                         # carved pilasters: tall recesses on the lit face
-            bx0 = x0 + lit_w * (0.1 + 0.235 * k)
-            bx1 = bx0 + max(1.0, lit_w * 0.06)
-            for ya, yb in ((body_top + 3 * lw, course - 2 * lw), (course + 2 * lw, plinth - 2 * lw)):
-                if yb > ya:
-                    d.rectangle([bx0, ya, bx1, yb], fill=shade)
+    lit, shade = (*brand.GOLD, 255), (*brand.GOLD_DIM, 255)
+    d.rectangle([x0, base_y - h, x1, base_y], fill=lit)
+    d.rectangle([x1 - (x1 - x0) * 0.28, base_y - h, x1, base_y], fill=shade)
 
 
 def _depth_ruler(feet: float, hedge: str, unit: str = "FT",
@@ -12132,7 +12121,7 @@ def scale_copy(fact: dict[str, Any]) -> dict[str, Any] | None:
     figure ("ABOUT 138 FT LONG"), its conversion ("42 M") and the line of meaning (scale_meaning_lines, sentence
     case, one string per line); None when the fact draws no scale (no reference in range)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
-    ref = pick_reference(feet)
+    ref = pick_reference(feet, fact)
     if ref is None or feet <= 0:
         return None
     depth = fact.get("dimension") == "depth"
@@ -12181,6 +12170,26 @@ def diagram_label_floor(slide_width: int) -> float:
     ["label"]: 36 on 1440)."""
     from .brand_system import CANVASES, TYPE_FLOOR
     return TYPE_FLOOR["carousel"]["label"] * slide_width / CANVASES["carousel"][0]
+
+
+def short_subject(fact: Mapping[str, Any]) -> str:
+    """The scale fact's subject as its bar's name (lander D3, r4 fixes C): capitals, without a leading article or a
+    bracketed aside ("Lighthouse of Alexandria (Pharos)" -> "LIGHTHOUSE OF ALEXANDRIA"; review G2); never cut short."""
+    name = re.sub(r"\s*\([^)]*\)", "", " ".join(str(fact.get("subject") or "").split())).strip()
+    return re.sub(r"^the\s+", "", name, flags=re.I).upper()
+
+
+def name_forms(name: str, most: int = SUBJECT_NAME_LINES) -> list[list[str]]:
+    """`name` on one line, then on two, then on three lines, each split at the words that balance its lines best."""
+    words = name.split()
+    forms = [[name]] if name else []
+    for n in range(2, min(most, len(words)) + 1):
+        splits = [list(c) for c in itertools.combinations(range(1, len(words)), n - 1)]
+        if splits:
+            best = min(splits, key=lambda cut: max(len(" ".join(words[a:b])) for a, b in
+                                                    zip([0, *cut], [*cut, len(words)], strict=True)))
+            forms.append([" ".join(words[a:b]) for a, b in zip([0, *best], [*best, len(words)], strict=True)])
+    return forms
 
 
 def slide_legend(ground: Image.Image, name: str, figure: str, f_name: Any, f_fig: Any, x: float, line_y: float,
@@ -12564,6 +12573,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         f_blk = figure_font(max(28, floor))                 # stated quantities on the drawing: the figure face (r8)
         blk_text = scale_run_form(hedge + _short(feet, unit, fact))   # hedged like the figure, signed precision
         f_subj = subject_figure_font(f_blk, blk_text, label_x1 - x0, 2)   # FIG-09: the subject's step
+        # r4 fixes C, lander D3 (2026-12-19): the compact drawing named nothing at the gold bar (its heading states
+        # the figure) and set the landmark's legend under it, so it read as "a 60-foot U.S. adult man" (review F1,
+        # F2): every bar, a length's too, carries its name, alone (review G2, G7: the heading states the figure)
+        subj_name = short_subject(fact) if compact else ""
+        f_nm = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
+        name_room = max(0.0, cap_height(f_nm) - cap_height(f_subj)) if subj_name else 0
         ref_txt_w = tracked_width(landmark_text(ref_label, ref_feet, unit), f_blk, 2)
         c_rule = heading_clear(heads, x0, rule_x, top) + cap_height(f_rule_h) / 2 + 2
 
@@ -12574,7 +12589,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             took 13 % off the landmark): the subject's label, the landmark's top and its figure's label."""
             bw, _bh = subject_extent(feet, pf, block, lying)
             room_ = x1 - (s0 + bw) - 40 - 20
-            c_blk_ = heading_clear(heads, s0 - 30, s0 + bw + 30, top) + 16 + cap_height(f_subj)
+            c_blk_ = heading_clear(heads, s0 - 30, s0 + bw + 30, top) + 16 + cap_height(f_subj) + name_room
             ref_w_ = ref_feet * pf * width_per_px
             rcx_ = s0 + bw + 40 + max(room_, ref_w_) / 2
             c_ref_ = heading_clear(heads, rcx_ - ref_w_ / 2, rcx_ + ref_w_ / 2, top)
@@ -12614,11 +12629,43 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # lane A cycle 1: centred over the subject, its ink kept right of the ruler's tick column
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, 2) / 2)
         lab_cx = min(lab_cx, label_x1 - tracked_width(blk_text, f_subj, 2) / 2)
-        if not compact or _lead_values(blk_text) != _lead_values(figure):
+        block_figure = not compact or _lead_values(blk_text) != _lead_values(figure)
+        if block_figure:
             # lander ruling (round 5): never two copies of one figure on the compact drawing; the block's figure
             # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it
+            # (it holds under D3: the bar is named in the figure's place; review G7)
             plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
                                                          blk_text, f_subj, "ms", track=2)))
+        if subj_name:
+            lm0 = landmark_mask((width, height), ref_label, ref_cx, base_y, ref_feet * px_ft)
+            nm_y = base_y - blk_h - 16 - (cap_height(f_subj) + SUBJECT_NAME_GAP if block_figure else 0)
+            # one line, else two or three balanced lines stacked up from the same foot (a longer name met the
+            # landmark); a standing bar's name is centred over it, a lying one's set from its start (review G2)
+            nm_lines: list[tuple[str, Any]] = []
+            for form in name_forms(subj_name):
+                step = cap_height(f_nm) + 10
+                lines = []
+                for i, text in enumerate(form):
+                    w_i = tracked_width(text, f_nm, 2)
+                    want = shaft[0] + w_i / 2 if lying else lab_cx
+                    cx_i = min(max(want, rule_x + 16 + w_i / 2), label_x1 - w_i / 2)   # right of the ruler's ticks
+                    lines.append((text, plan_text(ground, (cx_i, nm_y - (len(form) - 1 - i) * step), text,
+                                                  f_nm, brand.STONE_LT, "ms", track=2)))
+                if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
+                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads) and not any(
+                        LayoutConstraintSolver.boxes_intersect(p.box, r.box, 6) for _y, r in rulers)
+                       for _t, p in lines):
+                    nm_lines = lines
+                    break
+            if nm_lines:
+                plates += [("subject_name" if i == 0 else f"subject_name{i}", p) for i, (_t, p) in enumerate(nm_lines)]
+            else:
+                record_drop(surface_of("scale", out), f"the subject's name {subj_name}", SCALE_DROP_RULE,
+                            "no clear place over its bar on one, two or three lines, off the landmark, the ruler's "
+                            "figures and the heading")
+        elif compact and fact.get("subject"):
+            record_drop(surface_of("scale", out), f"the subject's name {fact.get('subject')}", SCALE_DROP_RULE,
+                        "nothing of it is left to set once its article and aside are dropped")
         labelled.add("subject")
         # and the landmark's figure at its top, on a hairline tick (round 3), with its referent note ("GROUND TO TORCH
         # TIP", what the figure measures) as ONE block (referent_block; lander, cycle 2): the text face (BC-3) at its
@@ -12699,18 +12746,33 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                         str(rec_n.get("reason") or "no form holds it"))
         if compact and SCALE_NAMED not in labelled and legend_band and landmark:
             # R4-1: the compact height's or length's landmark named in the legend row in the foot band
-            leg = slide_legend(ground, re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I),
-                               landmark_text(ref_label, ref_feet, unit),
-                               get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label'),
-                               figure_font(max(28, floor)), x0, base_y + foot + SCALE_TEXT_GAP - 18, bottom + 8,
-                               label_x1, [pl.box for _n, pl in plates if not getattr(pl, "empty", False)], None)
+            # lander D3 (r4 fixes C): the legend under its own figure, not under the subject's bar (it read as the
+            # bar's), centred on the landmark where it fits, else kept to its right; the inset edge last
+            lg_name = re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I)
+            lg_fig = landmark_text(ref_label, ref_feet, unit)
+            f_lg = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
+            f_lgf = figure_font(max(28, floor))
+            lg_w = max(min(tracked_width(lg_name.upper(), f_lg, 2), label_x1 - x0), tracked_width(lg_fig, f_lgf, 2))
+            leg = None
+            for lg_x in dict.fromkeys((min(max(ref_cx - lg_w / 2, shaft[1] + 24), label_x1 - lg_w),
+                                       max(shaft[1] + 24, label_x1 - lg_w), x0)):
+                drawn_boxes = [pl.box for _n, pl in plates if not getattr(pl, "empty", False)]
+                leg = slide_legend(ground, lg_name, lg_fig, f_lg, f_lgf, lg_x, base_y + foot + SCALE_TEXT_GAP - 18,
+                                   bottom + 8, label_x1, drawn_boxes, None)
+                if leg:
+                    break
             if leg:
                 plates = [(n_, pl) for n_, pl in plates if not n_.startswith(("ref_label", "ref_note"))] + leg
                 labelled.update(("reference", SCALE_NAMED))
     if compact:   # R4-1: the axis figures yield to the landmark's words
         lm_boxes = [pl.box for n_, pl in plates if n_.startswith(("ref_label", "ref_note", "ref_name"))]
-        gone = [pl for n_, pl in plates if n_.startswith("ruler")
-                and any(LayoutConstraintSolver.boxes_intersect(pl.box, b, 6) for b in lm_boxes)]
+        # review G8: a height's figure with its tick (drawn to rule_x + 10) kept SCALE_TEXT_GAP clear of the
+        # landmark's words ("300 -" ran into "ELIZABETH TOWER": only its figure was clear); a depth's figures stand
+        # left of the shaft, under its datum, and keep the figure's own 6 px (its zero stays on the datum line)
+        def meets_words(b_: Box) -> bool:
+            box_, air = (b_, 6.0) if depth else ((b_[0], b_[1], max(b_[2], rule_x + 10), b_[3]), SCALE_TEXT_GAP)
+            return any(LayoutConstraintSolver.boxes_intersect(box_, w, air) for w in lm_boxes)
+        gone = [pl for n_, pl in plates if n_.startswith("ruler") and meets_words(pl.box)]
         for pl in gone:
             yield_axis_figure(surface_of("scale", out), pl.text, "it would stand on the landmark's label", axis_out)
         if gone:
@@ -12768,11 +12830,11 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     last: list = []
 
     def at_of(name: str) -> float:
-        at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5,
+        at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5, "subject_name": 1.5,
               "ref_label": t_bracket + 0.1 if depth else 2.4, "bracket": t_bracket + 0.1,
               "floor_figure": 1.5}.get(name)
         if at is None:
-            at = (0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
+            at = (1.5 if name.startswith("subject_name") else 0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
                   else (t_bracket + 0.2 if depth else 2.5) if name.startswith("ref_note") else SCALE_MEANING_AT)
         return at
     if _TIMING_ONLY.get():   # FX-MOTION round 3: the authoring check's reading record, nothing drawn
@@ -12814,7 +12876,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 else:
                     _monolith_lying(d, shaft[0], shaft[0] + blk_w * rise, base_y, blk_h)
             else:
-                _monolith(d, shaft[0], shaft[1], base_y, blk_h * rise)
+                _height_bar(d, shaft[0], shaft[1], base_y, blk_h * rise)
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
                 _silhouette(d, ref_label, ref_cx, base_y, ref_feet * px_ft * rr, ref_grey)
@@ -13157,7 +13219,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                 else:
                     _monolith_lying(d, X(shaft[0]), X(shaft[0] + blk_w * rise), Y(base_y), S(blk_h))
             else:
-                _monolith(d, X(shaft[0]), X(shaft[1]), Y(base_y), S(blk_h * rise))
+                _height_bar(d, X(shaft[0]), X(shaft[1]), Y(base_y), S(blk_h * rise))
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
                 _silhouette(d, ref_label, X(ref_cx), Y(base_y), S(ref_feet * px_ft * rr), brand.STONE_LT)
@@ -16526,7 +16588,8 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              retime: Mapping[str, tuple[float, float]] | None = None,
-             retime_refused: dict[str, str] | None = None) -> list[Path]:
+             retime_refused: dict[str, str] | None = None,
+             only: Collection[str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
@@ -16537,13 +16600,22 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     `speed` times faster (built_at) into retimed/graphic_<name>.x<speed>.mp4, cached per graphic and speed
     (retime_for_beats); no design cards. Its draws add nothing to payload["layout_holds"] (FX-INTEG review F2: the
     shipped design's omissions are the x1 draw's, recorded once); a faster draw refused is named in
-    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships."""
+    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships.
+    `only` (r4 fixes C): only those graphics, drawn again in place (graphic_<stem>.mp4) from the payload as it is now,
+    no design cards; their earlier layout holds and omissions are replaced by this draw's (a scale graphic redrawn
+    without a landmark the video check found misread: graphic_repair.exclude_misread_landmarks)."""
     from .art_direction import use_palette
     from .figures import deck_lead
     use_palette(palette)
     bias = float((palette or {}).get("grade_bias") or 0.0) if grade_bias is None else float(grade_bias)
     made: list[Path] = []
     jobs = []
+    # r4 fixes C review F3: a landmark this run's video check found misread stays excluded on a Re-render, which
+    # resumes from the script saved before the exclusion (the run folder's record, graphic_repair.EXCLUSIONS_FILE)
+    from .graphic_repair import restore_exclusions
+    restored = restore_exclusions(payload, Path(work_dir).parent)
+    if restored:
+        log.info("Scale graphic: %s stays excluded (this run's video check found it misread).", ", ".join(restored))
 
     def out_of(name: str) -> Path:
         stem = GRAPHIC_STEMS[name]
@@ -16675,6 +16747,13 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     from .refusal import collecting, hold_rows
     if retime is not None:
         jobs = [(name, job) for name, job in jobs if name in retime]
+    if only is not None:
+        jobs = [(name, job) for name, job in jobs if name in only]
+        stale = {f"graphics/{name}" for name, _job in jobs}
+        surfaces = {surface_of(name, out_of(name)) for name, _job in jobs}
+        if payload.get("layout_holds"):
+            payload["layout_holds"] = [h for h in payload["layout_holds"] if not isinstance(h, dict)
+                                       or (h.get("deck") not in stale and h.get("surface") not in surfaces)]
     with collecting() as omitted:
         if len(jobs) <= 1:
             results = [_run_job(name, job) for name, job in jobs]
@@ -16691,7 +16770,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
     made = [p for p in results if p]
-    if retime is not None:
+    if retime is not None or only is not None:
         return made
     from . import card_composition
     made += card_composition.make_all(payload, work_dir / "design_cards", photo=photo, width=width, height=height, words=words)

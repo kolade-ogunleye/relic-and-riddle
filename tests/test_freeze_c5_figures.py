@@ -20,6 +20,15 @@ sys.path.insert(0, str(CORPUS))
 import figures_corpus as fc  # noqa: E402
 import figures_measures as fm  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _rushmore_head_drawable(monkeypatch):
+    """Changed pin, r4 fixes C lander D1 (2026-12-19): the Mount Rushmore head is out of selection (it fails the
+    likeness gate) but keeps its data and drawing; these rules are pinned on its sourced figure (the Colossi, 60 ft),
+    so it is selectable here."""
+    from src import reference_facts
+    monkeypatch.setattr(reference_facts, "INACTIVE", frozenset())
+
 # the three signed scale facts of the dev corpus (a metre depth, a foot length, an exact foot height) and stress facts
 FACTS = [
     {"value": 327.0, "unit": "m", "dimension": "depth", "subject": "Wieliczka Salt Mine", "approximate": True},
@@ -317,7 +326,8 @@ def test_every_derived_figure_over_the_rules_domain_is_true_to_the_signed_values
                         drawn = "near" if "nearly" in text.lower() else m.group(1) if m else None
                         if drawn != want:
                             ratios.append((v, unit, dim, ref[0], drawn, want))
-    assert n == 594
+    # changed pin, r4 fixes C lander D2: the person stands in up to 4x smaller where no landmark fits (17.25-23 ft)
+    assert n == 606
     assert not false and not zero and not ratios, (false[:5], zero[:5], ratios[:5])
 
 

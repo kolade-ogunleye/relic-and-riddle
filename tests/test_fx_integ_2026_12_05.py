@@ -20,6 +20,15 @@ from src import graphics, lineage, refusal
 from src.graphics import LayoutError
 from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
+
+@pytest.fixture(autouse=True)
+def _rushmore_head_drawable(monkeypatch):
+    """Changed pin, r4 fixes C lander D1 (2026-12-19): the Mount Rushmore head is out of selection (it fails the
+    likeness gate) but keeps its data and drawing; these rules are pinned on its sourced figure (the Colossi, 60 ft),
+    so it is selectable here."""
+    from src import reference_facts
+    monkeypatch.setattr(reference_facts, "INACTIVE", frozenset())
+
 # The Colossi dev run 1792952878's verified_script: its scale_fact as recorded, and its narration's height sentence
 COLOSSI = {"value": 60.0, "unit": "ft", "dimension": "height", "subject": "Colossi of Memnon", "approximate": False}
 COLOSSI_NARRATION = ("Reaching a total height of 60 feet (18 m) including their 13-foot (4 m) pedestals, each colossus "

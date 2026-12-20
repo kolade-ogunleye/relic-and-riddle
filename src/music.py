@@ -204,6 +204,13 @@ def monetised_setting_notice(bot) -> str:
     return text
 
 
+def real_run_track(track: dict[str, Any]) -> bool:
+    """Whether a real run of this host's Reel can play the library track: any track when no post of a Reel is
+    monetised, else only one cleared for Content ID (content_id_status), as select_music picks for a real run. The
+    shipped CC BY tracks no register clears are development's only (r4 fixes C: host_state.worth_saying)."""
+    return not monetised_targets(False) or content_id_status(track)["content_id_safe"]
+
+
 def unsafe_library_files(register: dict[str, dict[str, Any]] | None = None) -> list[str]:
     """Library files not recorded as safe from Content ID claims (content_id_status)."""
     register = content_id_register() if register is None else register

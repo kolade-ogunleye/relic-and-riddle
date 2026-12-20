@@ -336,3 +336,98 @@ def test_a_shipped_change_under_a_whole_copy_is_said(checkout, monkeypatch):
     owner = SimpleNamespace(_alert=lambda text, **item: said.append((text, item)))
     assert main.warn_shipped_changes(owner) == ["data/music/library.json"]
     assert len(said) == 1 and "data/music/library.json" in said[0][0]
+
+
+def _pool(checkout, topic, host_day, shipped_day, host_images=(), shipped_images=()):
+    """A pool record this host reviewed on host_day, then a release shipping the record reviewed on shipped_day."""
+    from src import host_state
+    shipped = checkout / "assets" / topic / "credits.json"
+    _seed(shipped, {"reviewed": True, "review_note": "Vision review 2026-10-20: kept 9 of 12", "images": []})
+    host_state.write_json(shipped, {"reviewed": True, "review_note": f"Vision review {host_day}: kept 9 of 12",
+                                    "images": list(host_images)})
+    _seed(shipped, {"reviewed": True, "review_note": f"Vision review {shipped_day}: kept 10 of 12",
+                    "images": list(shipped_images)})
+
+
+def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, monkeypatch):
+    """r4 fixes C (production 2026-12-19): 16 of the 19 files the Needs-you item named were pools of archived or
+    published topics; odessa_catacombs' host review (2026-11-06) is newer than the shipped one (2026-10-25); the
+    library change added CC BY tracks production never plays. The WARNING still names every file."""
+    import main
+    from src import host_state, music
+    # each release offers a photo this host's copy does not list, a change host_state.shipped_changed reports (rc82:
+    # a change in metadata alone is not reported at all, _nothing_to_take)
+    offered = [{"file": "new.jpg", "source_url": "https://commons.example/new.jpg"}]
+    _pool(checkout, "archived_topic", "2026-10-25", "2026-11-01", shipped_images=offered)   # not in play
+    _pool(checkout, "odessa_like", "2026-11-06", "2026-10-25", shipped_images=offered)      # in play, host newer
+    _pool(checkout, "queued_topic", "2026-10-25", "2026-11-01", shipped_images=offered)     # in play, release newer
+    library = checkout / "data" / "music" / "library.json"
+    cleared = {"file": "a.mp3", "title": "A", "reviewed": True, "cleared": True}
+    _seed(library, [cleared])
+    host_state.write_json(library, [dict(cleared, uses=4)])
+    _seed(library, [cleared, {"file": "cc_by.mp3", "title": "CC BY", "reviewed": True, "license": "by"}])
+    monkeypatch.setattr(music, "real_run_track", lambda track: bool(track.get("cleared")), raising=False)
+    in_play = {"odessa_like", "queued_topic"}
+    said, resolved = [], []
+    owner = SimpleNamespace(_alert=lambda text, **item: said.append(text),
+                            db=SimpleNamespace(topic_in_play=lambda topic: topic in in_play))
+    monkeypatch.setattr(main.notifications, "resolve", lambda db, *keys: resolved.extend(keys))
+    warned = []
+    monkeypatch.setattr(main.log, "warning", lambda msg, *a: warned.append(msg % a if a else msg))
+    changed = main.warn_shipped_changes(owner)
+    assert sorted(changed) == ["assets/archived_topic/credits.json", "assets/odessa_like/credits.json",
+                               "assets/queued_topic/credits.json", "data/music/library.json"]
+    assert all(name in warned[0] for name in changed)                 # the log names everything
+    assert len(said) == 1 and "assets/queued_topic/credits.json" in said[0]
+    for quiet in ("archived_topic", "odessa_like", "library.json"):
+        assert quiet not in said[0]
+    # a shipped change to a track this host's real runs play is said; with nothing that matters the item is answered
+    _seed(library, [dict(cleared, title="A (corrected)")])
+    said.clear()
+    main.warn_shipped_changes(owner)
+    assert "data/music/library.json" in said[0]
+    in_play.clear()
+    _seed(library, [cleared])
+    said.clear()
+    main.warn_shipped_changes(owner)
+    assert said == [] and "shipped-changed" in resolved
+
+
+def test_a_topic_is_in_play_while_queued_or_while_a_run_of_it_can_still_post(tmp_path):
+    from src.db import PipelineDatabase
+    bank = tmp_path / "topics.json"
+    bank.write_text(json.dumps({"total": 3, "topics": [{"id": t, "title": t} for t in ("q", "p", "s")]}),
+                    encoding="utf-8")
+    db = PipelineDatabase(tmp_path / "x.db", bank)
+    for topic in ("p", "s"):
+        db.record_topic_status(topic, "published")
+    db.create_run("run_s", "s")
+    db.update_run("run_s", "scheduled")
+    assert [db.topic_in_play(t) for t in ("q", "p", "s")] == [True, False, True]
+
+
+def test_a_real_run_plays_only_cleared_tracks_where_a_post_is_monetised(monkeypatch):
+    from src import config, music
+    monkeypatch.setattr(music, "content_id_register", lambda: {})
+    monkeypatch.setattr(config, "MONETISED_PLATFORMS", frozenset({"facebook"}))
+    assert not music.real_run_track({"file": "cc_by.mp3", "license": "by"})
+    monkeypatch.setattr(config, "MONETISED_PLATFORMS", frozenset())
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
+    assert music.real_run_track({"file": "cc_by.mp3", "license": "by"})
+
+
+def test_a_release_that_drops_or_recredits_a_photo_is_said_even_under_a_newer_host_review(checkout):
+    """r4 fixes C review F11: a newer host review hid a release that removes a photo from the pool (over its licence,
+    say) or credits one on other terms. Those are compliance changes and are always said; a release that only adds
+    photos stays quiet under the host's newer review."""
+    from src import host_state
+    kept = {"file": "01_commons.jpg", "source_url": "https://commons.example/File:A.jpg", "artist": "A",
+            "license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+            "attribution_required": True}
+    other = dict(kept, file="02_commons.jpg", source_url="https://commons.example/File:B.jpg", artist="B")
+    _pool(checkout, "dropped", "2026-11-06", "2026-10-25", [kept, other], [kept])
+    _pool(checkout, "recredited", "2026-11-06", "2026-10-25", [kept, other], [kept, dict(other, artist="B. Real")])
+    _pool(checkout, "added", "2026-11-06", "2026-10-25", [kept], [kept, other])
+    changed = ["assets/dropped/credits.json", "assets/recredited/credits.json", "assets/added/credits.json"]
+    said = host_state.worth_saying(changed, lambda topic: True, lambda track: True)
+    assert said == ["assets/dropped/credits.json", "assets/recredited/credits.json"]

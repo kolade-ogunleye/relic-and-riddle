@@ -249,22 +249,30 @@ def topic_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "",
     return spacing_problem(conn, topic_id, at, run_id=run_id)
 
 
+def anniversary_slot(topic: dict[str, Any] | None, now: datetime, taken_days: Any) -> datetime | None:
+    """The slot of the topic's own verified anniversary day (anniversaries.booking_day) when that day is free and its
+    slot still ahead: the slot next_safe_slot tries first; else None."""
+    from .anniversaries import booking_day
+    from .post_schedule import LEAD, reel_time
+    day = booking_day(topic, now)
+    return reel_time(day) if day and day not in set(taken_days) and reel_time(day) >= now + LEAD else None
+
+
 def next_safe_slot(db: Any, topic_id: str, now: datetime, taken_days: Any, *, run_id: str = "") -> datetime:
     """post_schedule.next_reel_slot, moved on day by day until the topic's spacing allows it. Raises
     SensitiveSpacingError while another sensitive publication is unconfirmed (no day is safe until it is known).
     A topic whose own verified anniversary is today or within ANNIVERSARY_LEAD_MAX_DAYS books that day's slot when it
     is free, still ahead and allowed by the spacing (the anniversary calendar); otherwise the first safe slot."""
-    from .anniversaries import booking_day
-    from .post_schedule import LEAD, next_reel_slot, reel_time
+    from .post_schedule import next_reel_slot
     taken_days = set(taken_days)
     topic = db.get_topic_by_id(topic_id) if topic_id and hasattr(db, "get_topic_by_id") else None
-    day = booking_day(topic, now)
-    if day and day not in taken_days and reel_time(day) >= now + LEAD:
-        problem = db.topic_problem(topic_id, reel_time(day), run_id=run_id, spacing_only=True)
+    first = anniversary_slot(topic, now, taken_days)
+    if first is not None:
+        problem = db.topic_problem(topic_id, first, run_id=run_id, spacing_only=True)
         if problem == UNCONFIRMED:
             raise SensitiveSpacingError(problem)
         if not problem:
-            return reel_time(day)
+            return first
     cursor = now
     for _ in range(400):
         slot = next_reel_slot(cursor, taken_days)
@@ -275,6 +283,25 @@ def next_safe_slot(db: Any, topic_id: str, now: datetime, taken_days: Any, *, ru
             raise SensitiveSpacingError(problem)
         cursor = slot + timedelta(minutes=1)
     raise SensitiveSpacingError("No posting day keeps sensitive topics apart; check the booked Reels")
+
+
+def selection_problem(conn: Any, topic: dict[str, Any], now: datetime | None = None) -> str:
+    """Why production should not pick the topic now: its hold reason, else its spacing on the day a run picked now
+    would post (r4 fixes C, production 2026-12-19: Amber Room was passed over for a sensitive Reel booked on TODAY's
+    audience day, while its own Reel could only take the next free slot three days on, which the rule allows). With
+    scheduled posting that day is the slot the booking gives first (anniversary_slot, then post_schedule.
+    next_reel_slot over the booked Reels, as next_safe_slot starts); posting at once, it is now. Advisory only: the
+    booking checks the spacing again in its own transaction (db.add_scheduled_post). Uses the caller's connection."""
+    now = now or datetime.now(UTC)
+    if not config.POST_SCHEDULING:
+        return topic_problem(conn, topic["id"], now)
+    from .post_schedule import booked_reel_days, next_reel_slot
+    taken = booked_reel_days(dict(r) for r in conn.execute(
+        "SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'").fetchall())
+    first = anniversary_slot(topic, now, taken)
+    if first is not None and not topic_problem(conn, topic["id"], first):
+        return ""
+    return topic_problem(conn, topic["id"], next_reel_slot(now, taken))
 
 
 def queued_count(db: Any) -> int:

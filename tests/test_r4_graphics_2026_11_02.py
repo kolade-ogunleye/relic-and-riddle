@@ -206,9 +206,11 @@ def test_height_ruler_marks() -> None:
     assert graphics.height_ruler(60.0) == [(0.0, "0 FT"), (50.0, "50")]
 
 
-def test_monolith_has_a_lit_face_a_shadow_plane_and_carving() -> None:
+def test_height_bar_has_a_lit_face_and_a_shadow_plane() -> None:
+    # changed pin, r4 fixes C item 6 (2026-12-19): the carving (courses, pilasters, stepped top) read as an office
+    # tower beside the Colossi of Memnon; the subject is a plain bar in the same two tones
     im = Image.new("RGB", (300, 400), brand.INK)
-    graphics._monolith(ImageDraw.Draw(im, "RGBA"), 50, 250, 380, 300)
+    graphics._height_bar(ImageDraw.Draw(im, "RGBA"), 50, 250, 380, 300)
     arr = np.asarray(im)
     lit = (np.abs(arr.astype(int) - brand.GOLD).max(-1) < 8).sum()
     shade = (np.abs(arr.astype(int) - brand.GOLD_DIM).max(-1) < 8).sum()
@@ -240,6 +242,7 @@ def test_height_carries_the_shared_ruler_and_the_landmark_note(tmp_path, monkeyp
         # the subject on its beat); its heading states the subject's figure, once, and the landmark is still named
         assert not any(n.startswith("meaning") for n, _p in st["plates"])
         assert [p.text for _n, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
+        assert dict(st["plates"])["subject_name"].text == "KAILASA TEMPLE"   # r4 fixes C, D3 and G7: named, once
         assert note.startswith("STATUE OF LIBERTY")
 
 

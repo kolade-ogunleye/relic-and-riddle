@@ -418,10 +418,13 @@ class PipelineDatabase:
             "updated_at": row["updated_at"],
         }
 
-    def _topic_holds(self, conn: sqlite3.Connection, rows: Sequence[Any]) -> dict[str, str]:
-        """{topic id: hold kind} for the candidate `rows` production will not pick now (ranked_topics leaves them out;
-        topic_holds says why to the screens). One reading for both, so Queue never labels a held topic "Ready to
-        render" beside "No topic has its photos ready" (r5, 2026-12-19)."""
+    def _topic_holds(self, conn: sqlite3.Connection, rows: Sequence[Any], now: datetime | None = None,
+                     reasons: dict[str, str] | None = None) -> dict[str, str]:
+        """{topic id: hold kind} for the candidate `rows` (full topics rows) production will not pick now (ranked_topics
+        leaves them out; topic_holds says why to the screens). One reading for both, so Queue never labels a held topic
+        "Ready to render" beside "No topic has its photos ready" (r5, 2026-12-19). `now`: the moment a sensitive
+        topic's spacing is judged from (topic_policy.selection_problem); `reasons`, given a dict, gets each editorial
+        hold's reason by topic id."""
         ids = {r["id"] for r in rows}
         holds: dict[str, str] = {}
         # A render whose review timed out waits for Resend or Reject; its topic is not made again meanwhile
@@ -444,11 +447,17 @@ class PipelineDatabase:
                 (len(OUTAGE_HOLD_PREFIX) + 1, RUN_OUTAGE_PREFIX, OUTAGE_HOLD_PREFIX + "%")):
             if r[0] in ids:
                 holds.setdefault(r[0], HOLD_OUTAGE)
-        # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
-        from .topic_policy import topic_problem
+        # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits; the day
+        # is the one a run picked now would post on, its first booking slot (topic_policy.selection_problem, r4 fixes C)
+        from .topic_policy import selection_problem
         for r in rows:
-            if r["id"] not in holds and topic_problem(conn, r["id"]):
+            if r["id"] in holds:
+                continue
+            why = selection_problem(conn, self._topic_from_row(r), now)
+            if why:
                 holds[r["id"]] = HOLD_EDITORIAL
+                if reasons is not None:
+                    reasons[r["id"]] = why
         return holds
 
     def topic_holds(self) -> dict[str, str]:
@@ -456,24 +465,25 @@ class PipelineDatabase:
         ranked_topics leaves out, in words a screen shows after "⏸ " (Queue, the Dashboard, Pictures). Empty when
         none is held."""
         stale_before = (datetime.now(UTC) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
-        from .topic_policy import topic_problem
         with self._conn() as conn:
-            rows = conn.execute("SELECT id FROM topics WHERE status = 'queued' "
+            rows = conn.execute("SELECT * FROM topics WHERE status = 'queued' "
                                 "OR (status = 'in_production' AND updated_at < ?)", (stale_before,)).fetchall()
-            holds = self._topic_holds(conn, rows)
+            reasons: dict[str, str] = {}
+            holds = self._topic_holds(conn, rows, reasons=reasons)
             words = {}
             for topic_id, kind in holds.items():
                 if topic_id not in {r["id"] for r in rows}:
                     continue
                 if kind == HOLD_EDITORIAL:
-                    problem = topic_problem(conn, topic_id) or "On hold"
+                    problem = reasons.get(topic_id) or "On hold"
                     words[topic_id] = problem if problem.startswith("On hold") else (
                         "Held: " + problem[:1].lower() + problem[1:])
                 else:
                     words[topic_id] = HOLD_WORDS[kind]
         return words
 
-    def ranked_topics(self) -> List[Dict[str, Any]]:
+    def ranked_topics(self, now: datetime | None = None,
+                      held_out: list[Any] | None = None) -> List[Dict[str, Any]]:
         """
         Topics in the order production would pick them using a 4-pillar round-robin scheduler:
         1. Identifies eligible candidate topics (queued, and stale in-production; a failed one waits for you).
@@ -487,6 +497,9 @@ class PipelineDatabase:
            - Virality Potential Score (highest VPS first)
            - Times published (least published first)
            - Insertion order (rowid ASC)
+        `now` (default the clock): the moment the spacing of a sensitive topic is judged from (selection_problem).
+        `held_out`: given a list, each queued topic an editorial hold or the sensitive spacing keeps out is added to it
+        as (topic, reason), as asset_pipeline.first_ready's `skipped` is.
         """
         stale_before = (datetime.now(timezone.utc) - timedelta(hours=STALE_PRODUCTION_HOURS)).isoformat()
         with self._conn() as conn:
@@ -510,7 +523,10 @@ class PipelineDatabase:
             # (dev, 2026-10-23). A rehearsed topic now waits behind those not yet made.
             rehearsed = dict(conn.execute(
                 "SELECT topic_id, COUNT(*) FROM runs WHERE status = 'simulated' GROUP BY topic_id").fetchall())
-            holds = self._topic_holds(conn, rows)
+            reasons: dict[str, str] = {}
+            holds = self._topic_holds(conn, rows, now, reasons)
+            if held_out is not None:   # r4 fixes C: the caller names these when nothing else could be made
+                held_out.extend((self._topic_from_row(r), reasons[r["id"]]) for r in rows if r["id"] in reasons)
             # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
             # with three of them and zero publications
             marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists
@@ -556,6 +572,19 @@ class PipelineDatabase:
                     times_pub)
 
         return sorted(candidates, key=candidate_sort_key)
+
+    # r4 fixes C: a topic whose photo pool can still reach a post (main.warn_shipped_changes): queued or in production,
+    # or with a run still being made, reviewed or waiting for its slot
+    IN_PLAY_TOPIC = ("queued", "in_production", "approved")
+    IN_PLAY_RUN = ("producing", "pending_approval", "approved", "scheduled", "timeout")
+
+    def topic_in_play(self, topic_id: str) -> bool:
+        with self._conn() as conn:
+            marks, run_marks = ",".join("?" * len(self.IN_PLAY_TOPIC)), ",".join("?" * len(self.IN_PLAY_RUN))
+            return conn.execute(
+                f"SELECT 1 FROM topics WHERE id = ? AND status IN ({marks}) UNION ALL "
+                f"SELECT 1 FROM runs WHERE topic_id = ? AND status IN ({run_marks}) LIMIT 1",
+                (topic_id, *self.IN_PLAY_TOPIC, topic_id, *self.IN_PLAY_RUN)).fetchone() is not None
 
     def get_next_topic(self) -> Dict[str, Any]:
         return self.ranked_topics()[0]
@@ -1015,6 +1044,13 @@ class PipelineDatabase:
         from .topic_policy import topic_problem
         with self._conn() as conn:
             return topic_problem(conn, topic_id, at, run_id=run_id, spacing_only=spacing_only)
+
+    def selection_problem(self, topic: dict[str, Any], now: datetime | None = None) -> str:
+        """Why a run of `topic` started now could not post: its hold, or a sensitive topic's spacing judged on the day
+        its run would post (src/topic_policy.selection_problem, as ranked_topics judges it); "" when it can."""
+        from .topic_policy import selection_problem
+        with self._conn() as conn:
+            return selection_problem(conn, topic, now)
 
     @staticmethod
     def _check_topic_booking(conn: sqlite3.Connection, run_id: str, kind: str, due_at: str | None,

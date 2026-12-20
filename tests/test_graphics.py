@@ -39,11 +39,12 @@ def test_year_text_and_reference_choice():
     assert graphics.year_text(780, True) == "c. AD 780"
     assert graphics.year_text(1963, False) == "1963"
     assert graphics.pick_reference(280)[0] == "Statue of Liberty (total)"
-    # freeze lane A cycle 3 (deliberate, the accepted 20-100 ft landmark): 20 ft compares with the sourced 60 ft
-    # Rushmore head (1/3 scale, inside the window), never the 305 ft statue at 1/15; 17.25-20 ft has no honest
-    # comparison yet (the cycle 4 item), so 18 ft has none
-    assert graphics.pick_reference(20)[0] == "Mount Rushmore head (Washington)"
-    assert graphics.pick_reference(18) is None
+    # changed pin, r4 fixes C lander D1/D2 (2026-12-19): the Rushmore head is out of use (it fails the likeness gate);
+    # 18-23 ft compares with the person (up to 4x smaller, 112 px on the 9:16 frame), never the 305 ft statue at
+    # 1/15; 24 ft has no comparison until the comparator plan
+    assert graphics.pick_reference(20)[0] == "U.S. adult man (2021-23 mean)"
+    assert graphics.pick_reference(18)[0] == "U.S. adult man (2021-23 mean)"
+    assert graphics.pick_reference(24) is None
 
 
 def test_timeline_clip_has_poster_and_full_length(tmp_path):

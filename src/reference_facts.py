@@ -12,6 +12,41 @@ def references():
     return json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))["references"]
 
 
+# r4 fixes C: the scale fact's references a run's video check found misread or mislabelled (their ids), never drawn
+# again for that run (graphic_repair.exclude_misread_landmarks); every reader of the fact's reference sees the same
+EXCLUDED = "excluded_references"
+PERSON = "R_US_HEIGHT"
+# The person is drawn only up to this many times smaller than the subject, in its own band and as the stand-in where
+# no landmark fits (selected_reference); smaller, it does not read as a person on a phone. Lander D2 (r4 fixes C,
+# 2026-12-19), measured on the 9:16 render at a 390 pt phone width: the figure stands 150 px (54 pt) at 3x, 112 px
+# (41 pt) at 4x, 90 px (32 pt) at 5x and 43 px (16 pt) at 10.4x (the Colossi); a blind read called it a person "at a
+# glance" at 4x and "barely" at 5x. The floor is 110 px on the 1080 x 1920 frame (40 pt), so 4x.
+PERSON_FALLBACK_MAX_RATIO = 4
+# r4 fixes C, lander D1 (2026-12-19): references kept with their data and drawing but never selected. The Mount
+# Rushmore head fails the likeness gate on every judge (the operator: "That does not look Mount Rushmore"; the video
+# check read it as a moai on run_singing_colossi_of_memnon_1797694835); it returns only through the approved
+# comparator plan, after a blind likeness test.
+INACTIVE = frozenset({"R_RUSHMORE_HEAD"})
+
+# r4 fixes C, lander ruling on review G5 (2026-12-19): the likeness question asks whether a drawing reads as what is
+# drawn, never as words no drawing can show (a nationality, "Great"); the person is never asked (D2 gates it by its
+# measured size). A reference without an entry is asked by its label, its bracketed note dropped.
+LIKENESS = {"R_LIBERTY": "the Statue of Liberty", "R_ELIZABETH": "a Gothic clock tower like Big Ben",
+            "R_PYRAMID": "a pyramid", "R_RUSHMORE_HEAD": "the carved heads of Mount Rushmore"}
+
+
+def likeness_name(ref):
+    """What the drawing of `ref` must read as for a viewer, or "" for the person (never asked)."""
+    if ref["id"] == PERSON:
+        return ""
+    return LIKENESS.get(ref["id"]) or re.sub(r"\s*\([^)]*\)", "", str(ref.get("label") or "")).strip()
+
+
+def excluded(scale_fact):
+    """The reference ids the scale fact excludes (EXCLUDED), as a set."""
+    return {str(x) for x in ((scale_fact or {}).get(EXCLUDED) or []) if x}
+
+
 def selected_reference(scale_fact):
     if not scale_fact:
         return None
@@ -19,10 +54,19 @@ def selected_reference(scale_fact):
     if feet <= 0:
         return None
     # Within 1/3x-3x of the subject, a landmark at least the subject's size first (the subject is measured up against
-    # it: a 107 ft temple against the 305 ft Statue of Liberty, never the 60 ft carved head, which is for the 20-100 ft
-    # band it was sourced for), the closest by ratio of those; else the closest by ratio.
-    inside = [r for r in references() if 1 / 3 <= feet / r["feet"] <= 3]
+    # it: a 107 ft temple against the 305 ft Statue of Liberty), the closest by ratio of those; else the closest by
+    # ratio. The person only where it reads (PERSON_FALLBACK_MAX_RATIO), and, where no landmark fits, as the stand-in
+    # within that ratio; else nothing (the scale graphic is declined). Inactive and excluded references never.
+    gone = excluded(scale_fact) | INACTIVE
+    pool = [r for r in references() if r["id"] not in gone]
+
+    def reads(r):
+        return r["id"] != PERSON or feet / r["feet"] <= PERSON_FALLBACK_MAX_RATIO
+    inside = [r for r in pool if 1 / 3 <= feet / r["feet"] <= 3 and reads(r)]
     if not inside:
+        person = next((r for r in pool if r["id"] == PERSON), None)
+        if person and 1 <= feet / person["feet"] <= PERSON_FALLBACK_MAX_RATIO:
+            return person
         return None
     taller = [r for r in inside if r["feet"] >= feet]
     return min(taller or inside, key=lambda r: abs(math.log(feet / r["feet"])))

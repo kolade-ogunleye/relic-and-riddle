@@ -36,7 +36,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_DIR, POST_SCHEDULING, TIMEZONE
@@ -324,10 +324,42 @@ def warn_missing_raqm() -> List[str]:
     return [line]
 
 
+def held_ready_reason(held: list[Any], assets_dir: Path | None = None, *, ranked: Sequence[Any] = (),
+                      skipped: Sequence[Any] = ()) -> str:
+    """Why nothing ran (the QueueEmpty detail). A topic a hold or the sensitive spacing kept out with its photo pool
+    ready (db.ranked_topics' held_out: (topic, reason)) is named with its reason (r4 fixes C: production said "No
+    queued topic has an approved photo pool" on 2026-12-19 while Amber Room's pool was ready and the spacing held it);
+    topics first_ready skipped (`skipped`: an approved pool a video cannot use) are named as such, and "the others
+    have no approved photo pool" only when some of `ranked` were neither (review F10). Reads each held pool's record
+    only (asset_pipeline.pool_ready): nothing is fetched or reviewed for a held topic."""
+    from src.asset_pipeline import pool_ready
+    ready = []
+    for topic, why in held:
+        try:
+            if pool_ready(topic["id"], assets_dir):
+                ready.append((topic, why))
+        except (OSError, ValueError, TypeError, KeyError) as e:   # an unreadable pool is not ready
+            log.info("Held topic %s: its photo pool could not be read (%s).", topic.get("id"), e)
+
+    def listed(rows: Sequence[Any]) -> str:
+        names = "; ".join(f"{t.get('title') or t['id']}: {why}" for t, why in rows[:4])
+        return names + (f"; and {len(rows) - 4} more" if len(rows) > 4 else "")
+    parts = [f"Every queued topic with photos ready is held ({listed(ready)})."] if ready else []
+    if skipped:
+        parts.append(f"{'Its' if len(skipped) == 1 else 'These'} approved photo "
+                     f"{'set' if len(skipped) == 1 else 'sets'} cannot make a video ({listed(skipped)}).")
+    if not parts:
+        return ""
+    if len(ranked) > len(skipped):
+        parts.append("The others have no approved photo pool yet (`python main.py assets review`).")
+    return " ".join(parts)
+
+
 def warn_shipped_changes(owner=None) -> List[str]:
     """QF-111 review 1 (B2): the files whose shipped version changed since this host made its own copy
     (host_state.shipped_changed: a photo pool's record or storyboard, the music library), so the release's change does
-    not reach this host. A WARNING each, and one Needs-you item when an owner (the coordinator) is given. A photo's
+    not reach this host. A WARNING naming every one, and one Needs-you item when an owner (the coordinator) is given,
+    naming those that could matter here (host_state.worth_saying; none: the item is answered). A photo's
     attribution arrives when the release lists the same photo (credits.with_shipped_attribution: the same source);
     the rest does not (new photos, review marks, other fields). Returns the files."""
     from src import host_state
@@ -343,8 +375,19 @@ def warn_shipped_changes(owner=None) -> List[str]:
     log.warning("Shipped files changed under this host's own copies (data/host/), so their changes are not used "
                 "here: %s", ", ".join(changed))
     if owner is not None:
-        shown = changed[:8]
-        more = f"\n…and {len(changed) - len(shown)} more" if len(changed) > len(shown) else ""
+        # r4 fixes C: the Needs-you item names only what could matter here (host_state.worth_saying: a pool of a
+        # topic still in play whose host review is not the newer, the music this host's real runs can play, the rest)
+        from src.music import real_run_track
+        try:
+            said = host_state.worth_saying(changed, owner.db.topic_in_play, real_run_track)
+        except (OSError, ValueError, AttributeError, sqlite3.Error) as e:   # unsure what matters: all are said
+            log.warning("Could not tell which shipped changes matter here (%s); naming them all.", e)
+            said = changed
+        if not said:
+            notifications.resolve(owner.db, "shipped-changed")
+            return changed
+        shown = said[:8]
+        more = f"\n…and {len(said) - len(shown)} more" if len(said) > len(shown) else ""
         try:
             _notice(owner, "🗄 <b>A release changed files this host keeps its own copy of</b>\n\n"
                     + "\n".join(f"• {html.escape(name)}" for name in shown) + more
@@ -523,7 +566,8 @@ class PipelineCoordinator:
             skipped = []
             # Topics whose approved pool has too few distinct authoritative photos go behind the others, said with
             # their reason when one would otherwise have been made first (src/topic_engine.demote_thin, 2026-11-02).
-            ranked = self.db.ranked_topics()
+            held_out: list = []   # topics a hold or the sensitive spacing kept out: named when nothing else is ready
+            ranked = self.db.ranked_topics(held_out=held_out)
             order = {t["id"]: i for i, t in enumerate(ranked)}
             try:
                 from src.topic_engine import demote_thin
@@ -549,7 +593,8 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty("No queued topic has an approved photo pool; see `python main.py assets review`.")
+                raise QueueEmpty(held_ready_reason(held_out, ranked=ranked, skipped=skipped) or
+                                 "No queued topic has an approved photo pool; see `python main.py assets review`.")
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped")
@@ -996,7 +1041,12 @@ class PipelineCoordinator:
             return None
         if not (isinstance(saved, dict) and saved.get("guardrail_passed") and saved.get("narration_script")):
             return None
-        return saved if PipelineCoordinator._passes_today(saved, previous.name) else None
+        if not PipelineCoordinator._passes_today(saved, previous.name):
+            return None
+        # review F3: a landmark the previous run's video check found misread stays excluded for this script's fact
+        from src import graphic_repair
+        graphic_repair.restore_exclusions(saved, previous)
+        return saved
 
     @staticmethod
     def _passes_today(saved: Dict[str, Any], origin: str) -> bool:
@@ -4625,6 +4675,67 @@ class PipelineCoordinator:
         return on, footage.with_credits(text, used_footage)
 
     @staticmethod
+    def _redraw_scale(payload, topic, run_dir, hero_img, art, words) -> list:
+        """The scale graphic drawn again in place from the payload as it is now (graphics.make_all(only=...)); on a
+        failure the clip, its poster and records, and the run's layout holds are put back as they were ([])."""
+        folder = Path(run_dir) / "graphics"
+        kept = {p: p.read_bytes() for p in folder.glob("graphic_scale.*") if p.is_file()} if folder.is_dir() else {}
+        holds = json.loads(json.dumps(payload.get("layout_holds") or []))
+        try:
+            made = graphics.make_all(payload, topic, folder, photo=hero_img, palette=art, words=words,
+                                     only={"scale"})
+        except Exception as e:  # noqa: BLE001 - make_all never raises; a broken draw keeps the old one
+            log.warning("Scale graphic redraw failed: %s", e)
+            made = []
+        if not made:
+            for p in folder.glob("graphic_scale.*"):
+                if p not in kept:
+                    p.unlink(missing_ok=True)
+            for p, data in kept.items():
+                p.write_bytes(data)
+            payload["layout_holds"] = holds
+        return made
+
+    def _early_scale_check(self, payload, topic, run_dir, hero_img, art, words) -> list:
+        """r4 fixes C, item 1c: the scale graphic's still judged by the video check as soon as it is drawn, with a
+        direct likeness question on its comparison drawing (video_qa.review_scale_still; review F4). A drawing that
+        does not read as its label is excluded for this run and the graphic drawn again
+        (graphic_repair.exclude_landmarks), before any video is rendered with it; recorded in the run folder
+        (graphic_repair.record_exclusions, review F3) and as a self-healing action (attempt 0). Advisory (review F7):
+        bounded by video_qa.SCALE_STILL_TIMEOUT_S, and a timeout or an error leaves the run as it was. Returns the
+        recorded rows ([] when nothing changed)."""
+        from src import graphic_repair, video_qa
+        from src.reference_facts import likeness_name, selected_reference
+        still = Path(run_dir) / "graphics" / "graphic_scale.jpg"
+        ref = selected_reference(payload.get("scale_fact")) if isinstance(payload.get("scale_fact"), dict) else None
+        if ref is None or not still.is_file() or not likeness_name(ref):   # the person is never asked (review G5)
+            return []
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            # in the run's context (review G1): its cost is the run's and stage's, and a free-only guard holds
+            job = pool.submit(contextvars.copy_context().run, video_qa.review_scale_still, still,
+                              video_qa.scale_line(payload), likeness_name(ref))
+            report = job.result(timeout=video_qa.SCALE_STILL_TIMEOUT_S)
+        except Exception as e:  # noqa: BLE001 - advisory: a timeout or a failure never holds the run
+            log.warning("Scale graphic's early check left behind (%s); the video check judges the render.", e)
+            report = None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if not isinstance(report, video_qa.ScaleStillReport) or report.comparison_reads_as_label:
+            return []
+        reads_as = " ".join(str(report.comparison_reads_as or "something else").split())
+        miss = {"beat": 0, "id": ref["id"], "label": ref["label"],
+                "finding": f"the comparison drawing reads as {reads_as}, not as {likeness_name(ref)}"}
+        rows = graphic_repair.exclude_landmarks(
+            [miss], payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
+        if rows:
+            graphic_repair.record_exclusions(run_dir, payload, rows)
+            payload.setdefault("self_healing_actions", []).append(
+                {"attempt": 0, "before_render": True, "landmark_excluded": rows})
+            log.warning("Scale graphic checked before the render: %s", rows)
+        return rows
+
+    @staticmethod
     def _repair_stopped(payload, attempt, same):
         """D-16: the card's note and the payload's record when a repair pass would render the flagged span(s) `same`
         exactly as they were (the caller shows the last render and leaves the loop)."""
@@ -4898,6 +5009,7 @@ class PipelineCoordinator:
             own_graphics = fut_graphics.result()
             labelled = fut_callouts.result()
             then_clip, then_credits = fut_then_now.result()
+        self._early_scale_check(payload, topic, run_dir, hero_img, art, words)
         timer.record("stills_graphics_sourcing", time.perf_counter() - t0)
 
         upscaled_beats = [prepared_still(path) for path in beat_paths]
@@ -5088,7 +5200,8 @@ class PipelineCoordinator:
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),
                                                                fit_note(fit_report), hold_note(held, reserve_used, fit_report),
-                                                               graphic_repair.withdrawal_note(run_dir)) if n)
+                                                               graphic_repair.withdrawal_note(run_dir),
+                                                               graphic_repair.exclusion_note(run_dir)) if n)
             payload["picture_hold"] = {**held, "reserve_used": reserve_used}
             if hold_note(held, reserve_used) and not short_noted:  # for the audit ledger, once per run
                 short_noted = True
@@ -5327,6 +5440,17 @@ class PipelineCoordinator:
             # one of our graphics goes to the re-plan like a photo's; the planner locks a graphic to the beat that names
             # it, so the re-plan may leave that span as it was (then D-16b withdraws a graphic with a major finding).
             repair_spans = graphic_repair.flags(beat_images.picture_findings(fix_qa), planned, durations)
+            # r4 fixes C: a landmark the check found misdrawn or mislabelled on the scale graphic is not drawn again
+            # for this run; the graphic is drawn in place against the next that fits (its bytes change, so the span
+            # does). The payload's scale_fact records the exclusion; every reader of its reference honours it.
+            relandmarked = graphic_repair.exclude_misread_landmarks(
+                repair_spans, payload, lambda: self._redraw_scale(payload, topic, run_dir, hero_img, art, words))
+            if relandmarked:
+                graphic_repair.record_exclusions(run_dir, payload, relandmarked)
+                payload["self_healing_actions"][-1]["landmark_excluded"] = relandmarked
+                log.info("Scale graphic landmark: %s.", "; ".join(
+                    f"{r['excluded']} excluded, " + (f"drawn against {r['drawn']}" if r.get("drawn") else
+                                                     f"kept ({r['kept']})") for r in relandmarked))
             repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)
             # Beats whose picture doesn't show what is said get their own Commons search when the first

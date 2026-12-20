@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -320,4 +321,192 @@ def withdrawal_note(run_dir: Path | str) -> str:
         lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: the video check "
                      f"found {_quoted(r.get('finding') or '')} The beat shows its {r.get('shown') or 'photo'} "
                      f"instead; a Regenerate offers the {name.lower()} again.")
+    return "\n".join(lines)
+
+
+# r4 fixes C: a misread landmark on the scale graphic is drawn no more ------------------------------------------------
+# Production 2026-12-19 (run_singing_colossi_of_memnon_1797694835): the video check found beat 3's scale graphic
+# "labels the comparison figure as 'Mount Rushmore Head 60 FEET' while displaying a stylized Moai head". The landmark
+# is chosen from the height alone, so the re-plan drew the same head, the repair stopped ("the next plan showed the
+# same graphic") and the run stayed blocked. A finding on the scale graphic that names the landmark it draws now
+# excludes that landmark for the run (reference_facts.EXCLUDED in the payload's scale_fact, which every reader of the
+# fact's reference honours) and the graphic is drawn again with the next landmark that fits, or the person.
+LANDMARK_WORDS = {"liberty": ("statue of liberty", "liberty"), "elizabeth": ("elizabeth tower", "big ben"),
+                  "pyramid": ("great pyramid", "pyramid"), "rushmore": ("mount rushmore", "rushmore", "washington"),
+                  "person": ("person", "man", "human", "adult", "figure of a")}
+# Review F4: a finding acts only where it says the drawing reads as something else or carries the wrong label, never
+# on a cut-off, a placement or a narration mismatch ("The graphic compares the mine's depth to the Great Pyramid's
+# height, but the narration discusses ...", Wieliczka beat 6, dev run 1792974672)
+# Review G4: only cues that say what the drawing reads as; weak words ("stylized", "generic", "incorrect", "rather
+# than", "does not show") are not cues, and a "labelled as" counts only when a landmark's name follows it (LABEL_CUE)
+MISREAD_CUES = re.compile(
+    r"\b(looks? (?:more )?like|resembl\w*|reads? as|read as|instead of|mislabel\w*"
+    r"|(?:does not|doesn't|do not|not) (?:look|read|resemble|depict|recogni[sz]e)\w*|not recogni[sz]able"
+    r"|(?:while|but) (?:display|show|depict|draw)\w*|unrecogni[sz]able|not the landmark|moai|mannequin|idol)\b")
+LABEL_CUE = re.compile(r"\b(labell?ed as|labels? (?:\w+ ){0,3}as)\b")
+CUE_REACH = 60          # characters either side of a cue that its landmark (or the comparison drawing) is named in
+SCALE_WORDS = re.compile(r"\b(comparison|reference|landmark|scale)\s+(figure|drawing|object|landmark|silhouette|head"
+                         r"|illustration|image)s?\b")
+
+
+def _spelled(word: str, token: str) -> bool:
+    """`token` is `word`, its plural or possessive, or a near miss of a word of 6 letters or more (one letter added,
+    dropped or changed: "Rushmoore")."""
+    for end in ("'s", "es", "s"):
+        if token.endswith(end) and token[: -len(end)] == word:
+            return True
+    if token == word:
+        return True
+    if len(word) < 6 or abs(len(word) - len(token)) > 1:
+        return False
+    if len(word) == len(token):
+        return sum(a != b for a, b in zip(word, token, strict=True)) <= 1
+    short, long_ = sorted((word, token), key=len)
+    return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+
+
+def names_landmark(text: str, names: Sequence[str]) -> bool:
+    """Whether `text` names one of `names` (each a word or a phrase, matched in order as words: "big ben"), allowing
+    hyphenated forms ("Rushmore-style"), plurals, possessives and near-miss spellings."""
+    tokens = re.findall(r"[a-z]+(?:'s)?", str(text or "").lower().replace("-", " "))
+    for name in names:
+        parts = name.split()
+        for i in range(len(tokens) - len(parts) + 1):
+            if all(_spelled(w, t) for w, t in zip(parts, tokens[i:i + len(parts)], strict=True)):
+                return True
+    return False
+
+
+def misread_finding(finding: str, severity: str, names: Sequence[str]) -> bool:
+    """A major or critical finding that says the scale graphic's comparison drawing reads as something other than its
+    label: a cue (MISREAD_CUES; LABEL_CUE only when that landmark's name follows it) with that landmark named
+    (names_landmark) or the comparison drawing itself (SCALE_WORDS) within CUE_REACH of it, in the same sentence or
+    clause (review G4: a cue in one clause and the landmark in another is not a misread)."""
+    if str(severity or "").lower() not in ("major", "critical"):
+        return False
+    for clause in re.split(r"[.;!?:]\s|[.;!?]$", str(finding or "").lower()):
+        for cue in MISREAD_CUES.finditer(clause):
+            near = clause[max(0, cue.start() - CUE_REACH):cue.end() + CUE_REACH]
+            if names_landmark(near, names) or SCALE_WORDS.search(near):
+                return True
+        if any(names_landmark(clause[cue.end():cue.end() + CUE_REACH], names) for cue in LABEL_CUE.finditer(clause)):
+            return True
+    return False
+
+
+def misread_landmarks(found: Sequence[Flag], scale_fact: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The flagged spans on the scale graphic whose finding says its landmark reads as something else
+    (misread_finding): [{"beat", "id", "label", "finding"}], one per landmark; [] when none does or the fact draws no
+    landmark."""
+    from .graphics import _landmark_kind
+    from .reference_facts import selected_reference
+    ref = selected_reference(scale_fact) if scale_fact else None
+    if not ref:
+        return []
+    names = LANDMARK_WORDS.get(_landmark_kind(ref["label"]), ())
+    for fl in found:
+        if fl.graphic == "scale" and misread_finding(fl.finding, fl.severity, names):
+            return [{"beat": fl.beat, "id": ref["id"], "label": ref["label"], "finding": fl.finding.strip()}]
+    return []
+
+
+def exclude_misread_landmarks(found: Sequence[Flag], payload: dict[str, Any],
+                              redraw: Any) -> list[dict[str, Any]]:
+    """exclude_landmarks for the landmarks the findings `found` say are misread (misread_landmarks)."""
+    fact = payload.get("scale_fact")
+    return exclude_landmarks(misread_landmarks(found, fact if isinstance(fact, dict) else None), payload, redraw)
+
+
+def exclude_landmarks(misses: Sequence[dict[str, Any]], payload: dict[str, Any],
+                      redraw: Any) -> list[dict[str, Any]]:
+    """Excludes, for this run, the landmark a finding says the scale graphic misdraws or mislabels (misread_landmarks)
+    and draws the graphic again in place (`redraw()`: the drawn files, make_all(only={"scale"})), so the repair's next
+    plan shows a changed span. Kept as it was, and said why, when no other landmark fits the subject (the D-16 stop
+    and D-16b withdrawal then go on as before) or the new drawing fails. Returns the payload's self-healing rows:
+    {"beat", "id", "label", "excluded", "finding", "drawn": the new landmark, or "kept": why not}."""
+    from .reference_facts import EXCLUDED, excluded, selected_reference
+    rows: list[dict[str, Any]] = []
+    fact = payload.get("scale_fact")
+    if not isinstance(fact, dict):
+        return rows
+    for miss in misses:
+        before = sorted(excluded(fact))
+        fact[EXCLUDED] = sorted(set(before) | {miss["id"]})
+        row = {"beat": miss["beat"], "id": miss["id"], "label": miss["label"], "excluded": miss["label"],
+               "finding": miss["finding"]}
+        now = selected_reference(fact)
+        made = redraw() if now else []
+        if now and made:
+            row["drawn"] = now["label"]
+        else:
+            if before:
+                fact[EXCLUDED] = before
+            else:
+                fact.pop(EXCLUDED, None)
+            row["kept"] = ("no other landmark fits the subject" if not now
+                           else f"the drawing against {now['label']} failed")
+        rows.append(row)
+    return rows
+
+
+# Review F3: the exclusion outlives the run's script (a Re-render resumes from verified_script.json, written before
+# it; a Regenerate keeps the previous run's script): kept in the run folder, as D-16b keeps its withdrawals, and put
+# back on the payload's scale fact by graphics.make_all (Re-render) and by a kept script (Regenerate)
+EXCLUSIONS_FILE = "scale_exclusions.json"
+
+
+def _fact_key(fact: Any) -> list[Any]:
+    return [fact.get("value"), fact.get("unit")] if isinstance(fact, dict) else []
+
+
+def recorded_exclusions(run_dir: Path | str) -> list[dict[str, Any]]:
+    """The run's recorded landmark exclusions (rows of EXCLUSIONS_FILE); [] when none or unreadable."""
+    try:
+        rows = json.loads((Path(run_dir) / EXCLUSIONS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [r for r in rows if isinstance(r, dict) and r.get("id")] if isinstance(rows, list) else []
+
+
+def record_exclusions(run_dir: Path | str, payload: dict[str, Any], rows: Sequence[dict[str, Any]]) -> None:
+    """Keeps `rows` (exclude_landmarks' rows, with the excluded reference's id) in the run folder, with the scale
+    fact they apply to, after any earlier ones."""
+    fact = payload.get("scale_fact")
+    new = [{**r, "fact": _fact_key(fact)} for r in rows if r.get("id")]
+    if not new:
+        return
+    path = Path(run_dir) / EXCLUSIONS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(recorded_exclusions(run_dir) + new, indent=1, ensure_ascii=False), encoding="utf-8",
+                    newline="\n")
+
+
+def restore_exclusions(payload: dict[str, Any], run_dir: Path | str | None) -> list[str]:
+    """Puts the landmarks the run folder's record excluded (a drawn swap, for this scale fact) back on the payload's
+    scale fact; returns the ids now excluded that were not before."""
+    from .reference_facts import EXCLUDED, excluded
+    fact = payload.get("scale_fact")
+    if run_dir is None or not isinstance(fact, dict):
+        return []
+    ids = {str(r["id"]) for r in recorded_exclusions(run_dir) if r.get("drawn") and r.get("fact") == _fact_key(fact)}
+    added = sorted(ids - excluded(fact))
+    if added:
+        fact[EXCLUDED] = sorted(excluded(fact) | ids)
+    return added
+
+
+def exclusion_note(run_dir: Path | str) -> str:
+    """The review card's line for each comparison the run changed or kept after the video check found it misread, in
+    plain words (review F8): the landmark, what took its place or why it stayed, and what the check said."""
+    lines = []
+    for r in recorded_exclusions(run_dir):
+        was = re.sub(r"\s*\([^)]*\)", "", str(r.get("label") or "the comparison")).strip()
+        why = _quoted(r.get("finding") or "")
+        if r.get("drawn"):
+            now = re.sub(r"\s*\([^)]*\)", "", str(r["drawn"])).strip()
+            lines.append(f"📏 Scale comparison changed: {now} replaces {was}, which the video check found did not "
+                         f"read as itself: {why}")
+        else:
+            lines.append(f"📏 Scale comparison kept: the video check found {was} did not read as itself ({why}), "
+                         f"but {r.get('kept') or 'no other comparison fits'}.")
     return "\n".join(lines)

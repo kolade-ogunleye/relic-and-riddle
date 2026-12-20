@@ -1,0 +1,135 @@
+{
+ "photos_present": "306/306",
+ "before": {
+  "faces_blurred": "320/336",
+  "non_faces_blurred": "436/900",
+  "borobudur": {
+   "assets/borobudur/01_commons.jpg": {
+    "face": "0/0",
+    "not": "17/18"
+   },
+   "assets/borobudur/03_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/05_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/06_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/07_commons.jpg": {
+    "face": "2/2",
+    "not": "0/0"
+   },
+   "assets/borobudur/10_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/12_commons.png": {
+    "face": "1/3",
+    "not": "0/2"
+   },
+   "assets/borobudur/14_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/15_commons.jpg": {
+    "face": "0/0",
+    "not": "7/9"
+   },
+   "assets/borobudur/19_commons.png": {
+    "face": "11/11",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat02_3.jpg": {
+    "face": "1/1",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat04_2.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_1.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_2.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_3.jpg": {
+    "face": "0/0",
+    "not": "2/3"
+   }
+  }
+ },
+ "after": {
+  "faces_blurred": "320/336",
+  "non_faces_blurred": "354/900",
+  "borobudur": {
+   "assets/borobudur/01_commons.jpg": {
+    "face": "0/0",
+    "not": "10/18"
+   },
+   "assets/borobudur/03_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/05_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/06_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/07_commons.jpg": {
+    "face": "2/2",
+    "not": "0/0"
+   },
+   "assets/borobudur/10_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/12_commons.png": {
+    "face": "1/3",
+    "not": "0/2"
+   },
+   "assets/borobudur/14_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/15_commons.jpg": {
+    "face": "0/0",
+    "not": "6/9"
+   },
+   "assets/borobudur/19_commons.png": {
+    "face": "11/11",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat02_3.jpg": {
+    "face": "1/1",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat04_2.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_1.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_2.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_3.jpg": {
+    "face": "0/0",
+    "not": "2/3"
+   }
+  }
+ }
+}

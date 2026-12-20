@@ -1,0 +1,110 @@
+"""rc85: the local face check blurs a YuNet box only when YuNet finds the face again on a second look (the box and
+its surroundings looked at again at two sizes, each also mirrored). Production Borobudur run 57 blurred tree foliage
+in a misty jungle photo: YuNet scored the leaves 0.73 and the second look 0.15. On the labelled development candidates
+no face scored under 0.29 on the second look (docs/reviews/rc85-quality/face-found-again)."""
+import cv2
+import numpy as np
+import pytest
+
+from src import privacy
+
+BOX = (300, 300, 60, 70)
+
+
+class _Looks:
+    """Stands in for the second-look YuNet: records each look, and proposes a face at the middle of the look, the
+    candidate's size, with `score` (or nothing when score is None)."""
+
+    def __init__(self, score):
+        self.score, self.sizes = score, []
+
+    def detect(self, img):
+        h, w = img.shape[:2]
+        self.sizes.append((w, h))
+        if self.score is None:
+            return 1, None
+        b = w / 3.0   # the look is the box plus one box size each way
+        return 1, np.array([[w / 2 - b / 2, h / 2 - b / 2, b, b * 1.15] + [0.0] * 10 + [self.score]], np.float32)
+
+
+@pytest.fixture
+def local(monkeypatch):
+    monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD", False)
+    monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD_AMBIGUOUS", False)
+
+
+def _texture():
+    rng = np.random.default_rng(3)
+    leaves = cv2.GaussianBlur(rng.normal(0, 1, (800, 800)).astype(np.float32), (0, 0), 2.5)
+    g = np.clip(70 + 30 * leaves / leaves.std(), 0, 255)
+    return np.dstack([g * 0.7, g, g * 0.75]).astype(np.uint8)   # dark green foliage
+
+
+def test_a_box_not_found_again_is_not_blurred(monkeypatch, local):
+    looks = _Looks(None)
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: looks)
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is False
+    # Four looks: the box 64 and 112 px wide, each also mirrored.
+    region_w = BOX[2] + 2 * max(BOX[2], BOX[3])
+    widths = [round(region_w * 64 / BOX[2]), round(region_w * 112 / BOX[2])]
+    assert sorted(w for w, _ in looks.sizes) == sorted(2 * widths)
+
+
+def test_a_weak_second_look_is_not_a_face(monkeypatch, local):
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Looks(0.15))   # the production foliage's best look
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is False
+
+
+def test_a_face_found_again_is_blurred(monkeypatch, local):
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Looks(privacy.REFIND_MIN_SCORE))
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is True
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Looks(0.29))   # the lowest real face measured
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is True
+
+
+def test_a_face_found_elsewhere_in_the_look_does_not_count(monkeypatch, local):
+    class _Corner(_Looks):
+        def detect(self, img):
+            return 1, np.array([[0, 0, img.shape[1] / 3, img.shape[0] / 3] + [0.0] * 10 + [0.95]], np.float32)
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Corner(0.95))
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is False
+
+
+def test_without_the_second_look_the_box_is_blurred(monkeypatch, local):
+    # Fail closed: a detector that cannot run is not a "no".
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: None)
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is True
+
+    class _Broken:
+        def detect(self, img):
+            raise cv2.error("broken")
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Broken())
+    assert privacy._local_verdict(_texture(), BOX, 0.73) is True
+
+
+def test_detect_human_faces_drops_foliage_and_keeps_a_face(monkeypatch, local):
+    class _FirstPass:
+        def detect(self, img):
+            return 1, np.array([list(BOX) + [0.0] * 10 + [0.73]], np.float32)
+    monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _FirstPass())
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Looks(0.15))
+    assert privacy.detect_human_faces(_texture()) == []
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: _Looks(0.86))   # a real face's median second look
+    assert privacy.detect_human_faces(_texture()) == [BOX]
+
+
+def test_the_cascade_box_is_not_second_looked(monkeypatch, local):
+    # A cascade box is proposed only when YuNet cannot run; the second look needs YuNet too, so it is kept.
+    monkeypatch.setattr(privacy, "_get_refinder", lambda w, h: pytest.fail("no second look for a cascade box"))
+    assert privacy._local_verdict(_texture(), BOX, None) is True
+
+
+def test_blurred_copies_made_before_the_second_look_are_not_reused():
+    # The cache key carries the algorithm version: the foliage copy cached by rc84 must be made again.
+    assert privacy.ALGORITHM_VERSION != "v9_verified_soft"
+
+
+@pytest.mark.skipif(not privacy.MODEL_PATH.exists(), reason="the YuNet model (tools/yunet.onnx) is not here")
+def test_the_real_second_look_does_not_find_a_face_in_plain_foliage(local):
+    found = privacy._found_again(_texture(), BOX)
+    assert found is not None and found < privacy.REFIND_MIN_SCORE

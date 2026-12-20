@@ -10,7 +10,8 @@ using the project's documented documentary privacy policy.
 Uses a 2-stage verification architecture:
 1. Candidate Detection: OpenCV's deep-learning neural face detector (YuNet ONNX).
 2. Verification, on this machine by default (FACE_VERIFY_CLOUD=false): YuNet's own score, the face's size in
-   the photo and a printed-letter check decide (_local_verdict); skin tone is not used, colour or monochrome.
+   the photo, a printed-letter check and a second look (_found_again) decide (_local_verdict); skin tone is not
+   used, colour or monochrome.
    With FACE_VERIFY_CLOUD=true, Gemini (billed key) also proposes faces and Gemini or Claude vision tells
    living people from statues, carvings and artwork. No photo or crop leaves the machine with it off, except
    (FACE_VERIFY_CLOUD_AMBIGUOUS=true, billed key on Google's paid tier) the crops of faces the local check keeps in an
@@ -124,7 +125,7 @@ def _get_cascade() -> cv2.CascadeClassifier:
 
 # The detector and blur that made a cached copy are part of its key: a copy keyed by path and mtime alone
 # outlived every later fix (dev Roman photo 19 kept its grey ellipses, audit 2026-10-28).
-ALGORITHM_VERSION = "v9_verified_soft"
+ALGORITHM_VERSION = "v10_found_again"  # v10: a box YuNet does not find again is not blurred (rc85)
 
 
 def _cache_path(path: Path) -> Path:
@@ -356,9 +357,73 @@ def _printed_letter(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
     return two_tone >= INK_MIN_TWO_TONE
 
 
+# Found again (rc85): a box YuNet proposes on a texture is not found again when the same spot is looked at once more
+# at another size or mirrored; a face is. Production Borobudur run 57 blurred tree foliage in a misty jungle photo
+# (YuNet 0.73, best of the four looks 0.15). On the labelled development candidates (docs/reviews/rc85-quality/
+# face-found-again) no face scored under 0.29 (0 of 320 lost) and 81 of 436 kept non-faces scored under 0.20.
+REFIND_WIDTHS = (64, 112)     # the box's width in px in each look: about a portrait face, and a close-up one
+REFIND_MIN_SCORE = 0.20       # YuNet's best score over the four looks (two widths, each also mirrored)
+
+
+def _get_refinder(w: int, h: int) -> cv2.FaceDetectorYN | None:
+    """A YuNet with a low floor for the second look, or None when the model cannot run (the box is then kept)."""
+    if not MODEL_PATH.exists():
+        return None
+    try:
+        detector = getattr(_DETECTORS, "refind", None)
+        if detector is None:
+            detector = _DETECTORS.refind = cv2.FaceDetectorYN.create(str(MODEL_PATH), "", (w, h),
+                                                                     score_threshold=0.05, nms_threshold=0.3, top_k=50)
+        else:
+            detector.setInputSize((w, h))
+        return detector
+    except Exception as e:  # noqa: BLE001 - an unverified box is blurred
+        log.warning("Could not initialize the second-look face detector (%s); boxes are kept unverified.", e)
+        return None
+
+
+def _found_again(img: np.ndarray, box: tuple[int, int, int, int]) -> float | None:
+    """YuNet's best score for a face at the same spot when the box and its surroundings (one box size each way)
+    are looked at again with the box REFIND_WIDTHS px wide, each also mirrored; 0.0 when no look finds it there.
+    A face counts when its box holds the candidate's centre and is half to twice its width. None when the
+    detector cannot run (the caller keeps the box: fail closed)."""
+    H, W = img.shape[:2]
+    x, y, w, h = box
+    m = max(w, h)
+    X1, Y1, X2, Y2 = max(0, x - m), max(0, y - m), min(W, x + w + m), min(H, y + h + m)
+    region = img[Y1:Y2, X1:X2]
+    if region.size == 0 or w <= 0:
+        return None
+    best = 0.0
+    for width in REFIND_WIDTHS:
+        s = width / float(w)
+        crop = cv2.resize(region, (max(8, round(region.shape[1] * s)), max(8, round(region.shape[0] * s))),
+                          interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+        for mirrored in (False, True):
+            cx, cy = (x + w / 2 - X1) * s, (y + h / 2 - Y1) * s
+            look = cv2.flip(crop, 1) if mirrored else crop
+            if mirrored:
+                cx = look.shape[1] - cx
+            with _DETECTOR_LOCK:
+                detector = _get_refinder(look.shape[1], look.shape[0])
+                if detector is None:
+                    return None
+                try:
+                    _, faces = detector.detect(look)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Second-look face detection error (%s); the box is kept.", e)
+                    return None
+            for f in faces if faces is not None else ():
+                fx, fy, fw, fh = map(float, f[:4])
+                if fx <= cx <= fx + fw and fy <= cy <= fy + fh and 0.5 < fw / (w * s) < 2.0:
+                    best = max(best, float(f[-1]))
+    return best
+
+
 def _local_verdict(img: np.ndarray, box: tuple[int, int, int, int], score: float | None) -> bool:
     """Whether a candidate is blurred when verification stays on this machine. `score` is YuNet's; None for a
-    cascade box, which is proposed only when YuNet could not run: it is then the only detector and is kept."""
+    cascade box, which is proposed only when YuNet could not run: it is then the only detector and is kept.
+    A YuNet box is blurred only when YuNet finds it again on a second look (_found_again), or cannot look."""
     if score is None:
         return True
     H, W = img.shape[:2]
@@ -367,7 +432,10 @@ def _local_verdict(img: np.ndarray, box: tuple[int, int, int, int], score: float
         return False
     if share >= LOCAL_LARGE_SHARE and score < LOCAL_LARGE_MIN_SCORE:
         return False
-    return not _printed_letter(img, box)
+    if _printed_letter(img, box):
+        return False
+    again = _found_again(img, box)
+    return again is None or again >= REFIND_MIN_SCORE
 
 
 AMBIGUOUS_TASK = "privacy:ambiguous-face"  # llm_usage task of every crop sent by _ambiguous_cloud_verdict

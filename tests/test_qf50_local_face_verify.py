@@ -9,10 +9,19 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
 from src import audience, config, privacy
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _second_look_finds_it(monkeypatch):
+    # The second look (privacy._found_again, rc85) runs the real YuNet model, which is not in the repository: these
+    # cases stand in a stub YuNet for the first pass, so the second one finds what it proposed. The second look is
+    # covered by tests/test_rc85_face_found_again.py.
+    monkeypatch.setattr(privacy, "_found_again", lambda img, box: 1.0)
 STORES = ("audit_log", "audience_", "cache/privacy", "assets/")
 FACE = (160, 145, 80, 110)
 

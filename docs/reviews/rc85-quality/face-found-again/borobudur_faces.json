@@ -1,0 +1,700 @@
+{
+ "about": "YuNet's candidates on the Borobudur development photos (assets/borobudur and the rc84 dev run's beat images), each labelled by viewing its crop: face = a photographed person, not = carving, statue, foliage, stone.",
+ "photos": [
+  {
+   "photo": "assets/borobudur/01_commons.jpg",
+   "sha256_16": "808f8f90f5c206f5",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      766,
+      4386,
+      210,
+      273
+     ],
+     "score": 0.817,
+     "label": "not"
+    },
+    {
+     "box": [
+      434,
+      3590,
+      198,
+      252
+     ],
+     "score": 0.814,
+     "label": "not"
+    },
+    {
+     "box": [
+      403,
+      4319,
+      246,
+      338
+     ],
+     "score": 0.806,
+     "label": "not"
+    },
+    {
+     "box": [
+      691,
+      3616,
+      170,
+      231
+     ],
+     "score": 0.787,
+     "label": "not"
+    },
+    {
+     "box": [
+      1721,
+      3605,
+      193,
+      244
+     ],
+     "score": 0.785,
+     "label": "not"
+    },
+    {
+     "box": [
+      5906,
+      3376,
+      570,
+      594
+     ],
+     "score": 0.697,
+     "label": "not"
+    },
+    {
+     "box": [
+      3954,
+      714,
+      271,
+      373
+     ],
+     "score": 0.667,
+     "label": "not"
+    },
+    {
+     "box": [
+      101,
+      715,
+      518,
+      533
+     ],
+     "score": 0.665,
+     "label": "not"
+    },
+    {
+     "box": [
+      7517,
+      658,
+      415,
+      466
+     ],
+     "score": 0.65,
+     "label": "not"
+    },
+    {
+     "box": [
+      6935,
+      88,
+      543,
+      585
+     ],
+     "score": 0.63,
+     "label": "not"
+    },
+    {
+     "box": [
+      5293,
+      2803,
+      141,
+      164
+     ],
+     "score": 0.627,
+     "label": "not"
+    },
+    {
+     "box": [
+      90,
+      2787,
+      57,
+      75
+     ],
+     "score": 0.615,
+     "label": "not"
+    },
+    {
+     "box": [
+      5455,
+      4289,
+      299,
+      385
+     ],
+     "score": 0.613,
+     "label": "not"
+    },
+    {
+     "box": [
+      496,
+      1513,
+      189,
+      243
+     ],
+     "score": 0.612,
+     "label": "not"
+    },
+    {
+     "box": [
+      5553,
+      282,
+      434,
+      506
+     ],
+     "score": 0.588,
+     "label": "not"
+    },
+    {
+     "box": [
+      2060,
+      4484,
+      41,
+      57
+     ],
+     "score": 0.584,
+     "label": "not"
+    },
+    {
+     "box": [
+      1502,
+      768,
+      463,
+      554
+     ],
+     "score": 0.583,
+     "label": "not"
+    },
+    {
+     "box": [
+      3867,
+      387,
+      553,
+      619
+     ],
+     "score": 0.575,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/03_commons.jpg",
+   "sha256_16": "aae41b7de81f8083",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      1000,
+      1847,
+      203,
+      251
+     ],
+     "score": 0.734,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/05_commons.jpg",
+   "sha256_16": "4d6007983df09ffe",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      796,
+      2561,
+      70,
+      93
+     ],
+     "score": 0.57,
+     "label": "not"
+    },
+    {
+     "box": [
+      700,
+      2945,
+      28,
+      36
+     ],
+     "score": 0.534,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/06_commons.jpg",
+   "sha256_16": "d3927f1f15a2d130",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      2452,
+      1333,
+      14,
+      17
+     ],
+     "score": 0.569,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/07_commons.jpg",
+   "sha256_16": "209f942d9216f6d4",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      5372,
+      1714,
+      62,
+      80
+     ],
+     "score": 0.913,
+     "label": "face"
+    },
+    {
+     "box": [
+      5108,
+      1704,
+      50,
+      64
+     ],
+     "score": 0.899,
+     "label": "face"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/10_commons.jpg",
+   "sha256_16": "d1c77a4cd177749b",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      1712,
+      2575,
+      148,
+      187
+     ],
+     "score": 0.506,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/12_commons.png",
+   "sha256_16": "bb1a047ae2a90248",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      2228,
+      3246,
+      501,
+      579
+     ],
+     "score": 0.624,
+     "label": "not"
+    },
+    {
+     "box": [
+      2091,
+      2378,
+      11,
+      13
+     ],
+     "score": 0.557,
+     "label": "face"
+    },
+    {
+     "box": [
+      1233,
+      2371,
+      13,
+      18
+     ],
+     "score": 0.534,
+     "label": "face"
+    },
+    {
+     "box": [
+      2566,
+      2388,
+      9,
+      11
+     ],
+     "score": 0.533,
+     "label": "face"
+    },
+    {
+     "box": [
+      830,
+      2497,
+      25,
+      37
+     ],
+     "score": 0.507,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/14_commons.jpg",
+   "sha256_16": "8ec64f709158d1d2",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      713,
+      646,
+      197,
+      198
+     ],
+     "score": 0.709,
+     "label": "not"
+    },
+    {
+     "box": [
+      823,
+      760,
+      458,
+      553
+     ],
+     "score": 0.603,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/15_commons.jpg",
+   "sha256_16": "084d5feb596eea0c",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      220,
+      924,
+      201,
+      250
+     ],
+     "score": 0.824,
+     "label": "not"
+    },
+    {
+     "box": [
+      544,
+      1722,
+      207,
+      274
+     ],
+     "score": 0.805,
+     "label": "not"
+    },
+    {
+     "box": [
+      475,
+      965,
+      150,
+      208
+     ],
+     "score": 0.784,
+     "label": "not"
+    },
+    {
+     "box": [
+      164,
+      1622,
+      264,
+      392
+     ],
+     "score": 0.749,
+     "label": "not"
+    },
+    {
+     "box": [
+      826,
+      998,
+      136,
+      188
+     ],
+     "score": 0.641,
+     "label": "not"
+    },
+    {
+     "box": [
+      1803,
+      1831,
+      41,
+      57
+     ],
+     "score": 0.641,
+     "label": "not"
+    },
+    {
+     "box": [
+      3420,
+      1270,
+      314,
+      404
+     ],
+     "score": 0.632,
+     "label": "not"
+    },
+    {
+     "box": [
+      1451,
+      932,
+      194,
+      251
+     ],
+     "score": 0.596,
+     "label": "not"
+    },
+    {
+     "box": [
+      1806,
+      1717,
+      252,
+      310
+     ],
+     "score": 0.554,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "assets/borobudur/19_commons.png",
+   "sha256_16": "3d7ab72ab8147ac5",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      2000,
+      2870,
+      60,
+      71
+     ],
+     "score": 0.916,
+     "label": "face"
+    },
+    {
+     "box": [
+      1653,
+      2727,
+      39,
+      62
+     ],
+     "score": 0.895,
+     "label": "face"
+    },
+    {
+     "box": [
+      746,
+      2699,
+      42,
+      54
+     ],
+     "score": 0.89,
+     "label": "face"
+    },
+    {
+     "box": [
+      410,
+      2896,
+      67,
+      88
+     ],
+     "score": 0.87,
+     "label": "face"
+    },
+    {
+     "box": [
+      578,
+      2740,
+      27,
+      42
+     ],
+     "score": 0.833,
+     "label": "face"
+    },
+    {
+     "box": [
+      0,
+      2923,
+      95,
+      167
+     ],
+     "score": 0.821,
+     "label": "face"
+    },
+    {
+     "box": [
+      407,
+      2696,
+      49,
+      67
+     ],
+     "score": 0.807,
+     "label": "face"
+    },
+    {
+     "box": [
+      2571,
+      2748,
+      67,
+      104
+     ],
+     "score": 0.772,
+     "label": "face"
+    },
+    {
+     "box": [
+      839,
+      2700,
+      60,
+      108
+     ],
+     "score": 0.758,
+     "label": "face"
+    },
+    {
+     "box": [
+      77,
+      2666,
+      65,
+      75
+     ],
+     "score": 0.741,
+     "label": "face"
+    },
+    {
+     "box": [
+      1277,
+      2790,
+      42,
+      50
+     ],
+     "score": 0.733,
+     "label": "face"
+    }
+   ]
+  },
+  {
+   "photo": "output/run_borobudur_1797783593/beat_images/beat02_3.jpg",
+   "sha256_16": "8b33165fd1836b03",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      2002,
+      2009,
+      108,
+      145
+     ],
+     "score": 0.865,
+     "label": "face"
+    }
+   ]
+  },
+  {
+   "photo": "output/run_borobudur_1797783593/beat_images/beat04_2.jpg",
+   "sha256_16": "06813c8e3bae0e7f",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      1677,
+      1033,
+      181,
+      314
+     ],
+     "score": 0.811,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "output/run_borobudur_1797783593/beat_images/beat06_1.jpg",
+   "sha256_16": "16187785049f6a55",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      1737,
+      909,
+      226,
+      292
+     ],
+     "score": 0.522,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "output/run_borobudur_1797783593/beat_images/beat06_2.jpg",
+   "sha256_16": "4c6a57cf27a35ba4",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      1434,
+      1371,
+      42,
+      58
+     ],
+     "score": 0.529,
+     "label": "not"
+    }
+   ]
+  },
+  {
+   "photo": "output/run_borobudur_1797783593/beat_images/beat06_3.jpg",
+   "sha256_16": "8f43ab3cbc3f2dc9",
+   "detector": "yunet",
+   "candidates": [
+    {
+     "box": [
+      2694,
+      1916,
+      49,
+      64
+     ],
+     "score": 0.698,
+     "label": "not"
+    },
+    {
+     "box": [
+      2781,
+      866,
+      374,
+      489
+     ],
+     "score": 0.681,
+     "label": "not"
+    },
+    {
+     "box": [
+      3088,
+      1543,
+      67,
+      81
+     ],
+     "score": 0.628,
+     "label": "not"
+    }
+   ]
+  }
+ ]
+}

@@ -12634,11 +12634,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 lines = []
                 for i, text in enumerate(form):
                     w_i = tracked_width(text, f_nm, 2)
-                    cx_i = min(max(lab_cx, x0 + w_i / 2), label_x1 - w_i / 2)
+                    cx_i = min(max(lab_cx, rule_x + 16 + w_i / 2), label_x1 - w_i / 2)   # right of the ruler's ticks
                     lines.append((text, plan_text(ground, (cx_i, nm_y - (len(form) - 1 - i) * step), text,
                                                   f_nm, brand.STONE_LT, "ms", track=2)))
                 if all(p.box[0] >= x0 - 2 and p.box[2] <= label_x1 + 2 and off_mask(lm0, p.box) and not any(
-                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads)
+                        LayoutConstraintSolver.boxes_intersect(p.box, q, SCALE_HEAD_AIR) for q in heads) and not any(
+                        LayoutConstraintSolver.boxes_intersect(p.box, r.box, 6) for _y, r in rulers)
                        for _t, p in lines):
                     nm_lines = lines
                     break

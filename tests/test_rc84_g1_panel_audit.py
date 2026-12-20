@@ -73,3 +73,30 @@ def test_activity_names_the_panel_taps():
     assert audit_action_name("n:5") == "Open notification"
     assert audit_action_name("pstopok:run_a") == "Cancel run"
     assert audit_action_name("nall:tok") == "Dismiss all info"
+
+
+def test_book_again_from_its_item_is_named_in_activity(tmp_path, monkeypatch):
+    """rc83's ⏭ Book again on a "Not posted" item is tapped as n:<item>:<ref> (a hash, "Notification button"); the
+    action it runs on the dashboard is audited as its own tap (_dispatch_in_dashboard -> _audit_tap), and Activity
+    names it as the Posting screen's button says it, never the pending booking's "Move a booking" alone."""
+    from src import notifications
+    from src.control import make_command_handler
+    from tests import test_r5_integration as r5
+    from tests import test_r5_approved_copy_posts as item4
+    from tests import test_ui01a_notifications_panel as ui01a
+    db, run_dir = r5.qf43.review.__wrapped__(tmp_path)
+    coordinator, reel = item4._blocked_reel(db, run_dir, monkeypatch)
+    bot, _fake = ui01a.make_bot(db, monkeypatch)
+    db.set_setting("telegram_dashboard_id", "60")
+    bot.layout.ensure()
+    item = r5._not_posted_item(db, bot, reel)
+    again = next(a for a in item["actions"] if a["text"].startswith("⏭ Book again"))
+    # ui01a.tap hands the n: tap to the panel past the poll loop's own audit (test_every_panel_tap_is_in_the_audit_log)
+    ui01a.tap(bot, f"n:{item['id']}:{notifications.action_ref(again)}", r5._handler(coordinator, db))
+    assert [r["payload"] for r in db.list_audit_logs(limit=10)] == [again["callback_data"]]
+    row = next(r for r in db.list_audit_logs(limit=10) if r["payload"] == again["callback_data"])
+    assert row["action"] == "callback_query" and row["payload"].startswith(f"movepost:{reel}:")
+    assert audit_action_name(row["payload"]) == "Next free slot / Book again"
+    activity = make_command_handler(db, lambda: None, lambda: "")("audit", "5")
+    assert "(<i>button</i>) → Next free slot / Book again <code>movepost:" in activity, activity
+

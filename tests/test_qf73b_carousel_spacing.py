@@ -1,6 +1,6 @@
 """QF-73b: carousel spacing has one source of truth (the slot loop posts the carousel plan's pick), spacing is checked
 again under the publication lock, a Post anyway reply names the slot the carousel really takes, a carousel that only
-loses to newer ones is said instead of expiring silently, a carousel's notice closes once it posts or expires, and
+loses to other carousels is said instead of expiring silently, a carousel's notice closes once it posts or expires, and
 every Needs-you sender carries its item key (UI-01g, QF-88c)."""
 import ast
 import importlib.util
@@ -178,66 +178,100 @@ def _named_day(reply):
     return re.search(r"posts at .*?(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d May", reply).group(1)
 
 
-# ------------------------------------------------------------------ 4. a carousel that only loses to newer ones
+# ------------------------------------------------------------------ 4. a carousel that only loses to other carousels
 
-def test_a_plain_carousel_losing_only_to_newer_ones_is_said_once_and_expires_with_its_reason(carousel_week, frozen,
-                                                                                         tmp_path):
-    """Plain r2's Reel posted Monday; its window has one carousel slot, Thursday. A newer plain episode (r5, Reel
-    Tuesday) takes it, newest first. Every screen says r2 waits with no slot, one Needs-you notice says why (Post
-    anyway and Let it expire), and it expires recording the newer carousel: never "after its Reel" up to a silent
-    "waited over 7 days" (QF-110: never silent)."""
-    from src import post_schedule, posting_view
+def _plain_pair(carousel_week, tmp_path, minutes):
+    """Plain r2 (Reel Monday, one carousel slot in its window: Thursday) and one more plain episode, r5, whose Reel
+    posted `minutes` after Monday's; sensitive r0 is out of the way. Alerts are recorded. Returns r5's Reel time."""
     db, monday = carousel_week.db, carousel_week.monday
     db.update_scheduled_post(qf73._carousel(db, "r0")["id"], "cancelled")
-    tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    reel_at = monday + timedelta(minutes=minutes)
+    qf73._another(db, tmp_path, "r5", "2", reel_at)
     _record_alerts(carousel_week)
+    return reel_at
+
+
+def test_a_newer_carousel_no_longer_takes_an_older_ones_only_slot(carousel_week, frozen, tmp_path):
+    """rc86. Plain r2's window has one carousel slot, Thursday; a newer plain episode (r5, Reel Tuesday) has Thursday
+    and Tuesday 14 May. The earliest deadline goes first: r2 takes Thursday and r5 Tuesday, both post and nothing is
+    said (newest first, r5 took Thursday, r2 expired with a notice and Tuesday 14 May stayed free)."""
+    from src import post_schedule, posting_view
+    db, monday = carousel_week.db, carousel_week.monday
+    tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
+    assert _plain_pair(carousel_week, tmp_path, (tuesday - monday).total_seconds() / 60) == tuesday
     qf73._passes(carousel_week, frozen, tuesday, 2)
+    plan = posting_view.carousel_plan(db)
+    assert "Thu 09 May" in posting_view._post_line(db, qf73._carousel(db, "r2"), plan)
+    assert "Tue 14 May" in posting_view._post_line(db, qf73._carousel(db, "r5"), plan)
+    assert posting_view.wont_post(db, "r2") is None and posting_view.wont_post(db, "r5") is None
+    qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 8 * 24, every=60)
+    assert carousel_week.posted == [("r2", "Thu"), ("r5", "Tue")]
+    assert carousel_week.alerts == []
+
+
+def test_a_plain_carousel_losing_only_to_an_earlier_deadline_is_said_once_and_expires_with_its_reason(carousel_week,
+                                                                                                      frozen, tmp_path):
+    """Plain r2's Reel posted Monday; its window has one carousel slot, Thursday, and so has r5's, whose Reel posted
+    half an hour earlier: r5's deadline is the earlier, so it takes Thursday. Every screen says r2 waits with no
+    slot, one Needs-you notice says why (Post anyway and Let it expire), and it expires recording the carousel that
+    took its slot, said once as it does (rc86): never "after its Reel" up to a silent "waited over 7 days" (QF-110:
+    never silent)."""
+    from src import posting_view
+    db, monday = carousel_week.db, carousel_week.monday
+    _plain_pair(carousel_week, tmp_path, -30)
+    qf73._passes(carousel_week, frozen, monday + timedelta(hours=17), 2)
     r2 = qf73._carousel(db, "r2")
     line = posting_view._post_line(db, r2, posting_view.carousel_plan(db))
     assert "waiting: no carousel slot before its deadline" in line and "after its Reel" not in line
     said = _notices_for(carousel_week, r2["id"])
     assert len(said) == 1
     text, buttons, _group = said[0]
-    assert "Carousel without a slot" in text and "newer carousel" in text and "Thu 09 May" in text
+    assert "Carousel without a slot" in text and "whose deadline is earlier" in text and "Thu 09 May" in text
+    assert qf73._named(db, "r5", text) and "then has no slot before its deadline" in text   # what Post anyway costs
     assert {b["text"] for row in buttons for b in row} == {"▶️ Post anyway", "⏹ Let it expire"}
-    assert "newer carousel" in posting_view.wont_post(db, "r2")
-    qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 8 * 24, every=60)
+    assert "whose deadline is earlier" in posting_view.wont_post(db, "r2")
+    qf73._passes(carousel_week, frozen, monday + timedelta(hours=19), 8 * 24, every=60)
     assert carousel_week.posted == [("r5", "Thu")]
     r2 = qf73._carousel(db, "r2")
     words = posting_view.status_words(db, r2)
-    assert r2["status"] == "expired" and "newer carousel" in words and "waited over 7 days" not in words
+    assert r2["status"] == "expired" and "whose deadline is earlier" in words and "waited over 7 days" not in words
+    assert r2["detail"]["reason"] == posting_view.NO_SLOT   # rc86: it was stored as sensitive-topic spacing
     assert len(_notices_for(carousel_week, r2["id"])) == 1
+    expired = [text for text, _buttons, group in carousel_week.alerts if group != "needs"]
+    assert len(expired) == 1 and "<b>Carousel expired</b>" in expired[0] and qf73._named(db, "r2", expired[0])
+    assert "whose deadline is earlier, took its carousel slot" in expired[0] and "spacing" not in expired[0]
 
 
-def test_post_anyway_on_a_carousel_losing_to_newer_ones_takes_its_slot_and_says_nothing_of_spacing(carousel_week,
-                                                                                                   frozen, tmp_path):
-    """Post anyway on r2 puts it ahead of the newer r5 at Thursday, the slot its reply names; r5 still has Tuesday 14
-    May, so nobody is left without a slot."""
-    from src import post_schedule
+def test_post_anyway_on_a_carousel_losing_to_an_earlier_deadline_takes_its_slot_and_says_nothing_of_spacing(
+        carousel_week, frozen, tmp_path):
+    """Post anyway on r2 puts it ahead of r5 at Thursday, the slot its reply names. r5 has no other slot (a carousel
+    that loses to an earlier deadline never has a spare one to give), so the reply says r5 gives it up, and r5 is
+    said once and expires for it."""
+    from src import posting_view
     db, monday = carousel_week.db, carousel_week.monday
-    db.update_scheduled_post(qf73._carousel(db, "r0")["id"], "cancelled")
-    tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
-    _record_alerts(carousel_week)
-    qf73._passes(carousel_week, frozen, tuesday, 2)
+    _plain_pair(carousel_week, tmp_path, -30)
+    qf73._passes(carousel_week, frozen, monday + timedelta(hours=17), 2)
     reply = carousel_week.post_carousel_anyway(qf73._carousel(db, "r2")["id"])
-    assert reply.done and "Thu 09 May" in reply and "gives up that slot" not in reply
+    assert reply.done and "Thu 09 May" in reply and "gives up that slot" in reply and qf73._named(db, "r5", reply)
     assert "Sensitive-topic spacing" not in reply   # nothing about spacing was set aside: it is not sensitive
-    qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 8 * 24, every=60)
-    assert carousel_week.posted == [("r2", "Thu"), ("r5", "Tue")]
+    qf73._passes(carousel_week, frozen, monday + timedelta(hours=19), 8 * 24, every=60)
+    assert carousel_week.posted == [("r2", "Thu")]
+    r5 = qf73._carousel(db, "r5")
+    assert r5["status"] == "expired" and "chose to post anyway" in posting_view.status_words(db, r5)
+    assert len(_notices_for(carousel_week, r5["id"])) == 1
 
 
 def test_post_anyway_on_a_sensitive_carousel_without_a_slot_keeps_spacing(carousel_week, frozen, tmp_path):
-    """Review 1's probe: sensitive r0 loses Thursday only to the newer plain r5, so its notice is "Carousel without a
-    slot". Post anyway puts it ahead of r5 and says spacing still applies; it does not set spacing aside. When another
-    sensitive topic's Reel then posts on Wednesday, r0 is not posted on Thursday next to it: it waits for spacing and
-    the spacing notice says so (with Post anyway, which would set spacing aside, and Let it expire)."""
+    """Review 1's probe: sensitive r0 loses Thursday only to plain r5, whose deadline is earlier (its Reel posted half
+    an hour before r0's), so its notice is "Carousel without a slot". Post anyway puts it ahead of r5 and says spacing
+    still applies; it does not set spacing aside. When another sensitive topic's Reel then posts on Wednesday, r0 is
+    not posted on Thursday next to it: it waits for spacing and the spacing notice says so (with Post anyway, which
+    would set spacing aside, and Let it expire)."""
     from src import post_schedule, posting_view
     db, monday = carousel_week.db, carousel_week.monday
     db.update_scheduled_post(qf73._carousel(db, "r2")["id"], "cancelled")
     tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    qf73._another(db, tmp_path, "r5", "2", monday - timedelta(minutes=30))
     _record_alerts(carousel_week)
     qf73._passes(carousel_week, frozen, tuesday, 2)
     r0 = qf73._carousel(db, "r0")

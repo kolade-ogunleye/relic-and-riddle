@@ -459,14 +459,16 @@ def carousel_week(sensitive_db, tmp_path, monkeypatch, request):
     day = datetime(2030, 5, 6, tzinfo=eastern).date() + timedelta(days=getattr(request, "param", 0))
     monday = post_schedule.reel_time(day) + timedelta(minutes=1)   # its Reel posted in its slot
     db = sensitive_db
-    for run in ("r2", "r0"):   # A's carousel is the newer: the daemon would pick it first
+    # A's Reel posted a second before the plain one's, so its deadline is the earlier: the daemon picks its carousel
+    # first (rc86: the earliest deadline goes first; A's was the newer booking, which went first until then)
+    for run, posted in (("r2", monday + timedelta(seconds=1)), ("r0", monday)):
         folder = tmp_path / run
         folder.mkdir()
         (folder / "slide.jpg").write_bytes(b"x")
         db.update_run(run, "published", master_video_path=folder / "m.mp4")
         reel = db.add_scheduled_post(run, "reel", monday.astimezone(UTC).isoformat(), [])
-        db.update_scheduled_post(reel, "published", detail={"posted_at": monday.astimezone(UTC).isoformat()})
-        _shown(db, run, "reel", monday)
+        db.update_scheduled_post(reel, "published", detail={"posted_at": posted.astimezone(UTC).isoformat()})
+        _shown(db, run, "reel", posted)
         db.add_scheduled_post(run, "carousel", None, [str(folder / "slide.jpg")], status="waiting")
     coord = PipelineCoordinator(db, schedule_posts=True)
     coord.posted = []
@@ -593,7 +595,12 @@ def _spaced_probe(carousel_week, other="booked"):
 
 
 def _spacing_alerts(coord):
-    return [a for a in coord.alerts if "sensitive-topic spacing" in a[0]]
+    """The notices about a spacing wait (its expiry's Info item, rc86, is counted by _expiry_notes)."""
+    return [a for a in coord.alerts if "sensitive-topic spacing" in a[0] and "Carousel expired" not in a[0]]
+
+
+def _expiry_notes(coord):
+    return [a for a in coord.alerts if "<b>Carousel expired</b>" in a[0]]
 
 
 def _buttons(buttons):
@@ -633,6 +640,8 @@ def test_a_spacing_wait_is_said_once_with_both_actions_and_expires_with_its_reas
     assert car["status"] == "expired" and car["detail"]["reason"] == "sensitive-topic spacing"
     assert [run for run, _ in carousel_week.posted].count("r0") == 0
     assert len(_spacing_alerts(carousel_week)) == 1
+    (said, _buttons_, group), = _expiry_notes(carousel_week)   # rc86: the expiry is said, once, as an Info item
+    assert group != "needs" and "Subject 0" in said and "sensitive-topic spacing left no carousel slot" in said
     episode, _ = posting_view.posting_episode(db, "r0")
     assert "expired: sensitive-topic spacing left no carousel slot before its deadline" in episode
     assert "waited over 7 days" not in episode and "cancelled with the failed slot" not in episode
@@ -787,20 +796,21 @@ def _wrong_reason(text):
 
 
 @pytest.mark.parametrize("carousel_week", [5], indirect=True)
-def test_a_spaced_slot_lost_to_a_newer_carousel_is_said_once_and_expires_for_spacing(carousel_week, frozen, tmp_path):
+def test_a_spaced_slot_lost_to_earlier_deadlines_is_said_once_and_expires_for_spacing(carousel_week, frozen, tmp_path):
     """Review 5, blocking 1: A's Reel posts Sat 11 May, sensitive B's Reel is booked Tue 14 May, so spacing refuses A
-    on Tuesday and Wednesday and allows Thursday. A newer plain episode (r3), whose Reel posts 49 h before Thursday's
-    slot, takes Thursday (newest first). The plan gives A no slot from Saturday on: one Needs-you alert says so, the
-    screens agree, and A expires recording sensitive-topic spacing, never a wrong reason."""
+    on Tuesday and Wednesday and allows Thursday. Three plain episodes whose Reels posted the day before A's have
+    the earlier deadlines and take Tuesday, Wednesday and Thursday (rc86: the earliest deadline goes first; it was
+    one newer episode that took Thursday, newest first). The plan gives A no slot from Saturday on: one Needs-you
+    alert says so, the screens agree, and A expires recording sensitive-topic spacing, never a wrong reason."""
     from src import posting_view
     from src.control import status_text
     db, saturday = carousel_week.db, carousel_week.monday
     carousel_week.alerts = []
     carousel_week._alert = lambda text, buttons=None, group=None: carousel_week.alerts.append((text, buttons, group))
     db.add_scheduled_post("r1", "reel", _evening(saturday, 3), [])
-    thursday = post_schedule_slot(saturday, 5)
-    r3_reel_at = thursday - timedelta(hours=49)
-    r3_reel = _another(db, tmp_path, "r3", "2", r3_reel_at, posted=False)
+    db.update_scheduled_post(_carousel(db, "r2")["id"], "cancelled")
+    for run, hours in (("r3", 24), ("r4", 25), ("r5", 26)):
+        _another(db, tmp_path, run, "2", saturday - timedelta(hours=hours))
     _passes(carousel_week, frozen, saturday, 2)
     car = _carousel(db, "r0")
     assert len(_needs(carousel_week)) == 1
@@ -811,18 +821,19 @@ def test_a_spaced_slot_lost_to_a_newer_carousel_is_said_once_and_expires_for_spa
     assert "waiting: sensitive-topic spacing, no spaced slot before its deadline" in line and not _wrong_reason(line)
     assert "sensitive-topic spacing" in posting_view.wont_post(db, "r0")
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
-    assert "newer carousel" in episode and "Thu 16 May" in episode and not _wrong_reason(episode)
+    assert "whose deadline is earlier" in episode and "Thu 16 May" in episode and not _wrong_reason(episode)
+    assert _named(db, "r3", episode) and "newer" not in episode
     assert "⏹ Let it expire" in _buttons(episode_buttons)
     assert "no spaced slot before its deadline" in status_text(db, None, None)
-    _passes(carousel_week, frozen, saturday + timedelta(hours=2), 12 * 24,
-            at={r3_reel_at + timedelta(minutes=1): lambda: _reel_posted(db, "r3", r3_reel, r3_reel_at)})
-    assert carousel_week.posted == [("r2", "Tue"), ("r3", "Thu")]
+    _passes(carousel_week, frozen, saturday + timedelta(hours=2), 12 * 24)
+    assert carousel_week.posted == [("r5", "Tue"), ("r4", "Wed"), ("r3", "Thu")]
     car = _carousel(db, "r0")
     assert car["status"] == "expired" and car["detail"]["reason"] == "sensitive-topic spacing"
     assert car["detail"]["spacing_why"]["slot"] and car["detail"]["spacing_why"]["kind"] == "spacing"
-    assert len(_needs(carousel_week)) == 1
+    assert len(_needs(carousel_week)) == 1 and len(_expiry_notes(carousel_week)) == 1
     words = posting_view.status_words(db, car)
-    assert words.startswith("expired: sensitive-topic spacing held it back, then a newer carousel") and "Thu" in words
+    assert words.startswith("expired: sensitive-topic spacing held it back, then the carousel of") and "Thu" in words
+    assert "whose deadline is earlier" in words
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
     assert not _wrong_reason(episode) and "rebookask:" not in str(episode_buttons)
 
@@ -857,9 +868,10 @@ def test_two_post_anyway_taps_never_lose_a_carousel_silently(carousel_week, froz
     assert "▶️ Post anyway" not in _buttons(d_buttons)   # only what can still happen
     _passes(carousel_week, frozen, monday + timedelta(hours=2), 9 * 24)
     assert carousel_week.posted == [("r0", "Thu")]
-    for run in ("r4", "r2"):
+    # rc86: each records its own reason (the plain carousel's was stored as sensitive-topic spacing too)
+    for run, reason in (("r4", "sensitive-topic spacing"), ("r2", "no carousel slot before its deadline")):
         car = _carousel(db, run)
-        assert car["status"] == "expired" and car["detail"]["reason"] == "sensitive-topic spacing", run
+        assert car["status"] == "expired" and car["detail"]["reason"] == reason, run
         assert sum(_named(db, run, text) for text, _b, _g in _needs(carousel_week)) == 1, run
         assert not _wrong_reason(posting_view.status_words(db, car))
     assert "chose to post anyway" in posting_view.status_words(db, _carousel(db, "r2"))
@@ -887,22 +899,24 @@ def test_two_carousels_posted_anyway_for_one_slot_raise_one_alert_for_the_one_le
     assert "no carousel slot before its deadline" in a_line and not _wrong_reason(a_line)
     _passes(carousel_week, frozen, monday + timedelta(hours=2), 9 * 24)
     assert ("r4", "Thu") in carousel_week.posted
-    a = _carousel(db, "r0")
-    assert a["status"] == "expired" and a["detail"]["reason"] == "sensitive-topic spacing"
+    a = _carousel(db, "r0")   # rc86: spacing was set aside for it; what it lost to is the other choice
+    assert a["status"] == "expired" and a["detail"]["reason"] == "no carousel slot before its deadline"
     assert "also chose to post anyway" in posting_view.status_words(db, a)
     assert len([t for t, _b, _g in _needs(carousel_week) if _named(db, "r0", t)]) == 1
 
 
 def test_a_plain_carousel_post_anyway_displaces_is_shown_and_said_truthfully(carousel_week, frozen, tmp_path):
-    """Review 5, blocking 2's third case: Post anyway on A over a newer plain carousel r3 ready the same Thursday. A
+    """Review 5, blocking 2's third case: Post anyway on A over a plain carousel r3 ready the same Thursday. A
     posts; Posting shows A at Thursday (not "after its Reel") and r3 without a slot (not Thursday); r3 gets one
-    Needs-you alert and expires recording why, not "it waited over 7 days"."""
+    Needs-you alert and expires recording why (rc86: no carousel slot before its deadline; it was stored as
+    sensitive-topic spacing), not "it waited over 7 days"."""
     from src import posting_view
     db, monday = _spaced_probe(carousel_week)
     _another(db, tmp_path, "r3", "2", monday)
     _passes(carousel_week, frozen, monday, 2)
     a, r3 = _carousel(db, "r0"), _carousel(db, "r3")
-    # QF-73b: the fixture's older plain r2 loses Thursday to the newer r3: said, not left to a silent expiry
+    # QF-73b: the fixture's plain r2 loses Thursday to r3 (rc86: its deadline is the earlier by a second; it was
+    # the newer): said, not left to a silent expiry
     assert sorted(_named(db, "r2", t) for t, _b, _g in _needs(carousel_week)) == [False, True]
     reply = carousel_week.post_carousel_anyway(a["id"])
     assert "Thu 09 May" in reply and _named(db, "r3", reply)
@@ -915,8 +929,8 @@ def test_a_plain_carousel_post_anyway_displaces_is_shown_and_said_truthfully(car
     _passes(carousel_week, frozen, monday + timedelta(hours=2), 9 * 24)
     assert carousel_week.posted == [("r0", "Thu")]
     r3 = _carousel(db, "r3")
-    assert r3["status"] == "expired" and r3["detail"]["reason"] == "sensitive-topic spacing"
-    # QF-73b: r2's own notice names r3 (the newer carousel taking its slot): r3's notices are those with its buttons
+    assert r3["status"] == "expired" and r3["detail"]["reason"] == "no carousel slot before its deadline"
+    # QF-73b: r2's own notice names r3 (the carousel taking its slot): r3's notices are those with its buttons
     said = [text for text, b, _g in _needs(carousel_week) if f"carexpire:{r3['id']}" in str(b)]
     assert len(said) == 1 and "chose to post anyway" in said[0]
     words = posting_view.status_words(db, r3)

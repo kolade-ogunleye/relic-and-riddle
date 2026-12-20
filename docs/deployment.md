@@ -365,8 +365,8 @@ otherwise quiet and 185 to 323 seconds under load from other jobs (the review's 
 suite 2.4 to 2.9 times faster than the VM (`docs/reviews/first-release-2026-12/INSTALL.md`, section 3), so expect
 about 4 minutes on the VM with production stopped and up to about 15 beside a production render (not yet measured
 there: read the step timings it prints in the first window). Exit status 1 is a verdict (a step failed: the release
-is refused); 3 means it could not finish here (too little free disk, its time limit, or no git it can use), which
-the deployer retries later instead of refusing the tag. In order, the first failure ending it:
+is refused); 3 means it could not finish here (too little free disk, its time limit, or, beside production, no git
+it can use), which the deployer retries later instead of refusing the tag. In order, the first failure ending it:
 
 | Step | What | Production failure it covers |
 | --- | --- | --- |
@@ -379,15 +379,28 @@ the deployer retries later instead of refusing the tag. In order, the first fail
 **git.** The pinned tests call `git` by name (the tracked-tree guard, `tests/tracked_writes.py`), and neither
 `LAB\rr-deploy$` nor `LAB\rr-pipeline$` has one on PATH: the deployer calls its own by full path, and v1.0.0-rc84
 was refused for it (20 Dec 2026: 2 failed). The check finds git itself, in this order: `git` on PATH; the
-executable `RELIC_GIT` names; the `git` of the deployer's `deploy.json` (found from `<runtime>\bin` on PATH or the
-launcher's `RELIC_*` paths, where the account may read it); MinGit in the profile that holds the application tree
-(the installer's own rule, `Find-ContentDeployerGit`). The native step prints `git <version> at <path>` and tries
-it on the checkout, and the tests step puts its folder last on PATH. From the next elevated install the deployer
-and the launcher also pass `RELIC_GIT` and that folder themselves. With no git, or one that cannot read the
-checkout as that account (not on its PATH, no access to it, or git's ownership check on a tree another account
-owns), the native step says so in one line and the check exits 3, not 1: git is the check's tool, not the
-application's, so the tag waits (15, 30, 60 minutes; paused for the operator after the sixth try beside production
-or the second in the window) and installs once the host is put right, with no new signed tag.
+executable `RELIC_GIT` names; the `git` of the deployer's `deploy.json` (found from `<runtime>\bin` first on PATH or
+the launcher's `RELIC_*` paths, where the account may read it); MinGit in the profile that holds the application
+tree (the installer's own rule, `Find-ContentDeployerGit`). The native step prints `git <version> at <path>` and
+tries it on the checkout, and the tests step puts its folder last on PATH. From the next elevated install the
+deployer and the launcher also pass `RELIC_GIT` and that folder themselves. Every git call on the tree under check
+(the native step's, the guard's, the tests') passes `-c safe.directory=<tree>` on the command line, the trust the
+deployer's own git calls declare for this repository; no other test run passes it.
+
+Which account has git is by design (least privilege): the deployer's has it (lab play 54), the pipeline account
+has none and gets none.
+- **Beside production** (`LAB\rr-deploy$`) git is required. With none, or one that cannot read the checkout, the
+  native step says so in one line and the check exits 3, not 1: git is the check's tool, not the application's, so
+  the tag waits (15, 30, 60 minutes; paused for the operator after the sixth try) and installs once the host is put
+  right, with no new signed tag. This is where the tracked-files guard runs on production.
+- **In the install window** (`LAB\rr-pipeline$`) the check goes on without it: the native step prints
+  `git: not available to this account; the tracked-files guard runs in the check beside production`, and the tests
+  step runs the pinned tests with the ones that need git skipped and listed under that reason (the two tracked-tree
+  tests of `tests/test_qf111_runtime_never_writes_tracked.py` and the release check's own tests of a real git).
+  Only the check in the window sets the marker they skip on, and it skips nothing while git is usable: where the
+  window's account has git (the elevated procedure), everything runs as beside production. A release that changes
+  requirements is not checked beside production (its check runs in the window, after the install), so for that
+  release the guard has run on CI and in the development test only.
 
 `--beside-production` leaves out the settings and the model, which are the production tree's own (the deployer's
 account is denied `.env`); the launcher's check repeats them inside the window. What the check does not run is the
@@ -464,7 +477,8 @@ why, so it is refused.
 
 **Retries.** A check that could not finish is no verdict on the release. That is a stop the launcher records in
 `Hold.json` as `"Stopped": "time"` (the check's 20-minute limit, exit 3, or the launcher's stop at 25 minutes) or
-`"Stopped": "disk"` (too little free disk, exit 3), read from the check's last line; no verdict within the
+`"Stopped": "disk"` (too little free disk, exit 3), read from the check's last line (any other exit 3 is recorded
+as `"time"` and worded as its time limit; the check's own last line in the log says which); no verdict within the
 deployer's 30 minutes; the deployer's backstop beside production; or a deployment interrupted before the release
 ran. The deployer reads the `Stopped` field first; a record from a launcher before it falls back to exit 3 and the
 25-minute wording. The tag is not refused, and it is not tried again at once: each try costs up to 20 minutes of
@@ -518,7 +532,8 @@ then push the tag. Only sign what passed the suite and the development test, and
 `python scripts/release_check.py --beside-production` run in a git worktree of that commit with git off PATH
 (every PATH folder that holds a `git.exe` removed, `RELIC_GIT` not set: what the deployer's account has; it must
 either pass, finding git by the rules of "The release check", or stop at the native step naming git, never fail a
-pinned test). To roll back, sign a
+pinned test), and the same without `--beside-production` (the window: it must pass, with the git line and the
+named skips). To roll back, sign a
 new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock; it may
 not predate the release check, which the deployer and the launcher require); for an
 emergency, the elevated procedure above with `-Rollback` still works, with the one exception named there (a

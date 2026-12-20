@@ -173,6 +173,16 @@ def typed_callback(command: str | None, args: str = "") -> str | None:
     return data if replayable(data) else None
 
 
+def answered_from(trail: Sequence[str]) -> str | None:
+    """Where ← goes from an action's answer (rc84 item 4): the newest screen of the path that is not a question
+    (an "...ask" screen asks before an action; going back to it would offer the action again), else None (🏠 alone)."""
+    for callback in reversed(list(trail or [])):
+        key = callback.partition(":")[0]
+        if replayable(callback) and not key.endswith("ask") and key != "cdash":
+            return callback
+    return None
+
+
 def came_from(trail: Sequence[str], callback: Optional[str]) -> Optional[str]:
     """Where ← goes from `callback`: the screen it was opened from when the path knows it, else its parent."""
     key = (callback or "").partition(":")[0]

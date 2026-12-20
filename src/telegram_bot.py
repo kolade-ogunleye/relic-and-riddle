@@ -7565,6 +7565,12 @@ class TelegramApprovalBot:
                         elif _ITEM_ACTION.get() is not None:   # an item's action: its answer in the dashboard
                             if _ITEM_ACTION.get()["done"] is not False:   # a refusal: the item's page says why
                                 self.show_dashboard(reply, [[DONE_BUTTON]])
+                        elif clean_chat() and msg_id and self._is_dashboard(msg_id):
+                            # rc84 item 4: an action tapped on a screen answers on that screen, as the screens do,
+                            # never as a message of its own under a panel still asking the question; ← goes back to
+                            # the screen the question was asked from
+                            self.show_navigation_panel(msg_id, reply, is_media=is_media,
+                                                       buttons=nav(self.answer_back(msg_id)))
                         else:
                             self.notify(reply, buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
                 except Exception as e:
@@ -8170,6 +8176,12 @@ class TelegramApprovalBot:
         from .telegram_ui import came_from
         trail = self._panel_trail.get(self._current_panel(message_id), []) if message_id else []
         return came_from(trail, callback)
+
+    def answer_back(self, message_id) -> str | None:
+        """Where ← goes from an action's answer drawn in this panel: the last screen of its path that only shows
+        something (telegram_ui.answered_from): the episode a Post now was asked on, never the question again."""
+        from .telegram_ui import answered_from
+        return answered_from(self._panel_trail.get(self._current_panel(message_id), []) if message_id else [])
 
     def _run_panel_command(self, handler, action, target, message_id, is_media, revision, late=False):
         if action == "fetchimages":   # the job is keyed by the topic, not by how it was named (TG-G4 review S2-2)

@@ -2146,6 +2146,36 @@ def analytics_screen(db: PipelineDatabase, args: str = "", now: Optional[datetim
 
 # Posting actions on one episode: their answer is shown on that episode's card, redrawn
 EPISODE_ACTIONS = {"retryreel", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb"}
+# rc84 item 4: the posting screen's other actions answer the same way, on the episode's card redrawn in the panel
+# (Post now, Post for real and Make a new version, confirmed on their question, came as a message of their own under
+# the question still asking; the carousel's Post anyway, Redraw and Let it expire too)
+EPISODE_ANSWERS = EPISODE_ACTIONS | {"postnow", "promote", "newversion"}
+BOOKING_ANSWERS = {"carredraw", "carspace", "carexpire"}   # named by their booking: answered on its episode's card
+
+
+def on_episode(db: PipelineDatabase, run_id: str | None, result: Any) -> Any:
+    """`result` (a handler's reply) over the episode's Posting card drawn as it is now, with 🏠: how every posting
+    action answers, in place (rc84 item 4). Whether it was done (notifications.Outcome) is kept for an item's
+    action. A reply that is already a screen, or one with no episode, is returned as it is."""
+    if not isinstance(result, str) or not run_id or not db.get_run(run_id):
+        return result
+    text, buttons = posting_episode(db, run_id)
+    answer = f"{result}\n\n{text}" if str(result).strip() else text
+    if getattr(result, "done", None) is not None:
+        from .notifications import Outcome
+        answer = Outcome(answer, done=result.done)
+    return answer, buttons + [[HOME]]
+
+
+def booking_run(db: PipelineDatabase, post_id: Any) -> str | None:
+    """The run a booking (scheduled post) belongs to, whatever its status; None for an unknown id."""
+    try:
+        wanted = int(str(post_id).strip())
+    except (TypeError, ValueError):
+        return None
+    return next((p["run_id"] for p in db.list_scheduled_posts(
+        ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
+        if p["id"] == wanted), None)
 LIST_PAGE = 5  # items on a page of a numbered list (Reviews, Review history)
 
 
@@ -3779,11 +3809,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if booking:
                 from . import notifications as notes
                 item = notes.open_item(db, f"post-failed:{booking['id']}")
-                done = getattr(reply, "done", None)
+                said = reply[0] if isinstance(reply, tuple) else reply   # on its episode's card (rc84 item 4)
+                done = getattr(said, "done", None)
                 if item and (done or (command == "retrypost" and booking.get("status") == "published")):
                     notes.close(db, item["id"], notes.HANDLED)   # done from any screen: its Needs-you item answered
                 elif item and done is False:   # refused: its item stays open, its page saying why (UI-01)
-                    notes.note(db, item["id"], " ".join(notes.plain(str(reply)).split()))
+                    notes.note(db, item["id"], " ".join(notes.plain(str(said).split("\n\n", 1)[0]).split()))
                 shown = notes.view(db)
                 if shown.get("item") and (notes.get(db, int(shown["item"])) or {}).get("state") != notes.OPEN:
                     notes.set_view(db)   # its view is gone with it: the panel's default view (the top entry)
@@ -4511,7 +4542,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: the hold's item stays open (UI-01)
                 from .notifications import Outcome
                 return Outcome("That button only works while the daemon is running.", done=False)
-            return action(args.strip())
+            return on_episode(db, booking_run(db, args.strip()), action(args.strip()))   # rc84 item 4: in place
         if command == "cprop":
             from . import topic_proposer
             from .models import TopicProposal
@@ -5133,11 +5164,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             result = action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))
-            if (command in EPISODE_ACTIONS or blocked) and isinstance(result, str):
+            if (command in EPISODE_ANSWERS or blocked) and isinstance(result, str):
                 # The result on the episode's own card, redrawn (operator, 2026-10-27: the answer came as a separate
-                # message with only Dashboard, under a card still saying "Facebook cover: not set")
-                text, buttons = posting_episode(db, run_id)
-                return f"{result}\n\n{text}", buttons + [[HOME]]
+                # message with only Dashboard, under a card still saying "Facebook cover: not set"; rc84 item 4: Post
+                # now, Post for real and Make a new version too)
+                return on_episode(db, run_id, result)
             return result
         if command == "tdone":
             cleared = 0

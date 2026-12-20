@@ -103,7 +103,9 @@ def test_a_faster_build_is_drawn_at_its_speed_and_cut_frame_for_frame(mods, monk
     assert seen == [(1.63, 3.2), (1.0, 0.0)] and graphics._CLIP_CLOCK.get() == (1.0, 0.0)
 
 
-def test_a_short_graphic_gets_the_planners_later_cut(mods, tmp_path):
+def test_a_short_graphic_keeps_the_cut_after_it_in_the_planners_replay(mods, tmp_path):
+    """rc85: fit_graphic_beats never moves the cut after a graphic (it used to move it later, into the next beat);
+    here the line before ends at the graphic's cut, so nothing moves and the shortfall is recorded "kept"."""
     bb = mods["board_beats"]
     from src import graphic_timing
     # scene 2 a graphic whose record cannot be read in its 2.6 s beat even at SPEED_MAX; the next word at 7.2 s
@@ -124,7 +126,7 @@ def test_a_short_graphic_gets_the_planners_later_cut(mods, tmp_path):
                                        graphic_timing.item("home", "A HOME COUNTRY NAME", 1.5, 2.2)])
     assert graphic_timing.short_by(clip, 2.6 - 1 / 30) > 0
     plan = bb.replan(run, 1, clip)
-    assert plan["planned_s"] == 2.6 and plan["beat_s"] > 2.6 and plan["moves"][0]["cut"] == "later"
+    assert plan["planned_s"] == 2.6 and plan["beat_s"] == 2.6 and plan["moves"][0]["cut"] == "kept"
     assert abs(plan["clip_dur"] - plan["beat_s"]) <= 1 / 30 + 1e-9
 
 

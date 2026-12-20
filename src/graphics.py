@@ -12766,11 +12766,13 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 labelled.update(("reference", SCALE_NAMED))
     if compact:   # R4-1: the axis figures yield to the landmark's words
         lm_boxes = [pl.box for n_, pl in plates if n_.startswith(("ref_label", "ref_note", "ref_name"))]
-        # review G8: a figure with its tick (drawn to shaft[0] - 3 on a depth, rule_x + 10 on a height), kept
-        # SCALE_TEXT_GAP clear of the landmark's words ("300 -" ran into "ELIZABETH TOWER": only its figure was clear)
-        tick_x1 = shaft[0] - 3 if depth else rule_x + 10
-        gone = [pl for n_, pl in plates if n_.startswith("ruler") and any(LayoutConstraintSolver.boxes_intersect(
-            (pl.box[0], pl.box[1], max(pl.box[2], tick_x1), pl.box[3]), b, SCALE_TEXT_GAP) for b in lm_boxes)]
+        # review G8: a height's figure with its tick (drawn to rule_x + 10) kept SCALE_TEXT_GAP clear of the
+        # landmark's words ("300 -" ran into "ELIZABETH TOWER": only its figure was clear); a depth's figures stand
+        # left of the shaft, under its datum, and keep the figure's own 6 px (its zero stays on the datum line)
+        def meets_words(b_: Box) -> bool:
+            box_, air = (b_, 6.0) if depth else ((b_[0], b_[1], max(b_[2], rule_x + 10), b_[3]), SCALE_TEXT_GAP)
+            return any(LayoutConstraintSolver.boxes_intersect(box_, w, air) for w in lm_boxes)
+        gone = [pl for n_, pl in plates if n_.startswith("ruler") and meets_words(pl.box)]
         for pl in gone:
             yield_axis_figure(surface_of("scale", out), pl.text, "it would stand on the landmark's label", axis_out)
         if gone:

@@ -355,9 +355,12 @@ def test_the_notice_names_only_shipped_changes_that_can_matter_here(checkout, mo
     library change added CC BY tracks production never plays. The WARNING still names every file."""
     import main
     from src import host_state, music
-    _pool(checkout, "archived_topic", "2026-10-25", "2026-11-01")     # not in play
-    _pool(checkout, "odessa_like", "2026-11-06", "2026-10-25")        # in play, the host's review is the newer
-    _pool(checkout, "queued_topic", "2026-10-25", "2026-11-01")       # in play, the release's review is the newer
+    # each release offers a photo this host's copy does not list, a change host_state.shipped_changed reports (rc82:
+    # a change in metadata alone is not reported at all, _nothing_to_take)
+    offered = [{"file": "new.jpg", "source_url": "https://commons.example/new.jpg"}]
+    _pool(checkout, "archived_topic", "2026-10-25", "2026-11-01", shipped_images=offered)   # not in play
+    _pool(checkout, "odessa_like", "2026-11-06", "2026-10-25", shipped_images=offered)      # in play, host newer
+    _pool(checkout, "queued_topic", "2026-10-25", "2026-11-01", shipped_images=offered)     # in play, release newer
     library = checkout / "data" / "music" / "library.json"
     cleared = {"file": "a.mp3", "title": "A", "reviewed": True, "cleared": True}
     _seed(library, [cleared])

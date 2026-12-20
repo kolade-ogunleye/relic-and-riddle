@@ -5228,6 +5228,9 @@ class TelegramApprovalBot:
             done = error is None and self._item_action_done(kind, target)
         reason = acting["reason"] or acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or (
             f"it failed ({type(error).__name__}). Try again, or open Details." if error is not None else "")
+        # the item's page and the panel's last line name an asset as the operator knows it, as the tap's toast does
+        # (r5 integration: a refused Book again's reason drew a host path and a photo's file name on its item)
+        reason = operator_text(reason, self._item_topic(item))
         now = notes.get(self.db, item["id"]) or item
         if acting["asked"] and error is None and now.get("state") == notes.OPEN:
             # It asked first (telegram_ui.ASKS_WHEN_TAPPED: Cancel job of a long or paid job): nothing is answered
@@ -5238,7 +5241,7 @@ class TelegramApprovalBot:
             if now.get("state") == notes.OPEN and not str(item.get("dedupe_key", "")).startswith("cond:"):
                 notes.close(self.db, item["id"], notes.HANDLED)   # a condition resolves itself
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
-            notes.set_last(self.db, item, notes.clip(notes.plain(toast), 60))
+            notes.set_last(self.db, item, notes.clip(notes.plain(operator_text(toast, self._item_topic(item))), 60))
             notes.set_view(self.db, **after)
         else:
             notes.note(self.db, item["id"], reason or "the action did not run.")
@@ -5277,6 +5280,16 @@ class TelegramApprovalBot:
         if acting is not None:
             acting["done"] = bool(done)
             acting["reason"] = "" if done else str(reason or "")
+
+    def _item_topic(self, item: dict[str, Any]):
+        """The photo set folder of the item's run, so its words name that topic's photos by their sheet numbers
+        (asset_names); None when it has no run or it cannot be read."""
+        from .asset_names import topic_dir_of
+        try:
+            run_id = item.get("run_id")
+            return topic_dir_of((self.db.get_run(run_id) or {}).get("topic_id")) if run_id else None
+        except Exception:  # noqa: BLE001 - named without the topic
+            return None
 
     @staticmethod
     def _item_asked() -> None:

@@ -40,6 +40,8 @@ from .config import (
     is_configured,
 )
 from .db import PipelineDatabase
+from .operator_jobs import failure_words, refusal_of
+from .operator_jobs import said as job_said
 from .ops import SecretMasker
 
 log = logging.getLogger(__name__)
@@ -159,6 +161,17 @@ JOB_PARENTS = {
 
 
 from .telegram_ui import screen_name  # noqa: E402
+
+
+def refusal_screen(error: BaseException, tapped: bool = False):
+    """rc86 A9: (text, buttons) for a command or a screen that raised: a refusal's own sentence, or what kind of
+    failure it was (operator_jobs.failure_words), with the way home. `tapped`: a button whose topic or photo set
+    names nothing here any more says that first."""
+    from .telegram_images import UnknownReference
+    words = html.escape(failure_words(error)[:300])
+    if tapped and isinstance(error, UnknownReference):
+        return f"🤔 That is no longer here.\n{words}", [[DONE_BUTTON]]
+    return ("🤔 " if refusal_of(error) else "⚠️ ") + words, [[DONE_BUTTON]]
 
 
 def job_parent(resource: str) -> Optional[Dict[str, str]]:
@@ -2430,13 +2443,18 @@ class TelegramApprovalBot:
                 screen = resource.partition(":")[0]
                 if screen in SCREENS and screen != "cdash" and destination[0]:
                     buttons = with_nav(buttons, self.back_for(destination[0][0], resource))
+            elif job["state"] == "failed" and job.get("refused"):
+                # rc86 A9: the work refused (its handler's own sentence): said in plain words, not as a failed job,
+                # and with no Try again (the same request is refused the same way)
+                text = f"⚠️ <b>{html.escape(title)}</b>: not done.\n{html.escape(job_said(job))}"
+                buttons = [*up, [DONE_BUTTON]]
             else:
                 text = f"{'⏹' if job['state'] == 'cancelled' else '⚠️'} <b>{html.escape(title)}</b>: {job['state']}.\nExisting approved assets and usage records are preserved."
                 buttons = [[{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
                 if job["state"] == "failed" and navigation and resource.partition(":")[0] in PANEL_ACTIONS:
                     buttons.insert(0, [{"text": "Try again", "callback_data": resource}])
-            if job.get("error_detail"):
-                text += "\n" + html.escape(job["error_detail"]) + "\nInspect /jobs before explicitly retrying."
+                if job_said(job):   # rc86 A9: what went wrong in plain words; the exception's text stays in the log
+                    text += "\n" + html.escape(job_said(job))
             delivered = self.update_navigation_target(destination[0], text, buttons)
             if not delivered and config.TELEGRAM_CLEAN_CHAT:
                 # The operator moved on while it ran: the result is an info item with a way to its screen; the
@@ -2486,8 +2504,8 @@ class TelegramApprovalBot:
                 repeats = int(job.get("count") or 1)   # the same refusal in a row is one line (N5); its latest time
                 line += (" · did not start" + (f" (×{repeats})" if repeats > 1 else "") + "\n   "
                          + e(job.get("error_detail") or ""))
-            elif job.get("error_detail"):
-                line += " — " + e(job["error_detail"][:140])
+            elif job_said(job):
+                line += " — " + e(job_said(job)[:140])
             elif job.get("delivery") in {"suppressed_or_unconfirmed", "failed"} and not job["title"].startswith("Receiving"):
                 line += "\n   ⚠️ its result was not shown: you had left that screen. Open it again."
             lines.append(line)
@@ -7536,6 +7554,13 @@ class TelegramApprovalBot:
                         self.show_dashboard()
                     return
                 if action in {'ccar', 'fetchimages', 'filmfind', 'caccounts', 'mfetch', 'cstat', 'ccov', 'cmusic', 'mreview', 'review', 'cdisc', 'cprop', 'uadd', 'tadd', 'edittext', 'mkeep', 'mdel', 'mnext', 'mreview', 'mlibrary'}:
+                    refused = self._reference_refusal(command_handler, action, target)
+                    if refused:   # rc86 A9: answered at once on the screen tapped; no job is started for it
+                        self._answer_callback(cq['id'], 'That is no longer here')
+                        text = f"🤔 That is no longer here.\n{html.escape(refused)}"
+                        if not (msg_id and self.show_navigation_panel(msg_id, text, [[DONE_BUTTON]], is_media)):
+                            self.notify(text, buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
+                        return
                     self._answer_callback(cq['id'], 'Working; you can keep using the bot')
                     revision = cq.get('_revision', self._panel_revisions.get(self._current_panel(msg_id), 0))
                     if action == 'fetchimages':
@@ -7650,19 +7675,26 @@ class TelegramApprovalBot:
                 except Exception as e:
                     if _ITEM_ACTION.get() is not None:   # an item's action: the item stays open and says why
                         log.warning('The item action %s failed: %s', action, _MASKER.mask(str(e)))
-                        self._item_outcome(False, f'it failed: {str(e)[:150]}')
+                        self._item_outcome(False, f'it failed: {failure_words(e)[:150]}')
                         return
                     self._answer_callback(cq['id'], 'Failed')
                     if action in PANEL_ACTIONS:
                         log.warning('Navigation %s failed: %s', action, _MASKER.mask(str(e)))
-                        label = {'ccov': 'Covers', 'cmusic': 'Music', 'mreview': 'music review'}.get(action, 'this screen')
-                        text = f'⚠️ Could not open {label}. Please try again.'
-                        buttons = [[{'text': 'Try again', 'callback_data': f'{action}:{target}'}], [DONE_BUTTON]]
+                        if refusal_of(e):
+                            # rc86 A9: a screen that refuses (its topic or set is gone, an empty or unknown
+                            # reference) says so with the way home; Try again would be refused the same way
+                            text, buttons = refusal_screen(e, tapped=True)
+                        else:
+                            label = {'ccov': 'Covers', 'cmusic': 'Music', 'mreview': 'music review'}.get(
+                                action, 'this screen')
+                            text = f'⚠️ Could not open {label}. Please try again.'
+                            buttons = [[{'text': 'Try again', 'callback_data': f'{action}:{target}'}], [DONE_BUTTON]]
                         if not self.show_navigation_panel(msg_id, text, buttons, is_media):
                             self.notify(text, buttons=buttons, record_alert=False, group="studio")
                     else:
+                        log.warning('The action %s failed: %s', action, _MASKER.mask(str(e)))
                         what = JOB_TITLES.get(action) or (screen_name(f"{action}:") or "That").split(" ", 1)[-1]
-                        self.notify(f'⚠️ {html.escape(what)} did not work: {html.escape(str(e)[:300])}', group="studio")
+                        self.notify(f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}', group="studio")
             return
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
@@ -7896,7 +7928,8 @@ class TelegramApprovalBot:
                         self._delete_soon(msg.get('message_id'))
             except Exception as e:
                 log.exception('Evidence upload for /issue failed')
-                self.show_dashboard(f'⚠️ Failed to process issue evidence: {html.escape(str(e)[:300])}', navigation_buttons(None), fresh=True)
+                self.show_dashboard('⚠️ The evidence for your report could not be saved. '
+                                    + html.escape(failure_words(e)[:300]), navigation_buttons(None), fresh=True)
             return
         text = (msg.get('text') or '').strip()
         reply_to = msg.get('reply_to_message')
@@ -8071,7 +8104,7 @@ class TelegramApprovalBot:
                 reply = command_handler(command, args.strip())
             except Exception as e:
                 log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
-                reply = f"⚠️ /{html.escape(command)} failed: {html.escape(str(e)[:300])}"
+                reply = refusal_screen(e)[0]
             if command == 'whytext' and reply_to and reply_to.get('message_id'):
                 self._settle_rejected_card(args.split(' ', 1)[0], reply_to['message_id'], now=True)
             if isinstance(reply, tuple):  # a refusal with buttons (an unrequeueable topic) still says why
@@ -8082,6 +8115,15 @@ class TelegramApprovalBot:
                 self.nudge(reply)
             return
         from .telegram_ui import typed_callback
+        refused = self._reference_refusal(command_handler, command, args)
+        if refused:   # rc86 A9: a mistyped topic or set number is answered at once; no job is started for it
+            target = self._typed_panel()
+            text, buttons = f"🤔 {html.escape(refused)}", [[DONE_BUTTON]]
+            if not target:
+                self.notify(text, buttons=buttons, record_alert=False, group="studio")
+            elif not self.update_navigation_target(target, text, buttons):
+                self.show_dashboard(text, buttons, fresh=True)
+            return
         target = self._typed_panel(typed_callback(command, args))
         if command in SLOW_COMMANDS:
             self.send_chat_action('typing')
@@ -8213,6 +8255,13 @@ class TelegramApprovalBot:
                 self._workers = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tg-command")
             return self._workers
 
+    @staticmethod
+    def _reference_refusal(command_handler, command: str, args: str) -> str | None:
+        """rc86 A9: why the handler would refuse `command` for the topic or photo set it names (its own check,
+        control.reference_refusal), asked before a job is started for it. None when it can go ahead."""
+        check = getattr(command_handler, "reference_refusal", None)
+        return check(command, args) if check else None
+
     def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None,
                      retry: tuple | None = None) -> None:
         """Runs a command in the panel `target` (or as a notice). `retry` (label, callback): a screen that failed in
@@ -8233,8 +8282,10 @@ class TelegramApprovalBot:
             reply = command_handler(command, args)
         except Exception as e:
             log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
-            reply = f"⚠️ /{html.escape(command)} failed: {html.escape(str(e)[:300])}"
-            if target and retry:
+            # rc86 A9: what went wrong in plain words; never the handler's own name for the command typed (/images
+            # for /photos) nor the exception's text. A refusal is not offered a Try again.
+            reply = refusal_screen(e)[0]
+            if target and retry and not refusal_of(e):
                 reply = (f"⚠️ Could not open {html.escape(retry[0])}. Try again.",
                          [[{"text": "Try again", "callback_data": retry[1]}]])
         finally:

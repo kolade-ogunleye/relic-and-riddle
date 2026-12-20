@@ -2163,8 +2163,9 @@ class ReviewPanel:
             if job.get("state") == "completed" and isinstance(result, dict):
                 self._preview_done(run_id, result)
             else:
+                from .operator_jobs import said as job_said
                 why = ("It was cancelled." if job.get("state") == "cancelled" else "It could not be drawn"
-                       + (f": {_e(job.get('error_detail'))}." if job.get("error_detail") else "."))
+                       + (f": {_e(job_said(job).rstrip('.'))}." if job_said(job) else "."))   # rc86 A9
                 self._preview_done(run_id, {"pages": [], "note": f"⚠️ {why} Tap 🖼 Preview carousel to try again."})
             return True
         try:

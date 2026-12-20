@@ -26,7 +26,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
 from . import anniversaries, config
-from .telegram_images import numbered_topic, topic_ref
+from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
 
@@ -288,10 +288,10 @@ def _topic_asset_dir(assets_dir: Path, ref: str) -> Path:
     """The direct child for a topic ID, whether its first photo has arrived or not."""
     from pathlib import PureWindowsPath
     if not ref or ref in (".", "..") or any(c in ref for c in "/\\:") or PureWindowsPath(ref).drive:
-        raise ValueError("Use a topic number or ID from /photos")
+        raise UnknownReference("Use a topic number or ID from /photos")
     candidate = assets_dir / ref
     if candidate.resolve().parent != assets_dir.resolve():
-        raise ValueError("Use a topic number or ID from /photos")
+        raise UnknownReference("Use a topic number or ID from /photos")
     return candidate
 
 
@@ -301,16 +301,16 @@ def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase
     if ref.isdecimal() or ref.startswith("t:"):
         _, topic = numbered_topic(db.list_all_topics() if db else [], ref)
         if topic is None:
-            raise ValueError("Unknown topic ID")
+            raise UnknownReference("Unknown topic ID")
         ref = topic["id"]
     elif ref.startswith("~"):
         matches = [d for d in _fetched_sets(assets_dir) if topic_ref(d.name) == ref]
         if len(matches) != 1:
-            raise ValueError("No unique fetched image set; open /photos")
+            raise UnknownReference("No unique fetched image set; open /photos")
         return matches[0]
     candidate = _topic_asset_dir(assets_dir, ref).resolve()
     if candidate != assets_dir.resolve() / ref or not host_state.exists(candidate / CREDITS_FILE):
-        raise ValueError("This topic has no fetched images; open /photos to fetch or upload")
+        raise UnknownReference("This topic has no fetched images; open /photos to fetch or upload")
     return candidate
 
 
@@ -4936,7 +4936,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     buttons + [[HOME]])
         if command in ("posts", "cposts"):
             _service_seen(db)   # UI-01g: "Back online" asked for this look
-            text, buttons = posting_panel(db, int(args) if args.strip().isdigit() else 0)
+            page = int(args) if args.strip().isdigit() else 0
+            text, buttons = posting_panel(db, page)
+            from .posting_view import posting_pages
+            pages = posting_pages(db)
+            if page >= pages:   # rc86 A9: a page past the end is said; the last page is what is shown
+                text = (f"<i>That page does not exist: Posting has {pages} page{'s' if pages != 1 else ''}. "
+                        f"This is the last one.</i>\n\n{text}")
             return text, buttons + [[HOME]]
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
@@ -5280,7 +5286,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from . import archive_film
             from .telegram_bot import safe_html_truncate
             from .telegram_images import topic_for
-            ref, *numbers = args.split()
+            ref, *numbers = args.split() or [""]   # rc86 A9: no topic named is an unknown topic, not a bad unpack
             if command == "filmundo":
                 topic = undo_topic(ref)
                 receipt = archive_film.decision_receipt(assets_dir, topic["id"], numbers[0] if numbers else "")
@@ -5692,6 +5698,23 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return trigger_run(extra=extra)
         return f"Unknown command /{html.escape(command)}. Send /help."
     original_handle = handle
+
+    def reference_refusal(command, args):
+        """rc86 A9: the sentence refusing `command` for the topic or photo set its first word names, or None. The bot
+        asks before it starts a job for the command, so a mistyped number or a button of a set that has gone is
+        answered at once: it was a "failed" job with a Try again that could not work."""
+        from .telegram_commands import normalise_command
+        from .telegram_images import topic_for
+        command, args = normalise_command(command, args)
+        ref = (args.split() or [""])[0].split("@", 1)[0]
+        try:
+            if command in ("fetchimages", "filmfind") and (ref or command == "filmfind"):
+                topic_for(db, ref, check_producing=False)
+            elif command == "review" and ref:
+                _resolve_topic_dir(ref, assets_dir, db=db)
+        except UnknownReference as refusal:
+            return str(refusal)
+        return None
     def guarded_handle(command, args):
         from .telegram_commands import normalise_command
         command, args = normalise_command(command, args)
@@ -5720,5 +5743,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return original_handle(command, args)
     # UI-01g: the review panel draws the carousel preview in itself; it asks for the pages here (never a command)
     guarded_handle.resume_kept_undos = resume_kept_undos   # called once at bot start (main.py)
+    guarded_handle.reference_refusal = reference_refusal
     guarded_handle.carousel_pages = lambda ref: carousel_preview_pages(db, ref, (run_actions or {}).get("carpreview"))
     return guarded_handle

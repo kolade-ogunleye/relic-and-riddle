@@ -34,6 +34,12 @@ def topic_callback(action, topic_id, tail=""):
     return f"{action}:{topic_ref(topic_id)}{tail}"
 
 
+class UnknownReference(ValueError):
+    """rc86 A9: a topic or photo set reference that names nothing here (a mistyped number, a button of a topic or
+    set that has gone). Its sentence is for the operator. Nothing can be done for it, so it is answered at once and
+    never as a failed job with a Try again."""
+
+
 def numbered_topic(topics, ref):
     """Resolve the database insertion serial or a stable ID, returning the displayed serial and row. A typed number
     is a row; "t:<bank ID>" names a bank ID explicitly, even a numeric one (TG-G4 review S1-1)."""
@@ -42,7 +48,7 @@ def numbered_topic(topics, ref):
     if ref.isdecimal():
         n = int(ref)
         if not 1 <= n <= len(topics):
-            raise ValueError("Unknown topic number")
+            raise UnknownReference("Unknown topic number")
         return n, topics[n - 1]
     matches = [(n, t) for n, t in enumerate(topics, 1)
                if ref == (topic_ref(t["id"]) if ref.startswith("~") else t["id"])]
@@ -65,7 +71,7 @@ def topic_id_of(db, ref):
 def topic_for(db, ref, check_producing=True):
     serial, topic = numbered_topic(db.list_all_topics(), ref)
     if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
-        raise ValueError("Unknown topic; use its number or ID from /queue")
+        raise UnknownReference("Unknown topic; use its number or ID from /queue")
     if not check_producing:
         return {**topic, "serial": serial}
     with db._conn() as conn:

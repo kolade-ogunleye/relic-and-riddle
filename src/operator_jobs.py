@@ -19,6 +19,43 @@ class JobCancelled(Exception):
     pass
 
 
+NOT_SAID = "Something went wrong inside the bot. Its log has the details."
+NO_NETWORK = "A network request did not go through. Try again in a while."
+
+
+def refusal_of(error: BaseException) -> str:
+    """rc86 A9: the sentence a handler refused with, written for the operator: the message of a ValueError raised by
+    a `raise` statement of this program's own code ("Unknown topic number"). "" for anything else: Python's own
+    errors (a bad unpack, int("x")), a library's, a decode error. Their text is for the log, never for a screen."""
+    if not isinstance(error, ValueError) or isinstance(error, UnicodeError):
+        return ""
+    import traceback
+    from pathlib import Path
+    frames = traceback.extract_tb(error.__traceback__)
+    if not frames:
+        return ""
+    try:   # this program's own code: the checkout this module is in (main.py, src, scripts)
+        own = Path(frames[-1].filename).resolve().is_relative_to(Path(__file__).resolve().parents[1])
+    except (OSError, ValueError):
+        own = False
+    words = str(error).strip()
+    return words if own and "raise" in (frames[-1].line or "").split() else ""
+
+
+def failure_words(error: BaseException) -> str:
+    """rc86 A9: what a failure says to the operator: a refusal's own sentence, else what kind of failure it was in
+    plain words. Never Python's exception text, the address of a failed request or a host's name."""
+    import requests
+    return refusal_of(error) or (
+        NO_NETWORK if isinstance(error, (requests.RequestException, ConnectionError, TimeoutError)) else NOT_SAID)
+
+
+def said(job: dict) -> str:
+    """What a failed job's record says to the operator (failure_words, kept at the failure); a record written by an
+    earlier release holds only the exception's text, which is not shown."""
+    return job.get("said") or (NOT_SAID if job.get("error_detail") else "")
+
+
 def live_job_count(connection):
     """Read-only reload guard; ambiguous process access must also block stopping."""
     from .process_state import identity
@@ -144,6 +181,8 @@ class Jobs:
                 job["error_type"] = type(exc).__name__
                 from .telegram_bot import _MASKER
                 job["error_detail"] = _MASKER.mask(str(exc))[:400]
+                job["said"] = _MASKER.mask(failure_words(exc))[:400]   # rc86 A9: what the operator is told
+                job["refused"] = bool(refusal_of(exc))
             with self.lock:
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._save(job)

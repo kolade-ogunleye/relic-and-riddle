@@ -60,7 +60,8 @@ def test_reason_deadline_is_checked_before_any_decision(db, tmp_path, monkeypatc
 
     assert tap(bot, delayed, mid, "late-choice") is None
     assert db.get_approval("first")["decision"] == "pending"
-    assert answers(wire)[-1] == "This review changed since this card was drawn, so nothing was done."
+    # rc86 A5: the step's own time ran out and nothing about the review changed, so the answer says that
+    assert answers(wire)[-1] == f"That prompt timed out, so nothing was done. Tap {verb} again."
     assert db.get_setting("decision_reason:first") is None
 
 

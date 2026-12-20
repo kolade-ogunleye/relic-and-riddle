@@ -7954,6 +7954,11 @@ class TelegramApprovalBot:
             command = 'whytext'
             args = re.search('\\[run (\\d+)\\]', reply_to['text']).group(1) + ' ' + text
             audit_payload = f'/whytext {text[:80]}'
+        elif is_auth and clean_chat() and self.review.reason_note(text, reply_to):
+            # rc86 A5: words typed, or replied to the review panel, while its reason step is open are that decision's
+            # note (they were deleted with "Type a command, or use the buttons."; a reply became an /ask question)
+            self._delete_soon(msg.get('message_id'))
+            return
         elif reply_to:
             parent_text = (reply_to.get('text') or reply_to.get('caption') or '').strip()
             run_ref = self._replied_run_key(reply_to)

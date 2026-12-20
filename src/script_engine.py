@@ -4458,6 +4458,16 @@ class ScriptEngine:
         state["package"], state["verified"] = pkg, None
         log.info("Documentary script for %s: %d acts, %d words (plan %s, %d words).", topic["id"], len(pkg.acts),
                  pkg.total_words, plan.summary(), plan.words)
+        # never padded to a length: facts told in fewer words than the floor's make no documentary (the release gate
+        # would refuse its master after the voice was paid for)
+        floor_words = math.floor(documentary_length.FLOOR_MINUTES * documentary_length.WORDS_PER_MINUTE
+                                 * DEEP_SHORT_TOLERANCE)
+        if pkg.total_words < floor_words:
+            raise ScriptUnavailableError(
+                f"Reel only: the deep sheet's facts were told in {pkg.total_words} words "
+                f"({documentary_length.clock(pkg.total_words / documentary_length.WORDS_PER_MINUTE)}), under the "
+                f"{documentary_length.clock(documentary_length.FLOOR_MINUTES)} floor ({floor_words} words); a "
+                "documentary is never padded to a length.")
         return pkg
 
     def _write_documentary(self, topic, sheet, plan, state) -> DeepDivePackage:
@@ -4759,6 +4769,7 @@ DEEP_MAX_RESTATED = 2      # facts an act may restate that an earlier act told
 DEEP_MIN_NEW_FACTS = 3     # facts each act tells first: no recap act
 DEEP_COVERAGE = 0.75       # share of the facts the plan's length needs that the outline must use
 DEEP_ACT_MIN_WORDS = 90
+DEEP_SHORT_TOLERANCE = 0.9  # a script may fall this far under the floor's words (its voice paces it), no further
 DEEP_ACT_LONG = 1.5        # an act this many times its words goes back once more (never sent back for being short)
 
 DEEP_FACT_RULES = (

@@ -209,8 +209,9 @@ class FakeWriter:
     """script_engine._structured: an outline, then each act as its listed facts ("Feature F3 is told."); `bad` act
     numbers write an untraced claim on their first attempt, `recaps` restate the first act's facts once."""
 
-    def __init__(self, outline, bad=(), recaps=()):
+    def __init__(self, outline, bad=(), recaps=(), words_per_fact=30):
         self.outline, self.bad, self.recaps = outline, set(bad), set(recaps)
+        self.words = " in plain words" * ((words_per_fact - 4) // 3)
         self.acts, self.outlines, self.retitles = [], 0, 0
 
     def __call__(self, system, prompt, schema, **kwargs):
@@ -226,7 +227,7 @@ class FakeWriter:
         attempt = sum(1 for a in self.acts if a == n) + 1
         self.acts.append(n)
         own = re.findall(r"^(F\d+): ", prompt.split("<this_act_facts>")[1].split("</this_act_facts>")[0], re.M)
-        text = " ".join(f"Feature {i} is told." for i in own)
+        text = " ".join(f"Feature {i} is told{self.words}." for i in own)
         if n in self.bad and attempt == 1:
             text += " UNTRACED claim."
         if n in self.recaps and attempt == 1:
@@ -336,6 +337,15 @@ def test_an_outline_with_a_recap_act_or_too_few_facts_is_asked_again():
     thin = _outline()
     thin.acts = [a.model_copy(update={"fact_ids": a.fact_ids[:3]}) for a in thin.acts]
     assert any("needs at least" in p for p in script_engine.outline_problems(thin, _sheet(), plan))
+
+
+def test_facts_told_in_fewer_words_than_the_floor_make_no_documentary(engine, monkeypatch):
+    writer = FakeWriter(_outline(), words_per_fact=10)        # 45 facts told in about 450 words: never padded
+    monkeypatch.setattr(script_engine, "_structured", writer)
+    engine.documentary_length(TOPIC, photos=None)
+    with pytest.raises(script_engine.ScriptUnavailableError, match="Reel only: the deep sheet's facts were told in"):
+        engine.generate_deep_dive(TOPIC)
+    assert writer.acts == [1, 2, 3, 4, 5, 6]                  # each act written once: no act is asked to be longer
 
 
 def test_a_plan_under_the_floor_writes_no_documentary(engine, monkeypatch):

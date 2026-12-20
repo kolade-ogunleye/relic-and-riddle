@@ -854,6 +854,83 @@ def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
     return runs[0] if runs else None
 
 
+BATCH_REMAINING_KEY = "produce_remaining"   # the /produce batch's episodes still to start
+BATCH_STARTED_KEY = "produce_started_at"
+BATCH_MAX_HOURS = 24  # a /produce batch is for now: one left over for days is dropped, not continued
+BATCH_ENDED_KEY = "batch-stopped"   # its panel item (a new /produce answers it: main.reserve_batch)
+
+
+def batch_expired(db) -> bool:
+    """Whether the /produce batch in the settings is older than BATCH_MAX_HOURS (or has no start recorded: a
+    batch from before 2026-10-28 is treated as expired)."""
+    try:
+        started = datetime.fromisoformat(db.get_setting(BATCH_STARTED_KEY) or "")
+    except (TypeError, ValueError, AttributeError):
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return datetime.now(UTC) - started > timedelta(hours=BATCH_MAX_HOURS)
+
+
+def batch_remaining(db) -> int:
+    """The /produce batch's episodes still to start: 0 once the batch has ended by its age (batch_expired), whatever
+    the counter still says (rc84 item 7: an expired batch kept "produce_remaining=3", and the Queue said "Batch in
+    progress · 3 more" days later)."""
+    try:
+        left = int(db.get_setting(BATCH_REMAINING_KEY) or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+    return 0 if left > 0 and batch_expired(db) else max(0, left)
+
+
+def batch_ended_notice(left: int, started_iso: str | None) -> str:
+    """What an expired batch says, once: what ended, what was not started and why, with its start in the operator's
+    zone (rc84 item 7: it said "Batch stopped … (or before this release)", read as something that had just failed)."""
+    from .local_time import show
+    began = ""
+    try:
+        began = show(datetime.fromisoformat(str(started_iso)), "%a %d %b %H:%M %Z") if started_iso else ""
+    except (TypeError, ValueError):
+        began = ""
+    since = f"it began {began}" if began else "its start was not recorded"
+    return (f"⏹ <b>Batch ended</b>: {left} episode{'s' if left != 1 else ''} not started. A /produce batch runs for "
+            f"{BATCH_MAX_HOURS} h, and {since}. Send /produce N to make more.")
+
+
+def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
+    """Ends a /produce batch older than BATCH_MAX_HOURS: its counter goes to 0, once (compare-and-set, so two
+    processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
+    Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
+    the item is written to the panel directly."""
+    raw = db.get_setting(BATCH_REMAINING_KEY)
+    try:
+        left = int(raw or 0)
+    except (TypeError, ValueError):
+        left = 0
+    if left <= 0 or not batch_expired(db):
+        return 0
+    conn_of = getattr(db, "_conn", None)
+    if conn_of is None:   # a settings stand-in
+        db.set_setting(BATCH_REMAINING_KEY, "0")
+    else:
+        with conn_of() as conn:
+            if conn.execute("UPDATE settings SET value = '0' WHERE key = ? AND value = ?",
+                            (BATCH_REMAINING_KEY, raw)).rowcount != 1:
+                return 0   # another process ended it (and said so)
+    log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
+    text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
+    try:
+        if notify is not None:
+            notify(text, group="runs", section="info", key=BATCH_ENDED_KEY, replace=True)
+        else:
+            from . import notifications as notes
+            notes.post(db, notes.INFO, BATCH_ENDED_KEY, "Batch ended", text.split(": ", 1)[1], emoji="⏹",
+                       replace=True)
+    except Exception as e:  # noqa: BLE001 - the counter is ended either way
+        log.warning("The ended batch was not said: %s", e)
+    return left
+
+
 MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the run slot (persisted)
 _MANUAL_QUEUE_LOCK = threading.Lock()
 
@@ -3364,10 +3441,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         # never exceed what is queued; a running batch says how many more will follow. Typed, not tapped: the
         # Produce 3/5/7 buttons bloated the queue (operator, 2026-10-25).
         if produce_batch is not None and len(queued) >= 2:
-            try:
-                left = int(db.get_setting("produce_remaining") or 0)
-            except (TypeError, ValueError):
-                left = 0
+            end_expired_batch(db)   # rc84 item 7: an expired batch's count is never shown as in progress
+            left = batch_remaining(db)
             if busy and left > 0:
                 lines.append(f"\n🎬 <b>Batch in progress</b> · {left} more episode(s) start after this one, each after your review decision.")
             elif not busy:

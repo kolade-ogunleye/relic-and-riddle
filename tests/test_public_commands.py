@@ -121,7 +121,7 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
     settings["produce_started_at"] = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=30)).isoformat()
     production_run(manual=True, batch=True)                              # its episode, but the batch is stale
     assert settings["produce_remaining"] == "0" and not scheduler.jobs
-    assert any("Batch stopped" in n for n in notices)                    # said, not silent (rc68 review)
+    assert any("Batch ended" in n for n in notices)                      # said, not silent (rc68 review; rc84 item 7)
     settings.pop("produce_started_at")
     assert main.batch_expired(db) is True                                # a batch from before the start was recorded
     assert any("is queued" in n for n in notices) and not any("is starting" in n for n in notices)

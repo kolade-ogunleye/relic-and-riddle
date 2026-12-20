@@ -1102,6 +1102,7 @@ def test_produce_renders_a_batch_through_the_bots_launcher(db):
     assert "send <code>/produce N</code>" in text and "tap Produce" not in text
     assert not any(b["callback_data"].startswith("produce:") for row in panel for b in row)
     db.set_setting("produce_remaining", "2")
+    db.set_setting(control.BATCH_STARTED_KEY, control.datetime.now(control.UTC).isoformat())   # a batch of today
     db.set_setting(control.RUN_STARTING_KEY, json.dumps({"topic": db.get_next_topic()["id"], "at": control.clock.time()}))
     text, panel = h("qrefresh", "")
     assert "Batch in progress</b> · 2 more" in text and not any(b["callback_data"].startswith("produce:") for row in panel for b in row)

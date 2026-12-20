@@ -57,6 +57,9 @@ from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
 from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
+# A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
+from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
@@ -8278,8 +8281,6 @@ def render_options_words(extra: list[str] | None) -> str:
     return " ".join(words)
 
 
-BATCH_STARTED_KEY = "produce_started_at"
-BATCH_MAX_HOURS = 24  # a /produce batch is for now: one left over for days is dropped, not continued
 BATCH_LIMIT = 14      # /produce takes 1 to BATCH_LIMIT episodes (control refuses any other number)
 _BATCH_LOCK = threading.Lock()   # one /produce at a time decides, reserves and launches (QF-174)
 
@@ -8325,18 +8326,6 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
                                            "in progress any more." if replaced else ""))
 
 
-def batch_expired(db) -> bool:
-    """Whether the /produce batch in the settings is older than BATCH_MAX_HOURS (or has no start recorded: a
-    batch from before 2026-10-28 is treated as expired)."""
-    try:
-        started = datetime.fromisoformat(db.get_setting(BATCH_STARTED_KEY) or "")
-    except (TypeError, ValueError, AttributeError):
-        return True
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - started > timedelta(hours=BATCH_MAX_HOURS)
-
-
 BATCH_EPISODE_KEY = "produce_episode"     # the batch's episode whose outcome moves it on (batch, run_id, topic, done)
 BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row (batch, reason, count)
 # The same failure this many times in a row is systemic: one repeat can be two topics failing one check (two short
@@ -8366,10 +8355,8 @@ def _batch_setting(db, key: str) -> dict[str, Any]:
 
 
 def _batch_remaining(db) -> int:
-    try:
-        return int(db.get_setting("produce_remaining") or 0)
-    except (TypeError, ValueError, AttributeError):
-        return 0
+    """The batch's episodes still to start; 0 once it has ended by its age (control.batch_remaining)."""
+    return batch_remaining(db)
 
 
 def note_batch_episode(db, run_id: str | None) -> None:
@@ -8534,17 +8521,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     queued (item 1, 2026-12-09: one short voiceover ended the whole batch); the batch stops on an outcome no topic gets
     past (BATCH_STOPS) and on the same failure BATCH_SAME_FAILURE_LIMIT times in a row. Each outcome counts once.
     Returns True when the next episode was queued."""
+    if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
+        return False
     remaining = _batch_remaining(db)
     if remaining <= 0 or status in BATCH_WAITS:
         return False
     if not (launched or batch_owns(db, run_id)):
-        return False
-    if batch_expired(db):
-        db.set_setting("produce_remaining", "0")
-        log.info("A /produce batch older than %d h was dropped instead of continued.", BATCH_MAX_HOURS)
-        notify(f"⏹ <b>Batch stopped</b>: it was started more than {BATCH_MAX_HOURS} h ago (or before this release), "
-               f"so its {remaining} remaining episode(s) were not started. Send /produce again to make more.",
-               group="runs")
         return False
     if run_id:
         note_batch_episode(db, run_id)

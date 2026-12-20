@@ -70,3 +70,61 @@ def test_when_every_metric_is_refused_meta_s_own_message_is_raised(graph, monkey
 
 def test_stored_rows_with_the_retired_metric_still_give_a_reach():
     assert audience.derived({"post_impressions_unique": 9}, None)["reach"] == 9.0
+
+
+# Review fix round: only a batch refused for its metrics is asked again metric by metric; any other refusal (an
+# expired token, a rate limit, a permission, an object that does not exist, a server error) fails as one request.
+EXPIRED = {"error": {"message": "Error validating access token: Session has expired on Sunday, 20-Dec-26.",
+                     "type": "OAuthException", "code": 190, "error_subcode": 463, "fbtrace_id": "AbCdEfGhIjK"}}
+OTHER_REFUSALS = [
+    (EXPIRED, 400),
+    ({"error": {"message": "(#4) Application request limit reached", "type": "OAuthException", "code": 4}}, 400),
+    ({"error": {"message": "(#10) Not enough viewers for the media to show insights", "type": "OAuthException",
+                "code": 10}}, 400),
+    ({"error": {"message": "Unsupported get request. Object with ID '1234567890123456' does not exist, cannot be "
+                           "loaded due to missing permissions, or does not support this operation",
+                "type": "GraphMethodException", "code": 100, "error_subcode": 33}}, 400),
+    ({"error": {"message": "An unexpected error has occurred. Please retry your request later.",
+                "type": "OAuthException", "code": 2}}, 500),
+]
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """requests.get answering every call with one refusal; returns (calls, set_answer)."""
+    monkeypatch.setattr(config, "META_PAGE_ACCESS_TOKEN", PAGE_TOKEN)
+    monkeypatch.setattr(config, "META_ACCESS_TOKEN", "IGTOKEN-abcdefghijklmnop-SECRET")
+    monkeypatch.setattr(config, "META_GRAPH_VERSION", "v26.0")
+    calls, answer = [], {}
+
+    def get(url, params=None, headers=None, timeout=None):
+        calls.append(params["metric"].split(","))
+        return answer["resp"](params["metric"].split(","))
+
+    monkeypatch.setattr(audience.requests, "get", get)
+    return calls, answer
+
+
+@pytest.mark.parametrize("body,status", OTHER_REFUSALS)
+@pytest.mark.parametrize("platform", ["facebook", "instagram"])
+def test_any_other_refusal_fails_as_one_request(refusing, body, status, platform):
+    calls, answer = refusing
+    answer["resp"] = lambda asked: Resp(body, status)
+    with pytest.raises(RuntimeError) as raised:
+        if platform == "facebook":
+            audience.facebook_insights(VIDEO)
+        else:
+            audience.instagram_insights("17900000000000001")
+    assert len(calls) == 1
+    assert str(raised.value).startswith(f"HTTP {status}: {body['error']['message']}")
+
+
+def test_instagram_asks_metric_by_metric_only_when_the_batch_is_refused_for_a_metric(refusing):
+    calls, answer = refusing
+    refused = {"error": {"message": "(#100) The Media Insights API does not support the reels_skip_rate metric for "
+                                    "this media product type.", "type": "OAuthException", "code": 100}}
+    answer["resp"] = lambda asked: (Resp(refused, 400) if "reels_skip_rate" in asked else
+                                    Resp({"data": [{"name": m, "values": [{"value": 7}]} for m in asked]}))
+    out = audience.instagram_insights("17900000000000001")
+    assert calls[0] == list(audience.IG_METRICS) and calls[1:] == [[m] for m in audience.IG_METRICS]
+    assert "reels_skip_rate" not in out and out["views"] == 7 and out["media_id"] == "17900000000000001"

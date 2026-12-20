@@ -119,6 +119,24 @@ def _redact(text: Any) -> str:
     return re.sub(r"(Apikey\s+)\S+", r"\1***", text)
 
 
+class ApiError(RuntimeError):
+    """An API's refusal as _get raises it: the redacted text every caller reads (str(e), unchanged), with the
+    Graph's own error code and message kept so a caller can tell a refused metric from anything else."""
+
+    def __init__(self, text: str, code: Any = None, message: str = "", status: int | None = None):
+        super().__init__(text)
+        self.code, self.message, self.status = code, message, status
+
+
+def _refused_metric(error: Exception) -> bool:
+    """Whether the Graph refused a request for its metric list: code 100 naming a metric or an invalid parameter
+    ("(#100) The value must be a valid insights metric"). An expired token (190), a rate limit (4, 17, 32, 613), a
+    permission (10, 200), a server error or an object that does not exist is no such refusal: asking metric by
+    metric would only repeat it."""
+    return (isinstance(error, ApiError) and str(error.code) == "100"
+            and re.search(r"metric|invalid parameter", error.message, re.IGNORECASE) is not None)
+
+
 def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     try:
         resp = requests.get(url, params=params, headers=headers or {}, timeout=30)
@@ -130,11 +148,14 @@ def _get(url: str, params: Dict[str, Any], headers: Optional[Dict[str, str]] = N
         body = {}
     if not resp.ok or "error" in body:
         err = body.get("error")
+        code, message = None, ""
         if isinstance(err, dict):  # Graph: {"error": {"message", "code", "error_subcode"}}
+            code, message = err.get("code"), str(err.get("message", ""))
             detail = f"{err.get('message', '')} (code {err.get('code')})" if err.get("code") is not None else err.get("message", "")
         else:
             detail = err or body.get("message") or ""
-        raise RuntimeError(_redact(f"HTTP {resp.status_code}: {detail}"))
+        raise ApiError(_redact(f"HTTP {resp.status_code}: {detail}"), code=code, message=_redact(message),
+                       status=resp.status_code)
     return body
 
 
@@ -295,11 +316,14 @@ def facebook_video_id_for(post: Dict[str, Any], posted: Optional[datetime] = Non
 # ------------------------------------------------------------------ sources
 def _insights(base: str, metrics: tuple[str, ...], token: str, kind: str) -> tuple[dict[str, Any], list[str]]:
     """({metric: value}, errors) from a Graph insights edge. One metric Meta does not take (unsupported for the
-    media, or retired) fails the whole request, so a refused batch is asked again one metric at a time."""
+    media, or retired) fails the whole request, so a batch refused for its metrics (_refused_metric) is asked again
+    one metric at a time; any other failure is the request's own and raises at once."""
     errors: list[str] = []
     try:
         rows = _get(base, {"metric": ",".join(metrics), "access_token": token}).get("data", [])
     except RuntimeError as first:
+        if not _refused_metric(first):
+            raise
         errors.append(str(first))
         rows = []
         for m in metrics:

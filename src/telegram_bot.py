@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections import Counter
@@ -7135,6 +7136,19 @@ class TelegramApprovalBot:
             log.debug('Could not record callback audit: %s', ea)
         return ok
 
+    def _audit_typed(self, msg: dict[str, Any], payload: str, kind: str = 'typed') -> None:
+        """rc86 A4: the operator's own text that decided or changed something without the command path's audit row
+        (words typed to the review panel, `/photos N upload` arming the wizard) is written to the audit log as a
+        tap is: who, when and what it was for (control.AUDIT_NAMES). A typed answer's words are not copied here:
+        they are kept where the action stores them (the decision's reason, the post's copy)."""
+        sender = msg.get('from', {})
+        try:
+            self.db.record_audit_event(user_id=str(sender.get('id', '')), chat_id=str(msg.get('chat', {}).get('id', '')),
+                                       username=str(sender.get('username', '') or sender.get('first_name', '')),
+                                       event_type=kind, payload=payload, status='allowed')
+        except sqlite3.Error as ea:   # the text is still acted on
+            log.debug('Could not record typed audit: %s', ea)
+
     def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25,
                   *, review_wait: bool = False) -> None:
         """One long-poll: applies approval clicks for any run and answers authorized /commands."""
@@ -7659,6 +7673,9 @@ class TelegramApprovalBot:
                 and self.review.typed(typed, command_handler, prompt, msg.get('reply_to_message'))):
             # The review panel asked for words (UI-01e, design §6.6): the next plain text, or a reply to the panel,
             # answers it; the message leaves once read and the panel shows the answer.
+            kind = {"words": "rvtw", "edit": "rvte"}.get(prompt.get("face"), "rvtn")
+            decided = f":{(self.db.get_approval(prompt['run']) or {}).get('decision') or ''}" if kind == "rvtw" else ""
+            self._audit_typed(msg, f"{kind}:{self.db.run_key(prompt['run'])}{decided}")
             self._delete_soon(msg.get('message_id'))
             return
         if self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
@@ -7679,6 +7696,7 @@ class TelegramApprovalBot:
                         self._panel_screen[panel] = f"upload:{ref}"
                 else:
                     panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
+                self._audit_typed(msg, text, kind='command')   # rc86 A4: as every other command is written
                 from .image_upload import TopicSwitch
                 try:
                     state = wizard.begin(chat, user, ref, panel)
@@ -7957,6 +7975,7 @@ class TelegramApprovalBot:
         elif is_auth and clean_chat() and self.review.reason_note(text, reply_to):
             # rc86 A5: words typed, or replied to the review panel, while its reason step is open are that decision's
             # note (they were deleted with "Type a command, or use the buttons."; a reply became an /ask question)
+            self._audit_typed(msg, f"rvtn:{self.db.run_key(self.review.view().get('run'))}")
             self._delete_soon(msg.get('message_id'))
             return
         elif reply_to:

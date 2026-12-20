@@ -701,7 +701,9 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
                "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
-               "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run"}
+               "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
+               # rc86 A4: what was typed to the review panel, by what it was for (never its words)
+               "rvtw": "In my words", "rvte": "New post text", "rvtn": "Decision note"}
 NOTE_VERB_NAMES = {"": "Open notification", "x": "Dismiss notification", "l": "Later?", "b": "Bring back",
                    "u": "Undo", "o": "Open in the group"}
 

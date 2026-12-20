@@ -137,6 +137,66 @@ Describe 'Release verification' {
         Test-Path -LiteralPath (Join-Path $TestDrive 'verify-args.txt') | Should -BeFalse
     }
 
+    It 'reads the deployer''s git from deploy.json, and says nothing when it cannot' {
+        $root = Join-Path $TestDrive 'ContentRuntime'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $git = Join-Path $TestDrive 'profile\MinGit\cmd\git.exe'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $git) -Force | Out-Null
+        Set-Content -LiteralPath $git -Value '' -Encoding ASCII
+        $settings = Join-Path $root 'deploy.json'
+        Get-ContentRecordedGit -Root $root | Should -Be ''                                  # no deploy.json
+        @{ git = $git; ssh = 'x' } | ConvertTo-Json | Set-Content -LiteralPath $settings -Encoding UTF8
+        Get-ContentRecordedGit -Root $root | Should -Be $git
+        foreach ($text in 'not json {', '{"ssh": "x"}', '{"git": "git"}', (@{ git = (Join-Path $TestDrive 'gone\git.exe') } | ConvertTo-Json)) {
+            Set-Content -LiteralPath $settings -Value $text -Encoding UTF8
+            Get-ContentRecordedGit -Root $root | Should -Be ''
+        }
+    }
+
+    It 'gives the check that git (RELIC_GIT, its folder last on PATH) and leaves the launcher''s own environment as it was' -TestCases @(
+        @{ WithGit = $true }, @{ WithGit = $false }
+    ) {
+        param($WithGit)
+        Set-Content -LiteralPath (Join-Path $script:app '.git/HEAD') -Value $script:commit
+        $folder = Join-Path $TestDrive 'profile\MinGit\cmd'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $git = Join-Path $folder 'git.exe'
+        Set-Content -LiteralPath $git -Value '' -Encoding ASCII
+        $seen = Join-Path $TestDrive 'seen-python.cmd'
+        Set-Content -LiteralPath $seen -Encoding ASCII -Value @(
+            '@echo [%RELIC_GIT%]> "%~dp0seen-git.txt"'
+            '@echo [%PATH%]> "%~dp0seen-path.txt"'
+            '@exit /b 0'
+        )
+        $pathBefore = $env:PATH
+        $gitBefore = $env:RELIC_GIT
+        $env:RELIC_GIT = $null
+        try {
+            $arguments = @{ Python = $seen; AppRoot = $script:app; LogDirectory = $script:logs; Commit = $script:commit }
+            if ($WithGit) { $arguments.Git = $git }
+            $r = Invoke-ContentReleaseVerification @arguments
+            $env:PATH | Should -Be $pathBefore
+            $env:RELIC_GIT | Should -BeNullOrEmpty
+        } finally { $env:RELIC_GIT = $gitBefore }
+        $r.Passed | Should -BeTrue
+        $seenGit = (Get-Content -LiteralPath (Join-Path $TestDrive 'seen-git.txt') -Raw).Trim()
+        $seenPath = (Get-Content -LiteralPath (Join-Path $TestDrive 'seen-path.txt') -Raw).Trim().Trim('[', ']')
+        if ($WithGit) {
+            $seenGit | Should -Be "[$git]"
+            ($seenPath -split ';')[-1] | Should -Be $folder
+            $seenPath | Should -Be ($pathBefore.TrimEnd(';') + ';' + $folder)
+        } else {
+            $seenGit | Should -Be '[]'             # without it the check looks for git itself (find_git)
+            $seenPath | Should -Be $pathBefore
+        }
+    }
+
+    It 'the launcher passes the deployer''s git to each check, read when the check starts' {
+        $launcher = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../runtime/Start-ContentVmWorkload.ps1') -Raw
+        $launcher | Should -Match '-Git \(Get-ContentRecordedGit -Root \$root\)'
+        $launcher.IndexOf('Get-ContentRecordedGit') | Should -BeGreaterThan $launcher.IndexOf("lib/ContentReleaseHold.ps1")
+    }
+
     It 'stops the check after 25 minutes by default, inside the deployer''s 30-minute wait' {
         $tokens = $null; $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1'), [ref]$tokens, [ref]$errors)

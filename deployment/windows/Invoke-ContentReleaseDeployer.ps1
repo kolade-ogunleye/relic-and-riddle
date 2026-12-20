@@ -371,7 +371,8 @@ try {
         try {
             Set-Status "Checking $tag beside production (release check)." $tag
             $suite = Invoke-ContentReleaseCheck -Python $python -Tree $tree -Arguments @('--beside-production') `
-                -Environment @{ PATH = (Join-Path $root 'bin') + ';' + $env:PATH } -RemoveEnvironment @('RELIC_ENVIRONMENT') -TimeoutSeconds 1500
+                -Environment (Get-ContentReleaseCheckEnvironment -Bin (Join-Path $root 'bin') -Git $git) `
+                -RemoveEnvironment @('RELIC_ENVIRONMENT') -TimeoutSeconds 1500
             Set-Content -LiteralPath (Join-Path $logs "precheck-$tag.log") -Value ($suite.Stdout + $suite.Stderr) -Encoding UTF8
         } finally {
             [void](Invoke-ContentGit -Git $git -App $app -Arguments @('worktree', 'remove', '--force', $tree))

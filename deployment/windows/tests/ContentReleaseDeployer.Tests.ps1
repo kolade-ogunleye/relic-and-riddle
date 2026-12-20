@@ -342,6 +342,50 @@ Describe 'Release check, not the whole suite (production ran it for 7 h 27 min)'
         @([regex]::Matches($branch, 'Write-Receipt [^\r\n]*')).Value | Should -Be @("Write-Receipt -Tag `$tag -Outcome 'paused' -Previous `$current -Running `$current -Reason `$why -Retry `$again")
     }
 
+    It 'gives the check the deployer''s git: named in RELIC_GIT, its folder last on PATH (rc84 was refused: no git on PATH)' {
+        $git = Join-Path $TestDrive 'profile\MinGit\cmd\git.exe'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $git) -Force | Out-Null
+        Set-Content -LiteralPath $git -Value '' -Encoding ASCII
+        $bin = Join-Path $TestDrive 'ContentRuntime\bin'
+        $e = Get-ContentReleaseCheckEnvironment -Bin $bin -Git $git -Path 'C:\one;C:\two;'
+        $e.RELIC_GIT | Should -Be $git
+        $e.PATH | Should -Be "$bin;C:\one;C:\two;$(Split-Path -Parent $git)"    # bin stays first; git stands in front of nothing
+        @($e.Keys | Sort-Object) | Should -Be @('PATH', 'RELIC_GIT')
+    }
+
+    It 'adds nothing for a git that is not a full path to a file (a bare name is on PATH already)' -TestCases @(
+        @{ Git = '' }, @{ Git = 'git' }, @{ Git = 'git.exe' }, @{ Git = 'C:\not-installed\cmd\git.exe' }
+    ) {
+        param($Git)
+        $e = Get-ContentReleaseCheckEnvironment -Bin 'C:\ContentRuntime\bin' -Git $Git -Path 'C:\one'
+        @($e.Keys) | Should -Be @('PATH')
+        $e.PATH | Should -Be 'C:\ContentRuntime\bin;C:\one'       # exactly what the deployer gave the check before
+    }
+
+    It 'the check it starts sees that git by name and in RELIC_GIT' {
+        $folder = Join-Path $TestDrive 'profile\MinGit\cmd'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $git = Join-Path $folder 'git.exe'
+        Set-Content -LiteralPath $git -Value '' -Encoding ASCII
+        $seen = Join-Path $TestDrive 'seen-python.cmd'
+        Set-Content -LiteralPath $seen -Encoding ASCII -Value @(
+            '@echo [%RELIC_GIT%]> "%~dp0seen-git.txt"'
+            '@echo [%PATH%]> "%~dp0seen-path.txt"'
+            '@exit /b 0'
+        )
+        $r = Invoke-ContentReleaseCheck -Python $seen -Tree $script:tree -Arguments @('--beside-production') `
+            -Environment (Get-ContentReleaseCheckEnvironment -Bin (Join-Path $TestDrive 'ContentRuntime\bin') -Git $git) `
+            -RemoveEnvironment @('RELIC_ENVIRONMENT')
+        $r.ExitCode | Should -Be 0
+        (Get-Content -LiteralPath (Join-Path $TestDrive 'seen-git.txt') -Raw).Trim() | Should -Be "[$git]"
+        $path = (Get-Content -LiteralPath (Join-Path $TestDrive 'seen-path.txt') -Raw).Trim().Trim('[', ']') -split ';'
+        $path[0] | Should -Be (Join-Path $TestDrive 'ContentRuntime\bin')
+        $path[-1] | Should -Be $folder
+        $deployer = Read-Text 'Invoke-ContentReleaseDeployer.ps1'
+        $deployer | Should -Match "-Environment \(Get-ContentReleaseCheckEnvironment -Bin \(Join-Path \`$root 'bin'\) -Git \`$git\)"
+        $deployer.IndexOf('$git = [string]$settings.git') | Should -BeGreaterThan 0
+    }
+
     It 'the deployer''s check beside production is the release check with a 25-minute backstop, never pytest' {
         $deployer = Read-Text 'Invoke-ContentReleaseDeployer.ps1'
         $deployer | Should -Match "Invoke-ContentReleaseCheck -Python \`$python -Tree \`$tree -Arguments @\('--beside-production'\)"

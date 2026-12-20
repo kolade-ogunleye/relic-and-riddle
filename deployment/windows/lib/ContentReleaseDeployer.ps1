@@ -74,6 +74,22 @@ function Invoke-ContentReleaseCheck {
     [pscustomobject]@{ ExitCode = $r.ExitCode; Stdout = $r.Stdout; Stderr = $r.Stderr; Retry = ($r.ExitCode -eq 3) }
 }
 
+function Get-ContentReleaseCheckEnvironment {
+    # What the deployer gives the release check: the runtime's bin first on PATH (ffmpeg, FriBiDi), as before, and the
+    # git the deployer itself runs (deploy.json's git) named in RELIC_GIT with its folder last on PATH, in front of
+    # nothing. The check's pinned tests call git by name and this account has none on PATH: v1.0.0-rc84 was refused
+    # for it (2026-12-20). scripts/release_check.py finds git by the same rules itself (find_git), so a release with
+    # that check also passes under a deployer from before this function; with it, a release from before that check
+    # finds git on PATH. A git that is not a full path to a file (a bare name is on PATH already) adds nothing.
+    param([Parameter(Mandatory)][string]$Bin, [string]$Git = '', [AllowEmptyString()][string]$Path = $env:PATH)
+    $environment = @{ PATH = $Bin + ';' + $Path }
+    if ($Git -and [IO.Path]::IsPathRooted($Git) -and (Test-Path -LiteralPath $Git -PathType Leaf)) {
+        $environment.RELIC_GIT = $Git
+        $environment.PATH = $environment.PATH.TrimEnd(';') + ';' + (Split-Path -Parent $Git)
+    }
+    return $environment
+}
+
 function Resolve-ContentWindowVerdict {
     # The launcher's verdict on the release check inside the window (logs\Pipeline\Hold.json, State verified), or $null
     # when none came within the deployer's wait. 'passed'; 'retry' when the check could not finish, which is no verdict

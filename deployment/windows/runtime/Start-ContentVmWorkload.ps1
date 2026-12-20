@@ -90,7 +90,12 @@ if ($releaseHold) {
     $holdArguments = @{
         HoldPath = $holdPath; StopPath = $stopPath
         VerifyPath = (Join-Path $root 'control/Pipeline.verify'); StatePath = (Join-Path $logs 'Hold.json')
-        Verify = { param($commit) Invoke-ContentReleaseVerification -Python $python -AppRoot $appRoot -LogDirectory $logs -Commit $commit }
+        Verify = {
+            param($commit)
+            # the deployer's git, read at each check (deploy.json may be installed or changed while this task runs)
+            Invoke-ContentReleaseVerification -Python $python -AppRoot $appRoot -LogDirectory $logs -Commit $commit `
+                -Git (Get-ContentRecordedGit -Root $root)
+        }
         Alert = {
             if (-not $Validation) {
                 Write-EventLog -LogName Application -Source 'HNSHL-ContentRuntime' -EventId 5001 -EntryType Error `

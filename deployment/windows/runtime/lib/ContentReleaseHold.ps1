@@ -43,6 +43,18 @@ function Get-ContentTreeCommit {
     return $null
 }
 
+function Get-ContentRecordedGit {
+    # The git the release deployer runs (the git of deploy.json in the runtime folder), for the release check's
+    # pinned tests, which call git by name: this account has none on PATH. '' when the file is not there, this
+    # account may not read it, it says nothing, or what it names is not a file this account can see. Never throws.
+    param([Parameter(Mandatory)][string]$Root)
+    try {
+        $git = [string](Get-Content -LiteralPath (Join-Path $Root 'deploy.json') -Raw -ErrorAction Stop | ConvertFrom-Json).git
+        if ($git -and [IO.Path]::IsPathRooted($git) -and (Test-Path -LiteralPath $git -PathType Leaf)) { return $git }
+    } catch { }
+    return ''
+}
+
 function Invoke-ContentReleaseVerification {
     # The release check (scripts/release_check.py) of the tree as it now stands, as this account with production's
     # settings and model: the one entry point the release deployer and the elevated procedure run too, never the whole
@@ -54,8 +66,11 @@ function Invoke-ContentReleaseVerification {
         [Parameter(Mandatory)][string]$AppRoot,
         [Parameter(Mandatory)][string]$LogDirectory,
         [Parameter(Mandatory)][string]$Commit,
-        [int]$TimeoutMinutes = 25
+        [int]$TimeoutMinutes = 25,
+        [string]$Git = ''
     )
+    # -Git (Get-ContentRecordedGit): named to the check in RELIC_GIT, its folder last on PATH, for the check only
+    # (the daemon never calls git). Without it scripts/release_check.py looks for git itself (find_git).
     . (Join-Path $PSScriptRoot 'ContentWorkloadProcess.ps1')
     $actual = Get-ContentTreeCommit -AppRoot $AppRoot
     if ($actual -ne $Commit) { return [pscustomobject]@{ Passed = $false; ExitCode = $null; Detail = "the tree is at $actual, not $Commit"; Stopped = '' } }
@@ -65,11 +80,17 @@ function Invoke-ContentReleaseVerification {
     }
     $name = 'verify-' + $Commit.Substring(0, 12)
     $previous = $env:PYTHONDONTWRITEBYTECODE
+    $previousGit = $env:RELIC_GIT
+    $previousPath = $env:PATH
     $env:PYTHONDONTWRITEBYTECODE = '1'  # this account has no write access to the code
     try {
+        if ($Git) {
+            $env:RELIC_GIT = $Git
+            $env:PATH = ([string]$env:PATH).TrimEnd(';') + ';' + (Split-Path -Parent $Git)
+        }
         $run = Start-ContentLoggedProcess -FilePath $Python -Arguments (ConvertTo-ContentCommandLine -ArgumentList @($check)) `
             -WorkingDirectory $AppRoot -StdoutPath (Join-Path $LogDirectory "$name.stdout.log") -StderrPath (Join-Path $LogDirectory "$name.stderr.log")
-    } finally { $env:PYTHONDONTWRITEBYTECODE = $previous }
+    } finally { $env:PYTHONDONTWRITEBYTECODE = $previous; $env:RELIC_GIT = $previousGit; $env:PATH = $previousPath }
     try {
         if (-not $run.Process.WaitForExit($TimeoutMinutes * 60 * 1000)) {
             & "$env:SystemRoot/System32/taskkill.exe" /PID $run.Process.Id /T /F | Out-Null

@@ -179,7 +179,8 @@ def test_a_dry_run_rerendered_in_place_is_a_candidate_and_none_is_in_neither_lis
         conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'run_A'", (fresh,))
     assert [r["run_id"] for r in control.post_candidates(db)] == ["run_A"]
     text, buttons = h("creviews", "")
-    assert "Post candidates" in text and html.escape(db.run_label("run_A")) in text.split("\n")[2]
+    # its label, "created → finished" with one zone label at the end (rc84 item 1)
+    assert "Post candidates" in text and html.escape(db.run_label("run_A")).rsplit(" ", 1)[0] in text.split("\n")[2]
     assert "1 finished dry run · in 📚 History" in text.split("\n")
     assert _callbacks(buttons)[:2] == [f"postreal:{db.run_key('run_A')}", f"chist:{db.run_key('run_B')}"]
 

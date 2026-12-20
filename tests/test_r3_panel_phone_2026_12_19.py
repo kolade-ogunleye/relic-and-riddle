@@ -643,7 +643,8 @@ def test_h2_later_is_not_offered_on_a_deadline_a_booked_slot_or_the_reviews(db, 
     bot, fake = make_bot(db, monkeypatch)
     booked = n.upcoming_slots(db)["run_slot"]
     for item, why in ((due, "It has a deadline"),
-                      (slot, f"Its run is booked for {n.due_text(booked, time.time(), short=True)}"),   # R5
+                      (slot, "Its run is booked for "   # R5, a sentence: with its zone (rc84 item 1)
+                             f"{n.due_text(booked, time.time(), short=True, zone=True)}"),
                       (rev, "It has a deadline")):
         tap(bot, f"n:{item['id']}")
         _, rows = render(db, time.time())

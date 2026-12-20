@@ -1674,7 +1674,7 @@ def _details(v: Dict[str, Any], groups: List[Tuple[str, Dict[str, Dict[str, Any]
             m = snaps[snap]
             source = SOURCE_NAMES.get(m.get("source") or "", m.get("source") or "")
             when = "" if snap == STORY_SNAPSHOT else f"{snap} "
-            lines.append(f"{name} {when}({show(m.get('fetched_at'), '%d %b %H:%M')}, {source}): "
+            lines.append(f"{name} {when}({show(m.get('fetched_at'), '%d %b %H:%M %Z')}, {source}): "
                          f"{_measured_text(m, v.get('duration_s'), full=True)}")
     body = "\n".join(lines)
     body = body if len(body) <= limit else body[:limit - 1].rsplit("\n", 1)[0] + "\n…"
@@ -1722,7 +1722,7 @@ def _sources_line(db: PipelineDatabase) -> str:
         else:
             tokens.append(f"✗ {name}: nothing answered")
     detail = f"<blockquote expandable>{html.escape(chr(10).join(health['lines']))}</blockquote>" if health["lines"] else ""
-    return (f"📡 <b>Sources</b> at the last collection, {html.escape(show(health['collected_at'], '%d %b %H:%M'))}\n"
+    return (f"📡 <b>Sources</b> at the last collection, {html.escape(show(health['collected_at'], '%d %b %H:%M %Z'))}\n"
             + "\n".join(html.escape(t) for t in tokens) + ("\n" + detail if detail else ""))
 
 
@@ -2464,17 +2464,19 @@ def finish_label(db: PipelineDatabase, r: dict[str, Any]) -> str:
     more after it was created (re-rendered or resumed in place), so a re-rendered run listed first says why.
     Lander ruling, 2026-12-03: below the gap the created time, the same label as everywhere else; the order
     stays by finish time."""
-    from .local_time import local
+    from .local_time import local, strftime
     label = db.run_label(r["run_id"])
     try:
         made, done = (datetime.fromisoformat(str(r[k])) for k in ("created_at", "updated_at"))
-        made_txt, done_txt = (local(r[k]).strftime("%d %b %H:%M") for k in ("created_at", "updated_at"))
+        made_txt, done_txt = (strftime(local(r[k]), "%d %b %H:%M %Z") for k in ("created_at", "updated_at"))
+        made_bare = local(r["created_at"]).strftime("%d %b %H:%M")
         remade = done - made >= REMADE_GAP
     except (TypeError, ValueError, KeyError):
         return label
     if not label.endswith(" · " + made_txt):
         return label
-    return label[:-len(made_txt)] + f"{made_txt} → {done_txt}" if remade else label
+    # one zone label, at the end: "28 Nov 19:58 → 30 Nov 09:58 ABT"
+    return label[:-len(made_txt)] + f"{made_bare} → {done_txt}" if remade else label
 
 
 def _capped(db: PipelineDatabase, runs: list[dict[str, Any]], held=None) -> list[str]:
@@ -3135,7 +3137,7 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
         subject = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
         count = f" ×{item['count']}" if int(item.get("count") or 1) > 1 else ""
         lines.append(f"{html.escape(item.get('emoji') or '•')} <b>{html.escape(item['title'])}</b>{subject}{count}\n"
-                     f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M')} · {state}</i>")
+                     f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M %Z')} · {state}</i>")
     summary = (f"The last {notes.RETAIN_DAYS} days, newest first: what the pinned panel showed, dismissed items "
                "included." if items else f"Nothing in the last {notes.RETAIN_DAYS} days.")
     text = "\n\n".join(x for x in (title("🗒️", "Notices", summary), note, "\n\n".join(lines)) if x)
@@ -4105,7 +4107,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines = [f"🛡 <b>Activity</b> · last {len(logs)}", ""]
             for l in logs:
                 st_icon = "🟢" if l.get("status") == "allowed" else "🔴"
-                ts = show_time(l.get("created_at"), "%d %b %H:%M:%S") if l.get("created_at") else ""   # as on every screen
+                ts = show_time(l.get("created_at"), "%d %b %H:%M:%S %Z") if l.get("created_at") else ""   # as elsewhere
                 actor = str(l.get("username") or "").strip()
                 uid = str(l.get("user_id") or "").strip()
                 if not actor or actor in ("-", "_", "none", "unknown"):

@@ -62,6 +62,12 @@ def _hhmm(iso):
     return local(iso).strftime("%d %b %H:%M")
 
 
+def _zoned(iso):
+    """As a run's label says it: with its zone's label (rc84 item 1)."""
+    from src.local_time import strftime
+    return strftime(local(iso), "%d %b %H:%M %Z")
+
+
 def test_history_does_not_call_a_held_run_approved(db, tmp_path, monkeypatch):
     """The reviewer's "mixed": a passing dry run, a held one, an approved-status run with a failing report, a
     published run."""
@@ -147,9 +153,9 @@ def test_lists_ordered_by_finish_show_the_finish_time(db, tmp_path, monkeypatch)
     # Reviews' candidate list: a run re-rendered in place (created 80 h ago, finished 10 h ago) shows both times
     cand = _run(db, tmp_path, "run_cand", "simulated", 80, updated_h=10)
     r = db.get_run(cand)
-    title = db.run_label(cand)[:-len(_hhmm(r["created_at"]))]
+    title = db.run_label(cand)[:-len(_zoned(r["created_at"]))]
     text, _ = h("creviews", "")
-    assert f"1. {title}{_hhmm(r['created_at'])} → {_hhmm(r['updated_at'])}".replace('"', "&quot;") in text.split("\n")
+    assert f"1. {title}{_hhmm(r['created_at'])} → {_zoned(r['updated_at'])}".replace('"', "&quot;") in text.split("\n")
     # the pointer: created first, finished last, listed first with both times; a run finished 40 minutes after it
     # was created keeps its created label, as History and the Post confirmation show it (lander ruling, 2026-12-03:
     # it showed the finish time only)
@@ -163,7 +169,7 @@ def test_lists_ordered_by_finish_show_the_finish_time(db, tmp_path, monkeypatch)
         r = db.get_run(run_id)
         made, done = _hhmm(r["created_at"]), _hhmm(r["updated_at"])
         assert made != done
-        when = f"{made} → {done}" if both else made
-        want.append(f"  • {db.run_label(run_id)[:-len(made)]}{when}".replace('"', "&quot;"))
+        when = f"{made} → {_zoned(r['updated_at'])}" if both else _zoned(r["created_at"])
+        want.append(f"  • {db.run_label(run_id)[:-len(_zoned(r['created_at']))]}{when}".replace('"', "&quot;"))
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == want
     assert _callbacks(buttons)[0] == f"chist:{db.run_key(a)}"

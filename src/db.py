@@ -1106,8 +1106,9 @@ class PipelineDatabase:
         place = (topic.get("location") or {}).get("name") or topic.get("title", "")
         when = ""
         try:
-            from .local_time import local
-            when = local(run["created_at"]).strftime("%d %b %H:%M")  # the operator's DEFAULT_TIMEZONE
+            from .local_time import local, strftime
+            # the operator's DEFAULT_TIMEZONE, with its label ("19 Dec 12:01 ABT"), as every other time on the screens
+            when = strftime(local(run["created_at"]), "%d %b %H:%M %Z")
         except (TypeError, ValueError):
             pass
         label = f'"{title}"'

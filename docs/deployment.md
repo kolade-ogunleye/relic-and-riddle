@@ -512,9 +512,13 @@ target whose own suite no longer passes), and verifies a release from before the
 2. During a promotion, while `Promote-ContentRelease.ps1` waits for `ready <commit>` and the pipeline is stopped, open a second **elevated** window on the VM in the release checkout and run:
    ```powershell
    $repo = 'git@github.com:<owner>/relic-and-riddle.git'               # the release repository
-   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -WhatIf   # review what it would change
-   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo
+   $git = '<operator-home>\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git -WhatIf   # review what it would change
+   .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git
    ```
+   `-Git` is the daily operator's MinGit (play 54). This window runs as another administrator, so its `$HOME` is not
+   that profile; without `-Git` the installer takes the git of an existing `deploy.json`, then MinGit in the profile
+   that holds the application tree, and stops before changing anything if neither exists.
 
 The installer first checks every prerequisite and changes nothing if one fails:
 - the identity, its batch logon right and its ACLs;
@@ -528,7 +532,11 @@ It then does the following, and is safe to re-run because it only replaces what 
 3. installs the deployer, the pinned signer list and GitHub's host keys into `tools\deploy`, which the deployer can read but not change;
 4. writes `deploy.json`;
 5. creates `secrets\Deploy\github_ed25519` and prints only its public half;
-6. registers `RelicAndRiddle-ReleaseDeployer-Unattended` as `LAB\rr-deploy$`.
+6. registers `RelicAndRiddle-ReleaseDeployer-Unattended` as `LAB\rr-deploy$`. A new task is registered enabled. A
+   task that is already registered keeps its enabled state, whether its definition is replaced or not: a
+   **disabled** task stays disabled, and the installer says so in a warning, under `-WhatIf` too ("registered but
+   DISABLED: it will not install releases. Pass -Enable to arm it."). Re-running the installer never arms the
+   deployer; add `-Enable` to both installer lines (the `-WhatIf` preview and the install) to do that.
 
 It does not start the deployer or change the pipeline or backup tasks, identities or ACLs.
 
@@ -537,29 +545,78 @@ It does not start the deployer or change the pipeline or backup tasks, identitie
 
 Until this is installed, releases use the elevated procedure above.
 
-**To undo:** disable or unregister the deployer task. Restore the launcher from `rollback\deployer-install-<UTC>`, and remove the deploy key on GitHub.
+**To undo:** disable or unregister the deployer task (a re-run of the installer leaves a disabled task disabled;
+`-Enable` arms it again). Restore the launcher from `rollback\deployer-install-<UTC>`, and remove the deploy key on GitHub.
 
 **Updating the deployer or launcher.** A release that changes `Invoke-ContentReleaseDeployer.ps1`,
 its library, the signer list or a launcher file installs the application tree as usual, but the
 installed copies in `tools` and `tools\deploy` stay as they were: the deployer cannot change them.
 Re-run the installer from the release checkout, elevated, with the pipeline stopped the way the
-promotion stops it (when the release gate is idle and the deployer has nothing in progress):
+promotion stops it. Paste the **whole block, with nothing after it**: it is one statement, so the first refusal
+ends all of it, and anything pasted after it would be read by its `Read-Host` as the answer to "Install these
+changes?". It checks first, read-only, and stops nothing unless all of these hold: no release hold, the deployer
+not running, the backup not running, and the release gate says idle. The gate is the deployer's own idle check
+(`scripts/release_gate.py`: no run producing, approved or publishing, no post due within the hour, clear of the
+daily run), asked the way the launcher asks it (`Test-ContentReleaseGate`: isolated Python, stopped after 60 s; a
+gate that does not answer counts as busy). A render is never stopped by this block. The gate's answer and the stop
+file are about a second apart, the same exposure as `Promote-ContentRelease.ps1`'s idle check. Then it writes the
+stop file and waits for the pipeline task to end; the restart is in its `finally`, so a production that was running
+starts again however the installer ends (a refused prerequisite, an error, an answer other than `y`, or Ctrl+C), and
+one that was not running is left as it was. An installer that threw once left production stopped when these lines
+were run one by one (2026-12-20). Re-running the installer does not change whether the deployer task is enabled; to
+arm a disabled deployer, add `-Enable` to both installer lines.
 
 ```powershell
-$root = 'C:\ProgramData\HNSHL\ContentRuntime'
-Set-Location <operator-home>\relic-and-riddle                       # at the release tag
-New-Item -ItemType File -Path "$root\control\Pipeline.stop" -Force | Out-Null
-while ((Get-ScheduledTask RelicAndRiddle-Production-Unattended).State -eq 'Running') { Start-Sleep 3 }
-(Get-ScheduledTask RelicAndRiddle-ProductionBackup-Unattended).State       # must not be Running
-$repo = 'git@github.com:<owner>/relic-and-riddle.git'                     # the release repository
-.\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -WhatIf  # lists only what differs
-.\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo
-Remove-Item "$root\control\Pipeline.stop" -Force
-Start-ScheduledTask RelicAndRiddle-Production-Unattended
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = 'C:\ProgramData\HNSHL\ContentRuntime'
+    $stop = "$root\control\Pipeline.stop"
+    $task = 'RelicAndRiddle-Production-Unattended'
+    $repo = 'git@github.com:<owner>/relic-and-riddle.git'                     # the release repository
+    $git = '<operator-home>\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+    $app = [string](Get-Content -LiteralPath "$root\launch.json" -Raw | ConvertFrom-Json).app_root
+    Set-Location -LiteralPath $app                                            # at the release tag
+    # Read-only checks: nothing is stopped unless all of them pass.
+    if (Test-Path -LiteralPath "$root\control\Pipeline.hold") { throw 'A release hold is in place: the deployer is installing. Nothing was stopped.' }
+    if ((Get-ScheduledTask RelicAndRiddle-ReleaseDeployer-Unattended -ErrorAction SilentlyContinue).State -eq 'Running') { throw 'The deployer is running: try again after it. Nothing was stopped.' }
+    if ((Get-ScheduledTask RelicAndRiddle-ProductionBackup-Unattended).State -eq 'Running') { throw 'The backup is running: try again after it. Nothing was stopped.' }
+    . "$app\deployment\windows\runtime\lib\ContentReleaseHold.ps1"            # Test-ContentReleaseGate, as the launcher asks
+    $gate = Test-ContentReleaseGate -Python "$app\.venv\Scripts\python.exe" -AppRoot $app -TimeoutSeconds 60
+    if (-not $gate.Idle) { throw "Production is not idle ($($gate.Detail)). Nothing was stopped." }
+    $stoppedBefore = Test-Path -LiteralPath $stop                             # someone else's stop is left alone
+    $wasRunning = (Get-ScheduledTask $task).State -eq 'Running'              # only a running production is restarted
+    New-Item -ItemType File -Path $stop -Force | Out-Null
+    try {
+        $deadline = (Get-Date).AddMinutes(5)
+        while ((Get-ScheduledTask $task).State -eq 'Running') {
+            if ((Get-Date) -gt $deadline) { throw 'The pipeline did not stop within 5 minutes.' }
+            Start-Sleep 3
+        }
+        .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git -WhatIf   # lists only what differs
+        if ((Read-Host 'Install these changes? (y/N)') -eq 'y') {
+            .\deployment\windows\Install-ContentReleaseDeployer.ps1 -Repository $repo -Git $git
+        } else { Write-Host 'Not installed.' }
+    } finally {
+        if (-not $stoppedBefore) {
+            Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $stop) {
+                Write-Warning "The stop file is still there ($stop): production stays stopped. Remove it and start $task."
+            } elseif (-not $wasRunning) {
+                Write-Host "Production was not running before this block: it is left as it was (not started)."
+            } else {
+                try { Start-ScheduledTask -TaskName $task } catch { Write-Warning "Starting $task failed: $_" }   # never hides the installer's own error
+                $state = 'unknown'
+                foreach ($i in 1..10) { Start-Sleep 3; $state = (Get-ScheduledTask -TaskName $task).State; if ($state -eq 'Running') { break } }
+                if ($state -eq 'Running') { Write-Host "Production: $state" }
+                else { Write-Warning "Production's task is $state, not Running, 30 s after the start: check it." }
+            }
+        } else { Write-Host 'The stop file was there before: production stays stopped.' }
+    }
+}
 ```
 
-The deploy key is kept, so nothing changes on GitHub. Leaving the stop file in place keeps the
-pipeline down.
+The deploy key is kept, so nothing changes on GitHub. A stop file that was in place before the block
+stays, and keeps the pipeline down.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

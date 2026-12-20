@@ -87,6 +87,36 @@ function Get-ContentSignerPrincipal {
         ForEach-Object { ($_.Trim() -split '\s+')[0] })
 }
 
+function Find-ContentDeployerGit {
+    # The git the deployer runs (deploy.json's git): the daily operator's MinGit, lab play 54's
+    # per-user winget package. The installer runs elevated as another administrator, so its own $HOME
+    # is the wrong profile: a default taken from it pointed at no git and the install threw
+    # (production, 2026-12-20). An explicit -Git is used as given (never replaced by a guess); without
+    # one, the git of an existing deploy.json (what the deployer already runs), then MinGit in the
+    # profile that holds the application tree. Returns Path ('' when none exists) and what was looked at.
+    param(
+        [string]$Explicit = '',
+        [Parameter(Mandatory)][string]$AppRoot,
+        [string]$SettingsPath = '',
+        [string[]]$Profiles = @()
+    )
+    $minGit = 'AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+    $candidates = [Collections.Generic.List[string]]::new()
+    if ($Explicit) { $candidates.Add($Explicit) }
+    else {
+        if ($SettingsPath -and (Test-Path -LiteralPath $SettingsPath -PathType Leaf)) {
+            $recorded = try { [string](Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json).git } catch { '' }
+            if ($recorded) { $candidates.Add($recorded) }
+        }
+        $app = $AppRoot.TrimEnd('\')
+        $holder = @($Profiles | Where-Object { $_ -and $app.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) } |
+            Sort-Object Length -Descending | Select-Object -First 1)
+        if ($holder.Count) { $candidates.Add((Join-Path $holder[0].TrimEnd('\') $minGit)) }
+    }
+    $found = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+    [pscustomobject]@{ Path = $(if ($found.Count) { [string]$found[0] } else { '' }); Looked = @($candidates) }
+}
+
 function New-ContentDeployerSettings {
     # The deployer's deploy.json. Validated here so a bad value fails the install, not the first run.
     param(
@@ -125,7 +155,8 @@ function Get-ContentDeployerTaskSpec {
 }
 
 function Test-ContentDeployerTaskMatches {
-    # Compares a registered task definition (COM object or test double) with the spec.
+    # Compares a registered task definition (COM object or test double) with the spec. Whether the task is
+    # enabled is not part of the comparison: Get-ContentDeployerTaskPlan decides that.
     param([Parameter(Mandatory)]$Definition, [Parameter(Mandatory)]$Spec)
     $actions = @($Definition.Actions)
     $triggers = @($Definition.Triggers)
@@ -139,4 +170,33 @@ function Test-ContentDeployerTaskMatches {
         $Definition.Settings.ExecutionTimeLimit -eq $Spec.ExecutionTimeLimit -and
         $Definition.Settings.MultipleInstances -eq $Spec.MultipleInstances -and
         $Definition.Settings.StartWhenAvailable)
+}
+
+function Get-ContentDeployerTaskPlan {
+    # What step 6 does with the deployer task. The installer never arms the deployer as a side effect: a disabled
+    # task is a documented state (docs/deployment.md, "To undo: disable or unregister the deployer task") and stays
+    # disabled, re-registered disabled if its definition differs, unless -Enable. Production, 2026-12-20: a disabled
+    # task was reported "already registered as specified" and the deployer had not run since late October, so a
+    # disabled task is always said, loudly, before anything is done. A new task is registered enabled, as
+    # "Installation (once)" describes.
+    #   Register: register the definition again; Enabled: the state it is registered with;
+    #   Arm: enable the existing (matching, disabled) task; Warning / Note: said before any change, -WhatIf too.
+    param([Parameter(Mandatory)][bool]$Exists, [bool]$Same = $false, [bool]$Enabled = $false, [switch]$Enable)
+    $disabled = $Exists -and -not $Enabled
+    $warning = ''
+    $note = ''
+    if ($disabled -and -not $Enable) {
+        $warning = 'The release deployer task is registered but DISABLED: it will not install releases. Pass -Enable to arm it.'
+    }
+    if ($disabled -and $Enable) {
+        $note = 'The release deployer task is DISABLED; -Enable arms it: it will install signed releases when production is idle.'
+    }
+    elseif ($Exists -and $Same -and $Enabled) { $note = 'The release deployer task is already registered as specified, and enabled.' }
+    [pscustomobject]@{
+        Register = (-not $Exists) -or (-not $Same)
+        Enabled  = (-not $Exists) -or $Enabled -or [bool]$Enable
+        Arm      = $Exists -and $Same -and $disabled -and [bool]$Enable
+        Warning  = $warning
+        Note     = $note
+    }
 }

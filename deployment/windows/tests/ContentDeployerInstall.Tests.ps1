@@ -14,7 +14,7 @@ BeforeAll {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         return $dir
     }
-    function New-Definition([string]$Arguments, [int]$Triggers = 2) {
+    function New-Definition([string]$Arguments, [int]$Triggers = 2, [bool]$Enabled = $true) {
         $spec = Get-ContentDeployerTaskSpec -Root 'C:\R' -PowerShell 'C:\W\powershell.exe'
         $trigger = @(
             [pscustomobject]@{ Type = 8; Delay = 'PT2M'; Enabled = $true; Repetition = [pscustomobject]@{ Interval = ''; Duration = '' } }
@@ -26,7 +26,7 @@ BeforeAll {
             Principal        = [pscustomobject]@{ LogonType = 1; RunLevel = 0 }
             Actions          = @([pscustomobject]@{ Path = $spec.Executable; Arguments = $(if ($Arguments) { $Arguments } else { $spec.Arguments }) })
             Triggers         = $trigger
-            Settings         = [pscustomobject]@{ ExecutionTimeLimit = 'PT2H'; MultipleInstances = 2; StartWhenAvailable = $true }
+            Settings         = [pscustomobject]@{ ExecutionTimeLimit = 'PT2H'; MultipleInstances = 2; StartWhenAvailable = $true; Enabled = $Enabled }
         }
     }
 }
@@ -152,6 +152,134 @@ Describe 'Task specification' {
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '-File "C:\elsewhere.ps1"') -Spec $spec | Should -BeFalse
         Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Triggers 3) -Spec $spec | Should -BeFalse
     }
+
+    It 'compares the definition only: whether the task is enabled is the plan''s to decide' {
+        $spec = Get-ContentDeployerTaskSpec -Root 'C:\R' -PowerShell 'C:\W\powershell.exe'
+        Test-ContentDeployerTaskMatches -Definition (New-Definition -Arguments '' -Enabled $false) -Spec $spec | Should -BeTrue
+    }
+}
+
+Describe 'Deployer task plan' {
+    # Production, 2026-12-20: a disabled deployer task was reported "already registered as specified". Disabling it
+    # is the documented way to pause automatic deployment, so the installer never arms it as a side effect.
+    It 'leaves a disabled, matching task disabled and says so loudly' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $false
+        $plan.Register | Should -BeFalse
+        $plan.Arm | Should -BeFalse
+        $plan.Warning | Should -Be 'The release deployer task is registered but DISABLED: it will not install releases. Pass -Enable to arm it.'
+        $plan.Note | Should -Not -Match 'already registered as specified'
+    }
+
+    It 'arms a disabled task only with -Enable' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $false -Enable
+        $plan.Arm | Should -BeTrue
+        $plan.Register | Should -BeFalse
+        $plan.Warning | Should -Be ''
+        $plan.Note | Should -Match 'DISABLED; -Enable arms it'
+    }
+
+    It 'leaves an enabled, matching task untouched' {
+        foreach ($enable in $false, $true) {
+            $plan = Get-ContentDeployerTaskPlan -Exists $true -Same $true -Enabled $true -Enable:$enable
+            $plan.Register | Should -BeFalse
+            $plan.Arm | Should -BeFalse
+            $plan.Warning | Should -Be ''
+            $plan.Note | Should -Be 'The release deployer task is already registered as specified, and enabled.'
+        }
+    }
+
+    It 're-registers a differing task in its own state: disabled stays disabled unless -Enable' {
+        $kept = Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $false
+        $kept.Register | Should -BeTrue
+        $kept.Enabled | Should -BeFalse
+        $kept.Warning | Should -Match 'DISABLED.*Pass -Enable to arm it'
+        $armed = Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $false -Enable
+        $armed.Register | Should -BeTrue
+        $armed.Enabled | Should -BeTrue
+        (Get-ContentDeployerTaskPlan -Exists $true -Same $false -Enabled $true).Enabled | Should -BeTrue
+    }
+
+    It 'registers a new task enabled, as the first installation does' {
+        $plan = Get-ContentDeployerTaskPlan -Exists $false
+        $plan.Register | Should -BeTrue
+        $plan.Enabled | Should -BeTrue
+        $plan.Arm | Should -BeFalse
+    }
+
+    It 'says it before any change, so -WhatIf shows it too, and registers the planned state' {
+        # Before step 1's backups and copies, the first change the installer makes, and after the prerequisites.
+        $firstChange = $script:installer.IndexOf('# --- 1-3.')
+        $said = $script:installer.IndexOf('if ($taskPlan.Warning) { Write-Warning $taskPlan.Warning }')
+        $said | Should -BeGreaterThan $script:installer.IndexOf("Write-Step 'Prerequisites hold")
+        $said | Should -BeLessThan $firstChange
+        $script:installer.IndexOf('if ($taskPlan.Note) { Write-Step $taskPlan.Note }') | Should -BeLessThan $firstChange
+        $script:installer.IndexOf('$taskPlan = Get-ContentDeployerTaskPlan') | Should -BeLessThan $firstChange
+        $script:installer.Substring(0, $firstChange) | Should -Not -Match 'ShouldProcess\('
+        $script:installer.Substring($firstChange) | Should -Match 'if \(\$taskPlan\.Warning\) \{ Write-Warning \$taskPlan\.Warning \}   # said again last'
+        $step6 = $script:installer.Substring($script:installer.IndexOf('# --- 6. Scheduled task'))
+        $step6 | Should -Match '\$definition\.Settings\.Enabled = \$taskPlan\.Enabled'
+        $step6 | Should -Match "if \(\`$taskPlan\.Arm -and \`$PSCmdlet\.ShouldProcess\(\`$spec\.Name, 'Enable \(arm\) the release deployer task'\)\)"
+        $step6 | Should -Not -Match 'Settings\.Enabled = \$true'
+        $script:installer | Should -Match '\[switch\]\$Enable'
+    }
+}
+
+Describe 'Git discovery' {
+    # Production, 2026-12-20: -Git defaulted to MinGit under $HOME, but the installer runs elevated as
+    # another administrator, so $HOME was that administrator's profile and the install threw.
+    BeforeAll {
+        $script:minGit = 'AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe'
+        function New-Profile([string]$Name, [switch]$WithGit) {
+            $dir = Join-Path $TestDrive "profiles\$Name"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            if ($WithGit) {
+                $git = Join-Path $dir $script:minGit
+                New-Item -ItemType Directory -Path (Split-Path $git -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $git -Value 'x'
+            }
+            return $dir
+        }
+    }
+
+    It 'finds MinGit in the profile that holds the application tree, not in another administrator''s' {
+        $operator = New-Profile 'op.erator' -WithGit
+        $admin = New-Profile 't1-admin' -WithGit
+        $found = Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -Profiles @($admin, $operator)
+        $found.Path | Should -Be (Join-Path $operator $script:minGit)
+    }
+
+    It 'prefers the git an existing deploy.json names' {
+        $operator = New-Profile 'op2' -WithGit
+        $other = Join-Path $TestDrive 'tools\git.exe'
+        New-Item -ItemType Directory -Path (Split-Path $other -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $other -Value 'x'
+        $settings = Join-Path $TestDrive 'deploy.json'
+        Set-Content -LiteralPath $settings -Value (@{ git = $other } | ConvertTo-Json)
+        (Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -SettingsPath $settings -Profiles @($operator)).Path | Should -Be $other
+    }
+
+    It 'uses an explicit -Git as given and never replaces a missing one with a guess' {
+        $operator = New-Profile 'op3' -WithGit
+        $missing = Join-Path $TestDrive 'nowhere\git.exe'
+        $found = Find-ContentDeployerGit -Explicit $missing -AppRoot (Join-Path $operator 'relic-and-riddle') -Profiles @($operator)
+        $found.Path | Should -Be ''
+        @($found.Looked) | Should -Be @($missing)
+    }
+
+    It 'reports what it looked at when no git exists' {
+        $operator = New-Profile 'op4'
+        $found = Find-ContentDeployerGit -AppRoot (Join-Path $operator 'relic-and-riddle') -SettingsPath (Join-Path $TestDrive 'absent.json') -Profiles @($operator)
+        $found.Path | Should -Be ''
+        @($found.Looked) | Should -Be @((Join-Path $operator $script:minGit))
+        (Find-ContentDeployerGit -AppRoot 'D:\elsewhere\relic-and-riddle' -Profiles @($operator)).Looked.Count | Should -Be 0
+    }
+
+    It 'has no default taken from the elevated session''s profile, and stops before any change naming -Git' {
+        $script:installer | Should -Not -Match '\$Git = [^\r\n]*\$HOME'
+        $script:installer | Should -Match "git was not found \(\`$looked\)\. Pass the daily operator's MinGit git\.exe with -Git\."
+        $script:installer.IndexOf('Find-ContentDeployerGit') | Should -BeLessThan $script:installer.IndexOf('# --- 1-3.')
+        $script:installer.IndexOf('Find-ContentDeployerGit') | Should -BeLessThan $script:installer.IndexOf('New-ContentDeployerSettings -Git')
+    }
 }
 
 Describe 'Installer safety' {
@@ -197,5 +325,55 @@ Describe 'Installer safety' {
 
     It 'takes over no task registered under another identity' {
         $script:installer | Should -Match 'exists with another identity \(\$stored\); not overwritten'
+    }
+}
+
+Describe 'The reinstall block in docs/deployment.md' {
+    # Review of rc84 item 1: the block checks read-only before it stops anything, restarts production in its
+    # finally, and is one statement so a refusal ends all of it.
+    BeforeAll {
+        $doc = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../docs/deployment.md') -Raw) -replace "`r`n", "`n"
+        $section = $doc.Substring($doc.IndexOf('**Updating the deployer or launcher.**'))
+        $script:block = [regex]::Match($section, '(?s)```powershell\n(.*?)\n```').Groups[1].Value
+    }
+
+    It 'parses under this shell as one statement' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:block, [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        @($ast.EndBlock.Statements).Count | Should -Be 1
+        $script:block | Should -Match "^& \{\n    \`$ErrorActionPreference = 'Stop'"
+    }
+
+    It 'refuses, read-only, before it writes the stop file' {
+        $stopAt = $script:block.IndexOf('New-Item -ItemType File -Path $stop')
+        $stopAt | Should -BeGreaterThan 0
+        foreach ($check in 'control\Pipeline.hold', 'RelicAndRiddle-ReleaseDeployer-Unattended', 'RelicAndRiddle-ProductionBackup-Unattended',
+                           'runtime\lib\ContentReleaseHold.ps1', 'Test-ContentReleaseGate -Python', '-TimeoutSeconds 60',
+                           'if (-not $gate.Idle) { throw', "`$wasRunning = (Get-ScheduledTask `$task).State -eq 'Running'") {
+            $script:block.IndexOf($check) | Should -BeGreaterThan 0 -Because $check
+            $script:block.IndexOf($check) | Should -BeLessThan $stopAt -Because "$check comes before the stop"
+        }
+        $script:block.IndexOf('try {') | Should -BeGreaterThan $stopAt
+        # The launcher's gate call: isolated Python, killed with its tree when it overruns (a timeout is busy).
+        $hold = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../runtime/lib/ContentReleaseHold.ps1') -Raw
+        $hold | Should -Match ([regex]::Escape("@('-I', `$gate, '--db', `$database)"))
+        $hold | Should -Match ([regex]::Escape('did not answer within $TimeoutSeconds s'))
+    }
+
+    It 'restarts only a production that was running before it' {
+        $finally = $script:block.Substring($script:block.IndexOf('} finally {'))
+        $finally.IndexOf('elseif (-not $wasRunning)') | Should -BeGreaterThan 0
+        $finally.IndexOf('elseif (-not $wasRunning)') | Should -BeLessThan $finally.IndexOf('Start-ScheduledTask')
+        $finally | Should -Match ([regex]::Escape('it is left as it was (not started)'))
+    }
+
+    It 'restarts in its finally, checks the stop file went and the task runs, and says when nothing was installed' {
+        $finally = $script:block.Substring($script:block.IndexOf('} finally {'))
+        $finally | Should -Match 'Remove-Item -LiteralPath \$stop'
+        $finally | Should -Match 'if \(Test-Path -LiteralPath \$stop\) \{\s+Write-Warning'
+        $finally | Should -Match "if \(\`$state -eq 'Running'\)"
+        $script:block | Should -Match "\} else \{ Write-Host 'Not installed\.' \}"
+        $script:block | Should -Match '-Git \$git'
     }
 }

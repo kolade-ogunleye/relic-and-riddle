@@ -129,3 +129,17 @@ def test_the_upload_wizards_error_toast_is_named_before_it_is_cut(bot, db, monke
     shown = toasts + [str(i.get("last") or "") + str(i.get("body") or "") for i in notifications.open_items(db)]
     assert toasts and all(leaks(t) == [] for t in shown), shown
     assert not any("Users" in t or "op\\" in t for t in shown), shown
+
+
+def test_a_toast_named_after_its_caller_fitted_it_stays_within_telegrams_limit(bot):
+    """r5 re-review N2: the naming runs after a caller fitted the toast (notifications.toast, 200 characters), and a
+    name is longer than its file: a 197-character toast holding "26_commons.png" became 208, which Telegram refuses
+    (answerCallbackQuery's text is at most 200 characters), and the toast was lost."""
+    from src.notifications import TOAST_LIMIT, toast
+    said = "The crop of 26_commons.png could not be drawn: the frame is too narrow for its subject"
+    fitted = toast(said + " and so on" * ((197 - len(said)) // 10) + "." * ((197 - len(said)) % 10))
+    assert len(fitted) == 197 and "26_commons.png" in fitted
+    bot._answer_callback("cq-r5-long", fitted)
+    [sent] = _sent(bot.fake, "answerCallbackQuery")
+    assert len(sent) <= TOAST_LIMIT and leaks(sent) == [], (len(sent), sent)
+    assert "one of the topic's photos" in sent

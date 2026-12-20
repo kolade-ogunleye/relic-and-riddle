@@ -4277,8 +4277,16 @@ class TelegramApprovalBot:
         Telegram acknowledged it (QF-220: a 503 was remembered as sent, and the refusal it carried was lost).
         Returns whether Telegram acknowledged this answer."""
         # Telegram shows only the first answer and rejects the rest; each rejected call still costs a round trip.
-        # A toast names an asset as the operator knows it, never a file or a host path (r5 review F4)
-        text = operator_text(_MASKER.mask(str(text or ""))) if text else ""
+        # A toast names an asset as the operator knows it, never a file or a host path (r5 review F4). A name is longer
+        # than its file ("one of the topic's photos" for 26_commons.png), so a toast the naming changed is fitted
+        # again within Telegram's 200 characters (notifications.toast); one it left alone is as its caller fitted it
+        # (r5 re-review N2: a 197-character toast became 208, and Telegram refuses it)
+        masked = _MASKER.mask(str(text or "")) if text else ""
+        named = operator_text(masked) if masked else ""
+        if named != masked:
+            from .notifications import toast as fit_toast
+            named = fit_toast(named)
+        text = named
         acting = _ITEM_ACTION.get()
         if acting is not None and acting["cq"] == cq_id:   # an item's action: one toast once its outcome is known
             acting["toasts"].append(str(text or ""))

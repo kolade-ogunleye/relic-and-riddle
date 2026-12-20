@@ -157,6 +157,9 @@ def test_two_runs_that_need_make_again_are_both_offered(db, tmp_path):
     first, second = db.list_all_topics()[0]["id"], db.list_all_topics()[1]["id"]
     _sent_back(db, tmp_path, "run_53", first)
     _sent_back(db, tmp_path, "run_54", second, status="rejected")
+    with db._conn() as conn:   # sent back 10 minutes ago: past the start's grace (rc84 item 6), and never begun
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'run_53'",
+                     ((datetime.now(UTC) - timedelta(minutes=10)).isoformat(),))
     items = {i["run"]: i for i in notice_conditions._late(db)}
     assert set(items) == {"run_53", "run_54"}
     assert [items[r]["actions"][0]["text"] for r in ("run_53", "run_54")] == ["Make again", "Make again"]

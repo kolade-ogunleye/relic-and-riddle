@@ -243,7 +243,8 @@ def test_2_a_forgotten_batch_is_never_continued_by_a_resumed_review(db, monkeypa
     bot.follow("run_richat", resend=False)
     _waits(bot)[-1].target()
     assert bot.launched == [] and _queue(db) == []
-    assert db.get_setting("produce_remaining") == "1"
+    # rc84 item 7: an expired batch has ended, so its counter is cleared; a live one keeps its episode to start
+    assert db.get_setting("produce_remaining") == ("0" if forgotten == "expired_batch" else "1")
 
 
 def test_2_a_regenerated_episode_still_moves_the_batch(db):

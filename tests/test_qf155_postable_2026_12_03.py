@@ -65,10 +65,11 @@ def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=Fals
 
 def _both(db, run_id):
     """The label with "created → finished" (QF-156), spelled out here rather than read from finish_label."""
-    from src.local_time import local
+    from src.local_time import local, strftime
     r = db.get_run(run_id)
     made, done = (local(r[k]).strftime("%d %b %H:%M") for k in ("created_at", "updated_at"))
-    return db.run_label(run_id)[:-len(made)] + f"{made} → {done}"
+    labelled = strftime(local(r["created_at"]), "%d %b %H:%M %Z")   # the label's date says its zone (rc84 item 1)
+    return db.run_label(run_id)[:-len(labelled)] + f"{made} → {done}{labelled[len(made):]}"
 
 
 def _callbacks(buttons):

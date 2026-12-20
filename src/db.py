@@ -1106,8 +1106,9 @@ class PipelineDatabase:
         place = (topic.get("location") or {}).get("name") or topic.get("title", "")
         when = ""
         try:
-            from .local_time import local
-            when = local(run["created_at"]).strftime("%d %b %H:%M")  # the operator's DEFAULT_TIMEZONE
+            from .local_time import local, strftime
+            # the operator's DEFAULT_TIMEZONE, with its label ("19 Dec 12:01 ABT"), as every other time on the screens
+            when = strftime(local(run["created_at"]), "%d %b %H:%M %Z")
         except (TypeError, ValueError):
             pass
         label = f'"{title}"'
@@ -1410,28 +1411,48 @@ class PipelineDatabase:
 
     PROGRESS_HISTORY_KEY = "progress_step_history"
 
-    def record_progress_history(self, run_id: str, keep: int = 8) -> None:
-        """At a run's successful end: how long each progress step took, for the next runs' estimates."""
-        active = self.get_active_progress()
-        if not active or active.get("run_id") != run_id or not active.get("step_started"):
+    def _progress_history_key(self, content_format: str) -> str:
+        """Each format learns its own step lengths: a 16:9 documentary's steps are not a Reel's (rc84 item 3). The
+        Reel keeps the original key."""
+        fmt = (content_format or "reel").strip().lower().replace("-", "_")
+        return self.PROGRESS_HISTORY_KEY if fmt == "reel" else f"{self.PROGRESS_HISTORY_KEY}:{fmt}"
+
+    def record_progress_history(self, run_id: str, keep: int = 8, content_format: str | None = None) -> None:
+        """At a run's successful end: how long each progress step took, for the next runs' estimates, kept per
+        format (the run's own unless `content_format` names it). Read from the raw record, whatever the run's status:
+        a run is set pending_approval before its progress ends, and get_active_progress drops a record whose run is
+        no longer being made, so the history was never written (rc84 item 3: "usually about a minute" for ever)."""
+        try:
+            active = json.loads(self.get_setting("active_progress") or "{}")
+        except (ValueError, TypeError):
+            return
+        if not isinstance(active, dict) or active.get("run_id") != run_id or not active.get("step_started"):
             return
         total = int(active.get("total_steps") or 0)
         starts = {int(k): float(v) for k, v in active["step_started"].items()}
-        if total < 1 or sorted(starts) != list(range(1, total + 1)):
-            return  # a step was never reported: durations would be wrong
-        ends = [starts[n + 1] for n in range(1, total)] + [time.time()]
-        durations = [round(max(0.0, ends[n - 1] - starts[n]), 1) for n in range(1, total + 1)]
+        reached = len(starts)
+        if total < 1 or reached > total or sorted(starts) != list(range(1, reached + 1)):
+            return  # a step was skipped in the middle: durations would be wrong
+        # The steps reported run in order; a format that ends before the last step (the 16:9 documentary reports
+        # four of five) spent no time on the ones it never reached.
+        ends = [starts[n + 1] for n in range(1, reached)] + [time.time()]
+        durations = ([round(max(0.0, ends[n - 1] - starts[n]), 1) for n in range(1, reached + 1)]
+                     + [0.0] * (total - reached))
+        if content_format is None:
+            content_format = (self.get_run(run_id) or {}).get("content_format") or "reel"
+        key = self._progress_history_key(content_format)
         try:
-            history = json.loads(self.get_setting(self.PROGRESS_HISTORY_KEY) or "[]")
+            history = json.loads(self.get_setting(key) or "[]")
         except ValueError:
             history = []
         history = [h for h in history if isinstance(h, list) and len(h) == total][-(keep - 1):] + [durations]
-        self.set_setting(self.PROGRESS_HISTORY_KEY, json.dumps(history))
+        self.set_setting(key, json.dumps(history))
 
-    def typical_step_seconds(self, total: int) -> Optional[List[float]]:
-        """The median length of each progress step over recent successful runs (None without history)."""
+    def typical_step_seconds(self, total: int, content_format: str = "reel") -> Optional[List[float]]:
+        """The median length of each progress step over recent successful runs of this format (None without
+        history)."""
         try:
-            history = [h for h in json.loads(self.get_setting(self.PROGRESS_HISTORY_KEY) or "[]")
+            history = [h for h in json.loads(self.get_setting(self._progress_history_key(content_format)) or "[]")
                        if isinstance(h, list) and len(h) == total]
         except ValueError:
             return None

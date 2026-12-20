@@ -51,6 +51,18 @@ DECISIONS = {"approved", "regenerate", "rejected", "cancelled"}   # what a revie
 TELEGRAM_VIDEO_LIMIT_MB = 49.0
 REASON_CARD_HOURS = 2  # a decided review's reason card survives /clear this long (the window for a reply)
 STALE_COMMAND_SECONDS = 600  # commands queued while the bot was down longer than this are not replayed
+# What a message someone sent carries (Bot API Message): text, a caption or a piece of media or content. A message
+# with none of these is a service message Telegram writes itself ("auto-delete timer changed", a pin, a member or
+# title change, a forum topic, a video chat ...): nobody typed it, so it is never answered (rc84 item 8: the bot
+# answered "auto-delete timer changed" with "Type a command…").
+MESSAGE_CONTENT_KEYS = frozenset({
+    "text", "caption", "photo", "document", "video", "audio", "voice", "sticker", "animation", "video_note",
+    "contact", "location", "venue", "poll", "dice", "game", "story", "paid_media", "checklist", "invoice"})
+
+
+def service_message(msg: dict[str, Any] | None) -> bool:
+    """Whether `msg` is a Telegram service message (MESSAGE_CONTENT_KEYS: it carries nothing anyone sent)."""
+    return bool(msg) and not any(msg.get(key) for key in MESSAGE_CONTENT_KEYS)
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
@@ -1541,15 +1553,26 @@ PROGRESS_STEPS = [
 STEP_SHARES = [0.33, 0.19, 0.44, 0.02, 0.02]
 
 
-def step_seconds(db, total: int, typical: Optional[float]) -> Optional[List[float]]:
-    """How long each step usually takes: this install's recorded medians, else the measured shares of
-    its usual run length (None when neither is known)."""
-    recorded = db.typical_step_seconds(total) if hasattr(db, "typical_step_seconds") else None
+def step_seconds(db, total: int, typical: Optional[float], content_format: str = "reel") -> Optional[List[float]]:
+    """How long each step usually takes in this format: this install's recorded medians for it, else (a Reel) the
+    measured shares of its usual run length (None when neither is known). STEP_SHARES were measured on Reels; a 16:9
+    documentary's steps are its own (rc84 item 3), so it waits for its own record."""
+    fmt = (content_format or "reel").strip().lower().replace("-", "_")
+    recorded = db.typical_step_seconds(total, fmt) if hasattr(db, "typical_step_seconds") else None
     if recorded:
         return recorded
-    if typical and total == len(STEP_SHARES):
+    if typical and total == len(STEP_SHARES) and fmt == "reel":
         return [share * typical for share in STEP_SHARES]
     return None
+
+
+def run_format(db, run_id: str | None) -> str:
+    """The run's content format ("reel" when it is unknown)."""
+    try:
+        run = db.get_run(run_id) if run_id and hasattr(db, "get_run") else None
+    except Exception:  # noqa: BLE001 - an estimate never fails a card
+        run = None
+    return str((run or {}).get("content_format") or "reel")
 
 
 TRANSPORT_SIGNS = ("timed out", "timeout", "502", "503", "504", "bad gateway", "connection", "remotedisconnected",
@@ -1615,7 +1638,8 @@ def progress_estimate(db, active: Optional[dict], step: int, total: int) -> tupl
     # a 10-minute Richat regeneration was promised ~27 min (self-audit, production 2026-10-26)
     reused = bool(active.get("run_id") and hasattr(db, "get_setting") and db.get_setting("regenerating:" + str(active["run_id"])))
     typical = typical_run_seconds(reused_voice=reused)
-    steps = None if reused else step_seconds(db, total, typical)  # step medians come from full runs
+    # step medians come from full runs of the same format
+    steps = None if reused else step_seconds(db, total, typical, run_format(db, active.get("run_id")))
     bar, pct, eta = progress_figures(step, total, now - start, typical, step_elapsed, steps)
     return bar, pct, eta, int(max(0, now - start)), step_elapsed
 
@@ -1753,6 +1777,9 @@ class TelegramApprovalBot:
         self._panel_screen: Dict[int, str] = {}
         self._panel_origin: Dict[int, Optional[str]] = {}
         self._panel_trail: Dict[int, List[str]] = {}  # the screens shown, Dashboard first: ← goes back along it
+        # rc84 item 2: a screen a notification item opened (Details): {"item": its id, "trail": the path with it
+        # last}. While the panel shows it there, its ← is ← Notification, back to that item (back_for)
+        self._panel_note: dict[int, dict[str, Any]] = {}
         self._panel_lock = threading.RLock()  # bookkeeping only (revisions, aliases, trail): never across a request
         # Posting or moving the one panel is serialized on its own lock, the ticker's redraw and a run's receipt on
         # theirs, so the poll thread never waits on a Telegram request another thread is making (review, 2026-10-25).
@@ -2250,7 +2277,8 @@ class TelegramApprovalBot:
         self._panel_aliases[current] = new_id
         self._record_kind(new_id, media=False)
         self._panel_revisions[new_id] = self._panel_revisions.get(current, 0)
-        for screens in (self._panel_screen, self._panel_origin, self._panel_trail):  # the same panel, a new message
+        for screens in (self._panel_screen, self._panel_origin, self._panel_trail,   # the same panel, a new message
+                        self._panel_note):
             if current in screens:
                 screens[new_id] = screens[current]
         # The replacement is the newest screen, so it is the one panel: an older panel elsewhere goes too.
@@ -4922,7 +4950,8 @@ class TelegramApprovalBot:
                 if before:
                     before = int(before)
                     self._panel_aliases[before] = int(new)
-                    for cache in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_revisions,
+                    for cache in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_note,
+                                  self._panel_revisions,
                                   self.__dict__.setdefault("_content", {})):
                         if before in cache:
                             cache[int(new)] = cache[before]
@@ -5107,6 +5136,11 @@ class TelegramApprovalBot:
         answer = ""
         dispatch = None
         acting = None
+        opened_from = None   # the item whose button opens a screen (rc84 item 2: that screen's ← comes back to it)
+        tapped = (cq.get("message") or {}).get("message_id")
+        # rc84 item 2: ← Notification, tapped on a screen an item opened in the dashboard: the item, and the
+        # dashboard as it was before that screen
+        returning = action == "n" and ":" not in rest and bool(tapped) and self._is_dashboard(tapped)
         if action == "np":
             answer = notes.open_list(self.db, rest, state)   # a group that no longer is says so (L7)
         elif action == "nall":
@@ -5187,6 +5221,7 @@ class TelegramApprovalBot:
                 dispatch = notes.find_action(item, verb)["callback_data"]
                 if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item stays open
                     notes.set_view(self.db, 1, item["id"], group=group, alone=alone)
+                    opened_from = item["id"]
                 else:   # an action: the item closes only once it is done (_act_on_item)
                     acting = item
             else:
@@ -5201,7 +5236,33 @@ class TelegramApprovalBot:
         except Exception as e:  # noqa: BLE001 - the tap's own action still runs
             log.warning("Could not redraw the notifications panel: %s", e)
         if dispatch is not None:
+            if opened_from is not None:
+                cq["_from_item"] = opened_from   # rc84 item 2: the screen's ← comes back to this item
             self._dispatch_in_dashboard(cq, dispatch, command_handler)
+        elif returning:
+            self._back_from_item_screen(cq, command_handler)
+
+    def _back_from_item_screen(self, cq: dict[str, Any], command_handler) -> None:
+        """← Notification (rc84 item 2): the item is open again in the notifications panel (above), and the
+        dashboard shows what it showed before the item's screen opened (Details over Posting: Posting again), the
+        Dashboard when that is not known."""
+        stored = self.db.get_setting("telegram_dashboard_id")
+        if not (stored and stored.isdigit()):
+            return
+        with self._panel_lock:
+            mid = self._current_panel(int(stored))
+            opened = self._panel_note.pop(mid, None)
+            before = list((opened or {}).get("trail") or [])[:-1]
+            callback = before[-1] if before else "cdash:"
+            self._panel_trail[mid] = before or [callback]
+            self._panel_screen[mid] = callback
+            self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
+            revision = self._panel_revisions[mid]
+        message = {"message_id": mid, "chat": {"id": self.chat_id}}
+        # The bot's own redraw, not a tap: ← Notification was audited when it was tapped (_audit_tap)
+        self._process_update({"callback_query": {"id": cq["id"], "from": cq.get("from") or {}, "message": message,
+                                                 "data": callback, "_revision": revision, "_synthetic": True}},
+                             command_handler)
 
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,
                      group: str = "") -> None:
@@ -5377,12 +5438,15 @@ class TelegramApprovalBot:
         with self._panel_lock:
             self._panel_screen[mid] = "cdash:"
             self._panel_trail[mid] = ["cdash:"]
+            self._panel_note.pop(mid, None)
         self.show_dashboard()
         return True
 
     def _dispatch_in_dashboard(self, cq: dict[str, Any], callback: str, command_handler) -> None:
         """Runs an item's action as a tap on the dashboard, so its screen or result is drawn there (the item
-        page stays where it is)."""
+        page stays where it is). A screen an item's button opened (cq["_from_item"]: that item) goes back to the
+        item with its ← while the dashboard shows it (rc84 item 2)."""
+        from_item = cq.get("_from_item")
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             self.show_dashboard()
@@ -5393,14 +5457,22 @@ class TelegramApprovalBot:
                                       "and tap again")
             self._answer_callback(cq["id"], "The dashboard is not available; open it with /dashboard")
             return
-        from .telegram_ui import step
+        from .telegram_ui import replayable, step
         with self._panel_lock:
             mid = self._current_panel(int(stored))
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
             revision = self._panel_revisions[mid]
             self._panel_origin[mid] = self._panel_screen.get(mid)
             self._panel_screen[mid] = callback
-            self._panel_trail[mid] = step(self._panel_trail.get(mid, []), callback)
+            before = list(self._panel_trail.get(mid, []))
+            self._panel_trail[mid] = step(before, callback)
+            if from_item is not None and replayable(callback):
+                trail = self._panel_trail[mid]
+                if not trail or trail[-1] != callback:   # stepped back onto it: its path is the one before, then it
+                    trail = self._panel_trail[mid] = before + [callback]
+                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail)}
+            else:
+                self._panel_note.pop(mid, None)
         message = {"message_id": mid, "chat": {"id": self.chat_id}}
         update = {"callback_query": {"id": cq["id"], "from": cq.get("from") or {}, "message": message,
                                      "data": callback, "_revision": revision}}
@@ -5453,7 +5525,8 @@ class TelegramApprovalBot:
             return None
         self._progress_start_time[run_id] = time.time()
         typical = typical_run_seconds()
-        bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0, step_seconds(self.db, 5, typical))
+        bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0,
+                                         step_seconds(self.db, 5, typical, run_format(self.db, run_id)))
         text = (
             f"{hourglass()} <b>Progress</b>\n\n"
             f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M %Z')}\n\n"
@@ -6779,7 +6852,7 @@ class TelegramApprovalBot:
         with self._panel_lock:
             self._panel_aliases[gone] = new_id
             self._panel_revisions[new_id] = self._panel_revisions.get(gone, 0)
-            for screens in (self._panel_screen, self._panel_origin, self._panel_trail):
+            for screens in (self._panel_screen, self._panel_origin, self._panel_trail, self._panel_note):
                 if gone in screens:
                     screens[new_id] = screens[gone]
         self._record_kind(new_id, media=True)
@@ -7037,6 +7110,25 @@ class TelegramApprovalBot:
             self._standalone_handler = handler
         return handler
 
+    def _audit_tap(self, cq: dict[str, Any]) -> bool:
+        """Writes a tap to the audit log (🛡 Activity) as the navigator's taps are written, allowed or denied, and
+        returns whether its sender may act. Every panel's taps come through here: the review panel's, the pinned
+        notifications panel's and the progress panel's were dispatched before the navigator's audit, so Activity
+        never showed an Approve, a Dismiss or a Cancel run (rc84 item 5). A redraw the bot makes itself
+        (cq["_synthetic"]: ← Notification's dashboard put back) is checked but not written: no one tapped it."""
+        user_id = str(cq.get('from', {}).get('id', ''))
+        chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
+        username = str(cq.get('from', {}).get('username', '') or cq.get('from', {}).get('first_name', ''))
+        ok = self._authorized(user_id, chat_id)
+        if cq.get('_synthetic'):
+            return ok
+        try:
+            self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query',
+                                       payload=cq.get('data', ''), status='allowed' if ok else 'denied')
+        except Exception as ea:  # noqa: BLE001 - the tap is still acted on
+            log.debug('Could not record callback audit: %s', ea)
+        return ok
+
     def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25,
                   *, review_wait: bool = False) -> None:
         """One long-poll: applies approval clicks for any run and answers authorized /commands."""
@@ -7123,8 +7215,11 @@ class TelegramApprovalBot:
                                 self._panel_screen[mid] = cq["data"]
                                 self._dashboard_touched = time.time()
                             if cq.get("data"):
-                                from .telegram_ui import step
+                                from .telegram_ui import left_item_screen, step
                                 self._panel_trail[mid] = step(self._panel_trail.get(mid, []), cq["data"])
+                                opened = self._panel_note.get(mid)
+                                if opened and left_item_screen(self._panel_trail[mid], opened["trail"]):
+                                    self._panel_note.pop(mid, None)   # rc84 item 2: its path was left
                             self._record_kind(mid, media=bool(message.get("photo") or message.get("audio") or message.get("video") or message.get("document") or message.get("animation")))
                 msg = update.get("message") or {}
                 action = (cq or {}).get("data", "").partition(":")[0]
@@ -7133,8 +7228,7 @@ class TelegramApprovalBot:
                     self._delete_soon(msg.get("message_id"))
                     continue
                 if clean and cq and action in PROGRESS_ACTIONS:
-                    message = cq.get("message") or {}
-                    if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
@@ -7142,8 +7236,7 @@ class TelegramApprovalBot:
                 if clean and cq and action in REVIEW_ACTIONS:
                     # A standalone waiter owns this batch. Finish each review tap in update order
                     # before polling again or handing the worker's run back.
-                    message = cq.get("message") or {}
-                    if not self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if not self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         self._answer_callback(cq["id"], "Not authorized.")
                     elif review_wait:
                         self.review.tap(cq, command_handler)
@@ -7151,8 +7244,7 @@ class TelegramApprovalBot:
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
-                    message = cq.get("message") or {}
-                    if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
+                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
                         handed = self._dispatch_tap(cq, settled,
                                                     lambda tap=cq: self._notifications_tap(tap, command_handler))
                     else:
@@ -7203,6 +7295,12 @@ class TelegramApprovalBot:
                                           "after a wait")
 
     def _process_update(self, update, command_handler):
+        if not update.get('callback_query') and service_message(update.get('message')):
+            # Telegram's own line (auto-delete timer changed, a member or title change): nothing to answer, nothing
+            # to say was not acted on (rc84 item 8)
+            log.debug('Telegram service message ignored: %s', ', '.join(sorted(
+                k for k in update['message'] if k not in ('message_id', 'from', 'chat', 'date'))))
+            return
         sent = (update.get('message') or {}).get('date')
         if sent and time.time() - sent > STALE_COMMAND_SECONDS:
             log.info('Skipping a message sent %d min ago while the bot was offline.', (time.time() - sent) // 60)
@@ -7212,14 +7310,9 @@ class TelegramApprovalBot:
         if cq:
             user_id = str(cq.get('from', {}).get('id', ''))
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
-            username = str(cq.get('from', {}).get('username', '') or cq.get('from', {}).get('first_name', ''))
             data_str = cq.get('data', '')
             action, _, target = data_str.partition(':')
-            ok = self._authorized(user_id, chat_id)
-            try:
-                self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='callback_query', payload=data_str, status='allowed' if ok else 'denied')
-            except Exception as ea:
-                log.debug('Could not record callback audit: %s', ea)
+            ok = self._audit_tap(cq)
             if not ok:
                 self._answer_callback(cq['id'], 'Not authorized.')
                 return
@@ -7526,6 +7619,12 @@ class TelegramApprovalBot:
                         elif _ITEM_ACTION.get() is not None:   # an item's action: its answer in the dashboard
                             if _ITEM_ACTION.get()["done"] is not False:   # a refusal: the item's page says why
                                 self.show_dashboard(reply, [[DONE_BUTTON]])
+                        elif clean_chat() and msg_id and self._is_dashboard(msg_id):
+                            # rc84 item 4: an action tapped on a screen answers on that screen, as the screens do,
+                            # never as a message of its own under a panel still asking the question; ← goes back to
+                            # the screen the question was asked from
+                            self.show_navigation_panel(msg_id, reply, is_media=is_media,
+                                                       buttons=nav(self.answer_back(msg_id)))
                         else:
                             self.notify(reply, buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
                 except Exception as e:
@@ -8128,9 +8227,19 @@ class TelegramApprovalBot:
 
     def back_for(self, message_id, callback):
         """Where ← goes from `callback` shown in this panel: the screen it was opened from, else its parent."""
-        from .telegram_ui import came_from
-        trail = self._panel_trail.get(self._current_panel(message_id), []) if message_id else []
+        from .telegram_ui import came_from, from_item_screen
+        mid = self._current_panel(message_id) if message_id else None
+        trail = self._panel_trail.get(mid, []) if message_id else []
+        opened = self._panel_note.get(mid) if message_id else None
+        if opened and from_item_screen(trail, opened["trail"], callback):
+            return f"n:{opened['item']}"   # rc84 item 2: Details opened from a notification goes back to it
         return came_from(trail, callback)
+
+    def answer_back(self, message_id) -> str | None:
+        """Where ← goes from an action's answer drawn in this panel: the last screen of its path that only shows
+        something (telegram_ui.answered_from): the episode a Post now was asked on, never the question again."""
+        from .telegram_ui import answered_from
+        return answered_from(self._panel_trail.get(self._current_panel(message_id), []) if message_id else [])
 
     def _run_panel_command(self, handler, action, target, message_id, is_media, revision, late=False):
         if action == "fetchimages":   # the job is keyed by the topic, not by how it was named (TG-G4 review S2-2)

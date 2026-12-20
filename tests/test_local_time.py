@@ -26,4 +26,4 @@ def test_run_label_and_jobs_use_the_operator_zone(db, monkeypatch):
     db.create_run("r1", "01_topic")
     with db._conn() as conn:
         conn.execute("UPDATE runs SET created_at='2026-10-22T22:00:00+00:00' WHERE run_id='r1'")
-    assert db.run_label("r1").endswith("23 Oct 07:00")
+    assert db.run_label("r1").endswith("23 Oct 07:00 JST")   # with its zone's label (rc84 item 1)

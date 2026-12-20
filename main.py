@@ -57,6 +57,9 @@ from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
 from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
+# A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
+from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
@@ -695,11 +698,13 @@ class PipelineCoordinator:
         if result["status"] == "regenerate":
             if _regenerations < MAX_REGENERATIONS:
                 log.info("Regeneration requested; starting a fresh run for '%s'.", tid)
-                self._operator_feedback = self._await_reason(run_id)
-                try:
-                    return self.run_cycle(tid, auto_approve, dry_run, require_live, content_format, _regenerations + 1)
-                finally:
-                    self._operator_feedback = None
+                with regeneration_starting(self.db, run_id):   # rc84 item 6: never "did not start" while it starts
+                    self._operator_feedback = self._await_reason(run_id)
+                    try:
+                        return self.run_cycle(tid, auto_approve, dry_run, require_live, content_format,
+                                              _regenerations + 1)
+                    finally:
+                        self._operator_feedback = None
             log.warning("Regeneration limit reached for '%s'.", tid)
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
 
@@ -916,12 +921,12 @@ class PipelineCoordinator:
         """Ends the run's progress card and its 'in production' record (idempotent)."""
         mid, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
         try:
+            if success:   # before the card's finisher clears the record (rc84 item 3: it never learned)
+                _record_step_lengths(self.db, run_id)
             if mid:
                 self.telegram_bot.finish_progress_card(mid, title, run_id, success=success, error=error)
             active = self.db.get_active_progress() if hasattr(self.db, "get_active_progress") else None
             if active and active.get("run_id") == run_id:
-                if success and hasattr(self.db, "record_progress_history"):
-                    self.db.record_progress_history(run_id)  # each step's length, for the next estimates
                 self.db.clear_active_progress()
         except Exception as e:
             log.debug("Could not finish the progress card: %s", e)
@@ -1289,6 +1294,8 @@ class PipelineCoordinator:
             self._collect_findings(run_id, run_dir, tid, error=None if success else error,
                                    outcome=outcome or ("finished" if success else "failed"))
             shown = False
+            if success:   # its own step lengths, before the card's finisher clears the record (rc84 item 3)
+                _record_step_lengths(self.db, run_id)
             if card:
                 try:
                     shown = bool(self.telegram_bot.finish_progress_card(card, card_title, run_id, success=success, error=error))
@@ -2435,11 +2442,13 @@ class PipelineCoordinator:
         preflight travels with it (a regeneration after a resume ran without it: review, 2026-10-25)."""
         run = self.db.get_run(run_id) or {}
         log.info("Regeneration requested; starting a fresh run for '%s'.", run.get("topic_id"))
-        self._operator_feedback = self._await_reason(run_id)
-        try:
-            return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live, run.get("content_format") or "reel", 1)
-        finally:
-            self._operator_feedback = None
+        with regeneration_starting(self.db, run_id):   # rc84 item 6: its own start record, before the reason wait
+            self._operator_feedback = self._await_reason(run_id)
+            try:
+                return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live,
+                                      run.get("content_format") or "reel", 1)
+            finally:
+                self._operator_feedback = None
 
     def _upright_photos(self, topic: Dict[str, Any]) -> set:
         """Photos stored turned over (fetched before 2026-10-25) are fetched again upright; returns those that could
@@ -8272,8 +8281,6 @@ def render_options_words(extra: list[str] | None) -> str:
     return " ".join(words)
 
 
-BATCH_STARTED_KEY = "produce_started_at"
-BATCH_MAX_HOURS = 24  # a /produce batch is for now: one left over for days is dropped, not continued
 BATCH_LIMIT = 14      # /produce takes 1 to BATCH_LIMIT episodes (control refuses any other number)
 _BATCH_LOCK = threading.Lock()   # one /produce at a time decides, reserves and launches (QF-174)
 
@@ -8319,18 +8326,6 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
                                            "in progress any more." if replaced else ""))
 
 
-def batch_expired(db) -> bool:
-    """Whether the /produce batch in the settings is older than BATCH_MAX_HOURS (or has no start recorded: a
-    batch from before 2026-10-28 is treated as expired)."""
-    try:
-        started = datetime.fromisoformat(db.get_setting(BATCH_STARTED_KEY) or "")
-    except (TypeError, ValueError, AttributeError):
-        return True
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - started > timedelta(hours=BATCH_MAX_HOURS)
-
-
 BATCH_EPISODE_KEY = "produce_episode"     # the batch's episode whose outcome moves it on (batch, run_id, topic, done)
 BATCH_FAILURES_KEY = "produce_failures"   # the batch's failed episodes in a row (batch, reason, count)
 # The same failure this many times in a row is systemic: one repeat can be two topics failing one check (two short
@@ -8360,10 +8355,8 @@ def _batch_setting(db, key: str) -> dict[str, Any]:
 
 
 def _batch_remaining(db) -> int:
-    try:
-        return int(db.get_setting("produce_remaining") or 0)
-    except (TypeError, ValueError, AttributeError):
-        return 0
+    """The batch's episodes still to start; 0 once it has ended by its age (control.batch_remaining)."""
+    return batch_remaining(db)
 
 
 def note_batch_episode(db, run_id: str | None) -> None:
@@ -8528,17 +8521,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     queued (item 1, 2026-12-09: one short voiceover ended the whole batch); the batch stops on an outcome no topic gets
     past (BATCH_STOPS) and on the same failure BATCH_SAME_FAILURE_LIMIT times in a row. Each outcome counts once.
     Returns True when the next episode was queued."""
+    if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
+        return False
     remaining = _batch_remaining(db)
     if remaining <= 0 or status in BATCH_WAITS:
         return False
     if not (launched or batch_owns(db, run_id)):
-        return False
-    if batch_expired(db):
-        db.set_setting("produce_remaining", "0")
-        log.info("A /produce batch older than %d h was dropped instead of continued.", BATCH_MAX_HOURS)
-        notify(f"⏹ <b>Batch stopped</b>: it was started more than {BATCH_MAX_HOURS} h ago (or before this release), "
-               f"so its {remaining} remaining episode(s) were not started. Send /produce again to make more.",
-               group="runs")
         return False
     if run_id:
         note_batch_episode(db, run_id)
@@ -9292,6 +9280,40 @@ def _begin_audit(db, run_id: str) -> None:
         improve.begin_attempt(db, run_id)
     except Exception as e:  # noqa: BLE001 - the audit never costs a run
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
+
+
+@contextlib.contextmanager
+def regeneration_starting(db, run_id: str):
+    """The start record of a regeneration of `run_id` (control.REGEN_STARTING_PREFIX), from before it waits for the
+    reason chip until it ends: the panel's "Regenerate did not start" waits while it is there (rc84 item 6). Removed
+    when the regeneration returns or raises; one a killed worker leaves is stale after control.REGEN_STARTING_SECONDS.
+    Never fails the run."""
+    from src.control import REGEN_STARTING_PREFIX
+    key = REGEN_STARTING_PREFIX + run_id
+    try:
+        db.set_setting(key, str(time.time()))
+    except Exception as e:  # noqa: BLE001 - the tap's grace still holds
+        log.warning("The start record of the regeneration of %s was not written: %s", run_id, e)
+    try:
+        yield
+    finally:
+        try:
+            with db._conn() as conn:
+                conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        except Exception as e:  # noqa: BLE001 - it goes stale by itself
+            log.warning("The start record of the regeneration of %s was not removed: %s", run_id, e)
+
+
+def _record_step_lengths(db, run_id: str) -> None:
+    """A run made in one go ends well: each progress step's length is kept for its format's next estimates (rc84
+    item 3). A regeneration that reused its voice and music is not a full run: the estimate reads step lengths from
+    full runs only (telegram_bot.progress_estimate). Never fails the run."""
+    try:
+        if not hasattr(db, "record_progress_history") or db.get_setting("regenerating:" + run_id):
+            return
+        db.record_progress_history(run_id)
+    except Exception as e:  # noqa: BLE001 - an estimate never costs a run
+        log.debug("Step lengths of %s not recorded: %s", run_id, e)
 
 
 def _notice(owner, text: str, **item: Any) -> None:

@@ -44,7 +44,8 @@ def test_post_for_real_asks_first_then_books_the_run(db, tmp_path, monkeypatch):
     text, buttons = h("postreal", db.run_key(run_id))
     assert "Post this for real?" in text and buttons[0][0]["callback_data"].startswith(f"promote:{db.run_key(run_id)}:")
     reply = h(*buttons[0][0]["callback_data"].split(":", 1))   # the confirmation's own one-use button
-    assert seen == [run_id] and "booked for real posting" in reply and c.calls == [("schedule", run_id)]
+    text, buttons = reply   # rc84 item 4: answered on the episode's Posting card, in place
+    assert seen == [run_id] and "booked for real posting" in text and c.calls == [("schedule", run_id)]
     assert db.get_setting(main.PROMOTED_PREFIX + run_id)
 
 

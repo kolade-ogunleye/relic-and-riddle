@@ -685,7 +685,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "qdoc": "Render with documentary", "qrefresh": "Refresh queue", "qbump": "Bump", "qdrop": "Drop",
                "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
-               "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Move a booking",
+               "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Next free slot / Book again",
                "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
@@ -694,7 +694,16 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "cideas": "Topic ideas", "cdisc": "UNESCO marvels", "cprop": "Waiting ideas", "cpropose": "Research ideas",
                "cimages": "Images", "cmusic": "Music", "cstat": "Full status", "jobs": "Jobs", "jobcancel": "Cancel job",
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
-               "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover"}
+               "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
+               # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
+               "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
+               "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
+               "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
+               "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
+               "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
+               "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run"}
+NOTE_VERB_NAMES = {"": "Open notification", "x": "Dismiss notification", "l": "Later?", "b": "Bring back",
+                   "u": "Undo", "o": "Open in the group"}
 
 
 def audit_action_name(payload: str) -> str:
@@ -705,6 +714,10 @@ def audit_action_name(payload: str) -> str:
     # "Images", and Alerts, Audience or Help had none: review, 2026-10-25); actions keep their own.
     from .telegram_ui import SCREENS
     key = payload.partition(":")[0]
+    if key == "n":   # a notification item's tap: n:<id>[:<verb>]; its other verbs are the item's own buttons
+        verb = payload.split(":")[2] if payload.count(":") >= 2 else ""
+        return NOTE_VERB_NAMES.get(verb, "Later" if verb.startswith("l") else "Notification part" if verb[:1] == "p"
+                                   and verb[1:].isdigit() else "Notification button")
     return SCREENS[key][1] if key in SCREENS else AUDIT_NAMES.get(key, "")
 
 
@@ -810,10 +823,125 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     return out
 
 
+REGEN_STARTING_PREFIX = "regen_starting:"   # settings row: a regeneration's worker is starting it (epoch seconds)
+REGEN_TAP_GRACE_SECONDS = 180    # from the tap to the worker's own start record: the worker is launched, then imports
+REGEN_STARTING_SECONDS = 15 * 60  # a start record this old is a worker that died: the item is said after all
+
+
+def regeneration_starting(db: PipelineDatabase, run: dict[str, Any], now: float | None = None) -> bool:
+    """Whether a run sent back with Regenerate (or Make a new version) is still starting its new version, so "Regenerate
+    did not start" is not said yet (rc84 item 6: the 20 s scan ran between the tap and the new run's row, and posted a
+    Needs-you item that resolved itself seconds later; Hal 18 Dec, Colossi 18 Dec). Starting means: the worker's own
+    start record is there (regenerate_from writes it before it waits for the reason chip, and removes it when it ends),
+    or the tap was less than REGEN_TAP_GRACE_SECONDS ago (the worker is launched after the decision is acted on)."""
+    if run.get("status") != "regenerate":
+        return False
+    now = clock.time() if now is None else now
+    try:
+        started = float(db.get_setting(REGEN_STARTING_PREFIX + str(run["run_id"])) or 0)
+    except (TypeError, ValueError):
+        started = 0.0
+    if started and now - started < REGEN_STARTING_SECONDS:
+        return True
+    taps = [run.get("updated_at")]
+    try:
+        approval = db.get_approval(run["run_id"]) if hasattr(db, "get_approval") else None
+    except Exception:  # noqa: BLE001 - the run's own time is still known
+        approval = None
+    if approval and approval.get("decision") == "regenerate":
+        taps.append(approval.get("decision_timestamp"))
+    for tap in taps:
+        try:
+            at = datetime.fromisoformat(str(tap).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+        if now - at.timestamp() < REGEN_TAP_GRACE_SECONDS:   # a tap stamped a moment ahead (another clock) counts
+            return True
+    return False
+
+
 def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
     """The newest of rerenderable_runs: the one Re-render on the dashboard offers."""
     runs = rerenderable_runs(db)
     return runs[0] if runs else None
+
+
+BATCH_REMAINING_KEY = "produce_remaining"   # the /produce batch's episodes still to start
+BATCH_STARTED_KEY = "produce_started_at"
+BATCH_MAX_HOURS = 24  # a /produce batch is for now: one left over for days is dropped, not continued
+BATCH_ENDED_KEY = "batch-stopped"   # its panel item (a new /produce answers it: main.reserve_batch)
+
+
+def batch_expired(db) -> bool:
+    """Whether the /produce batch in the settings is older than BATCH_MAX_HOURS (or has no start recorded: a
+    batch from before 2026-10-28 is treated as expired)."""
+    try:
+        started = datetime.fromisoformat(db.get_setting(BATCH_STARTED_KEY) or "")
+    except (TypeError, ValueError, AttributeError):
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return datetime.now(UTC) - started > timedelta(hours=BATCH_MAX_HOURS)
+
+
+def batch_remaining(db) -> int:
+    """The /produce batch's episodes still to start: 0 once the batch has ended by its age (batch_expired), whatever
+    the counter still says (rc84 item 7: an expired batch kept "produce_remaining=3", and the Queue said "Batch in
+    progress · 3 more" days later)."""
+    try:
+        left = int(db.get_setting(BATCH_REMAINING_KEY) or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+    return 0 if left > 0 and batch_expired(db) else max(0, left)
+
+
+def batch_ended_notice(left: int, started_iso: str | None) -> str:
+    """What an expired batch says, once: what ended, what was not started and why, with its start in the operator's
+    zone (rc84 item 7: it said "Batch stopped … (or before this release)", read as something that had just failed)."""
+    from .local_time import show
+    began = ""
+    try:
+        began = show(datetime.fromisoformat(str(started_iso)), "%a %d %b %H:%M %Z") if started_iso else ""
+    except (TypeError, ValueError):
+        began = ""
+    since = f"it began {began}" if began else "its start was not recorded"
+    return (f"⏹ <b>Batch ended</b>: {left} episode{'s' if left != 1 else ''} not started. A /produce batch runs for "
+            f"{BATCH_MAX_HOURS} h, and {since}. Send /produce N to make more.")
+
+
+def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
+    """Ends a /produce batch older than BATCH_MAX_HOURS: its counter goes to 0, once (compare-and-set, so two
+    processes never both say it), and it is said as one Info item (key BATCH_ENDED_KEY, answered by a new /produce).
+    Returns the episodes it dropped (0 when the batch is live or there is none). `notify` is the bot's; without it
+    the item is written to the panel directly."""
+    raw = db.get_setting(BATCH_REMAINING_KEY)
+    try:
+        left = int(raw or 0)
+    except (TypeError, ValueError):
+        left = 0
+    if left <= 0 or not batch_expired(db):
+        return 0
+    conn_of = getattr(db, "_conn", None)
+    if conn_of is None:   # a settings stand-in
+        db.set_setting(BATCH_REMAINING_KEY, "0")
+    else:
+        with conn_of() as conn:
+            if conn.execute("UPDATE settings SET value = '0' WHERE key = ? AND value = ?",
+                            (BATCH_REMAINING_KEY, raw)).rowcount != 1:
+                return 0   # another process ended it (and said so)
+    log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
+    text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
+    try:
+        if notify is not None:
+            notify(text, group="runs", section="info", key=BATCH_ENDED_KEY, replace=True)
+        else:
+            from . import notifications as notes
+            notes.post(db, notes.INFO, BATCH_ENDED_KEY, "Batch ended", text.split(": ", 1)[1], emoji="⏹",
+                       replace=True)
+    except Exception as e:  # noqa: BLE001 - the counter is ended either way
+        log.warning("The ended batch was not said: %s", e)
+    return left
 
 
 MANUAL_QUEUE_KEY = "manual-runs-queued"   # QF-70: manual runs waiting for the run slot (persisted)
@@ -1674,7 +1802,7 @@ def _details(v: Dict[str, Any], groups: List[Tuple[str, Dict[str, Dict[str, Any]
             m = snaps[snap]
             source = SOURCE_NAMES.get(m.get("source") or "", m.get("source") or "")
             when = "" if snap == STORY_SNAPSHOT else f"{snap} "
-            lines.append(f"{name} {when}({show(m.get('fetched_at'), '%d %b %H:%M')}, {source}): "
+            lines.append(f"{name} {when}({show(m.get('fetched_at'), '%d %b %H:%M %Z')}, {source}): "
                          f"{_measured_text(m, v.get('duration_s'), full=True)}")
     body = "\n".join(lines)
     body = body if len(body) <= limit else body[:limit - 1].rsplit("\n", 1)[0] + "\n…"
@@ -1722,7 +1850,7 @@ def _sources_line(db: PipelineDatabase) -> str:
         else:
             tokens.append(f"✗ {name}: nothing answered")
     detail = f"<blockquote expandable>{html.escape(chr(10).join(health['lines']))}</blockquote>" if health["lines"] else ""
-    return (f"📡 <b>Sources</b> at the last collection, {html.escape(show(health['collected_at'], '%d %b %H:%M'))}\n"
+    return (f"📡 <b>Sources</b> at the last collection, {html.escape(show(health['collected_at'], '%d %b %H:%M %Z'))}\n"
             + "\n".join(html.escape(t) for t in tokens) + ("\n" + detail if detail else ""))
 
 
@@ -2018,6 +2146,35 @@ def analytics_screen(db: PipelineDatabase, args: str = "", now: Optional[datetim
 
 # Posting actions on one episode: their answer is shown on that episode's card, redrawn
 EPISODE_ACTIONS = {"retryreel", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb"}
+# rc84 item 4: the posting screen's other actions answer the same way, on the episode's card redrawn in the panel
+# (Post now, Post for real and Make a new version, confirmed on their question, came as a message of their own under
+# the question still asking; the carousel's Post anyway, Redraw and Let it expire too)
+EPISODE_ANSWERS = EPISODE_ACTIONS | {"postnow", "promote", "newversion"}
+
+
+def on_episode(db: PipelineDatabase, run_id: str | None, result: Any) -> Any:
+    """`result` (a handler's reply) over the episode's Posting card drawn as it is now, with 🏠: how every posting
+    action answers, in place (rc84 item 4). Whether it was done (notifications.Outcome) is kept for an item's
+    action. A reply that is already a screen, or one with no episode, is returned as it is."""
+    if not isinstance(result, str) or not run_id or not db.get_run(run_id):
+        return result
+    text, buttons = posting_episode(db, run_id)
+    answer = f"{result}\n\n{text}" if str(result).strip() else text
+    if getattr(result, "done", None) is not None:
+        from .notifications import Outcome
+        answer = Outcome(answer, done=result.done)
+    return answer, buttons + [[HOME]]
+
+
+def booking_run(db: PipelineDatabase, post_id: Any) -> str | None:
+    """The run a booking (scheduled post) belongs to, whatever its status; None for an unknown id."""
+    try:
+        wanted = int(str(post_id).strip())
+    except (TypeError, ValueError):
+        return None
+    return next((p["run_id"] for p in db.list_scheduled_posts(
+        ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
+        if p["id"] == wanted), None)
 LIST_PAGE = 5  # items on a page of a numbered list (Reviews, Review history)
 
 
@@ -2464,17 +2621,19 @@ def finish_label(db: PipelineDatabase, r: dict[str, Any]) -> str:
     more after it was created (re-rendered or resumed in place), so a re-rendered run listed first says why.
     Lander ruling, 2026-12-03: below the gap the created time, the same label as everywhere else; the order
     stays by finish time."""
-    from .local_time import local
+    from .local_time import local, strftime
     label = db.run_label(r["run_id"])
     try:
         made, done = (datetime.fromisoformat(str(r[k])) for k in ("created_at", "updated_at"))
-        made_txt, done_txt = (local(r[k]).strftime("%d %b %H:%M") for k in ("created_at", "updated_at"))
+        made_txt, done_txt = (strftime(local(r[k]), "%d %b %H:%M %Z") for k in ("created_at", "updated_at"))
+        made_bare = local(r["created_at"]).strftime("%d %b %H:%M")
         remade = done - made >= REMADE_GAP
     except (TypeError, ValueError, KeyError):
         return label
     if not label.endswith(" · " + made_txt):
         return label
-    return label[:-len(made_txt)] + f"{made_txt} → {done_txt}" if remade else label
+    # one zone label, at the end: "28 Nov 19:58 → 30 Nov 09:58 ABT"
+    return label[:-len(made_txt)] + f"{made_bare} → {done_txt}" if remade else label
 
 
 def _capped(db: PipelineDatabase, runs: list[dict[str, Any]], held=None) -> list[str]:
@@ -3135,7 +3294,7 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
         subject = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
         count = f" ×{item['count']}" if int(item.get("count") or 1) > 1 else ""
         lines.append(f"{html.escape(item.get('emoji') or '•')} <b>{html.escape(item['title'])}</b>{subject}{count}\n"
-                     f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M')} · {state}</i>")
+                     f"<i>{show_time(item['updated_at'], '%a %d %b %H:%M %Z')} · {state}</i>")
     summary = (f"The last {notes.RETAIN_DAYS} days, newest first: what the pinned panel showed, dismissed items "
                "included." if items else f"Nothing in the last {notes.RETAIN_DAYS} days.")
     text = "\n\n".join(x for x in (title("🗒️", "Notices", summary), note, "\n\n".join(lines)) if x)
@@ -3324,10 +3483,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         # never exceed what is queued; a running batch says how many more will follow. Typed, not tapped: the
         # Produce 3/5/7 buttons bloated the queue (operator, 2026-10-25).
         if produce_batch is not None and len(queued) >= 2:
-            try:
-                left = int(db.get_setting("produce_remaining") or 0)
-            except (TypeError, ValueError):
-                left = 0
+            end_expired_batch(db)   # rc84 item 7: an expired batch's count is never shown as in progress
+            left = batch_remaining(db)
             if busy and left > 0:
                 lines.append(f"\n🎬 <b>Batch in progress</b> · {left} more episode(s) start after this one, each after your review decision.")
             elif not busy:
@@ -3651,11 +3808,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if booking:
                 from . import notifications as notes
                 item = notes.open_item(db, f"post-failed:{booking['id']}")
-                done = getattr(reply, "done", None)
+                said = reply[0] if isinstance(reply, tuple) else reply   # on its episode's card (rc84 item 4)
+                done = getattr(said, "done", None)
                 if item and (done or (command == "retrypost" and booking.get("status") == "published")):
                     notes.close(db, item["id"], notes.HANDLED)   # done from any screen: its Needs-you item answered
                 elif item and done is False:   # refused: its item stays open, its page saying why (UI-01)
-                    notes.note(db, item["id"], " ".join(notes.plain(str(reply)).split()))
+                    notes.note(db, item["id"], " ".join(notes.plain(str(said).split("\n\n", 1)[0]).split()))
                 shown = notes.view(db)
                 if shown.get("item") and (notes.get(db, int(shown["item"])) or {}).get("state") != notes.OPEN:
                     notes.set_view(db)   # its view is gone with it: the panel's default view (the top entry)
@@ -4105,7 +4263,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines = [f"🛡 <b>Activity</b> · last {len(logs)}", ""]
             for l in logs:
                 st_icon = "🟢" if l.get("status") == "allowed" else "🔴"
-                ts = show_time(l.get("created_at"), "%d %b %H:%M:%S") if l.get("created_at") else ""   # as on every screen
+                ts = show_time(l.get("created_at"), "%d %b %H:%M:%S %Z") if l.get("created_at") else ""   # as elsewhere
                 actor = str(l.get("username") or "").strip()
                 uid = str(l.get("user_id") or "").strip()
                 if not actor or actor in ("-", "_", "none", "unknown"):
@@ -4383,7 +4541,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: the hold's item stays open (UI-01)
                 from .notifications import Outcome
                 return Outcome("That button only works while the daemon is running.", done=False)
-            return action(args.strip())
+            return on_episode(db, booking_run(db, args.strip()), action(args.strip()))   # rc84 item 4: in place
         if command == "cprop":
             from . import topic_proposer
             from .models import TopicProposal
@@ -5005,11 +5163,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             result = action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))
-            if (command in EPISODE_ACTIONS or blocked) and isinstance(result, str):
+            if (command in EPISODE_ANSWERS or blocked) and isinstance(result, str):
                 # The result on the episode's own card, redrawn (operator, 2026-10-27: the answer came as a separate
-                # message with only Dashboard, under a card still saying "Facebook cover: not set")
-                text, buttons = posting_episode(db, run_id)
-                return f"{result}\n\n{text}", buttons + [[HOME]]
+                # message with only Dashboard, under a card still saying "Facebook cover: not set"; rc84 item 4: Post
+                # now, Post for real and Make a new version too)
+                return on_episode(db, run_id, result)
             return result
         if command == "tdone":
             cleared = 0

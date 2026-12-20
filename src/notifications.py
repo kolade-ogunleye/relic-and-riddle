@@ -268,8 +268,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
 def run_labelled(db, run: str, subject: str) -> bool:
     """Whether `subject` only names its run: empty, or exactly the run's label ('"<hook>" (<place>) · <date>'), its
     date in whichever zone it was written in; a suffix ("· TikTok") is the sender's and is kept."""
-    def undated(t):
-        return re.sub(r" · \d\d [A-Z][a-z]{2} \d\d:\d\d$", "", t)
+    def undated(t):   # with its zone's label (rc84 item 1: "19 Dec 12:01 ABT"), or without (written before)
+        return re.sub(r" · \d\d [A-Z][a-z]{2} \d\d:\d\d(?: [A-Z]{2,5}| [+-]\d\d(?::?\d\d)?)?$", "", t)
     return not subject or undated(subject) == undated(db.run_label(run))
 
 
@@ -742,7 +742,7 @@ def refusal(item: dict[str, Any], slots: dict[str, float], now: float) -> str:
     if item.get("due_at"):
         return "It has a deadline: it stays in Needs you."
     slot = blocked_slot(item, slots)
-    return f"Its run is booked for {due_text(slot, now, short=True)}: it stays in Needs you." if slot else ""
+    return f"Its run is booked for {due_text(slot, now, short=True, zone=True)}: it stays in Needs you." if slot else ""
 
 
 USABLE_RUNS = ("pending_approval", "approved", "scheduled", "publishing", "published", "publish_unknown")
@@ -1263,11 +1263,14 @@ def needs_header(count: int, checked: str = "ok") -> str:
     return text + (" · checks incomplete" if checked == "failed" else "")
 
 
-def due_text(due: float, now: float, short: bool = False) -> str:
-    """A deadline as a list line says it: "closes 07:09" within a day ("closes Sat 07:09" past it, "closed …" once
-    it passed); `short` gives the time alone, for a line with no room for the word."""
+def due_text(due: float, now: float, short: bool = False, zone: bool = False) -> str:
+    """A deadline as a list line says it: "closes 07:09" within a day ("closes Sat 07:09" past it, "closed …" once it
+    passed); `short` gives the time alone, for a line with no room for the word. A pin or list line has no room for
+    the zone's label (rc84 item 1: on the 12-19 phone layout it cost the subject its words, "The Roman" became "no
+    slot"); a sentence (`zone`) says it: "07:09 ABT"."""
     from .local_time import show
-    at = show(float(due), "%H:%M" if abs(float(due) - now) < 86400 else "%a %H:%M")
+    clock = "%H:%M" if abs(float(due) - now) < 86400 else "%a %H:%M"   # no zone: a line's own budget
+    at = show(float(due), clock + " %Z" if zone else clock)
     return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
 
 
@@ -2058,7 +2061,7 @@ def _later_page(st, now):
     lines = []
     for n, item in enumerate(later, 1):
         until = float(item["parked_until"])
-        back = "until it changes" if until >= FOREVER else f"until {show(until, '%a %H:%M')} or a change"
+        back = "until it changes" if until >= FOREVER else f"until {show(until, '%a %H:%M %Z')} or a change"
         lines.append(entry_line(n, [item], now) + f"\n<i>   {html.escape(back)}</i>")
     text = (f"⏸ <b>{len(later)} later</b>\n<i>Each comes back by itself when what it says changes, or at its "
             "time; a repeat of the same stays here, counted once.</i>\n\n" + "\n".join(lines))
@@ -2084,7 +2087,7 @@ def members_text(item: dict[str, Any], now: float) -> str:
     lines = []
     for m in reversed(members):
         at = float(m.get("at") or 0)
-        stamp = show(at, "%H:%M" if now - at < 12 * 3600 else "%a %H:%M")
+        stamp = show(at, "%H:%M %Z" if now - at < 12 * 3600 else "%a %H:%M %Z")
         what = " · ".join(x for x in (str(m.get("subject") or ""), str(m.get("body") or "")) if x)
         lines.append(html.escape(clip(f"{stamp} · {what}" if what else stamp, LINES_LIMIT)))
     while len(lines) > 1 and len("\n".join(lines)) > MEMBERS_SHOWN:

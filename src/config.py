@@ -832,6 +832,15 @@ PHOTO_POOL_FETCH_PASSES = 3
 # An automatic search that added no photo is not made again sooner (asset_pipeline): once a day, 24 h less 3 h, as
 # the record is stamped when a fetch ends and the nightly pass reaches a topic at a different time each night.
 PHOTO_POOL_RETRY_HOURS = 21
+# The 16:9 documentary's length (operator ruling 2026-12-20: adaptive and configurable; src/documentary_length.py).
+# A documentary is as long as the least of DOC_MAX_MINUTES, what its deep fact sheet's facts support and what its
+# pictures can show, and is never padded. DOC_TARGET_MINUTES is the length preferred whenever the supply allows it
+# (8:00: YouTube's mid-roll length): a documentary under it says why and what would reach it, and a documentary
+# candidate's nightly photo refresh aims at it. Under DOC_FLOOR_MINUTES the topic stays Reel-only. The floor is at most
+# the cap and the target lies between them.
+DOC_MAX_MINUTES = max(1.0, float(os.getenv("DOC_MAX_MINUTES") or 12.0))
+DOC_FLOOR_MINUTES = min(DOC_MAX_MINUTES, max(1.0, float(os.getenv("DOC_FLOOR_MINUTES") or 4.0)))
+DOC_TARGET_MINUTES = min(DOC_MAX_MINUTES, max(DOC_FLOOR_MINUTES, float(os.getenv("DOC_TARGET_MINUTES") or 8.0)))
 REEL_PHOTO_HOLD_MAX = 6.0
 # Local AI upscaler for low-resolution stills (https://github.com/xinntao/Real-ESRGAN, portable Vulkan build).
 REALESRGAN_BIN = os.getenv("REALESRGAN_BIN", str(BASE_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"))

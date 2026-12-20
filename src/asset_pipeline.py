@@ -108,9 +108,9 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
     return done.returncode != POOL_BUSY_EXIT
 
 
-def _fetched_at(credits: dict) -> datetime | None:
+def _fetched_at(credits: dict, key: str = "pool_fetched_at") -> datetime | None:
     try:
-        fetched = datetime.fromisoformat(str(credits.get("pool_fetched_at") or ""))
+        fetched = datetime.fromisoformat(str(credits.get(key) or ""))
     except (TypeError, ValueError):
         return None
     return fetched if fetched.tzinfo is not None else None
@@ -143,6 +143,20 @@ def searched_empty_recently(credits: dict, now=None) -> bool:
     if type(added) is not int or added != 0 or fetched is None:
         return False
     return timedelta(0) <= (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS)
+
+
+def documentary_refresh_due(credits: dict, photos: int | None, now=None) -> bool:
+    """doc-adaptive: a documentary candidate's automatic pool (documentary_length.photo_target `photos`) with fewer
+    usable photos than its documentary needs gets a search for them once per PHOTO_POOL_REFRESH_DAYS (recorded as
+    pool_doc_fetched_at, apart from the Reel's pool_fetched_at). A search for a Reel-size pool did not ask for them,
+    so it does not count. A human decision stands; a topic that is not a candidate (None) is never due."""
+    from . import config
+    from .image_review import usable_photos
+    if photos is None or credits.get("reviewed_by") == "operator" \
+            or len(usable_photos(credits.get("images", []))) >= photos:
+        return False
+    fetched = _fetched_at(credits, "pool_doc_fetched_at")
+    return fetched is None or (now or datetime.now(UTC)) - fetched >= timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
 def shot_quotas_met(images: list[dict]) -> bool:
@@ -193,7 +207,13 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
     within the refresh period is not searched again for more beats or for quotas (that search found what there is),
     so the run-start cost is at most one bounded refill per refresh period. A pool still short after a search within
     the period gets one search per call, not PHOTO_POOL_FETCH_PASSES, and none within PHOTO_POOL_RETRY_HOURS of a
-    search that added nothing (searched_empty_recently). A human decision is never refetched."""
+    search that added nothing (searched_empty_recently). A human decision is never refetched.
+
+    doc-adaptive: the nightly refresh of a documentary candidate (documentary_length.photo_target) also aims at the
+    usable photos its documentary needs at DOC_TARGET_MINUTES, once per refresh period (documentary_refresh_due),
+    through the same fetch, review and rights gates. Readiness, and so the Reel, still counts MIN_SCENE_IMAGES; a run
+    start (refresh False) never searches for the documentary, and a topic that is not a candidate is refreshed exactly
+    as before."""
     from . import config
     from .image_review import (
         MAX_PHOTOS,
@@ -201,16 +221,24 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         required_photos,
         review_pool,
         screen_unchecked,
+        usable_photos,
     )
     assets_dir = assets_dir or ASSETS_DIR
     tid = topic["id"]
     folder = assets_dir / tid
     credits = _load_pool(folder)
     need = required_photos(beats)
+    doc_photos = None
+    if refresh:
+        from .documentary_length import photo_target
+        doc_photos = photo_target(tid)
+    doc_due = documentary_refresh_due(credits, doc_photos)
 
     def settled() -> bool:
         # A run start never searches or re-reviews a ready set (production 2026-12-17: a vision-approved set of 9-11
         # photos was searched and re-judged at each run start and lost the approval of the topic it was to make).
+        if doc_due:
+            return False
         if pool_ready(tid, assets_dir, beats) and (not refresh or credits.get("reviewed_by") == "operator"
                                                    or not refresh_due(credits)):
             return True
@@ -230,7 +258,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         return pool_ready(tid, assets_dir)  # the operator held, rejected or approved it; that decision stands
     # Extra passes only when no search is recorded within the refresh period; a pool searched in the period gets
     # one search per call, as before QF-58 (a not-ready pool is called at each run start it ranks ahead and nightly).
-    passes = 1 if fetched_recently(credits) else config.PHOTO_POOL_FETCH_PASSES
+    reel_passes = 1 if fetched_recently(credits) else config.PHOTO_POOL_FETCH_PASSES
+    passes = config.PHOTO_POOL_FETCH_PASSES if doc_due else reel_passes
     for attempt in range(passes):
         images = credits.get("images", [])
         r = readiness(images, bool(credits.get("reviewed")), need=need)
@@ -238,19 +267,24 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         before = {image.get("source_sha256") or image.get("file") for image in images}
         added: set = set()
         target = min(MAX_PHOTOS, max(TARGET_POOL, need, len(images) + 2 * gap + 2 * attempt))
-        if (len(images) < target or refresh_due(credits) or gap or not shot_quotas_met(images)) \
+        doc_gap = max(0, doc_photos - r["usable"] - r["unchecked_usable"]) if doc_due else 0
+        if doc_gap:   # two candidates per photo the documentary lacks, at most twice what it needs in all
+            target = max(target, min(2 * doc_photos, len(images) + 2 * doc_gap + 2 * attempt))
+        if (len(images) < target or refresh_due(credits) or gap or doc_gap or not shot_quotas_met(images)) \
                 and not searched_empty_recently(credits):
             # Two candidates per missing photo, as about half of the fetched ones show the topic itself, within
             # what one review looks at; an empty or thinned pool is refilled to the fetcher's pool size. The
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
             # run start for a pool that is ready; with it, how many photos it added.
-            fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL else None)
+            fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None)
             if fetched:   # only a search that was not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
                     credits = _load_pool(folder)
                     added = {image.get("source_sha256") or image.get("file") for image in credits.get("images", [])} - before
                     credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
                     credits["pool_fetch_added"] = len(added)
+                    if doc_gap:
+                        credits["pool_doc_fetched_at"] = credits["pool_fetched_at"]
                     save_credits(folder, credits)
             else:
                 credits = _load_pool(folder)
@@ -260,7 +294,11 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
                  not_ready_reason(tid, assets_dir))
         credits = _load_pool(folder)
         images = credits.get("images", [])
-        if pool_ready(tid, assets_dir, beats) and shot_quotas_met(images):
+        if doc_due:   # the documentary's extra passes look for its photos only, never for the Reel's shot quotas
+            if pool_ready(tid, assets_dir, beats) and len(usable_photos(images)) >= doc_photos \
+                    and (shot_quotas_met(images) or attempt + 1 >= reel_passes):
+                return True
+        elif pool_ready(tid, assets_dir, beats) and shot_quotas_met(images):
             return True
         if not added:
             log.info("No fetch added photos for %s; stopping the refill.", tid)
@@ -288,3 +326,40 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
         if skipped is not None:
             skipped.append((topic, reason))
     return None
+
+
+FILM_SEARCH_SETTING = "documentary-film-search:"   # + topic id: when its archive film was last searched (UTC ISO)
+
+
+def documentary_film_intake(topics: Iterable[dict[str, Any]], db, assets_dir: Path | None = None,
+                            now=None) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """doc-adaptive: archive film for the documentary candidates (documentary_length.photo_target) among `topics`, the
+    nightly pass's next topics. Each is searched once per PHOTO_POOL_REFRESH_DAYS with its photo queries, as the film
+    sheet's Find film searches (archive_film.find); what is found waits in footage/pending/ for the operator's choice,
+    and nothing is used before it. The search is recorded whatever its result, so an archive that fails is not asked
+    again each night. Returns (topic, archive_film.find's result) for each search made."""
+    from . import archive_film, config
+    from .documentary_length import photo_target
+    from .topic_store import read_queries
+    now = now or datetime.now(UTC)
+    made: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    specs = None
+    for topic in topics:
+        tid = topic["id"]
+        if photo_target(tid) is None:
+            continue
+        key = FILM_SEARCH_SETTING + tid
+        last = _fetched_at({"at": db.get_setting(key)}, "at")
+        if last is not None and timedelta(0) <= now - last < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS):
+            continue
+        if specs is None:
+            specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
+        spec = specs.get(tid) or {"queries": [topic.get("title", "")], "keywords": [topic.get("title", "")]}
+        try:
+            result = archive_film.find(topic, spec, assets_dir or ASSETS_DIR)
+        except Exception as e:  # noqa: BLE001 - a nightly search never stops the pass; recorded and tried next period
+            log.warning("Archive film search for %s failed: %s", tid, e)
+            result = {"saved": [], "ask": [], "error": str(e)}
+        db.set_setting(key, now.isoformat())
+        made.append((topic, result))
+    return made

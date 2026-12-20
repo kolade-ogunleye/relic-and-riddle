@@ -11,6 +11,17 @@ The formats that run are set in `.env`, not in code:
 |---|---|---|---|
 | `VIDEO_FORMATS` | `reel`, `documentary` or `reel,documentary` (default `reel`) | `reel` (leave unset or set it to `reel`) | `reel,documentary` |
 | `YOUTUBE_SHORTS` | `true` / `false` (default `true` since QF-83) | on (an explicit `false` turns it off) | `true` |
+| `DOC_TARGET_MINUTES` | minutes (default `8.0`, the mid-roll length): preferred whenever the supply allows it | default | default |
+| `DOC_FLOOR_MINUTES` | minutes (default `4.0`): under it the topic stays Reel-only | default | default |
+| `DOC_MAX_MINUTES` | minutes (default `12.0`): the cap | default | default |
+
+The documentary's length is adaptive (operator ruling 2026-12-20, `src/documentary_length.py`): the least of the cap,
+what its deep fact sheet's facts support and what its pictures can show (approved photos, the planned graphics, and
+approved archive film once the 16:9 cut shows it), never padded. A documentary under the target says on its progress
+card why and what would reach it ("4:40, limited by pictures: 8:00 needs 26 more photos"). Topics with a deep fact sheet
+are documentary candidates: their nightly photo refresh aims at the photos the target needs, their archive film is
+searched for once per refresh period (it waits in `footage/pending/` for the operator), and the photo screens show
+"documentary: N of M photos".
 | `YOUTUBE_SHORTS_PRIVACY` | `public`, `unlisted`, `private` (default `YOUTUBE_PRIVACY`) | `unlisted` to start | `unlisted` |
 
 - A format not listed in `VIDEO_FORMATS` is declined on every route before anything is spent: the

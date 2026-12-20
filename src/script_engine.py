@@ -4416,17 +4416,18 @@ class ScriptEngine:
                 state["sheet"] = None
         return state["sheet"]
 
-    def documentary_length(self, topic: dict[str, Any], photos: int | None, graphics: int = 0):
+    def documentary_length(self, topic: dict[str, Any], photos: int | None, graphics: int = 0, footage=()):
         """The documentary's length plan from its supply (documentary_length.plan): the deep sheet's facts and the
-        pictures it has. Kept for generate_deep_dive; a plan under the floor means the topic stays Reel-only. A run
+        pictures it has (`footage`: each approved archive clip's usable seconds, footage.approved_seconds). Kept for
+        generate_deep_dive; a plan under the floor (config.DOC_FLOOR_MINUTES) means the topic stays Reel-only. A run
         starts here, so nothing an earlier run of the topic left in this engine (its sheet, package, verdicts) carries
         over: the sheet is read again from disk."""
         from . import documentary_length
         self.__dict__.setdefault("_deep", {})[topic["id"]] = {}
         sheet = self.deep_sheet(topic)
-        plan = documentary_length.plan(len((sheet or {}).get("facts") or []), photos, graphics)
+        plan = documentary_length.plan(len((sheet or {}).get("facts") or []), photos, graphics, footage)
         self._deep_state(topic["id"])["plan"] = plan
-        log.info("Documentary length for %s: %s", topic["id"], plan.summary())
+        log.info("Documentary length for %s: %s", topic["id"], plan.status())
         return plan
 
     @llm_task("script_writing")
@@ -4460,13 +4461,13 @@ class ScriptEngine:
                  pkg.total_words, plan.summary(), plan.words)
         # never padded to a length: facts told in fewer words than the floor's make no documentary (the release gate
         # would refuse its master after the voice was paid for)
-        floor_words = math.floor(documentary_length.FLOOR_MINUTES * documentary_length.WORDS_PER_MINUTE
+        floor_words = math.floor(documentary_length.floor_minutes() * documentary_length.WORDS_PER_MINUTE
                                  * DEEP_SHORT_TOLERANCE)
         if pkg.total_words < floor_words:
             raise ScriptUnavailableError(
                 f"Reel only: the deep sheet's facts were told in {pkg.total_words} words "
                 f"({documentary_length.clock(pkg.total_words / documentary_length.WORDS_PER_MINUTE)}), under the "
-                f"{documentary_length.clock(documentary_length.FLOOR_MINUTES)} floor ({floor_words} words); a "
+                f"{documentary_length.clock(documentary_length.floor_minutes())} floor ({floor_words} words); a "
                 "documentary is never padded to a length.")
         return pkg
 

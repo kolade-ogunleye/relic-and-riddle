@@ -416,18 +416,29 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
 
 
 
-def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
-    """Count and measure one saved set. An unreadable set contributes to no readiness total."""
+def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict, list] | None:
+    """Count and measure one saved set (with its photo records). An unreadable set contributes to no readiness
+    total."""
     try:
         cr = load_credits(topic_dir)
         reviewed = cr["reviewed"]
-        return len(cr["images"]), reviewed, readiness(cr["images"], reviewed)
+        return len(cr["images"]), reviewed, readiness(cr["images"], reviewed), cr["images"]
     except PHOTO_RECORD_ERRORS:
         return None
 
 
+def documentary_photos(topic_id: str, images: list[dict[str, Any]]) -> str:
+    """doc-adaptive: 'documentary: N of M photos' for a documentary candidate, M being what its documentary needs at
+    DOC_TARGET_MINUTES (documentary_length.photo_target) and N its usable photos as the video counts them; '' for any
+    other topic, whose screens read as before."""
+    from .documentary_length import photo_target
+    from .image_review import usable_photos
+    target = photo_target(topic_id)
+    return "" if target is None else f"documentary: {len(usable_photos(images))} of {target} photos"
+
+
 def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = None) -> str:
-    review, short, unreadable, approved, held = [], [], [], 0, []
+    review, short, unreadable, documentary, approved, held = [], [], [], [], 0, []
     # approved, yet production will not pick it now (r5, 2026-12-19)
     holds = db.topic_holds() if db is not None and hasattr(db, "topic_holds") else {}
     topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
@@ -438,12 +449,15 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         if status is None:   # a damaged record is listed as unreadable, never counted (TG-G4 review S1-2)
             unreadable.append(html.escape(topics[d.name][1] if d.name in topics else d.name.replace("_", " ")))
             continue
-        n, reviewed, r = status
+        n, reviewed, r, images = status
         if d.name in topics:
             serial, title = topics[d.name]
             label = f"#{serial} · {html.escape(title)}"
         else:
             label = f"Unlisted set · <code>{html.escape(d.name)}</code>"
+        doc = documentary_photos(d.name, images)
+        if doc:   # doc-adaptive: a documentary candidate, listed apart so the Reel's lines read as before
+            documentary.append(f"{label} · {doc}")
         label += f" · {n} photo{'s' if n != 1 else ''}"
         # Counted as the video counts (image_review.readiness): an approved set of 2 Topic + 4 Context showed
         # as approved here and failed at run start (production 2026-10-28).
@@ -469,6 +483,8 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         lines += ["", f"<b>Short of {MIN_SCENE_IMAGES} photos a video can use</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
     if unreadable:
         lines += ["", f"<b>Photo credits unreadable</b> · {len(unreadable)}"] + shown_and_more(unreadable)
+    if documentary:
+        lines += ["", "<b>For a documentary</b> · photos its target length needs"] + shown_and_more(documentary)
     return "\n".join(lines)
 
 
@@ -554,6 +570,9 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
     # The count the run checks, and what is short (production 2026-10-28: "2 Topic, 4 Context" failed at start).
     lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
                  + html.escape(readiness_text(images)) + ".")
+    doc = documentary_photos(topic_dir.name, images)
+    if doc:   # a documentary candidate: what its 16:9 documentary needs at its target length
+        lines.append(doc[0].upper() + doc[1:] + ", what its 16:9 documentary needs at its target length.")
     lines.append("Stories and the carousel use Topic and Kept photos only.")
     lines.append("Unchecked photos are looked at before a run. Use Keep to include a Weak photo.")
 
@@ -3417,10 +3436,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     imgs = cr.get("images", [])
                     # The video's own count (image_review.readiness, 2026-10-28), not every photo in the set.
                     r = readiness(imgs, bool(cr.get("reviewed")))
+                    doc = documentary_photos(topic_id, imgs)
+                    doc = f" · {doc}" if doc else ""
                     if r["ready"]:
-                        return "🟢 Ready to render"
+                        return "🟢 Ready to render" + doc
                     if r["pending"]:
-                        return f"🟢 Ready to render · {r['unchecked']} photos get their check first"
+                        return f"🟢 Ready to render · {r['unchecked']} photos get their check first" + doc
                     held = sum(r["rights_held"].values())   # a review cannot clear them (2026-12-18)
                     if cr.get("reviewed") or r["rights_short"]:
                         return (f"🟠 Short of usable photos ({r['usable']} of {MIN_SCENE_IMAGES})"
@@ -3773,7 +3794,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ""
         if not status or not status[0]:
             return ""
-        count, reviewed, readiness = status
+        count, reviewed, readiness, _ = status
         if readiness["ready"] or readiness["pending"] or reviewed or count < MIN_SCENE_IMAGES:
             return ""   # approved, or past review: nothing of it is left waiting
         return (f"\n↪ Shown in place of {html.escape(set_title(other))}, whose sheet still waits for your review: "
@@ -4738,27 +4759,29 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 except ValueError:
                     status = None
                 if status is None:   # listed as unreadable, so it can be opened and fixed (TG-G4 review S1-2)
-                    sets.append((serial, t, None, "⚠️"))
+                    sets.append((serial, t, None, "⚠️", ""))
                 elif status[0]:
-                    count, reviewed, r = status   # the video's count (2026-10-28)
+                    count, reviewed, r, images = status   # the video's count (2026-10-28)
                     mark = ("✅" if r["ready"] or r["pending"] else
                             "⛔" if reviewed or count < MIN_SCENE_IMAGES or r["rights_short"] else "⚠️")
-                    sets.append((serial, t, count, mark))
+                    sets.append((serial, t, count, mark, documentary_photos(t["id"], images)))
             back = [[{"text": "← Pictures", "callback_data": "cimages:"}], [HOME]]
             if not sets:
                 return "🖼 <b>Photo sets</b>\n\nNo topic has fetched photos yet. Open Pictures to fetch or upload some.", back
             pages = -(-len(sets) // 8)
             page = min(int(args) if args.isdigit() else 0, pages - 1)
             shown = sets[page * 8:page * 8 + 8]
-            counts = {m: sum(1 for _, _, count, mark in sets if count is not None and mark == m) for m in ("✅", "⚠️", "⛔")}
+            counts = {m: sum(1 for _, _, count, mark, _ in sets if count is not None and mark == m)
+                      for m in ("✅", "⚠️", "⛔")}
             lines = [f"{mark} <b>#{n}</b> · {html.escape(t['title'])} · "
                      + (f"{count} images" if count is not None else "Photo credits unreadable")
-                     for n, t, count, mark in shown]
+                     + (f" · {doc}" if doc else "")
+                     for n, t, count, mark, doc in shown]
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
                     + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
                     + "\n".join(lines))
             numbers = [{"text": str(n), "callback_data": f"{'imagehelp' if count is None else 'review'}:{topic_ref(t['id'])}"}
-                       for n, t, count, _ in shown]
+                       for n, t, count, _, _ in shown]
             return text, [row for row in (numbers[:4], numbers[4:]) if row] + pager("reviewpick:", page, pages) + back
         if command == "review":
             ref = args.strip()

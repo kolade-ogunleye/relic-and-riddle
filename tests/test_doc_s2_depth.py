@@ -5,11 +5,11 @@ doc-S2: the 16:9 documentary's deeper fact sheet and a length set by its evidenc
 
 - the deep sheet is its own file (<topic>.deep.json), researched from more evidence under the same rules; the Reel's
   sheet, its research call and its prompt stay byte for byte as they were;
-- the length comes from supply: min(12, facts / 4.5, picture-seconds / 60) with an 8:00 floor, under which the topic
-  stays Reel-only and its progress card says so;
+- the length comes from supply: min(12, facts / 4.5, picture-seconds / 60) with a floor (4:00 since the operator
+  ruling of 2026-12-20, tests/test_doc_adaptive_length.py), under which the topic stays Reel-only and its card says so;
 - the script is outlined first, then each act is written and checked on its own; only a failing act is written again,
   and no act restates more than 2 facts an earlier act told;
-- the delivery profile (and so the release gate) allows 480-900 s;
+- the delivery profile (and so the release gate) allows the floor to the cap plus its cards (240-900 s by default);
 - the writer fails closed: a documentary is never made of raw fact statements.
 """
 import hashlib
@@ -150,8 +150,8 @@ def test_length_is_the_least_of_the_cap_the_facts_and_the_pictures():
     assert p.minutes == 12.0 and p.limited_by == "cap" and p.documentary and p.words == 1680
     p = dl.plan(45, 200, 3)
     assert p.minutes == 10.0 and p.limited_by == "facts" and p.words == 1400
-    p = dl.plan(58, 60, 3)                       # 60 x 7.5 s + 3 x 9 s = 477 s
-    assert p.limited_by == "pictures" and abs(p.minutes - 477 / 60) < 1e-9 and not p.documentary
+    p = dl.plan(58, 60, 3)                       # 60 x 7.5 s + 3 x 9 s = 477 s: over the 4:00 floor, under 8:00
+    assert p.limited_by == "pictures" and abs(p.minutes - 477 / 60) < 1e-9 and p.documentary and p.below_target
     p = dl.plan(36, None)                        # pictures not counted: facts and the cap only
     assert p.minutes == 8.0 and p.documentary and "pictures" not in p.supplies
 
@@ -161,7 +161,7 @@ def test_under_the_floor_the_topic_stays_reel_only_and_says_why():
     assert not p.documentary
     note = p.reel_only_note()
     assert note.startswith("Reel only:") and "31 facts" in note and "12 photos + 3 graphics" in note
-    assert "1:57" in note and "8:00 floor" in note and "too few pictures" in note
+    assert "1:57" in note and "4:00 floor" in note and "too few pictures" in note
     assert "too few verified facts" in dl.plan(20, 500, 3).reel_only_note()
 
 
@@ -172,10 +172,10 @@ def test_the_word_budget_and_act_count_follow_the_length():
     assert 1100 <= dl.plan(36, None).words and dl.plan(99, None).words <= 1700
 
 
-def test_the_documentary_delivery_profile_and_release_gate_allow_8_to_15_minutes():
+def test_the_documentary_delivery_profile_and_release_gate_allow_4_to_15_minutes():
     from src.delivery_profiles import get_delivery_profile
     profile = get_delivery_profile("deep_dive")
-    assert (profile.duration_min, profile.duration_max) == (480.0, 900.0)
+    assert (profile.duration_min, profile.duration_max) == (240.0, 900.0)
     import inspect
     from src import release
     gate = inspect.getsource(release)
@@ -402,7 +402,7 @@ def _coordinator(db, tmp_path, monkeypatch, plan, cards):
             return None
 
     class Writer:
-        def documentary_length(self, topic, photos, graphics=0):
+        def documentary_length(self, topic, photos, graphics=0, footage=()):
             seen["supply"] = (photos, graphics)
             return plan
 

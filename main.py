@@ -982,17 +982,19 @@ class PipelineCoordinator:
         except Exception as e:  # noqa: BLE001 - said on the digest and History either way
             log.warning("Could not raise the unsafe approval of %s: %s", run_id, e)
 
-    # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against.
-    DOC_MIN_SECONDS, DOC_MAX_STILL_SECONDS = 8 * 60, 12.0
+    # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against. Its length
+    # target is config.DOC_TARGET_MINUTES (doc-adaptive: a documentary may be shorter, down to the floor, when its
+    # supply is; it is noted, never failed).
+    DOC_MAX_STILL_SECONDS = 12.0
 
     @classmethod
     def _audit_documentary(cls, seconds: float, acts: int, scenes: List[Path], durations: List[float]) -> None:
         """Notes where a documentary falls short of its targets, for the audit ledger (never fails the run)."""
         from src import improve
         from src.typography import is_video
-        if seconds < cls.DOC_MIN_SECONDS:
-            improve.note("documentary.length", f"{seconds / 60:.1f} min; the target is 8-15 min "
-                         "(mid-roll ads need 8+)", source="documentary")
+        if seconds < config.DOC_TARGET_MINUTES * 60:
+            improve.note("documentary.length", f"{seconds / 60:.1f} min; the target is "
+                         f"{config.DOC_TARGET_MINUTES:g} min (mid-roll ads need 8+)", source="documentary")
         graphics = {Path(s).name for s in scenes if Path(s).stem.startswith("graphic_")}
         if len(graphics) < acts:
             improve.note("documentary.graphics", f"{len(graphics)} original graphic(s) for {acts} acts; "
@@ -1283,9 +1285,11 @@ class PipelineCoordinator:
         run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Produces an 8:00 - 12:00 min 16:9 widescreen broadcast documentary according to the 5 pillars:
-        - Its length set by its supply (doc-S2: src/documentary_length.py): the deep fact sheet's facts and the
-          approved pictures; under the floor the topic stays Reel-only and its progress card says so
+        Produces a 16:9 widescreen broadcast documentary (4:00-12:00 by default) according to the 5 pillars:
+        - Its length set by its supply (doc-S2, doc-adaptive: src/documentary_length.py): the deep fact sheet's facts
+          and the approved pictures (and approved archive film, once the 16:9 cut shows it); under the floor
+          (DOC_FLOOR_MINUTES) the topic stays Reel-only, and under the target (DOC_TARGET_MINUTES) the progress card
+          says what would reach it
         - Act-by-act chunked fact verification (5-8 acts, outlined first, each act checked and rewritten on its own)
         - Sidechain audio ducking with multi-movement score
         - 16:9 aspect-aware compositing (blurred backdrops for vertical/square photos)
@@ -1359,7 +1363,8 @@ class PipelineCoordinator:
                 # graphics the planner places), before a word is written; under the floor the topic stays Reel-only
                 from src.scene_planner import MAX_GRAPHICS
                 from src.fact_sheet import current_path as sheet_path
-                length = self.script_engine.documentary_length(topic, photos=len(scene_media), graphics=MAX_GRAPHICS)
+                length = self.script_engine.documentary_length(topic, photos=len(scene_media), graphics=MAX_GRAPHICS,
+                                                               footage=footage.approved_seconds(tid))
                 if not length.documentary:
                     note = length.reel_only_note()
                     log.info("Documentary for '%s' not made: %s", tid, note)
@@ -1368,7 +1373,7 @@ class PipelineCoordinator:
                     finish(False, note, outcome="reel_only")
                     return {"run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid, "status": "reel_only",
                             "reason": note}
-                step(1, f"Writing the documentary: {length.summary()}")
+                step(1, f"Writing the documentary: {length.status()}")
 
                 from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
                 from src.models import DeepDivePackage
@@ -11071,6 +11076,18 @@ def main(argv=None) -> int:
                     notifications.resolve(coordinator.db, "photos-not-ready")   # P-03: every upcoming set is ready now
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
+            try:  # doc-adaptive: archive film for the documentary candidates among them, held for your choice
+                from src.asset_pipeline import documentary_film_intake
+                from src.control import topic_ref
+                for t, found in documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db):
+                    if found.get("saved"):
+                        sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(t['id'])}"}
+                        bot.notify(f"🎞 <b>Archive film found</b> · {html.escape(t['title'])}\n\n"
+                                   f"{len(found['saved'])} openly licensed film(s) for its documentary wait for your "
+                                   "choice. None is used until you choose it.", group="info",
+                                   key=f"film-found:{t['id']}", actions=[sheet])
+            except Exception as e:
+                log.warning("Nightly archive film search failed: %s", e)
             for t in prebuild_candidates(coordinator.db, 3):
                 try:
                     cached = fact_sheet.load(t["id"])

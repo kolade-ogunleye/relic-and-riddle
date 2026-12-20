@@ -83,7 +83,7 @@ def test_a_rejected_documentary_draft_is_rewritten_with_the_findings(db, tmp_pat
     feedbacks, verdicts = [], iter([(False, ["'In Mauritania.' (Act 1; untraced: no place fact)"]), (True, [])])
 
     class Writer:
-        def documentary_length(self, topic, photos, graphics=0):   # doc-S2: a topic that supplies a documentary
+        def documentary_length(self, topic, photos, graphics=0, footage=()):   # doc-S2: a topic with a documentary
             from src.documentary_length import plan
             return plan(54, None)
 
@@ -119,7 +119,7 @@ def test_the_documentary_shows_a_progress_card_that_becomes_its_failure_card(db,
             return None
 
     class Writer:
-        def documentary_length(self, topic, photos, graphics=0):   # doc-S2: a topic that supplies a documentary
+        def documentary_length(self, topic, photos, graphics=0, footage=()):   # doc-S2: a topic with a documentary
             from src.documentary_length import plan
             return plan(54, None)
 

@@ -131,7 +131,7 @@ def _deep_dive(db, tmp_path, monkeypatch, drafts):
             return None
 
     class Writer:
-        def documentary_length(self, topic, photos, graphics=0):   # doc-S2: a topic that supplies a documentary
+        def documentary_length(self, topic, photos, graphics=0, footage=()):   # doc-S2: a topic with a documentary
             from src.documentary_length import plan
             return plan(54, None)
 

@@ -321,7 +321,8 @@ class DocumentaryRetitle(BaseModel):
 
 
 class DeepDivePackage(BaseModel):
-    """The full long-form documentary script package: 5-8 acts, 8:00-12:00 as its evidence allows (doc-S2)."""
+    """The full long-form documentary script package: 5-8 acts, as long as its evidence allows (doc-S2, doc-adaptive:
+    DOC_FLOOR_MINUTES to DOC_MAX_MINUTES)."""
     topic_id: str
     title: str                               # e.g. "The Underground City of Derinkuyu"
     youtube_title: str                       # e.g. "The 18-Story Subterranean Metropolis: How Derinkuyu Protected 20,000 People"

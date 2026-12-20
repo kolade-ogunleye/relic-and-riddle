@@ -1103,37 +1103,70 @@ def tiktok_key(run_id: str, booking_id: int | str, text: str) -> str:
     return f"{run_id}-tiktok-b{booking_id}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}"
 
 
+def _approved_text(meta: dict[str, Any], label: str) -> str | None:
+    """The string the approved review card showed for `label` (publishable.APPROVED_COPY, which build_envelope sets
+    for an approved run), None when there is none: an approved post sends exactly what was approved, never a rebuild
+    by a later release's builders (lander ruling r5, 2026-12-19: the Gol Gumbaz Reel was blocked because rc82 orders
+    Facebook's text differently)."""
+    from .publishable import APPROVED_COPY
+    approved = meta.get(APPROVED_COPY)
+    text = approved.get(label) if isinstance(approved, dict) else None
+    return text if isinstance(text, str) else None
+
+
+def _approved_tags(meta: dict[str, Any], label: str) -> list[str] | None:
+    """A tag list as the approved card showed it (", "-joined, publishable.card_copy), None when there is none."""
+    text = _approved_text(meta, label)
+    return None if text is None else [t for t in text.split(", ") if t]
+
+
 def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
     """The Reel's text as it is sent (Facebook's title at most 255 characters; the caption is Instagram's, and
     Facebook's text is its own, derived from it by platform_copy: no two platforms receive identical text). The
-    review card shows these strings (publishable.card_copy)."""
-    return {"title": meta["title"][:255], "caption": meta["caption"], "facebook_caption": facebook_text(meta),
-            "first_comment": meta.get("first_comment", "")}
+    review card shows these strings (publishable.card_copy); an approved run's are the card's (_approved_text)."""
+    fields = {"title": meta["title"][:255], "caption": meta["caption"], "first_comment": meta.get("first_comment", "")}
+    for key in fields:
+        approved = _approved_text(meta, f"reel.{key}")
+        fields[key] = fields[key] if approved is None else approved
+    return {**fields, "facebook_caption": facebook_text(meta)}
 
 
 def facebook_text(meta: dict[str, Any]) -> str:
-    """The Reel's Facebook text: its own, derived from the reviewed caption (platform_copy)."""
+    """The Reel's Facebook text: its own, derived from the reviewed caption (platform_copy); an approved run's is the
+    approved card's (_approved_text)."""
+    approved = _approved_text(meta, "reel.facebook_caption")
+    if approved is not None:
+        return approved
     from .platform_copy import FACEBOOK, platform_captions
     return platform_captions(meta["caption"], meta.get("title", ""))[FACEBOOK]
 
 
 def youtube_fields(meta: dict[str, Any]) -> dict[str, Any]:
-    """The documentary's YouTube title (100 characters), description (5,000) and tags (30)."""
-    return {"title": (meta.get("youtube_title") or meta["title"])[:100],
-            "description": (meta.get("description") or meta["caption"])[:5000],
-            "tags": list((meta.get("tags") or [])[:30])}
+    """The documentary's YouTube title (100 characters), description (5,000) and tags (30); an approved run's are the
+    approved card's (_approved_text)."""
+    title, description = _approved_text(meta, "youtube.title"), _approved_text(meta, "youtube.description")
+    tags = _approved_tags(meta, "youtube.tags")
+    return {"title": title if title is not None else (meta.get("youtube_title") or meta["title"])[:100],
+            "description": description if description is not None else (
+                meta.get("description") or meta["caption"])[:5000],
+            "tags": tags if tags is not None else list((meta.get("tags") or [])[:30])}
 
 
 def youtube_short_fields(meta: dict[str, Any]) -> dict[str, Any]:
     """The Short's title, description (the caption in the Short's own order, platform_copy, with the hashtags when
-    it does not carry them) and tags."""
+    it does not carry them) and tags; an approved run's are the approved card's (_approved_text)."""
     from .platform_copy import YOUTUBE_SHORT, platform_captions
     tags = " ".join(meta.get("hashtags") or [])
     text = platform_captions(meta["caption"], meta.get("title", ""))[YOUTUBE_SHORT]
-    return {"title": meta["title"][:100],
-            "description": (text + ("\n\n" + tags if tags and tags not in text else ""))[:5000],
-            "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]],
-            "first_comment": _first_comments(meta)[YOUTUBE_SHORT]}
+    built = {"title": meta["title"][:100],
+             "description": (text + ("\n\n" + tags if tags and tags not in text else ""))[:5000],
+             "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]],
+             "first_comment": _first_comments(meta)[YOUTUBE_SHORT]}
+    for key in ("title", "description", "first_comment"):
+        approved = _approved_text(meta, f"short.{key}")
+        built[key] = built[key] if approved is None else approved
+    approved_tags = _approved_tags(meta, "short.tags")
+    return {**built, "tags": built["tags"] if approved_tags is None else approved_tags}
 
 
 def _first_comments(meta: dict[str, Any]) -> dict[str, str]:
@@ -1146,8 +1179,31 @@ def tiktok_fields(meta: dict[str, Any]) -> dict[str, str]:
     """The Reel's TikTok cross-post text (QF-152 posts it): its own caption, derived from the reviewed one
     (platform_copy: the genuine question first), within the caption limit."""
     from .platform_copy import TIKTOK, platform_captions
-    return {"caption": platform_captions(meta["caption"], meta.get("title", ""))[TIKTOK],
+    approved = _approved_text(meta, "tiktok.caption")
+    return {"caption": approved if approved is not None else platform_captions(meta["caption"],
+                                                                                meta.get("title", ""))[TIKTOK],
             "first_comment": _first_comments(meta)[TIKTOK]}
+
+
+class ApprovedCaptions(str):
+    """A carousel caption whose platforms each post the approved card's own text, its credit lines added (lander ruling
+    r5: main._carousel_request): `by_platform` {platform: the exact text}. The str is Instagram's, so every reader of
+    the caption as a string (lengths, the credit checks, a log) reads one of them."""
+
+    by_platform: dict[str, str]
+
+    def __new__(cls, text: str, by_platform: dict[str, str]) -> "ApprovedCaptions":
+        caption = super().__new__(cls, text)
+        caption.by_platform = dict(by_platform)
+        return caption
+
+
+def _batch_caption(kind: str, caption: str, platforms: list[str]) -> str:
+    """The caption one request carries: the approved text of its platform when the caption carries them
+    (ApprovedCaptions; Facebook's own request, or Instagram's), else _caption_for."""
+    approved = getattr(caption, "by_platform", None) or {}
+    name = "facebook" if platforms == ["facebook"] else "instagram"
+    return approved[name] if kind == "carousel" and name in approved else _caption_for(kind, caption, platforms)
 
 
 def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:
@@ -1239,7 +1295,13 @@ class MetaPublisher:
         metadata = publishable.envelope_metadata(script_payload,
                                                  publishable.topic_for(self.db, script_payload["topic_id"]),
                                                  ai_label=label)
-        publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"])
+        approved = publishable.approved_card_copy(self.db, run_id)
+        if approved is not None:   # lander ruling r5: exactly what was approved, whatever this release would write
+            metadata[publishable.APPROVED_COPY] = approved
+            # the readers of the plain fields (Instagram's own Reel request, its first comment, the ledger) too
+            metadata.update({key: approved[f"reel.{key}"] for key in ("caption", "first_comment")
+                             if isinstance(approved.get(f"reel.{key}"), str)})
+        publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"], payload=script_payload)
         # QF-126: the strings as they are sent must carry every credit the run's licences ask for, whole; a post
         # whose credits do not fit is not sent (the release gate reads the same before the hashtags are final).
         ledger = Path(video_path).parent / "provenance.json"
@@ -2276,11 +2338,20 @@ class MetaPublisher:
         if kind != "story":  # Stories take no alt text through Upload-Post
             from .multi_format import slide_alt_text
             alt_texts = {key: [slide_alt_text(Path(p)) for p in batch] for batch, _, key in batches}
+            # r5 review F6: an approved card's alt texts, when it showed one for every slide of the request
+            from . import publishable
+            approved = (publishable.approved_card_copy(self.db, run_id) or {}) if kind == "carousel" else {}
+            for batch, batch_platforms, key in batches:
+                name = "facebook" if batch_platforms == ["facebook"] else "instagram"
+                shown = [approved.get(f"alt.{name}.{n}") for n in range(1, len(batch) + 1)]
+                if batch and all(isinstance(a, str) and a for a in shown) and not approved.get(
+                        f"alt.{name}.{len(batch) + 1}"):
+                    alt_texts[key] = shown
         if dry_run:  # the real plan, each request recorded as it would be sent, nothing sent
             for i, (batch, batch_platforms, key) in zip(parts, batches):
                 self.db.record_publication(topic_id, run_id, channel, "simulated",
                                            {"part": i, "platforms": batch_platforms, "request_id": key, "photos": batch,
-                                            "caption": _caption_for(kind, caption, batch_platforms),
+                                            "caption": _batch_caption(kind, caption, batch_platforms),
                                             "is_ai_generated": flagged.get(key, False),
                                             **({"alt_text": alt_texts.get(key), "first_comment": first_comment}
                                                if kind != "story" else {}),
@@ -2294,7 +2365,8 @@ class MetaPublisher:
         done = []
         for i, (batch, batch_platforms, key) in zip(parts, batches):
             try:
-                res = up.publish_photos(kind, batch, _caption_for(kind, caption, batch_platforms), batch_platforms, key,
+                text = _batch_caption(kind, caption, batch_platforms)
+                res = up.publish_photos(kind, batch, text, batch_platforms, key,
                                         alt_texts=alt_texts.get(key),
                                         first_comment=first_comment if kind != "story" else "",
                                         **({"ai_generated": True} if flagged.get(key) else {}))

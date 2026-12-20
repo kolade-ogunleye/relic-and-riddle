@@ -47,6 +47,21 @@ PUBLISHABLE_FIELDS = ("title", "caption", "carousel_caption", "first_comment", "
                       "description", "tags")
 
 REVIEW_COPY = "review-copy"          # telegram_state namespace: what each run's review card showed
+# r5 (2026-12-19): who wrote a card's copy, and from what. A release that changes how the post text is written (the
+# Facebook opening and the credit authors, 74fd2b0d) made every card sent before it read as "post text needs
+# attention", the words of an edit after review. BUILT_BY is the release that wrote the copy (release_info), MADE_FROM
+# a digest of the payload fields the copy is written from (COPY_SOURCES): the same text with a different copy is a
+# change of code, never an edit. made_before_release reads them.
+BUILT_BY, MADE_FROM = "built_by", "made_from"
+MADE_BEFORE_RELEASE = "made_before_release"   # checked_review_copy's flag on such a card's error
+# Lander ruling r5 (2026-12-19): an approved booking posts exactly the copy the operator approved (the record's "copy"),
+# never a rebuild by a later release's builders (rc82 ordered Facebook's text differently and blocked the approved Gol
+# Gumbaz Reel). build_envelope puts the approved strings in the metadata under this key; the publishers' field
+# builders send them (publisher._approved_text). The checks still run on them: post_problems, lengths, credits; an
+# edit after approval is refused by the approval's binding (telegram_state.publication_problem).
+APPROVED_COPY = "approved_copy"
+COPY_SOURCES = PUBLISHABLE_FIELDS + ("location", "meta_topic_categories", "narration_script", "delivery_profile",
+                                     "topic_id")
 HASHTAGS_MIN, HASHTAGS_MAX = 3, 5    # Instagram allows at most 5 per post
 NAME_TAG_MAX = 25                    # characters of a hashtag made from one of the topic's names, "#" included
 
@@ -254,7 +269,12 @@ def tiktok_caption(db: Any, run_id: str, meta: dict[str, Any]) -> str:
     if "tiktok.caption" not in shown:
         raise ReleaseBlocked("Not posted: the review card you approved did not list the TikTok caption (TikTok was "
                              "off when it was made), so its Approve does not cover a TikTok.")
-    if shown["tiktok.caption"] != text:
+    approved = approved_card_copy(db, run_id)
+    if approved is not None and isinstance(approved.get("tiktok.caption"), str):
+        # lander ruling r5: an approved run's TikTok posts the caption approved, never this release's rebuild
+        meta = {**meta, APPROVED_COPY: approved}
+        text = approved["tiktok.caption"]
+    elif shown["tiktok.caption"] != text:
         raise ReleaseBlocked("Not posted: the TikTok caption to be posted is not what the review card showed.")
     from .publisher import TIKTOK_CAPTION_MAX
     if len(text) > TIKTOK_CAPTION_MAX:
@@ -446,10 +466,77 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
             **({"copy_removed": removed} if removed else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
+            BUILT_BY: current_release(), MADE_FROM: copy_sources_digest(payload),
             **schedule(db, now=now, window_seconds=window_seconds,
                        posting="now" if documentary and posting == "slot" else posting,
                        topic_id=(topic or {}).get("id") or payload.get("topic_id") or topic_id,
                        run_id=run_id or payload.get("run_id") or "")}
+
+
+def current_release() -> str | None:
+    """The release writing post text now (release_info.release_label: its tag, git describe or short commit), None
+    when it cannot be told (not a checkout)."""
+    try:
+        from .release_info import release_label
+        return release_label()
+    except Exception:  # noqa: BLE001 - unknown: a card it writes is never called an earlier release's
+        return None
+
+
+def copy_sources_digest(payload: dict[str, Any] | None) -> str:
+    """A digest of the payload fields a post's text is written from (COPY_SOURCES): it changes with an edit of the
+    text, never with a change of the code that writes the post from it."""
+    from .checkpoints import fingerprint
+    payload = payload if isinstance(payload, dict) else {}
+    return fingerprint({k: payload.get(k) for k in COPY_SOURCES})
+
+
+def made_before_release(record: dict[str, Any] | None, payload: dict[str, Any] | None) -> bool:
+    """Whether a card whose copy differs from what this code writes was written by an earlier release from the text
+    it still has: the payload's text is the one the card was made from (MADE_FROM), and the release that wrote it
+    (BUILT_BY) is not this one. A card recorded before these were (no MADE_FROM, no BUILT_BY) was written by an
+    earlier release. False for an edit since the card, or a card this release wrote (its topic or settings changed):
+    those keep their own words. It changes only what the hold says; nothing posts on it."""
+    if not isinstance(record, dict):
+        return False
+    if MADE_FROM in record and record[MADE_FROM] != copy_sources_digest(payload):
+        return False
+    if BUILT_BY not in record:
+        return True
+    return record[BUILT_BY] is not None and record[BUILT_BY] != current_release()
+
+
+def approved_card_copy(db: Any, run_id: str) -> dict[str, str] | None:
+    """The copy of the review card the operator approved ({label: exact string}), which is what an approved run posts
+    (APPROVED_COPY); None when the run is not approved, or was approved without a card (the command line). Raises
+    ValueError when a card was reviewed and its record is gone (load_record): never read as "nothing to match"."""
+    approval = (db.get_approval(run_id) or {}) if hasattr(db, "get_approval") else {}
+    if approval.get("decision") != "approved":
+        return None
+    record = load_record(db, run_id)
+    if not isinstance(record, dict) or record.get("error") or not isinstance(record.get("copy"), dict):
+        return None
+    return {k: v for k, v in record["copy"].items() if isinstance(v, str)}
+
+
+def approved_carousel(db: Any, run_id: str) -> dict[str, str]:
+    """{platform: the carousel caption the approved card showed for it} (before the photo credit lines the post adds),
+    {} when the run is not approved or its card showed none. A legacy card's Facebook caption was derived at posting
+    (is_legacy_card): it is left out, and that platform's caption is made as before."""
+    copy = approved_card_copy(db, run_id) or {}
+    legacy = bool(copy) and is_legacy_card(load_record(db, run_id))
+    return {p: copy[f"carousel.{p}"] for p in CAROUSEL_PLATFORMS
+            if isinstance(copy.get(f"carousel.{p}"), str) and not (legacy and p == "facebook")}
+
+
+def copy_mismatch(label: str, record: dict[str, Any] | None, payload: dict[str, Any] | None) -> str:
+    """Why the `label` to be posted is held: not what the review card showed. For a card an earlier release wrote
+    (made_before_release), that the release changed how it is written, not that its text changed."""
+    if payload is not None and made_before_release(record, payload):
+        return (f"Not posted: the {label} to be posted is not what the review card showed: the card was made before "
+                "this release, which writes it differently. Make a new version: it comes to you for review first.")
+    return (f"Not posted: the {label} to be posted is not what the review card showed. "
+            "Make a new version: it comes to you for review first.")
 
 
 def save_record(db: Any, run_id: str, record: dict[str, Any], *, release=None, conn=None) -> None:
@@ -494,6 +581,10 @@ def stamp_legacy_review_copies(db: Any) -> dict[str, list[str]]:
                   and not checked_review_copy(db, run, record).get("error"))
         if proven:
             save_record(db, run_id, record)   # release_digest None: the gate report at delivery cannot be proven
+            # a pre-digest record was never bound to its approval: no binding stands for it (r5 re-review R1)
+            with db._conn() as conn:
+                conn.execute("DELETE FROM telegram_transport WHERE namespace='review-copy-approved' AND key=?",
+                             (f"{run_id}:{approval.get('telegram_message_id')}",))
             out["stamped"].append(run_id)
         else:
             out["held"].append(run_id)
@@ -550,7 +641,7 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
         topic = topic_for(db, payload.get("topic_id") or run.get("topic_id"))
         meta = envelope_metadata(payload, topic, ai_label=record.get("ai_label"))
         youtube = is_documentary(payload)
-        check_envelope(meta, record, youtube)
+        check_envelope(meta, record, youtube, payload)
         if not youtube:
             root = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
             carousel, _ = _review_carousel(payload, meta["hashtags"], root)
@@ -561,8 +652,18 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
                 if _approved(shown.get("carousel.instagram"), carousel.get("carousel.instagram", "")):
                     shown["carousel.instagram"] = carousel.get("carousel.instagram")
             if shown != carousel:
+                if made_before_release(record, payload):
+                    return {"error": "The carousel text this release posts is not what the review card showed: the "
+                                     "card was made before this release, which writes it differently. Resend this "
+                                     "review: its card then shows the text this release posts.",
+                            MADE_BEFORE_RELEASE: True}
                 return {"error": "The saved carousel text differs from the current post. Resend this review."}
     except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+        if getattr(exc, "copy_label", None) and made_before_release(record, payload):
+            # Not an edit: this release writes it differently. Resend makes the card again with what is posted now.
+            return {"error": f"The {exc.copy_label} this release posts is not what the review card showed: the card "
+                             "was made before this release, which writes it differently. Resend this review: its "
+                             "card then shows the text this release posts.", MADE_BEFORE_RELEASE: True}
         return {"error": str(exc) or "The posting copy could not be verified."}
     return record
 
@@ -576,6 +677,14 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
     base = carousel_base(payload, final)
     from .release import ReleaseBlocked
     record = load_record(db, run_id)
+    approved = approved_carousel(db, run_id) if record is not None else {}
+    if approved:
+        # lander ruling r5: an approved carousel posts the captions approved (main._carousel_request sends them),
+        # checked as they are; a later release's rebuild of them never holds it
+        held = post_problems({f"carousel.{p}": text for p, text in approved.items()}, screen="booking")
+        if held:
+            raise ReleaseBlocked(" ".join(held))
+        return base, final
     if record is not None:
         if record.get("error"):
             raise ValueError(f"Not posted: {record['error']}")
@@ -585,7 +694,7 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
             if legacy and label == "carousel.facebook":
                 continue   # derived from the approved Instagram caption with the same function (lander ruling, F1)
             if shown.get(label) != text and not (legacy and _approved(shown.get(label), text)):
-                raise ReleaseBlocked(f"Not posted: the {label} to be posted is not what the review card showed.")
+                raise ReleaseBlocked(copy_mismatch(label, record, payload).split(" Make a new version")[0])
     held = post_problems(carousel_captions(base), screen="booking")
     if held:   # no retry changes it (review REL-BAIT F1)
         raise ReleaseBlocked(" ".join(held))
@@ -701,10 +810,26 @@ def _approved(shown: str | None, text: str) -> bool:
     return shown is not None and (shown.rstrip() == text.rstrip() or strip_bait(shown)[0].rstrip() == text.rstrip())
 
 
-def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool) -> None:
+def approved_over_limits(copy: dict[str, str]) -> list[str]:
+    """Each approved string over its platform's limit now ("the reel.title is 300 characters, over its 255"): the
+    builders cut the strings they build, never an approved one (r5 review F8). Tags: their number."""
+    from .credits import CAPTION_MAX, YOUTUBE_DESCRIPTION_MAX
+    limits = {"reel.title": 255, "reel.caption": CAPTION_MAX, "reel.facebook_caption": CAPTION_MAX,
+              "reel.first_comment": CAPTION_MAX, "short.title": 100, "short.description": YOUTUBE_DESCRIPTION_MAX,
+              "youtube.title": 100, "youtube.description": YOUTUBE_DESCRIPTION_MAX}
+    over = [f"the {label} is {len(copy[label]):,} characters, over its {limit:,}"
+            for label, limit in limits.items() if isinstance(copy.get(label), str) and len(copy[label]) > limit]
+    over += [f"the {label} has {n} tags, over its 30" for label in ("short.tags", "youtube.tags")
+             if isinstance(copy.get(label), str) and (n := len([t for t in copy[label].split(", ") if t])) > 30]
+    return over
+
+
+def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool,
+                   payload: dict[str, Any] | None = None) -> None:
     """Raises ValueError when the envelope carries a field outside the allowlist, or (when a review card was sent)
-    a string the card did not show word for word."""
-    outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY))
+    a string the card did not show word for word. `payload`: the one the metadata was built from, so a card an earlier
+    release wrote is named as such (copy_mismatch); the hold is the same."""
+    outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY) - {APPROVED_COPY})
     if outside:
         raise ValueError(f"Not posted: {', '.join(outside)} is not a publishable field (not on the review card).")
     from .release import ReleaseBlocked
@@ -712,11 +837,18 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
                          screen="booking")
     if held:   # no retry changes it (review REL-BAIT F1): blocked, with Make a new version and Cancel
         raise ReleaseBlocked(" ".join(held))
+    if isinstance(metadata.get(APPROVED_COPY), dict):
+        over = approved_over_limits(card_copy(metadata, youtube=youtube))
+        if over:   # r5 review F8: never cut: the builders' own cuts made it fit, so only a lower limit holds it
+            raise ReleaseBlocked("Not posted: " + "; ".join(over) + ". Make a new version: it comes to you for "
+                                 "review first.")
     if record is None:
         return
     if record.get("error"):
         raise ValueError(f"Not posted: {record['error']}")
     shown = record.get("copy") or {}
+    if isinstance(metadata.get(APPROVED_COPY), dict) and metadata[APPROVED_COPY] == shown:
+        return   # an approved run sends the approved strings themselves (APPROVED_COPY): checked above, never rebuilt
     legacy = not youtube and is_legacy_card(record)
     for label, text in card_copy(metadata, youtube=youtube).items():
         if youtube and label == "hashtags":   # the documentary's upload carries no hashtags (publisher.youtube_fields)
@@ -724,5 +856,6 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
         if legacy and label in _DERIVED:   # derived from the approved caption below (lander ruling, F1)
             continue
         if shown.get(label) != text and not (legacy and _approved(shown.get(label), text)):
-            raise ReleaseBlocked(f"Not posted: the {label} to be posted is not what the review card showed. "
-                                 "Make a new version: it comes to you for review first.")
+            held = ReleaseBlocked(copy_mismatch(label, record, payload))
+            held.copy_label = label   # checked_review_copy names a card an earlier release wrote
+            raise held

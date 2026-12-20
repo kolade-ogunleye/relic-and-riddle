@@ -161,7 +161,13 @@ def write_release_report(run, dry_run=False):
             # ... and in the text as it is posted: the same copy after the posting clean-up, through the publisher's
             # own chain. The slot checks that text (build_envelope), so a credit the clean-up lost passed here and
             # was refused after Approve (production, 2026-12-18); it is held here, with the slot's reason.
-            posted, _ = envelope_credit_texts(payload, youtube=profile.name == "deep_dive_16x9")
+            from .publishable import APPROVED_COPY, credit_texts, envelope_metadata
+            approved = run.get(APPROVED_COPY)
+            if isinstance(approved, dict):   # r5 review F4: an approved run posts its card's text (publishable)
+                meta = envelope_metadata({"title": "", "caption": "", **payload}, None)
+                posted, _ = credit_texts({**meta, APPROVED_COPY: approved}, youtube=profile.name == "deep_dive_16x9")
+            else:
+                posted, _ = envelope_credit_texts(payload, youtube=profile.name == "deep_dive_16x9")
             unmet = ["A licence credit is missing from the text to be posted: " + p
                      for p in credit_reach_problems(posted, required, limits, reviewed=texts)]
         add("licence_credits", not unmet, unmet or (

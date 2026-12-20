@@ -23,7 +23,8 @@ def initialize(db):
 
 # Never purged: a post is checked against the card you approved, its files and the copy it showed, for as long as
 # it can post (QF-114; TG G1 review: the copy and the delivered bytes are part of that proof).
-KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-panel", "review-proxy", "review-kind")
+KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-panel", "review-proxy", "review-kind",
+        "review-copy-approved")
 
 
 def put(db, namespace, key, value, *, files=None, conn=None):
@@ -268,7 +269,7 @@ def publication_problem(db, run_id, *, require_approval: bool = False) -> str | 
     origin = str(approval.get("decided_by") or "").partition(":")[0]
     if approval.get("telegram_message_id") is None:
         return CARD_GONE if origin == "telegram" else None
-    return approved_card_problem(db, run_id, approval) or copy_problem(db, run_id)
+    return approved_card_problem(db, run_id, approval) or copy_problem(db, run_id, approval)
 
 
 def approved_card_problem(db, run_id, approval) -> str | None:
@@ -294,8 +295,14 @@ def approved_card_problem(db, run_id, approval) -> str | None:
     return None
 
 
-def copy_problem(db, run_id) -> str | None:
-    """Why the recorded posting copy is not provably the one the card showed, or None."""
+APPROVED_COPY_DIGEST = "review-copy-approved"   # {run_id}:{card}: the record's digest when it was approved (r5 F3)
+
+
+def copy_problem(db, run_id, approval=None) -> str | None:
+    """Why the recorded posting copy is not provably the one the card showed, or None. Since r5 the record is the
+    text an approved run posts, so an approval made since then binds its digest (db.decide_telegram_review): a record
+    rewritten afterwards, even with a digest of its own that matches, or copied from another run, is refused. An
+    approval made before r5 bound none: its record is checked against its own digest, as then (never locked out)."""
     from .checkpoints import fingerprint
     from .publishable import REVIEW_COPY
     copy = get(db, REVIEW_COPY, run_id)
@@ -305,6 +312,10 @@ def copy_problem(db, run_id) -> str | None:
         return LEGACY_APPROVAL
     recorded = {k: v for k, v in copy.items() if k not in ("copy_digest", "release_digest")}
     if copy["copy_digest"] != fingerprint(recorded):
+        return COPY_ALTERED
+    mid = (approval or {}).get("telegram_message_id")
+    bound = get(db, APPROVED_COPY_DIGEST, f"{run_id}:{mid}") if mid is not None else None
+    if isinstance(bound, dict) and bound.get("copy_digest") != copy["copy_digest"]:
         return COPY_ALTERED
     return None
 

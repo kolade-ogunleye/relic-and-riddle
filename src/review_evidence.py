@@ -33,6 +33,10 @@ def read_gate(master):
     return None
 
 
+MADE_BEFORE_HOLD = "Made before this release · resend it for review to post it"
+MADE_BEFORE_NOTE = "made before this release: resend it for review to post it"   # Status, Reviews, the panel item
+
+
 @dataclass
 class ReviewEvidence:
     report: dict | None
@@ -77,6 +81,10 @@ class ReviewEvidence:
 
     @property
     def hold(self):
+        if self.posted.get(publishable.MADE_BEFORE_RELEASE):
+            # r5: a card an earlier release wrote, not an edit (publishable.made_before_release): Resend for review
+            # makes it again with the text this release posts. It still never posts as it is.
+            return MADE_BEFORE_HOLD
         if self.posted.get("error"):
             return "Posting held · post text needs attention"
         if self.report is None:
@@ -95,3 +103,28 @@ class ReviewEvidence:
         from .release import plain_check
         names = list(dict.fromkeys(plain_check(c.get("name")) for c in self.blockers))
         return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+_MADE_BEFORE: dict[tuple, bool] = {}
+
+
+def made_before_release(db, run_id: str) -> bool:
+    """Whether the run's review card is held only because an earlier release wrote its post text (the hold
+    MADE_BEFORE_HOLD): Status, Reviews and the notifications panel's review item say so, as the card does. Read as
+    the card reads it (ReviewEvidence.load), once for a given card, payload and release (the panel's conditions ask
+    every few seconds); False when it cannot be read."""
+    try:
+        from .telegram_state import get
+        record = get(db, publishable.REVIEW_COPY, run_id)
+        if not isinstance(record, dict):
+            return False
+        run = db.get_run(run_id) or {}
+        key = (str(getattr(db, "db_path", id(db))), run_id, record.get("copy_digest"),
+               publishable.copy_sources_digest(run.get("script_payload")), publishable.current_release())
+        if key not in _MADE_BEFORE:
+            if len(_MADE_BEFORE) > 256:
+                _MADE_BEFORE.clear()
+            _MADE_BEFORE[key] = bool(ReviewEvidence.load(db, run_id, run).posted.get(publishable.MADE_BEFORE_RELEASE))
+        return _MADE_BEFORE[key]
+    except Exception:  # noqa: BLE001 - a line of a screen: never a crash, never a guess
+        return False

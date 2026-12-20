@@ -4429,7 +4429,8 @@ class TelegramApprovalBot:
         if decision == "approved":
             hold = ReviewEvidence.load(self.db, run_id).hold
             if hold:
-                self._refuse_on_card(cq, run_id, hold + ". Resend it for review.")
+                from .review_evidence import MADE_BEFORE_HOLD
+                self._refuse_on_card(cq, run_id, hold + ("" if hold == MADE_BEFORE_HOLD else ". Resend it for review."))
                 return None
         applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:

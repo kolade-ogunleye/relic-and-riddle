@@ -74,6 +74,9 @@ def _pre_deploy(chat, run="rev_a", **change):
     legacy = {k: v for k, v in record.items() if k not in ("copy_digest", "release_digest")}
     legacy["copy"] = {**legacy["copy"], **change}
     ts.put(chat.db, publishable.REVIEW_COPY, run, legacy)
+    with chat.db._conn() as conn:   # approved before r5 bound the record's digest with the approval
+        conn.execute("DELETE FROM telegram_transport WHERE namespace='review-copy-approved' AND key LIKE ?",
+                     (f"{run}:%",))
     return root
 
 

@@ -281,8 +281,10 @@ def test_one_alert_per_blocked_booking_with_what_can_work(two_bookings):
     text, buttons = c.alerts[0]
     labels = [b["text"] for row in buttons for b in row]
     assert "Not posted" in text and "Trying again won't change this" in text
-    assert labels == ["♻️ Make a new version", "⏹ Cancel booking", "📋 Details"]
-    assert [b["callback_data"].split(":")[0] for row in buttons for b in row] == ["newversionask", "cancelask", "cpost"]
+    # r5: Book again books it at the next free slot once its cause is put right (checked when tapped)
+    assert labels == ["♻️ Make a new version", "⏭ Book again: next free slot", "⏹ Cancel booking", "📋 Details"]
+    assert [b["callback_data"].split(":")[0] for row in buttons for b in row] == [
+        "newversionask", "movepost", "cancelask", "cpost"]
 
 
 def test_an_error_that_may_pass_keeps_the_booking_and_is_said_once(two_bookings):

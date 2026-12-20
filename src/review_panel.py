@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, publishable
 from .credits import sha256_file
 from .hold_advice import REVIEW
 from .review_evidence import ReviewEvidence
@@ -886,7 +886,10 @@ class ReviewPanel:
             if shown and visible_len("\n".join(shown)) <= room:
                 text += f"\n<blockquote expandable>{head}\n" + "\n".join(shown) + "</blockquote>"
         rows: list[list[dict[str, Any]]] = []
-        if view.get("resend") == [view.get("run"), view.get("revision")]:   # its own refused decision only (3d, 3e)
+        made_before = bool(posted.get(publishable.MADE_BEFORE_RELEASE))
+        if view.get("resend") == [view.get("run"), view.get("revision")] or made_before:
+            # its own refused decision (3d, 3e); r5: a card an earlier release wrote is made again by a Resend, with
+            # the text this release posts (Approve stays off: it is held)
             rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
         if posted.get("error"):
             rows.append([{"text": "Open Posts", "callback_data": f"rvt:{key}:pst"}])
@@ -1906,7 +1909,10 @@ class ReviewPanel:
                 # that is not a blocking check gets its own way out, and a version nothing blocks is redrawn.
                 from .review_evidence import ReviewEvidence
                 evidence = ReviewEvidence.load(self.db, run_id)
-                if evidence.posted.get("error"):
+                if evidence.posted.get(publishable.MADE_BEFORE_RELEASE):
+                    tab = "pst"
+                    answer = f"{evidence.hold}. Posts says what this release writes differently."
+                elif evidence.posted.get("error"):
                     tab = "pst"
                     answer = f"{evidence.hold}. Posts says what; Resend for review sends it again."
                 elif evidence.report is None:

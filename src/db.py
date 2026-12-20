@@ -1202,6 +1202,14 @@ class PipelineDatabase:
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
                  REVIEW_CLAIM_PREFIX + run_id))
+            if cur.rowcount == 1:
+                # an undone approval binds nothing any more (r5 re-review N2): a later approval binds its own, and
+                # one from the command line or auto-approve never meets this one's
+                try:
+                    conn.execute("DELETE FROM telegram_transport WHERE namespace='review-copy-approved' AND key=?",
+                                 (f"{run_id}:{message_id}",))
+                except sqlite3.OperationalError:   # no card records in this database
+                    pass
             return cur.rowcount == 1
 
     def commit_review_copy(self, run_id, revision, payload):

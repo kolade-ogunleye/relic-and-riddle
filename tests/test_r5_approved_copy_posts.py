@@ -358,3 +358,30 @@ def test_an_approved_carousel_sends_the_alt_texts_its_card_showed(stone, monkeyp
     sent = [json.loads(p["response_payload_json"]) for p in db.list_publications("run_stone")
             if p["status"] == "simulated"]
     assert sent and sent[-1]["alt_text"] == list(alts.values()), sent
+
+
+def test_book_again_reads_a_retried_reel_and_your_answer_on_an_unknown_upload(stone, monkeypatch):
+    """Re-review N1: a re-sent Reel's row (reel-retry) counts; an upload you answered "It didn't post" is known."""
+    from src.posting_view import booking_revision
+    db, run_dir = stone
+    coordinator, reel = _blocked_reel(db, run_dir, monkeypatch)
+    due = next(p for p in db.list_scheduled_posts(("blocked",)) if p["id"] == reel)["due_at"]
+    db.record_publication("stone_city", "run_stone", "reel-retry", "unknown", {})
+    assert "could post it twice" in coordinator.move_post(reel, booking_revision(due))
+    db.record_publication("stone_city", "run_stone", db.UPLOAD_ANSWER_CHANNEL, db.NOT_POSTED, {})
+    assert "booked again for" in coordinator.move_post(reel, booking_revision(due))
+
+
+def test_an_undone_approval_leaves_no_binding(stone, monkeypatch):
+    """Re-review N2: a later approval from the command line or auto-approve never meets the undone one's binding."""
+    from src.telegram_state import get, publication_problem
+    db, run_dir = stone
+    _send(db, monkeypatch)
+    _approve_in_telegram(db)
+    assert get(db, "review-copy-approved", "run_stone:300")
+    assert db.undo_review_decision("run_stone", "approved", 300, within_seconds=60)
+    assert get(db, "review-copy-approved", "run_stone:300") is None
+    record = publishable.load_record(db, "run_stone")   # re-recorded while pending (Edit text)
+    publishable.save_record(db, "run_stone", dict(record, copy=dict(record["copy"], **{"reel.title": "Edited"})))
+    db.update_approval_decision("run_stone", "approved", decided_by="cli")
+    assert publication_problem(db, "run_stone") is None

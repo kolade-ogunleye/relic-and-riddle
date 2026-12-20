@@ -2637,7 +2637,7 @@ class PipelineCoordinator:
                 + "".join(f"\n{html.escape(x)}" for x in lines))
 
     REBOOKABLE = ("scheduled", "approved", "failed")   # the run statuses a held booking leaves (review F1)
-    REEL_CHANNELS = ("upload-post", "instagram-graph", "facebook-page")   # a Reel's publication rows (publisher)
+    REEL_CHANNELS = ("upload-post", "instagram-graph", "facebook-page", "reel-retry")   # a Reel's publication rows
 
     def _rebook_problem(self, post: dict[str, Any]) -> str:
         """Why a blocked Reel booking cannot be booked again now, or "": the approval's binding, then the envelope
@@ -2649,9 +2649,15 @@ class PipelineCoordinator:
             return "its run has no rendered video"
         # never a second upload (review F1): publish_run's own guard reads these statuses, and a booking set pending
         # again would post at its slot what already posted, or what may have
+        answer = self.db.UPLOAD_ANSWER_CHANNEL   # your It posted / It didn't post answer (db.settle_upload_answer)
         reel = [pub for pub in self.db.list_publications(post["run_id"])
-                if set(str(pub.get("channel") or "").split("+")) & set(self.REEL_CHANNELS)]
-        last = {pub.get("channel"): pub.get("status") for pub in reel}   # each channel's latest
+                if set(str(pub.get("channel") or "").split("+")) & set(self.REEL_CHANNELS + (answer,))]
+        last: dict[Any, Any] = {}   # each channel's latest; It didn't post settles every upload not known before it
+        for pub in reel:
+            if pub.get("channel") == answer and pub.get("status") == self.db.NOT_POSTED:
+                last = {channel: status for channel, status in last.items() if status not in ("unknown", "publishing")}
+            elif pub.get("channel") != answer:
+                last[pub.get("channel")] = pub.get("status")
         if (run.get("status") not in self.REBOOKABLE or any(pub.get("status") == "published" for pub in reel)
                 or {"unknown", "publishing"} & set(last.values())):
             return ("its Reel has posted, or its upload's outcome is not known yet, so booking it again could post "

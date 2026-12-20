@@ -581,6 +581,10 @@ def stamp_legacy_review_copies(db: Any) -> dict[str, list[str]]:
                   and not checked_review_copy(db, run, record).get("error"))
         if proven:
             save_record(db, run_id, record)   # release_digest None: the gate report at delivery cannot be proven
+            # a pre-digest record was never bound to its approval: no binding stands for it (r5 re-review R1)
+            with db._conn() as conn:
+                conn.execute("DELETE FROM telegram_transport WHERE namespace='review-copy-approved' AND key=?",
+                             (f"{run_id}:{approval.get('telegram_message_id')}",))
             out["stamped"].append(run_id)
         else:
             out["held"].append(run_id)

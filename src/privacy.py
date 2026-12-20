@@ -361,8 +361,12 @@ def _printed_letter(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
 # at another size or mirrored; a face is. Production Borobudur run 57 blurred tree foliage in a misty jungle photo
 # (YuNet 0.73, best of the four looks 0.15). On the labelled development candidates (docs/reviews/rc85-quality/
 # face-found-again) no face scored under 0.29 (0 of 320 lost) and 81 of 436 kept non-faces scored under 0.20.
+# Review round 1: a box narrower than the first look is not looked at again. Upsampled 2 to 10 times, the small soft
+# faces of crowds and dim interiors in production beat images (11 to 38 px: Pantheon crowd, Wieliczka, Gol Gumbaz)
+# scored 0.00 to 0.18 and lost their blur; under 64 px the first pass's verdict stands, as in rc84.
 REFIND_WIDTHS = (64, 112)     # the box's width in px in each look: about a portrait face, and a close-up one
 REFIND_MIN_SCORE = 0.20       # YuNet's best score over the four looks (two widths, each also mirrored)
+REFIND_MIN_WIDTH = REFIND_WIDTHS[0]   # a narrower box would be upsampled for its second look: it is not looked at
 
 
 def _get_refinder(w: int, h: int) -> cv2.FaceDetectorYN | None:
@@ -423,7 +427,8 @@ def _found_again(img: np.ndarray, box: tuple[int, int, int, int]) -> float | Non
 def _local_verdict(img: np.ndarray, box: tuple[int, int, int, int], score: float | None) -> bool:
     """Whether a candidate is blurred when verification stays on this machine. `score` is YuNet's; None for a
     cascade box, which is proposed only when YuNet could not run: it is then the only detector and is kept.
-    A YuNet box is blurred only when YuNet finds it again on a second look (_found_again), or cannot look."""
+    A YuNet box REFIND_MIN_WIDTH px wide or more is blurred only when YuNet finds it again on a second look
+    (_found_again), or cannot look; a narrower one is not looked at again (the look would upsample it)."""
     if score is None:
         return True
     H, W = img.shape[:2]
@@ -434,6 +439,8 @@ def _local_verdict(img: np.ndarray, box: tuple[int, int, int, int], score: float
         return False
     if _printed_letter(img, box):
         return False
+    if box[2] < REFIND_MIN_WIDTH:
+        return True
     again = _found_again(img, box)
     return again is None or again >= REFIND_MIN_SCORE
 

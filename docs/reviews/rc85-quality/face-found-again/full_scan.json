@@ -1,0 +1,1986 @@
+{
+ "photos": 1249,
+ "rc84_blurred_boxes": 1903,
+ "cleared_first_version_4b295b18": 216,
+ "cleared_now": 99,
+ "cleared_now_widths_px": [
+  76,
+  606
+ ],
+ "by_source": {
+  "development beat images": {
+   "photos": 217,
+   "boxes": 334,
+   "cleared_first_version": 33,
+   "cleared": 12
+  },
+  "production sample beat images": {
+   "photos": 143,
+   "boxes": 241,
+   "cleared_first_version": 36,
+   "cleared": 8
+  },
+  "production sample assets": {
+   "photos": 264,
+   "boxes": 391,
+   "cleared_first_version": 42,
+   "cleared": 26
+  },
+  "development assets": {
+   "photos": 625,
+   "boxes": 937,
+   "cleared_first_version": 105,
+   "cleared": 53
+  }
+ },
+ "boxes_looked_at_in_variants": 527,
+ "variant_clears_of_boxes_the_photo_keeps": {
+  "dark35": 74,
+  "half_contrast": 79,
+  "jpeg35": 11,
+  "half_size": 11
+ },
+ "variant_clear_rows": {
+  "dark35": [
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1796814399/beat_images/beat10_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "dark35": 0.137
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1796825690/beat_images/beat05_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "dark35": 0.137
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797233328/beat_images/beat07_2.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "dark35": 0.073
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797639210/beat_images/beat06_1.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "dark35": 0.073
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797181136/beat_images/beat04_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "dark35": 0.137
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793272675/beat_images/beat02_1.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1796776253/beat_images/beat10_3.jpg",
+    "box": [
+     164,
+     1414,
+     258,
+     352
+    ],
+    "plain": 0.334,
+    "dark35": 0.12
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat07_2.jpg",
+    "box": [
+     2645,
+     1270,
+     168,
+     222
+    ],
+    "plain": 0.404,
+    "dark35": 0.137
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1796943884/beat_images/beat01_1.jpg",
+    "box": [
+     630,
+     1871,
+     123,
+     180
+    ],
+    "plain": 0.608,
+    "dark35": 0.173
+   },
+   {
+    "photo": "development:output/run_wieliczka_salt_mine_1792974672/beat_images/beat10_1.jpg",
+    "box": [
+     1473,
+     2542,
+     221,
+     325
+    ],
+    "plain": 0.679,
+    "dark35": 0.188
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat09_1.jpg",
+    "box": [
+     7195,
+     6623,
+     125,
+     155
+    ],
+    "plain": 0.737,
+    "dark35": 0.18
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat09_1.jpg",
+    "box": [
+     10709,
+     5013,
+     93,
+     114
+    ],
+    "plain": 0.359,
+    "dark35": 0.073
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_1.jpg",
+    "box": [
+     7195,
+     6623,
+     125,
+     155
+    ],
+    "plain": 0.737,
+    "dark35": 0.18
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_1.jpg",
+    "box": [
+     10709,
+     5013,
+     93,
+     114
+    ],
+    "plain": 0.359,
+    "dark35": 0.073
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1796950436/beat_images/beat10_1.jpg",
+    "box": [
+     3696,
+     916,
+     88,
+     102
+    ],
+    "plain": 0.625,
+    "dark35": 0.166
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1796950436/beat_images/beat10_1.jpg",
+    "box": [
+     3321,
+     505,
+     83,
+     98
+    ],
+    "plain": 0.335,
+    "dark35": 0.18
+   },
+   {
+    "photo": "development:output/run_wieliczka_salt_mine_1792974672/beat_images/beat10_3.jpg",
+    "box": [
+     2242,
+     630,
+     70,
+     89
+    ],
+    "plain": 0.678,
+    "dark35": 0.058
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793286295/beat_images/beat05_2.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "dark35": 0.105
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793286295/beat_images/beat08_1.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "dark35": 0.124
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793303149/beat_images/beat05_2.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "dark35": 0.105
+   },
+   {
+    "photo": "production sample:output/run_antikythera_mechanism_1793412278/beat_images/beat03_3.jpg",
+    "box": [
+     418,
+     1845,
+     322,
+     408
+    ],
+    "plain": 0.423,
+    "dark35": 0.055
+   },
+   {
+    "photo": "production sample:output/run_antikythera_mechanism_1793412278/beat_images/beat03_3.jpg",
+    "box": [
+     644,
+     2924,
+     430,
+     505
+    ],
+    "plain": 0.229,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_2.jpg",
+    "box": [
+     3696,
+     916,
+     88,
+     102
+    ],
+    "plain": 0.625,
+    "dark35": 0.166
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_2.jpg",
+    "box": [
+     3321,
+     505,
+     83,
+     98
+    ],
+    "plain": 0.335,
+    "dark35": 0.18
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793303149/beat_images/beat08_2.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "dark35": 0.124
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793314157/beat_images/beat08_3.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "dark35": 0.124
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/08_commons.jpg",
+    "box": [
+     3521,
+     3115,
+     144,
+     230
+    ],
+    "plain": 0.732,
+    "dark35": 0.086
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/12_commons.jpg",
+    "box": [
+     3212,
+     2990,
+     129,
+     179
+    ],
+    "plain": 0.392,
+    "dark35": 0.135
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/06_commons.jpg",
+    "box": [
+     5758,
+     382,
+     141,
+     225
+    ],
+    "plain": 0.579,
+    "dark35": 0.179
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/06_commons.jpg",
+    "box": [
+     5540,
+     398,
+     140,
+     182
+    ],
+    "plain": 0.365,
+    "dark35": 0.174
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "dark35": 0.155
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/02_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "dark35": 0.105
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/19_commons.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "dark35": 0.124
+   },
+   {
+    "photo": "production sample:assets/gobekli_tepe_enclosure_d/04_commons.jpg",
+    "box": [
+     3,
+     1564,
+     154,
+     212
+    ],
+    "plain": 0.209,
+    "dark35": 0.069
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/16_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "dark35": 0.105
+   },
+   {
+    "photo": "production sample:assets/antikythera_mechanism/18_commons.jpg",
+    "box": [
+     418,
+     1845,
+     322,
+     408
+    ],
+    "plain": 0.423,
+    "dark35": 0.055
+   },
+   {
+    "photo": "production sample:assets/antikythera_mechanism/18_commons.jpg",
+    "box": [
+     644,
+     2924,
+     430,
+     505
+    ],
+    "plain": 0.229,
+    "dark35": 0.0
+   },
+   {
+    "photo": "production sample:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "dark35": 0.125
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "dark35": 0.198
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "dark35": 0.097
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/12_commons.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "dark35": 0.0
+   },
+   {
+    "photo": "production sample:assets/trepanation_miracle/05_commons.jpg",
+    "box": [
+     2441,
+     2582,
+     179,
+     157
+    ],
+    "plain": 0.282,
+    "dark35": 0.177
+   },
+   {
+    "photo": "production sample:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:assets/amber_room_heist/08_commons.jpg",
+    "box": [
+     3521,
+     3115,
+     144,
+     230
+    ],
+    "plain": 0.732,
+    "dark35": 0.086
+   },
+   {
+    "photo": "development:assets/amber_room_heist/12_commons.jpg",
+    "box": [
+     3212,
+     2990,
+     129,
+     179
+    ],
+    "plain": 0.392,
+    "dark35": 0.135
+   },
+   {
+    "photo": "development:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "dark35": 0.155
+   },
+   {
+    "photo": "development:assets/amber_room_heist/06_commons.jpg",
+    "box": [
+     5758,
+     382,
+     141,
+     225
+    ],
+    "plain": 0.579,
+    "dark35": 0.179
+   },
+   {
+    "photo": "development:assets/amber_room_heist/06_commons.jpg",
+    "box": [
+     5540,
+     398,
+     140,
+     182
+    ],
+    "plain": 0.365,
+    "dark35": 0.174
+   },
+   {
+    "photo": "development:assets/ancient_persian_yakhchals/05_commons.jpg",
+    "box": [
+     165,
+     1346,
+     249,
+     252
+    ],
+    "plain": 0.22,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:assets/claw_of_archimedes/12_commons.jpg",
+    "box": [
+     1145,
+     330,
+     122,
+     159
+    ],
+    "plain": 0.713,
+    "dark35": 0.114
+   },
+   {
+    "photo": "development:assets/derinkuyu_underground_city/21_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "dark35": 0.105
+   },
+   {
+    "photo": "development:assets/derinkuyu_underground_city/24_commons.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "dark35": 0.124
+   },
+   {
+    "photo": "development:assets/gobekli_tepe_enclosure_d/04_commons.jpg",
+    "box": [
+     3,
+     1564,
+     154,
+     212
+    ],
+    "plain": 0.209,
+    "dark35": 0.069
+   },
+   {
+    "photo": "development:assets/borobudur/14_commons.jpg",
+    "box": [
+     713,
+     646,
+     197,
+     198
+    ],
+    "plain": 0.314,
+    "dark35": 0.188
+   },
+   {
+    "photo": "development:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "dark35": 0.125
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/12_commons.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "dark35": 0.097
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "dark35": 0.198
+   },
+   {
+    "photo": "development:assets/piri_reis_1513_map/08_commons.jpg",
+    "box": [
+     630,
+     951,
+     150,
+     231
+    ],
+    "plain": 0.5,
+    "dark35": 0.137
+   },
+   {
+    "photo": "development:assets/roman_dodecahedra/20_commons.jpg",
+    "box": [
+     1926,
+     1122,
+     74,
+     85
+    ],
+    "plain": 0.525,
+    "dark35": 0.164
+   },
+   {
+    "photo": "development:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/03_commons.jpg",
+    "box": [
+     630,
+     1871,
+     123,
+     180
+    ],
+    "plain": 0.608,
+    "dark35": 0.173
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/19_commons.jpg",
+    "box": [
+     707,
+     826,
+     81,
+     90
+    ],
+    "plain": 0.221,
+    "dark35": 0.17
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/22_commons.jpg",
+    "box": [
+     2659,
+     1480,
+     64,
+     74
+    ],
+    "plain": 0.48,
+    "dark35": 0.088
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/01_commons.jpg",
+    "box": [
+     1927,
+     2,
+     212,
+     131
+    ],
+    "plain": 0.635,
+    "dark35": 0.157
+   },
+   {
+    "photo": "development:assets/trepanation_miracle/05_commons.jpg",
+    "box": [
+     2441,
+     2582,
+     179,
+     157
+    ],
+    "plain": 0.282,
+    "dark35": 0.177
+   },
+   {
+    "photo": "development:assets/tunguska_event_1908/01_commons.jpg",
+    "box": [
+     4978,
+     1465,
+     228,
+     342
+    ],
+    "plain": 0.246,
+    "dark35": 0.0
+   },
+   {
+    "photo": "development:assets/zhang_heng_seismoscope/03_commons.jpg",
+    "box": [
+     298,
+     465,
+     75,
+     86
+    ],
+    "plain": 0.302,
+    "dark35": 0.163
+   },
+   {
+    "photo": "development:assets/wieliczka_salt_mine/18_commons.jpg",
+    "box": [
+     1146,
+     2,
+     174,
+     176
+    ],
+    "plain": 0.258,
+    "dark35": 0.135
+   },
+   {
+    "photo": "development:assets/wieliczka_salt_mine/18_commons.jpg",
+    "box": [
+     1560,
+     3,
+     84,
+     131
+    ],
+    "plain": 0.573,
+    "dark35": 0.12
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/24_commons.jpg",
+    "box": [
+     1662,
+     4508,
+     64,
+     84
+    ],
+    "plain": 0.516,
+    "dark35": 0.06
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     8178,
+     7324,
+     178,
+     274
+    ],
+    "plain": 0.285,
+    "dark35": 0.165
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     6656,
+     8624,
+     179,
+     197
+    ],
+    "plain": 0.332,
+    "dark35": 0.164
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     11099,
+     4057,
+     334,
+     494
+    ],
+    "plain": 0.312,
+    "dark35": 0.0
+   }
+  ],
+  "half_contrast": [
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1796814399/beat_images/beat10_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "half_contrast": 0.122
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1796825690/beat_images/beat05_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "half_contrast": 0.122
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797233328/beat_images/beat07_2.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797639210/beat_images/beat06_1.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793272675/beat_images/beat02_3.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_contrast": 0.056
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793474843/beat_images/beat04_2.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_contrast": 0.056
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797181136/beat_images/beat04_2.jpg",
+    "box": [
+     323,
+     620,
+     483,
+     585
+    ],
+    "plain": 0.31,
+    "half_contrast": 0.122
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793272675/beat_images/beat02_1.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1796046522/beat_images/beat10_2.jpg",
+    "box": [
+     5,
+     2591,
+     258,
+     335
+    ],
+    "plain": 0.285,
+    "half_contrast": 0.168
+   },
+   {
+    "photo": "development:output/run_roman_self_healing_concrete_1795857682/beat_images/gap05_1.jpg",
+    "box": [
+     5897,
+     2954,
+     70,
+     78
+    ],
+    "plain": 0.551,
+    "half_contrast": 0.187
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1796776253/beat_images/beat10_3.jpg",
+    "box": [
+     164,
+     1414,
+     258,
+     352
+    ],
+    "plain": 0.334,
+    "half_contrast": 0.127
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat07_2.jpg",
+    "box": [
+     2645,
+     1270,
+     168,
+     222
+    ],
+    "plain": 0.404,
+    "half_contrast": 0.065
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1796943884/beat_images/beat01_1.jpg",
+    "box": [
+     630,
+     1871,
+     123,
+     180
+    ],
+    "plain": 0.608,
+    "half_contrast": 0.058
+   },
+   {
+    "photo": "development:output/run_wieliczka_salt_mine_1792974672/beat_images/beat10_1.jpg",
+    "box": [
+     2113,
+     2561,
+     157,
+     204
+    ],
+    "plain": 0.729,
+    "half_contrast": 0.097
+   },
+   {
+    "photo": "development:output/run_wieliczka_salt_mine_1792974672/beat_images/beat10_1.jpg",
+    "box": [
+     1473,
+     2542,
+     221,
+     325
+    ],
+    "plain": 0.679,
+    "half_contrast": 0.096
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat09_1.jpg",
+    "box": [
+     7195,
+     6623,
+     125,
+     155
+    ],
+    "plain": 0.737,
+    "half_contrast": 0.161
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat09_1.jpg",
+    "box": [
+     10709,
+     5013,
+     93,
+     114
+    ],
+    "plain": 0.359,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_1.jpg",
+    "box": [
+     7195,
+     6623,
+     125,
+     155
+    ],
+    "plain": 0.737,
+    "half_contrast": 0.161
+   },
+   {
+    "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_1.jpg",
+    "box": [
+     10709,
+     5013,
+     93,
+     114
+    ],
+    "plain": 0.359,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:output/run_wieliczka_salt_mine_1792974672/beat_images/beat10_3.jpg",
+    "box": [
+     2242,
+     630,
+     70,
+     89
+    ],
+    "plain": 0.678,
+    "half_contrast": 0.105
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793286295/beat_images/beat05_2.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793286295/beat_images/beat08_1.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793303149/beat_images/beat05_2.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "production sample:output/run_antikythera_mechanism_1793412278/beat_images/beat03_3.jpg",
+    "box": [
+     418,
+     1845,
+     322,
+     408
+    ],
+    "plain": 0.423,
+    "half_contrast": 0.095
+   },
+   {
+    "photo": "production sample:output/run_antikythera_mechanism_1793412278/beat_images/beat03_3.jpg",
+    "box": [
+     644,
+     2924,
+     430,
+     505
+    ],
+    "plain": 0.229,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793303149/beat_images/beat08_2.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:output/run_derinkuyu_underground_city_1793314157/beat_images/beat08_3.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/08_commons.jpg",
+    "box": [
+     3521,
+     3115,
+     144,
+     230
+    ],
+    "plain": 0.732,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/12_commons.jpg",
+    "box": [
+     3212,
+     2990,
+     129,
+     179
+    ],
+    "plain": 0.392,
+    "half_contrast": 0.121
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     606,
+     1688,
+     159,
+     209
+    ],
+    "plain": 0.473,
+    "half_contrast": 0.192
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "half_contrast": 0.106
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/02_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/19_commons.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:assets/gobekli_tepe_enclosure_d/04_commons.jpg",
+    "box": [
+     3,
+     1564,
+     154,
+     212
+    ],
+    "plain": 0.209,
+    "half_contrast": 0.058
+   },
+   {
+    "photo": "production sample:assets/derinkuyu_underground_city/16_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "production sample:assets/antikythera_mechanism/18_commons.jpg",
+    "box": [
+     418,
+     1845,
+     322,
+     408
+    ],
+    "plain": 0.423,
+    "half_contrast": 0.095
+   },
+   {
+    "photo": "production sample:assets/antikythera_mechanism/18_commons.jpg",
+    "box": [
+     644,
+     2924,
+     430,
+     505
+    ],
+    "plain": 0.229,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:assets/kailasa_temple_monolith/13_commons.jpg",
+    "box": [
+     2275,
+     1425,
+     75,
+     96
+    ],
+    "plain": 0.449,
+    "half_contrast": 0.147
+   },
+   {
+    "photo": "production sample:assets/lycurgus_cup_nanotech/16_commons.jpg",
+    "box": [
+     1587,
+     2745,
+     77,
+     83
+    ],
+    "plain": 0.497,
+    "half_contrast": 0.139
+   },
+   {
+    "photo": "production sample:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "half_contrast": 0.078
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "half_contrast": 0.123
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/16_commons.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_contrast": 0.056
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "half_contrast": 0.064
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/12_commons.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "production sample:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/amber_room_heist/08_commons.jpg",
+    "box": [
+     3521,
+     3115,
+     144,
+     230
+    ],
+    "plain": 0.732,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/amber_room_heist/12_commons.jpg",
+    "box": [
+     3212,
+     2990,
+     129,
+     179
+    ],
+    "plain": 0.392,
+    "half_contrast": 0.121
+   },
+   {
+    "photo": "development:assets/antikythera_mechanism/17_commons.jpg",
+    "box": [
+     3626,
+     1277,
+     64,
+     74
+    ],
+    "plain": 0.549,
+    "half_contrast": 0.08
+   },
+   {
+    "photo": "development:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     606,
+     1688,
+     159,
+     209
+    ],
+    "plain": 0.473,
+    "half_contrast": 0.192
+   },
+   {
+    "photo": "development:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "half_contrast": 0.106
+   },
+   {
+    "photo": "development:assets/ancient_persian_yakhchals/05_commons.jpg",
+    "box": [
+     165,
+     1346,
+     249,
+     252
+    ],
+    "plain": 0.22,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/claw_of_archimedes/12_commons.jpg",
+    "box": [
+     1145,
+     330,
+     122,
+     159
+    ],
+    "plain": 0.713,
+    "half_contrast": 0.082
+   },
+   {
+    "photo": "development:assets/dancing_plague_1518/02_commons.jpg",
+    "box": [
+     2547,
+     2486,
+     86,
+     95
+    ],
+    "plain": 0.381,
+    "half_contrast": 0.192
+   },
+   {
+    "photo": "development:assets/derinkuyu_underground_city/21_commons.jpg",
+    "box": [
+     329,
+     626,
+     472,
+     569
+    ],
+    "plain": 0.256,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "development:assets/derinkuyu_underground_city/24_commons.jpg",
+    "box": [
+     175,
+     863,
+     74,
+     93
+    ],
+    "plain": 0.29,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/gobekli_tepe_enclosure_d/04_commons.jpg",
+    "box": [
+     3,
+     1564,
+     154,
+     212
+    ],
+    "plain": 0.209,
+    "half_contrast": 0.058
+   },
+   {
+    "photo": "development:assets/borobudur/01_commons.jpg",
+    "box": [
+     5293,
+     2803,
+     141,
+     164
+    ],
+    "plain": 0.616,
+    "half_contrast": 0.108
+   },
+   {
+    "photo": "development:assets/borobudur/14_commons.jpg",
+    "box": [
+     713,
+     646,
+     197,
+     198
+    ],
+    "plain": 0.314,
+    "half_contrast": 0.116
+   },
+   {
+    "photo": "development:assets/kailasa_temple_monolith/13_commons.jpg",
+    "box": [
+     2275,
+     1425,
+     75,
+     96
+    ],
+    "plain": 0.449,
+    "half_contrast": 0.147
+   },
+   {
+    "photo": "development:assets/lycurgus_cup_nanotech/16_commons.jpg",
+    "box": [
+     1587,
+     2745,
+     77,
+     83
+    ],
+    "plain": 0.497,
+    "half_contrast": 0.139
+   },
+   {
+    "photo": "development:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "half_contrast": 0.078
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/12_commons.jpg",
+    "box": [
+     2262,
+     1757,
+     305,
+     427
+    ],
+    "plain": 0.609,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "half_contrast": 0.064
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "half_contrast": 0.123
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/16_commons.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_contrast": 0.056
+   },
+   {
+    "photo": "development:assets/roman_dodecahedra/20_commons.jpg",
+    "box": [
+     1926,
+     1122,
+     74,
+     85
+    ],
+    "plain": 0.525,
+    "half_contrast": 0.155
+   },
+   {
+    "photo": "development:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/singing_colossi_of_memnon/18_commons.jpg",
+    "box": [
+     1786,
+     2298,
+     77,
+     84
+    ],
+    "plain": 0.33,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/03_commons.jpg",
+    "box": [
+     630,
+     1871,
+     123,
+     180
+    ],
+    "plain": 0.608,
+    "half_contrast": 0.058
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/19_commons.jpg",
+    "box": [
+     707,
+     826,
+     81,
+     90
+    ],
+    "plain": 0.221,
+    "half_contrast": 0.087
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/22_commons.jpg",
+    "box": [
+     2659,
+     1480,
+     64,
+     74
+    ],
+    "plain": 0.48,
+    "half_contrast": 0.0
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/01_commons.jpg",
+    "box": [
+     1927,
+     2,
+     212,
+     131
+    ],
+    "plain": 0.635,
+    "half_contrast": 0.182
+   },
+   {
+    "photo": "development:assets/tunguska_event_1908/01_commons.jpg",
+    "box": [
+     4978,
+     1465,
+     228,
+     342
+    ],
+    "plain": 0.246,
+    "half_contrast": 0.186
+   },
+   {
+    "photo": "development:assets/zhang_heng_seismoscope/03_commons.jpg",
+    "box": [
+     298,
+     465,
+     75,
+     86
+    ],
+    "plain": 0.302,
+    "half_contrast": 0.11
+   },
+   {
+    "photo": "development:assets/wieliczka_salt_mine/18_commons.jpg",
+    "box": [
+     1146,
+     2,
+     174,
+     176
+    ],
+    "plain": 0.258,
+    "half_contrast": 0.172
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/24_commons.jpg",
+    "box": [
+     1662,
+     4508,
+     64,
+     84
+    ],
+    "plain": 0.516,
+    "half_contrast": 0.081
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     3341,
+     8,
+     125,
+     129
+    ],
+    "plain": 0.67,
+    "half_contrast": 0.156
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     8178,
+     7324,
+     178,
+     274
+    ],
+    "plain": 0.285,
+    "half_contrast": 0.087
+   },
+   {
+    "photo": "development:assets/toxic_rivers_first_emperor/25_commons.jpg",
+    "box": [
+     11099,
+     4057,
+     334,
+     494
+    ],
+    "plain": 0.312,
+    "half_contrast": 0.0
+   }
+  ],
+  "jpeg35": [
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797233328/beat_images/beat07_2.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "jpeg35": 0.189
+   },
+   {
+    "photo": "development:output/run_derinkuyu_underground_city_1797639210/beat_images/beat06_1.jpg",
+    "box": [
+     176,
+     864,
+     72,
+     90
+    ],
+    "plain": 0.514,
+    "jpeg35": 0.189
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1796046522/beat_images/beat10_2.jpg",
+    "box": [
+     5,
+     2591,
+     258,
+     335
+    ],
+    "plain": 0.285,
+    "jpeg35": 0.18
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "jpeg35": 0.136
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "jpeg35": 0.088
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "jpeg35": 0.079
+   },
+   {
+    "photo": "production sample:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "jpeg35": 0.122
+   },
+   {
+    "photo": "development:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "jpeg35": 0.136
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "jpeg35": 0.079
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/08_commons.jpg",
+    "box": [
+     5,
+     2592,
+     258,
+     335
+    ],
+    "plain": 0.292,
+    "jpeg35": 0.088
+   },
+   {
+    "photo": "development:assets/roman_self_healing_concrete/04_commons.jpg",
+    "box": [
+     5,
+     1988,
+     141,
+     183
+    ],
+    "plain": 0.271,
+    "jpeg35": 0.122
+   }
+  ],
+  "half_size": [
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793272675/beat_images/beat02_3.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_size": 0.136
+   },
+   {
+    "photo": "development:output/run_richat_structure_sahara_eye_1793474843/beat_images/beat04_2.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_size": 0.136
+   },
+   {
+    "photo": "production sample:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "half_size": 0.181
+   },
+   {
+    "photo": "production sample:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "half_size": 0.186
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/16_commons.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_size": 0.136
+   },
+   {
+    "photo": "production sample:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "half_size": 0.111
+   },
+   {
+    "photo": "development:assets/amber_room_heist/01_commons.jpg",
+    "box": [
+     675,
+     622,
+     165,
+     252
+    ],
+    "plain": 0.237,
+    "half_size": 0.181
+   },
+   {
+    "photo": "development:assets/ancient_persian_yakhchals/05_commons.jpg",
+    "box": [
+     165,
+     1346,
+     249,
+     252
+    ],
+    "plain": 0.22,
+    "half_size": 0.184
+   },
+   {
+    "photo": "development:assets/lycurgus_cup_nanotech/11_commons.jpg",
+    "box": [
+     860,
+     1321,
+     273,
+     400
+    ],
+    "plain": 0.244,
+    "half_size": 0.186
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/19_commons.jpg",
+    "box": [
+     1288,
+     577,
+     213,
+     280
+    ],
+    "plain": 0.261,
+    "half_size": 0.111
+   },
+   {
+    "photo": "development:assets/richat_structure_sahara_eye/16_commons.jpg",
+    "box": [
+     2172,
+     1564,
+     158,
+     205
+    ],
+    "plain": 0.345,
+    "half_size": 0.136
+   }
+  ]
+ },
+ "variant_photos_full_pass": {
+  "what": "each box a variant would clear at the second look, with the whole photo transformed and the real detect_human_faces run on it (rc84's boxes, rc85's verdict)",
+  "looks": 101,
+  "rc84_blurs_the_spot": 6,
+  "rc85_clears_it": 6,
+  "those_cleared": "rock arch texture (Derinkuyu, twice), amber ornament, desert, roof tiles, a paper sign: no face"
+ },
+ "faces_lost_vs_rc84": 0
+}

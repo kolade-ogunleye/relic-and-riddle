@@ -27,7 +27,9 @@ photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`:
   is at least 0.3 % of the photo's shorter side (smaller, it is at most 9 px across in any frame: not
   identifiable), a box over a tenth of the shorter side scores at least 0.70, it is not a printed letter
   on a light page, and YuNet finds it again when the box and its surroundings are looked at once more at two
-  sizes, each also mirrored (best score at least 0.20: foliage and other textures are not found again). Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
+  sizes, each also mirrored (best score at least 0.20: foliage and other textures are not found again). A box
+  narrower than 64 px is not looked at again: the look would upsample it, and small real faces in crowds and dim
+  interiors were not found again, so it is blurred on the first pass's verdict. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
   photos are still blurred. The cascade detector stands in only when YuNet cannot run. The check cannot tell
   a carved, painted or stained-glass face from a living one: those are blurred too unless the photo's source
   record marks it as artwork. The face check itself sends no photo or face crop off the machine unless one of the

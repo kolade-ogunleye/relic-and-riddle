@@ -916,12 +916,12 @@ class PipelineCoordinator:
         """Ends the run's progress card and its 'in production' record (idempotent)."""
         mid, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
         try:
+            if success:   # before the card's finisher clears the record (rc84 item 3: it never learned)
+                _record_step_lengths(self.db, run_id)
             if mid:
                 self.telegram_bot.finish_progress_card(mid, title, run_id, success=success, error=error)
             active = self.db.get_active_progress() if hasattr(self.db, "get_active_progress") else None
             if active and active.get("run_id") == run_id:
-                if success and hasattr(self.db, "record_progress_history"):
-                    self.db.record_progress_history(run_id)  # each step's length, for the next estimates
                 self.db.clear_active_progress()
         except Exception as e:
             log.debug("Could not finish the progress card: %s", e)
@@ -1289,6 +1289,8 @@ class PipelineCoordinator:
             self._collect_findings(run_id, run_dir, tid, error=None if success else error,
                                    outcome=outcome or ("finished" if success else "failed"))
             shown = False
+            if success:   # its own step lengths, before the card's finisher clears the record (rc84 item 3)
+                _record_step_lengths(self.db, run_id)
             if card:
                 try:
                     shown = bool(self.telegram_bot.finish_progress_card(card, card_title, run_id, success=success, error=error))
@@ -9292,6 +9294,18 @@ def _begin_audit(db, run_id: str) -> None:
         improve.begin_attempt(db, run_id)
     except Exception as e:  # noqa: BLE001 - the audit never costs a run
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
+
+
+def _record_step_lengths(db, run_id: str) -> None:
+    """A run made in one go ends well: each progress step's length is kept for its format's next estimates (rc84
+    item 3). A regeneration that reused its voice and music is not a full run: the estimate reads step lengths from
+    full runs only (telegram_bot.progress_estimate). Never fails the run."""
+    try:
+        if not hasattr(db, "record_progress_history") or db.get_setting("regenerating:" + run_id):
+            return
+        db.record_progress_history(run_id)
+    except Exception as e:  # noqa: BLE001 - an estimate never costs a run
+        log.debug("Step lengths of %s not recorded: %s", run_id, e)
 
 
 def _notice(owner, text: str, **item: Any) -> None:

@@ -1541,15 +1541,26 @@ PROGRESS_STEPS = [
 STEP_SHARES = [0.33, 0.19, 0.44, 0.02, 0.02]
 
 
-def step_seconds(db, total: int, typical: Optional[float]) -> Optional[List[float]]:
-    """How long each step usually takes: this install's recorded medians, else the measured shares of
-    its usual run length (None when neither is known)."""
-    recorded = db.typical_step_seconds(total) if hasattr(db, "typical_step_seconds") else None
+def step_seconds(db, total: int, typical: Optional[float], content_format: str = "reel") -> Optional[List[float]]:
+    """How long each step usually takes in this format: this install's recorded medians for it, else (a Reel) the
+    measured shares of its usual run length (None when neither is known). STEP_SHARES were measured on Reels; a 16:9
+    documentary's steps are its own (rc84 item 3), so it waits for its own record."""
+    fmt = (content_format or "reel").strip().lower().replace("-", "_")
+    recorded = db.typical_step_seconds(total, fmt) if hasattr(db, "typical_step_seconds") else None
     if recorded:
         return recorded
-    if typical and total == len(STEP_SHARES):
+    if typical and total == len(STEP_SHARES) and fmt == "reel":
         return [share * typical for share in STEP_SHARES]
     return None
+
+
+def run_format(db, run_id: Optional[str]) -> str:
+    """The run's content format ("reel" when it is unknown)."""
+    try:
+        run = db.get_run(run_id) if run_id and hasattr(db, "get_run") else None
+    except Exception:  # noqa: BLE001 - an estimate never fails a card
+        run = None
+    return str((run or {}).get("content_format") or "reel")
 
 
 TRANSPORT_SIGNS = ("timed out", "timeout", "502", "503", "504", "bad gateway", "connection", "remotedisconnected",
@@ -1615,7 +1626,8 @@ def progress_estimate(db, active: Optional[dict], step: int, total: int) -> tupl
     # a 10-minute Richat regeneration was promised ~27 min (self-audit, production 2026-10-26)
     reused = bool(active.get("run_id") and hasattr(db, "get_setting") and db.get_setting("regenerating:" + str(active["run_id"])))
     typical = typical_run_seconds(reused_voice=reused)
-    steps = None if reused else step_seconds(db, total, typical)  # step medians come from full runs
+    # step medians come from full runs of the same format
+    steps = None if reused else step_seconds(db, total, typical, run_format(db, active.get("run_id")))
     bar, pct, eta = progress_figures(step, total, now - start, typical, step_elapsed, steps)
     return bar, pct, eta, int(max(0, now - start)), step_elapsed
 
@@ -5453,7 +5465,8 @@ class TelegramApprovalBot:
             return None
         self._progress_start_time[run_id] = time.time()
         typical = typical_run_seconds()
-        bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0, step_seconds(self.db, 5, typical))
+        bar, pct, eta = progress_figures(1, 5, 0, typical, 0.0,
+                                         step_seconds(self.db, 5, typical, run_format(self.db, run_id)))
         text = (
             f"{hourglass()} <b>Progress</b>\n\n"
             f"<b>{html.escape(topic_title)}</b> · started {show_time(None, '%H:%M %Z')}\n\n"

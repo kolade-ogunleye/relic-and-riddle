@@ -3,8 +3,9 @@
 In production's operator zone (America/Edmonton, audience America/New_York) the review's close time gains the
 audience's weekday ("Sat 19 Dec 23:30 ABT (Sun 00:30 EST audience)") when the close falls on another day there: an
 hour a day. On a full card those four characters left no room for the "📤 Also posted: N items in the reply" line, so
-a card's count came and went with the clock. Where only the close time in the operator's zone leaves the count its
-room, the card states it that way (the reply under the card has the whole slot line); otherwise the line is whole."""
+a card's count came and went with the clock. The close takes the longest of its forms that leaves the count its room
+(telegram_bot.CLOSE_FORMS: whole, both zones without "audience", the operator's zone alone); the last rung, "compact",
+only keeps the slot line on a card too full for the others, never for the count (QF-43's order, r5 review F1)."""
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -39,7 +40,7 @@ def test_a_full_card_keeps_its_also_posted_count_at_every_hour(monkeypatch, zone
     assert "🗓 <b>Slot:</b> posted as soon as you approve · <b>review closes</b>" in card
     assert _tg_len(card) <= PAGE_ABOVE and needs_publish_reply(card, posted)
     # r5: the close's forms (CLOSE_FORMS) are a ladder, whole first; tests/test_r5_card_close_ladder.py sweeps it
-    assert any(_schedule_line(posted, form) in card for form in CLOSE_FORMS)
+    assert any(_schedule_line(posted, form) in card for form in CLOSE_FORMS[:-1])   # the count's room: not compact
 
 
 def test_the_close_crosses_the_audience_day_for_one_hour_in_production_zone(monkeypatch):

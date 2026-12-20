@@ -902,9 +902,12 @@ def _one_line(text: str) -> str:
     return html.escape(str(text or "")).replace("\r\n", "\n").replace("\n", " ⏎ ")
 
 
-# The forms of a review's close time on the card's slot line, longest first (_with_publish_lines takes the first that
-# leaves the "Also posted" count its room): both zones with the audience's named; both zones; the operator's alone.
-CLOSE_FORMS = ("whole", "zones", "operator")
+# The forms of a review's slot line, longest first (_with_publish_lines takes the first of the three close forms that
+# leaves the "Also posted" count its room, else the longest form that fits: QF-43, the slot line before the count):
+# the close in both zones with the audience's named; in both zones; in the operator's alone; then "compact", the slot
+# and the close each a weekday and a time in the operator's zone ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), which
+# keeps the slot line on a card too full for the others (r5 review F1), never taken for the count's sake.
+CLOSE_FORMS = ("whole", "zones", "operator", "compact")
 
 
 def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
@@ -912,21 +915,31 @@ def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
     (post_schedule.next_reel_slot), only when it books one (otherwise that it posts at once, or nothing on a dry
     run), and when this review closes (QF-43). `close`, one of CLOSE_FORMS: the close time as post_schedule.fmt
     states it ("whole"); both zones without the word "audience" ("zones": "00:30 ABT (01:30 EST)"); the operator's
-    zone alone ("operator"). The slot's own time is always whole, its audience time in brackets."""
+    zone alone ("operator"). In those three the slot's own time is whole, its audience time in brackets. "compact":
+    the slot and the close in the operator's zone only, each its weekday and time, the zone label said once ("Sat
+    18:00 ABT · closes Sun 01:30"; a slot more than six days after the close keeps its date); a slot's anniversary
+    reason is left to the review panel's whole line."""
     from . import post_schedule
     from .local_time import show
     if posted.get("error"):   # nothing was worked out: Approve posts nothing (the "Also posted" list says why)
         return ""
 
-    def when(iso: str | None, form: str = "whole") -> str:
+    def moment_of(iso: str | None) -> datetime | None:
         try:
-            moment = datetime.fromisoformat(str(iso))
+            return datetime.fromisoformat(str(iso))
         except (TypeError, ValueError):
+            return None
+
+    def when(iso: str | None, form: str = "whole") -> str:
+        moment = moment_of(iso)
+        if moment is None:
             return ""
         if form == "operator":
             return show(moment, "%a %d %b %H:%M %Z")
         said = post_schedule.fmt(moment)
         return said.replace(" audience)", ")") if form == "zones" and said.endswith(" audience)") else said
+    if close == "compact":
+        return _compact_schedule_line(posted, moment_of(posted.get("slot")), moment_of(posted.get("closes")))
     slot = when(posted.get("slot"))
     closes = when(posted.get("closes"), close)
     if posted.get("scheduling_hold") and posted.get("posting") != "dry_run":   # QF-73: Approve cannot post it yet
@@ -941,6 +954,29 @@ def _schedule_line(posted: dict[str, Any], close: str = "whole") -> str:
     # Q3: other Reels with an unreadable time are a note, never a hold on this booking
     note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
     return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + note + "\n"
+
+
+def _compact_schedule_line(posted: dict[str, Any], slot: datetime | None, closes: datetime | None) -> str:
+    """_schedule_line's "compact" form: the slot and the review's close in the operator's zone, each a weekday and a
+    time, the zone label once ("🗓 Slot: Sat 18:00 ABT · closes Sun 01:30"), about 40 characters, so a full card keeps
+    the decision's deadline and the posting time (r5 review F1). A slot more than six days after the close keeps its
+    date (a weekday alone would name the wrong week)."""
+    from .local_time import local, show
+    slot_said = ""
+    if slot is not None:
+        far = closes is not None and (local(slot).date() - local(closes).date()).days > 6
+        slot_said = show(slot, "%a %d %b %H:%M %Z" if far else "%a %H:%M %Z")
+    held = posted.get("scheduling_hold") and posted.get("posting") != "dry_run"   # QF-73: Approve cannot post it yet
+    if held:
+        slot_said = ""   # the hold is said instead of a slot
+    close_said = show(closes, "%a %H:%M" if slot_said else "%a %H:%M %Z") if closes is not None else ""
+    tail = f" · <b>closes</b> {html.escape(close_said)}" if close_said else ""
+    if held:
+        return "🗓 <b>Waiting:</b> " + html.escape(str(posted["scheduling_hold"])) + tail + "\n"
+    line = "🗓 <b>Slot:</b> " + (html.escape(slot_said) if slot_said else "none, a dry run posts nothing"
+                                 if posted.get("posting") == "dry_run" else "posted as soon as you approve")
+    note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
+    return line + tail + note + "\n"
 
 
 def _posted_hashtags_line(posted: dict[str, Any]) -> str:
@@ -1184,7 +1220,8 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
       (whole; its first items and "…and N more"; its count): the reply under the card has it whole
       (needs_publish_reply);
     - on the card waiting for a decision only (`reserve` 0), in the room CARD_PAGE_LIMIT keeps for a decision's
-      badge: the slot line under the title, then (when no form of the list fit) the list's count. The card stays
+      badge: the slot line under the title (its close shortened, CLOSE_FORMS, where only that leaves the count room;
+      the compact form where no other fits), then (when no form of the list fit) the list's count. The card stays
       one message under telegram_pages.PAGE_ABOVE; the decided card, rebuilt with its badge, has neither (its
       receipt says what was booked). A card the findings already push past that keeps them in the reply.
     - the AI-label line (QF-65a) under the title, on every card with the record: brief (the label and its first
@@ -1232,16 +1269,19 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
 
         def counted(text: str) -> bool:   # the "Also posted" count still fits under the slot line
             return listed_ or not also or _tg_len(with_list(text, -1)) <= page_cap
-        # The longest close form that leaves the count its room (r5, 2026-12-19): the close's audience time gains a
-        # weekday, and from 18Z in production's zone the close keeps its full date beside a booked slot, which cost a
-        # full card its count (r4 last review F1-1). Both zones are kept whenever dropping "audience" is enough
-        # (F1-2). When no form leaves the count room, the count stays and the slot line goes to the reply under the
-        # card (needs_publish_reply): the count is never lost to the clock; a card too full for either keeps the
-        # longest slot line that fits, as before.
-        fitting = [t for t in (slotted(_schedule_line(posted, form)) for form in CLOSE_FORMS) if _tg_len(t) <= page_cap]
-        trial = next((t for t in fitting if counted(t)), None)
-        if trial is None and not (also and not listed_ and counted(card)):
-            trial = fitting[0] if fitting else None
+        # The longest form that leaves the count its room (r5, 2026-12-19): the close's audience time gains a weekday,
+        # and from 18Z in production's zone the close keeps its full date beside a booked slot, which cost a full card
+        # its count (r4 last review F1-1). Both zones are kept whenever dropping "audience" is enough (F1-2). When no
+        # form leaves the count room, QF-43's order holds: the slot line (the review's deadline and the posting time,
+        # what the decision needs) stays on the card in the longest form that fits, and the count, which only points
+        # at the reply, yields (r5 review F1). Only a card with no room for even the compact form sends the slot line
+        # in the reply (needs_publish_reply).
+        # The compact form is that last resort only: it is never taken to make room for the count, which would trade
+        # the close's date and audience time for a pointer to the reply.
+        fitting = [(form, t) for form, t in ((form, slotted(_schedule_line(posted, form))) for form in CLOSE_FORMS)
+                   if _tg_len(t) <= page_cap]
+        trial = next((t for form, t in fitting if form != "compact" and counted(t)),
+                     fitting[0][1] if fitting else None)
         if trial is not None:
             card = trial
     if not listed_ and also:

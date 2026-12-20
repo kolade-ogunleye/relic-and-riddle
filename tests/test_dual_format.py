@@ -163,8 +163,8 @@ def test_compute_act_chapters():
     assert chapters[1]["timestamp"] == "0:45"
     assert chapters[1]["title"] == "Subterranean Engineering"
     assert cues == [45.5]
-    assert "0:00 Act 1 - The Discovery" in text
-    assert "0:45 Act 2 - Subterranean Engineering" in text
+    assert "0:00 The Discovery" in text.splitlines()   # doc-S1: no "Act N" label
+    assert "0:45 Subterranean Engineering" in text.splitlines()
 
 
 def test_two_tier_claim_classifier_rhetorical_framing():

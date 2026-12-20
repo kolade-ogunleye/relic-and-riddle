@@ -64,10 +64,23 @@ On-screen covers, thumbnail lines (eyebrow, line1, line2, tagline), and titles a
 Questions, invitations, debate prompts, and framing that assert no facts about the topic are not claims. Be strict on domain facts, but do not block legitimate rhetorical contrast hooks or honest statements of historical absence."""
 
 
+# doc-S1: the navigation a line of a description or caption may open with, never a figure: an optional bullet, then
+# any run of timestamps ("0:00", "2:15", "1:02:03"), act/chapter/part labels ("Act 1:", "Chapter 2 -") and list
+# ordinals ("3.", "4)"), at least one. A figure in the words after it is still read (untraced_numbers).
+_BULLET = re.compile(r"[ \t]*(?:[-*\u2022][ \t]*)?")
+_NAV_PART = re.compile(r"(?:\d{1,2}:\d{2}(?::\d{2})?[ \t]*(?:[-\u2013\u2014][ \t]*)?"
+                       r"|(?:act|chapter|part)[ \t]+\d{1,2}[ \t]*[:.\-\u2013\u2014][ \t]*"
+                       r"|\d{1,2}[.)][ \t]+)", re.IGNORECASE)
+
+
 def _public_prose(text):
-    """Keep chapter wording while removing navigation counters and timestamps."""
-    text = re.sub(r"(?m)^\s*\d{1,2}:\d{2}(?::\d{2})?\s*[-–]?\s*", "", text)
-    return re.sub(r"(?im)^\s*(?:Act|Chapter)\s+\d{1,2}\s*[:–-]\s*", "", text)
+    """Keep chapter wording while removing navigation counters and timestamps (each line's navigation prefix)."""
+    def line(ln: str) -> str:
+        at = start = _BULLET.match(ln).end()
+        while m := _NAV_PART.match(ln, at):
+            at = m.end()
+        return ln[at:] if at > start else ln
+    return "\n".join(line(ln) for ln in text.split("\n"))
 
 
 def _is_credit_or_tag(line: str) -> bool:

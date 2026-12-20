@@ -279,12 +279,47 @@ def test_the_writers_own_chapter_list_never_shows_a_heading_that_did_not_pass(tm
                                           retitle=retitle)
     description = ("A look at the ring.\n\nChapters:\n- Act 1: The Stone Iceberg\n"
                    "- Act 2: Subterranean Architecture and Engineering\n0:43 Act 3 - Origins and Byzantine Expansion\n"
-                   "4. Regional linkages and final abandonment.\n"
-                   "Regional Linkages and Final Abandonment shaped the city's last centuries.")
-    got = card_composition.shown_description(description, target).split("\n")
-    assert got[3] == "- Act 1: The Stone Iceberg"
-    assert got[4] == "- Act 2: " + card_composition.NEUTRAL_CHAPTER_LABEL
-    assert got[5] == "0:43 Act 3 - Origins and Byzantine Expansion"
-    assert got[6] == "4. Later Refuge and Final Abandonment"
-    assert got[7].startswith("Regional Linkages and Final Abandonment shaped")   # prose is the final check's
-    assert card_composition.shown_description(description, None) == description
+                   "4. Regional linkages and final abandonment.\n- Later Refuge and Final Abandonment\n"
+                   "1. The ring is about 40 km across\n"
+                   "Regional Linkages and Final Abandonment shaped the city's last centuries.\n\nSources: Wikipedia")
+    got = card_composition.public_description(description, payload["acts"], target)
+    # the writer's untimed chapter list is gone (headings authored or as checked, act labels, its heading line); a
+    # numbered line of anything else and prose that only contains a heading's words stay
+    assert got == ("A look at the ring.\n\n1. The ring is about 40 km across\n"
+                   "Regional Linkages and Final Abandonment shaped the city's last centuries.\n\nSources: Wikipedia")
+    assert card_composition.public_description(description, payload["acts"], None).count("Act ") == 0
+
+
+# the dev dry run's final copy (run 1797722421_long): the writer's list and the timed list, as published
+DESCRIPTION = ("An exploration of the ring.\n\nChapters:\n- Act 1: Rediscovery in the Desert\n"
+               "- Act 2: Erosion and Engineering\n\nCHAPTERS:\n0:00 Act 1 - Rediscovery in the Desert\n"
+               "0:43 Act 2 - Erosion and Engineering\n2:15 Erosion and Engineering\n1:02:03 The Ring Today\n"
+               "3. The ring is about 40 km across\n4) Chapter 2: The ring formed through erosion")
+
+
+def test_chapter_ordinals_labels_and_timestamps_are_never_read_as_figures():
+    from src import trace_check
+    payload = {"title": "The ring", "description": DESCRIPTION, "caption": "The ring\n\n" + DESCRIPTION}
+    assert trace_check.untraced_numbers(payload, SHEET) == []
+    described = dict(trace_check.surfaces(payload))["description"]
+    assert "Act" not in described and "0:43" not in described and "about 40 km across" in described
+
+
+@pytest.mark.parametrize("line", ["- Act 2: The ring is 999 km across", "0:43 The 999 km ring",
+                                  "3. The ring is 999 km across", "The ring is 999 km across.",
+                                  "Chapter 2 - 999 people built it"])
+def test_a_real_untraced_figure_in_the_description_still_fails(line):
+    from src import trace_check
+    payload = {"title": "The ring", "description": DESCRIPTION + "\n" + line, "caption": line}
+    found = trace_check.untraced_numbers(payload, SHEET)
+    assert "description: 999 is not in the fact sheet" in found and "caption: 999 is not in the fact sheet" in found
+
+
+def test_the_timed_chapter_list_has_no_act_label():
+    import main
+    acts = [{"act_number": i, "act_title": t, "narration_text": f"Act {i} words here."}
+            for i, t in enumerate(DERINKUYU[:2], 1)]
+    words = [{"word": w, "start": i * .5, "dur": .4} for i, w in enumerate(
+        " ".join(a["narration_text"] for a in acts).split())]
+    _, text, _ = main.compute_act_chapters(acts, words, 5.0)
+    assert text.splitlines() == ["CHAPTERS:", "0:00 The Stone Iceberg", "0:02 " + DERINKUYU[1]]

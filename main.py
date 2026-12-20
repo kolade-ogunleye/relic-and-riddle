@@ -212,7 +212,7 @@ def compute_act_chapters(acts: List[Any], words: List[Dict[str, Any]], total_dur
 
     lines = ["CHAPTERS:"]
     for ch in chapters:
-        lines.append(f"{ch['timestamp']} Act {ch['act_number']} - {ch['title']}")
+        lines.append(f"{ch['timestamp']} {ch['title']}")   # doc-S1: no "Act N" label, so no act number to check
     formatted_text = "\n".join(lines)
 
     return chapters, formatted_text, cue_timestamps
@@ -1545,7 +1545,8 @@ class PipelineCoordinator:
                 chapters, chapter_text, cue_timestamps = compute_act_chapters(
                     card_composition.chapter_acts(deep_dive_pkg.acts, chapter_sheet), words, vo_dur)
                 payload["chapters"] = chapters
-                description = card_composition.shown_description(deep_dive_pkg.description, chapter_sheet)
+                description = card_composition.public_description(deep_dive_pkg.description, deep_dive_pkg.acts,
+                                                                  chapter_sheet)
                 payload["description"] = f"{description}\n\n{chapter_text}"
                 payload["caption"] = f"{deep_dive_pkg.title}\n\n{description}\n\n{chapter_text}"
                 (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")

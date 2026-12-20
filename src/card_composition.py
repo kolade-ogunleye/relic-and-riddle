@@ -776,36 +776,31 @@ def gated_chapters(chapters: list[dict], sheet_path) -> list[dict]:
             if c.get("act_number") in shown and _same_line(shown[c["act_number"]], c.get("title", ""))]
 
 
-# A chapter-list line in a description: an optional bullet, timestamp and "Act 4:" / "Chapter 4 -" / "4." label,
-# then the heading as the whole rest of the line (prose that only contains the words is never matched).
+# The writer's own chapter list in a description (doc-S1): a "Chapters:" heading line, and each line that is a bullet,
+# timestamp, "Act 4:" / "Chapter 4 -" label or "4." ordinal followed by a heading as the whole rest of the line.
+_LIST_HEAD = re.compile(r"^\s*(?:youtube\s+)?chapters?(?:\s+list)?\s*:?\s*$", re.IGNORECASE)
 _LIST_LINE = re.compile(r"^(\s*(?:[-*\u2022]\s*)?(?:\d{1,2}:\d{2}(?::\d{2})?\s*(?:[-\u2013\u2014]\s*)?)?"
-                        r"(?:(?:act|chapter|part)\s+\d{1,2}\s*[:.\-\u2013\u2014]?\s*|\d{1,2}[.)]\s+)?)(.+?)\s*$",
+                        r"(?P<label>(?:act|chapter|part)\s+\d{1,2}\s*[:.\-\u2013\u2014]?\s*)?(?:\d{1,2}[.)]\s+)?)(.+?)\s*$",
                         re.IGNORECASE)
 
 
-def shown_description(text: str, sheet_path) -> str:
-    """doc-S1: the writer's description with each chapter-list line whose heading the gate did not pass (dropped,
-    or replaced by its retitle) reading as the chapter list shows it: the retitle, or NEUTRAL_CHAPTER_LABEL. The
-    writer's own copy of the chapter list never shows a heading that did not pass; prose is left to the final copy
-    check. No chapter sheet: unchanged."""
-    if sheet_path is None or not text:
+def public_description(text: str, acts, sheet_path) -> str:
+    """doc-S1: the writer's description without its own untimed chapter list, so the timed YouTube chapter list
+    (compute_act_chapters, from the audio and the checked headings) is the only one, and no heading the gate did not
+    pass and no act number is published. A list line goes when it carries an act label ("Act 2:"), or when the rest
+    of the line is an act's heading (authored, or as checked); a numbered list of anything else, and prose that only
+    contains a heading's words, stay (their ordinals are navigation to the number check, trace_check._public_prose)."""
+    if not text:
         return text
-    try:
-        outcomes = json.loads(Path(sheet_path).read_text(encoding="utf-8")).get("chapter_outcomes") or []
-    except (OSError, ValueError, TypeError):
-        return text
-    shown = _verified_gates(sheet_path)
-    replace_with = {}
-    for outcome in outcomes:
-        authored = str(outcome.get("authored_title") or "").strip()
-        title = shown.get(outcome.get("number")) or NEUTRAL_CHAPTER_LABEL
-        if authored and not _same_line(authored, title):
-            replace_with[_normal(authored)] = title
-    if not replace_with:
-        return text
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
+    headings = {_normal(str(getattr(a, "act_title", None) or (a.get("act_title") if isinstance(a, dict) else "")))
+                for a in acts or []}
+    if sheet_path is not None:
+        headings |= {_normal(t) for t in _verified_gates(sheet_path).values()}
+    headings.discard("")
+    kept = []
+    for line in text.split("\n"):
         m = _LIST_LINE.match(line)
-        if m and _normal(m.group(2).rstrip(" .")) in replace_with:   # the whole rest of the line is the heading
-            lines[i] = m.group(1) + replace_with[_normal(m.group(2).rstrip(" ."))]
-    return "\n".join(lines)
+        if _LIST_HEAD.match(line) or (m and (m.group("label") or _normal(m.group(3).rstrip(" .")) in headings)):
+            continue
+        kept.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()

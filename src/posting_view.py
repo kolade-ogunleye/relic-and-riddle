@@ -428,15 +428,45 @@ def carousel_receipt(db, post_id: int, now: datetime | None = None,
     """What a reply says of a waiting carousel just booked, re-timed or redrawn (rc86: the approval receipt, Post
     now and Redraw named post_schedule.first_carousel_slot, a slot the plan may give to another carousel): (the slot
     the carousel plan gives it, "") or (None, why it has none, as Posting words it: its wait, with the carousel that
-    takes its slot, and that a notice follows when one does (no_slot_told); "" when the plan holds nothing against
-    it: no slot of its window is left, or its run is not posted by this bot)."""
+    takes its slot, and where its choice comes (receipt_next); "" when the plan holds nothing against it: no slot
+    of its window is left, or its run is not posted by this bot)."""
     outlook = carousel_outlook(db, now, may_post=may_post)
     slot = outlook["plan"].get(post_id)
     wait = None if slot else outlook["waits"].get(post_id)
     if not wait:
         return slot, ""
     return None, (spacing_words(wait) + (": " + why_words(wait["why"]) if wait["kind"] == "slot" else "")
-                  + ("; a notice says what you can do" if no_slot_told(wait) and not wait["unconfirmed"] else ""))
+                  + receipt_next(db, wait))
+
+
+def receipt_next(db, wait: dict[str, Any]) -> str:
+    """What a receipt says comes next for a carousel the plan gives no slot, "" when nothing is said of it yet
+    (no_slot_told). It promised "a notice says what you can do" every time (rc86 review): while its Reel is only
+    booked the notice offers no choice yet, so the receipt says when the choice comes; and while posting is paused
+    the posting loop sends no notice at all, so it names the screen that offers the choice."""
+    if not no_slot_told(wait) or wait["unconfirmed"]:
+        return ""
+    if not acts_offered(wait):
+        return "; Post anyway and Let it expire are offered once its Reel has posted"
+    return "; its page on Posting says what you can do" if is_paused(db) else "; a notice says what you can do"
+
+
+def stale_choice_words(db, post_id: Any) -> str:
+    """The reply to Post anyway or Let it expire for a carousel the plan no longer keeps from a slot (a button of an
+    earlier notice), saying what is true of that carousel now: it has left the queue (how), or it has a slot (which).
+    It said "not waiting for sensitive-topic spacing any more" of every carousel, also of one that never waited for
+    spacing (rc86 review). HTML."""
+    post = _booking(db, str(post_id))
+    if post is None or post["kind"] != "carousel":
+        return "🖼 That carousel's booking is not there any more: see Posting."
+    label = html.escape(db.run_label(post["run_id"]))
+    if post["status"] != "waiting":
+        return (f"🖼 The carousel of {label} is not waiting any more ({html.escape(status_words(db, post))}). "
+                "Nothing was changed.")
+    slot = carousel_outlook(db)["plan"].get(post["id"])
+    return (f"🖼 The carousel of {label} " + (f"has a carousel slot now, {html.escape(post_schedule.fmt(slot))}"
+                                              if slot else "is not held back any more: see Posting")
+            + ". Nothing was changed.")
 
 
 def post_anyway_outcome(db, post: dict[str, Any], now: datetime | None = None,

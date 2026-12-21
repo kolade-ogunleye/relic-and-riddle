@@ -6972,9 +6972,9 @@ class PipelineCoordinator:
             sets_spacing_aside,
         )
         post = self._spaced_carousel(post_id)
-        if post is None:
-            return Outcome("🖼 That carousel is not waiting for sensitive-topic spacing any more: see Posting.",
-                           done=False)
+        if post is None:   # a button of an earlier notice: what is true of that carousel now
+            from src.posting_view import stale_choice_words
+            return Outcome(stale_choice_words(self.db, post_id), done=False)
         label = html.escape(self.db.run_label(post["run_id"]))
         state, reel_at = post_schedule.carousel_reel(self.db, post)
         if state != "posted":   # rc86: never offered before (posting_view.acts_offered); an old button gets this
@@ -7033,9 +7033,9 @@ class PipelineCoordinator:
         from src.notifications import Outcome
         from src.posting_view import expiry_reason, spacing_wait
         post = self._spaced_carousel(post_id)
-        if post is None:
-            return Outcome("🖼 That carousel is not waiting for sensitive-topic spacing any more: see Posting.",
-                           done=False)
+        if post is None:   # a button of an earlier notice: what is true of that carousel now
+            from src.posting_view import stale_choice_words
+            return Outcome(stale_choice_words(self.db, post_id), done=False)
         label = html.escape(self.db.run_label(post["run_id"]))
         if post_schedule.carousel_reel(self.db, post)[0] != "posted":   # as Post anyway: offered once it has posted
             return Outcome(f"🖼 The carousel of {label} waits for its Reel, which has not posted yet: Let it expire "

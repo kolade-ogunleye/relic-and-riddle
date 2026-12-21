@@ -277,3 +277,50 @@ def test_let_it_expire_changes_nothing_while_the_reel_is_only_booked(bench):
     bench.daemon(coord, ids, M.MORE, M.TODAY_NOW + timedelta(minutes=1), order.POSTED)
     reply = coord.expire_spaced_carousel(ids["ep6"]["car"])
     assert reply.done and bench.carousel(db, ids["ep6"])["status"] == "expired"
+
+
+# ------------------------------------------------------------------ F5. replies that say what is true
+
+def test_a_stale_button_is_answered_with_what_is_true_of_that_carousel(bench):
+    """The slot comes free (the carousel that held it is cancelled): an old button's reply names the slot the
+    carousel now has. It said "not waiting for sensitive-topic spacing any more" of a carousel that never waited
+    for spacing. One that has posted is said to have posted."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    coord = bench.coordinator(db)
+    _pass(bench, coord, M.TODAY_NOW)
+    db.update_scheduled_post(ids["gol_gumbaz"]["car"], "cancelled")
+    _pass(bench, coord, M.TODAY_NOW + timedelta(minutes=30))
+    label = html.escape(db.run_label(ids["ep6"]["run_id"]))
+    for reply in (coord.expire_spaced_carousel(ids["ep6"]["car"]), coord.post_carousel_anyway(ids["ep6"]["car"])):
+        assert not reply.done and "spacing" not in reply
+        assert reply == (f"🖼 The carousel of {label} has a carousel slot now, Thu 31 Dec 11:00 ABT (12:00 EST "
+                         "audience). Nothing was changed.")
+    assert bench.carousel(db, ids["ep6"])["status"] == "waiting"
+    db.update_scheduled_post(ids["ep6"]["car"], "published")
+    reply = coord.post_carousel_anyway(ids["ep6"]["car"])
+    assert not reply.done and reply == (f"🖼 The carousel of {label} is not waiting any more (posted). Nothing was "
+                                        "changed.")
+    assert "not there any more" in coord.expire_spaced_carousel(10 ** 6)
+
+
+def test_the_receipt_says_when_the_choice_comes_and_promises_no_notice_while_paused(bench):
+    """While its Reel is only booked the first notice offers no action: the receipt says when the choice comes, not
+    "a notice says what you can do". Once the Reel has posted the notice does offer it, and the receipt says so,
+    except while posting is paused, when the posting loop sends nothing: it names the screen that offers it."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    coord = bench.coordinator(db)
+    booked = bench.receipt(coord, db, ids["ep6"], M.TODAY_NOW)
+    assert booked.endswith("; Post anyway and Let it expire are offered once its Reel has posted")
+    assert "notice" not in booked
+    db.set_setting(bench.control.PAUSED_KEY, "true")
+    assert bench.receipt(coord, db, ids["ep6"], M.TODAY_NOW) == booked      # true paused or not: no notice promised
+    db.set_setting(bench.control.PAUSED_KEY, "false")
+    _pass(bench, coord, M.TODAY_NOW)
+    bench.daemon(coord, ids, M.MORE, M.TODAY_NOW + timedelta(minutes=1), order.POSTED)
+    assert bench.receipt(coord, db, ids["ep6"], order.POSTED).endswith("; a notice says what you can do")
+    assert len(bench.needs(coord, ids["ep6"], acts=True)) == 1               # and that notice offers the choice
+    db.set_setting(bench.control.PAUSED_KEY, "true")
+    paused = bench.receipt(coord, db, ids["ep6"], order.POSTED)
+    assert paused.endswith("; its page on Posting says what you can do") and "notice" not in paused
+    buttons = bench.pv.posting_episode(db, ids["ep6"]["run_id"])[1]
+    assert {"\u25b6\ufe0f Post anyway", "\u23f9 Let it expire"} <= {b["text"] for row in buttons for b in row}

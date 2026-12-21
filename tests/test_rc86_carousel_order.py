@@ -331,7 +331,7 @@ def _book(bench, db, coord, name, title, reel_at):
 def test_the_approval_receipt_names_the_plans_slot_or_says_there_is_none(bench):
     """The fifth episode's window opens on Tue 29 Dec, which the plan gives to a carousel with an earlier deadline:
     its receipt names Thu 31 Dec (it named Tue 29 Dec, its first carousel slot 48 h after the Reel). The sixth has
-    no slot: its receipt says so and why, and that a notice follows (it named Tue 29 Dec as well)."""
+    no slot: its receipt says so and why, and when its choice comes (it named Tue 29 Dec as well)."""
     db, ids = bench.build("receipts", M.TODAY, M.TODAY_NOW)
     coord = bench.coordinator(db)
     fifth = _book(bench, db, coord, "ep5", "Episode five", M.at("2026-12-24 11:00"))
@@ -340,14 +340,16 @@ def test_the_approval_receipt_names_the_plans_slot_or_says_there_is_none(bench):
     holder = _label(db, ids["gol_gumbaz"])
     assert sixth == ["🖼 Carousel waiting: no carousel slot before its deadline, Fri 01 Jan 18:00 ABT (19:00 EST "
                      f"audience): the carousel of {holder}, whose deadline is earlier, takes its carousel slot, Tue "
-                     "29 Dec 11:00 ABT (12:00 EST audience); a notice says what you can do"]
+                     "29 Dec 11:00 ABT (12:00 EST audience); Post anyway and Let it expire are offered once its "
+                     "Reel has posted"]
     said = len(bench.needs(coord))
     coord._post_carousel_if_due(M.TODAY_NOW)
-    assert len(bench.needs(coord)) == said + 1     # the notice the receipt promised
+    assert len(bench.needs(coord)) == said + 1     # its notice comes all the same, on the next pass
     first = _book(bench, db, coord, "ep7", "Episode seven", M.at("2026-12-26 11:00"))
     assert first == ["🖼 Carousel waiting: no carousel slot before its deadline, Sat 02 Jan 11:00 ABT (12:00 EST "
                      f"audience): the carousel of {holder}, whose deadline is earlier, takes its carousel slot, Tue "
-                     "29 Dec 11:00 ABT (12:00 EST audience); a notice says what you can do"]
+                     "29 Dec 11:00 ABT (12:00 EST audience); Post anyway and Let it expire are offered once its "
+                     "Reel has posted"]
 
 
 def test_post_nows_reply_names_the_slot_the_plan_gives_once_the_reel_has_posted(bench):

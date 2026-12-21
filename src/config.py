@@ -563,21 +563,29 @@ ANNIVERSARY_LEAD_MIN_DAYS = 7
 ANNIVERSARY_LEAD_MAX_DAYS = 14
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DAY_NAMES = {name: name[:3] for name in WEEKDAYS + ("monday", "tuesday", "wednesday", "thursday", "friday",
+                                                    "saturday", "sunday")}
 
 
 def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[list[str] | None, str]:
-    """(FACEBOOK_CAROUSEL_DAYS, what was set aside and why: one line, or "") from its raw value. None means every
-    CAROUSEL_DAYS day: the setting is unset or empty, or names something that is not a weekday (the whole value is
-    then set aside and said, so a typo never moves a Facebook post). A weekday that is not in `carousel_days` has
-    no carousel slot: it is left out and said. An empty list (no named day is a carousel day) sends no carousel to
-    Facebook. Nothing is logged here: the line is data, said once at start (post_schedule.log_carousel_days)."""
-    names = [d.strip().lower()[:3] for d in (raw or "").split(",") if d.strip()]
-    if not names:
+    """(FACEBOOK_CAROUSEL_DAYS, what was set aside and why: one line, or "") from its raw value: days between
+    commas, each a three-letter abbreviation or a full English day name, any case, the spaces around it ignored
+    and an empty place between commas skipped. None means every CAROUSEL_DAYS day: the setting is unset or empty,
+    or one of its places holds anything else (a typo, days separated by something other than a comma). The whole
+    value is then set aside and the place named as written, so a mistake never sends a named day's carousel to
+    Instagram only; it is not read by its first three letters, as CAROUSEL_DAYS is. A weekday that is not in
+    `carousel_days` has no carousel slot: it is left out and said. An empty list (no named day is a carousel day)
+    sends no carousel to Facebook. Nothing is logged here: the line is data, said once at start
+    (post_schedule.log_carousel_days)."""
+    places = [" ".join(d.split()) for d in (raw or "").split(",") if d.strip()]
+    if not places:
         return None, ""
-    unknown = [d for d in names if d not in WEEKDAYS]
+    unknown = [d for d in places if d.lower() not in _DAY_NAMES]
     if unknown:
-        return None, (f"FACEBOOK_CAROUSEL_DAYS names {', '.join(unknown)}, which is not a weekday (mon to sun): the "
+        return None, ("FACEBOOK_CAROUSEL_DAYS names " + ", ".join(f'"{d}"' for d in dict.fromkeys(unknown))
+                      + ", which is not a weekday (mon to sun or its full name, with commas between days): the "
                       "setting is not used, and carousels go to Facebook on every CAROUSEL_DAYS day.")
+    names = [_DAY_NAMES[d.lower()] for d in places]
     days = list(dict.fromkeys(d for d in names if d in carousel_days))
     outside = list(dict.fromkeys(d for d in names if d not in carousel_days))
     if not outside:

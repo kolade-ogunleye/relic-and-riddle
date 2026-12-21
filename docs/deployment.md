@@ -685,9 +685,13 @@ carousels on all seven days, where the text posts and photo cards have no day le
 `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` in production's `.env`, and restart with the block above, before switching on
 `FB_TEXT_POSTS` or `FB_PHOTO_CARDS`.** The platforms are read at each carousel's slot, and Posting, Slots, Status
 and the booking receipt read the same setting before it: after the restart a carousel already waiting whose slot
-is on Mon, Fri, Sat or Sun reads "Instagram only" and posts so; no booking is made again or moved. A day named
-there that is not in `CAROUSEL_DAYS` is ignored, with one line in the log at start; a value that names anything
-but weekdays is not used at all (the log says so), and carousels then go to Facebook on every carousel day.
+is on Mon, Fri, Sat or Sun reads "Instagram only" and posts so; no booking is made again or moved. Days go
+between commas, each as three letters or its full English name (`tue` or `Tuesday`, any case). A day named there
+that is not in `CAROUSEL_DAYS` is ignored; a value holding anything else (a typo, or another separator such as
+`tue;wed;thu`) is not used at all, and carousels then go to Facebook on every carousel day. Either is said in one
+line of `logs\pipeline.log` when the daemon starts (it names `FACEBOOK_CAROUSEL_DAYS` and what was set aside);
+nothing is logged when the value is read whole. While the setting narrows Facebook, Status shows the days in use
+in one line ("Carousels on Facebook: Tue, Wed, Thu"), so check Status after the restart.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

@@ -356,3 +356,53 @@ def test_status_is_unchanged_while_the_setting_is_unset_or_names_every_carousel_
     same = _status(bench, monkeypatch, carousel, facebook, booked=M.TODAY)
     assert same == unset and not [x for x in same if SETTING in x or "Carousels on Facebook" in x
                                   or "Carousels go to Facebook" in x]
+
+
+# ------------------------------------------------------------------ fix 4. a wrong separator is not a day
+
+WRONG = ["tue;wed;thu", "tue wed thu", "tue-thu", "tue/wed/thu", "tue.wed.thu", "tuesday wednesday", "mon..sun",
+         "tuex"]
+
+
+@pytest.mark.parametrize("raw", WRONG)
+@pytest.mark.parametrize("carousel", [MIDWEEK, WEEK])
+def test_a_value_that_is_not_days_between_commas_is_not_used_and_its_token_is_named(raw, carousel):
+    """Each was read as its first three letters, Tuesday (or Monday) alone, without a word: Wednesday's and
+    Thursday's carousels would have gone to Instagram only though the operator named them. The whole value is set
+    aside, as any value naming something that is not a day, and the one line names the token as written."""
+    days, note = config.facebook_carousel_days(raw, carousel)
+    assert days is None
+    assert note.count("\n") == 0 and f'names "{raw}", which is not a weekday' in note
+    assert "the setting is not used" in note and note.startswith(SETTING)
+
+
+@pytest.mark.parametrize("raw, token", [("tue, wed;thu", "wed;thu"), ("Tuesday,Wednesdy", "Wednesdy"),
+                                        ("tue,weds", "weds"), ("tues", "tues"), ("tue,thu day", "thu day"),
+                                        ("tue,\twed  thu ", "wed thu"), ("1,2", "1")])
+def test_one_token_that_is_not_a_day_sets_the_whole_value_aside(raw, token):
+    days, note = config.facebook_carousel_days(raw, WEEK)
+    assert days is None and f'"{token}"' in note and note.count("\n") == 0
+
+
+@pytest.mark.parametrize("raw, days", [
+    ("tue,wed,thu", MIDWEEK), (" Tuesday , THU,tue ", ["tue", "thu"]), ("tue,,tue,TUE", ["tue"]),
+    ("MONDAY,tuesday,Wednesday,thursday,friday,saturday,sunday", WEEK), ("Sun, sat", ["sun", "sat"]),
+    (",tue,", ["tue"]),
+])
+def test_days_between_commas_are_read_as_before(raw, days):
+    """A three-letter abbreviation or the full English name, any case, spaces around it ignored, empty places
+    between commas skipped: no line."""
+    assert config.facebook_carousel_days(raw, WEEK) == (days, "")
+
+
+def test_how_carousel_days_itself_is_read_has_not_changed():
+    """CAROUSEL_DAYS keeps its reading (production's value is in use): the first three letters of each place."""
+    read = (ROOT / "src" / "config.py").read_text(encoding="utf-8")
+    assert ('CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") '
+            "if d.strip()]") in read.splitlines()
+
+
+def test_a_wrong_separator_is_one_line_of_the_pipeline_log_at_start(tmp_path):
+    got, at_import, logged, console = _daemon_start(tmp_path, carousel=",".join(WEEK), facebook="tue;wed;thu")
+    assert got is None and at_import == [] and len(logged) == len(console) == 1
+    assert 'names "tue;wed;thu", which is not a weekday' in logged[0]

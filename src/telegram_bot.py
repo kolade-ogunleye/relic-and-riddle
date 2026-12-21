@@ -4566,7 +4566,10 @@ class TelegramApprovalBot:
             # rc86 A1: refused before it is decided, as on the review panel: the card keeps its buttons
             from .control import NO_MORE_VERSIONS, no_more_versions_words, regeneration_limit_reached
             if regeneration_limit_reached(self.db, run_id):
-                self._answer_callback(cq["id"], f"{NO_MORE_VERSIONS}. " + no_more_versions_words().replace("\n", " "))
+                # fix round 1, R9: Approve is named only where this card's Approve would not be refused (a held one)
+                offered = not ReviewEvidence.load(self.db, run_id).hold
+                self._answer_callback(cq["id"], f"{NO_MORE_VERSIONS}. "
+                                      + no_more_versions_words(offered).replace("\n", " "))
                 return None
         applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:

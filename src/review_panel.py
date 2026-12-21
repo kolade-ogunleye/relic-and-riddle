@@ -641,8 +641,11 @@ class ReviewPanel:
             # rc86 A1: Regenerate at the limit opens no reason step (the worker would make nothing): the face says
             # so, the review stays open and undecided, and the way back is its Summary
             from .control import NO_MORE_VERSIONS, no_more_versions_words
+            # fix round 1, R9: Approve is named only when the Summary this face goes back to offers it
+            summary = self._face({**view, "face": None, "tab": "sum"})[1]
+            approve = any(b.get("callback_data", "").partition(":")[0] == "rva" for row in summary for b in row)
             text = (f"{self._head(index, total, 'sum')}\n{title}\n\n🔄 <b>{NO_MORE_VERSIONS}</b>\n"
-                    f"{no_more_versions_words()}")
+                    f"{no_more_versions_words(approve)}")
             return text, [[{"text": "← Back to the review", "callback_data": f"rvt:{key}:sum"}]], None
         if face == "noted":
             labels = reason_labels()

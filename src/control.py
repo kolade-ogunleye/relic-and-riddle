@@ -845,10 +845,12 @@ def regeneration_limit_reached(db: PipelineDatabase, run_id: str | None) -> bool
     return regenerations_of(db, run_id) >= MAX_REGENERATIONS
 
 
-def no_more_versions_words() -> str:
-    """Why Regenerate is refused at the limit and what still works, in the review's own words."""
+def no_more_versions_words(approve: bool = True) -> str:
+    """Why Regenerate is refused at the limit and what still works, in the review's own words. `approve`: whether
+    the review offers Approve now. A version a check blocks does not (its button is "Why it's blocked"), so the
+    words name only the buttons that are there (fix round 1, R9: it said "Approve it" on a blocked version)."""
     return (f"This video has had {MAX_REGENERATIONS}, the most allowed.\n"
-            "Approve it, edit its text, or reject it.")
+            + ("Approve it, edit its text, or reject it." if approve else "Edit its text, or reject it."))
 
 
 REGEN_STARTING_PREFIX = "regen_starting:"   # settings row: a regeneration's worker is starting it (epoch seconds)

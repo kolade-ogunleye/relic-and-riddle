@@ -72,6 +72,7 @@ DECIDED = {
     "src.llm.BudgetExceeded": False,               # the monthly Claude budget: until next month or a raise
     "src.llm.IndependentCheckUnavailable": False,   # settings: no independent second checker
     "src.free_llm.FreeQuotaUnavailable": False,     # no free key, FREE_TIER_HEAVY=false, the paid cap or credit
+    #                                                 (after a free outage: temporary on the instance, fix round 4)
     "src.free_llm.GeminiQuotaOutage": True,         # the free quota used up or overloaded: it resets
     "src.openai_llm.OpenAICreditExhausted": False,  # OpenAI credit or a dashboard limit
     "src.gemini.GeminiRefusal": False,              # no Gemini key
@@ -193,6 +194,78 @@ def test_the_free_quota_outage_is_temporary_and_its_configuration_refusals_are_n
     no_key = operator_jobs_raised(lambda: free_llm._paid_fallback("s", "p", None, "gemini-test", "heavy",
                                                                   "GEMINI_FREE_API_KEY is not set."))
     assert type(no_key) is free_llm.FreeQuotaUnavailable and final_refusal(no_key) == "GEMINI_FREE_API_KEY is not set."
+
+
+# ------------------------------------------------------------------ fix round 4, item 1: the free outage behind a
+# billed key that is capped or out of credit passes with the free quota (the next call asks the free key again)
+
+FREE_WHY = "The free Gemini quota is used up for now (gemini-test): Gemini quota exceeded (HTTP 429)."
+CAPPED = "The paid fallback for heavy tasks has reached its $5.00 monthly cap ($5.00 spent)."
+NO_CREDIT = f"The paid fallback cannot run either: {CREDIT}"
+LATER = "Try again later, when the free model can take it again."
+
+
+def _billed_closed(monkeypatch, billed, outage):
+    """A call that raises from _paid_fallback's real raise site: the billed key's cap spent or its credit (402)."""
+    monkeypatch.setattr(free_llm, "paid_fallback_allowed", lambda: True)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "a-billed-key")
+    monkeypatch.setattr(config, "GEMINI_FREE_API_KEY", "a-free-key")
+    monkeypatch.setattr(free_llm, "_paid_cap", lambda task_class: 5.0)
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 5.0 if billed == "capped" else 0.0)
+    if billed == "credit":
+        def no_credit(*a, **k):
+            raise gemini.CreditExhausted(CREDIT)
+        monkeypatch.setattr(free_llm, "_ask", no_credit)
+    return lambda: free_llm._paid_fallback("s", "p", None, "gemini-test", "heavy", FREE_WHY, outage=outage)
+
+
+def _billed_words(billed, outage):
+    said = CAPPED if billed == "capped" else NO_CREDIT
+    return f"{FREE_WHY[:-1]}. {said} {LATER}" if outage else f"{FREE_WHY} {said}"
+
+
+BILLED_CASES = [("capped", True), ("credit", True), ("capped", False), ("credit", False)]
+
+
+@pytest.mark.parametrize("billed, outage", BILLED_CASES)
+def test_a_free_outage_behind_a_closed_billed_key_is_temporary_on_its_instance(monkeypatch, billed, outage):
+    error = operator_jobs_raised(_billed_closed(monkeypatch, billed, outage))
+    assert type(error) is free_llm.FreeQuotaUnavailable                  # its class, and so its paths, unchanged
+    assert not isinstance(error, free_llm.ProviderUnavailable)
+    assert error.temporary is outage and free_llm.FreeQuotaUnavailable.temporary is False
+    assert refusal_of(error) == _billed_words(billed, outage)            # d595ffc0: permanent, no "Try again later"
+    assert final_refusal(error) == ("" if outage else _billed_words(billed, outage))
+
+
+@pytest.mark.parametrize("billed, outage", BILLED_CASES)
+def test_a_free_outage_behind_a_closed_billed_key_offers_try_again_on_job_screen_and_command(
+        db, monkeypatch, tmp_path, billed, outage):
+    raises = _billed_closed(monkeypatch, billed, outage)
+    words = _billed_words(billed, outage)
+    bot, fake, dash, _say, _handler, _asked = _rig(db, monkeypatch, tmp_path)
+    bot.start_operator_job("Covers", raises, resource="ccov:",
+                           navigation=(dash, False, bot._panel_revisions.get(dash, 0)))
+    bot.drain()
+    job = {**fake.messages[dash], "text": html.unescape(fake.messages[dash]["text"])}
+    assert words in job["text"]
+    assert job["text"].startswith("⚠️ <b>Covers</b>: " + ("failed." if outage else "not done."))
+    assert ({"Try again", "Jobs"} <= set(_buttons(job))) is outage
+    assert ("Try again" in _buttons(job)) is outage
+
+    def failing(*_args):
+        raises()
+    tap = {"id": "c1", "from": {"id": 7}, "data": "chelp:", "message": {"message_id": dash, "chat": {"id": 100}}}
+    bot._process_update({"update_id": 9001, "callback_query": tap}, failing)
+    bot.drain()
+    screen = html.unescape(fake.messages[dash]["text"])
+    assert screen == (f"⚠️ Could not open this screen. {words}" if outage else f"🤔 {words}")
+    assert ("Try again" in _buttons(fake.messages[dash])) is outage
+
+    bot._run_command(failing, "covers", "", target=(dash, False, bot._panel_revisions.get(dash, 0)),
+                     retry=("Covers", "ccov:"))
+    command = html.unescape(fake.messages[dash]["text"])
+    assert command.startswith(f"⚠️ Could not open Covers. {words}" if outage else f"🤔 {words}")
+    assert ("Try again" in _buttons(fake.messages[dash])) is outage
 
 
 # ------------------------------------------------------------------ item 4: a rejected OpenAI key is a refusal

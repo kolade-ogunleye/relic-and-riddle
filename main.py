@@ -9590,12 +9590,17 @@ def _held_words(broken: str, live: bool = False, any_reason: bool = False, nothi
 
 def _error_words(error: Exception) -> str:
     """An error as said to the operator and compared for "said once": its type and first line, with object
-    addresses, long numbers and ids taken out (a network error carries a new address every minute)."""
-    text = str(error).strip().splitlines()[0] if str(error).strip() else ""
+    addresses, long numbers and ids taken out (a network error carries a new address every minute). A refusal is its
+    own sentence (operator_jobs.refusal_of), with no Python class name before it (rc86 fix round 3, O1:
+    "RecheckUnavailable: ...", "ValueError: Not posted: ...")."""
+    from src.operator_jobs import refusal_of
+    own = refusal_of(error)
+    text = (own or str(error)).strip()
+    text = text.splitlines()[0] if text else ""
     text = re.sub(r"0x[0-9a-fA-F]+", "0x…", text)
     text = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "…", text)
     text = re.sub(r"\b\d{5,}\b", "…", text)
-    return f"{type(error).__name__}: {text}"[:300]
+    return (text if own and text else f"{type(error).__name__}: {text}")[:300]
 
 
 POSTING_ERROR_KEY = "posting_error_said"

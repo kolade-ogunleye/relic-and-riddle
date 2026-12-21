@@ -8127,8 +8127,12 @@ class TelegramApprovalBot:
                 # rc86 A19: "/pause@some_other_bot" is another bot's command: not run, not answered, not deleted
                 log.info('Ignoring /%s addressed to @%s.', command[:40], addressed[:40])
                 return
-            if is_auth and not (command in {'ask', 'issue'} and not args.strip()):
-                self._end_typed_wait()   # rc86 A20: another command ends a bare /ask or /issue's wait for text
+            report = command == 'issue' and bool(self._awaiting) and self._awaiting[0] == 'issue'
+            if is_auth and not (command in {'ask', 'issue'} and not args.strip()) and not report:
+                # rc86 A20: another command ends a bare /ask or /issue's wait for text. Not an explicit
+                # "/issue <text>" while a bare /issue waits: it is a report of its own, and the prompt stays open
+                # for its answer (TG G1 round 3, F1; fix round 1, R4)
+                self._end_typed_wait()
             if command in {'ask', 'issue'} and not args.strip() and is_auth:
                 # Help can only send the bare command: the next message is the question or report.
                 if clean_chat() and self.review.armed():

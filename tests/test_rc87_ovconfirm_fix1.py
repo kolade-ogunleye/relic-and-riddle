@@ -436,6 +436,18 @@ def test_f4_only_the_automatic_reviews_own_decision_approves(pipeline, monkeypat
     assert waiting["reviewed"] is False and "review_fingerprint" not in waiting
 
 
+def test_f4_after_the_bots_fetch_a_set_the_review_approved_is_judged_at_the_next_run_start(pipeline, monkeypatch):
+    assets, _ = pipeline
+    folder = ready_set(assets)
+    the_source(monkeypatch, "the record's wording")
+    assert fetch.reconfirm_held(TOPIC, assets)["confirmed"] == 3   # the bot's Fetch: its job runs no review
+    assert state(folder, assets) == {"reviewed": False, "reviewed_by": "vision", "usable": 12, "ready": False,
+                                     "confirmed": 3}
+    assert asset_pipeline.first_ready([TOPIC], assets) == TOPIC    # the next run start: the automatic review decides
+    assert state(folder, assets) == {"reviewed": True, "reviewed_by": "vision", "usable": 12, "ready": True,
+                                     "confirmed": 3}
+
+
 @pytest.mark.parametrize("entry", ["run start", "nightly", "run in progress, 12 beats"])
 def test_f4_the_automatic_path_never_reaches_an_operators_set(pipeline, monkeypatch, entry):
     # must not change (green before this round too)

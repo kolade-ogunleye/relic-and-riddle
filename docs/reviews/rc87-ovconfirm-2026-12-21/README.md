@@ -52,6 +52,9 @@ named author is not confirmed), and the licence link when the source gives none 
 source no longer supports is removed. Title, files, hashes and review marks are not touched. A record that is not
 confirmed is not touched at all, and a set with nothing confirmed is not written.
 
+Fix round 1 changed two of these (F2, F3, below): the record's licence link and an author its credit already prints
+are kept as stored, and what the source's statement replaced is kept in `license_verification_replaced`.
+
 ### Refusals (the record stays held, unstamped)
 
 A request that fails, or an answer that cannot be read, stops the asking (the photos not yet answered stay held;
@@ -88,6 +91,9 @@ card drawn before is stale (`review_digest` covers the record).
 Consequence for a set the vision review approved: `image_review.review_pool` leaves an unapproved set alone when it
 has no unjudged photo and its fingerprint is unchanged, so such a set also waits for the operator's review. Nothing
 approves it on its own.
+
+Superseded by fix round 1 (F4, below): that statement described a regression (a ready set the review had approved
+lost its readiness), and was only true when the source worded the author as the record did.
 
 ## R -> tests
 
@@ -175,3 +181,110 @@ The downstream test drives the count, the sheet, the caption credit and the ledg
 - Whether a booked post shows a photo that is held today was not checked (no production access from this lane). The
   release gate holds a video whose photo is unverified, so none should; if one does, its post-time credit check would
   read the corrected record.
+
+## Fix round 1 (independent review of 02b40b4c: merge after fixes)
+
+The review found that the lane as built would confirm none of the held photos (the API's file address carries a
+query), opened one rights path (a release's withdrawal no longer reached a confirmed photo) and one readiness
+regression (a ready set lost its approval). Six commits, one per fix; tests in `tests/test_rc87_ovconfirm_fix1.py`
+(F), with the changed assertions in the two files of the build.
+
+### Fix -> tests (red on 02b40b4c: 36 of the file's 50; the other 14 are guards, green on both)
+
+| Fix | What changed | Tests |
+| --- | --- | --- |
+| F1 | `museum_sources._commons_file`: for a held photo the two addresses are the same file when scheme, host and path are equal (`commons.without_query`, also used by `beat_images._source_names`). A new search compares the whole address, as before. | `test_f1_the_apis_address_with_its_query_is_the_same_file`, `test_f1_a_query_on_the_records_side_is_ignored_too`, `test_f1_a_page_named_by_title_is_compared_the_same_way`, `test_f1_one_stripping_for_the_line_search_and_the_re_confirm`; guards `test_f1_another_path_host_or_scheme_is_another_file` (4), `test_f1_a_new_search_still_compares_the_whole_address` (2) |
+| F2 | `credits._confirmation_stands` (read by `with_shipped_attribution`); `_record_confirmation` keeps what it replaced; `museum_sources.unconfirmed` leaves a withdrawn record alone. | `test_f2_a_releases_withdrawal_reaches_a_photo_this_host_confirmed` (3 withdrawals x 2 source wordings), `test_f2_a_photo_the_release_withdrew_is_never_asked_about` (3), `test_f2_the_three_withdrawals_read_as_before_on_a_confirmed_entry`, `test_f2_a_shipped_entry_changed_since_reads_as_the_release_states` (3), `test_f2_an_unchanged_shipped_entry_still_reads_as_the_source_states` |
+| F3 | `_record_confirmation`: the record's licence link stays as stored where the source states the same licence; the author stays as stored where the source names the author the credit already prints (`credits.named_author`). | `test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line` (through `multi_format.carousel_credits` and `story_credit_report`), `test_f3_another_licence_or_author_is_still_the_sources`, `test_f3_an_author_the_credit_already_prints_is_kept_as_stored` |
+| F4 | `reconfirm_held`: a set with a photo confirmed also loses its `review_fingerprint`, so `image_review.review_pool` decides on it again where it decides after a fetch. | `test_f4_the_nightly_pass_leaves_a_ready_set_ready_and_so_does_the_next_run_start` (2 wordings), `test_f4_no_run_in_progress_is_stopped_before_the_voice` (2), `test_f4_both_wordings_of_the_author_end_the_same`, `test_f4_a_set_the_review_held_is_judged_again_as_after_a_fetch`, `test_f4_only_the_automatic_reviews_own_decision_approves`, `test_f4_after_the_bots_fetch_a_set_the_review_approved_is_judged_at_the_next_run_start`; guards `test_f4_the_automatic_path_never_reaches_an_operators_set` (3), `test_f4_after_the_bots_fetch_an_operators_set_waits_for_the_operator_and_is_told` |
+| F5 | `reconfirm_openverse` counts as confirmed only a photo that ends with no `rights_gap`; its outcome also carries `unchecked` and `other_hold`; `telegram_images.held_licences_text` and the fetch's printed line say them. | `test_f5_a_photo_another_rights_check_still_holds_is_not_counted_and_keeps_the_sets_approval`, `test_f5_photos_that_could_not_be_checked_are_said_so`, `test_f5_a_source_that_answers_for_the_file_and_refuses_did_not_confirm`, `test_f5_the_result_line_says_why_each_photo_is_still_held` (7) |
+| F6 | `credits.unconfirmed_at_source`: the one predicate of `_evidence_gap` and `museum_sources.unconfirmed`. | `test_f6_the_hold_and_the_re_confirmation_share_one_predicate` |
+| F7 | The tests the review found missing are those of F4 (a vision-approved set through `_ensure_pool` and `review_pool`), F1 (the API's address) and F2 (a shipped withdrawal). | as above |
+
+### The rule of F2
+
+What the source stated (author, licence, licence link) stands over the shipped entry of the same photo only while
+that entry, not itself confirmed at the source, still states an accepted licence and exactly what the record stated
+when the photo was confirmed; any shipped entry changed since reads as it did before this lane: the release's
+attribution, whole.
+
+How it is kept: a confirmation writes `license_verification_replaced`, the record's values in the fields the source's
+statement replaced (the record this host reads is the shipped entry's attribution, so these are the shipped
+values). A confirmation that replaced nothing writes no such key, and then the shipped entry is read, as before. A
+record that states no licence or a refused one is withdrawn (`withdrawn_credit`'s rule) and is never asked about at
+its source, so a Fetch after a withdrawal does not confirm it again.
+
+Every way a photo this host confirmed can read differently from its shipped entry:
+
+1. Author, licence, licence link: the source's, only while the shipped entry is exactly what it was at the
+   confirmation (and its licence accepted) and the source stated otherwise then.
+2. The rights hold: the shipped entry alone (Openverse, no stamp) is held for "licence not confirmed at source";
+   with this host's stamp it is not. This is the lane's purpose. The stamp is this host's and is kept when the
+   shipped entry changes, as any stamp was before this lane (`license_verified_at` is not an attribution field): a
+   shipped entry later changed to another accepted licence reads usable under that licence. Not changed here; see
+   "Not proven".
+
+### The approval rule, corrected (F4)
+
+A confirmed photo is a photo the set gained by a fetch. `reconfirm_held` sets `reviewed` false and removes
+`review_fingerprint` (the set is no longer the one the last automatic review judged), only when a photo ended with no
+rights gap. Then:
+
+- A set the automatic review approved or held: `asset_pipeline._ensure_pool` calls `review_pool` right after its
+  fetch, as it always did. With no fingerprint the review does not answer "unchanged since last review": it decides
+  from each photo's stored verdict (a model is asked only about a photo with no verdict for its bytes) and approves
+  the set when it would approve it. The base answered by a coincidence: an author worded differently changed the
+  fingerprint and the set was approved again; the same wording left it unapproved.
+- A set the operator approved: the automatic path never fetches it, so it is never confirmed there. After the bot's
+  Fetch it is not approved, the result says "review them before a video uses them", and `review_pool` leaves it
+  ("operator decision stands").
+- The bot's Fetch runs no review (as after a fetch that adds a photo): the set waits, and the automatic review
+  decides at the next run start unless the operator did.
+
+### What the result says (F5)
+
+`confirmed`: photos that ended with no rights gap. Still held, by reason: `unchecked` (nothing answers for that file:
+no Flickr key, another aggregator, a file at another address than its page's): "could not be checked at their
+source"; `other_hold` (confirmed at the source, stamped, and held by another rights check such as "no licence link"):
+"the source confirmed their licence, and another rights check still holds them"; the rest (the source answered for
+that file and refused, or the page is gone): "the source did not confirm their licence". Several reasons are said
+with their counts. A stopped asking is said as before.
+
+### Measurements (fixtures; nothing asked any source)
+
+| Measure | 02b40b4c | this tip |
+| --- | --- | --- |
+| Held records confirmed when the answer's address is the record's plus the API's query | 0 of 12 | 12 of 12 |
+| The same with another path, folder, host or scheme | 0 of 12 | 0 of 12 (4 of 4 cases) |
+| Withdrawals (no licence, CC BY-NC 4.0, all rights reserved) that read "licence not accepted" and withdrawn at post | 0 of 3 | 3 of 3, for both source wordings |
+| Credit lines changed at post time, source stating the same author and licence (4 licence shapes, 3 wordings) | 12 of 12 | 0 of 12; 12 of 12 Story frames still credited |
+| Ready vision-approved set, 9 usable + 3 held: nightly pass, next run start, gate before the voice (12 beats) | 0 of 3 | 3 of 3; 0 gate failures |
+| The two author wordings end the same | no (False / True) | 2 of 2 |
+| Operator-approved ready set: automatic fetches | 0 in 3 entries | 0 in 3 entries |
+| Requests for 1, 12, 31, 50, 51, 120 held records | 1, 1, 1, 1, 2, 3 | unchanged (the build's test) |
+| Tracked `assets/*/credits.json` read by base code and by this tip, no re-confirm: records whose author, licence, link or rights gap differ | | 0 of 463 (30 sets) |
+
+### Test runs (builder's)
+
+- The review's 87 touched files plus the new file, two workers, at the F6 commit: 2626 passed, 0 failed, 0 skipped
+  (2577 before, plus the new file's 49). The session's exit status was failed by the tracked-files guard (QF-111),
+  which named this README: the builder edited it while the run was going. No test wrote it.
+- After the last test was added, a clean session of the three lane files and ten of the files nearest the change
+  (credits, museum sources, image rights, rights readiness, CC BY credits, image review, asset pipeline, tracked
+  writes, the line search, the operator fixes): 429 passed, 0 failed, exit 0. The full list was not run again on
+  the final tip.
+- `scripts/lint_ratchet.py check`: no new findings.
+
+### Not proven (fix round 1)
+
+- That the live API states the query today (inferred by the review from stored addresses). The comparison no longer
+  depends on it either way.
+- The review's measures on the production sample (42 of 43 real records, 0 of 2000 records differing) were not run
+  again by the builder: only the tracked sets were compared (463 records, 0 differ).
+- A shipped entry changed after the confirmation to another accepted licence reads usable under the release's
+  licence with this host's stamp (point 2 above). Holding it until the source is asked again would need the stamp to
+  be tied to the licence it confirmed; not done, for the lander to rule.
+- A photo whose source page answers with a file over the download limit (Commons then offers a rendition) is
+  compared by the original's and the rendition's address; no fixture has such a file.
+- Telegram delivery of the result line, production's bookings, Flickr with a key against the live service, and live
+  public-domain lookups: as in the build.

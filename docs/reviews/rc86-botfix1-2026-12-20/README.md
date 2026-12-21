@@ -511,3 +511,171 @@ workers at most; no network, no bot started.
 - 13 a: `regenerate_from` at the limit was tested with a stand-in coordinator, not through a real resume.
 - R9: the legacy card's answer follows `ReviewEvidence.load(...).hold`; the test sets that reading itself.
 - The one failure of `test_approve_never_approves_photos_a_fetch_added_while_the_tap_waited` is not explained.
+
+## Fix round 2
+
+The second review (of `afc1e92c`) asked for six fixes. Each is one commit with a test that fails on `afc1e92c`
+(a clean export of that commit with only the new test files copied in) and passes here.
+
+### Fix and test
+
+| Fix | What changed | Test file (`tests/`) | On `afc1e92c` | Here |
+| --- | --- | --- | --- | --- |
+| F1 | The providers' and the checkers' sentences for the operator are `Refusal`s where they are raised; an error that carries the SDK's or the server's text is not | `test_rc86_fix2_f1_operator_sentences.py` | 17 of 18 fail | 18 pass |
+| F2 | The limit's refusal for a run held before booking ends with the fresh start, not at "Nothing was changed." | `test_rc86_fix2_f2_limit_names_a_next_step.py` | 1 of 1 fails | 1 passes |
+| F3 | `refusal_of` looks for an installed package's folder names below the checkout only | `test_rc86_fix2_f3_checkout_under_venv.py` | 5 of 11 fail | 11 pass |
+| F4 | On every heading the count is shortened, then left out, before the subject's words go | `test_rc86_fix2_f4_subject_outranks_count.py` | 7 of 12 fail | 12 pass |
+| F5 | `test_p9` names the day as the heading does; the note heading test pins both of its branches at a fixed clock | `test_rc86_fix2_f5_pin_test_by_the_clock.py` | 2 of 4 fail | 4 pass |
+| F6 | In `poll_once` and `_process_update` nothing past the gate checks the sender again | `test_rc86_fix2_f6_one_stranger_check.py` | 4 of 6 fail | 6 pass |
+
+### F1: the raise sites
+
+One type is still the only one shown as written: `operator_jobs.Refusal`. `LLMError` and `GeminiError` are not
+refusals (most of their raise lines carry the SDK's or the server's text). A provider class whose every message
+is a sentence of the program's own is now also a `Refusal` (`LLMRefusal(LLMError, Refusal)`,
+`GeminiRefusal(GeminiError, Refusal)`, `GroqQuota(GroqError, Refusal)`), so each `except LLMError`,
+`except GeminiError` and `except GroqError` in the tree catches exactly what it caught: 41 such lines were
+read, none names a class that changed its bases away from the one it catches.
+
+Converted (line numbers at this round's tip):
+
+- `src/llm.py`: no key (`_client`), a rejected key, `CreditExhausted` (credit too low; the usage limit),
+  `BudgetExceeded`, `IndependentCheckUnavailable` (raised in `src/trace_check.py` and `src/fact_checker.py`). The
+  usage limit's sentence no longer ends with "Details:" and the SDK's text: that text is logged, and the sentence
+  says when access returns if the SDK said so. `src/openai_llm.py`'s `OpenAICreditExhausted` follows its base.
+- `src/gemini.py`: no key (two lines), `QuotaExhausted` (two), `CreditExhausted`, overloaded (HTTP 503, two).
+- `src/groq.py`: `GroqQuota`.
+- `src/free_llm.py`: `FreeQuotaUnavailable` and `GeminiQuotaOutage` (four raise lines; each reason is written in
+  `free_llm.py`).
+- `src/fact_evidence.py`: no signing key; `RecheckUnavailable` is a `Refusal` under its own name (its four raise
+  lines there and the three in `main.py`'s `_recheck_facts`). Nothing in the posting path changed: the same
+  class is raised at the same lines, the one `except fe.RecheckUnavailable` and the one `isinstance` check catch
+  as before, and a held booking's notice reads the same (`RecheckUnavailable: <reason>`).
+- `src/improve.py`: no writable improvement queue (it was an `OSError`).
+
+Left, as library or server text:
+
+- `src/llm.py`: "Claude rejected the request: …", "All Claude models failed; last error: …", "… failed twice
+  continuing its answer; last error: …", "Claude's structured answer did not parse twice: …".
+- `src/gemini.py`: "Gemini error HTTP …: …", "Gemini request failed: …", "Gemini returned HTTP … with no JSON."
+  and the reply-shape errors.
+- `src/groq.py`: every `GroqError` but the limit.
+- `src/free_llm.py`: "Free model … failed: …", `PaidFallbackFailed`, `PaidFallbackUnavailable`, and the two
+  "… were unavailable …" sentences that end with each tier's own error; `src/trace_check.py`'s sentence of the
+  same shape. For these `edit_copy` now answers as it does for a failed fact check: "❌ Not changed: Gemini and
+  Claude were unavailable, so the new caption could not be fact-checked. Try again later." (what was unavailable
+  comes from the error's `headline()`, never from its message).
+
+Left, own words but a failure where Try again is the right offer (not in the review's list): "Claude declined the
+request", "Claude hit max_tokens before finishing.", "Research returned no text." and the like.
+
+### F4 measured
+
+The review's grid (its `measure_a8.py`, 3,462 timed headings, zone America/Edmonton), "tip" is `afc1e92c`:
+
+| | Tip | Here |
+| --- | --- | --- |
+| Headings with no subject word where the same item without the count shows one | 24 | 0 |
+| Headings changed | | 24 of 3,462 |
+| One review, run 86, due tomorrow 15:29, alone: cut to one word | 4 of 48 | 4 of 48 |
+| The same with "(+2)": cut to one word | 4 of 48 | 4 of 48 |
+| The same with "(+2)": shown as "(+2)", as "+2", without | 35, 6, 7 | 35, 6, 7 |
+| Headings over 50 units | 0 | 0 |
+| Headings with a zone label | 0 | 0 |
+| Not-today headings without the weekday | 0 | 0 |
+
+The untimed headings (a blocked item, a notice) took the count the same way, on the line the review named. A
+grid of this round (48 subjects, seven titles, two run keys, alone and with 1, 2 and 12 more: 2,184 headings):
+on the tip 374 show the count and no subject word where the item alone shows one; here 0, with 386 headings
+changed (the count shortened to "+k" on 184, left out on 202), none over 50 and none of the headings without a
+count changed.
+
+### F6 counted
+
+| In `poll_once` and `_process_update` | Tip | Here |
+| --- | --- | --- |
+| "Not authorized." | 5 | 0 |
+| `_authorized(` past the gate | 14 | 0 |
+| `is_auth` | 11 | 0 |
+| Callers of `_audit_stranger` | `_refuse_stranger`, `_process_update` | `_refuse_stranger` |
+
+An update that holds neither a tap nor a message (Telegram sends none) returns at once past the gate: the checks
+that are gone were also what kept it from the message path. `_end_typed_wait` now reads which panel was tapped
+inside the guard fix round 1 added, so a failed read does not lose the tap either (the review's optional 2).
+
+### Expectations changed in existing tests
+
+- `tests/test_r3_panel_phone_2026_12_19.py`, `test_p9_the_pin_strip_leads_with_the_open_items_title`: the
+  expected heading reads the deadline with its day (`day=True`), the rule the heading has had since A8. It
+  failed whenever the test's fixed deadline was not today in the test zone.
+- `tests/test_rc_notehead_2026_12_08.py`: the "Piri Reis" heading is also asserted at a fixed clock, one hour and
+  23 hours before a fixed deadline, so both wordings are checked on every run. The line that follows the real
+  clock is kept.
+
+No assertion was removed or weakened.
+
+### What was run in this round
+
+Interpreter: the Windows CI virtual environment, read-only. One session at a time, two workers; no network, no
+bot started. The code of this round ends at `0fa40f87`; the commit after it adds this section only.
+
+- Before anything was edited, on `afc1e92c`: `tests/test_carousel_content_2026_10_28.py` and
+  `tests/test_freeze_cards_2026_11_04.py` in one session: 161 passed, 3 skipped, 0 failed (41 min 17 s). The five
+  other slow files of the review's list (`test_plate_form_c6`, `test_freeze_board_c5`, `test_freeze_r8_rules2`,
+  `test_freeze_lane_f`, `test_brand_system`) were not run: the first two took the time there was.
+- The six new test files on a clean export of `afc1e92c` (only those files copied in), one session: 36 failed,
+  16 passed. Per file: the table above. The 16 are the controls (a library's text stays the general line, an
+  installed package stays hidden, the blocked-booking sentence, the operator's own taps, the two instants on
+  which `test_p9` passed before).
+- At `0fa40f87`, one session, 106 files: the thirteen test files of fix round 1, the six new ones, the four
+  that round changed, `test_tg_g1_round3_2026_12_05`, `test_rc86_a20_typed_wait_ends`,
+  `test_qf110_posting_survives_updates`, the 58 files that use `poll_once` or `_process_update`, and 26 more
+  that name a function or a class this round changed: 2,470 passed, 1 skipped (the UNESCO site list is not in this worktree), 0 failed, exit code 0 (41 min 30 s).
+  In it: the thirteen files of fix round 1, 88 of 88; the six new files, 52 of 52; `test_rc86_fix1_r3_strangers`
+  7 of 7 and `test_rc86_a19_authorise_first` 12 of 12 with no test changed; `test_rc86_fix1_r6_installed_packages`
+  7 of 7; `test_tg_g1_round3_2026_12_05` 35 of 35.
+- With the review's clock plugin at `0fa40f87`: clock at 2026-12-24 02:00 UTC, six heading files (the four of
+  round 1 and the F4 and F5 files): 182 passed; at 2026-12-25 06:00 UTC, the same six: 182 passed; at 2026-12-21
+  04:30 UTC, the review's 19 files and the two new ones: 723 passed; at 06:30 UTC, the review's 10 and the two:
+  411 passed. No failure, each session ended with exit code 0. `test_p9` passes at 04:30 on the 21st, at 02:00 on
+  the 24th and at 06:00 on the 25th (3 of 3; on `afc1e92c` it failed at the last two).
+- The review's own stranger cases (its experiment file, copied in for one session and taken out again): 55
+  records as on `afc1e92c`. 53 are identical; one differs in a time stamp only; the one for an update that
+  holds nothing but its id differs in one field, the list of sender checks asked (one in `_process_update`
+  before, none now). Its 24 other tests pass, and its stranger test fails on that same one case as it did on
+  `afc1e92c` (it asks for an audit row for an update nobody sent).
+- The review's `prove.py` and `prove_edit.py`: every scenario that goes through a raise site of the tree shows
+  its sentence. Two build the old type by hand and so still read the general line: `OSError("No writable
+  improvement queue …")` (the tree now raises a `Refusal` there: the F1 test goes through `impok`) and a
+  `ProviderUnavailable` passed to `failure_words` (the tree's `edit_copy` now words it: the F1 test goes through
+  `edit_copy`).
+- The review's `r6_probe.py`: own code under a folder named venv, .venv, VENV, site-packages or dist-packages,
+  in `src/` and in `main.py`: 10 of 10 show their sentence (on `afc1e92c` the F3 test fails for all five names).
+- `python scripts/lint_ratchet.py check` at `0fa40f87`: OK ("no new ruff findings (7831 known; the baseline equals
+  the tree)"). The E501 baseline of `src/telegram_bot.py` went from 157 to 150 with F6.
+- The two slow files were not run again before this section was written; nothing this round changed is
+  named in them.
+
+### Unproven
+
+- Nothing was tried on a phone or against Telegram: every screen and answer above is the test rig's.
+- The five other slow files were not run on `afc1e92c` or here; the two that were run on `afc1e92c` were not run again on this round's code before this section was
+  written.
+- F1: the converted sites are the review's list and what a read of the provider modules found; no proof that no
+  other operator sentence is raised as another type. A refusal is offered no Try again (fix round 1): for the
+  sentences that pass with time (a quota, "temporarily overloaded") the operator sends the command again; whether
+  those should keep the button is a design call nobody made. The usage limit's "Access returns …" was tested with
+  one wording of the SDK's text.
+- F1, Post for real: the test tells the check that the run is the review approved (QF-114) that it holds; the
+  re-check behind it is the real one. Edit text: the fact check is replaced by one that raises; the budget's
+  error it raises comes from the budget's own raise site.
+- F2: the sentence is compared with `_fresh_start_words` for a queued and a set-aside topic; whether "Render the
+  topic again from the queue" works in every state such a run's topic can be in was not tried.
+- F4: the untimed grid is this round's own, and nobody has looked at an untimed heading without its count on a
+  device. Measured in one zone (America/Edmonton); the tests assert the same in the test session's zone.
+- F5: the sweep of the other heading comparisons was by reading (each uses a fixed clock, or reads the real clock
+  for both sides with the same day rule), and by the four clock sessions above; not every hour of every day.
+- F6: an update with neither a tap nor a message now returns at once; Telegram sends none, and no row is written
+  for it (as before).
+- S1: the wrapper recorded exit code 1 for the session that printed "161 passed, 3 skipped" and nothing else; a
+  process of that wrapper was stopped by hand while it ran, and why the code was 1 is not known.

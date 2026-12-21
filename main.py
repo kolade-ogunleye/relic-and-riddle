@@ -9328,13 +9328,18 @@ _TOPIC_WAITS_FOR = {
     "publishing": "a post of it that is being sent now",
     "publish_unknown": "your answer on whether a post of it went out (see Posting)",
 }
+# rc86 fix round 4, O2: topic statuses a finished run of it can hold, and the finished statuses that hold them (a run
+# held before it was booked is simulated or approved: posting_view.legacy_new_version)
+_HELD_BY_A_FINISHED_RUN = ("approved", "in_production", "scheduled")
+_FINISHED_HOLDING = ("simulated", "approved", "scheduled")
 
 
 def _fresh_start_words(db, run_id: str) -> str:
     """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
     every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
     (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
-    by a run of it, with what it waits for."""
+    by a run of it, with what it waits for, or by this finished video itself (fix round 4: then it waits for nothing
+    else, and nothing is promised)."""
     from src.control import stale_topics
     from src.db import RESTORABLE_STATUSES, SET_ASIDE_STATUSES
     topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
@@ -9346,7 +9351,14 @@ def _fresh_start_words(db, run_id: str) -> str:
     if status in RESTORABLE_STATUSES or (status == "in_production" and topic.get("id") in stale_topics(db)):
         return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
     if status in _TOPIC_WAITS_FOR:
-        return (f"Its topic waits for {_TOPIC_WAITS_FOR[status]}, so the queue does not offer it now; a fresh start "
+        waits = _TOPIC_WAITS_FOR[status]
+        holder = db.newer_run(run_id) or run_id   # the topic's newest run
+        if status in _HELD_BY_A_FINISHED_RUN and (db.get_run(holder) or {}).get("status") in _FINISHED_HOLDING:
+            if holder == run_id:   # fix round 4, O2: this video holds it; nothing else is made, booked or waited for
+                return "Its topic is held by this video, so the queue does not offer it now."
+            if status == "in_production":   # another run of it, finished: approved or booked
+                waits = "a run of it that is approved or booked"
+        return (f"Its topic waits for {waits}, so the queue does not offer it now; a fresh start "
                 "can be made once that is settled.")
     return "Open Queue to see where its topic stands."
 

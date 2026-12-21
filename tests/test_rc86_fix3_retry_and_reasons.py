@@ -441,10 +441,10 @@ def held(db, tmp_path, monkeypatch):
     ("rejected", "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."),
     ("published", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
     ("archived", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
-    ("approved", "Its topic waits for an approved video of it to be posted, so the queue does not offer it now; a "
-                 "fresh start can be made once that is settled."),
-    ("scheduled", "Its topic waits for its booked post (see Posting), so the queue does not offer it now; a fresh "
-                  "start can be made once that is settled."),
+    # d595ffc0: "waits for an approved video of it to be posted" / "waits for its booked post": it is this video,
+    # held and not booked (fix round 4, O2)
+    ("approved", "Its topic is held by this video, so the queue does not offer it now."),
+    ("scheduled", "Its topic is held by this video, so the queue does not offer it now."),
 ])
 def test_the_limit_refusal_names_the_fresh_start_queue_offers_for_its_topic(held, db, status, words):
     db.record_topic_status("01_topic", status, "held")
@@ -464,7 +464,10 @@ def test_the_limit_refusal_names_the_fresh_start_queue_offers_for_its_topic(held
 
 def test_a_topic_marked_in_production_is_told_by_whether_its_last_run_is_over(held, db):
     db.record_topic_status("01_topic", "in_production", "held")
-    db.update_run("held", "approved")                         # its newest run is live: held by it
+    db.update_run("held", "approved")                         # its newest run is this video, held: nothing else
+    assert main_module._fresh_start_words(db, "held") == (     # d595ffc0: "waits for a run ... being made or ... review"
+        "Its topic is held by this video, so the queue does not offer it now.")
+    db.update_run("held", "producing")                        # its newest run is being made
     assert main_module._fresh_start_words(db, "held") == (
         "Its topic waits for a run of it that is being made or waits for its review, so the queue does not offer "
         "it now; a fresh start can be made once that is settled.")
@@ -472,6 +475,26 @@ def test_a_topic_marked_in_production_is_told_by_whether_its_last_run_is_over(he
     assert "01_topic" in control.stale_topics(db)
     assert main_module._fresh_start_words(db, "held") == (
         "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start.")
+
+
+@pytest.mark.parametrize("topic, other, words", [
+    ("in_production", "approved", "Its topic waits for a run of it that is approved or booked, so the queue does not "
+                                  "offer it now; a fresh start can be made once that is settled."),
+    ("in_production", "scheduled", "Its topic waits for a run of it that is approved or booked, so the queue does not "
+                                   "offer it now; a fresh start can be made once that is settled."),
+    ("in_production", "pending_approval", "Its topic waits for a run of it that is being made or waits for its review, "
+                                          "so the queue does not offer it now; a fresh start can be made once that is "
+                                          "settled."),
+    ("scheduled", "scheduled", "Its topic waits for its booked post (see Posting), so the queue does not offer it now; "
+                               "a fresh start can be made once that is settled."),
+    ("approved", "approved", "Its topic waits for an approved video of it to be posted, so the queue does not offer it "
+                             "now; a fresh start can be made once that is settled."),
+])
+def test_a_topic_held_by_another_run_is_told_what_that_run_is(held, db, topic, other, words):
+    db.create_run("other", "01_topic")                        # a newer run of the topic holds it
+    db.update_run("other", other)
+    db.record_topic_status("01_topic", topic, "other")
+    assert main_module._fresh_start_words(db, "held") == words
 
 
 def test_the_harness_reads_the_tables_it_names(db):

@@ -112,16 +112,17 @@ fixture, not production's database: re-run the check on the real bookings before
 
 - `tests/test_rc86_carousel_platforms.py`: 28 passed on the branch; 22 failed and 6 passed on a clean export of
   a86b8916 (the 6: the four unset guards of R4, the unset guard of R3 and R8's "nothing is booked again").
-- 29 files in one session (`-n 2`): the new file, `test_rc86_carousel_order.py`, `test_rc86_carousel_fix1.py`, 24
-  files of the part 1 review's touched list and the two settings-file tests: 1,976 passed, 1 failed. The failure is
+- 29 files in one session (`-n 2`): the new file, the lane's two (`test_rc86_carousel_order.py`,
+  `test_rc86_carousel_fix1.py`) and 26 more; 23 of the 29 are in the part 1 review's touched list of 85 files.
+  1,976 passed, 1 failed. The failure is
   `tests/test_env_file_not_read.py::test_this_session_named_its_own_env_file_and_took_nothing_from_it`, when it runs
   after `tests/test_env_reconcile.py` in one process: the same two files give 1 failed, 49 passed on the clean
   export of a86b8916 and on the branch, and the file alone passes on the branch (37 passed). Neither file is in
   the touched list.
 - `scripts/lint_ratchet.py check`: OK, no new findings (7,833 known). `main.py`'s E501 baseline went from 226 to
   225.
-- Not run: the other files of the part 1 review's touched list (`main.py` changed, so the brief's rule names all
-  of them) and the full suite. The time box ended first.
+- Not run: the other 62 files of the part 1 review's touched list (`main.py` changed, so the brief's rule names
+  all of them) and the full suite. The time box ended first.
 
 ## Commands
 

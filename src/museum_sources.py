@@ -436,13 +436,18 @@ def _commons_file(pages: list, download_url: str, held: bool = False) -> dict | 
     """What Commons states for exactly the file at `download_url` among `pages`, read by commons.candidates (its
     licence filter, named author, worldwide basis and excluded sources: one reading for a search and for this), else
     None. `held`: the file is a photo a set already holds, so its size is not judged again (it was when it was
-    fetched) and CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is."""
+    fetched), CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is, and the
+    two addresses are the same file when their scheme, host and path are equal (commons.without_query: the API's
+    address carries a query the record's, from Openverse, never had). A search compares the whole address, as before."""
     from . import commons
     options = ({"allow_sa": config.IMAGES_ALLOW_SHARE_ALIKE, "min_pixels": 0, "min_height": 0, "min_crop_width": 0}
                if held else {})
     files = [page for page in pages if page.get("title") and page.get("imageinfo")]
-    return next((found for found in commons.candidates(files, [], **options)
-                 if found.get("download_url") == download_url), None)
+    found = commons.candidates(files, [], **options)
+    if not held:
+        return next((file for file in found if file.get("download_url") == download_url), None)
+    wanted = commons.without_query(download_url)
+    return next((file for file in found if wanted and commons.without_query(file.get("download_url")) == wanted), None)
 
 
 def unconfirmed(record) -> bool:

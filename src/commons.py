@@ -151,6 +151,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     return resp
 
 
+def without_query(url) -> str:
+    """A file's address without its query: its scheme, host and path. The API's imageinfo `url` ends with one
+    ("?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original"); the address of the same file
+    from another source (Openverse) has none."""
+    return str(url or "").split("?")[0]
+
+
 def file_page_ids(source_urls, max_wait: int = 20) -> dict[str, int]:
     """{source link: page id} for the Commons file pages among `source_urls` (QF-126b: a credit may name a file's
     page by its id, https://commons.wikimedia.org/?curid=<id>, MediaWiki's own address for a page). One API query

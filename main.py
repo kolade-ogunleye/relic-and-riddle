@@ -2557,14 +2557,15 @@ class PipelineCoordinator:
         gives it (posting_view.carousel_receipt, the answer Posting, Slots and the slot loop share), or why it has
         none. `reel_slot`: its Reel's slot, or `now` when the Reel has posted. Returns (what follows "🖼 Carousel" on
         a booking's receipt, the same as a clause of a reply)."""
-        from src.posting_view import AFTER_REEL, carousel_receipt
+        from src.posting_view import AFTER_REEL, carousel_reach, carousel_receipt
         car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
         first = post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, post)[1], now=reel_slot)
         gap = f"{config.CAROUSEL_GAP_HOURS:g} h"
         if car:
             at = post_schedule.fmt(car)
+            only = f", {carousel_reach(slot=car)}" if carousel_reach(slot=car) else ""   # as its slot will post it
             return (f": {at} (" + (f"its first carousel slot {gap} after the Reel)" if car == first else
-                                   "the first carousel slot free for it)"), f"the carousel {at}")
+                                   "the first carousel slot free for it)") + only, f"the carousel {at}{only}")
         if why:
             return f" {why}", f"its carousel is {why}"
         if first:   # nothing is held against it and no slot is named: as Posting says it
@@ -6488,7 +6489,12 @@ class PipelineCoordinator:
                         len(left), "; ".join(left)[:300])
         return base, "\n".join(comment)
 
-    def _post_photos(self, post: Dict[str, Any], run: Dict[str, Any], kind: str) -> str:
+    def _post_photos(self, post: Dict[str, Any], run: Dict[str, Any], kind: str,
+                     platforms: list[str] | None = None) -> str:
+        """Posts a due Stories or carousel booking. `platforms`: the only platforms a carousel goes to at this slot
+        (_post_carousel_if_due, on a day that is not a Facebook carousel day: Instagram); None for all, as before.
+        A narrowed carousel makes no request for the others, and its booking records the platforms it was for
+        (posting_view.SENT_TO) from its claim on, so no screen, notice or retry ever counts Facebook as owed."""
         files = [f for f in post["files"] if Path(f).exists()]
         name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
         if not files:
@@ -6567,25 +6573,36 @@ class PipelineCoordinator:
                         + html.escape(str(e)[:300]), section="needs", key=f"post-failed:{post['id']}",
                          actions=self._episode_action(post["run_id"]))
             return "failed"
+        from src.posting_view import INSTAGRAM_ONLY, SENT_TO
+        sent_to = {SENT_TO: platforms} if platforms else {}
+        if sent_to:   # on its booking from the claim on: an upload that never answers is still known as narrowed
+            post = {**post, "detail": {**(post.get("detail") or {}), **sent_to}}
         with self._photo_claim(post) as claimed:
             if not claimed:   # QF-69b: cancelled (or changed) since this pass read it: nothing uploaded, written or said
                 log.info("Booking %s (%s, %s) not posted: cancelled or changed since it was read.", post["id"], kind,
                          post["run_id"])
                 return "cancelled"
             res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
-                                                **({"first_comment": comment} if comment else {}))
-            _write_booking(self.db, post["id"], res["status"], detail=res, expect=PHOTO_POSTING)
+                                                **({"first_comment": comment} if comment else {}),
+                                                **({"platforms": platforms} if platforms else {}))
+            _write_booking(self.db, post["id"], res["status"], detail={**res, **sent_to} if sent_to else res,
+                           expect=PHOTO_POSTING)
         label = html.escape(self.db.run_label(post["run_id"]))
         held = "; ".join((res.get("held_platforms") or {}).values())   # QF-65a: AI media never posted unlabelled
+        # said with its outcome: it was for Instagram only, and why (nothing is said of Facebook as failed or owed)
+        only = (f" {INSTAGRAM_ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
+                "sent to Facebook." if sent_to else "")
         if res["status"] == "published":
             self._close_booking_item(post)   # QF-73b: a spacing or no-slot notice it had is answered
-            _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else ""), section="info")
+            _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
+                    + ("." + only if only else ""), section="info")
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {name.lower()} posted</b> for {label} "
-                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check.", section="needs",
+                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check." + only, section="needs",
                          key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
         else:
-            _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}", section="needs",
+            _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}"
+                    + ("." + only if only else ""), section="needs",
                          key=f"post-failed:{post['id']}", actions=self._photo_failure_actions(post, res))
         return res["status"]
 
@@ -6815,6 +6832,7 @@ class PipelineCoordinator:
             expiry_reason,
             left_without,
             no_slot_told,
+            carousel_slot_words,
             post_anyway_outcome,
             spacing_buttons,
             why_words,
@@ -6859,6 +6877,8 @@ class PipelineCoordinator:
             # the slot it named), so an open notice never offers a slot it cannot have; an unchanged one is left.
             offer = [wait["kind"], bool(wait["lost"]), why_words(wait["why"]),
                      outcome["slot"].isoformat() if outcome["slot"] else None, outcome["blocked_by"]]
+            if outcome["slot"] and carousel_slot_words(outcome["slot"]) != post_schedule.fmt(outcome["slot"]):
+                offer.append(carousel_slot_words(outcome["slot"]))   # the slot it names is Instagram only: said
             lose = left_without(self.db, outcome.get("displaced", ()))
             if wait["kind"] == "slot":   # what its notice also says (rc86): the carousel Post anyway would leave
                 # without a slot, with its deadline, or, while its Reel is only booked, its own deadline as booked
@@ -6889,11 +6909,11 @@ class PipelineCoordinator:
                 gone = "; ".join(f"the carousel of {html.escape(label)} then has no slot before its deadline, "
                                  f"{html.escape(until)}, and expires then unless a slot comes free"
                                  for _, label, until in lose)
-                head += (f"▶️ Post anyway: it posts at {html.escape(post_schedule.fmt(outcome['slot']))}, after the "
+                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
                          "checks every carousel passes; " + (gone or "every other waiting carousel keeps a slot")
                          + ".\n")
             elif outcome["slot"]:
-                head += (f"▶️ Post anyway: it posts at {html.escape(post_schedule.fmt(outcome['slot']))}, after the "
+                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
                          "checks every carousel passes.\n")
             elif outcome["blocked_by"]:
                 other = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == outcome["blocked_by"]),
@@ -6970,6 +6990,7 @@ class PipelineCoordinator:
         from src.notifications import Outcome
         from src.posting_view import (
             carousel_outlook,
+            carousel_slot_words,
             gives_up,
             post_anyway_outcome,
             sets_spacing_aside,
@@ -7019,7 +7040,7 @@ class PipelineCoordinator:
         first = post_schedule.first_carousel_slot(reel_at, now=now - MISSED_SLOT_GRACE)
         where = "its next carousel slot, " if slot == first else ""
         gone = gives_up(self.db, outcome["displaced"])   # each with its deadline: when it expires
-        return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(post_schedule.fmt(slot))}, if its "
+        return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(carousel_slot_words(slot))}, if its "
                        "checks pass. " + ("Sensitive-topic spacing is set aside for this carousel only." if spaced
                                           else "It goes ahead of the other waiting carousels."
                                           + (" Sensitive-topic spacing still applies: if another sensitive topic "
@@ -7183,7 +7204,13 @@ class PipelineCoordinator:
                          post["id"], post["run_id"])
                 self.db.set_setting("carousel_posted_on", taken_on or "")
                 return
-            if self._post_photos(post, run, "carousel") == "cancelled":   # QF-69b: cancelled meanwhile, not posted
+            # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
+            # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
+            # only, also one booked while the day still was one; nothing is booked again or moved. On the other
+            # days the call is as it was.
+            reach = post_schedule.carousel_platforms(slot)
+            only = {} if reach == post_schedule.CAROUSEL_PLATFORMS else {"platforms": list(reach)}
+            if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
                 self.db.set_setting("carousel_posted_on", taken_on or "")
 
     def _say_feed_day(self, slot: datetime, now: datetime) -> None:
@@ -7191,7 +7218,7 @@ class PipelineCoordinator:
         Facebook feed post a day: posting_view.carousel_outlook keeps it from that day) is told once, with the slot it
         takes instead (cand14 review S5), never left to wait in silence."""
         from src.fb_text_post import feed_post_on
-        from src.posting_view import carousel_outlook
+        from src.posting_view import carousel_outlook, carousel_slot_words
         day = slot.astimezone(post_schedule.tz()).date()
         held = feed_post_on(self.db, day)
         if not held:
@@ -7207,7 +7234,7 @@ class PipelineCoordinator:
                 continue
             self.db.set_setting(said, day.isoformat())
             nxt = ruled["plan"].get(pid)
-            then = (f"It posts at {html.escape(post_schedule.fmt(nxt))} instead." if nxt else
+            then = (f"It posts at {html.escape(carousel_slot_words(nxt))} instead." if nxt else
                     "No other carousel slot is left before its deadline, so it won't post.")
             _notice(self, f"🖼 <b>Carousel waits</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                           f"{html.escape(held)}, and the Facebook Page takes one non-Reel feed post a day. {then}",
@@ -7525,13 +7552,13 @@ class PipelineCoordinator:
                                done=False)
             # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own); rc86: when the
             # plan gives it none, the reply says so and why (it named its window's first slot, which another holds)
-            from src.posting_view import AFTER_REEL, carousel_receipt
+            from src.posting_view import AFTER_REEL, carousel_receipt, carousel_slot_words
             car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
             if not car:
                 return Outcome(f"🔁 The carousel of {label} is drawn again and "
                                + html.escape(f"is {why}" if why else f"posts {AFTER_REEL}") + ".", done=True)
             return Outcome(
-                f"🔁 The carousel of {label} is drawn again and posts {html.escape(post_schedule.fmt(car))}, "
+                f"🔁 The carousel of {label} is drawn again and posts {html.escape(carousel_slot_words(car))}, "
                 "if its checks pass.",
                 done=True,
             )

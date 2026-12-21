@@ -1426,8 +1426,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         lines.append(f"   <i>…and {len(waiting) - 3} more in Reviews</i>")
     upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
     if upcoming:
-        from .post_schedule import fmt
-        from .posting_view import carousel_outlook, spacing_wait, spacing_words
+        from .posting_view import carousel_outlook, carousel_slot_words, spacing_wait, spacing_words
         outlook = carousel_outlook(db)   # QF-73: the one plan Posting and the daemon's alerts use
         plan = outlook["plan"]
         names = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
@@ -1436,7 +1435,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
             when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
-                spacing_words(wait, slot) if wait else fmt(slot) if slot else "after its Reel")
+                spacing_words(wait, slot) if wait else carousel_slot_words(slot) if slot else "after its Reel")
             lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
             lines.append(f"   <i>…and {len(upcoming) - 6} more in Posting</i>")

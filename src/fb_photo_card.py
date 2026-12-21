@@ -71,9 +71,11 @@ def enabled() -> bool:
 
 # ------------------------------------------------------------------ slots
 def slot_days() -> list[str]:
-    """The weekdays from FB_PHOTO_CARD_DAYS, without a carousel day or a text post day (one non-Reel Facebook feed
-    post a day, by construction) and without an unknown day (logged)."""
-    taken = set(config.CAROUSEL_DAYS) | (set(ft.slot_days()) if config.FB_TEXT_POSTS else set())
+    """The weekdays from FB_PHOTO_CARD_DAYS, without a day a carousel goes to Facebook
+    (post_schedule.carousel_platforms) or a text post day (one non-Reel Facebook feed post a day, by construction)
+    and without an unknown day (logged)."""
+    taken = {d for d in post_schedule.WEEKDAYS if "facebook" in post_schedule.carousel_platforms(d)}
+    taken |= set(ft.slot_days()) if config.FB_TEXT_POSTS else set()
     out = []
     for item in config.FB_PHOTO_CARD_DAYS:
         day = item.strip()[:3]

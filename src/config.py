@@ -562,6 +562,39 @@ TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 ANNIVERSARY_LEAD_MIN_DAYS = 7
 ANNIVERSARY_LEAD_MAX_DAYS = 14
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[list[str] | None, str]:
+    """(FACEBOOK_CAROUSEL_DAYS, a line for the log or "") from its raw value. None means every CAROUSEL_DAYS day:
+    the setting is unset or empty, or names something that is not a weekday (the whole value is then set aside and
+    said, so a typo never moves a Facebook post). A weekday that is not in `carousel_days` has no carousel slot: it
+    is left out and said. An empty list (no named day is a carousel day) sends no carousel to Facebook."""
+    names = [d.strip().lower()[:3] for d in (raw or "").split(",") if d.strip()]
+    if not names:
+        return None, ""
+    unknown = [d for d in names if d not in WEEKDAYS]
+    if unknown:
+        return None, (f"FACEBOOK_CAROUSEL_DAYS names {', '.join(unknown)}, which is not a weekday (mon to sun): the "
+                      "setting is not used, and carousels go to Facebook on every CAROUSEL_DAYS day.")
+    days = list(dict.fromkeys(d for d in names if d in carousel_days))
+    outside = list(dict.fromkeys(d for d in names if d not in carousel_days))
+    if not outside:
+        return days, ""
+    return days, (f"FACEBOOK_CAROUSEL_DAYS names {', '.join(outside)}, which CAROUSEL_DAYS does not: no carousel posts "
+                  "then, so it is ignored. Carousels go to Facebook on "
+                  + (", ".join(days) if days else "no day") + ".")
+
+
+# The carousel days on which the carousel also goes to Facebook; on the other CAROUSEL_DAYS days it posts to
+# Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. Facebook
+# text posts and photo cards (below) keep off these days only, so with carousels on all seven days they still have
+# days of their own.
+FACEBOOK_CAROUSEL_DAYS, _facebook_days_note = facebook_carousel_days(os.getenv("FACEBOOK_CAROUSEL_DAYS"),
+                                                                     CAROUSEL_DAYS)
+if _facebook_days_note:
+    import logging as _logging
+    _logging.getLogger(__name__).warning(_facebook_days_note)
 # A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
 # 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
 # hasn't posted, after the Reel's slot), but never before its first carousel slot CAROUSEL_GAP_HOURS after the Reel:
@@ -571,16 +604,18 @@ CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # Facebook text posts (QF-151, src/fb_text_post.py; decisions FB-TEXT-POSTS-SPEC and POSTING-STRATEGY 2026-12-05):
 # FB_TEXT_POSTS on drafts one text post per slot from the run whose Reel posts the day before, for your review (one
 # writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
-# Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day that is also a CAROUSEL_DAYS day is not
-# used: Facebook gets at most one non-Reel feed post a day. A post you already approved still posts if FB_TEXT_POSTS is
-# turned off later: ⏹ Cancel text post on its card withdraws it.
+# Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day on which the carousel goes to Facebook
+# (FACEBOOK_CAROUSEL_DAYS; unset: every CAROUSEL_DAYS day) is not used: Facebook gets at most one non-Reel feed post a
+# day. A post you already approved still posts if FB_TEXT_POSTS is turned off later: ⏹ Cancel text post on its card
+# withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # QF-151 P1: FB_PHOTO_CARDS on drafts one Facebook photo fact card per FB_PHOTO_CARD_DAYS weekday (default Saturday
 # and Sunday) at the Reel's other time, from the run whose Reel posts the day before, for your review (one writer call,
 # the two fact-check calls and one card drawing per draft): a licensed real photo the vision review kept, one fact
-# drawn on it with the photo's credit, and its caption. A day that is also a carousel or text post day is not used.
+# drawn on it with the photo's credit, and its caption. A day that is also a Facebook carousel day or a text post day
+# is not used.
 FB_PHOTO_CARDS = os.getenv("FB_PHOTO_CARDS", "false").lower() in ("true", "1", "yes")
 FB_PHOTO_CARD_DAYS = [d.strip().lower() for d in os.getenv("FB_PHOTO_CARD_DAYS", "sat,sun").split(",") if d.strip()]
 

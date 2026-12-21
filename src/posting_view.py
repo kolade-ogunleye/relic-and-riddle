@@ -226,6 +226,34 @@ def post_error(detail: Dict[str, Any]) -> str:
                       HELD_NOTE if detail.get("held") or detail.get("whole_reason") else 300)
 
 
+INSTAGRAM_ONLY = "Instagram only"
+SENT_TO = "carousel_platforms"   # a carousel booking's detail: the platforms its upload was for, when not all
+
+
+def carousel_reach(post: dict[str, Any] | None = None, slot: datetime | None = None) -> str:
+    """INSTAGRAM_ONLY for a carousel that goes or went to Instagram alone, else "": a waiting one by the `slot` the
+    plan gives it (post_schedule.carousel_platforms, the answer the slot loop reads at that slot; with no `post`,
+    any carousel in that slot), one whose upload began by its booking's record (SENT_TO: main._post_photos). The
+    words every screen, receipt and notice uses for it."""
+    if post is not None and post.get("status") != "waiting":
+        sent = (post.get("detail") or {}).get(SENT_TO) or ()
+    else:
+        sent = post_schedule.carousel_platforms(slot) if slot else ()
+    return INSTAGRAM_ONLY if sent and "facebook" not in sent else ""
+
+
+def _reach(post: dict[str, Any] | None = None, slot: datetime | None = None, sep: str = " · ") -> str:
+    """carousel_reach as a line or sentence adds it: after `sep`, or nothing."""
+    reach = carousel_reach(post, slot)
+    return sep + reach if reach else ""
+
+
+def carousel_slot_words(slot: datetime) -> str:
+    """A carousel slot as a reply, question or notice names it: its time, and that a carousel posted there goes
+    to Instagram only when that is so."""
+    return post_schedule.fmt(slot) + _reach(slot=slot, sep=", ")
+
+
 def _spacing_reason(db, post: dict[str, Any], slot: datetime) -> str:
     """Why sensitive-topic spacing keeps this carousel from `slot` (db.topic_problem), "" when it does not."""
     topic_id = (db.get_run(post["run_id"]) or {}).get("topic_id")
@@ -270,7 +298,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     plan's pick). `may_post` is the daemon's own run filter (its
     _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
     card (fb_text_post.feed_days) takes no carousel, one non-Reel Facebook feed post a day (cand14 review S5), unless
-    you chose Post anyway for it; `feed_rule=False` asks where they would go without that rule (the daemon's notice).
+    you chose Post anyway for it or the day's carousel goes to Instagram only (post_schedule.carousel_platforms);
+    `feed_rule=False` asks where they would go without that rule (the daemon's notice).
 
     Returns {"plan": {booking id: slot}, "over": the ids spacing is set aside for, "chosen": the ids Post anyway was
     chosen for (with or without spacing set aside), "now", "waits": {booking id: wait}, "refused": {booking id:
@@ -318,7 +347,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         if not slot or slot + SLOT_GRACE <= now or taken == slot.date().isoformat():
             continue
         eligible = []
-        feed_day = slot.astimezone(post_schedule.tz()).date() in feed
+        feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
+                    and "facebook" in post_schedule.carousel_platforms(slot))
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
@@ -465,7 +495,7 @@ def stale_choice_words(db, post_id: Any) -> str:
         return (f"🖼 The carousel of {label} is not waiting any more ({html.escape(status_words(db, post))}). "
                 "Nothing was changed.")
     slot = carousel_outlook(db)["plan"].get(post["id"])
-    return (f"🖼 The carousel of {label} " + (f"has a carousel slot now, {html.escape(post_schedule.fmt(slot))}"
+    return (f"🖼 The carousel of {label} " + (f"has a carousel slot now, {html.escape(carousel_slot_words(slot))}"
                                               if slot else "is not held back any more: see Posting")
             + ". Nothing was changed.")
 
@@ -583,10 +613,11 @@ def _post_line(db, p: Dict[str, Any], plan: Dict[int, datetime], outlook: dict[s
         slot = plan.get(p["id"])
         wait = spacing_wait(db, p, outlook=outlook)
         if wait:   # QF-73: the wait and its reason, never a slot it will not take
-            return f"{icon} {name} {POST_ICON['waiting']} <i>{html.escape(spacing_words(wait, slot))}</i>"
+            return (f"{icon} {name} {POST_ICON['waiting']} <i>{html.escape(spacing_words(wait, slot))}</i>"
+                    + _reach(p, slot))
         return f"{icon} {name} {POST_ICON['waiting']} " + (
-            html.escape(_when(slot.isoformat())) if slot else f"<i>{AFTER_REEL}</i>")
-    return f"{icon} {name} {POST_ICON.get(p['status'], '•')} {html.escape(status_words(db, p))}"
+            html.escape(_when(slot.isoformat())) + _reach(p, slot) if slot else f"<i>{AFTER_REEL}</i>")
+    return f"{icon} {name} {POST_ICON.get(p['status'], '•')} {html.escape(status_words(db, p))}" + _reach(p)
 
 
 def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
@@ -712,7 +743,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 lines.append("  <i>Its Reel has not posted yet: this is the plan as booked, and it changes if the "
                              "bookings do. Post anyway and Let it expire are offered once it has posted.</i>")
             elif no_slot_told(wait):
-                lines.append(f"  <i>Post anyway posts it at {e(post_schedule.fmt(wait['next']))}; if you do nothing, "
+                lines.append(f"  <i>Post anyway posts it at {e(carousel_slot_words(wait['next']))}; if you do nothing, "
                              "it expires at its deadline.</i>" if wait["next"] else "  <i>No carousel slot is left for "
                              "it before its deadline, so it expires then.</i>")
                 buttons += spacing_buttons(p, wait)
@@ -723,6 +754,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                                        "deadline is earliest goes first)"))
         elif p.get("due_at"):
             lines.append(f"  Slot: {e(_when(p['due_at']))}")
+        if p["kind"] == "carousel" and carousel_reach(p, plan.get(p["id"])):
+            lines.append("  " + e(reach_line(p, plan.get(p["id"]))))
         if p["status"] == "published":
             lines.append(f"  Published: {e(_when(detail.get('posted_at') or p.get('updated_at')))}")
             links = _post_links(db, run_id, p["kind"])
@@ -810,6 +843,17 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                         for x in followers) else "not posted (see below)"))
                 buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
     return "\n".join(lines), buttons + [[{"text": "← Posting", "callback_data": "cposts:"}]]
+
+
+def reach_line(post: dict[str, Any], slot: datetime | None = None) -> str:
+    """The episode page's line under a carousel that goes or went to Instagram only (carousel_reach): why, and that
+    nothing goes to Facebook. A waiting one names its slot's day; the day counts as the slot loop reads it there."""
+    if post.get("status") == "waiting" and slot:
+        day = slot.astimezone(post_schedule.tz()).strftime("%A")
+        return (f"{INSTAGRAM_ONLY}: {day} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing goes to "
+                "Facebook, and nothing is owed there.")
+    return (f"{INSTAGRAM_ONLY}: its slot was not on a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
+            "sent to Facebook, and nothing is owed there.")
 
 
 def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
@@ -987,6 +1031,9 @@ def photo_failed_platforms(detail: dict[str, Any]) -> dict[str, str]:
     if not failed:
         m = re.search(r"failed=\[([^\]]*)\]", str(detail.get("error") or ""))
         failed = {p.strip(" '\""): "" for p in m.group(1).split(",") if p.strip(" '\"")} if m else {}
+    only = detail.get(SENT_TO)
+    if isinstance(only, list):   # a carousel sent to Instagram only has nothing to retry on Facebook
+        failed = {p: why for p, why in failed.items() if p in only}
     return failed
 
 
@@ -1094,11 +1141,19 @@ def tiktok_standing(db, run_id: str) -> str | None:
 
 def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None) -> str | None:
     """Why a carousel's retry may not go to Facebook today, or None (cand14 review S5): a text post or photo card holds
-    today's one non-Reel Facebook feed post. main.retry_post and its confirmation read this one rule."""
+    today's one non-Reel Facebook feed post, or today's carousels go to Instagram only
+    (post_schedule.carousel_platforms: the setting holds for a retry as for a slot). main.retry_post and its
+    confirmation read this one rule. None for a carousel that was sent to Instagram only: it has no Facebook retry
+    (photo_failed_platforms)."""
     if post.get("kind") != "carousel" or "facebook" not in photo_failed_platforms(post.get("detail") or {}):
         return None
     from .fb_text_post import feed_post_on
-    held = feed_post_on(db, (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date())
+    today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
+    reach = post_schedule.carousel_platforms(today)
+    if reach and "facebook" not in reach:
+        return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): carousels go to "
+                "Instagram only then. Retry the carousel on a Facebook carousel day.")
+    held = feed_post_on(db, today)
     return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
             if held else None)
 
@@ -1223,7 +1278,7 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
                  else "ahead of the other waiting carousels")
         lost = "".join(f" {said}." for said in gives_up(db, outcome["displaced"]))   # with when each expires
         also = feed_also(db, outcome["slot"])   # round 2 S-1: Post anyway sets the feed rule aside; it is said
-        return ("Post anyway", f"The carousel posts at {post_schedule.fmt(outcome['slot'])}, {aside}, if its checks "
+        return ("Post anyway", f"The carousel posts at {carousel_slot_words(outcome['slot'])}, {aside}, if its checks "
                 "pass there." + lost + (f" {also}" if also else ""), None)
     # carredraw
     detail = post.get("detail") or {}
@@ -1235,8 +1290,11 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
 
 def feed_also(db, slot: datetime) -> str:
     """One line naming the text posts and photo cards booked or posted on `slot`'s day (POST_TIMEZONE), for a carousel
-    that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or ""."""
+    that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or "":
+    also for a day whose carousel goes to Instagram only (it is no Facebook feed post)."""
     from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
+    if carousel_reach(slot=slot):
+        return ""
     day = slot.astimezone(post_schedule.tz()).date()
     posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
     if not posts:
@@ -1707,10 +1765,12 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         if car:
             taken = waiting.get(plan.get(day))
             if taken:
-                rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"))
+                rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"
+                                  + _reach(slot=car)))
             elif "carousel" not in kinds:
                 availability = "no readable booking" if "carousel" in undated_kinds else "<b>free</b>"
-                rows.append((car, f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now else availability)))
+                rows.append((car, f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now
+                                                                    else availability + _reach(slot=car))))
         rows += _other_free_slots(db, day, reel_at, kinds, now)
         lines += [line for _, line in sorted(rows, key=lambda r: r[0])]
     summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel slot(s) this week."
@@ -1736,7 +1796,8 @@ def episode_by_number(db, n: str) -> Optional[str]:
 def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
     """Where to check a booking whose upload never answered, and its own one-use answer row (cand14 review N1, S4):
     a TikTok's It posted / It didn't post; a text post's or photo card's, with its Open button (the Facebook Page
-    alone); a Stories or carousel booking is checked on Facebook and Instagram (Posting offers its retry)."""
+    alone); a Stories or carousel booking is checked on Facebook and Instagram (Posting offers its retry), a
+    carousel sent to Instagram only (carousel_reach) on Instagram."""
     kind = post["kind"]
     if kind == "tiktok":
         return "TikTok, then say whether it posted", tiktok_settle_row(post["id"])
@@ -1747,7 +1808,7 @@ def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
             {"text": "✅ It posted", "callback_data": f"{lane.cb}ok:{post['id']}"},
             {"text": "✖ It didn't post", "callback_data": f"{lane.cb}no:{post['id']}"},
             {"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]
-    return "Facebook and Instagram", []
+    return ("Instagram (it was sent to Instagram only)" if carousel_reach(post) else "Facebook and Instagram"), []
 
 
 def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:

@@ -53,7 +53,9 @@ ALLOWED_HOSTS = {
     # The museum still-image searches (src/museum_sources.py): each serves its files from its own image host (QF-44).
     "met": {"images.metmuseum.org"},
     "nasa": {"images-assets.nasa.gov"},
-    "smithsonian": {"ids.si.edu"},
+    # ids.si.edu's download links redirect to the Smithsonian's own Open Access bucket (AWS Registry of Open Data,
+    # "smithsonian-open-access", managed by the Smithsonian; 2026-12-21): that one bucket, no other S3 host.
+    "smithsonian": {"ids.si.edu", "smithsonian-open-access.s3-us-west-2.amazonaws.com"},
 }
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
 # may come from any of their fixed hosts, never from a wildcard one.

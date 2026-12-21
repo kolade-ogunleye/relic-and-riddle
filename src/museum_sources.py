@@ -216,8 +216,12 @@ def smithsonian_search(query: str, limit: int = 12) -> List[Dict]:
             if (m.get("usage") or {}).get("access") != "CC0":
                 continue
             resources = m.get("resources") or []
-            best = next((r.get("url") for r in resources if "High-resolution" in (r.get("label") or "")), None) \
-                or m.get("content")
+            # The delivery service's own JPEG first (`content`, served by ids.si.edu itself). The "High-resolution"
+            # downloads redirect to the Open Access bucket and are the archival originals, a TIFF listed first:
+            # every one was refused at the redirect, and 5 of 8 measured were 63-185 MB, over the download cap
+            # (2026-12-21; `content` was 1,500-4,000 px and 0.3-3.6 MB, present on 25 of 25 CC0 media).
+            best = m.get("content") or next(
+                (r.get("url") for r in resources if "High-resolution JPEG" in (r.get("label") or "")), None)
             if not best:
                 continue
             notes = " ".join(n.get("content", "") for n in (content.get("freetext") or {}).get("notes", [])[:2])

@@ -307,5 +307,6 @@ def test_the_count_the_sheet_the_caption_credit_and_the_ledger_read_the_confirme
     # the provenance ledger: credits.generate_provenance_ledger (rights_status by the same rights_gap)
     in_ledger = ledger_record()
     assert in_ledger["rights_status"] == "verified" and in_ledger["license_verified_at"]
+    # the source's author; its licence is the record's own, so the record's licence link stays as stored (fix round 1)
     assert (in_ledger["artist"], in_ledger["license"], in_ledger["license_url"]) == ("Photographer 1", "CC BY-SA 4.0",
-                                                                                     BY_SA)
+                                                                                     BY_SA + "/")

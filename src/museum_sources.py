@@ -465,18 +465,21 @@ def _record_confirmation(record: dict, stated: dict) -> bool:
     """Writes onto a held photo's `record` what its source page states (`stated`, from _confirmed): the licence, its
     link, the author and the worldwide basis, with when and where they were read. False, the record untouched, when
     the source states a licence credits.license_allowed refuses, or a public-domain mark with no worldwide basis: the
-    same refusals as a new search (openverse_search). The record's own author stays where the source names nobody,
-    and its licence link where the source gives none for the same licence. What the record stated before in a field
-    the source's statement replaces is kept beside the confirmation (credits.REPLACED_AT_SOURCE)."""
-    from .credits import REPLACED_AT_SOURCE, SOURCE_STATED_FIELDS, license_allowed
+    same refusals as a new search (openverse_search). Where the source states the record's own licence, the record's
+    licence link stays exactly as stored (Openverse's ends with a slash, Commons' does not: a booked post's credit
+    line is built from today's record, and is not reworded for that); where it names the author the record's credit
+    already prints (credits.named_author), or nobody, the record's author stays as stored. What the record stated
+    before in a field the source's statement replaces is kept beside the confirmation (credits.REPLACED_AT_SOURCE)."""
+    from .credits import REPLACED_AT_SOURCE, SOURCE_STATED_FIELDS, license_allowed, named_author
     licence = str(stated.get("license") or "")
     if not license_allowed(licence) or (public_domain(licence) and not recorded_basis_ok(stated)):
         return False
     before = {field: record.get(field) for field in SOURCE_STATED_FIELDS}
-    link = stated.get("license_url") or (record.get("license_url") if licence == record.get("license") else "")
-    record.update(license=licence, license_url=link or "")
-    if stated.get("artist") and stated["artist"] != "Unknown":
-        record["artist"] = stated["artist"]
+    if not (licence == record.get("license") and record.get("license_url")):
+        record.update(license=licence, license_url=stated.get("license_url") or "")
+    author, printed = stated.get("artist"), named_author(record)
+    if author and author != "Unknown" and not (printed and printed == named_author({"artist": author})):
+        record["artist"] = author
     replaced = {field: value for field, value in before.items() if record.get(field) != value}
     if replaced:   # what the record stated in the fields the source's statement replaced (credits._confirmation_stands)
         record[REPLACED_AT_SOURCE] = replaced

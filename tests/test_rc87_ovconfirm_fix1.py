@@ -196,3 +196,82 @@ def test_f2_an_unchanged_shipped_entry_still_reads_as_the_source_states(checkout
     assert (gap, withdrawn) == ("", "") and entry["license_verified_at"]
     assert entry[credits.REPLACED_AT_SOURCE] == {"artist": "Uploader 1", "license": "CC BY-SA 4.0",
                                                  "license_url": held(1)["license_url"]}
+
+
+# --------------------------------------- F3: a booked post is not reworded by a confirmation that states the same
+# The held records' shapes: Openverse's licence links end with a slash, the licence link Commons states does not.
+REAL_SHAPES = [("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0"),
+               ("CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0"),
+               ("CC BY-SA 2.0", "https://creativecommons.org/licenses/by-sa/2.0"),
+               ("CC BY 2.0", "https://creativecommons.org/licenses/by/2.0")]
+SAME_AUTHORS = ["Uploader {n}", '<a href="//commons.wikimedia.org/wiki/User:Uploader_{n}" title="User:Uploader {n}">'
+                                "Uploader {n}</a>", "Uploader  {n}"]   # the author the record names, as a source words it
+
+
+def shape(n):
+    return REAL_SHAPES[n % len(REAL_SHAPES)]
+
+
+def booked(folder, photos):
+    """What a carousel's caption and a Story's frame check read for `photos` at post time, through their own builders:
+    multi_format.carousel_credits and story_credit_report, on slides and frames drawn before (their layout records)."""
+    from src import multi_format, still_layout
+    run = folder.parent / "run"
+    slides = []
+    for kind in ("carousel", "stories"):
+        (run / kind).mkdir(parents=True, exist_ok=True)
+        stills = [run / kind / f"{kind}_{i:02d}.jpg" for i, _ in enumerate(photos, 1)]
+        (run / kind / still_layout.SIDECAR).write_text(json.dumps(
+            {still.name: {"recipe": {"photo": str(photo)}} for still, photo in zip(stills, photos)}), encoding="utf-8")
+        slides.append(stills)
+    drawn = run / "stories" / "layout.json"
+    if not drawn.is_file():   # each frame's credit as it was drawn: the lines its photo needed then
+        drawn.write_text(json.dumps([{"frame": frame.name, "photo_credit": {
+            "lines": (lines := multi_format.story_credit(photo)["lines"]), "drawn": lines, "fits": True, "px": 26,
+            "complete": True, "contrast": 21.0}} for frame, photo in zip(slides[1], photos)]), encoding="utf-8")
+    return multi_format.carousel_credits(slides[0])[0], multi_format.story_credit_report(slides[1])
+
+
+def test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line(tmp_path, monkeypatch):
+    from tests.test_rc87_ovconfirm_job import save_set
+    count = 12
+    images = [held(n, shape(n)[0], license_url=shape(n)[1] + "/") for n in range(1, count + 1)]
+    folder = save_set(tmp_path / "assets" / "01_topic", images)
+    photos = [folder / image["file"] for image in images]
+    lines, stories = booked(folder, photos)
+    assert len([line for line in lines if line.startswith("\U0001f4f7 Uploader")]) == count
+    assert len(stories["credited"]) == count and stories["problems"] == []
+    fingerprint = json.dumps([(im["artist"], im["license"], im["license_url"]) for im in images])
+    Commons(monkeypatch, [page(n, *shape(n), artist=SAME_AUTHORS[n % 3].format(n=n)) for n in range(1, count + 1)])
+    assert fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets")["confirmed"] == count
+    after = credits.load_credits(folder)["images"]
+    assert all(im["license_verified_at"] and credits.REPLACED_AT_SOURCE not in im for im in after)
+    # the record: licence link (closing slash included) and author exactly as stored
+    assert json.dumps([(im["artist"], im["license"], im["license_url"]) for im in after]) == fingerprint
+    # post time: 0 credit lines changed (every line changed before), and every Story frame still carries its credit
+    lines_after, stories_after = booked(folder, photos)
+    assert sum(1 for a, b in zip(lines, lines_after) if a != b) == 0 and lines_after == lines
+    assert stories_after == stories
+
+
+def test_f3_another_licence_or_author_is_still_the_sources(monkeypatch):
+    Commons(monkeypatch, [page(1, "CC BY-SA 3.0", REAL_SHAPES[1][1]), page(2, artist="Another Name"),
+                          page(3, artist="Uploader 3")])
+    records = [held(1), held(2), held(3, license_url="")]
+    assert museums.reconfirm_openverse(records)["confirmed"] == 3
+    assert (records[0]["license"], records[0]["license_url"]) == ("CC BY-SA 3.0", REAL_SHAPES[1][1])
+    assert (records[1]["artist"], records[1]["license_url"]) == ("Another Name", held(2)["license_url"])
+    assert records[1][credits.REPLACED_AT_SOURCE] == {"artist": "Uploader 2"}
+    # a record with no licence link takes the one its source gives
+    assert records[2]["license_url"] == REAL_SHAPES[0][1] and records[2]["artist"] == "Uploader 3"
+
+
+def test_f3_an_author_the_credit_already_prints_is_kept_as_stored(monkeypatch):
+    stated = {"license": "CC BY-SA 4.0", "license_url": REAL_SHAPES[0][1], "license_verified_at": "now",
+              "license_verification_source": "there"}
+    record = held(1, artist="Photo by Jane Roe")
+    assert museums._record_confirmation(record, {**stated, "artist": "Jane Roe"}) is True
+    assert record["artist"] == "Photo by Jane Roe" and record["license_url"] == held(1)["license_url"]
+    unnamed = held(2, artist="Unknown")   # a record that names nobody takes the source's author
+    assert museums._record_confirmation(unnamed, {**stated, "artist": "Jane Roe"}) is True
+    assert unnamed["artist"] == "Jane Roe" and credits.rights_gap(unnamed) == ""

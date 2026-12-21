@@ -441,16 +441,18 @@ def held(db, tmp_path, monkeypatch):
     ("rejected", "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."),
     ("published", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
     ("archived", "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."),
-    # d595ffc0: "waits for an approved video of it to be posted" / "waits for its booked post": it is this video,
-    # held and not booked (fix round 4, O2)
+    # d595ffc0: "waits for an approved video of it to be posted" / "waits for its booked post": it is this approved
+    # video, held and not booked (fix rounds 4-5, O2; a simulated run never holds its topic: test below)
     ("approved", "Its topic is held by this video, so the queue does not offer it now."),
     ("scheduled", "Its topic is held by this video, so the queue does not offer it now."),
 ])
 def test_the_limit_refusal_names_the_fresh_start_queue_offers_for_its_topic(held, db, status, words):
+    run = "approved" if status in ("approved", "scheduled") else "simulated"   # only an approved run sets these
+    db.update_run("held", run)
     db.record_topic_status("01_topic", status, "held")
     reply = held.prepare_new_version("held")
     assert reply.endswith("Nothing was changed. " + words)     # c8455647: "Render the topic again", but set aside
-    assert db.get_run("held")["status"] == "simulated"
+    assert db.get_run("held")["status"] == run
     topic = db.get_topic_by_id("01_topic")
     restorable = status in db_module.RESTORABLE_STATUSES
     assert ("Can be restored" in words) is restorable           # the words name the list Queue shows it in
@@ -495,6 +497,37 @@ def test_a_topic_held_by_another_run_is_told_what_that_run_is(held, db, topic, o
     db.update_run("other", other)
     db.record_topic_status("01_topic", topic, "other")
     assert main_module._fresh_start_words(db, "held") == words
+
+
+@pytest.mark.parametrize("topic", ["approved", "scheduled"])
+def test_a_simulated_video_never_holds_its_topic(held, db, topic):
+    db.record_topic_status("01_topic", topic, "held")         # "held" is simulated and no other run holds the topic
+    assert main_module._fresh_start_words(db, "held") == (     # cd669286: "Its topic is held by this video"
+        "Open Queue to see where its topic stands.")
+
+
+@pytest.mark.parametrize("topic, older, booked, refused, words", [
+    ("scheduled", "scheduled", True, "approved", "Its topic waits for its booked post (see Posting), so the queue does "
+                                                 "not offer it now; a fresh start can be made once that is settled."),
+    ("approved", "approved", False, "approved", "Its topic waits for an approved video of it to be posted, so the "
+                                                "queue does not offer it now; a fresh start can be made once that is "
+                                                "settled."),
+    ("scheduled", "approved", True, "simulated", "Its topic waits for its booked post (see Posting), so the queue "
+                                                 "does not offer it now; a fresh start can be made once that is "
+                                                 "settled."),
+    ("approved", "approved", False, "simulated", "Its topic waits for an approved video of it to be posted, so the "
+                                                 "queue does not offer it now; a fresh start can be made once that is "
+                                                 "settled."),
+])
+def test_an_older_run_that_holds_the_topic_is_named_not_the_newest(db, topic, older, booked, refused, words):
+    db.create_run("older", "01_topic")                        # its approval or booking holds the topic
+    db.update_run("older", older)
+    if booked:
+        db.add_scheduled_post("older", "reel", "2027-01-01T17:00:00+00:00", [])
+    db.record_topic_status("01_topic", topic, "older")
+    db.create_run("refused", "01_topic")                      # the newest run, the one refused
+    db.update_run("refused", refused)
+    assert main_module._fresh_start_words(db, "refused") == words   # cd669286: "Its topic is held by this video"
 
 
 def test_the_harness_reads_the_tables_it_names(db):

@@ -9328,18 +9328,29 @@ _TOPIC_WAITS_FOR = {
     "publishing": "a post of it that is being sent now",
     "publish_unknown": "your answer on whether a post of it went out (see Posting)",
 }
-# rc86 fix round 4, O2: topic statuses a finished run of it can hold, and the finished statuses that hold them (a run
-# held before it was booked is simulated or approved: posting_view.legacy_new_version)
+# rc86 fix rounds 4-5, O2: topic statuses a finished run of it can hold, and the finished statuses that hold them (a
+# simulated run never does: it puts its topic back to queued or published)
 _HELD_BY_A_FINISHED_RUN = ("approved", "in_production", "scheduled")
-_FINISHED_HOLDING = ("simulated", "approved", "scheduled")
+_FINISHED_HOLDING = ("approved", "scheduled")
+
+
+def _other_holders(db, run_id: str) -> list[str]:
+    """The statuses of the other runs of `run_id`'s topic that can hold it (fix round 5, O2): live
+    (control.LIVE_RUN_STATUSES) or with a booking nothing has posted yet."""
+    from src.control import LIVE_RUN_STATUSES
+    with db._conn() as conn:
+        rows = conn.execute("SELECT o.run_id, o.status FROM runs r JOIN runs o ON o.topic_id = r.topic_id "
+                            "AND o.run_id != r.run_id WHERE r.run_id = ?", (run_id,)).fetchall()
+    return [row["status"] for row in rows if row["status"] in LIVE_RUN_STATUSES
+            or db.list_scheduled_posts((*db.OPEN_BOOKING_STATUSES, "posting"), run_id=row["run_id"])]
 
 
 def _fresh_start_words(db, run_id: str) -> str:
     """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
     every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
     (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
-    by a run of it, with what it waits for, or by this finished video itself (fix round 4: then it waits for nothing
-    else, and nothing is promised)."""
+    by a run of it, with what it waits for, or by this approved or booked video itself when no other run of it holds
+    it (fix rounds 4-5: then it waits for nothing else, and nothing is promised)."""
     from src.control import stale_topics
     from src.db import RESTORABLE_STATUSES, SET_ASIDE_STATUSES
     topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
@@ -9352,12 +9363,15 @@ def _fresh_start_words(db, run_id: str) -> str:
         return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
     if status in _TOPIC_WAITS_FOR:
         waits = _TOPIC_WAITS_FOR[status]
-        holder = db.newer_run(run_id) or run_id   # the topic's newest run
-        if status in _HELD_BY_A_FINISHED_RUN and (db.get_run(holder) or {}).get("status") in _FINISHED_HOLDING:
-            if holder == run_id:   # fix round 4, O2: this video holds it; nothing else is made, booked or waited for
+        if status in _HELD_BY_A_FINISHED_RUN:
+            from src.control import LIVE_RUN_STATUSES
+            own, others = (db.get_run(run_id) or {}).get("status"), _other_holders(db, run_id)
+            if not others and own in _FINISHED_HOLDING:   # this video holds it: nothing else is waited for
                 return "Its topic is held by this video, so the queue does not offer it now."
-            if status == "in_production":   # another run of it, finished: approved or booked
-                waits = "a run of it that is approved or booked"
+            if not others and own not in LIVE_RUN_STATUSES:   # no run of it holds it (a simulated run never does)
+                return "Open Queue to see where its topic stands."
+            if status == "in_production" and others and set(others) <= set(_FINISHED_HOLDING):
+                waits = "a run of it that is approved or booked"   # another run of it, finished
         return (f"Its topic waits for {waits}, so the queue does not offer it now; a fresh start "
                 "can be made once that is settled.")
     return "Open Queue to see where its topic stands."

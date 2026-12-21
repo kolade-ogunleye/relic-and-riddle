@@ -311,3 +311,203 @@ Interpreter: the Windows CI virtual environment, read-only. All on this worktree
 - Harness against the branch: flows C5, K2a to K2d, I2, I4, J1, N6, Y1, Y2, Z8, Z9 (at `7a137d74`); update fuzz
   (60 cases, at `61113848`); typed fuzz and both callback shards (at `7a137d74`, numbers under A9); crawl, base
   variant (at `32330fac`, numbers under A11).
+
+## Fix round 1
+
+The review of `891be155` asked for thirteen fixes. Each is one commit with a test that fails on `891be155` (run in
+a second, clean worktree at that commit with only the new test files copied in) and passes here. "Base" in the
+A8 table is the lane's base `acc59587`, as in the review's own measurement.
+
+### Fix and test
+
+| Fix | What changed | Test file (`tests/`) | On `891be155` | Here |
+| --- | --- | --- | --- | --- |
+| R1 | `prepare_new_version` refuses at the limit before it cancels a booking, records a decision or leaves anything to launch; the sentence says nothing was changed and what still works | `test_rc86_fix1_r1_new_version_limit.py` | 2 of 4 fail | 4 pass |
+| R2 | `rerender_refusal` refuses a rejected or sent-back run at the limit, so Make again launches no worker and never says "is being made again" | `test_rc86_fix1_r2_make_again_limit.py` | 3 of 5 fail | 5 pass |
+| R3 | One gate (`_refuse_stranger`) at the top of `poll_once` and of `_process_update`: a tap, a message or any other update from someone who is not the operator gets its row and, for a tap, "Not authorized." before the busy answer, the backlog path and the reply branches | `test_rc86_fix1_r3_strangers.py` | 6 of 7 fail | 7 pass |
+| R5 | `_end_typed_wait` never lets a failed "stopped waiting" notice end the tap that followed | `test_rc86_fix1_r5_tap_survives_notice.py` | 1 of 2 fail | 2 pass |
+| R4 | `/issue <text>` sent while `/issue` waits is the report: the wait is not ended first | `test_rc86_fix1_r4_issue_wait_kept.py` | 1 of 5 fail | 5 pass |
+| R8 | The check before a job (`_reference_refusal`) never raises: a refusal it raises is shown as a returned one, anything else is logged and the job goes on | `test_rc86_fix1_r8_precheck_never_raises.py` | 7 of 7 fail | 7 pass |
+| R6 | `refusal_of` does not take a sentence raised under `site-packages`, `dist-packages`, `.venv` or `venv` inside the checkout for the program's own | `test_rc86_fix1_r6_installed_packages.py` | 5 of 7 fail | 7 pass |
+| R7 | A failed job writes one warning: its id and title, the error's type, the masked detail and where it was raised (file, line and function; no values) | `test_rc86_fix1_r7_failed_job_logged.py` | 3 of 4 fail | 4 pass |
+| A9 | A `Refusal` type for operator sentences that were not `ValueError`; `refusal_of` shows any `Refusal` as written | `test_rc86_fix1_a9_refusal_type.py` | the file does not import (no `Refusal`): 13 of 13 | 13 pass |
+| R9 | The limit face and the legacy card's answer name Approve only when Approve is offered | `test_rc86_fix1_r9_limit_face_buttons.py` | 3 of 5 fail | 5 pass |
+| R10 | "← Notification" puts back the screen it left, an answer's own way back, or Jobs; the Dashboard only under a job's card | `test_rc86_fix1_r10_back_to_notification.py` | 6 of 9 fail | 9 pass |
+| A8 | The heading has no zone label; past its room the run number goes, then subject words from the end, and never to one word while the count can be shortened or left out | `test_rc86_fix1_a8_heading_ruling.py` | 12 of 14 fail | 14 pass |
+| 13 a-d | `regenerate_from` keeps the chain's count; "Can be restored" as the Queue screen says it; the limit item's kind word; `REGENERATIONS_PREFIX` in `main.py` | `test_rc86_fix1_small_items.py` | 5 of 6 fail | 6 pass |
+
+The tests that pass on `891be155` are the controls in each file (the operator's own tap, a version below the limit,
+a returned refusal and so on). `tests/test_tg_g1_round3_2026_12_05.py` is unchanged and passes 35 of 35 (its
+`test_f1_an_explicit_issue_never_takes_the_remembered_source` failed on `891be155`: R4).
+
+R3 in numbers, as the review counted them: 43 taps from a stranger (every kind of button) get 43 "Not authorized."
+answers and 43 denied rows, with no job, no draw and no state written; 3 taps while every slot is busy and 3 from
+the backlog after an outage get the same; 34 messages and other updates get 34 rows and no reply. One of the 34
+is the operator's own edited message, an update the bot never asks for: its row says "ignored", not "denied",
+because nothing was denied to a stranger (33 denied, 1 ignored).
+
+R10 against the review's eight scenarios (on `891be155` six of them went to the Dashboard):
+
+| The navigator showed | "← Notification" puts back |
+| --- | --- |
+| Jobs | Jobs |
+| A queue bump's answer | the screen under it |
+| A Pause's answer | the screen under it |
+| A photo set's sheet | Photo sets |
+| A keep on the sheet | Photo sets |
+| A Post now's answer | the episode (not the question) |
+| Posting | Posting |
+| An episode | the episode |
+| A job's card (A11's own test, unchanged) | the Dashboard |
+
+### A8 measured again
+
+The review's method (its `measure_a8.py`: the topic bank's subjects and the panel fixtures', 48 subjects, three
+kinds of timed item, two run keys, six deadlines, alone and with "(+2)"; 3,462 headings; zone America/Edmonton),
+run on this tree. "Tip" is `891be155`.
+
+| One review, run 86, due tomorrow 15:29 | Base | Tip | Here |
+| --- | --- | --- | --- |
+| Alone: subjects of several words cut to one word | 1 of 48 | 4 of 48 | 4 of 48 |
+| With "(+2)": subjects of several words cut to one word | 4 of 48 | 17 of 48 | 4 of 48 |
+| Headings over 50 units | 0 | 0 | 0 |
+| Headings without the weekday | 48 and 48 | 0 | 0 |
+| Alone: headings that name the run | 24 | 4 | 10 |
+| With "(+2)": count shortened to "+2" / left out | 0 / 0 | 0 / 0 | 6 / 7 |
+
+| All 3,462 headings | Base | Tip | Here |
+| --- | --- | --- | --- |
+| Over 50 units | 0 | 0 | 0 |
+| Not today, without the weekday (of 2,885) | 1,154 | 0 | 0 |
+| Today, with a weekday | 0 | 0 | 0 |
+| With the zone's label | 0 | 875 | 0 |
+| Subjects of several words cut to one word | 510 | 698 | 242 |
+| Headings that name the run | 447 | 142 | 304 |
+
+The four subjects still cut to one word in the common case are the ones whose second word does not fit even with
+the run and the count gone: "4th-Century Lycurgus Cup", "Antikythera Mechanism", "Disappearance of the Amber Room"
+and "Wieliczka Underground Salt Cathedral". With "(+2)", four of the review's five worst cases now read "Roman
+Self-Healing", "Claw of Archimedes", "Hypogeum of Hal" and "Operation Acoustic" (they read "Roman", "Claw",
+"Hypogeum" and "Operation"); the fifth, "Zhang Heng's", is as it was: "Earthquake" does not fit beside the weekday
+even alone. The cost: with "(+2)", 6 of the 48 headings shorten the count to "+2" and 7 leave it out, to keep the
+second word; the items it counts are still listed under the heading.
+The order holds for every timed heading, today's too: where a heading named the run and cut the subject to make
+room, it now keeps the subject's words and leaves the run out ("Piri Reis Map of 1513 · review · closes 01:19";
+it read "Piri Reis Map · review · run 1 · closes 01:19"). The run is still in the item's body and its alert line.
+`test_rc86_fix1_a8_heading_ruling.py` asserts the acceptance on the same grid: at most 4 of 48 in both common
+cases, 0 over 50, the weekday in every heading that is not today's, no zone label, and that a subject is down to
+one word only where two do not fit with the run and the count gone.
+
+### A9: the raise sites
+
+A survey of the sentences raised as something other than `ValueError` on a path a command or a job reaches found
+19 entries (23 raise lines). Converted to `Refusal` (three raise statements and one class that covers six more
+raise lines):
+
+- `src/control.py`: "Could not give the report an issue number; send it again."
+- `src/topic_proposer.py`: "Neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is configured." and "Gemini is not
+  configured as fallback."
+- `src/db.py`: `QueueEmpty` is now a `Refusal` (still a `RuntimeError`, so every `except` that named it or
+  `RuntimeError` behaves as before): its five sentences in `next_ready_topic` and the one in `main.py`.
+
+Left as they are, with the reason:
+
+- `src/telegram_bot.py` "Could not update the media panel": a failure, and Try again is the right offer.
+- `RecheckUnavailable` (`src/fact_evidence.py`): its text is a fragment its catchers put inside their own
+  sentence; it is on the posting path, which this round does not touch. Where no catcher is in the way (Post for
+  real on a run with no booking), the operator still gets the general failure line, not the sentence.
+- `main.py` "updates are acting" (`UPDATES_ACTING`): caught where it is raised from and already shown as written.
+- `src/maintenance.py` (two) and `src/review_panel.py` (one): caught by their callers and shown outside
+  `refusal_of`.
+- `_ApprovalHeld`, `PreflightRefused`, `PublishFailed`, `NotConfigured`: each is caught by its type and has its
+  own wording; `src/improve.py`'s `OSError` names folders, so it stays a failure.
+
+The survey did not read every line of the command handler nor follow every engine a job calls, so the list is
+what was found, not a proof that no other site exists.
+
+### The small items
+
+- `regenerate_from` (a Regenerate on a resumed or re-rendered run's review) starts the next version of its chain
+  (it started the first again), and at the limit makes nothing, sets the topic aside and says so in Needs you, as
+  `run_cycle` does after its own review.
+- "Queue › Restorable" is now "the queue's “Can be restored” list" in the limit's sentences and on the Reject
+  face, the words the Queue screen and the other answers already use. The A1 section above quotes the old words.
+- The limit item's list line reads "· no new version" (it read "· regeneration").
+- `main.py` writes and reads the count under `control.REGENERATIONS_PREFIX`.
+
+### Expectations changed in existing tests
+
+- `tests/test_r3_panel_phone_2026_12_19.py`: the six lines that expected the zone's label in a heading
+  (`zone=True`, added for A8 in `f3be238d`) expect none again; the dev-scenario heading is
+  "🎬 Underground City · review · closes Sat 07:09 +2" (it was "🎬 Underground · review · … (+2)": the count is
+  shortened so the subject keeps its second word).
+- `tests/test_rc86_a8_panel_head_day.py`: tomorrow's heading ends with the weekday and time and holds no zone
+  label; the two long subjects read "The Underground" and "Egypt's Largest" with "+2" (on `891be155` the first
+  had no subject word left and the second read "Egypt's", both with "(+2)"; the old line asserted only the
+  deadline and the "(+2)" ending, the new one the whole heading).
+- `tests/test_rc_notehead_2026_12_08.py`: two lines read the deadline text with its day (they failed in the hour
+  before midnight of the test zone since A8); the exact "Piri Reis Map · review · run N · …" heading is now "Piri
+  Reis Map of 1513 · review · …" for a deadline today and "Piri Reis Map · review · …" beside a weekday.
+- `tests/test_rc86_a1_regenerate_limit.py`: two lines quote the set-aside sentence with "the queue's “Can be
+  restored” list" (item 13 b).
+
+### What was run in this round
+
+Interpreter: the Windows CI virtual environment, read-only. All on this worktree with nothing uncommitted and two
+workers at most; no network, no bot started.
+
+- The thirteen new test files on `891be155` (a second worktree at that commit, the files copied in): 54 tests
+  fail and the A9 file does not import (13 tests), 21 controls pass. Per file: the table above.
+- Here, at `5a44d851`, in one session: the ten rc86 files of the lane (100 tests), the thirteen new files (88),
+  `tests/test_tg_g1_round3_2026_12_05.py` (35 of 35, the file unchanged), `tests/test_qf110_posting_survives_updates.py`
+  (40), `tests/test_r3_panel_phone_2026_12_19.py` (107), `tests/test_tg_g3_fix.py` (60) and three rc84 files the
+  new tests borrow from (20): 450 passed, 0 failed. The one later change (`bfd8b048`, a comment and a test's name)
+  was run in its file: 9 passed.
+- `python scripts/lint_ratchet.py check`: OK at `5a44d851` and again at `16529012` ("no new ruff findings"). It failed at `2be9fcef` with
+  three findings of this round (one long line in `src/telegram_bot.py`, two long lines and an unused import in two
+  new tests); `5a44d851` removes them.
+- The 24 files the review could not complete, one session, two workers, at `5a44d851`: stopped by hand after 31
+  minutes for the time box, at 1,304 of 1,978 tests, all passed, none failed, none hung (the slowest ran for more
+  than a minute each while two other test sessions were using the machine). Complete: `test_carousel_window_2026_11_03`
+  (1,017), `test_qf126c_story_tasl_credit` (13), `test_qf136_r2_fail_closed` (48), `test_qf83_shorts_follow` (13),
+  `test_qf86_photo_grade` (53), `test_qf88_accessibility_gates` (79), `test_r3_callouts_2026_11_02` (26),
+  `test_rc_provenance_2026_12_07` (14). Partial: `test_carousel_content_2026_10_28` (6 of 35),
+  `test_freeze_cards_2026_11_04` (35 of 129). Not started: `test_brand_system`, `test_brand_system_r6`,
+  `test_captype_c8_round2_2026_12_01`, `test_freeze_board_c5`, `test_freeze_lane_f`, `test_freeze_r7_plate`,
+  `test_freeze_r8_rules2`, `test_integrity_gates`, `test_plate_form_c6`, `test_qf136_r3_sweep`,
+  `test_qf151_p1_carousel_photo_guard`, `test_qf24_surfaces`, `test_qf65d_older_stills_provenance`,
+  `test_text_surfaces_c5b`.
+- Test files that use what changed, one session at `bfd8b048`, two workers: 73 files (26 that name a changed
+  function and had not been run in this round, then 47 that use `poll_once` or `_process_update`; 71 of the 73 are
+  in the review's list of touched tests): 2,210 passed, 8 failed, 5 skipped. The 8 are all in
+  `tests/test_rc_notehead_2026_12_08.py` and were run between 04:00 and 05:00 UTC: a one-hour review then closes
+  after midnight in the test zone, the heading names its day (A8), and the tests compared it with a deadline text
+  that never does. The same 8 failed on `891be155` at the same time, and all 41 pass there after 05:00 UTC, so
+  this came in with A8 itself. `16529012` makes the two expectations follow the day rule (run inside that hour: 8
+  of the 8 passed), and changes the one exact heading in that file, which this round's order did change at any
+  hour: "Piri Reis Map of 1513 · review · closes 01:19" (it read "Piri Reis Map · review · run 1 · closes 01:19").
+  The file at `16529012`, after 05:00 UTC: 41 passed.
+- An earlier run of the 58 files that use `poll_once` or `_process_update` started when only R1 to R3 were in the
+  tree, and the tree changed under it, so it proves little: 1,661 passed, 2 failed. One was
+  `test_f1_an_explicit_issue_never_takes_the_remembered_source` (red on `891be155`, fixed by R4, which was not in
+  the tree when it ran). The other, `tests/test_tg_g3_fix.py::test_approve_never_approves_photos_a_fetch_added_while_the_tap_waited`,
+  passed in its whole file on `891be155` and here afterwards; why it failed that once is not known.
+
+### Unproven
+
+- Nothing was tried on a phone or against Telegram: every screen and answer above is the test rig's.
+- 16 of the 24 files are not finished (above), and the wider list of touched tests is the part named above, not
+  the review's whole list of 325.
+- Other tests may compare a heading with a deadline text that has no day, as the note heading tests did: only the
+  files run in the hour before midnight of the test zone would have shown it. The second branch of the changed
+  "Piri Reis" line (beside a weekday) passed in that hour in its earlier wording and was not run again after the
+  last edit.
+- A9: the raise-site list is what a survey found; no proof that it is complete.
+- A8: measured in one zone (America/Edmonton); the test asserts the same grid in the test session's own zone.
+  Whether "+2" in place of "(+2)", or no count, reads well on the pin strip is a design call nobody has looked at
+  on a device.
+- R3: the row for the operator's own edited message says "ignored"; whether Activity should show it at all was
+  not asked. A stranger's taps and commands are not rate limited (one row each, as the review's numbers ask).
+- 13 a: `regenerate_from` at the limit was tested with a stand-in coordinator, not through a real resume.
+- R9: the legacy card's answer follows `ReviewEvidence.load(...).hold`; the test sets that reading itself.
+- The one failure of `test_approve_never_approves_photos_a_fetch_added_while_the_tap_waited` is not explained.

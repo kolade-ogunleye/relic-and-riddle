@@ -69,8 +69,12 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
     main(), below), before the search and whatever the set's size (rc87): the set's Openverse photos held back
     because their licence was never confirmed at their own source page are asked there again
     (museum_sources.reconfirm_openverse), as one writer of the pool's record (pool_lock), and saved to this host's
-    record (save_credits). A set with a photo confirmed waits for review again, as a set that gained a photo does
-    (_fetch_pass_locked: "new images always need a fresh look"): it is never approved by this.
+    record (save_credits). A set with a photo confirmed is a set that gained a photo (_fetch_pass_locked: "new images
+    always need a fresh look"), whatever the source's wording of the author: it is not approved, and it is no longer
+    the set its last automatic review judged (its review_fingerprint goes), so image_review.review_pool decides on it
+    again where it decides after a fetch (asset_pipeline._ensure_pool, right after this fetch): from each photo's
+    stored verdict, asking a model only about a photo that has none. An operator's set waits for the operator
+    (review_pool leaves it). Nothing here approves a set.
 
     Returns the outcome {"confirmed", "held", "stopped"}; None when the set holds no such photo, or its record
     cannot be read (the fetch says so): then nothing is asked, locked or written."""
@@ -88,6 +92,7 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
         outcome = reconfirm_openverse(credits["images"])
         if outcome["confirmed"]:
             credits["reviewed"] = False
+            credits.pop("review_fingerprint", None)
             save_credits(topic_dir, credits)
     if not outcome["confirmed"] and not outcome["held"]:
         return None

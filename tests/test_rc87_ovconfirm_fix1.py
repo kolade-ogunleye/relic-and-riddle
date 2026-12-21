@@ -4,10 +4,12 @@ file's address (with its query); no test makes a request.
 """
 import json
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from scripts import fetch_commons_images as fetch
-from src import commons, config, credits
+from src import asset_pipeline, commons, config, credits, image_review
 from src import museum_sources as museums
 from tests import test_rc87_ovconfirm as source
 
@@ -245,13 +247,14 @@ def test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line(
     Commons(monkeypatch, [page(n, *shape(n), artist=SAME_AUTHORS[n % 3].format(n=n)) for n in range(1, count + 1)])
     assert fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets")["confirmed"] == count
     after = credits.load_credits(folder)["images"]
-    assert all(im["license_verified_at"] and credits.REPLACED_AT_SOURCE not in im for im in after)
-    # the record: licence link (closing slash included) and author exactly as stored
-    assert json.dumps([(im["artist"], im["license"], im["license_url"]) for im in after]) == fingerprint
+    assert all(im["license_verified_at"] for im in after)
     # post time: 0 credit lines changed (every line changed before), and every Story frame still carries its credit
     lines_after, stories_after = booked(folder, photos)
     assert sum(1 for a, b in zip(lines, lines_after) if a != b) == 0 and lines_after == lines
     assert stories_after == stories
+    # the record: licence link (closing slash included) and author exactly as stored; the source replaced nothing
+    assert json.dumps([(im["artist"], im["license"], im["license_url"]) for im in after]) == fingerprint
+    assert not any("license_verification_replaced" in im for im in after)
 
 
 def test_f3_another_licence_or_author_is_still_the_sources(monkeypatch):
@@ -275,3 +278,191 @@ def test_f3_an_author_the_credit_already_prints_is_kept_as_stored(monkeypatch):
     unnamed = held(2, artist="Unknown")   # a record that names nobody takes the source's author
     assert museums._record_confirmation(unnamed, {**stated, "artist": "Jane Roe"}) is True
     assert unnamed["artist"] == "Jane Roe" and credits.rights_gap(unnamed) == ""
+
+
+# ------------------------------- F4: a confirmed photo is a photo the set gained by a fetch, on every path
+# The review's reproductions (D3), with the real functions; the child fetch runs in process (asset_pipeline._fetch
+# starts scripts/fetch_commons_images.py main(): reconfirm_held, then a search that adds nothing here).
+REAL_ENSURE_POOL = asset_pipeline.ensure_pool   # tests/conftest.py replaces it for every test; these opt in
+TOPIC = {"id": "01_topic", "title": "Topic 1"}
+WORDINGS = {"the record's wording": "Uploader {n}", "another wording": "Author {n}"}
+
+
+def usable(n):
+    return {**held(n), "provider": "commons", "source_url": f"https://commons.wikimedia.org/wiki/File:Site_view_{n}.jpg"}
+
+
+def reviewed_set(folder, images, **record):
+    """A set as a review left it: real files, the hashes of those files, a verdict for each photo's bytes and the
+    review's fingerprint of the set."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, image in enumerate(images):
+        pixels = np.random.default_rng(i).integers(0, 256, (48, 64, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(folder / image["file"])
+    credits.save_credits(folder, {"images": [{**image, "operator_keep": False} for image in images],
+                                  "reviewed": True, **record})
+    pool = asset_pipeline._load_pool(folder)   # the hashes of the real files, as a review records them
+    for image in pool["images"]:
+        image["vision_review"] = {**image["vision_review"], "sha256": image["source_sha256"], "kept": True}
+    pool["review_fingerprint"] = image_review.pool_fingerprint(pool["images"])
+    credits.save_credits(folder, pool)
+    return folder
+
+
+def state(folder, assets):
+    record = credits.load_credits(folder)
+    return {"reviewed": record["reviewed"], "reviewed_by": record.get("reviewed_by"),
+            "usable": image_review.readiness(record["images"], record["reviewed"])["usable"],
+            "ready": asset_pipeline.pool_ready(folder.name, assets),
+            "confirmed": sum(1 for image in record["images"] if image.get("license_verified_at"))}
+
+
+@pytest.fixture
+def pipeline(tmp_path, monkeypatch):
+    """The automatic path, for real: ensure_pool as it is, its child fetch in process, no model and no network."""
+    import socket
+    assets, fetches = tmp_path / "assets", []
+
+    def child(tid, assets_dir, target=None):
+        fetches.append(tid)
+        fetch.reconfirm_held({"id": tid}, assets_dir)
+        return True
+
+    monkeypatch.setattr(asset_pipeline, "ensure_pool", REAL_ENSURE_POOL)
+    monkeypatch.setattr(asset_pipeline, "_fetch", child)
+    monkeypatch.setattr(image_review, "_verdicts", lambda *a, **k: pytest.fail("a vision model was asked"))
+    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: pytest.fail("a network connection"))
+    return assets, fetches
+
+
+def ready_set(assets, by="vision", usable_photos=9, held_photos=3):
+    total = usable_photos + held_photos
+    return reviewed_set(assets / "01_topic", [usable(n) for n in range(1, usable_photos + 1)]
+                        + [held(n) for n in range(usable_photos + 1, total + 1)], reviewed_by=by)
+
+
+def the_source(monkeypatch, wording, numbers=range(10, 13)):
+    return Commons(monkeypatch, [page(n, artist=WORDINGS[wording].format(n=n)) for n in numbers])
+
+
+@pytest.mark.parametrize("wording", list(WORDINGS))
+def test_f4_the_nightly_pass_leaves_a_ready_set_ready_and_so_does_the_next_run_start(pipeline, monkeypatch, wording):
+    assets, fetches = pipeline
+    folder = ready_set(assets)
+    assert state(folder, assets) == {"reviewed": True, "reviewed_by": "vision", "usable": 9, "ready": True,
+                                     "confirmed": 0}
+    the_source(monkeypatch, wording)
+    assert asset_pipeline.ensure_pool(TOPIC, assets, refresh=True) is True   # main._prebuild_fact_sheets, nightly
+    # judged again by the automatic review in the same pass, from the stored verdicts: approved by it, 12 usable
+    assert state(folder, assets) == {"reviewed": True, "reviewed_by": "vision", "usable": 12, "ready": True,
+                                     "confirmed": 3}
+    assert asset_pipeline.ensure_pool(TOPIC, assets) is True and len(fetches) == 1   # the next run start
+    assert asset_pipeline.first_ready([TOPIC], assets) == TOPIC
+
+
+@pytest.mark.parametrize("wording", list(WORDINGS))
+def test_f4_no_run_in_progress_is_stopped_before_the_voice(pipeline, monkeypatch, wording):
+    """main.PipelineCoordinator._photo_pool_gate, the real method, on a script of 12 photo beats: the run chose this
+    topic because it was ready, and the refill before the voice confirms its three held photos."""
+    import main
+    from src import scene_planner
+    assets, fetches = pipeline
+    folder = ready_set(assets)
+    the_source(monkeypatch, wording)
+    monkeypatch.setattr(main, "ASSETS_DIR", assets)
+    monkeypatch.setattr(asset_pipeline, "ASSETS_DIR", assets)
+    monkeypatch.setattr(scene_planner, "estimated_photo_beats", lambda *a: 12)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1920)
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1080)
+
+    class Run:
+        class db:
+            @staticmethod
+            def update_run(*a, **k):
+                pytest.fail("the run was stopped")
+
+    main.PipelineCoordinator._photo_pool_gate(Run(), TOPIC, "run_1", {"narration_script": "word " * 300})   # no raise
+    assert len(fetches) == 1 and asset_pipeline.pool_ready("01_topic", assets, beats=[{}] * 12)
+    assert state(folder, assets) == {"reviewed": True, "reviewed_by": "vision", "usable": 12, "ready": True,
+                                     "confirmed": 3}
+
+
+def test_f4_both_wordings_of_the_author_end_the_same(pipeline, monkeypatch):
+    assets, _ = pipeline
+    ended = []
+    for wording in WORDINGS:
+        folder = ready_set(assets / wording.replace(" ", "_").replace("'", ""))
+        the_source(monkeypatch, wording)
+        answer = asset_pipeline.ensure_pool(TOPIC, folder.parent, refresh=True)
+        ended.append((answer, state(folder, folder.parent)))
+    assert ended[0] == ended[1] and ended[0][0] is True   # 2 of 2: no string coincidence decides
+
+
+def test_f4_a_set_the_review_held_is_judged_again_as_after_a_fetch(pipeline, monkeypatch):
+    # the shape of the stuck topic: the automatic review held the set at 3 usable (12 held for their licence), and
+    # its fingerprint says "unchanged since" for as long as no photo is added
+    assets, _ = pipeline
+    folder = ready_set(assets, usable_photos=3, held_photos=12)
+    record = credits.load_credits(folder)
+    record.update(reviewed=False, reviewed_by=None)
+    credits.save_credits(folder, record)
+    the_source(monkeypatch, "the record's wording", range(4, 16))
+    skipped = []
+    assert asset_pipeline.first_ready([TOPIC], assets, skipped=skipped) == TOPIC and skipped == []
+    assert state(folder, assets) == {"reviewed": True, "reviewed_by": "vision", "usable": 15, "ready": True,
+                                     "confirmed": 12}
+
+
+def test_f4_only_the_automatic_reviews_own_decision_approves(pipeline, monkeypatch):
+    assets, _ = pipeline
+    # after the confirmation the set has 8 usable photos: the review would not approve it, so nothing does
+    folder = ready_set(assets, usable_photos=5, held_photos=3)
+    record = credits.load_credits(folder)
+    record.update(reviewed=False, reviewed_by=None)
+    credits.save_credits(folder, record)
+    the_source(monkeypatch, "another wording", range(6, 9))
+    assert asset_pipeline.ensure_pool(TOPIC, assets) is False
+    after = state(folder, assets)
+    assert (after["reviewed"], after["reviewed_by"], after["usable"], after["confirmed"]) == (False, None, 8, 3)
+    # and the re-confirmation by itself (the bot's Fetch makes no review) never approves: the set waits
+    other = reviewed_set(assets / "02_topic", [held(n) for n in range(1, 13)], reviewed_by="vision")
+    Commons(monkeypatch, [page(n) for n in range(1, 13)])
+    assert fetch.reconfirm_held({"id": "02_topic"}, assets)["confirmed"] == 12
+    waiting = credits.load_credits(other)
+    assert waiting["reviewed"] is False and "review_fingerprint" not in waiting
+
+
+@pytest.mark.parametrize("entry", ["run start", "nightly", "run in progress, 12 beats"])
+def test_f4_the_automatic_path_never_reaches_an_operators_set(pipeline, monkeypatch, entry):
+    # must not change (green before this round too)
+    assets, fetches = pipeline
+    folder = ready_set(assets, by="operator")
+    the_source(monkeypatch, "the record's wording")
+    kwargs = {"run start": {}, "nightly": {"refresh": True}, "run in progress, 12 beats": {"beats": [{}] * 12}}[entry]
+    asset_pipeline.ensure_pool(TOPIC, assets, **kwargs)
+    assert fetches == [] and state(folder, assets) == {"reviewed": True, "reviewed_by": "operator", "usable": 9,
+                                                       "ready": True, "confirmed": 0}
+
+
+def test_f4_after_the_bots_fetch_an_operators_set_waits_for_the_operator_and_is_told(db, pipeline, monkeypatch):
+    from src import control
+    assets, _ = pipeline
+    topics = assets.parent / "topics"
+    topics.mkdir()
+    (topics / "image_queries.json").write_text(json.dumps({"01_topic": {"keywords": ["site"], "queries": ["site"]}}))
+    monkeypatch.setattr(config, "TOPICS_DIR", topics)
+    monkeypatch.setattr(image_review, "screen_unchecked", lambda *a: None)
+    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, spec, allow_sa, **kw: len(
+        credits.load_credits(kw["assets_dir"] / topic["id"])["images"]))
+    folder = ready_set(assets, by="operator")
+    the_source(monkeypatch, "another wording")
+    handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=assets)
+    text, _ = handler("fetchimages", "1")
+    assert state(folder, assets) == {"reviewed": False, "reviewed_by": "operator", "usable": 12, "ready": False,
+                                     "confirmed": 3}
+    assert "review them before a video uses them" in text
+    assert "Licence confirmed at the source for 3 photos that were held back for rights." in text
+    assert asset_pipeline.not_ready_reason("01_topic", assets).startswith("held by you")
+    # and the automatic review leaves the operator's set as it is: it waits for the operator
+    assert image_review.review_pool(TOPIC, folder)["status"] == "operator decision stands"
+    assert asset_pipeline.ensure_pool(TOPIC, assets) is False and credits.load_credits(folder)["reviewed"] is False

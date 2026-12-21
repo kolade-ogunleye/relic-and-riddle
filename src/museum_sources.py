@@ -343,11 +343,13 @@ def openverse_search(query: str, limit: int = 12) -> list[dict]:
     return out
 
 
-def _verify_openverse_source(item: dict) -> dict | None:
-    """Recheck the exact Flickr photo or Commons file; other aggregations stay held."""
+def _verify_openverse_source(item: dict, held: bool = False) -> dict | None:
+    """Recheck the exact Flickr photo or Commons file; other aggregations stay held. A Commons file is named by its
+    landing link: /wiki/File:<title>, or the page's id (?curid=<id>, the form Openverse gives; rc87). `held`: the
+    item is a photo a set already holds (reconfirm_openverse): see _commons_file, and a Commons request that fails
+    raises so that the caller stops asking."""
     from urllib.parse import unquote, urlparse
 
-    from . import commons
     source, media = urlparse(str(item.get("foreign_landing_url") or "")), urlparse(str(item.get("url") or ""))
     if source.scheme != "https":
         return None
@@ -376,23 +378,173 @@ def _verify_openverse_source(item: dict) -> dict | None:
         record = {"license": rights[0], "license_url": rights[1], "artist": owner.get("realname") or owner.get("username")}
         if rights[0] == "CC0":
             record["worldwide_basis"] = basis("cc0", source.geturl())
-    elif source.hostname == "commons.wikimedia.org" and source.path.startswith("/wiki/File:"):
-        title = unquote(source.path[len("/wiki/"):])
+    elif source.hostname == "commons.wikimedia.org" and (source.path.startswith("/wiki/File:")
+                                                         or _commons_page_id(source)):
+        page_id = _commons_page_id(source)
+        which = {"pageids": str(page_id)} if page_id else {"titles": unquote(source.path[len("/wiki/"):])}
         try:
-            response = commons._get(commons.API, params={"action": "query", "format": "json", "titles": title,
-                "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata", "cllimit": "max",
-                "tllimit": "max"}, timeout=30, max_wait=30)
-            pages = list((response.json().get("query") or {}).get("pages", {}).values())
-            records = list(commons.candidates(pages, []))
+            record = _commons_file(_commons_pages(**which), media.geturl(), held)
         except (requests.RequestException, ValueError):
+            if held:
+                raise
             return None
-        record = next((candidate for candidate in records if candidate.get("download_url") == media.geturl()), None)
         if record is None:
             return None
     else:
         return None
-    return {**record, "license_verified_at": basis("", "")["checked_at"],
-            "license_verification_source": source.geturl()}
+    return _confirmed(record, source.geturl())
+
+
+def _confirmed(record: dict, source: str) -> dict:
+    """What a source page states for a file, with when and where it was read."""
+    return {**record, "license_verified_at": basis("", "")["checked_at"], "license_verification_source": source}
+
+
+def _commons_page_id(source) -> int | None:
+    """The page id of a Commons landing link (parsed) that names its page by id, as MediaWiki addresses any page:
+    /w/index.php?curid=<id>, the form Openverse gives, or /?curid=<id> (credits.short_source_url). A link with any
+    other query names no page here."""
+    match = re.fullmatch(r"curid=([1-9][0-9]{0,11})", source.query or "")
+    if source.hostname != "commons.wikimedia.org" or source.path not in ("/w/index.php", "/", "") or not match:
+        return None
+    return int(match[1])
+
+
+COMMONS_BATCH = 50   # page ids in one request: the action API's limit for a client without higher limits
+_COMMONS_FILE = {"action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata"}
+# what a public-domain mark's worldwide basis is read from (image_rights.commons_basis)
+_COMMONS_BASIS = {"prop": "imageinfo|categories|templates", "cllimit": "max", "tllimit": "max"}
+
+
+def _commons_pages(basis_evidence: bool = True, **which) -> list[dict]:
+    """The pages Commons answers for `titles=` or `pageids=` (ids joined with "|", at most COMMONS_BATCH), each with
+    its file's address, size and licence metadata and, with `basis_evidence`, its templates and categories. One
+    request, through commons._get (the contact User-Agent, maxlag, Retry-After). A request it gives up on raises
+    requests.RequestException; an answer that is not the API's JSON, or is its error, raises ValueError."""
+    from . import commons
+    response = commons._get(commons.API, params={**_COMMONS_FILE, **(_COMMONS_BASIS if basis_evidence else {}),
+                                                 **which}, timeout=30, max_wait=30)
+    answer = response.json()
+    error = answer.get("error") if isinstance(answer, dict) else "not a JSON object"
+    if error:
+        raise ValueError(f"Commons answered no pages: {str(error)[:200]}")
+    pages = (answer.get("query") or {}).get("pages") or {}
+    return [page for page in pages.values() if isinstance(page, dict)]
+
+
+def _commons_file(pages: list, download_url: str, held: bool = False) -> dict | None:
+    """What Commons states for exactly the file at `download_url` among `pages`, read by commons.candidates (its
+    licence filter, named author, worldwide basis and excluded sources: one reading for a search and for this), else
+    None. `held`: the file is a photo a set already holds, so its size is not judged again (it was when it was
+    fetched) and CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is."""
+    from . import commons
+    options = ({"allow_sa": config.IMAGES_ALLOW_SHARE_ALIKE, "min_pixels": 0, "min_height": 0, "min_crop_width": 0}
+               if held else {})
+    files = [page for page in pages if page.get("title") and page.get("imageinfo")]
+    return next((found for found in commons.candidates(files, [], **options)
+                 if found.get("download_url") == download_url), None)
+
+
+def unconfirmed(record) -> bool:
+    """An Openverse photo whose licence was never confirmed at its own source page: held back for rights
+    (credits._evidence_gap, "licence not confirmed at source")."""
+    return isinstance(record, dict) and record.get("provider") == "openverse" and not record.get("license_verified_at")
+
+
+def _record_confirmation(record: dict, stated: dict) -> bool:
+    """Writes onto a held photo's `record` what its source page states (`stated`, from _confirmed): the licence, its
+    link, the author and the worldwide basis, with when and where they were read. False, the record untouched, when
+    the source states a licence credits.license_allowed refuses, or a public-domain mark with no worldwide basis: the
+    same refusals as a new search (openverse_search). The record's own author stays where the source names nobody,
+    and its licence link where the source gives none for the same licence."""
+    from .credits import license_allowed
+    licence = str(stated.get("license") or "")
+    if not license_allowed(licence) or (public_domain(licence) and not recorded_basis_ok(stated)):
+        return False
+    link = stated.get("license_url") or (record.get("license_url") if licence == record.get("license") else "")
+    record.update(license=licence, license_url=link or "")
+    if stated.get("artist") and stated["artist"] != "Unknown":
+        record["artist"] = stated["artist"]
+    if stated.get("worldwide_basis"):
+        record["worldwide_basis"] = stated["worldwide_basis"]
+    else:
+        record.pop("worldwide_basis", None)
+    record.update(license_verified_at=stated["license_verified_at"],
+                  license_verification_source=stated["license_verification_source"])
+    return True
+
+
+def reconfirm_openverse(records: list) -> dict:
+    """Asks the source page of every held Openverse photo among `records` (unconfirmed) for its licence again, and
+    writes what it states onto each record it confirms (_record_confirmation); every other record is left exactly
+    as it is. Photos fetched before a result was checked at its source never got that check, and nothing asked
+    again (production 2026-12-21: 31 photos in 4 topics held for good). Any other provider's record is not read.
+
+    Requests: Commons pages named by id are asked COMMONS_BATCH to a request (one request for a set's photos), plus
+    one for each page that carries a public-domain mark (its templates and categories); a Commons page named by title
+    and a Flickr photo (with FLICKR_API_KEY) are asked one at a time, as a new search asks them. The first request
+    that fails stops the asking for this call: the photos not yet answered stay as they are, nothing is asked again
+    or another way, and one line is logged.
+
+    Returns {"confirmed": photos confirmed now, "held": photos still held, "stopped": a request failed}."""
+    from urllib.parse import urlparse
+
+    todo = [record for record in records if unconfirmed(record)]
+    outcome = {"confirmed": 0, "held": len(todo), "stopped": False}
+    by_page: dict[int, list[dict]] = {}
+    others = []
+    for record in todo:
+        source = urlparse(str(record.get("source_url") or ""))
+        page_id = _commons_page_id(source) if source.scheme == "https" else None
+        if page_id:
+            by_page.setdefault(page_id, []).append(record)
+        else:
+            others.append(record)
+
+    def settle(record: dict, stated: dict | None) -> None:
+        if stated and _record_confirmation(record, stated):
+            outcome["confirmed"] += 1
+            outcome["held"] -= 1
+
+    try:
+        ids = sorted(by_page)
+        for start in range(0, len(ids), COMMONS_BATCH):
+            batch = ids[start:start + COMMONS_BATCH]
+            for page in _commons_pages(False, pageids="|".join(str(page_id) for page_id in batch)):
+                page_id = page.get("pageid")
+                waiting = by_page.get(page_id, []) if isinstance(page_id, int) else []
+                if not waiting:
+                    continue
+                info = (page.get("imageinfo") or [{}])[0]
+                licence = ((info.get("extmetadata") or {}).get("LicenseShortName") or {}).get("value")
+                pages = _commons_pages(pageids=str(page_id)) if public_domain(str(licence or "")) else [page]
+                for record in waiting:
+                    stated = _commons_file(pages, urlparse(str(record.get("download_url") or "")).geturl(), held=True)
+                    settle(record, stated and _confirmed(stated, str(record["source_url"])))
+        for record in others:
+            outer, tally = getattr(_tally, "current", None), _Tally()
+            _tally.current = tally   # Flickr is asked through _get, which answers a failed request with None
+            try:
+                stated = _verify_openverse_source({"foreign_landing_url": record.get("source_url"),
+                                                   "url": record.get("download_url")}, held=True)
+            finally:
+                _tally.current = outer
+            if tally.incomplete:
+                raise requests.RequestException("the photo's source did not answer")
+            settle(record, stated)
+    except (requests.RequestException, ValueError) as e:
+        outcome["stopped"] = True
+        log.warning("Held Openverse licences: asking their source stopped (%s); %d confirmed, %d left as they were.",
+                    e, outcome["confirmed"], outcome["held"])
+    except Exception:   # an answer this code cannot read: the photos stay held, and the fetch it runs in goes on
+        outcome["stopped"] = True
+        log.warning("Held Openverse licences: reading their source raised an error; %d confirmed, %d left as they "
+                    "were.", outcome["confirmed"], outcome["held"], exc_info=True)
+    else:
+        if todo:
+            log.info("Held Openverse licences: %d confirmed at their source, %d still held.",
+                     outcome["confirmed"], outcome["held"])
+    return outcome
 
 
 _NO_KNOWN_RESTRICTIONS = ("no known restrictions", "no known copyright restrictions")

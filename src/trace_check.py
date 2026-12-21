@@ -120,11 +120,13 @@ def checker_models() -> dict[str, str]:
     return {"trace_check": trace, "evidence_check": evidence}
 
 
-def untraced_numbers(payload: Dict[str, Any], sheet: Dict[str, Any]) -> List[str]:
-    """Deterministic layer: numbers that appear in published text but nowhere in the sheet."""
+def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
+                     pairs: list[tuple[str, str]] | None = None) -> list[str]:
+    """Deterministic layer: numbers that appear in published text (`pairs`, else every surface) but nowhere in the
+    sheet."""
     supported = fact_sheet.all_numbers(sheet)
     problems = []
-    for where, text in surfaces(payload):
+    for where, text in surfaces(payload) if pairs is None else pairs:
         for n in fact_sheet.numbers_in(text):
             if n <= 10 and where in ("slide", "story"):
                 continue  # slide/step counters ("02") aren't claims
@@ -206,16 +208,195 @@ def _validate_trace(report, sheet):
     return report
 
 
+class Findings(str):
+    """A checker's summary (a str, as every caller reads it) that also carries each blocking finding on its own in
+    `items`, {"claim", "where", "why"}: an edit's refusal showed the summary cut at 500 characters, so only its first
+    refused claim (production, 2026-12-21), and a refusal now shows and keeps every one."""
+    items: tuple[dict[str, str], ...]
+
+    def __new__(cls, text: str, items=()):
+        self = super().__new__(cls, text)
+        self.items = tuple(items)
+        return self
+
+
+class FactCheckRefused(ValueError):
+    """The final public copy failed a fact check (main._verify_final_copy): the message as before, and `findings`,
+    each refused claim as Findings.items holds it."""
+
+    def __init__(self, message: str, findings=()):
+        super().__init__(message)
+        self.findings = [dict(f) for f in findings]
+
+
+def _finding(claim: str, where: str, why: str) -> dict[str, str]:
+    return {"claim": str(claim), "where": str(where or ""), "why": str(why or "")}
+
+
+# ---------------------------------------------------------------- an edit's scope (rc87)
+# Edit text re-ran the checker over the WHOLE copy, so a sentence that passed at generation could be refused on the
+# next edit (production, 2026-12-21: the second edit of a caption was refused for three claims, the first its
+# unchanged opening line). An edit is now judged on the sentences it changed or added; every other sentence keeps the
+# verdict of the review it already has. Matched by normalised text on the same surface; a headline is one unit.
+_HEADLINE_SURFACES = ("title", "YouTube title", "on-screen cover")
+# The surfaces an edit can reach (Edit text's fields; their credit lines go through the credit rewrite). Any other
+# surface that differs leaves nothing to reduce: the whole copy is checked, as before.
+_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title")
+_SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
+
+
+def sentences(text: str) -> list[str]:
+    """A surface's sentences: each line, split after a sentence's end."""
+    return [s.strip() for line in (text or "").splitlines() for s in _SENTENCE_END.split(line) if s.strip()]
+
+
+def _norm(text: str) -> str:
+    return " ".join((text or "").replace("’", "'").replace("“", '"').replace("”", '"').split()).casefold()
+
+
+def _units(where: str, text: str) -> list[str]:
+    return [text.strip()] if where in _HEADLINE_SURFACES and text.strip() else sentences(text)
+
+
+def edit_scope(approved: dict[str, Any], payload: dict[str, Any]) -> list[tuple[str, str]] | None:
+    """The (where, sentence) of `payload`'s public copy that `approved` (the copy its review checked) does not hold
+    on the same surface: the sentences an edit changed or added ([] when it only removed or moved text there). None
+    when a surface outside Edit text's reach differs, so the change cannot be reduced to sentences."""
+    old: dict[str, list[str]] = {}
+    new: dict[str, list[str]] = {}
+    for store, copy in ((old, approved), (new, payload)):
+        for where, text in surfaces(copy):
+            store.setdefault(where, []).append(text)
+    for where in set(old) | set(new):
+        if where not in _EDIT_SURFACES and where not in _HEADLINE_SURFACES and (
+                [_norm(t) for t in old.get(where, [])] != [_norm(t) for t in new.get(where, [])]):
+            return None
+    out: list[tuple[str, str]] = []
+    for where, texts in new.items():
+        before = {_norm(u) for t in old.get(where, []) for u in _units(where, t)}
+        for text in texts:
+            for unit in _units(where, text):
+                if _norm(unit) not in before and (where, unit) not in out:
+                    out.append((where, unit))
+    return out
+
+
+def _headline_part(payload: dict[str, Any], only: list[tuple[str, str]]) -> dict[str, Any]:
+    """The headline fields an edit changed, for the headline gate: the title and YouTube title when changed, and the
+    caption when a changed sentence is in its first line (the caption's headline); nothing else."""
+    wheres = {w for w, _ in only}
+    first = _norm(next((ln for ln in _public_prose(payload.get("caption") or "").splitlines() if ln.strip()), ""))
+    caption_head = any(w == "caption" and _norm(s) in first for w, s in only)
+    return {"title": (payload.get("title") or "") if "title" in wheres else "",
+            "caption": (payload.get("caption") or "") if caption_head else "",
+            **({"youtube_title": payload["youtube_title"]}
+               if "YouTube title" in wheres and payload.get("youtube_title") else {})}
+
+
+def _package(pairs: list[tuple[str, str]]) -> str:
+    return "\n".join(f"[{w}] {t}" for w, t in pairs)
+
+
+EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator changed or added. <checked_copy> is the "
+             "rest of the published copy, already checked: read it only for what the package's words refer to, and "
+             "list none of its claims.")
+
+
+def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]]) -> str:
+    changed = {(w, _norm(s)) for w, s in only}
+    rest = [(w, " ".join(u for u in _units(w, t) if (w, _norm(u)) not in changed)) for w, t in surfaces(payload)]
+    return _package([(w, t) for w, t in rest if t.strip()])
+
+
+# ---------------------------------------------------------------- conflicting readings (rc87)
+# A fact sheet held two readings of one thing (carvings "war prisoners" in some quotes, "founding participants and
+# chiefs" in another): the caption writer took one, the narration the other, and the checker refused the caption for
+# contradicting the other fact. The sheet now marks such a pair disputed, each naming the other (fact_sheet:
+# conflicts_with); a sentence that states either reading flatly is refused here, on every surface, deterministically.
+# One said as a reading ("thought to show", "interpretations differ", "may depict") passes.
+_READING_HEDGE = re.compile(
+    r"\b(?:interpret\w*|readings?|read as|debated?|disputed|contested|uncertain|unclear|differ(?:s|ed)?|disagree\w*|"
+    r"(?:one|another|other) view|"
+    r"(?:some|other|many|most) (?:scholars|archaeologists|researchers|historians|experts)|"
+    r"others? (?:say|argue|see|read|think|suggest)|theor(?:y|ies|i[sz]ed?)|hypothes\w+|identified as|whether|"
+    r"(?:thought|believed|said|seen|taken|understood|considered|proposed) (?:as|to)|may|might|perhaps|possibly|"
+    r"probably|likely|suggests?|suggested|argued?|claims?|claimed)\b", re.IGNORECASE)
+_READING_STOP = {"that", "this", "these", "those", "with", "from", "into", "were", "have", "been", "which", "their",
+                 "there", "they", "them", "than", "then", "also", "once", "some", "only", "about", "over", "more",
+                 "most", "other", "such", "what", "when", "where", "while", "after", "before", "under", "upon"}
+
+
+def _content_words(text: str) -> set[str]:
+    return {_stem(w) for w in _words(_READING_HEDGE.sub(" ", text or ""))
+            if w[:1].isalpha() and len(w) >= 4 and w not in _READING_STOP}
+
+
+def reading_pairs(sheet: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any], set[str]]]:
+    """(fact, the fact it conflicts with, the words only this reading has) for each conflicting reading on the
+    sheet."""
+    facts = {f.get("id"): f for f in (sheet or {}).get("facts") or [] if isinstance(f, dict)}
+    out = []
+    for f in facts.values():
+        for oid in f.get("conflicts_with") or []:
+            other = facts.get(oid)
+            if other is not None and other is not f:
+                own = _content_words(f.get("statement", "")) - _content_words(other.get("statement", ""))
+                if own:
+                    out.append((f, other, own))
+    return out
+
+
+def disputed_readings(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> list[dict[str, str]]:
+    """Each sentence of `pairs` that states one of two conflicting readings flatly (two of the words only that
+    reading has, or its one such word, and no wording that presents it as a reading); [] when the sheet has none."""
+    from .narrative_hedges import is_question, markers
+    readings = reading_pairs(sheet)
+    out: list[dict[str, str]] = []
+    if not readings:
+        return out
+    for where, text in pairs:
+        for sentence in sentences(text):
+            if is_question(sentence) or markers(sentence) or _READING_HEDGE.search(sentence):
+                continue
+            words = _content_words(sentence)
+            for fact, other, own in readings:
+                if len(own & words) >= min(2, len(own)):
+                    out.append(_finding(sentence, where, (
+                        f"disputed reading: it states {fact['id']}'s reading as settled, but {other['id']} gives "
+                        "another "
+                        f"(\"{_clip_words(other.get('statement', ''), 90)}\"); say it as one reading (\"thought to "
+                        "show\", \"interpretations differ\") or leave it out")))
+                    break
+    return out
+
+
+def _clip_words(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
 @llm_task("trace_check")
-def check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[bool, float, List[Dict[str, Any]], str]:
-    """(passed, % of claims traced, audits, message), in the same shape as the fact checker's verify()."""
+def check(payload: dict[str, Any], sheet: dict[str, Any], *,
+          only: list[tuple[str, str]] | None = None) -> tuple[bool, float, list[dict[str, Any]], str]:
+    """(passed, % of claims traced, audits, message), in the same shape as the fact checker's verify(); a failing
+    message is a Findings carrying each blocking finding. `only` (an edit, edit_scope): the sentences judged, the
+    number check and the headline gate on them alone, the rest of the copy given as context."""
     from .reference_facts import with_reference_evidence
     sheet = with_reference_evidence(sheet, payload)
-    numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
-    headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
-    package = "\n".join(f"[{w}] {t}" for w, t in surfaces(payload))
-    traces = payload.get("sentence_trace") or []
+    pairs = surfaces(payload) if only is None else list(only)
+    if only is None:
+        numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
+        headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
+    else:
+        numbers = untraced_numbers(payload, sheet, pairs)
+        headlines = headline_gate(_headline_part(payload, pairs), sheet)
+    readings = disputed_readings(pairs, sheet)
+    judged = pairs if only is None else [(w, t) for w, t in pairs if not _asks(t)]
+    package = _package(judged)
+    traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
+    if only is not None:
+        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs)}\n</checked_copy>\n\n{EDIT_NOTE}"
     if traces:
         trace_lines = []
         for t in traces:
@@ -231,20 +412,38 @@ def check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[bool, float, 
                 + "\n".join(trace_lines)
                 + "\n</writer_sentence_trace>"
             )
-    prompt = f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>{trace_hint}"
-    report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
-    report = _validate_trace(report, sheet)
-    if not report.claims:
-        return False, 0.0, [], "Fact checker returned no reviewed claims."
+    if judged:
+        prompt = (f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>"
+                  f"{trace_hint}")
+        report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
+        report = _validate_trace(report, sheet)
+        if not report.claims:
+            return False, 0.0, [], "Fact checker returned no reviewed claims."
+    else:   # an edit that changed or added only questions: no claim to judge (SYSTEM: questions are not claims)
+        report = TraceReport(claims=[])
     audits = [c.model_dump() for c in report.claims]
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
     total = len(report.claims) or 1
     confidence = round(100.0 * (total - len(bad)) / total, 1)
+    items = ([_finding(c.claim, c.where, f"{c.verdict}: {c.note}") for c in bad]
+             + [_finding(p, "", "number check") for p in numbers]
+             + [_finding(p, "", "headline gate") for p in headlines]
+             + readings)
     findings = ([f"'{c.claim}' ({c.where}; {c.verdict}: {c.note})" for c in bad] + [f"'{p}' (number check)" for p in numbers]
-                + [f"'{p}' (headline gate)" for p in headlines])
+                + [f"'{p}' (headline gate)" for p in headlines]
+                + [f"'{r['claim']}' ({r['where']}; {r['why']})" for r in readings])
     if findings:
-        return False, confidence, audits, f"{len(findings)} untraceable claim(s): " + "; ".join(findings)
+        summary = f"{len(findings)} untraceable claim(s): " + "; ".join(findings)
+        return False, confidence, audits, Findings(summary, items)
+    if only is not None:
+        return True, confidence, audits, (f"Edit: {len(report.claims)} claim(s) in {len(pairs)} changed or added "
+                                          "sentence(s) trace to the verified fact sheet.")
     return True, confidence, audits, f"All {len(report.claims)} claims trace to the verified fact sheet."
+
+
+def _asks(text: str) -> bool:
+    """A sentence that asks (ending in "?", before any closing emoji or quote): it states no claim to judge."""
+    return re.sub(r"[^\w.!?]+$", "", text or "").endswith("?")
 
 
 @llm_task("trace_check_act")
@@ -260,7 +459,9 @@ def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bo
         return False, [f"Act {act_number}: no claims were reviewed."]
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
     findings = [f"'{c.claim}' (Act {act_number}; {c.verdict}: {c.note})" for c in bad]
-    return len(bad) == 0, findings
+    findings += [f"'{r['claim']}' (Act {act_number}; {r['why']})"   # rc87: as the whole package's check
+                 for r in disputed_readings([("narration", act_text)], sheet)]
+    return not findings, findings
 
 
 
@@ -357,10 +558,16 @@ def _evidence_on_openai(prompt: str, failed: list):
 
 
 @llm_task("evidence_check")
-def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str, float, List[Dict[str, Any]], str]:
+def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
+                   only: list[tuple[str, str]] | None = None) -> tuple[str, float, list[dict[str, Any]], str]:
     """Free second check: a different model judges each claim against the raw evidence quotes (not the
-    fact sheet's wording). Returns (status, confidence, audits, summary) like fact_checker.second_opinion."""
+    fact sheet's wording). Returns (status, confidence, audits, summary) like fact_checker.second_opinion; a failing
+    summary is a Findings. `only` (an edit, edit_scope): the sentences judged, the rest of the copy given as
+    context."""
     from .reference_facts import with_reference_evidence
+    judged = surfaces(payload) if only is None else [(w, t) for w, t in only if not _asks(t)]
+    if not judged:   # an edit of questions only: no claim to judge
+        return "pass", 100.0, [], "Edit: the changed or added sentences ask questions and state no claim."
     sheet = with_reference_evidence(sheet, payload)
     quotes, seen = [], set()
     for f in sheet["facts"]:
@@ -370,10 +577,13 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
                 quotes.append(e)
     listing = "\n".join(f"Q{i}: [{e['url'].split('/')[2] if '//' in e['url'] else e['url']}] {e['quote']}"
                         for i, e in enumerate(quotes, 1))
-    package = "\n".join(f"[{w}] {t}" for w, t in surfaces(payload))
+    package = _package(judged)
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
+    if only is not None:
+        context = prompt_fence.fence("checked_copy", _edit_context(payload, judged), mark)
+        prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
@@ -426,7 +636,12 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
     total = len(report.claims) or 1
     conf = round(100.0 * (total - len(bad)) / total, 1)
     if bad:
-        return "fail", conf, audits, f"[{name}] {len(bad)} blocking claim(s): " + "; ".join(f"'{c.claim}' ({c.where}; {c.verdict}: {c.note})" for c in bad)
+        said = "; ".join(f"'{c.claim}' ({c.where}; {c.verdict}: {c.note})" for c in bad)
+        return "fail", conf, audits, Findings(f"[{name}] {len(bad)} blocking claim(s): " + said,
+                                              [_finding(c.claim, c.where, f"{c.verdict}: {c.note}") for c in bad])
+    if only is not None:
+        return "pass", conf, audits, (f"[{name}] Edit: {len(report.claims)} claim(s) in {len(judged)} changed or added "
+                                      "sentence(s) supported by the quoted evidence.")
     return "pass", conf, audits, f"[{name}] All {len(report.claims)} claims supported by the quoted evidence."
 
 

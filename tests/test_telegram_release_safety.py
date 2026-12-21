@@ -80,7 +80,7 @@ def test_copy_verification_racing_decision_does_not_commit(db, tmp_path):
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    coordinator._verify_final_copy = lambda *args: db.update_approval_decision("review", "approved")
+    coordinator._verify_final_copy = lambda *args, **kw: db.update_approval_decision("review", "approved")
     result = coordinator.edit_copy("review", "caption", "Changed")
     assert "Nothing was changed" in result
     assert db.get_run("review")["script_payload"]["caption"] == "Original"
@@ -293,7 +293,7 @@ def test_an_edit_resends_the_review_copy_not_the_master(db, tmp_path, monkeypatc
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    coordinator._verify_final_copy = lambda *args: None
+    coordinator._verify_final_copy = lambda *args, **kw: None
     coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None,
                                                send_approval_request=lambda video, thumb, payload, rid: sent.append(Path(video).name))
     monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})
@@ -319,7 +319,7 @@ def test_an_edited_caption_keeps_its_credits(db, tmp_path, monkeypatch):
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
     checked = []
-    coordinator._verify_final_copy = lambda payload, topic: checked.append(payload["caption"])
+    coordinator._verify_final_copy = lambda payload, topic, **kw: checked.append(payload["caption"])
     coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None,
                                                send_approval_request=lambda *a: None)
     monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})
@@ -454,7 +454,7 @@ def test_an_edited_caption_keeps_its_hashtags_and_ignores_spacing(db, tmp_path, 
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    coordinator._verify_final_copy = lambda payload, topic: None
+    coordinator._verify_final_copy = lambda payload, topic, **kw: None
     sent = []
     coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None, send_approval_request=lambda *a: sent.append(1))
     monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})

@@ -123,8 +123,9 @@ def test_a_proposal_is_verified_by_the_wikipedia_page_it_cites():
         key_facts=["f1", "f2", "f3", "f4", "f5"], hashtags=["#a"] * 7, image_queries=["site"],
         image_keywords=["site"], why_it_works="Visuals.",
         sources=[Source(title="s", url="https://real.org/a"), Source(title="w", url="https://en.wikipedia.org/wiki/Pavlopetri")])
-    assert topic_proposer._wikipedia_title(proposal) == "Pavlopetri"
-    assert topic_proposer._wikipedia_title(proposal.model_copy(update={"sources": []})) == "The Sunken Town of Pavlopetri"
+    assert topic_proposer._subject_pages(proposal) == ["Pavlopetri", "site"]
+    # rc87: without a cited page, its own searches; never its display title
+    assert topic_proposer._subject_pages(proposal.model_copy(update={"sources": []})) == ["site"]
 
 
 def _new_topic_fetch(monkeypatch, tmp_path, answer):

@@ -181,7 +181,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         print(f"  {topic['id']}: already has {len(images)} images")
         return len(images)
 
-    from src.photo_queries import curated_queries, query_plan, require_identity
+    from src.photo_queries import curated_queries, naming_keywords, query_plan, require_identity
     queries, keyword_names, subject_anchor = query_plan(spec)
     try:
         require_identity(spec, subject_anchor)
@@ -193,6 +193,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         save_credits(topic_dir, credits)
     curated = set(curated_queries(spec))
     keywords = [normalize(k) for k in keyword_names]
+    # A museum answers any object whose text has a word of the search: only the keywords that name the subject admit
+    # one (rc87: "tunnel" admitted Met photos of other tunnels for the Tunnel of Eupalinos). None: no museum is asked.
+    museum_keywords = [normalize(k) for k in naming_keywords(spec)]
     exclude = [normalize(x) for x in spec.get("exclude", [])]
 
     def namesake(cand: dict) -> bool:
@@ -273,8 +276,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             checkpoint()
             ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
             # Museums get the hand-written searches, not the Wikidata identity searches.
-            if spec.get("museums", True) and (q in missing_essential or q in curated):
-                ranked_lists.append(best_first(search_all(q, keywords), keywords, place))
+            if spec.get("museums", True) and museum_keywords and (q in missing_essential or q in curated):
+                ranked_lists.append(best_first(search_all(q, museum_keywords), keywords, place))
     ordered = interleave(ranked_lists)
     ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
     for cand in ordered:

@@ -81,6 +81,15 @@ def read_queries(queries) -> dict:
     return merged
 
 
+def shipped_ids(queries) -> set:
+    """The topics whose photo searches ship with the release (read_queries takes these, never this host's copy). A
+    file outside the checkout is this host's whole store: none."""
+    if host_state.host_copy(queries) == Path(queries):
+        return set()
+    shipped = _shipped(queries)
+    return set(shipped) if isinstance(shipped, dict) else set()
+
+
 def _own_part(path, value, kind):
     """What this host keeps of `value`: the topics (or search entries) the shipped file does not hold."""
     shipped = _shipped(path)

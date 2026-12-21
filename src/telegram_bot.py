@@ -69,7 +69,7 @@ def service_message(msg: dict[str, Any] | None) -> bool:
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
-                 "filmfind", "fbtextset"}
+                 "filmfind", "fbtextset", "photosubject"}
 # Buttons on cards from earlier releases. They get an explicit answer and never run old behaviour.
 RETIRED_ACTIONS = {"done": "Closed",
                    "umore": "This card is from an earlier version. Open /ideas for UNESCO marvels.",
@@ -147,7 +147,7 @@ JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "fil
               "tadd": "Adding an idea", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
               "status": "Status", "accounts": "Checking accounts", "discover": "UNESCO marvels",
               "propose": "Researching topic ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
-              "fbtextset": "Checking your text post"}
+              "fbtextset": "Checking your text post", "photosubject": "Setting the subject page"}
 
 # The screen a background job was started from, by its resource (the part before ":"): its card
 # offers a way back one level, not only to the dashboard (topic research had only ← Dashboard).
@@ -156,6 +156,7 @@ JOB_PARENTS = {
     "propose": ("← Topic ideas", "cideas:"),
     "tadd": ("← Topic ideas", "cideas:"),
     "fetchimages": ("← Pictures", "cimages:"),
+    "photosubject": ("← Pictures", "cimages:"),
     "imagepick": ("← Pictures", "cimages:"),
     "mfetch": ("← Music", "cmusic:"),
     "uadd": ("← UNESCO marvels", "cdisc:"),

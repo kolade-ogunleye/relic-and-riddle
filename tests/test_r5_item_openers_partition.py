@@ -42,6 +42,8 @@ ACTS = {
     # photos, film, music, covers: a decision on the set or a search that stores what it finds
     "imgok", "imgcancel", "phundo", "fetchimages", "filmfind", "filmundo", "mfetch", "mkeep", "mdel", "cov", "covlock",
     "uploadcancel", "uploadlic", "uploadnew", "uploadown",
+    # rc87: /photos N subject sets the page a topic's photos are checked against (typed; never an item's button)
+    "photosubject",
     # ideas and marvels, improvement proposals
     "cpropose", "ptadd", "ptskip", "uadd", "uskip", "tadd", "tskip", "impok", "impno", "imprev",
     # Facebook text and photo cards, TikTok, the YouTube Short: the answers of their questions

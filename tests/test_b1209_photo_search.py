@@ -92,7 +92,9 @@ def test_a_keyword_is_specific_only_when_a_word_names_the_subject(keyword, speci
 
 def test_a_common_word_is_specific_only_as_a_proper_name_of_the_subject():
     assert not pq.specific_keyword("pantheon")
-    assert pq.specific_keyword("pantheon", proper=pq.proper_words(["Pantheon Rome dome interior"]))
+    assert pq.specific_keyword("pantheon", proper=pq.proper_words(["Pantheon"]))
+    # rc87: a search is no name (a name of common words alone names its subject only whole: kind_words)
+    assert pq.specific_keyword("pantheon", proper=pq.proper_words([], ["Pantheon Rome dome interior"]))
     assert pq.common_word("steel") and not pq.common_word("damascus steel")
 
 

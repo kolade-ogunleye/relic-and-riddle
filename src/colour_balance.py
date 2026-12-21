@@ -27,12 +27,12 @@ prepared still gets two capped, deterministic corrections:
 Never touched: black-and-white and toned (sepia) archival photos (every channel follows the luminance), our own
 graphics and maps, clips, and anything already balanced (a copy this module made, or a photo whose cast and
 exposure are inside the thresholds: returned as it is, no copy). A corrected copy keeps its stem as a PNG in its own
-folder under cache/colour_balance (keyed by the source's hash and VERSION, so a resume or re-render pays nothing)
-and records its source and settings (src/lineage.py, operation "colour_balance"), so its credit and rights resolve
-to the original. Never raises: on any failure the photo is used as it is.
+folder under cache/colour_balance (keyed by the source's path, hash and VERSION: lineage.source_key, so a resume
+or re-render pays nothing) and records its source and settings (src/lineage.py, operation "colour_balance"), so its
+credit and rights resolve to the original. A cached copy is reused only when its record names this very file
+(lineage.made_from). Never raises: on any failure the photo is used as it is.
 """
 
-import hashlib
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -257,16 +257,10 @@ def balanced(path: Path) -> Path:
     try:
         if _skip(path) or not path.is_file():
             return path
-        from .credits import sha256_file
-        from .lineage import record_derived, source_chain
-        key = hashlib.sha256(f"{sha256_file(path)}|v{VERSION}".encode()).hexdigest()[:16]
-        out = CACHE_DIR / key / path.with_suffix(".png").name
-        if out.is_file():
-            try:
-                if source_chain(out):
-                    return out
-            except (ValueError, KeyError, OSError):
-                pass
+        from .lineage import made_from, record_derived, source_key
+        out = CACHE_DIR / source_key(path, f"v{VERSION}") / path.with_suffix(".png").name
+        if out.is_file() and made_from(out, path):
+            return out
         with Image.open(path) as im:
             settings = plan(im)
             if settings is None:

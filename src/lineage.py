@@ -82,6 +82,32 @@ def source_chain(path, seen=None):
     return records
 
 
+def source_key(path, *settings):
+    """A prepared-image cache folder's name: the source's own identity (its resolved path and its bytes' sha256) and
+    the settings it was prepared with. A byte-identical photo at another path (a run's own re-fetch) gets its own
+    copy, whose lineage names it, so its credit matches (rc87, dev run 83: keyed by the bytes alone, a run reused
+    a copy recorded from another run's file, and the release gate held its photo for review)."""
+    path = Path(path).resolve()
+    return hashlib.sha256("|".join((str(path), sha256_file(path), *settings)).encode()).hexdigest()[:16]
+
+
+def made_from(output, source):
+    """Whether `output`'s checked lineage (source_chain) names `source` itself as its direct source: this path and
+    its current bytes. A prepared copy is reused from a cache only then: one recorded from a byte-identical file
+    elsewhere (another run's folder) would credit that file, not this run's, and its rights could not be matched
+    (rc87, dev run 83)."""
+    source = Path(source).resolve()
+    try:
+        if not source_chain(output):
+            return False
+        data = json.loads(sidecar(Path(output).resolve()).read_text(encoding="utf-8"))
+        digest = sha256_file(source)
+        return bool(digest) and any(Path(s["path"]).resolve() == source and s.get("sha256") == digest
+                                    for s in data["sources"])
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+
+
 def derivation_record(path):
     return Path(str(path) + ".derivation.json")
 

@@ -152,3 +152,40 @@ def test_fix1_a_record_that_does_not_keep_the_statement_reads_as_the_release_sta
         host[STATED] = key
     entry = merged(tmp_path, host, held(1))                       # the release's entry, unchanged
     assert {k: entry[k] for k in FIELDS} == {k: held(1)[k] for k in FIELDS}
+
+# ----------------------------------------------------------- fix 2: a release removes a key of a confirmed photo
+REMOVED = [("artist", "author unknown"), ("license_url", "no licence link")]
+
+
+@pytest.mark.parametrize("removed, gap", REMOVED)
+def test_fix2_a_release_that_removes_a_key_reads_as_the_release_states(checkout, monkeypatch, removed, gap):
+    folder = ship(checkout, [held(1)])
+    assert confirm(checkout, monkeypatch, page(1, "CC BY-SA 3.0", BY_SA_3, artist="Another Name")) == 1
+    assert view(folder)["gap"] == ""
+    ship(checkout, [without(removed)])                            # the next release drops the key
+    entry, said, _ = reads(folder)
+    assert removed not in entry and said == gap                   # as before this host could confirm a photo
+    assert {k: entry.get(k) for k in FIELDS} == {k: without(removed).get(k) for k in FIELDS}
+
+
+@pytest.mark.parametrize("stated", [("CC BY-SA 4.0", BY_SA, "Author 1"), ("CC BY 4.0", BY, "Author 1")],
+                         ids=["another author", "another licence and author"])
+@pytest.mark.parametrize("removed, gap", REMOVED)
+def test_fix2_the_merge_reads_a_removed_key_as_a_changed_entry(tmp_path, stated, removed, gap):
+    entry = merged(tmp_path, confirmed_entry(*stated), without(removed))
+    assert removed not in entry and credits.rights_gap(entry) == gap
+    assert {k: entry.get(k) for k in FIELDS} == {k: without(removed).get(k) for k in FIELDS}
+
+
+@pytest.mark.parametrize("never", ["artist", "license_url"])
+def test_fix2_a_key_the_release_never_had_keeps_the_sources_statement(checkout, monkeypatch, never):
+    # must stay true: the entry had no such key when the photo was confirmed and has none now, so it is unchanged
+    folder = ship(checkout, [without(never)])
+    assert confirm(checkout, monkeypatch, page(1, "CC BY-SA 3.0", BY_SA_3, artist="Another Name")) == 1
+    confirmed = view(folder)
+    assert (confirmed["artist"], confirmed["license"], confirmed["license_url"], confirmed["gap"]) == (
+        "Another Name", "CC BY-SA 3.0", BY_SA_3, "")
+    ship(checkout, [without(never)])                              # the next release ships the same entry
+    assert view(folder) == confirmed
+    save(folder)
+    assert view(folder) == confirmed

@@ -1749,8 +1749,9 @@ def _confirmation_stands(entry: dict[str, Any], shipped: dict[str, Any]) -> bool
     only while the shipped entry, not itself confirmed at the source, still states an accepted licence and exactly
     what it stated when the photo was confirmed: REPLACED_AT_SOURCE in the fields the source's statement replaced,
     STATED_AT_SOURCE in the others (the record's own wording, which the confirmation left as stored). Any shipped
-    entry changed since reads as it did before this host could confirm a photo: the release's attribution, whole. So
-    a release's withdrawal (no licence, a refused one, all rights reserved) and its corrections reach a confirmed
+    entry changed since reads as it did before this host could confirm a photo: the release's attribution, whole. A
+    key the entry had then and has no more is a change; a key it never had, and still has not, is none. So a
+    release's withdrawal (no licence, a refused one, all rights reserved) and its corrections reach a confirmed
     photo, and a confirmation that replaced nothing changes nothing here. This host's attribution fields are never
     read for this: every save writes them as the record read under the release installed then (second review:
     after a release that changed the entry, a save, and a release that changed it back, they are the middle
@@ -1761,7 +1762,7 @@ def _confirmation_stands(entry: dict[str, Any], shipped: dict[str, Any]) -> bool
         return False
     if not license_allowed(str(shipped.get("license") or ""), allow_share_alike=True):
         return False   # withdrawn (withdrawn_credit's rule), whatever the record stated then
-    return all(shipped[k] == replaced.get(k, stated.get(k)) for k in SOURCE_STATED_FIELDS if k in shipped)
+    return all(shipped.get(k) == replaced.get(k, stated.get(k)) for k in SOURCE_STATED_FIELDS)
 
 
 def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[str, Any]:

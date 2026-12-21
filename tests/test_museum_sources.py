@@ -41,6 +41,43 @@ def test_smithsonian_takes_cc0_media_only(monkeypatch):
     assert [c["license"] for c in ms.smithsonian_search("x")] == ["CC0"]
 
 
+def _si_row(media):
+    return {"title": "Coin", "content": {"descriptiveNonRepeating": {"unit_code": "CHNDM", "record_link": "r",
+            "online_media": {"media": [{"usage": {"access": "CC0"}, **media}]}}}}
+
+
+SI_DOWNLOADS = [{"label": "High-resolution TIFF", "url": "https://ids.si.edu/ids/download?id=A.tif"},
+                {"label": "High-resolution JPEG", "url": "https://ids.si.edu/ids/download?id=A.jpg"},
+                {"label": "Screen Image", "url": "https://ids.si.edu/ids/download?id=A_screen"}]
+
+
+def test_smithsonian_takes_the_delivery_services_own_jpeg_not_an_archival_download(monkeypatch):
+    # Production, 14-20 Dec 2026: 331 found, 7 kept, and every "High-resolution" pick refused at its redirect
+    # to the Open Access bucket; measured originals were TIFFs of up to 185 MB.
+    delivery = "https://ids.si.edu/ids/deliveryService/id/ark:/65665/m3"
+    rows = [_si_row({"content": delivery, "resources": SI_DOWNLOADS})]
+    _replies(monkeypatch, {"api.si.edu": {"response": {"rows": rows}}})
+    got = ms.smithsonian_search("x")
+    assert [c["download_url"] for c in got] == [delivery] and ms._file_allowed(got[0]["download_url"], "smithsonian")
+
+
+def test_smithsonian_without_a_delivery_address_takes_the_jpeg_download_never_the_tiff(monkeypatch):
+    _replies(monkeypatch, {"api.si.edu": {"response": {"rows": [
+        _si_row({"resources": SI_DOWNLOADS}), _si_row({"resources": SI_DOWNLOADS[:1] + SI_DOWNLOADS[2:]})]}}})
+    assert [c["download_url"] for c in ms.smithsonian_search("x")] == ["https://ids.si.edu/ids/download?id=A.jpg"]
+
+
+def test_a_smithsonian_download_may_follow_its_redirect_to_the_open_access_bucket_and_no_other():
+    from src.footage import url_allowed
+    bucket = "https://smithsonian-open-access.s3-us-west-2.amazonaws.com/media/chndm/A.jpg"
+    assert url_allowed(bucket, "smithsonian") and url_allowed(bucket, None)
+    for other in ("https://another-bucket.s3-us-west-2.amazonaws.com/A.jpg", "https://s3-us-west-2.amazonaws.com/A.jpg",
+                  "https://smithsonian-open-access.s3-us-west-2.amazonaws.com.example.org/A.jpg",
+                  "http://smithsonian-open-access.s3-us-west-2.amazonaws.com/media/A.jpg"):
+        assert not url_allowed(other, "smithsonian") and not url_allowed(other, None), other
+    assert not url_allowed(bucket, "met") and not url_allowed(bucket, "commons")
+
+
 def test_smithsonian_key_travels_in_a_header_not_the_url(monkeypatch):
     seen = {}
 

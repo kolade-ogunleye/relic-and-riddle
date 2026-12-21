@@ -24,7 +24,6 @@ from . import commons
 from . import config
 from . import museum_sources
 from . import photo_pool
-from . import url_guard
 from .llm import LLMError, degenerate_reason, structured_call, task as llm_task, verdict_reason
 from .models import BeatQueries
 
@@ -675,7 +674,9 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         hosts = {"provider": cand["provider"]} if cand.get("provider") else {}  # its provider's hosts
                         commons.download_jpeg(cand["download_url"], dest, max_wait=wait, **hosts)
                         dest = commons.stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
-                    except url_guard.RefusedURL as e:  # not on its provider's hosts, or a hop inside (QF-44)
+                    # Not on its provider's hosts, or a hop inside (url_guard.RefusedURL, QF-44); or a file over the
+                    # download cap or not a readable picture (commons raises a plain ValueError): that one is skipped.
+                    except ValueError as e:
                         log.warning("Beat %d: %s not downloaded (%s).", item.beat, cand["title"][:80], e)
                         continue
                     # The same bytes, or the same photo by the coverage check's own test (photo_pool.duplicate_of), as

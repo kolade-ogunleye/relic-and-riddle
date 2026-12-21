@@ -6813,6 +6813,7 @@ class PipelineCoordinator:
             acts_offered,
             carousel_outlook,
             expiry_reason,
+            left_without,
             no_slot_told,
             post_anyway_outcome,
             spacing_buttons,
@@ -6857,10 +6858,10 @@ class PipelineCoordinator:
             # the slot it named), so an open notice never offers a slot it cannot have; an unchanged one is left.
             offer = [wait["kind"], bool(wait["lost"]), why_words(wait["why"]),
                      outcome["slot"].isoformat() if outcome["slot"] else None, outcome["blocked_by"]]
-            lose = [p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] in outcome.get("displaced", ())]
+            lose = left_without(self.db, outcome.get("displaced", ()))
             if wait["kind"] == "slot":   # what its notice also says (rc86): the carousel Post anyway would leave
-                # without a slot or, while its Reel is only booked, its deadline as booked
-                offer += [sorted(p["id"] for p in lose)] if acts else [wait["deadline"].isoformat()]
+                # without a slot, with its deadline, or, while its Reel is only booked, its own deadline as booked
+                offer += [sorted([p["id"], until] for p, _, until in lose)] if acts else [wait["deadline"].isoformat()]
             if raised and detail.get("notice_offer") == offer:
                 continue
             label = html.escape(self.db.run_label(post["run_id"]))
@@ -6882,12 +6883,14 @@ class PipelineCoordinator:
                 title = f"Carousel waiting: {SPACING}" if wait["kind"] == "spacing" else "Carousel without a slot"
                 head = (f"⏳ <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
                         f"{deadline}: {html.escape(why_words(wait['why']))}.\n\n")
-            if outcome["slot"] and wait["kind"] == "slot":   # rc86: what the button does, and to which carousel
-                gone = ", ".join(html.escape(self.db.run_label(p["run_id"])) for p in lose)
+            if outcome["slot"] and wait["kind"] == "slot":   # rc86: what the button does, to which carousel, and
+                # when that one expires
+                gone = "; ".join(f"the carousel of {html.escape(label)} then has no slot before its deadline, "
+                                 f"{html.escape(until)}, and expires then unless a slot comes free"
+                                 for _, label, until in lose)
                 head += (f"▶️ Post anyway: it posts at {html.escape(post_schedule.fmt(outcome['slot']))}, after the "
-                         "checks every carousel passes; " + (f"the carousel of {gone} then has no slot before its "
-                                                             "deadline" if gone else
-                                                             "every other waiting carousel keeps a slot") + ".\n")
+                         "checks every carousel passes; " + (gone or "every other waiting carousel keeps a slot")
+                         + ".\n")
             elif outcome["slot"]:
                 head += (f"▶️ Post anyway: it posts at {html.escape(post_schedule.fmt(outcome['slot']))}, after the "
                          "checks every carousel passes.\n")
@@ -6964,6 +6967,7 @@ class PipelineCoordinator:
         from src.notifications import Outcome
         from src.posting_view import (
             carousel_outlook,
+            gives_up,
             post_anyway_outcome,
             sets_spacing_aside,
         )
@@ -7011,15 +7015,15 @@ class PipelineCoordinator:
                           or {}).get("sensitivity"))
         first = post_schedule.first_carousel_slot(reel_at, now=now - MISSED_SLOT_GRACE)
         where = "its next carousel slot, " if slot == first else ""
-        gone = [html.escape(self.db.run_label(waiting[pid]["run_id"])) for pid in outcome["displaced"] if pid in waiting]
+        gone = gives_up(self.db, outcome["displaced"])   # each with its deadline: when it expires
         return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(post_schedule.fmt(slot))}, if its "
                        "checks pass. " + ("Sensitive-topic spacing is set aside for this carousel only." if spaced
                                           else "It goes ahead of the other waiting carousels."
                                           + (" Sensitive-topic spacing still applies: if another sensitive topic "
                                              "posts too close to that slot, it waits and you are told."
                                              if sensitive else ""))
-                       + (f" The carousel of {', '.join(gone)} gives up that slot and has none left before its "
-                          "deadline: you will get a notice for it." if gone else ""), done=True)
+                       + "".join(f" {html.escape(said)}, and you will get a notice for it." for said in gone),
+                       done=True)
 
     def expire_spaced_carousel(self, post_id: Any) -> str:
         """The alert's ⏹ Let it expire (QF-73): it expires now, its booking recording why. The reply is a

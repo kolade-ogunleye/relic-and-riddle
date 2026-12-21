@@ -194,7 +194,8 @@ def test_once_its_reel_has_posted_the_notice_says_what_each_button_does(six):
     holder = html.escape(_label(db, ids["gol_gumbaz"]))
     assert when > M.at("2026-12-25 18:00") and "Its Reel has not posted yet" not in text
     assert ("\u25b6\ufe0f Post anyway: it posts at Tue 29 Dec 11:00 ABT (12:00 EST audience), after the checks every "
-            f"carousel passes; the carousel of {holder} then has no slot before its deadline." in text)
+            f"carousel passes; the carousel of {holder} then has no slot before its deadline, Tue 29 Dec 11:01 ABT "
+            "(12:01 EST audience), and expires then unless a slot comes free." in text)
     assert "\u23f9 Let it expire: it expires now and is not posted; this can't be undone." in text
     assert "it posts if a carousel slot comes free before its deadline" in text
     assert [b["text"] for row in buttons for b in row] == ["\u25b6\ufe0f Post anyway", "\u23f9 Let it expire"]

@@ -459,6 +459,23 @@ def post_anyway_outcome(db, post: dict[str, Any], now: datetime | None = None,
     return {"slot": slot, "blocked_by": None, "displaced": lose}
 
 
+def left_without(db, ids: Any) -> list[tuple[dict[str, Any], str, str]]:
+    """rc86: the waiting carousels a Post anyway leaves without a slot (post_anyway_outcome's "displaced"), each as
+    (its booking, its episode's label, its deadline in words: when it expires unless a slot comes free). The notice,
+    the question and the reply name both: they said which carousel gives its slot up, never until when."""
+    waiting = {p["id"]: p for p in db.list_scheduled_posts(("waiting",))}
+    return [(waiting[i], db.run_label(waiting[i]["run_id"]),
+             post_schedule.fmt(post_schedule.carousel_deadline(post_schedule.carousel_reel(db, waiting[i])[1])))
+            for i in ids if i in waiting]
+
+
+def gives_up(db, ids: Any) -> list[str]:
+    """What Post anyway's question and its reply say of each carousel it leaves without a slot (left_without): one
+    sentence each, without its full stop."""
+    return [f"The carousel of {label} gives up that slot and has none left before its deadline, {until}: it expires "
+            "then unless a slot comes free" for _, label, until in left_without(db, ids)]
+
+
 def sets_spacing_aside(post: dict[str, Any], outlook: dict[str, Any]) -> bool:
     """Whether Post anyway sets sensitive-topic spacing aside for this carousel: only when spacing is what holds it
     back (its wait, or its booking's record). One that only lost its slots to other carousels gets priority alone,
@@ -1171,12 +1188,10 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
             return "Post anyway", "", "That carousel has no carousel slot left before its deadline, so it can't post."
         aside = ("setting sensitive-topic spacing aside for this carousel only" if sets_spacing_aside(post, outlook)
                  else "ahead of the other waiting carousels")
-        gone = [_booking(db, str(pid)) for pid in outcome["displaced"]]
-        lost = "; ".join(db.run_label(g["run_id"]) for g in gone if g)
+        lost = "".join(f" {said}." for said in gives_up(db, outcome["displaced"]))   # with when each expires
         also = feed_also(db, outcome["slot"])   # round 2 S-1: Post anyway sets the feed rule aside; it is said
         return ("Post anyway", f"The carousel posts at {post_schedule.fmt(outcome['slot'])}, {aside}, if its checks "
-                "pass there." + (f" The carousel of {lost} gives up that slot and has none left before its deadline."
-                                 if lost else "") + (f" {also}" if also else ""), None)
+                "pass there." + lost + (f" {also}" if also else ""), None)
     # carredraw
     detail = post.get("detail") or {}
     if post["status"] != "failed" or not detail.get("held"):

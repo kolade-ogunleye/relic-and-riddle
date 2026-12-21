@@ -204,3 +204,29 @@ def test_the_bots_own_answer_is_what_counts_as_sent(carousel_week, monkeypatch, 
     assert len(items()) == 1 and "plan_alert" in qf73._carousel(db, "r5")["detail"]
     qf73._passes(carousel_week, frozen, monday + timedelta(hours=1), 4)
     assert len(items()) == 1 and len(calls) == 2
+
+
+# ------------------------------------------------------------------ F2. Post anyway says when the other one expires
+
+def test_the_three_post_anyway_texts_say_when_the_displaced_carousel_expires(bench):
+    """The notice, the question and the reply each named the carousel that gives its slot up, and none said until
+    when it can still get another: its deadline (its Reel posted Tue 22 Dec 11:01 ABT), in the date style of the
+    text around it. 3 of 3."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    coord = bench.coordinator(db)
+    _pass(bench, coord, M.TODAY_NOW)
+    bench.daemon(coord, ids, M.MORE, M.TODAY_NOW + timedelta(minutes=1), order.POSTED)
+    until = "Tue 29 Dec 11:01 ABT (12:01 EST audience)"
+    assert bench.ps.fmt(bench.ps.carousel_deadline(M.at("2026-12-22 11:01"))) == until
+    holder = db.run_label(ids["gol_gumbaz"]["run_id"])
+    notice = bench.needs(coord, ids["ep6"], acts=True)[-1][1]
+    question = bench.pv._ask_consequence(db, "carspace", str(ids["ep6"]["car"]))[1]
+    reply = coord.post_carousel_anyway(ids["ep6"]["car"])
+    assert reply.done
+    assert [until in text for text in (notice, question, reply)] == [True, True, True]
+    assert (f"the carousel of {html.escape(holder)} then has no slot before its deadline, {until}, and expires then "
+            "unless a slot comes free." in notice)
+    said = (f"The carousel of {holder} gives up that slot and has none left before its deadline, {until}: it expires "
+            "then unless a slot comes free")
+    assert question.endswith(said + ".")
+    assert reply.endswith(html.escape(said) + ", and you will get a notice for it.")

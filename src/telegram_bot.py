@@ -7796,7 +7796,8 @@ class TelegramApprovalBot:
                             from .telegram_images import UnknownReference
                             from .telegram_ui import nav
                             photos = "cimages:" if action in PHOTO_SET_ACTIONS else None
-                            back = photos if isinstance(e, UnknownReference) else self.answer_back(msg_id) or photos
+                            back = photos if isinstance(e, UnknownReference) else (
+                                self.answer_back(msg_id, f"{action}:{target}") or photos)   # never to itself (A11)
                             self.show_navigation_panel(msg_id, text, is_media=is_media, buttons=nav(back))
                         else:
                             self.notify(text, group="studio")

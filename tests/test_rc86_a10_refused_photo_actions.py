@@ -60,3 +60,19 @@ def test_a_stale_tap_on_a_set_that_exists_still_offers_the_current_set(db, tmp_p
     assert wire.messages[panel]["text"].startswith("🤔 That is no longer here.")    # base: "the photo sheet"
     _tap(bot, handle, panel, f"drop:{has_set} @deadbeef 1")
     assert wire.messages[panel]["text"].startswith("These photos changed. Open the current set.")
+
+
+def test_a_refused_screen_button_is_answered_there_with_no_back_to_itself(db, tmp_path, monkeypatch):
+    """The same answer for any button a handler refuses: a screen's own button (Covers) refused on the navigator
+    says so there, and its Back is never the screen that was just refused (rc86 A11)."""
+    bot, wire, handle, panel, first, none = _rig(db, monkeypatch, tmp_path)
+    bot._panel_trail[panel] = ["cdash:", "covers:"]                    # as the poll loop leaves it for this tap
+    before = _rows(db)
+
+    def refuses(action, args):
+        raise ValueError("Nothing to show a cover for yet")
+    _tap(bot, refuses, panel, "covers:")
+    message = wire.messages[panel]
+    rows = [[b["text"] for b in row] for row in json.loads(message["reply_markup"])["inline_keyboard"]]
+    assert message["text"] == "🤔 Nothing to show a cover for yet"     # base: the navigator as it stood
+    assert rows == [["🏠 Dashboard"]] and _rows(db) == before          # base: an Info item "That did not work"

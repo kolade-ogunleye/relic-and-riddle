@@ -405,8 +405,9 @@ def no_slot_told(wait: dict[str, Any]) -> bool:
 
 def acts_offered(wait: dict[str, Any]) -> bool:
     """Whether Post anyway and Let it expire are offered for a wait that is said: once its Reel has posted, as
-    before rc86. Until then the plan is a forecast: a Post anyway chosen on it named slots that did not hold, and
-    moved slots later replies had named (measured: docs/reviews/rc86-carousel-2026-12-20, "Post anyway")."""
+    before rc86. Until then the plan is a forecast: a Post anyway chosen on it holds while every Reel posts at its
+    slot, and not when its Reel's booking then moves (the slot its reply named went to another carousel, and a third
+    lost its slot unnamed; measured: docs/reviews/rc86-carousel-2026-12-20/README.md, "Post anyway")."""
     return wait["state"] == "posted"
 
 

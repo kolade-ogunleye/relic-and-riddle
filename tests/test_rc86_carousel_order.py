@@ -4,7 +4,7 @@ the plan leaves without a slot is said while its Reel is only booked, the three 
 from the plan, an expiry is said once with its true reason, and Posting and Slots show the load.
 
 The fixture is the carousel bookings of 2026-12-20 14:00 ABT (docs/reviews/rc86-carousel-2026-12-20/measure.py, the
-functions its README's numbers come from)."""
+lane's own bench; the README beside it says which command each of its numbers comes from)."""
 import html
 import importlib.util
 from datetime import UTC, timedelta
@@ -173,7 +173,8 @@ def _plain(text):
 def test_while_its_reel_is_booked_the_notice_names_who_holds_the_slot_and_offers_no_action(six):
     """Said at booking, the loss is a forecast: the item says so, names the carousel that holds the slot and where
     the episode can still be moved, and offers neither Post anyway nor Let it expire (a Post anyway chosen on a
-    forecast named slots that did not hold: docs/reviews/rc86-carousel-2026-12-20, "Post anyway")."""
+    forecast named a slot that did not hold once its Reel's booking moved: docs/reviews/rc86-carousel-2026-12-20/
+    README.md, "Post anyway")."""
     bench, db, ids, coord = six
     (when, text, buttons, group), = bench.needs(coord)
     holder, loser = html.escape(_label(db, ids["gol_gumbaz"])), html.escape(_label(db, ids["ep6"]))

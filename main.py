@@ -6845,7 +6845,8 @@ class PipelineCoordinator:
                 _write_booking(self.db, post["id"], "waiting", detail=detail, expect=post.get("status"))
             # rc86: one that only loses its slots is said while its Reel is only booked ("plan_alert"); Post anyway
             # and Let it expire come once its Reel has posted ("slot_alert", as before): until then the plan is a
-            # forecast, and a choice made on it did not hold (docs/reviews/rc86-carousel-2026-12-20, "Post anyway")
+            # forecast, and a choice made on it does not hold when a Reel's booking then moves (measured:
+            # docs/reviews/rc86-carousel-2026-12-20/README.md, "Post anyway")
             acts = acts_offered(wait)
             flag = "spacing_alert" if wait["kind"] == "spacing" else "slot_alert" if acts else "plan_alert"
             raised = bool(detail.get(flag))

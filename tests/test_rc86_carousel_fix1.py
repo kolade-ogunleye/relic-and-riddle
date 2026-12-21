@@ -5,7 +5,7 @@ The fixtures are test_rc86_carousel_order's: the carousel bookings of 2026-12-20
 approved that afternoon (docs/reviews/rc86-carousel-2026-12-20/measure.py)."""
 import html
 import re
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pytest
 import test_qf73_topic_bank as qf73
@@ -341,3 +341,46 @@ def test_the_three_places_that_explain_the_48_hour_gap_say_the_same():
             assert claim not in text, (name, claim)
     assert "CAROUSEL_GAP_HOURS=48" in texts[".env.example"]
     assert 'os.getenv("CAROUSEL_GAP_HOURS", "48")' in texts["src/config.py"]
+
+
+# ------------------------------------------------------------------ F7. why Post anyway waits for the Reel
+
+def _chosen_on_the_forecast(bench, moved):
+    """Six bookings; the sixth carousel's booking as a Post anyway chosen while its Reel is only booked would leave
+    it (post_carousel_anyway refuses there, so the fields it writes are written here), then the real slot loop.
+    `moved`: its Reel's booking is then moved two days later. Returns (the slot the choice named, the carousel it
+    said gives its slot up, {run: the slot its carousel posted at})."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    coord = bench.coordinator(db)
+    _pass(bench, coord, M.TODAY_NOW)
+    post = bench.carousel(db, ids["ep6"])
+    assert not coord.post_carousel_anyway(post["id"]).done                 # refused on the forecast
+    outcome = bench.pv.post_anyway_outcome(db, post)
+    gives_up = [name for name, one in ids.items() if one["car"] in outcome["displaced"]]
+    db.update_scheduled_post(post["id"], "waiting", detail={
+        **post["detail"], "post_anyway": True, "priority": True, "priority_at": M.TODAY_NOW.isoformat()})
+    episodes = M.MORE
+    if moved:
+        reel = M.at("2026-12-27 18:00")
+        slot = bench.ps.reel_time(reel.astimezone(bench.ps.tz()).date())
+        db.update_scheduled_post(ids["ep6"]["reel"], "pending", due_at=slot.astimezone(UTC).isoformat())
+        episodes = [{**e, "reel": ("booked", reel)} if e["run"] == "ep6" else e for e in M.MORE]
+    posted = bench.daemon(coord, ids, episodes, M.TODAY_NOW + timedelta(minutes=1), M.at("2027-01-12 23:00"))
+    return M.abt(outcome["slot"]), gives_up, {name: M.abt(slot) for name, slot in posted.items()}
+
+
+def test_a_post_anyway_chosen_on_a_forecast_holds_only_while_the_reels_post_as_booked(bench):
+    """The measurement the code cites (docs/reviews/rc86-carousel-2026-12-20/README.md, "Post anyway"), kept as a
+    test: it describes the path the Reel-posted rule closes, and passes before and after this fix round. With every
+    Reel posting at its slot the choice holds. With the sixth Reel's booking moved two days later it does not: the
+    carousel posts at another slot than the one named, the carousel said to give its slot up posts there after all,
+    and a third carousel, never named, is left without a slot."""
+    named, gives_up, posted = _chosen_on_the_forecast(bench, moved=False)
+    assert (named, gives_up) == ("Tue 29 Dec 11:00", ["gol_gumbaz"])
+    assert posted["ep6"] == named and posted["gol_gumbaz"] is None
+    assert [posted[n] for n in ("colossi", "ep5")] == ["Wed 30 Dec 18:00", "Thu 31 Dec 11:00"]
+    named, gives_up, posted = _chosen_on_the_forecast(bench, moved=True)
+    assert (named, gives_up) == ("Tue 29 Dec 11:00", ["gol_gumbaz"])
+    assert posted["ep6"] == "Wed 30 Dec 18:00" != named                  # the slot named did not hold
+    assert posted["gol_gumbaz"] == "Tue 29 Dec 11:00"                    # said to give its slot up: it posted there
+    assert posted["colossi"] is None and posted["ep5"] == "Thu 31 Dec 11:00"   # never named: it lost its slot

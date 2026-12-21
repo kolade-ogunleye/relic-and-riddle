@@ -8440,7 +8440,16 @@ class TelegramApprovalBot:
         """rc86 A9: why the handler would refuse `command` for the topic or photo set it names (its own check,
         control.reference_refusal), asked before a job is started for it. None when it can go ahead."""
         check = getattr(command_handler, "reference_refusal", None)
-        return check(command, args) if check else None
+        try:
+            return check(command, args) if check else None
+        except Exception as e:  # noqa: BLE001 - fix round 1, R8: the check never costs the operator the answer
+            # A refusal the check raised instead of returning ("Ambiguous topic ID") is the answer itself. Anything
+            # else is the check's own failure: the command goes ahead and says what it finds, as before the check
+            words = refusal_of(e)
+            if not words:
+                log.warning("The check before /%s did not run: %s: %s", command, type(e).__name__,
+                            _MASKER.mask(str(e)))
+            return words or None
 
     def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None,
                      retry: tuple | None = None) -> None:

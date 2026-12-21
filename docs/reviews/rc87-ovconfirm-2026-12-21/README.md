@@ -288,3 +288,84 @@ with their counts. A stopped asking is said as before.
   compared by the original's and the rendition's address; no fixture has such a file.
 - Telegram delivery of the result line, production's bookings, Flickr with a key against the live service, and live
   public-domain lookups: as in the build.
+
+## Fix round 2 (second independent review of c10b0474: merge after fixes)
+
+The review closed the four findings of round 1 and found two holes in the rule of F2, both in
+`credits._confirmation_stands`. Two commits, one per fix; tests in `tests/test_rc87_ovconfirm_fix2.py`.
+
+### Fix -> tests (red on a clean c10b0474: 16 of the file's 18; the other 2 are the guard the brief asked for)
+
+| Fix | What was wrong | What changed | Tests |
+| --- | --- | --- | --- |
+| 1 | The source's statement lived only in the record's attribution fields. While a later release's changed entry was installed, any save wrote that release's values into them; when a further release put the first entry back, the rule stood on the middle release's values. | `_record_confirmation` also writes `license_verification_stated` (`credits.STATED_AT_SOURCE`); `_confirmation_stands` compares the shipped entry with what it stated at the confirmation and reads no attribution field of this host; `with_shipped_attribution` takes the standing values from the kept statement. | `test_fix1_changed_and_changed_back_reads_as_right_after_the_confirmation` (4 sequences, each without and with a save), `test_fix1_the_statement_is_written_under_its_own_key_once_and_only_when_it_differs`, `test_fix1_the_standing_values_are_read_from_the_key_never_from_the_ordinary_fields`, `test_fix1_a_record_that_does_not_keep_the_statement_reads_as_the_release_states` (4 shapes) |
+| 2 | A field the shipped entry no longer has was skipped, so a release that removed the `artist` or the `license_url` key of a confirmed photo still read this host's values, with no rights gap. | `_confirmation_stands` compares every source-stated field, a missing key as no value. | `test_fix2_a_release_that_removes_a_key_reads_as_the_release_states` (2, through `load_credits`), `test_fix2_the_merge_reads_a_removed_key_as_a_changed_entry` (4, the review's rows), `test_fix2_a_key_the_release_never_had_keeps_the_sources_statement` (2, the guard: green on c10b0474 too) |
+
+### How the statement is kept now (this replaces "How it is kept" in "The rule of F2")
+
+The rule is unchanged: the source's statement stands over the shipped entry of the same photo only while that entry,
+not itself confirmed at the source, still states an accepted licence and exactly what it stated when the photo was
+confirmed. What changed is where each side of that comparison is read from.
+
+- One writer. A confirmation whose statement differs from the record writes two keys, once:
+  `license_verification_replaced` (as in round 1: what the record stated before, in the fields the statement
+  replaced) and `license_verification_stated` (author, licence and licence link as the record reads right after the
+  confirmation). A confirmation that states the same author and licence writes neither. Neither key is an
+  attribution field, so the merge never takes it from a release, and a save writes it back as it read it.
+- One reader. `_confirmation_stands` rebuilds the shipped entry of the confirmation from the two keys (the replaced
+  value where a field was replaced, the kept statement elsewhere) and compares all three fields with today's shipped
+  entry; a key the entry had then and has no more is a change, a key it never had and still has not is none. While
+  it stands, `with_shipped_attribution` reads the three fields from the kept statement. This host's attribution
+  fields are whatever the last save left and are not read for a photo the shipped record lists.
+- No fallback. A record with `license_verification_replaced` and no kept statement (the shape round 1 wrote; no such
+  record exists anywhere) reads as the release states, as on the base.
+
+Deviation from the ruling's wording, for the lander to confirm: the ruling describes the new key as holding only the
+fields that differed. It holds all three. With only the differing fields, the fields the confirmation left as stored
+have to be compared with this host's attribution fields, which a save rewrites: for a confirmation that replaced the
+author only, a release that changes the licence and one save make the rule stand over the changed entry (the
+source's author printed with the changed licence), and the entry put back reads the release's author. Measured with
+the letter's rule patched in: wrong at both steps; with the key as built: right at both. It is the fourth sequence
+of the first test.
+
+### Measurements (fixtures; nothing asked any source)
+
+| Measure | c10b0474 | this tip |
+| --- | --- | --- |
+| Changed and changed back, a save while the middle release is installed: reads the author, licence and link it read right after the confirmation (the review's 3 sequences, real `reconfirm_held`, `load_credits`, `save_credits`) | 0 of 3 | 3 of 3 |
+| The same, reading a value neither the installed release nor the source states | 3 of 3 | 0 of 3 |
+| The same without the save | 3 of 3 | 3 of 3 |
+| While the middle release is installed: its entry, whole (the withdrawal reads "licence not accepted" and withdrawn), before and after the save | 3 of 3 | 3 of 3 |
+| Fourth sequence (the middle release changes a field the confirmation left as stored), with the save | reads the first release's author | as after the confirmation |
+| A release removes the `artist` / `license_url` key: reads as the base ("author unknown" / "no licence link"), through `load_credits` | 0 of 2 | 2 of 2 |
+| The review's rows S8 and S9 on the two confirmed entries equal to the base | 0 of 4 | 4 of 4 |
+| An entry that never had the key, and still has none, keeps the source's statement | 2 of 2 | 2 of 2 |
+| The review's 190 rows (10 host entries x 19 shipped entries) equal to the base, the confirmed entries as this tip's confirmation writes them and the hand edit copying its claim into the new key | 169 | 175 |
+| The 169 rows equal to the base at c10b0474 | | 169 still equal |
+| The 10 rows "unchanged entry, or changed in a field the source did not state" | the source's | the source's, each as at c10b0474 |
+| The same 190 rows with the host entries as round 1 wrote them (no kept statement) | 169 | 190 (no fallback) |
+| Tracked `assets/*/credits.json` (31 files; 278 photos and 185 rejections) read by base code and by this tip, no re-confirm: records that differ in any key, rights gap or credit line | | 0 of 463, as shipped and merged with themselves |
+
+The 15 rows that differ from the base are the 10 intended ones and 5 of the hand-edited entry (a hand edit that adds
+a stamp and both keys; the review's report-only case, 7 rows before). Against c10b0474 itself, 6 of the 190 rows
+read differently: the removed-key rows of the two confirmed entries and of the hand edit.
+
+### Changed assertions in existing tests
+
+- `tests/test_rc87_ovconfirm.py`, `test_r2_a_held_record_takes_what_its_source_states_and_becomes_usable`: the new
+  key joins the keys a confirmation may add, and its content is asserted (fix 1: the statement under its own key).
+- `tests/test_rc87_ovconfirm_fix1.py`, `test_f2_the_three_withdrawals_read_as_before_on_a_confirmed_entry`: the
+  hand-built confirmed entry carries the kept statement, as a confirmation writes it (fix 1: no fallback for a
+  record without it). No assertion of that test changed.
+
+### Not proven (fix round 2)
+
+- That every writer of a set's record carries a row's unknown keys through a save. The tests save through
+  `load_credits` and `save_credits` (as the review did); the same holds for `license_verification_replaced` and for
+  every review field, and no writer was read for this.
+- A confirmed photo whose shipped entry is replaced by an entry of another photo at the same source link, a host
+  copy edited by hand, and a shipped record that itself carries either key: not tried.
+- How often a release removes a key or puts an entry back (the review's likelihood: low).
+- The review's measures on the production sample were not run again by the builder: only the tracked sets.
+- The test runs of this round are in the builder's hand-back: they were made after this section was committed, on a
+  quiet tree.

@@ -530,6 +530,53 @@ def test_an_older_run_that_holds_the_topic_is_named_not_the_newest(db, topic, ol
     assert main_module._fresh_start_words(db, "refused") == words   # cd669286: "Its topic is held by this video"
 
 
+MADE = "a run of it that is being made or waits for its review"
+POSTING = "a run of it whose post is being sent or still booked (see Posting)"
+
+
+def _hold_with(db, others):
+    """Topic 01_topic in production, the refused run approved, and the other runs (id, status, booking or None)."""
+    for run_id, status, booking in others:
+        db.create_run(run_id, "01_topic")
+        db.update_run(run_id, status)
+        if booking:
+            post = db.add_scheduled_post(run_id, "reel", "2027-01-01T17:00:00+00:00", [])
+            if booking != "pending":
+                db.update_scheduled_post(post, booking)
+    db.create_run("refused", "01_topic")
+    db.update_run("refused", "approved")
+    db.record_topic_status("01_topic", "in_production", "refused")
+    return main_module._fresh_start_words(db, "refused")
+
+
+def _waits(words):
+    return (f"Its topic waits for {words}, so the queue does not offer it now; a fresh start can be made once that "
+            "is settled.")
+
+
+@pytest.mark.parametrize("others, words", [   # fd15b13b: "a run of it that is being made or waits for its review"
+    ([("other", "publishing", None)], POSTING),                 # an upload claimed: the topic stays in production
+    ([("other", "published", "pending")], POSTING),             # a follower post still booked
+    ([("other", "publish_unknown", None)], POSTING),
+    ([("made", "producing", None), ("other", "published", "pending")], f"{MADE}, and {POSTING}"),
+])
+def test_an_in_production_topic_names_each_kind_of_run_that_holds_it(db, others, words):
+    assert _hold_with(db, others) == _waits(words)
+
+
+@pytest.mark.parametrize("status", sorted(control.LIVE_RUN_STATUSES))
+def test_every_live_status_of_another_run_has_its_words(db, status):
+    assert set(main_module._HOLDER_KINDS) == control.LIVE_RUN_STATUSES   # a new live status must be named here
+    assert _hold_with(db, [("other", status, None)]) == _waits(main_module._HOLDER_KINDS[status])
+
+
+@pytest.mark.parametrize("booking", ["pending", "waiting", "blocked", "posting"])
+def test_every_booking_that_holds_a_topic_is_a_post_still_booked(db, booking):
+    assert set(main_module._HOLDING_BOOKINGS) == {*db.OPEN_BOOKING_STATUSES, "posting"} == {
+        "pending", "waiting", "blocked", "posting"}                    # a new open booking status must be named here
+    assert _hold_with(db, [("other", "published", booking)]) == _waits(POSTING)
+
+
 def test_the_harness_reads_the_tables_it_names(db):
     with sqlite3.connect(db.db_path) as conn:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(scheduled_posts)")}

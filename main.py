@@ -9332,17 +9332,33 @@ _TOPIC_WAITS_FOR = {
 # simulated run never does: it puts its topic back to queued or published)
 _HELD_BY_A_FINISHED_RUN = ("approved", "in_production", "scheduled")
 _FINISHED_HOLDING = ("approved", "scheduled")
+# fix round 6, O2: what another run that holds the topic is, by its status, in the words that name it. The keys are
+# exactly control.LIVE_RUN_STATUSES (a test walks them); a run that holds it only by a booking in
+# _HOLDING_BOOKINGS is a post being sent or still booked, whatever its own status.
+_BEING_MADE = "a run of it that is being made or waits for its review"
+_FINISHED = "a run of it that is approved or booked"
+_POSTING = "a run of it whose post is being sent or still booked (see Posting)"
+_ANOTHER = "another run of it (see Reviews and Posting)"   # a live status not in _HOLDER_KINDS: never untrue
+_HOLDER_KINDS = {"producing": _BEING_MADE, "pending": _BEING_MADE, "started": _BEING_MADE,
+                 "pending_approval": _BEING_MADE, "approved": _FINISHED, "scheduled": _FINISHED,
+                 "publishing": _POSTING, "publish_unknown": _POSTING}
+_HOLDING_BOOKINGS = ("pending", "waiting", "blocked", "posting")   # nothing has posted it yet, or it is posting now
 
 
 def _other_holders(db, run_id: str) -> list[str]:
-    """The statuses of the other runs of `run_id`'s topic that can hold it (fix round 5, O2): live
-    (control.LIVE_RUN_STATUSES) or with a booking nothing has posted yet."""
+    """What the other runs of `run_id`'s topic that hold it are (fix rounds 5-6, O2), as _HOLDER_KINDS words, one per
+    run: live (control.LIVE_RUN_STATUSES) or with a booking in _HOLDING_BOOKINGS."""
     from src.control import LIVE_RUN_STATUSES
     with db._conn() as conn:
         rows = conn.execute("SELECT o.run_id, o.status FROM runs r JOIN runs o ON o.topic_id = r.topic_id "
                             "AND o.run_id != r.run_id WHERE r.run_id = ?", (run_id,)).fetchall()
-    return [row["status"] for row in rows if row["status"] in LIVE_RUN_STATUSES
-            or db.list_scheduled_posts((*db.OPEN_BOOKING_STATUSES, "posting"), run_id=row["run_id"])]
+    kinds = []
+    for row in rows:
+        if row["status"] in LIVE_RUN_STATUSES:
+            kinds.append(_HOLDER_KINDS.get(row["status"], _ANOTHER))
+        elif db.list_scheduled_posts(_HOLDING_BOOKINGS, run_id=row["run_id"]):
+            kinds.append(_POSTING)
+    return kinds
 
 
 def _fresh_start_words(db, run_id: str) -> str:
@@ -9370,8 +9386,8 @@ def _fresh_start_words(db, run_id: str) -> str:
                 return "Its topic is held by this video, so the queue does not offer it now."
             if not others and own not in LIVE_RUN_STATUSES:   # no run of it holds it (a simulated run never does)
                 return "Open Queue to see where its topic stands."
-            if status == "in_production" and others and set(others) <= set(_FINISHED_HOLDING):
-                waits = "a run of it that is approved or booked"   # another run of it, finished
+            if status == "in_production" and others:   # each kind of run that holds it, named once
+                waits = ", and ".join(k for k in (_BEING_MADE, _FINISHED, _POSTING, _ANOTHER) if k in others)
         return (f"Its topic waits for {waits}, so the queue does not offer it now; a fresh start "
                 "can be made once that is settled.")
     return "Open Queue to see where its topic stands."

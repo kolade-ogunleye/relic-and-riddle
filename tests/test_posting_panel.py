@@ -46,8 +46,10 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     # QF-197: Next free slot carries the booking's time as shown, so a replay moves it once
     from src.posting_view import booking_revision
     due = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)["due_at"]
+    # rc86: its Stories booking has a cancel of its own (this list pinned that a healthy one had none)
+    story = next(p["id"] for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "story")
     assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
-                         f"cancelask:{reel}", "cposts:"]
+                         f"cancelask:{reel}", f"cancelask:{story}", "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")

@@ -2550,8 +2550,10 @@ class PipelineCoordinator:
                if carousels else None)
         then = (f", the carousel {html.escape(post_schedule.fmt(car))}" if car else
                 ", its carousel has no carousel slot left, so it won't post" if carousels else "")
-        return (f"⚡ <b>{html.escape(self.db.run_label(run_id))}</b> is posted; its Stories follow in "
-                f"{config.STORY_DELAY_MINUTES} minutes{then}.")
+        from src.posting_view import stories_standing   # Stories you cancelled alone do not follow, and it says so
+        stories = ("its Stories are not booked (you cancelled it)" if stories_standing(self.db, run_id) == "cancelled"
+                   else f"its Stories follow in {config.STORY_DELAY_MINUTES} minutes")
+        return f"⚡ <b>{html.escape(self.db.run_label(run_id))}</b> is posted; {stories}{then}."
 
     def _blocked_reply(self, icon: str, run_id: str, exc: Exception, verb: str = "posted") -> str:
         """A release refusal in plain words, with what can work (QF-110): trying again re-runs the same checks."""
@@ -2736,7 +2738,8 @@ class PipelineCoordinator:
     def _rebook_stories(self, run_id: str, slot: datetime) -> list[str]:
         """The Stories (and TikTok) of a blocked Reel booked again: those still booked moved with it; one cancelled
         meanwhile ("the Reel did not post") is booked again after its new slot, as _book_followers books them. Never
-        a second booking of one still booked or posted."""
+        a second booking of one still booked or posted, nor of Stories you cancelled alone
+        (posting_view.stories_standing)."""
         from src import content_ledger
         from src.release import story_frames
         run = self.db.get_run(run_id) or {}
@@ -2748,6 +2751,10 @@ class PipelineCoordinator:
         stories = [str(p) for p in story_frames(Path(run["master_video_path"]).parent)] if run.get(
             "master_video_path") else []
         if stories and "story" not in live:
+            from src.posting_view import STORIES_CANCELLED, stories_standing   # the one rule (rc86)
+            if stories_standing(self.db, run_id) == "cancelled":   # withdrawn by you alone: that stays, and is said
+                lines.append(STORIES_CANCELLED)
+                return lines
             # REL-LEDGER, as _book_followers books them (review F5): checked against the other posts, recorded booked
             try:
                 plan = (content_ledger.run_plans(run, self._ledger_platforms(), kinds=("story",)).get("story")
@@ -3461,7 +3468,9 @@ class PipelineCoordinator:
             if self.schedule_posts and POST_SCHEDULING and run.get("content_format") != "deep_dive" and not now:
                 res = self.schedule_run(run_id)
                 when = post_schedule.fmt(datetime.fromisoformat(res["scheduled_for"]))
-                return (f"🚀 <b>{label}</b> is booked for real posting: Reel at {html.escape(when)}, Stories after it, "
+                from src.posting_view import stories_standing   # cancelled alone: not promised (its receipt says so)
+                stories = "" if stories_standing(self.db, run_id) == "cancelled" else "Stories after it, "
+                return (f"🚀 <b>{label}</b> is booked for real posting: Reel at {html.escape(when)}, {stories}"
                         "the carousel in its next slot. This daemon posts it when due; you get the receipt here.")
             res = self.publish_run(run_id, dry_run=False, previous_status="published" if run.get("times_published") else "queued")
         except ValueError as e:
@@ -5739,6 +5748,12 @@ class PipelineCoordinator:
             plans = {}
         lines += self._book_tiktok(run, reel_slot)   # QF-152: before the carousel, whose hold ends this list
         stories = [str(p) for p in story_frames(run_dir)]  # hook and reveal; never a retired poll frame (QF-80)
+        from src.posting_view import STORIES_CANCELLED, stories_standing   # the one rule (rc86), as the TikTok's
+        if stories and stories_standing(self.db, run_id) == "cancelled":
+            # withdrawn by you alone: said, never booked again by Post now, a retry, Rebook or a new booking of its
+            # Reel. One cancelled with its Reel (CANCELLED_WITH_REEL) or its failed slot is booked again, as before
+            lines.append(STORIES_CANCELLED)
+            stories = []
         story_verdict = self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
         if stories and story_verdict is not None and not story_verdict.ok:
             lines.append(f"📱 Stories: not booked ({story_verdict})")

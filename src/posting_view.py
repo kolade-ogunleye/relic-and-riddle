@@ -632,8 +632,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] == "tiktok" and p["status"] == "unknown":   # its upload never answered: you say which
             buttons.append(tiktok_settle_row(p["id"]))
-        if p["kind"] == "story" and p["status"] == "pending" and post_schedule._parse(p["due_at"]) is None:
-            # held with an unreadable time (main._post_one_due): its own way out, whatever its Reel did
+        if p["kind"] == "story" and p["status"] == "pending":
+            # withdrawn alone, whatever its time (one held with an unreadable time too: main._post_one_due); the
+            # Reel stands, and it stays cancelled (stories_standing; rc86: only an unreadable time had this button)
             buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] in ("story", "carousel") and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
@@ -701,8 +702,9 @@ def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
     if run_dir is None or not run_dir.is_dir():
         return set()
     from .carousel_lazy import planned
-    # A planned carousel (QF-81) has no slides on disk until its slot draws it, yet promote_run books it
-    return ({"story"} if story_frames(run_dir) else set()) | (
+    # A planned carousel (QF-81) has no slides on disk until its slot draws it, yet promote_run books it; Stories you
+    # cancelled alone are not booked again (stories_standing, the rule main._book_followers reads), so never named
+    return ({"story"} if story_frames(run_dir) and stories_standing(db, run_id) != "cancelled" else set()) | (
         {"carousel"} if planned(run_dir) or any((run_dir / "carousel").glob("carousel_slide_*.jpg")) else set())
 
 
@@ -963,6 +965,23 @@ def tiktok_standing(db, run_id: str) -> str | None:
     if any(p["status"] != "cancelled" for p in tiktoks):
         return "live"
     if any((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in tiktoks):
+        return "cancelled"
+    return None
+
+
+STORIES_CANCELLED = "📱 Stories: not booked (you cancelled it)"   # the receipt's line, as the TikTok's
+
+
+def stories_standing(db, run_id: str) -> str | None:
+    """Why the run's Stories are not booked (again) by the paths that book a Reel's followers (main._book_followers
+    and main._rebook_stories read this one rule, as tiktok_standing): "live" while one is booked, posting, posted or
+    of unknown outcome; "cancelled" when you cancelled it alone (that stays; one cancelled with its Reel or its
+    failed slot is booked again); else None."""
+    stories = [p for p in db.list_scheduled_posts(FOLLOWER_LIVE + ("cancelled",), run_id=run_id)
+               if p["kind"] == "story"]
+    if any(p["status"] != "cancelled" for p in stories):
+        return "live"
+    if any((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in stories):
         return "cancelled"
     return None
 

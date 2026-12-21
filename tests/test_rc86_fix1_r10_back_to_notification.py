@@ -2,7 +2,7 @@
 
 A11 sent "← Notification" to the Dashboard whenever the navigator's path did not end on the screen recorded as shown.
 That is right under a job's card (the audit's case), and it also took Jobs, an action's answer drawn in place, a
-photo set's sheet and a Post now's answer to the Dashboard (the review's table: 5 of 8 scenarios). The targets now:
+photo set's sheet and a Post now's answer to the Dashboard (the review's table: 6 of 8 scenarios). The targets now:
 Jobs -> Jobs; an answer drawn in place -> the screen its own ← names; a photo set's sheet (and a keep on it) ->
 Photo sets; a Post now's answer -> the episode, never the question again; a plain screen -> itself; a job's card ->
 the Dashboard (tests/test_rc86_a11_back_from_panel_screens.py, unchanged). The taps come through the poll loop."""
@@ -60,7 +60,7 @@ def test_back_to_the_notification_puts_back(db, monkeypatch, name, taps, put_bac
     assert bot._panel_trail[mid] == path and mid not in bot._panel_note
 
 
-def test_the_table_s_five_wrong_targets_are_the_ones_that_changed():
-    """The acceptance, counted: 8 scenarios, none put back on the Dashboard (the tip: 5 of 8)."""
+def test_none_of_the_table_s_eight_scenarios_is_put_back_on_the_dashboard():
+    """The acceptance, counted: 8 scenarios, none put back on the Dashboard (the tip: 6 of 8)."""
     assert len(SCENARIOS) == 8 and not any("cdash:" in s[2] for s in SCENARIOS)
     assert [s[2] for s in SCENARIOS].count(_screen("cposts:")) == 3   # two answers over Posting, and Posting itself

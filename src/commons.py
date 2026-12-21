@@ -151,6 +151,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     return resp
 
 
+def without_query(url) -> str:
+    """A file's address without its query: its scheme, host and path. The API's imageinfo `url` ends with one
+    ("?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original"); the address of the same file
+    from another source (Openverse) has none."""
+    return str(url or "").split("?")[0]
+
+
 def file_page_ids(source_urls, max_wait: int = 20) -> dict[str, int]:
     """{source link: page id} for the Commons file pages among `source_urls` (QF-126b: a credit may name a file's
     page by its id, https://commons.wikimedia.org/?curid=<id>, MediaWiki's own address for a page). One API query
@@ -674,9 +681,12 @@ def photo_year(raw: str) -> Optional[int]:
 
 
 def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pixels: int = MIN_PIXELS,
-               min_height: int = MIN_HEIGHT, essential_titles: dict | None = None) -> Iterator[dict]:
+               min_height: int = MIN_HEIGHT, essential_titles: dict | None = None,
+               min_crop_width: int = MIN_VERTICAL_CROP) -> Iterator[dict]:
     """Relevant (title contains a keyword), openly licensed, high-enough-resolution images.
-    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview."""
+    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview.
+    `min_crop_width` is the 9:16 crop floor of a search; a caller reading the rights of a photo a set already holds
+    (museum_sources.reconfirm_openverse) passes 0 for the three size floors: its size was judged when it was fetched."""
     keywords = [normalize(k) for k in keywords]
     for page in pages:
         if keywords and not names_any(normalize(page["title"]), keywords):
@@ -707,7 +717,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
         if w <= 0 or h <= 0:
             continue
         if not essential and (w * h < min_pixels or (h < min_height and w < min_height)
-                              or vertical_crop_width(w, h) < MIN_VERTICAL_CROP):
+                              or vertical_crop_width(w, h) < min_crop_width):
             continue
 
         # The original file: Wikimedia's cached 2880-px rendition measured 32-37 dB PSNR against it at
@@ -725,7 +735,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
                 target_url = orig_url
             else:
                 w, h = tw, th
-        if not essential and vertical_crop_width(w, h) < MIN_VERTICAL_CROP:
+        if not essential and vertical_crop_width(w, h) < min_crop_width:
             continue
 
         # A CC BY file nobody can be credited for is refused here, with the reason, rather than fetched,

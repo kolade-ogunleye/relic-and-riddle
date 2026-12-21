@@ -93,8 +93,10 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
         log.warning("Fetching photos for %s timed out.", tid)
         return True
     out = str(getattr(done, "stdout", "") or "")
-    for line in out.splitlines():   # the pool fetch's museum summary (src/museum_sources.FetchSession.summary)
-        if line.strip().startswith("Museum sources for "):
+    # the pool fetch's museum summary (src/museum_sources.FetchSession.summary) and what became of the photos held
+    # for a licence never confirmed at its source (scripts/fetch_commons_images.reconfirm_held)
+    for line in out.splitlines():
+        if line.strip().startswith(("Museum sources for ", "Held photo licences for ")):
             log.info("%s", line.strip())
     if done.returncode:
         meaning = {FETCH_SHORT_EXIT: " (short of images)",

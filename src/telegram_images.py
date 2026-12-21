@@ -164,23 +164,58 @@ def fetch_hold(topic_id):
 
 
 def fetch_images(db, assets_dir, ref):
+    """(topic id, the set's photo count, what became of its photos held for a licence never confirmed at its source:
+    fetch_commons_images.reconfirm_held's outcome, None when the set held none)."""
     topic = topic_for(db, ref)
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
             raise ValueError("An image job is already running for this topic")
         topic_for(db, topic_ref(topic["id"]))
         from . import config
-        from scripts.fetch_commons_images import fetch_topic
+        from scripts.fetch_commons_images import fetch_topic, reconfirm_held
         spec = _image_queries().get(topic["id"])
         if not spec:
             raise ValueError(FETCH_HOLD)
+        licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
         count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
         try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             from .image_review import screen_unchecked
             screen_unchecked(topic, Path(assets_dir) / topic["id"])
         except Exception as e:
             log.warning("New photos of %s not screened: %s", topic["id"], e)
-        return topic["id"], count
+        return topic["id"], count, licences
+
+
+def held_licences_text(outcome) -> str:
+    """One plain line for the Fetch result about the photos that were held back because their licence had never been
+    confirmed at its source (fetch_images' third value), in the photo sheet's words ("held back for rights"); ""
+    when the set held none. Counts only: no file, no id. Confirmed: only photos that ended with no rights gap. A
+    photo nothing could be asked about is said as not checked, never as one the source did not confirm."""
+    if not outcome or not (outcome["confirmed"] or outcome["held"]):
+        return ""
+    confirmed, held = outcome["confirmed"], outcome["held"]
+    unchecked, other = outcome.get("unchecked", 0), outcome.get("other_hold", 0)
+    refused = held - unchecked - other   # asked about that very file, and not confirmed
+    its, it, them = ("its", "it", "it") if held == 1 else ("their", "they", "them")
+    if outcome.get("stopped"):
+        why = "the source could not be asked just now. Fetch again later."
+    elif refused == held:
+        why = f"the source did not confirm {its} licence."
+    elif unchecked == held:   # no key for the source, another aggregator, a file at another address
+        why = f"{it} could not be checked at {its} source."
+    elif other == held:
+        why = f"the source confirmed {its} licence, and another rights check still holds {them}."
+    else:
+        why = ", ".join(
+            ([f"{unchecked} could not be checked at {'its' if unchecked == 1 else 'their'} source"]
+             if unchecked else [])
+            + ([f"the source did not confirm the licence of {refused}"] if refused else [])
+            + ([f"another rights check still holds {other}"] if other else [])) + "."
+    if not confirmed:
+        return f"{held} photo{'s' if held != 1 else ''} stay{'s' if held == 1 else ''} held back for rights: {why}"
+    text = (f"Licence confirmed at the source for {confirmed} photo{'s' if confirmed != 1 else ''} that "
+            f"{'was' if confirmed == 1 else 'were'} held back for rights")
+    return f"{text}; {held} more stay{'s' if held == 1 else ''} held back: {why}" if held else text + "."
 
 
 def review_digest(directory, shown=None):

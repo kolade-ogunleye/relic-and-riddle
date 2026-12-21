@@ -550,7 +550,7 @@ def _topic_names(topic: Dict[str, Any]) -> List[str]:
 def _source_names(row: dict[str, Any]) -> set[str]:
     """What names a photo's source: its title, its page, and its file's address without the query."""
     return {str(v) for v in (row.get("title"), row.get("source_url"),
-                             str(row.get("download_url") or "").split("?")[0]) if v}
+                             commons.without_query(row.get("download_url"))) if v}
 
 
 def _held(topic: dict[str, Any]) -> tuple[set[str], list[dict]]:

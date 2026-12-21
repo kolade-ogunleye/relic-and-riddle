@@ -1568,6 +1568,12 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     return not _evidence_gap(rec)
 
 
+def unconfirmed_at_source(rec: Any) -> bool:
+    """An Openverse photo whose licence was never confirmed at its own source page. One predicate for the hold
+    (_evidence_gap) and for the photos whose source is asked again (museum_sources.unconfirmed)."""
+    return isinstance(rec, dict) and rec.get("provider") == "openverse" and not rec.get("license_verified_at")
+
+
 def _evidence_gap(rec: dict[str, Any]) -> str:
     """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
     licence = str(rec.get("license", "") or "")
@@ -1581,7 +1587,7 @@ def _evidence_gap(rec: dict[str, Any]) -> str:
     from .image_rights import rights_held
     if rights_held(rec):  # public domain needs a worldwide basis: stored, or read from the record's own evidence
         return "public domain not shown worldwide"
-    if rec.get("provider") == "openverse" and not rec.get("license_verified_at"):
+    if unconfirmed_at_source(rec):
         return "licence not confirmed at source"
     if rec.get("license_url") or _PUBLIC_DOMAIN.match(licence.strip()):
         return ""
@@ -1711,6 +1717,15 @@ def record_problem(data: Any) -> str:
 ATTRIBUTION_FIELDS = ("title", "artist", "author", "creator", "credit", "attribution", "license", "license_url",
                       "source", "attribution_required", "provider", "own_work")
 HASH_FIELDS = ("sha256", "source_sha256")
+# What this host read from a photo's own source page when it confirmed the licence there (license_verified_at:
+# museum_sources.reconfirm_openverse, rc87). A confirmation whose statement differs from the record keeps two things
+# beside it, written once (museum_sources._record_confirmation) and read only by _confirmation_stands: these fields
+# as the record read right after the confirmation (STATED_AT_SOURCE), and what the record stated before in the fields
+# the source's statement replaced (REPLACED_AT_SOURCE: the shipped entry's, as this host read it then). No save and
+# no release writes either: they are not attribution fields, so the merge below never takes them.
+SOURCE_STATED_FIELDS = ("artist", "license", "license_url")
+STATED_AT_SOURCE = "license_verification_stated"
+REPLACED_AT_SOURCE = "license_verification_replaced"
 
 
 def _same_photo(entry: dict[str, Any], shipped: dict[str, Any], folder: Path | None) -> bool:
@@ -1728,11 +1743,34 @@ def _same_photo(entry: dict[str, Any], shipped: dict[str, Any], folder: Path | N
     return True
 
 
+def _confirmation_stands(entry: dict[str, Any], shipped: dict[str, Any]) -> bool:
+    """Whether a photo this host confirmed at its source reads the author, licence and licence link kept at the
+    confirmation (STATED_AT_SOURCE) over the shipped entry of the same photo. The rule (rc87 review, F2): they stand
+    only while the shipped entry, not itself confirmed at the source, still states an accepted licence and exactly
+    what it stated when the photo was confirmed: REPLACED_AT_SOURCE in the fields the source's statement replaced,
+    STATED_AT_SOURCE in the others (the record's own wording, which the confirmation left as stored). Any shipped
+    entry changed since reads as it did before this host could confirm a photo: the release's attribution, whole. A
+    key the entry had then and has no more is a change; a key it never had, and still has not, is none. So a
+    release's withdrawal (no licence, a refused one, all rights reserved) and its corrections reach a confirmed
+    photo, and a confirmation that replaced nothing changes nothing here. This host's attribution fields are never
+    read for this: every save writes them as the record read under the release installed then (second review:
+    after a release that changed the entry, a save, and a release that changed it back, they are the middle
+    release's). A record that keeps no statement reads as the release states."""
+    replaced, stated = entry.get(REPLACED_AT_SOURCE), entry.get(STATED_AT_SOURCE)
+    if not (entry.get("license_verified_at") and isinstance(replaced, dict) and replaced
+            and isinstance(stated, dict) and stated) or shipped.get("license_verified_at"):
+        return False
+    if not license_allowed(str(shipped.get("license") or ""), allow_share_alike=True):
+        return False   # withdrawn (withdrawn_credit's rule), whatever the record stated then
+    return all(shipped.get(k) == replaced.get(k, stated.get(k)) for k in SOURCE_STATED_FIELDS)
+
+
 def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[str, Any]:
     """`data` (this host's copy of a pool's record) with the attribution fields of every photo the shipped record
     also lists (the same photo: _same_photo) taken from the shipped record; its source_url, file and review fields
     (reviewed, verdicts, keeps) stay this host's. Rejected photos are corrected the same way. A photo the shipped
-    record does not list, an unreadable shipped record: unchanged."""
+    record does not list, an unreadable shipped record: unchanged. A photo whose licence this host confirmed at its
+    source reads what the source stated (STATED_AT_SOURCE) only while _confirmation_stands."""
     try:
         shipped = json.loads(Path(shipped_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1756,8 +1794,10 @@ def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[s
                 candidates = by_url.get(str(entry.get("source_url") or "").strip(), [])
                 source = next((c for c in candidates if _same_photo(entry, c, folder)), None)
                 if source:
+                    stated = entry[STATED_AT_SOURCE] if _confirmation_stands(entry, source) else {}
                     entry = {**{k: v for k, v in entry.items() if k not in ATTRIBUTION_FIELDS},
-                             **{k: source[k] for k in ATTRIBUTION_FIELDS if k in source}}
+                             **{k: source[k] for k in ATTRIBUTION_FIELDS if k in source},
+                             **{k: stated[k] for k in SOURCE_STATED_FIELDS if k in stated}}
             merged.append(entry)
         out[key] = merged
     return out

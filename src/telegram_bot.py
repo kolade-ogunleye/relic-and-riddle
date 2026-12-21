@@ -7207,10 +7207,60 @@ class TelegramApprovalBot:
             self._own_username = own
         return name != own
 
+    def _refuse_stranger(self, update: dict[str, Any]) -> bool:
+        """rc86 fix round 1, R3: whether `update` is from anyone but the operator in the operator's chat, refused
+        here before anything else reads it. It leaves one denied audit row and, for a tap, the one answer "Not
+        authorized."; nothing else is answered, written or asked of Telegram. Checked first in poll_once and in
+        _process_update, so no branch ahead of the old checks is reached by a stranger: an unusable or expired
+        button, the backlog and busy answers, a command naming another bot (it asked Telegram for the bot's name), a
+        message older than the stale limit, and an /issue sent as a reply (it wrote to the operator's chat).
+        Telegram's own service lines pass (nobody sent them; they are handled as before). An update of a kind the
+        bot does not ask for (an edited message, a channel post) is acted on for no one: denied, or for the
+        operator's own written as ignored."""
+        cq = update.get('callback_query')
+        if cq:
+            if self._authorized((cq.get('from') or {}).get('id'), ((cq.get('message') or {}).get('chat') or {}).get('id')):
+                return False
+            data = str(cq.get('data') or '')
+            try:   # what the button stood for, when its record is still kept: Activity names the button they tried
+                from .telegram_state import decode
+                named = decode(self.db, data)
+            except Exception as e:  # noqa: BLE001 - the row is written with the data as it came
+                log.debug('Could not read a refused button\'s reference: %s', e)
+                named = data
+            self._audit_tap({**cq, 'data': data if str(named).startswith('expired:') else named})
+            self._answer_callback(cq['id'], 'Not authorized.')
+            return True
+        msg = update.get('message')
+        if msg:
+            sender = msg.get('from') or {}
+            if service_message(msg) or self._authorized(sender.get('id', ''), (msg.get('chat') or {}).get('id', '')):
+                return False
+            text = (msg.get('text') or '').strip()
+            if not text.startswith('/'):   # what kind of message, never its words; a photo whatever its caption says
+                self._audit_stranger(msg)
+                return True
+            try:
+                self.db.record_audit_event(
+                    user_id=str(sender.get('id', '')), chat_id=str((msg.get('chat') or {}).get('id', '')),
+                    username=str(sender.get('username', '') or sender.get('first_name', '')), event_type='command',
+                    payload=text, status='denied')
+            except Exception as ea:  # noqa: BLE001 - it is refused either way
+                log.debug('Could not record command audit: %s', ea)
+            log.warning('Ignoring command from unauthorized user %s.', sender.get('id', ''))
+            return True
+        kind, body = next(((k, v) for k, v in update.items() if isinstance(v, dict) and v), ('', {}))
+        if not kind:
+            return False
+        chat = (body.get('chat') or (body.get('message') or {}).get('chat') or {}).get('id', '')
+        own = self._authorized((body.get('from') or {}).get('id', ''), chat)
+        self._audit_stranger(body, kind=kind, status='ignored' if own else 'denied')
+        return True
+
     STRANGER_ROWS = 10        # rc86 A19: audit rows in STRANGER_WINDOW seconds for messages that are not commands
     STRANGER_WINDOW = 600.0   # from people who are not the operator, all of them together
 
-    def _audit_stranger(self, msg: dict[str, Any]) -> None:
+    def _audit_stranger(self, msg: dict[str, Any], kind: str = '', status: str = 'denied') -> None:
         """rc86 A19: a message that is not a command, from someone who is not the operator (plain text, a photo, a
         sticker), leaves one denied audit row, as their commands do: what kind of message, never its content. At
         most STRANGER_ROWS rows in STRANGER_WINDOW seconds, so a stranger cannot flood the log; the next row
@@ -7222,14 +7272,14 @@ class TelegramApprovalBot:
         if state[1] >= self.STRANGER_ROWS:
             state[2] += 1
             return
-        sender = msg.get('from', {})
-        kind = next((k for k in ('text', 'photo', 'sticker', 'document', 'video', 'audio', 'voice', 'animation')
-                     if msg.get(k)), 'message')
+        sender = msg.get('from') or {}
+        kind = kind or next((k for k in ('text', 'photo', 'sticker', 'document', 'video', 'audio', 'voice', 'animation')
+                             if msg.get(k)), 'message')
         try:
             self.db.record_audit_event(
-                user_id=str(sender.get('id', '')), chat_id=str(msg.get('chat', {}).get('id', '')),
+                user_id=str(sender.get('id', '')), chat_id=str((msg.get('chat') or {}).get('id', '')),
                 username=str(sender.get('username', '') or sender.get('first_name', '')), event_type='message',
-                payload=kind + (f' (+{state[2]} earlier not written)' if state[2] else ''), status='denied')
+                payload=kind + (f' (+{state[2]} earlier not written)' if state[2] else ''), status=status)
         except sqlite3.Error as ea:
             log.debug('Could not record the audit row: %s', ea)
             return
@@ -7311,6 +7361,8 @@ class TelegramApprovalBot:
                 cq = update.get("callback_query")
                 if clean:   # UI-01f: idle moments, the gap sweep's bound and the messages being read
                     self._note_update(update)
+                if self._refuse_stranger(update):   # rc86 fix round 1, R3: before anything is answered or read
+                    continue
                 if cq:
                     cq["data"] = decode(self.db, cq.get("data", ""))
                     unusable = unusable_callback(cq["data"])
@@ -7423,6 +7475,8 @@ class TelegramApprovalBot:
                                           "after a wait")
 
     def _process_update(self, update, command_handler):
+        if self._refuse_stranger(update):   # rc86 fix round 1, R3: for every caller, before anything else
+            return
         if not update.get('callback_query') and service_message(update.get('message')):
             # Telegram's own line (auto-delete timer changed, a member or title change): nothing to answer, nothing
             # to say was not acted on (rc84 item 8)

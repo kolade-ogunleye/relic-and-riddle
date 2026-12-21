@@ -59,22 +59,27 @@ def test_the_setting_is_read_as_a_subset_of_the_carousel_days(raw, carousel, day
 
 
 def _import_config(**env):
-    """src.config imported by a fresh process with these settings: (FACEBOOK_CAROUSEL_DAYS, its log lines)."""
+    """src.config imported by a fresh process with these settings: (FACEBOOK_CAROUSEL_DAYS, the lines it logged
+    while it was read, the line it keeps for the daemon's start)."""
     code = ("import json, logging, sys; logging.basicConfig(stream=sys.stderr, format='LOG %(message)s'); "
-            "from src import config; print(json.dumps(config.FACEBOOK_CAROUSEL_DAYS))")
+            "from src import config; "
+            "print(json.dumps([config.FACEBOOK_CAROUSEL_DAYS, config.facebook_carousel_days_note]))")
     clean = {k: v for k, v in os.environ.items() if k not in ("CAROUSEL_DAYS", "FACEBOOK_CAROUSEL_DAYS")}
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**clean, **env}, capture_output=True,
                           text=True, timeout=120, check=True)
-    return json.loads(done.stdout.strip().splitlines()[-1]), [
-        line for line in done.stderr.splitlines() if line.startswith("LOG ") and "FACEBOOK_CAROUSEL_DAYS" in line]
+    days, note = json.loads(done.stdout.strip().splitlines()[-1])
+    return days, [line for line in done.stderr.splitlines()
+                  if line.startswith("LOG ") and "FACEBOOK_CAROUSEL_DAYS" in line], note
 
 
 def test_at_start_an_unset_setting_changes_nothing_and_a_day_outside_is_said_once():
-    assert _import_config() == (None, [])                     # the default: an install changes nothing
-    days, said = _import_config(CAROUSEL_DAYS="tue,wed,thu", FACEBOOK_CAROUSEL_DAYS="mon,tue,thu")
-    assert days == ["tue", "thu"] and len(said) == 1 and "names mon, which CAROUSEL_DAYS does not" in said[0]
-    days, said = _import_config(CAROUSEL_DAYS="tue,wed,thu", FACEBOOK_CAROUSEL_DAYS="tue,thx")
-    assert days is None and len(said) == 1 and "not a weekday" in said[0]
+    """Nothing is logged while the settings are read (the log's file does not exist yet): what was set aside is
+    kept, one line, and the daemon says it once logging is set up (tests/test_rc86_carousel_fix2.py)."""
+    assert _import_config() == (None, [], "")                 # the default: an install changes nothing
+    days, said, note = _import_config(CAROUSEL_DAYS="tue,wed,thu", FACEBOOK_CAROUSEL_DAYS="mon,tue,thu")
+    assert days == ["tue", "thu"] and said == [] and "names mon, which CAROUSEL_DAYS does not" in note
+    days, said, note = _import_config(CAROUSEL_DAYS="tue,wed,thu", FACEBOOK_CAROUSEL_DAYS="tue,thx")
+    assert days is None and said == [] and "not a weekday" in note and note.count("\n") == 0
 
 
 @pytest.mark.parametrize("carousel, facebook, both, alone", [

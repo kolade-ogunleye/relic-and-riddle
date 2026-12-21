@@ -242,6 +242,18 @@ def carousel_reach(post: dict[str, Any] | None = None, slot: datetime | None = N
     return INSTAGRAM_ONLY if sent and "facebook" not in sent else ""
 
 
+def facebook_days_line() -> str:
+    """Status's one line while FACEBOOK_CAROUSEL_DAYS narrows Facebook (some carousel day is Instagram only, by
+    post_schedule.carousel_platforms): the days a carousel also goes to Facebook, or that there is none. "" while
+    the setting is unset or names every carousel day: Status is then as it was."""
+    reach = {day: post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS}
+    if not any(sent and "facebook" not in sent for sent in reach.values()):
+        return ""
+    days = [day.capitalize() for day, sent in reach.items() if "facebook" in sent]
+    return ((f"Carousels on Facebook: {', '.join(days)}" if days else "Carousels go to Facebook on no day")
+            + " (FACEBOOK_CAROUSEL_DAYS)")
+
+
 def _reach(post: dict[str, Any] | None = None, slot: datetime | None = None, sep: str = " · ") -> str:
     """carousel_reach as a line or sentence adds it: after `sep`, or nothing."""
     reach = carousel_reach(post, slot)

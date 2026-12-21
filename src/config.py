@@ -566,10 +566,11 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[list[str] | None, str]:
-    """(FACEBOOK_CAROUSEL_DAYS, a line for the log or "") from its raw value. None means every CAROUSEL_DAYS day:
-    the setting is unset or empty, or names something that is not a weekday (the whole value is then set aside and
-    said, so a typo never moves a Facebook post). A weekday that is not in `carousel_days` has no carousel slot: it
-    is left out and said. An empty list (no named day is a carousel day) sends no carousel to Facebook."""
+    """(FACEBOOK_CAROUSEL_DAYS, what was set aside and why: one line, or "") from its raw value. None means every
+    CAROUSEL_DAYS day: the setting is unset or empty, or names something that is not a weekday (the whole value is
+    then set aside and said, so a typo never moves a Facebook post). A weekday that is not in `carousel_days` has
+    no carousel slot: it is left out and said. An empty list (no named day is a carousel day) sends no carousel to
+    Facebook. Nothing is logged here: the line is data, said once at start (post_schedule.log_carousel_days)."""
     names = [d.strip().lower()[:3] for d in (raw or "").split(",") if d.strip()]
     if not names:
         return None, ""
@@ -589,12 +590,10 @@ def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[l
 # The carousel days on which the carousel also goes to Facebook; on the other CAROUSEL_DAYS days it posts to
 # Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. Facebook
 # text posts and photo cards (below) keep off these days only, so with carousels on all seven days they still have
-# days of their own.
-FACEBOOK_CAROUSEL_DAYS, _facebook_days_note = facebook_carousel_days(os.getenv("FACEBOOK_CAROUSEL_DAYS"),
-                                                                     CAROUSEL_DAYS)
-if _facebook_days_note:
-    import logging as _logging
-    _logging.getLogger(__name__).warning(_facebook_days_note)
+# days of their own. What the value's reading set aside, and why, is kept beside it ("" when nothing): the settings
+# are read before the log's file exists, so the daemon says it after it has set logging up, once per start.
+FACEBOOK_CAROUSEL_DAYS, facebook_carousel_days_note = facebook_carousel_days(os.getenv("FACEBOOK_CAROUSEL_DAYS"),
+                                                                             CAROUSEL_DAYS)
 # A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
 # 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
 # hasn't posted, after the Reel's slot), but never before its first carousel slot CAROUSEL_GAP_HOURS after the Reel:

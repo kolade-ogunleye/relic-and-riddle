@@ -10368,6 +10368,7 @@ def main(argv=None) -> int:
         from src.local_time import log_zone
 
         log_zone()   # the effective operator zone and its label, once per start
+        post_schedule.log_carousel_days()   # what FACEBOOK_CAROUSEL_DAYS' reading set aside, if anything
         hour, minute = (int(x) for x in args.time.split(":"))
         hb_hour, hb_minute = (int(x) for x in HEARTBEAT_TIME.split(":"))
         coordinator = PipelineCoordinator(schedule_posts=True)

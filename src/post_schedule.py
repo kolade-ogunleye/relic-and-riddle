@@ -12,12 +12,14 @@ When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
 All times are timezone-aware; the database stores them in UTC.
 """
 
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, Iterable, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from . import config
 
+log = logging.getLogger(__name__)
 LEAD = timedelta(minutes=10)  # don't book a slot that starts within minutes of approval
 WEEKDAYS = config.WEEKDAYS
 CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel request (publisher.publish_photos)
@@ -88,6 +90,14 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     if facebook is None or name in facebook:
         return CAROUSEL_PLATFORMS
     return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
+
+
+def log_carousel_days() -> None:
+    """Says what the reading of FACEBOOK_CAROUSEL_DAYS set aside and why (config.facebook_carousel_days_note), once
+    per start: the daemon calls it after logging is set up, beside local_time.log_zone, so the line is in
+    pipeline.log. Nothing while the setting is unset or was read whole."""
+    if config.facebook_carousel_days_note:
+        log.warning(config.facebook_carousel_days_note)
 
 
 def next_carousel_slot(now: datetime) -> datetime:

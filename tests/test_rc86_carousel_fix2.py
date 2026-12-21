@@ -4,14 +4,20 @@ FACEBOOK_CAROUSEL_DAYS narrows the carousel days on which the carousel also goes
 and every call is as before the setting existed. The fixtures are the lane's own: the bench of
 docs/reviews/rc86-carousel-2026-12-20/measure.py and the real upload path of tests/test_rc86_carousel_platforms.py
 (the real slot loop, _post_photos, MetaPublisher and Upload-Post client; only the HTTP call is a stand-in)."""
+import ast
+import json
+import os
+import subprocess
+import sys
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 
 import pytest
 import test_qf68_run_cost as qf68
 import test_rc86_carousel_order as order
 import test_rc86_carousel_platforms as plat
 
-from src import content_ledger, fact_sheet, post_schedule
+from src import config, content_ledger, control, fact_sheet, post_schedule
 
 M = order.M
 bench = order.bench
@@ -19,6 +25,8 @@ qf68_db = qf68.db                    # QF-68's own database fixture, for its slo
 WEEK = plat.WEEK
 MIDWEEK = plat.MIDWEEK
 MONDAY = date(2026, 12, 21)
+ROOT = Path(__file__).resolve().parent.parent
+SETTING = "FACEBOOK_CAROUSEL_DAYS"
 
 
 # ------------------------------------------------------------------ fix 1. unset, the poster is called as before
@@ -241,3 +249,110 @@ def test_a_stop_at_the_slot_leaves_no_facebook_row_of_a_copy_never_sent(bench, m
     assert booking["status"] == "unknown" and booking["detail"][plat.pv.SENT_TO] == ["instagram"]
     assert _carousel_rows(db, one, "facebook") == [] and len(_carousel_rows(db, one, "instagram")) == 2
     assert _unused(db, "gol_gumbaz", "facebook") == ["f1", "f2", "f3"] and _text_post(db, "gol_gumbaz").ok
+
+
+# ------------------------------------------------------------------ fix 3. the start line and Status
+
+START = """
+import contextlib, io, json, logging, sys
+from pathlib import Path
+seen = io.StringIO()
+with contextlib.redirect_stderr(seen):
+    import main                          # as the daemon: src.config is read here, before logging is set up
+    from src import config, ops, post_schedule
+    at_import = seen.getvalue()
+    config.LOG_DIR = Path(sys.argv[1])
+    ops.setup_logging()
+    post_schedule.log_carousel_days()    # the daemon's start line (main.main, "daemon")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+print(json.dumps({"days": config.FACEBOOK_CAROUSEL_DAYS, "at_import": at_import, "console": seen.getvalue()}))
+"""
+
+
+def _daemon_start(tmp_path, carousel="tue,wed,thu", facebook=None):
+    """A fresh process started as the daemon starts, with these settings: (FACEBOOK_CAROUSEL_DAYS as read, the
+    lines naming it at import, in pipeline.log and on the console)."""
+    logs = tmp_path / f"logs-{len(list(tmp_path.iterdir()))}"
+    clean = {k: v for k, v in os.environ.items() if k not in ("CAROUSEL_DAYS", SETTING)}
+    env = {**clean, "CAROUSEL_DAYS": carousel, **({SETTING: facebook} if facebook is not None else {})}
+    done = subprocess.run([sys.executable, "-c", START, str(logs)], cwd=ROOT, env=env, capture_output=True,
+                          text=True, timeout=300, check=True)
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+
+    def naming(text):
+        return [line for line in text.splitlines() if SETTING in line]
+    return out["days"], naming(out["at_import"]), naming(
+        (logs / "pipeline.log").read_text(encoding="utf-8")), naming(out["console"])
+
+
+@pytest.mark.parametrize("facebook, days, says", [
+    ("fri", [], "names fri, which CAROUSEL_DAYS does not"),
+    ("mon,tue", ["tue"], "names mon, which CAROUSEL_DAYS does not"),
+    ("tue,someday", None, "the setting is not used"),
+])
+def test_what_the_setting_set_aside_is_one_line_of_the_pipeline_log_at_start(tmp_path, facebook, days, says):
+    """The operator reads pipeline.log, and the log's file exists only once the daemon has set logging up: the
+    line is said then, once, and nothing is logged while the settings are read."""
+    got, at_import, logged, console = _daemon_start(tmp_path, facebook=facebook)
+    assert got == days and at_import == []
+    assert len(logged) == 1 and says in logged[0] and "WARNING" in logged[0]
+    assert len(console) == 1                                  # the console's copy of the same line, no second one
+
+
+@pytest.mark.parametrize("facebook", [None, " Tuesday , THU,tue "])
+def test_a_setting_read_whole_or_unset_adds_no_line_at_start(tmp_path, facebook):
+    got, at_import, logged, console = _daemon_start(tmp_path, facebook=facebook)
+    assert got == (["tue", "thu"] if facebook else None) and at_import == logged == console == []
+
+
+def test_the_daemon_says_the_start_line_beside_its_other_start_lines():
+    """main.main's daemon branch calls post_schedule.log_carousel_days right after local_time.log_zone (the
+    other once-per-start line), and nothing else in the application does."""
+    tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+    entry = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    daemon = next(n for n in ast.walk(entry) if isinstance(n, ast.If) and ast.unparse(n.test)
+                  == "args.command == 'daemon'")
+    said = [ast.unparse(n.value) for n in daemon.body if isinstance(n, ast.Expr)]
+    assert said[said.index("log_zone()") + 1] == "post_schedule.log_carousel_days()"
+    calls = {path.name: path.read_text(encoding="utf-8").count(".log_carousel_days()")
+             for path in [ROOT / "main.py", *sorted((ROOT / "src").glob("*.py"))]}
+    assert {name: n for name, n in calls.items() if n} == {"main.py": 1}
+    read = (ROOT / "src" / "config.py").read_text(encoding="utf-8").split(
+        "def facebook_carousel_days")[1].split("CAROUSEL_GAP_HOURS")[0]
+    assert "getLogger" not in read and ".warning(" not in read   # the settings' reading logs nothing itself
+
+
+def _status(bench, monkeypatch, carousel, facebook, booked=()):
+    plat._days(monkeypatch, carousel, facebook)
+    db, _ = bench.build("status", list(booked), M.TODAY_NOW)
+    return control.status_text(db, None).splitlines()
+
+
+@pytest.mark.parametrize("carousel, facebook, line", [
+    (WEEK, MIDWEEK, "• Carousels on Facebook: Tue, Wed, Thu (FACEBOOK_CAROUSEL_DAYS)"),
+    (MIDWEEK, ["tue"], "• Carousels on Facebook: Tue (FACEBOOK_CAROUSEL_DAYS)"),
+    (MIDWEEK, [], "• Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)"),
+    (WEEK, [], "• Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)"),
+])
+def test_status_names_the_facebook_carousel_days_in_one_line_while_the_setting_narrows(bench, monkeypatch, carousel,
+                                                                                    facebook, line):
+    """One line, in Production, whenever some carousel day is Instagram only; every other line of Status is the
+    line it is with the setting unset."""
+    unset = _status(bench, monkeypatch, carousel, None)
+    narrowed = _status(bench, monkeypatch, carousel, facebook)
+    assert [x for x in narrowed if x not in unset] == [line] and len(narrowed) == len(unset) + 1
+    assert [x for x in narrowed if x != line] == unset
+    assert narrowed.index(line) < narrowed.index("<b>Recent runs</b>") and line.count(" · ") <= 3
+    assert [x for x in narrowed if "Carousels" in x and "Facebook" in x] == [line]
+
+
+@pytest.mark.parametrize("carousel, facebook", [(WEEK, None), (MIDWEEK, None), (MIDWEEK, list(MIDWEEK)),
+                                                (WEEK, list(WEEK)), (MIDWEEK, ["thu", "tue", "wed"])])
+def test_status_is_unchanged_while_the_setting_is_unset_or_names_every_carousel_day(bench, monkeypatch, carousel,
+                                                                                   facebook):
+    """With the four bookings on it: no line names the setting or the Facebook carousel days."""
+    unset = _status(bench, monkeypatch, carousel, None, booked=M.TODAY)
+    same = _status(bench, monkeypatch, carousel, facebook, booked=M.TODAY)
+    assert same == unset and not [x for x in same if SETTING in x or "Carousels on Facebook" in x
+                                  or "Carousels go to Facebook" in x]

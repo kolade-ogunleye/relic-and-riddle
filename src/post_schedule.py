@@ -5,20 +5,24 @@ When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
 
   Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00)
   Stories    STORY_DELAY_MINUTES after that day's Reel (it points viewers to the Reel)
-  Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together
+  Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together; to Instagram
+             and, on FACEBOOK_CAROUSEL_DAYS (unset: every carousel day), Facebook (carousel_platforms)
   TikTok     TIKTOK_OFFSET_MINUTES after that day's Reel (its cross-post, QF-152), on the Reel's day
 
 All times are timezone-aware; the database stores them in UTC.
 """
 
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, Iterable, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from . import config
 
+log = logging.getLogger(__name__)
 LEAD = timedelta(minutes=10)  # don't book a slot that starts within minutes of approval
-WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+WEEKDAYS = config.WEEKDAYS
+CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel request (publisher.publish_photos)
 
 
 def tz() -> ZoneInfo:
@@ -67,6 +71,33 @@ def carousel_time(day: date) -> Optional[datetime]:
         return None
     times = _times()
     return datetime.combine(day, times[(day.toordinal() + 1) % len(times)], tz())
+
+
+def carousel_platforms(day: date | str) -> tuple[str, ...]:
+    """The platforms a carousel posted on `day` goes to: the one answer for the slot loop (read at the slot), every
+    screen, receipt and notice before it, and the Facebook text posts and photo cards, which keep off the days a
+    carousel goes to Facebook. `day`: a date, a moment (its day in POST_TIMEZONE) or a weekday's name ("tue").
+    () on a day that is not in CAROUSEL_DAYS; Instagram alone on a carousel day that is not in
+    FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset. Read from
+    the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
+    to every carousel still waiting, and nothing is booked again or moved."""
+    if isinstance(day, datetime):
+        day = day.astimezone(tz()).date()
+    name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
+    if name not in config.CAROUSEL_DAYS:
+        return ()
+    facebook = config.FACEBOOK_CAROUSEL_DAYS
+    if facebook is None or name in facebook:
+        return CAROUSEL_PLATFORMS
+    return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
+
+
+def log_carousel_days() -> None:
+    """Says what the reading of FACEBOOK_CAROUSEL_DAYS set aside and why (config.facebook_carousel_days_note), once
+    per start: the daemon calls it after logging is set up, beside local_time.log_zone, so the line is in
+    pipeline.log. Nothing while the setting is unset or was read whole."""
+    if config.facebook_carousel_days_note:
+        log.warning(config.facebook_carousel_days_note)
 
 
 def next_carousel_slot(now: datetime) -> datetime:

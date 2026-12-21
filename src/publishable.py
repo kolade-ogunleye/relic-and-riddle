@@ -28,6 +28,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .post_schedule import CAROUSEL_PLATFORMS
+
 # Envelope metadata field -> the card labels that show it, word for word. A field added to the envelope without a
 # card line is refused by check_envelope (the allowlist cannot drift from the card).
 ENVELOPE_FIELDS: dict[str, tuple[str, ...]] = {
@@ -328,7 +330,8 @@ def envelope_credit_texts(payload: dict[str, Any], topic: dict[str, Any] | None 
     return credit_texts(envelope_metadata({"title": "", "caption": "", **payload}, topic), youtube)
 
 
-CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel request (publisher.publish_photos)
+# CAROUSEL_PLATFORMS (post_schedule): every platform a carousel can go to. The review card shows and binds each
+# one's caption; which of them a carousel posted on a given day goes to is post_schedule.carousel_platforms.
 
 
 def carousel_base(payload: dict[str, Any], final: list[str]) -> str:

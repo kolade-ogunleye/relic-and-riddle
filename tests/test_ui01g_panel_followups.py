@@ -662,12 +662,13 @@ def test_a_carredraw_reply_that_does_not_say_its_outcome_keeps_the_item(db, monk
 
 # ------------------------------------------------------------------ 8. a carousel notice whose offer changed
 def _two_without_a_slot(carousel_week, frozen, tmp_path, monkeypatch):
-    """QF-73b review 2's probe: plain r2 and sensitive r0 both lose Thursday, their only slot, to the newer r5."""
+    """QF-73b review 2's probe: plain r2 and sensitive r0 both lose Thursday, their only slot, to r5, whose Reel
+    posted half an hour before theirs: its deadline is the earlier (rc86; r5 was a newer episode, which went first)."""
     from src import post_schedule
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
     db, monday = carousel_week.db, carousel_week.monday
     tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    qf73._another(db, tmp_path, "r5", "2", monday - timedelta(minutes=30))
     carousel_week.__dict__.pop("_alert", None)   # the class's own: notifications.say(telegram_bot.notify, ...)
     bot, fake = ui01a.make_bot(db, monkeypatch)
     bot.layout.ensure()
@@ -1047,10 +1048,10 @@ def test_the_check_time_stays_a_real_checks_when_telegram_refuses_the_edit(db, m
 # ------------------------------------------------------------------ 12. a carousel notice whose condition ended
 def test_a_no_slot_notice_is_withdrawn_when_the_plan_gives_the_slot_back_and_returns_if_it_is_lost_again(
         carousel_week, frozen, tmp_path, monkeypatch):
-    """Review 1, blocking 1: r0 and r2 lose Thursday to the newer r5 and say so. r5's carousel is cancelled, and the
-    plan gives r0 Thursday; its Needs-you item went on saying it has no slot, that r5 takes it, that it expires if
-    nothing is done, and offering Let it expire for a carousel about to post. It is withdrawn; a later loss raises
-    it again."""
+    """Review 1, blocking 1: r0 and r2 lose Thursday to r5 (its deadline the earlier) and say so. r5's carousel is
+    cancelled, and the plan gives r0 Thursday; its Needs-you item went on saying it has no slot, that r5 takes it,
+    that it expires if nothing is done, and offering Let it expire for a carousel about to post. It is withdrawn; a
+    later loss raises it again."""
     from src.posting_view import carousel_outlook
     db, tuesday, fake = _two_without_a_slot(carousel_week, frozen, tmp_path, monkeypatch)
     bot = carousel_week.telegram_bot
@@ -1075,8 +1076,8 @@ def test_a_no_slot_notice_is_withdrawn_when_the_plan_gives_the_slot_back_and_ret
     writes = n.revision(db)
     qf73._passes(carousel_week, frozen, later + timedelta(hours=1), 2)
     assert n.revision(db) == writes and _booking_item(db, "r0") is None         # and it stays withdrawn
-    # the slot is lost again (a newer episode's carousel takes Thursday): the notice comes back, as new
-    qf73._another(db, tmp_path, "r6", "2", tuesday + timedelta(minutes=2))
+    # the slot is lost again (a carousel with an earlier deadline takes Thursday): the notice comes back, as new
+    qf73._another(db, tmp_path, "r6", "2", carousel_week.monday - timedelta(minutes=20))
     qf73._passes(carousel_week, frozen, later + timedelta(hours=3), 1)
     again = _booking_item(db, "r0")
     assert again and again["id"] != first["id"]
@@ -1092,7 +1093,7 @@ def test_with_the_switch_off_a_slot_given_back_changes_nothing_and_nothing_new_i
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
     db, monday = carousel_week.db, carousel_week.monday
     tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    qf73._another(db, tmp_path, "r5", "2", monday - timedelta(minutes=30))   # the earlier deadline (rc86), as above
     carousel_week.alerts = []
     carousel_week._alert = lambda text, buttons=None, group=None, **kw: carousel_week.alerts.append(text)
     qf73._passes(carousel_week, frozen, tuesday, 2)
@@ -1102,7 +1103,7 @@ def test_with_the_switch_off_a_slot_given_back_changes_nothing_and_nothing_new_i
     db.update_scheduled_post(qf73._carousel(db, "r5")["id"], "cancelled")
     qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=1), 2)
     assert qf73._carousel(db, "r0")["detail"].get("slot_alert") == raised       # nothing withdrawn
-    qf73._another(db, tmp_path, "r6", "2", tuesday + timedelta(minutes=2))
+    qf73._another(db, tmp_path, "r6", "2", monday - timedelta(minutes=20))
     qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=3), 2)
     assert len(carousel_week.alerts) == 2                                       # said once, as before
     assert notes().open_items(db) == []

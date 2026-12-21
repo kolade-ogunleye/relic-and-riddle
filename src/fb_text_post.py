@@ -118,8 +118,9 @@ def _hooks(lane: Lane):
 
 # ------------------------------------------------------------------ slots
 def slot_days() -> dict[str, str]:
-    """{weekday ("mon"): format code} from FB_TEXT_POST_DAYS, without the carousel's days (one non-Reel Facebook
-    feed post a day by construction) and without an unknown day or format (logged). No day at all while
+    """{weekday ("mon"): format code} from FB_TEXT_POST_DAYS, without the days a carousel goes to Facebook
+    (post_schedule.carousel_platforms: one non-Reel Facebook feed post a day by construction; a day whose carousel
+    posts to Instagram only is free) and without an unknown day or format (logged). No day at all while
     FB_TEXT_POST_TIME cannot be read (logged): a bad time never raises in every planning pass."""
     out: dict[str, str] = {}
     if _time() is None:
@@ -133,7 +134,7 @@ def slot_days() -> dict[str, str]:
             log.warning("FB_TEXT_POST_DAYS: %r is not a weekday:format (formats %s); it is not used.", item,
                         ", ".join(FORMATS))
             continue
-        if day in config.CAROUSEL_DAYS:
+        if "facebook" in post_schedule.carousel_platforms(day):
             log.warning("FB_TEXT_POST_DAYS: %s is a carousel day, and Facebook gets one non-Reel feed post a day; "
                         "no text post is booked on it.", day)
             continue

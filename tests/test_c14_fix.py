@@ -447,13 +447,14 @@ def test_m2_back_to_queue_names_only_its_own_runs_posts_when_its_key_is_another_
 # ------------------------------------------------------------------ round 2 S-1: Post anyway names the day's feed posts
 def test_s_1_post_anyway_names_the_days_feed_post_and_a_feed_post_booked_since_refuses_yes(carousel_week, frozen,
                                                                                            monkeypatch, tmp_path):
-    """QF-73b's scenario: r2 loses Thursday 9 May to the newer r5 and is offered Post anyway, which takes Thursday.
+    """QF-73b's scenario: r2 loses Thursday 9 May to r5, whose deadline is the earlier (rc86: its Reel posted half an
+    hour before r2's; r5 was a newer episode, which went first), and is offered Post anyway, which takes Thursday.
     A photo card booked for that Thursday between the question and Yes refuses Yes; the fresh question names it."""
     from src import post_schedule
     db, monday = carousel_week.db, carousel_week.monday
     db.update_scheduled_post(qf73._carousel(db, "r0")["id"], "cancelled")
     tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
-    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    qf73._another(db, tmp_path, "r5", "2", monday - timedelta(minutes=30))
     _alerts(carousel_week)
     qf73._passes(carousel_week, frozen, tuesday, 2)
     car = qf73._carousel(db, "r2")["id"]

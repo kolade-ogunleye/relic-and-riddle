@@ -651,6 +651,87 @@ arm a disabled deployer, add `-Enable` to both installer lines.
 The deploy key is kept, so nothing changes on GitHub. A stop file that was in place before the block
 stays, and keeps the pipeline down.
 
+### Changing a setting: restart only
+
+Settings are read when the pipeline starts (`src/config.py`), so a change in production's `.env` takes effect at
+the next start. This is the restart-only form of the block above: the same read-only checks first (no release
+hold, the deployer not running, the backup not running, `Test-ContentReleaseGate` idle), then it writes
+`control\Pipeline.stop`, waits for the task to end, removes that file and starts
+`RelicAndRiddle-Production-Unattended`. No file is copied and nothing is installed. It needs approved host
+administration: the operator runs it from an elevated PowerShell on the VM. Every line is a line of the block
+above, without its installer lines (and without the one comment that names the installer); paste the whole block,
+with nothing after it. Edit production's own `.env` first (each environment keeps its own; nothing is copied from
+the workstation), then:
+
+```powershell
+# restart only
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = 'C:\ProgramData\HNSHL\ContentRuntime'
+    $stop = "$root\control\Pipeline.stop"
+    $task = 'RelicAndRiddle-Production-Unattended'
+    $app = [string](Get-Content -LiteralPath "$root\launch.json" -Raw | ConvertFrom-Json).app_root
+    # Read-only checks: nothing is stopped unless all of them pass.
+    if (Test-Path -LiteralPath "$root\control\Pipeline.hold") { throw 'A release hold is in place: the deployer is installing. Nothing was stopped.' }
+    if ((Get-ScheduledTask RelicAndRiddle-ReleaseDeployer-Unattended -ErrorAction SilentlyContinue).State -eq 'Running') { throw 'The deployer is running: try again after it. Nothing was stopped.' }
+    if ((Get-ScheduledTask RelicAndRiddle-ProductionBackup-Unattended).State -eq 'Running') { throw 'The backup is running: try again after it. Nothing was stopped.' }
+    . "$app\deployment\windows\runtime\lib\ContentReleaseHold.ps1"            # Test-ContentReleaseGate, as the launcher asks
+    $gate = Test-ContentReleaseGate -Python "$app\.venv\Scripts\python.exe" -AppRoot $app -TimeoutSeconds 60
+    if (-not $gate.Idle) { throw "Production is not idle ($($gate.Detail)). Nothing was stopped." }
+    $stoppedBefore = Test-Path -LiteralPath $stop                             # someone else's stop is left alone
+    $wasRunning = (Get-ScheduledTask $task).State -eq 'Running'              # only a running production is restarted
+    New-Item -ItemType File -Path $stop -Force | Out-Null
+    try {
+        $deadline = (Get-Date).AddMinutes(5)
+        while ((Get-ScheduledTask $task).State -eq 'Running') {
+            if ((Get-Date) -gt $deadline) { throw 'The pipeline did not stop within 5 minutes.' }
+            Start-Sleep 3
+        }
+    } finally {
+        if (-not $stoppedBefore) {
+            Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $stop) {
+                Write-Warning "The stop file is still there ($stop): production stays stopped. Remove it and start $task."
+            } elseif (-not $wasRunning) {
+                Write-Host "Production was not running before this block: it is left as it was (not started)."
+            } else {
+                try { Start-ScheduledTask -TaskName $task } catch { Write-Warning "Starting $task failed: $_" }
+                $state = 'unknown'
+                foreach ($i in 1..10) { Start-Sleep 3; $state = (Get-ScheduledTask -TaskName $task).State; if ($state -eq 'Running') { break } }
+                if ($state -eq 'Running') { Write-Host "Production: $state" }
+                else { Write-Warning "Production's task is $state, not Running, 30 s after the start: check it." }
+            }
+        } else { Write-Host 'The stop file was there before: production stays stopped.' }
+    }
+}
+```
+
+Then confirm on the bot's Dashboard that it is the production bot (`@relicandriddle_bot`) and that it shows the
+release it ran before the restart: a restart changes no version.
+
+**`FACEBOOK_CAROUSEL_DAYS` (rc86).** Carousels post on `CAROUSEL_DAYS` to Instagram and Facebook; Facebook text
+posts and photo cards keep off every day a carousel goes to Facebook, one non-Reel Facebook feed post a day. With
+`FACEBOOK_CAROUSEL_DAYS` set, a carousel whose slot is on a carousel day outside it goes to Instagram only, and
+the text posts and photo cards keep off the named days alone. Unset means every carousel day, so installing the
+release changes nothing: production's booked carousels keep their days and both platforms. Production runs
+carousels on all seven days, where the text posts and photo cards have no day left: **set
+`FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` in production's `.env`, and restart with the block above, before switching on
+`FB_TEXT_POSTS` or `FB_PHOTO_CARDS`.** The platforms are read at each carousel's slot, and Posting, Slots, Status
+and the booking receipt read the same setting before it: after the restart a carousel already waiting whose slot
+is on Mon, Fri, Sat or Sun reads "Instagram only" and posts so; no booking is made again or moved. Days go
+between commas, each as three letters or its full English name (`tue` or `Tuesday`, any case). A day named there
+that is not in `CAROUSEL_DAYS` is ignored; a value holding anything else (a typo, or another separator such as
+`tue;wed;thu`) is not used at all, and carousels then go to Facebook on every carousel day. Either is said in one
+line of `logs\pipeline.log` when the daemon starts (it names `FACEBOOK_CAROUSEL_DAYS` and what was set aside);
+nothing is logged when the value is read whole. While the setting narrows Facebook, Status shows the days in use
+in one line ("Carousels on Facebook: Tue, Wed, Thu"), so check Status after the restart. Write the days as
+three-letter names separated by commas (`tue,wed,thu`): a value that could not be read is named on Status in one
+line as written, with what happens instead (`FACEBOOK_CAROUSEL_DAYS "tue;wed;thu" not used: carousels go to
+Facebook on every carousel day`). Setting or narrowing it moves no booking. Removing or widening
+`FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel: a day that becomes a Facebook carousel day again and
+already holds a booked Facebook text post or photo card keeps that one non-Reel feed post, so the carousel planned
+for it takes its next slot (and a carousel behind it may move by a slot as well), with one "Carousel waits" notice.
+
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the
 launcher writes `ContentRuntime\logs\<Workload>\managed-stop.json` (`{"at_unix", "action": "stop" | "release

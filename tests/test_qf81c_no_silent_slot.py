@@ -29,9 +29,10 @@ def _run_dir(c, run_id):
 
 
 def _two_ready(c):
-    """An older episode r1 ready, and the newest r2, which the slot would pick first."""
-    c.make("r1", TUE - timedelta(days=3, hours=6))
-    run_dir, _ = c.make("r2", TUE - timedelta(days=3))
+    """An episode r1 ready, and r2, whose Reel posted six hours earlier: its deadline is the earlier, so the slot
+    would pick it first (rc86; until then the slot picked the newest booking, and r2's Reel was the later)."""
+    c.make("r1", TUE - timedelta(days=3))
+    run_dir, _ = c.make("r2", TUE - timedelta(days=3, hours=6))
     return run_dir
 
 
@@ -92,8 +93,11 @@ def test_redraw_is_refused_while_the_plan_is_missing(coord):
 
 
 def _drawn_booking(c, tmp_path, payload, slides=2):
-    """A carousel drawn with its run (before QF-81): its booking lists its slides. An older r1 is ready too."""
-    c.make("r1", TUE - timedelta(days=3, hours=6))
+    """A carousel drawn with its run (before QF-81): its booking lists its slides. r1 is ready too; the drawn one's
+    Reel posted six hours earlier, so its deadline is the earlier and the slot picks it first (rc86; until then the
+    slot picked the newest booking, and r1's Reel was the earlier)."""
+    c.make("r1", TUE - timedelta(days=3))
+    posted = TUE - timedelta(days=3, hours=6)
     old = tmp_path / "old"
     files = [_photo(old / "carousel" / f"carousel_slide_{n:02d}.jpg", 30 * n) for n in range(1, slides + 1)]
     (old / "m.mp4").write_bytes(b"0")
@@ -103,9 +107,9 @@ def _drawn_booking(c, tmp_path, payload, slides=2):
     c.db.create_run("old", "01_topic")
     c.db.update_run("old", "published", script_payload=dict(payload, topic_id="01_topic"),
                     master_video_path=old / "m.mp4", thumbnail_cover_path=old / "m.mp4")
-    c._book_followers("old", old, TUE - timedelta(days=3))
-    reel = c.db.add_scheduled_post("old", "reel", (TUE - timedelta(days=3)).isoformat(), [])
-    c.db.update_scheduled_post(reel, "published", detail={"posted_at": (TUE - timedelta(days=3)).isoformat()})
+    c._book_followers("old", old, posted)
+    reel = c.db.add_scheduled_post("old", "reel", posted.isoformat(), [])
+    c.db.update_scheduled_post(reel, "published", detail={"posted_at": posted.isoformat()})
     assert _carousels(c, "old")[0]["files"] == [str(f) for f in files]
     return files
 
@@ -180,7 +184,7 @@ def _no_photo_plan(run_dir, how, payload):
 
 
 @pytest.mark.parametrize("how", ["no-still", "video-entries"])
-def test_a_plan_without_a_photo_is_held_before_the_slot_and_the_older_episode_posts(coord, curated_payload, how):
+def test_a_plan_without_a_photo_is_held_before_the_slot_and_the_next_episode_posts(coord, curated_payload, how):
     """QF-81c review, round 1, blocking 1: it took the slot and was held with a Redraw that cannot help."""
     _no_photo_plan(_two_ready(coord), how, curated_payload)
     _slot(coord, TUE)
@@ -213,7 +217,7 @@ def test_a_plan_without_a_photo_costs_no_slot_over_two_slots(coord, curated_payl
     """The reviewer's two-slot probe: before, r2 took Tuesday's slot, its Redraw booked it first for Wednesday's, and
     it took that one too (two slots lost, two alerts). Now r1 posts Tuesday, the Redraw is refused, r0 posts
     Wednesday, and r2 has one alert."""
-    coord.make("r0", TUE - timedelta(days=3, hours=12))
+    coord.make("r0", TUE - timedelta(days=2, hours=12))   # its deadline the latest: third in line (rc86)
     _no_photo_plan(_two_ready(coord), "no-still", curated_payload)
     _slot(coord, TUE)
     held = _carousels(coord, "r2")[0]
@@ -287,8 +291,8 @@ def test_qf81s_photo_hold_still_takes_the_slot_and_offers_redraw(coord):
 
 
 def test_qf81bs_binding_hold_is_unchanged(coord):
-    coord.make("r1", TUE - timedelta(days=3, hours=6))
-    coord.make("r2", TUE - timedelta(days=3))
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.make("r2", TUE - timedelta(days=3, hours=6))   # the earlier deadline: picked first (rc86)
     qf81b._approve_on_card(coord, "r2")
     qf81b._substitute_photo(_run_dir(coord, "r2"))
     _slot(coord, TUE)

@@ -131,6 +131,7 @@ MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking,
 
 
 MISSED_SLOT_GRACE = timedelta(hours=3)
+EXPIRY_NOTICE = "expiry_notice"   # an expired carousel's detail: "owed" from its expiry until its Info notice is "sent"
 # A Reel's own Stories, carousel and TikTok cross-post (QF-152), cancelled with it when it does not post. A Facebook
 # text post booked from the run's facts (QF-151) is a post of its own and stands.
 REEL_FOLLOWERS = ("story", "carousel", "tiktok")
@@ -1863,11 +1864,11 @@ class PipelineCoordinator:
         finally:
             release_run(self.db, produced["run_id"])
 
-    def _alert(self, text: str, buttons: Optional[list] = None, group: Optional[str] = None, **item: Any) -> None:
+    def _alert(self, text: str, buttons: Optional[list] = None, group: Optional[str] = None, **item: Any) -> Any:
         """A notice for the operator. In the clean chat it is an item of the pinned panel: `item` names its
         section ("needs" or "info"), and where it coalesces its key, run, replace and its actions (UI-01, design
-        §10.2)."""
-        notifications.say(self.telegram_bot.notify, text, buttons=buttons, group=group or "studio", **item)
+        §10.2). Returns what the bot's notify returned: False when the notice was not sent or recorded."""
+        return notifications.say(self.telegram_bot.notify, text, buttons=buttons, group=group or "studio", **item)
 
     def _episode_action(self, run_id: str) -> list[dict[str, str]]:
         """🗓️ Posting for a notice about one episode's posts: its page on Posting (design §10.2)."""
@@ -2549,12 +2550,33 @@ class PipelineCoordinator:
         # Its carousel's slot counts from now, when the Reel really posted (post_schedule.carousel_reel): the
         # booking's confirmation named one counted from the Reel's slot (operator, 2026-11-03)
         carousels = [p for p in self.db.list_scheduled_posts(("waiting",), run_id=run_id) if p["kind"] == "carousel"]
-        car = (post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, carousels[-1])[1], now=now)
-               if carousels else None)
-        then = (f", the carousel {html.escape(post_schedule.fmt(car))}" if car else
-                ", its carousel has no carousel slot left, so it won't post" if carousels else "")
+        then = f", {html.escape(self._carousel_words(carousels[-1], now, now)[1])}" if carousels else ""
         return (f"⚡ <b>{html.escape(self.db.run_label(run_id))}</b> is posted; its Stories follow in "
                 f"{config.STORY_DELAY_MINUTES} minutes{then}.")
+
+    def _carousel_words(self, post: dict[str, Any], now: datetime, reel_slot: datetime) -> tuple[str, str]:
+        """What a reply says of a waiting carousel (rc86: the approval receipt and Post now named
+        post_schedule.first_carousel_slot, a slot the carousel plan may give to another carousel): the slot the plan
+        gives it (posting_view.carousel_receipt, the answer Posting, Slots and the slot loop share), or why it has
+        none. `reel_slot`: its Reel's slot, or `now` when the Reel has posted. Returns (what follows "🖼 Carousel" on
+        a booking's receipt, the same as a clause of a reply)."""
+        from src.posting_view import AFTER_REEL, carousel_reach, carousel_receipt
+        car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
+        first = post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, post)[1], now=reel_slot)
+        gap = f"{config.CAROUSEL_GAP_HOURS:g} h"
+        if car:
+            at = post_schedule.fmt(car)
+            only = f", {carousel_reach(slot=car)}" if carousel_reach(slot=car) else ""   # as its slot will post it
+            return (f": {at} (" + (f"its first carousel slot {gap} after the Reel)" if car == first else
+                                   "the first carousel slot free for it)") + only, f"the carousel {at}{only}")
+        if why:
+            return f" {why}", f"its carousel is {why}"
+        if first:   # nothing is held against it and no slot is named: as Posting says it
+            return f": {AFTER_REEL}", f"the carousel {AFTER_REEL}"
+        # only when booked again too late (its Reel posted days ago and its last carousel slot has passed)
+        passed = (f"last carousel slot ({config.CAROUSEL_MAX_AGE_DAYS:g} days after the Reel, or its first slot {gap} "
+                  "after it) has passed, so it won't post")
+        return f": its {passed}", f"its carousel's {passed}"
 
     def _blocked_reply(self, icon: str, run_id: str, exc: Exception, verb: str = "posted") -> str:
         """A release refusal in plain words, with what can work (QF-110): trying again re-runs the same checks."""
@@ -2865,6 +2887,27 @@ class PipelineCoordinator:
                     post.get("detail") or {}, claim={"at": datetime.now(timezone.utc).isoformat(), "retry": retry}))
             yield claimed
 
+    def _release_unsent_rows(self, post: dict[str, Any]) -> None:
+        """A carousel claimed for some of its platforms only (posting_view.SENT_TO on its booking: a slot on a day
+        that is not a Facebook carousel day) gives up the ledger rows its booking holds for the others. Their copy
+        is never sent, by this upload or by a retry, so it must not count against a later post there: a Facebook
+        text post or photo card reads the facts Facebook was shown (content_ledger.unused_facts). Rows of a
+        platform it is sent to are not touched, nor any row of a carousel sent to all, nor a published row.
+        Written at the claim, before the request, and again when an interrupted claim is settled
+        (_recover_photo_claims): no stop leaves such a row live. Never raises (logged): the post goes on."""
+        from src.posting_view import SENT_TO
+        sent = (post.get("detail") or {}).get(SENT_TO)
+        unsent = [p for p in post_schedule.CAROUSEL_PLATFORMS if p not in sent] if sent else []
+        if post.get("kind") != "carousel" or not unsent:
+            return
+        try:
+            with self.db._conn() as conn:
+                conn.execute("DELETE FROM content_ledger WHERE post_key = ? AND state = 'booked' AND platform IN "
+                             f"({','.join('?' * len(unsent))})", (f"{post['run_id']}:carousel", *unsent))
+        except Exception:   # noqa: BLE001 - as content_ledger.record_booked: a record never stops a post
+            log.exception("Content ledger: the rows of the copies carousel %s was not sent could not be released.",
+                          post["id"])
+
     def _recover_photo_claims(self) -> None:
         """A Stories or carousel booking left "posting" by a process that ended mid-upload (its lock is free) is set
         "unknown" (QF-69b): some frames or platforms may be live, so it is never sent again by itself, and you are
@@ -2886,6 +2929,7 @@ class PipelineCoordinator:
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
                                       detail=dict(detail, error=error)):
                     continue
+                self._release_unsent_rows(post)   # a claim that ended before it released them
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
@@ -5729,8 +5773,8 @@ class PipelineCoordinator:
         return {"status": "scheduled", "scheduled_for": slot.isoformat()}
 
     def _book_followers(self, run_id: str, run_dir: Path, reel_slot: datetime) -> List[str]:
-        """Books a Reel's Stories (STORY_DELAY_MINUTES after it) and its carousel (its first carousel slot 48 h
-        after the Reel, before its deadline: post_schedule.first_carousel_slot, the rule the daemon and Posting use);
+        """Books a Reel's Stories (STORY_DELAY_MINUTES after it) and its carousel (waiting for the carousel slot the
+        carousel plan gives it, from 48 h after the Reel to its deadline: the receipt names that slot, _carousel_words);
         the daemon's post_due() publishes them when due. Shared by slot booking and Post now. reel_slot is the
         Reel's slot, or now when the Reel has posted."""
         lines: List[str] = []
@@ -5780,13 +5824,8 @@ class PipelineCoordinator:
                 lines.append(f"🖼 Carousel: held, it won't post ({problem})")
                 return lines
             # The slot it will take, as the daemon will see it (it named the next carousel slot, which the 48 h gap
-            # and the 7-day expiry could rule out: operator, 2026-11-03); a newer episode's carousel goes first.
-            # None only when booked again too late (its Reel posted days ago and its last carousel slot has passed)
-            car = post_schedule.first_carousel_slot(post_schedule.carousel_reel(self.db, post)[1], now=reel_slot)
-            gap = f"{config.CAROUSEL_GAP_HOURS:g} h"
-            lines.append(f"🖼 Carousel: {post_schedule.fmt(car)} (its first carousel slot {gap} after the Reel)" if car else
-                         f"🖼 Carousel: its last carousel slot ({config.CAROUSEL_MAX_AGE_DAYS:g} days after the Reel, "
-                         f"or its first slot {gap} after it) has passed, so it won't post")
+            # and the 7-day expiry could rule out: operator, 2026-11-03)
+            lines.append("🖼 Carousel" + self._carousel_words(post, min(datetime.now(UTC), reel_slot), reel_slot)[0])
         return lines
 
     def _book_tiktok(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:
@@ -6481,7 +6520,12 @@ class PipelineCoordinator:
                         len(left), "; ".join(left)[:300])
         return base, "\n".join(comment)
 
-    def _post_photos(self, post: Dict[str, Any], run: Dict[str, Any], kind: str) -> str:
+    def _post_photos(self, post: Dict[str, Any], run: Dict[str, Any], kind: str,
+                     platforms: list[str] | None = None) -> str:
+        """Posts a due Stories or carousel booking. `platforms`: the only platforms a carousel goes to at this slot
+        (_post_carousel_if_due, on a day that is not a Facebook carousel day: Instagram); None for all, as before.
+        A narrowed carousel makes no request for the others, and its booking records the platforms it was for
+        (posting_view.SENT_TO) from its claim on, so no screen, notice or retry ever counts Facebook as owed."""
         files = [f for f in post["files"] if Path(f).exists()]
         name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
         if not files:
@@ -6560,25 +6604,38 @@ class PipelineCoordinator:
                         + html.escape(str(e)[:300]), section="needs", key=f"post-failed:{post['id']}",
                          actions=self._episode_action(post["run_id"]))
             return "failed"
+        from src.posting_view import INSTAGRAM_ONLY, SENT_TO
+        sent_to = {SENT_TO: platforms} if platforms else {}
+        if sent_to:   # on its booking from the claim on: an upload that never answers is still known as narrowed
+            post = {**post, "detail": {**(post.get("detail") or {}), **sent_to}}
         with self._photo_claim(post) as claimed:
             if not claimed:   # QF-69b: cancelled (or changed) since this pass read it: nothing uploaded, written or said
                 log.info("Booking %s (%s, %s) not posted: cancelled or changed since it was read.", post["id"], kind,
                          post["run_id"])
                 return "cancelled"
+            if sent_to:   # before the request: no stop after it can leave a row for the copy that is not sent
+                self._release_unsent_rows(post)
             res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
-                                                **({"first_comment": comment} if comment else {}))
-            _write_booking(self.db, post["id"], res["status"], detail=res, expect=PHOTO_POSTING)
+                                                **({"first_comment": comment} if comment else {}),
+                                                **({"platforms": platforms} if platforms else {}))
+            _write_booking(self.db, post["id"], res["status"], detail={**res, **sent_to} if sent_to else res,
+                           expect=PHOTO_POSTING)
         label = html.escape(self.db.run_label(post["run_id"]))
         held = "; ".join((res.get("held_platforms") or {}).values())   # QF-65a: AI media never posted unlabelled
+        # said with its outcome: it was for Instagram only, and why (nothing is said of Facebook as failed or owed)
+        only = (f" {INSTAGRAM_ONLY}: today is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS), so nothing was "
+                "sent to Facebook." if sent_to else "")
         if res["status"] == "published":
             self._close_booking_item(post)   # QF-73b: a spacing or no-slot notice it had is answered
-            _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else ""), section="info")
+            _notice(self, f"✅ {name} posted for {label}" + (f" (with the AI label; {html.escape(held[:300])})" if held else "")
+                    + ("." + only if only else ""), section="info")
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {name.lower()} posted</b> for {label} "
-                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check.", section="needs",
+                        f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; please check." + only, section="needs",
                          key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
         else:
-            _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}", section="needs",
+            _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}"
+                    + ("." + only if only else ""), section="needs",
                          key=f"post-failed:{post['id']}", actions=self._photo_failure_actions(post, res))
         return res["status"]
 
@@ -6633,7 +6690,7 @@ class PipelineCoordinator:
         waiting booking comes here (the same key carries a held carousel's notice, whose booking is "failed"). The
         earlier chat (switch off) has no item to withdraw and its notice is said once, as before: nothing changes."""
         detail = dict(post.get("detail") or {})
-        said = [k for k in ("slot_alert", "spacing_alert", "notice_offer") if k in detail]
+        said = [k for k in ("plan_alert", "slot_alert", "spacing_alert", "notice_offer") if k in detail]
         if not said or not config.TELEGRAM_CLEAN_CHAT:
             return
         try:
@@ -6738,28 +6795,78 @@ class PipelineCoordinator:
                 log.warning("Could not close the notice of booking %s: %s", post["id"], e)
 
     def _spacing_expiry(self, post: dict[str, Any], now: datetime) -> dict[str, Any] | None:
-        """The detail an expiring carousel records when the carousel plan kept it from a slot for sensitive-topic
-        spacing, or for a carousel you chose to post anyway (QF-73), else None (its detail is kept, as before)."""
+        """The detail an expiring carousel records when the carousel plan kept it from a slot, for sensitive-topic
+        spacing (QF-73) or because other carousels took every slot of its window (posting_view.expiry_reason: its true
+        reason, rc86), else None (its detail is kept, as before)."""
         detail = dict(post.get("detail") or {})
-        if detail.get("waiting_for") != "spacing" and not isinstance(detail.get("spacing_why"), dict):
+        why = detail.get("spacing_why") if isinstance(detail.get("spacing_why"), dict) else None
+        if detail.get("waiting_for") != "spacing" and why is None:
             return None
-        from src.posting_view import SPACING
-        return {**detail, "reason": SPACING, "expired_at": now.isoformat()}
+        from src.posting_view import expiry_reason
+        return {**detail, "reason": expiry_reason(why), "expired_at": now.isoformat()}
+
+    def _expire_carousel(self, post: dict[str, Any], detail: dict[str, Any] | None) -> None:
+        """rc86: a waiting carousel expires, recording `detail` (None: what its booking holds) and, in the same
+        write, that its Info notice is owed (EXPIRY_NOTICE); the notice is then sent (_say_carousel_expired). Written
+        first and said after, the notice was lost when the send failed or the process stopped in between."""
+        owed = {**(post.get("detail") or {} if detail is None else detail), EXPIRY_NOTICE: "owed"}
+        if _write_booking(self.db, post["id"], "expired", detail=owed, expect=post.get("status")):
+            self._say_carousel_expired({**post, "status": "expired", "detail": owed})
+
+    def _say_owed_expiries(self) -> None:
+        """Every pass of the posting loop: an expired carousel whose Info notice is still owed (its send failed, or
+        the process stopped between the booking's write and the send) is said now. Only a booking whose expiry
+        recorded the notice as owed: one that expired before this record existed is never announced late."""
+        for post in self.db.list_scheduled_posts(("expired",)):
+            if post["kind"] == "carousel" and (post.get("detail") or {}).get(EXPIRY_NOTICE) == "owed":
+                self._say_carousel_expired(post)
+
+    def _say_carousel_expired(self, post: dict[str, Any]) -> None:
+        """rc86: a waiting carousel that expired is said, once, as an Info item with the reason its booking stores
+        (nothing was sent: an expiry was found on Posting, days later). `post`: the expired booking, its notice
+        owed; it is recorded as sent only once the send returned success (_notice), else it stays owed and the next
+        pass sends it (_say_owed_expiries)."""
+        from src.posting_view import PLAN_REASONS, why_words
+        detail = post.get("detail") or {}
+        state, reel_at = post_schedule.carousel_reel(self.db, post)
+        if detail.get("reason") in PLAN_REASONS:
+            why = detail.get("spacing_why")
+            reason = why_words(why if isinstance(why, dict) else None, past=True)
+        else:
+            reason = ("it waited past its deadline, " + post_schedule.fmt(post_schedule.carousel_deadline(reel_at))
+                      + ("" if state == "posted" else ", and its Reel had not posted"))
+        if not _notice(self, f"🖼 <b>Carousel expired</b> for {html.escape(self.db.run_label(post['run_id']))}: "
+                             f"{html.escape(reason)}. It was not posted; its Reel and other posts are not affected.",
+                       section="info", key=f"carousel-expired:{post['id']}", run=post["run_id"], replace=True,
+                       actions=self._episode_action(post["run_id"])):
+            log.warning("The expiry notice of carousel %s was not sent: the next pass sends it.", post["id"])
+            return
+        _write_booking(self.db, post["id"], "expired", detail={**detail, EXPIRY_NOTICE: "sent"}, expect="expired")
 
     def _watch_carousel_spacing(self, now: datetime) -> None:
         """QF-73: a carousel the carousel plan leaves no slot for, because sensitive-topic spacing held it back (also
         when a spaced slot is then lost to another carousel), because another carousel you chose to post anyway takes
         its slot, because you chose to post it anyway and another choice holds the only slot, or (QF-73b) because
-        other carousels, newer ones as a rule, take every slot of its window, never expires silently. "No slot left" is decided once, by the plan itself (posting_view.carousel_outlook: the same order
-        the slot loop uses), the answer every screen shows. At every pass of the posting loop, from the moment its
-        Reel has posted (its window is then known), such a carousel raises ONE Needs-you alert, as soon as that is
-        so: why, until when, Post anyway (only when the plan would then give it a slot: that slot is named) and Let it
-        expire (what happens if you do nothing). Its booking keeps the reason, and once its deadline has passed it
-        expires recording it. Spacing that waits only for an unconfirmed publication raises no alert: it is decided
-        once that publication is known."""
+        other carousels, their deadlines earlier as a rule, take every slot of its window, never expires silently.
+        "No slot left" is decided once, by the plan itself (posting_view.carousel_outlook: the same order
+        the slot loop uses), the answer every screen shows. At every pass of the posting loop such a carousel raises
+        ONE Needs-you alert, as soon as that is so (posting_view.no_slot_told: one that only loses its slots to other
+        carousels while its Reel is only booked too, rc86; spacing from the moment its Reel has posted, when its
+        window is known): why, until when and, once its Reel has posted (posting_view.acts_offered), Post anyway
+        (only when the plan would then give it a slot: that slot is named, with the carousel that would lose it) and
+        Let it expire (what happens if you do nothing); the item said while booked is written again then. Its booking
+        keeps the reason while that is so, and once its deadline has passed it expires recording it, said once as an
+        Info item. Spacing that waits only for an unconfirmed publication raises no alert: it is decided once that
+        publication is known."""
         from src.posting_view import (
             SPACING,
+            acts_offered,
             carousel_outlook,
+            carousel_reach,
+            expiry_reason,
+            left_without,
+            no_slot_told,
+            carousel_slot_words,
             post_anyway_outcome,
             spacing_buttons,
             why_words,
@@ -6770,40 +6877,58 @@ class PipelineCoordinator:
                 continue
             outlook = outlook or carousel_outlook(self.db, now, may_post=self._may_post)
             wait = outlook["waits"].get(post["id"])
-            if not wait or wait["earliest"] or wait["state"] != "posted":
+            if not wait or not no_slot_told(wait):
                 self._withdraw_booking_notice(post)   # UI-01g: the plan gives it a slot again
+                self._forget_slot_loss(post, outlook)
                 continue
             detail = dict(post.get("detail") or {})
             record = {"spacing_why": wait["why"], "deadline": wait["deadline"].isoformat()}
             if wait["kind"] == "spacing":
                 record.update(waiting_for="spacing", spacing=wait["reason"] or detail.get("spacing") or "")
-            if now > wait["deadline"]:
-                _write_booking(self.db, post["id"], "expired", detail={
-                    **detail, **record, "reason": SPACING, "expired_at": now.isoformat()}, expect=post.get("status"))
+            # only once its Reel has posted: until then its deadline is a forecast, and the slot loop ends its wait
+            if now > wait["deadline"] and wait["state"] == "posted":
+                self._expire_carousel(post, {**detail, **record, "reason": expiry_reason(wait["why"]),
+                                             "expired_at": now.isoformat()})
                 log.info("Carousel %s of %s expired: %s.", post["id"], post["run_id"], why_words(wait["why"], past=True))
                 self._close_booking_item(post)   # QF-73b: its notice said it would expire then; it has
                 continue
             if not wait["unconfirmed"] and any(detail.get(k) != v for k, v in record.items()):
                 detail.update(record)
                 _write_booking(self.db, post["id"], "waiting", detail=detail, expect=post.get("status"))
-            flag = "spacing_alert" if wait["kind"] == "spacing" else "slot_alert"
+            # rc86: one that only loses its slots is said while its Reel is only booked ("plan_alert"); Post anyway
+            # and Let it expire come once its Reel has posted ("slot_alert", as before): until then the plan is a
+            # forecast, and a choice made on it does not hold when a Reel's booking then moves (measured:
+            # docs/reviews/rc86-carousel-2026-12-20/README.md, "Post anyway")
+            acts = acts_offered(wait)
+            flag = "spacing_alert" if wait["kind"] == "spacing" else "slot_alert" if acts else "plan_alert"
             raised = bool(detail.get(flag))
             if wait["unconfirmed"] or (raised and not self._booking_item_open(post)):
                 continue
-            outcome = ({"slot": None, "blocked_by": None} if wait["override"]
+            outcome = ({"slot": None, "blocked_by": None} if wait["override"] or not acts
                        else post_anyway_outcome(self.db, post, outlook=outlook))
             # UI-01g: what the notice says (the cause, the slot Post anyway would give it, or who holds that slot).
             # The clean chat's item is written again when that is no longer so (another carousel's Post anyway took
             # the slot it named), so an open notice never offers a slot it cannot have; an unchanged one is left.
             offer = [wait["kind"], bool(wait["lost"]), why_words(wait["why"]),
                      outcome["slot"].isoformat() if outcome["slot"] else None, outcome["blocked_by"]]
+            if outcome["slot"] and carousel_reach(slot=outcome["slot"]):
+                offer.append(carousel_slot_words(outcome["slot"]))   # the slot it names is Instagram only: said
+            lose = left_without(self.db, outcome.get("displaced", ()))
+            if wait["kind"] == "slot":   # what its notice also says (rc86): the carousel Post anyway would leave
+                # without a slot, with its deadline, or, while its Reel is only booked, its own deadline as booked
+                offer += [sorted([p["id"], until] for p, _, until in lose)] if acts else [wait["deadline"].isoformat()]
             if raised and detail.get("notice_offer") == offer:
                 continue
-            detail.setdefault(flag, now.isoformat())
-            detail["notice_offer"] = offer
-            _write_booking(self.db, post["id"], "waiting", detail=detail, expect=post.get("status"))
             label = html.escape(self.db.run_label(post["run_id"]))
             deadline = html.escape(post_schedule.fmt(wait["deadline"]))
+            if not acts:
+                self._say_no_slot(post, detail, flag, offer, now, wait, (
+                    f"⏳ <b>Carousel without a slot</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before "
+                    f"its deadline, {deadline}: {html.escape(why_words(wait['why']))}. Its Reel has not "
+                    "posted yet: this is the plan as booked, and it changes if the bookings do.\n\nPost "
+                    "anyway and Let it expire are offered here once its Reel has posted."),
+                    actions=self._episode_action(post["run_id"]))
+                continue
             if wait["kind"] == "spacing" and not wait["lost"]:
                 why = str(wait["reason"] or "it is too close to another sensitive topic's post")
                 head = (f"⏳ <b>Carousel waiting: {SPACING}</b>\n\n<b>{label}</b>\n\nIts carousel would post too close "
@@ -6813,8 +6938,16 @@ class PipelineCoordinator:
                 title = f"Carousel waiting: {SPACING}" if wait["kind"] == "spacing" else "Carousel without a slot"
                 head = (f"⏳ <b>{title}</b>\n\n<b>{label}</b>\n\nIts carousel has no slot before its deadline, "
                         f"{deadline}: {html.escape(why_words(wait['why']))}.\n\n")
-            if outcome["slot"]:
-                head += (f"▶️ Post anyway: it posts at {html.escape(post_schedule.fmt(outcome['slot']))}, after the "
+            if outcome["slot"] and wait["kind"] == "slot":   # rc86: what the button does, to which carousel, and
+                # when that one expires
+                gone = "; ".join(f"the carousel of {html.escape(label)} then has no slot before its deadline, "
+                                 f"{html.escape(until)}, and expires then unless a slot comes free"
+                                 for _, label, until in lose)
+                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
+                         "checks every carousel passes; " + (gone or "every other waiting carousel keeps a slot")
+                         + ".\n")
+            elif outcome["slot"]:
+                head += (f"▶️ Post anyway: it posts at {html.escape(carousel_slot_words(outcome['slot']))}, after the "
                          "checks every carousel passes.\n")
             elif outcome["blocked_by"]:
                 other = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == outcome["blocked_by"]),
@@ -6822,14 +6955,49 @@ class PipelineCoordinator:
                 head += ("Post anyway can't give it a slot: the carousel of "
                          f"{html.escape(self.db.run_label(other['run_id']) if other else 'another episode')}, which you "
                          "chose to post anyway, holds it.\n")
-            text = head + "⏹ Let it expire: nothing is posted. If you do nothing, it expires at its deadline."
+            text = head + (
+                "⏹ Let it expire: it expires now and is not posted; this can't be undone. If you do nothing, it keeps "
+                "waiting: it posts if a carousel slot comes free before its deadline, and expires then if none does."
+                if wait["kind"] == "slot" else
+                "⏹ Let it expire: nothing is posted. If you do nothing, it expires at its deadline.")
             # The clean chat (UI-01): one Needs-you item per carousel booking, under the key its holds use, so a later
             # notice for it (no slot, then held at its slot) replaces this one; Post anyway and Let it expire are its
             # actions and close it only when they were done (notifications.Outcome). With the switch off, say()
             # leaves the item fields out and the notice is sent exactly as before.
-            _notice(self, text, buttons=spacing_buttons(post, {"next": outcome["slot"]}), group="needs",
-                    section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
-                    due=wait["deadline"].timestamp())   # the panel opens the soonest deadline first
+            self._say_no_slot(post, detail, flag, offer, now, wait, text,
+                              buttons=spacing_buttons(post, {"next": outcome["slot"]}))
+
+    def _say_no_slot(self, post: dict[str, Any], detail: dict[str, Any], flag: str, offer: list, now: datetime,
+                     wait: dict[str, Any], text: str, *, buttons: list | None = None,
+                     actions: list | None = None) -> None:
+        """Sends a waiting carousel's Needs-you notice (_watch_carousel_spacing) and only then, when the send
+        returned success (_notice), records on its booking that it was said (`flag`) and what it offered. rc86: the
+        record was written first, so a send that failed, or a stop of the process between the two, left a booking
+        that said its notice was raised and an operator who never got it. Until it is recorded the notice is owed:
+        its booking keeps why it has no slot, and the next pass sends it. The panel opens the soonest deadline first
+        (`due`). Its caller gives the buttons of the choice, or the item's actions while there is none yet; say()
+        leaves out the one that is None."""
+        if not _notice(self, text, section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                       due=wait["deadline"].timestamp(), buttons=buttons, actions=actions):
+            log.warning("The no-slot notice of carousel %s was not sent: the next pass sends it.", post["id"])
+            return
+        detail.setdefault(flag, now.isoformat())
+        detail["notice_offer"] = offer
+        _write_booking(self.db, post["id"], "waiting", detail=detail, expect=post.get("status"))
+
+    def _forget_slot_loss(self, post: dict[str, Any], outlook: dict[str, Any]) -> None:
+        """rc86: what a waiting carousel's booking keeps of a slot it lost to other carousels ("spacing_why",
+        "deadline") is dropped once the carousel plan gives it a slot again. Said while its Reel is only booked, the
+        loss is a forecast: left on the booking, it kept Let it expire working on a carousel that has a slot, and
+        would be stored as the reason of an expiry it did not cause. Spacing's own record is left as it was."""
+        detail = dict(post.get("detail") or {})
+        why = detail.get("spacing_why")
+        if post["id"] not in outlook["plan"] or not isinstance(why, dict) or why.get("kind") != "slot":
+            return
+        for k in ("spacing_why", "deadline"):
+            detail.pop(k, None)
+        _write_booking(self.db, post["id"], "waiting", detail=detail, expect=post.get("status"))
+        post["detail"] = detail
 
     def _spaced_carousel(self, post_id: Any) -> dict[str, Any] | None:
         """The waiting carousel a QF-73 alert's button names, while the plan still keeps it from a slot, or it waited
@@ -6849,25 +7017,30 @@ class PipelineCoordinator:
         apply. When a carousel you chose to post anyway earlier holds the only slot, nothing is changed and the reply
         says so (the first choice keeps its slot). A later choice never moves an earlier one (QF-73b: posting_view._rank
         puts the earlier choice first), so the slot a reply names is the slot it posts at unless a check there holds
-        it. A carousel that only loses its slots to newer ones (QF-73b) goes ahead of them the same way.
+        it. A carousel that only loses its slots to other carousels (QF-73b) goes ahead of them the same way.
 
         The reply is a notifications.Outcome (UI-01): done only when spacing is set aside and the plan gives it a
         slot, so its item closes then and stays open, saying why, on every refusal."""
         from src.notifications import Outcome
         from src.posting_view import (
             carousel_outlook,
+            carousel_slot_words,
+            gives_up,
             post_anyway_outcome,
             sets_spacing_aside,
         )
         post = self._spaced_carousel(post_id)
-        if post is None:
-            return Outcome("🖼 That carousel is not waiting for sensitive-topic spacing any more: see Posting.",
-                           done=False)
+        if post is None:   # a button of an earlier notice: what is true of that carousel now
+            from src.posting_view import stale_choice_words
+            return Outcome(stale_choice_words(self.db, post_id), done=False)
         label = html.escape(self.db.run_label(post["run_id"]))
+        state, reel_at = post_schedule.carousel_reel(self.db, post)
+        if state != "posted":   # rc86: never offered before (posting_view.acts_offered); an old button gets this
+            return Outcome(f"🖼 The carousel of {label} waits for its Reel, which has not posted yet: Post anyway "
+                           "is offered once it has. Nothing was changed.", done=False)
         now = datetime.now(UTC)
         outlook = carousel_outlook(self.db, now)
         outcome = post_anyway_outcome(self.db, post, outlook=outlook)
-        reel_at = post_schedule.carousel_reel(self.db, post)[1]
         deadline = html.escape(post_schedule.fmt(post_schedule.carousel_deadline(reel_at)))
         waiting = {p["id"]: p for p in self.db.list_scheduled_posts(("waiting",))}
         # QF-73b: a carousel that only loses its slots to other carousels gets priority alone; spacing still applies
@@ -6893,40 +7066,50 @@ class PipelineCoordinator:
             _write_booking(self.db, post["id"], "waiting", detail={
                 **detail, "spacing_override": True, "spacing_override_at": now.isoformat(),
                 "priority": True, "priority_at": chosen_at}, expect=post.get("status"))
-        elif not spaced and not detail.get("post_anyway"):   # ahead of newer carousels; spacing keeps applying
+        elif not spaced and not detail.get("post_anyway"):   # ahead of the others; spacing keeps applying
             _write_booking(self.db, post["id"], "waiting", detail={
                 **detail, "post_anyway": True, "priority": True, "priority_at": chosen_at}, expect=post.get("status"))
         sensitive = bool((self.db.get_topic_by_id((self.db.get_run(post["run_id"]) or {}).get("topic_id"))
                           or {}).get("sensitivity"))
         first = post_schedule.first_carousel_slot(reel_at, now=now - MISSED_SLOT_GRACE)
         where = "its next carousel slot, " if slot == first else ""
-        gone = [html.escape(self.db.run_label(waiting[pid]["run_id"])) for pid in outcome["displaced"] if pid in waiting]
-        return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(post_schedule.fmt(slot))}, if its "
+        gone = gives_up(self.db, outcome["displaced"])   # each with its deadline: when it expires
+        return Outcome(f"▶️ The carousel of {label} posts at {where}{html.escape(carousel_slot_words(slot))}, if its "
                        "checks pass. " + ("Sensitive-topic spacing is set aside for this carousel only." if spaced
-                                          else "It goes ahead of newer episodes' carousels."
+                                          else "It goes ahead of the other waiting carousels."
                                           + (" Sensitive-topic spacing still applies: if another sensitive topic "
                                              "posts too close to that slot, it waits and you are told."
                                              if sensitive else ""))
-                       + (f" The carousel of {', '.join(gone)} gives up that slot and has none left before its "
-                          "deadline: you will get a notice for it." if gone else ""), done=True)
+                       + "".join(f" {html.escape(said)}, and you will get a notice for it." for said in gone),
+                       done=True)
 
     def expire_spaced_carousel(self, post_id: Any) -> str:
-        """The alert's ⏹ Let it expire (QF-73): it expires now, its booking recording why. The reply is a
+        """The alert's ⏹ Let it expire (QF-73): it expires now, its booking recording why. While its Reel is only
+        booked nothing is changed (rc86 fix round 1: the button is offered once the Reel has posted, as Post anyway
+        is, and a call before that expired a carousel on a plan that is still a forecast). The reply is a
         notifications.Outcome (UI-01): done only when it expired."""
         from src.notifications import Outcome
-        from src.posting_view import SPACING, spacing_wait
+        from src.posting_view import expiry_reason, spacing_wait
         post = self._spaced_carousel(post_id)
-        if post is None:
-            return Outcome("🖼 That carousel is not waiting for sensitive-topic spacing any more: see Posting.",
-                           done=False)
+        if post is None:   # a button of an earlier notice: what is true of that carousel now
+            from src.posting_view import stale_choice_words
+            return Outcome(stale_choice_words(self.db, post_id), done=False)
+        label = html.escape(self.db.run_label(post["run_id"]))
+        if post_schedule.carousel_reel(self.db, post)[0] != "posted":   # as Post anyway: offered once it has posted
+            return Outcome(f"🖼 The carousel of {label} waits for its Reel, which has not posted yet: Let it expire "
+                           "is offered once it has. Nothing was changed.", done=False)
         wait = spacing_wait(self.db, post) or {}
+        detail = {**(post.get("detail") or {}), **({"spacing_why": wait["why"]} if wait.get("why") else {})}
+        why = detail.get("spacing_why") if isinstance(detail.get("spacing_why"), dict) else None
+        reason = expiry_reason(why)   # rc86: its true reason (a slot lost to other carousels was stored as spacing)
         _write_booking(self.db, post["id"], "expired", detail={
-            **(post.get("detail") or {}), **({"spacing_why": wait["why"]} if wait.get("why") else {}),
-            "reason": SPACING, "by": "operator", "expired_at": datetime.now(UTC).isoformat()}, expect=post.get("status"))
-        return Outcome(f"⏹ The carousel of {html.escape(self.db.run_label(post['run_id']))} won't post: you let it "
-                       f"expire ({SPACING}). Its Reel and other posts are not affected.", done=True)
+            **detail, "reason": reason, "by": "operator", "expired_at": datetime.now(UTC).isoformat()},
+            expect=post.get("status"))
+        return Outcome(f"⏹ The carousel of {label} won't post: you let it expire ({reason}). Its Reel and other "
+                       "posts are not affected.", done=True)
 
     def _post_carousel_if_due(self, now: datetime) -> None:
+        self._say_owed_expiries()           # rc86: an expiry whose Info notice was not sent is said now
         self._watch_carousel_spacing(now)   # QF-73: a carousel spacing leaves no slot for is said, never silent
         self._expire_held_carousels(now)    # UI-01g: a held carousel past its window stops offering a Redraw
         local = now.astimezone(post_schedule.tz())
@@ -6942,18 +7125,19 @@ class PipelineCoordinator:
         for post in waiting:
             reel_at = post_schedule.carousel_reel(self.db, post)[1]
             if post_schedule.carousel_expired(slot, reel_at):  # a week-old carousel is stale next to newer Reels
-                _write_booking(self.db, post["id"], "expired", detail=self._spacing_expiry(post, now), expect=post.get("status"))
+                self._expire_carousel(post, self._spacing_expiry(post, now))
                 self._close_booking_item(post)   # QF-73b: its spacing or slot notice is answered by the expiry
         from src import carousel_lazy
         from src.posting_view import carousel_outlook
         # QF-73b: the slot posts the carousel plan's pick (posting_view.carousel_outlook, the one answer every screen,
         # notice and reply gives): priority (QF-81's redraw, QF-73's Post anyway, the earlier choice first), then the
-        # newest whose Reel has posted, in its window; a sensitive topic's carousel too close to another sensitive
-        # topic's post waits for a later slot (its reason recorded; another ready episode may take this one), unless
-        # you chose Post anyway for it. One that no longer matches the review you approved (QF-81b) can never post:
-        # it is set aside before the slot is taken, and the plan, asked again, gives the slot to the next ready
-        # episode. So can one with nothing left to post (QF-81c): its slides gone (any of them: QF-81d), or (booked
-        # undrawn) its plan missing, unreadable, corrupt or without a photo to draw; it is held with one alert.
+        # one whose deadline is earliest (rc86), its Reel posted, in its window; a sensitive topic's carousel too
+        # close to another sensitive topic's post waits for a later slot (its reason recorded; another ready episode
+        # may take this one), unless you chose Post anyway for it. One that no longer matches the review you approved
+        # (QF-81b) can never post: it is set aside before the slot is taken, and the plan, asked again, gives the slot
+        # to the next ready episode. So can one with nothing left to post (QF-81c): its slides gone (any of them:
+        # QF-81d), or (booked undrawn) its plan missing, unreadable, corrupt or without a photo to draw; it is held
+        # with one alert.
         self._say_feed_day(slot, now)   # cand14 review S5: a text post or photo card holds today's Facebook feed
         tried: set = set()
         while True:
@@ -7054,7 +7238,14 @@ class PipelineCoordinator:
                          post["id"], post["run_id"])
                 self.db.set_setting("carousel_posted_on", taken_on or "")
                 return
-            if self._post_photos(post, run, "carousel") == "cancelled":   # QF-69b: cancelled meanwhile, not posted
+            # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
+            # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
+            # only, also one booked while the day still was one; nothing is booked again or moved. On every other
+            # day the call is as it was, without the argument: a Facebook carousel day, and a day outside
+            # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
+            reach = post_schedule.carousel_platforms(slot)
+            only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
+            if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
                 self.db.set_setting("carousel_posted_on", taken_on or "")
 
     def _say_feed_day(self, slot: datetime, now: datetime) -> None:
@@ -7062,7 +7253,7 @@ class PipelineCoordinator:
         Facebook feed post a day: posting_view.carousel_outlook keeps it from that day) is told once, with the slot it
         takes instead (cand14 review S5), never left to wait in silence."""
         from src.fb_text_post import feed_post_on
-        from src.posting_view import carousel_outlook
+        from src.posting_view import carousel_outlook, carousel_slot_words
         day = slot.astimezone(post_schedule.tz()).date()
         held = feed_post_on(self.db, day)
         if not held:
@@ -7078,7 +7269,7 @@ class PipelineCoordinator:
                 continue
             self.db.set_setting(said, day.isoformat())
             nxt = ruled["plan"].get(pid)
-            then = (f"It posts at {html.escape(post_schedule.fmt(nxt))} instead." if nxt else
+            then = (f"It posts at {html.escape(carousel_slot_words(nxt))} instead." if nxt else
                     "No other carousel slot is left before its deadline, so it won't post.")
             _notice(self, f"🖼 <b>Carousel waits</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                           f"{html.escape(held)}, and the Facebook Page takes one non-Reel feed post a day. {then}",
@@ -7333,7 +7524,7 @@ class PipelineCoordinator:
         _notice(self, f"❌ <b>Carousel held</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                 f"{html.escape(why)}" + (chr(10) * 2 + html.escape(found) if found else "")
                 + chr(10) * 2 + "Nothing was posted. Redraw it once the cause is dealt with; it then posts in the "
-                  "next carousel slot, ahead of newer episodes.",
+                  "next carousel slot, ahead of the other waiting carousels.",
                 buttons=[[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredrawask:{post['id']}"}]],
                 section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
 
@@ -7361,7 +7552,7 @@ class PipelineCoordinator:
                     done=False,
                 )
             broken = self._approval_broken(post["run_id"])
-            if broken:   # QF-81b: it would only be held again at its slot, and take that slot from a newer episode
+            if broken:   # QF-81b: it would only be held again at its slot, and take that slot from another episode
                 return Outcome(
                     f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
                     f"{html.escape(broken)}. It will not post, and nothing was changed.",
@@ -7381,13 +7572,8 @@ class PipelineCoordinator:
             if not _write_booking(self.db, post["id"], "waiting", files=[], detail=again, expect=post.get("status")):
                 return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)   # changed meanwhile
             reel_at = post_schedule.carousel_reel(self.db, post)[1]
-            car = post_schedule.first_carousel_slot(reel_at, now=now)
-            # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own), when it has one
-            if car:
-                from src.posting_view import carousel_outlook
-                car = carousel_outlook(self.db, now, may_post=self._may_post)["plan"].get(post["id"]) or car
             label = html.escape(self.db.run_label(post["run_id"]))
-            if not car:
+            if not post_schedule.first_carousel_slot(reel_at, now=now):
                 # UI-01g round 3: the expiry records why, so Posting says so ("expired: ..."), not "it waited over 7
                 # days" (a carousel held at its slot can be past its window well before 7 days after its Reel)
                 _write_booking(self.db, post["id"], "expired", detail={
@@ -7399,8 +7585,15 @@ class PipelineCoordinator:
                 self._close_booking_item(post)
                 return Outcome(f"🖼 The carousel of {label} has no carousel slot left in its window, so it won't post.",
                                done=False)
+            # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own); rc86: when the
+            # plan gives it none, the reply says so and why (it named its window's first slot, which another holds)
+            from src.posting_view import AFTER_REEL, carousel_receipt, carousel_slot_words
+            car, why = carousel_receipt(self.db, post["id"], now, self._may_post)
+            if not car:
+                return Outcome(f"🔁 The carousel of {label} is drawn again and "
+                               + html.escape(f"is {why}" if why else f"posts {AFTER_REEL}") + ".", done=True)
             return Outcome(
-                f"🔁 The carousel of {label} is drawn again and posts {html.escape(post_schedule.fmt(car))}, "
+                f"🔁 The carousel of {label} is drawn again and posts {html.escape(carousel_slot_words(car))}, "
                 "if its checks pass.",
                 done=True,
             )
@@ -9325,14 +9518,17 @@ def _record_step_lengths(db, run_id: str) -> None:
         log.debug("Step lengths of %s not recorded: %s", run_id, e)
 
 
-def _notice(owner, text: str, **item: Any) -> None:
+def _notice(owner, text: str, **item: Any) -> bool:
     """A coordinator's notice with its clean-chat item fields (section, key, run, replace, actions: UI-01), through
     its _alert. A stand-in owner or _alert (tests use a namespace holding a list's append) gets what it takes.
     A Needs-you notice (section "needs") is sent in the needs group, so it rings in either layout: with the clean chat
-    off say() leaves the section out, and _alert sent it as "studio", silent (QF-71)."""
+    off say() leaves the section out, and _alert sent it as "studio", silent (QF-71).
+    Returns whether it was sent: False only when the sender said so (TelegramApprovalBot.notify never raises and
+    returns False for a send that failed or an item that was not recorded, a message id or True otherwise); a
+    stand-in that returns nothing counts as sent. A caller that owes a notice records it as said on True only."""
     if item.get("section") == "needs" and not item.get("group"):
         item["group"] = "needs"
-    notifications.say(owner._alert, text, **item)
+    return notifications.say(owner._alert, text, **item) is not False
 
 
 PREFLIGHT_MODE = "preflight-failed-mode"   # the strength of the pre-flight that raised the open "preflight" item
@@ -10182,6 +10378,7 @@ def main(argv=None) -> int:
         from src.local_time import log_zone
 
         log_zone()   # the effective operator zone and its label, once per start
+        post_schedule.log_carousel_days()   # what FACEBOOK_CAROUSEL_DAYS' reading set aside, if anything
         hour, minute = (int(x) for x in args.time.split(":"))
         hb_hour, hb_minute = (int(x) for x in HEARTBEAT_TIME.split(":"))
         coordinator = PipelineCoordinator(schedule_posts=True)

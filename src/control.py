@@ -5620,7 +5620,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 except sqlite3.IntegrityError:
                     continue
             else:
-                raise RuntimeError("Could not give the report an issue number; send it again.")
+                from .operator_jobs import Refusal   # shown as it is (fix round 1, A9)
+                raise Refusal("Could not give the report an issue number; send it again.")
             from . import improve
             klass = improve.triage_issue(db, issue_id, critique, run_id)
             with open(_config.ISSUES_DIR / f"{issue_id}.md", "x", encoding="utf-8", newline="\n") as report_file:

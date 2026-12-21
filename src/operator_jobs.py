@@ -27,10 +27,22 @@ INSTALLED_PARTS = frozenset({"site-packages", "dist-packages", ".venv", "venv"})
 NO_NETWORK = "A network request did not go through. Try again in a while."
 
 
+class Refusal(RuntimeError):
+    """rc86 fix round 1, A9: a sentence written for the operator, raised where a ValueError does not fit (a report
+    that could not be given a number, an empty queue, no research provider configured). The one type the job and
+    command layer shows by type (refusal_of), whichever file raises it: A9 showed only ValueErrors, so these
+    sentences, shown by the release before it, became "Something went wrong inside the bot". Raise it only with
+    words written for the operator, never with a library's or Python's own message: its text is shown as it is.
+    A RuntimeError, as these sites raised before, so every `except RuntimeError` still catches them."""
+
+
 def refusal_of(error: BaseException) -> str:
-    """rc86 A9: the sentence a handler refused with, written for the operator: the message of a ValueError raised by
-    a `raise` statement of this program's own code ("Unknown topic number"). "" for anything else: Python's own
-    errors (a bad unpack, int("x")), a library's, a decode error. Their text is for the log, never for a screen."""
+    """rc86 A9: the sentence a handler refused with, written for the operator: a Refusal's message, or the message
+    of a ValueError raised by a `raise` statement of this program's own code ("Unknown topic number"). "" for
+    anything else: Python's own errors (a bad unpack, int("x")), a library's, a decode error. Their text is for the
+    log, never for a screen."""
+    if isinstance(error, Refusal):
+        return str(error).strip()
     if not isinstance(error, ValueError) or isinstance(error, UnicodeError):
         return ""
     import traceback

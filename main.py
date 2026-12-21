@@ -2884,6 +2884,27 @@ class PipelineCoordinator:
                     post.get("detail") or {}, claim={"at": datetime.now(timezone.utc).isoformat(), "retry": retry}))
             yield claimed
 
+    def _release_unsent_rows(self, post: dict[str, Any]) -> None:
+        """A carousel claimed for some of its platforms only (posting_view.SENT_TO on its booking: a slot on a day
+        that is not a Facebook carousel day) gives up the ledger rows its booking holds for the others. Their copy
+        is never sent, by this upload or by a retry, so it must not count against a later post there: a Facebook
+        text post or photo card reads the facts Facebook was shown (content_ledger.unused_facts). Rows of a
+        platform it is sent to are not touched, nor any row of a carousel sent to all, nor a published row.
+        Written at the claim, before the request, and again when an interrupted claim is settled
+        (_recover_photo_claims): no stop leaves such a row live. Never raises (logged): the post goes on."""
+        from src.posting_view import SENT_TO
+        sent = (post.get("detail") or {}).get(SENT_TO)
+        unsent = [p for p in post_schedule.CAROUSEL_PLATFORMS if p not in sent] if sent else []
+        if post.get("kind") != "carousel" or not unsent:
+            return
+        try:
+            with self.db._conn() as conn:
+                conn.execute("DELETE FROM content_ledger WHERE post_key = ? AND state = 'booked' AND platform IN "
+                             f"({','.join('?' * len(unsent))})", (f"{post['run_id']}:carousel", *unsent))
+        except Exception:   # noqa: BLE001 - as content_ledger.record_booked: a record never stops a post
+            log.exception("Content ledger: the rows of the copies carousel %s was not sent could not be released.",
+                          post["id"])
+
     def _recover_photo_claims(self) -> None:
         """A Stories or carousel booking left "posting" by a process that ended mid-upload (its lock is free) is set
         "unknown" (QF-69b): some frames or platforms may be live, so it is never sent again by itself, and you are
@@ -2905,6 +2926,7 @@ class PipelineCoordinator:
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
                                       detail=dict(detail, error=error)):
                     continue
+                self._release_unsent_rows(post)   # a claim that ended before it released them
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
@@ -6582,6 +6604,8 @@ class PipelineCoordinator:
                 log.info("Booking %s (%s, %s) not posted: cancelled or changed since it was read.", post["id"], kind,
                          post["run_id"])
                 return "cancelled"
+            if sent_to:   # before the request: no stop after it can leave a row for the copy that is not sent
+                self._release_unsent_rows(post)
             res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
                                                 **({"first_comment": comment} if comment else {}),
                                                 **({"platforms": platforms} if platforms else {}))

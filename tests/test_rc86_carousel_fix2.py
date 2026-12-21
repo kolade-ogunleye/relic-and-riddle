@@ -11,7 +11,7 @@ import test_qf68_run_cost as qf68
 import test_rc86_carousel_order as order
 import test_rc86_carousel_platforms as plat
 
-from src import post_schedule
+from src import content_ledger, fact_sheet, post_schedule
 
 M = order.M
 bench = order.bench
@@ -85,3 +85,159 @@ def test_the_run_cost_slot_test_passes_on_every_weekday(qf68_db, tmp_path, monke
             return real.now(tz) + timedelta(days=ahead)
     monkeypatch.setattr(qf68, "datetime", Ahead)
     qf68.test_carousel_draws_bind_run_id(qf68_db, tmp_path, monkeypatch)
+
+
+# ------------------------------------------------------------------ fix 2. the ledger rows of a copy never sent
+
+CAPTIONS = {"gol_gumbaz": "A whisper crosses the dome and comes back seven times before it fades away.",
+            "richat": "From orbit the desert shows a bullseye forty kilometres wide that nobody dug.",
+            "voynich": "Two hundred vellum pages in an alphabet that no reader has ever managed to decode.",
+            "colossi": "Two seated kings of quartzite have watched the Nile flood plain for thirty four centuries."}
+
+
+def _sheet(topic):
+    return {"facts": [{"id": "f1", "statement": f"{topic}: the slides state this measured fact."},
+                      {"id": "f2", "statement": f"{topic}: only the Reel states this other fact."},
+                      {"id": "f3", "statement": f"{topic}: no post has stated this third fact."}]}
+
+
+def _slide_fact(topic):
+    return _sheet(topic)["facts"][0]["statement"]
+
+
+def _ledger_four(bench, monkeypatch, facebook):
+    """The lane's four bookings on production's seven carousel days, with the real upload path AND the real
+    ledger: each carousel's slides state a fact of its topic's sheet, its rows are booked with its booking as
+    main._book_followers books them (every ledger platform), and the slot's own check and record
+    (_carousel_repeat) run for real. Then the setting is set to `facebook` (a restart)."""
+    plat._days(monkeypatch, WEEK, None)
+    monkeypatch.setattr(fact_sheet, "used_sheet", lambda topic, *a, **k: _sheet(topic))
+    db, ids = bench.build("ledger", M.TODAY, M.TODAY_NOW)
+    coord = plat._live(bench, db, ids, monkeypatch)
+    del coord._carousel_repeat                                # the lane's stand-in: the real one from here on
+    coord._carousel_request = lambda run_id, payload, slides: (payload["carousel_caption"], "")   # as written
+    for name, one in ids.items():
+        run = db.get_run(one["run_id"])
+        db.update_run(one["run_id"], run["status"], script_payload={
+            **run["script_payload"], "topic_id": name, "carousel_caption": CAPTIONS[name], "final_fact_audits": [
+                {"where": "[slide] 2", "fact_ids": ["f1"]}, {"where": "[narration]", "fact_ids": ["f2"]}]})
+        plan = content_ledger.run_plans(db.get_run(one["run_id"]), coord._ledger_platforms(),
+                                        kinds=("carousel",))["carousel"]
+        assert plan.facts == [_slide_fact(name)] and set(plan.platforms) >= {"facebook", "instagram"}
+        assert content_ledger.record_booked(db, plan, one["car"]) == 2 * len(plan.platforms)   # a fact, a caption
+    plat._days(monkeypatch, WEEK, facebook)
+    return db, ids, coord
+
+
+def _carousel_rows(db, one, platform=None):
+    """The carousel's ledger rows as stored: (platform, item, hash, state, booking)."""
+    with db._conn() as conn:
+        rows = conn.execute("SELECT platform, item, item_hash, state, booking_id FROM content_ledger "
+                            "WHERE post_key = ? ORDER BY platform, item, item_hash",
+                            (one["run_id"] + ":carousel",)).fetchall()
+    return [tuple(r) for r in rows if platform in (None, r[0])]
+
+
+def _unused(db, topic, platform):
+    return [f["id"] for f in content_ledger.unused_facts(db, topic, platform, sheet=_sheet(topic))]
+
+
+def _text_post(db, topic):
+    """The gate's answer for a Facebook text post stating the fact the topic's carousel slides state."""
+    return content_ledger.check(db, content_ledger.PostPlan(
+        topic_id=topic, kind="fb_text", platforms=["facebook"], facts=[_slide_fact(topic)],
+        post_key=f"text:{topic}"))
+
+
+def _without_its_facebook_rows(db, one, topic):
+    """unused_facts for Facebook once that carousel's Facebook rows are taken out of the ledger (the review's
+    measure, partB/b5.py): what Facebook may state when the copy that was never sent does not count."""
+    with db._conn() as conn:
+        conn.execute("DELETE FROM content_ledger WHERE post_key = ? AND platform = 'facebook'",
+                     (one["run_id"] + ":carousel",))
+    return _unused(db, topic, "facebook")
+
+
+def test_an_instagram_only_carousel_leaves_facebook_free_to_state_what_it_showed(bench, monkeypatch):
+    """Gol Gumbaz (Fri) and Colossi (Sat) went to Instagram only: no ledger row says Facebook was shown their
+    slides' fact or caption, so Facebook's unused facts are what they are without those rows and a Facebook text
+    post stating the fact is not refused; Instagram's rows are published, as for any carousel. Richat (Tue) and
+    Voynich (Thu) went to both: their Facebook rows are published and do count."""
+    db, ids, coord = _ledger_four(bench, monkeypatch, MIDWEEK)
+    booked = {name: _carousel_rows(db, one) for name, one in ids.items()}
+    posted = bench.daemon(coord, ids, M.TODAY, M.TODAY_NOW, plat.END)
+    assert {n: M.abt(s) for n, s in posted.items()} == plat.PLAN and len(coord.sent) == 6
+    for name, one in ids.items():
+        rows = _carousel_rows(db, one)
+        only = name in ("gol_gumbaz", "colossi")
+        assert {r[3] for r in rows if r[0] == "instagram"} == {"published"}, name
+        assert len(_carousel_rows(db, one, "instagram")) == 2
+        if only:
+            assert _carousel_rows(db, one, "facebook") == [], name          # never sent: nothing is live for it
+            # the rows of every other platform are the booked ones, with the two sent to Instagram promoted
+            assert [r[:3] for r in rows] == [r[:3] for r in booked[name] if r[0] != "facebook"]
+        else:
+            assert [r[:3] for r in rows] == [r[:3] for r in booked[name]]   # sent to both: every row is kept
+            assert {r[3] for r in rows if r[0] == "facebook"} == {"published"}, name
+        assert _unused(db, name, "instagram") == ["f2", "f3"]
+        assert _unused(db, name, "facebook") == (["f1", "f2", "f3"] if only else ["f2", "f3"]), name
+        assert _text_post(db, name).ok is only, name
+    for name in ("gol_gumbaz", "colossi"):                    # the review's measure: equal to "rows removed"
+        was = _unused(db, name, "facebook")
+        assert _without_its_facebook_rows(db, ids[name], name) == was
+
+
+def test_unset_every_ledger_row_of_a_posted_carousel_is_as_it_always_was(bench, monkeypatch):
+    """The guard (it passes before the fix too, by design): with the setting unset both copies go out, every row
+    booked with the carousel is still there, and Facebook's and Instagram's are published."""
+    db, ids, coord = _ledger_four(bench, monkeypatch, None)
+    booked = {name: _carousel_rows(db, one) for name, one in ids.items()}
+    bench.daemon(coord, ids, M.TODAY, M.TODAY_NOW, plat.END)
+    assert len(coord.sent) == 8
+    for name, one in ids.items():
+        rows = _carousel_rows(db, one)
+        assert [r[:3] + r[4:] for r in rows] == [r[:3] + r[4:] for r in booked[name]]
+        assert [r[3] for r in rows] == ["published" if r[0] in ("facebook", "instagram") else "booked" for r in rows]
+        assert _unused(db, name, "facebook") == _unused(db, name, "instagram") == ["f2", "f3"]
+        assert _text_post(db, name).ok is False
+
+
+class _Stopped(BaseException):
+    """The process ends here (a stop, a power cut): nothing after this line runs."""
+
+
+@pytest.mark.parametrize("where", ["between the claim and the release", "during the upload"])
+def test_a_stop_at_the_slot_leaves_no_facebook_row_of_a_copy_never_sent(bench, monkeypatch, where):
+    """The release is written at the claim, before the request is made, so there is no moment between the send
+    and the release. A process that ends during the upload has already released the rows; one that ends between
+    the claim and the release leaves the booking "posting", and the daemon's own recovery of such a claim (at
+    start and on every pass) releases them when it settles it. Either way no Facebook text post is refused for
+    Gol Gumbaz's fact afterwards."""
+    db, ids, coord = _ledger_four(bench, monkeypatch, MIDWEEK)
+    one = ids["gol_gumbaz"]
+    if where == "during the upload":
+        answer = plat.requests.post
+
+        def cut(url, headers, *a, **k):
+            if headers["Idempotency-Key"].startswith(one["run_id"] + "-"):
+                raise _Stopped
+            return answer(url, headers, *a, **k)
+        monkeypatch.setattr(plat.requests, "post", cut)
+    else:
+        def cut(post):
+            raise _Stopped
+        coord._release_unsent_rows = cut
+    with pytest.raises(_Stopped):
+        bench.daemon(coord, ids, M.TODAY, M.TODAY_NOW, plat.END)
+    assert bench.clock.at == M.at("2026-12-25 11:00")         # Gol Gumbaz's slot, an Instagram-only day
+    assert bench.carousel(db, one)["status"] == "posting"
+    if where == "during the upload":
+        assert _carousel_rows(db, one, "facebook") == []      # released before the request was made
+    else:
+        assert len(_carousel_rows(db, one, "facebook")) == 2  # the stop came first: still booked
+        del coord._release_unsent_rows                        # that process is gone; the next one is whole
+    coord._recover_photo_claims()                             # the next start
+    booking = bench.carousel(db, one)
+    assert booking["status"] == "unknown" and booking["detail"][plat.pv.SENT_TO] == ["instagram"]
+    assert _carousel_rows(db, one, "facebook") == [] and len(_carousel_rows(db, one, "instagram")) == 2
+    assert _unused(db, "gol_gumbaz", "facebook") == ["f1", "f2", "f3"] and _text_post(db, "gol_gumbaz").ok

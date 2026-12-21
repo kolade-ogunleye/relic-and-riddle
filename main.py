@@ -2022,10 +2022,18 @@ class PipelineCoordinator:
         labels = [f.replace("_", " ") for f in changes]  # "title, carousel caption and caption"
         names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
         topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
+        from src.llm import ProviderUnavailable
         try:
             self._verify_final_copy(payload, topic)
         except ValueError as e:
             return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
+        except ProviderUnavailable as e:
+            # rc86 fix round 2, F1: an outage's own message carries each tier's error (the SDK's or the server's
+            # text), which is for the log; what was unavailable is said in this program's words. A checker's own
+            # sentence (its budget, its credit, no key, no independent model) leaves as the Refusal it is
+            log.warning("The edit of %s was not fact-checked: %s", run_id, e)
+            return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
+                    "Try again later.")
         if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
             return "Review changed while checking the edit. Nothing was changed; open the current review."
         run_dir = Path(run["master_video_path"]).parent

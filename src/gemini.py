@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from .config import GEMINI_API_KEY, GEMINI_MODEL, is_configured
 from .models import Source
+from .operator_jobs import Refusal
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +63,13 @@ def retry_after(resp) -> float | None:
     return None
 
 
+class GeminiRefusal(GeminiError, Refusal):
+    """rc86 fix round 2, F1: a GeminiError whose message is a sentence written for the operator (no key, the quota,
+    spent credit, overloaded for now), so a job or command it stops shows it (operator_jobs.refusal_of). Marked where
+    it is raised: one that carries the server's or the library's text stays a plain GeminiError. Still a GeminiError,
+    so every `except GeminiError` catches it as before."""
+
+
 class ConnectionDropped(GeminiError):
     """The connection failed or closed before a response (not a timeout): sending again is safe."""
 
@@ -74,11 +82,11 @@ class RequestTimedOut(GeminiError):
     """No answer within the request's time limit (the model may be slow or overloaded)."""
 
 
-class CreditExhausted(GeminiError):
+class CreditExhausted(GeminiRefusal):
     """HTTP 402: the key's prepaid credit is spent (2026-10-24, the billed key); nothing works until a top-up."""
 
 
-class QuotaExhausted(GeminiError):
+class QuotaExhausted(GeminiRefusal):
     """The key's quota (free-tier daily limit) is used up."""
 
 
@@ -102,7 +110,7 @@ def _no_output_reason(body: Dict[str, Any]) -> str:
 def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[str, Any]:
     key = key if key is not None else GEMINI_API_KEY
     if not is_configured(key):
-        raise GeminiError("No Gemini API key is configured for this call.")
+        raise GeminiRefusal("No Gemini API key is configured for this call.")
     try:
         resp = requests.post(URL, headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                              json=body, timeout=timeout)
@@ -121,8 +129,8 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
         raise CreditExhausted("The Gemini key's prepaid credit is depleted (HTTP 402); top up the project's "
                               "billing in Google AI Studio.")
     if resp.status_code == 503:
-        raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.",
-                          retry_after=retry_after(resp))
+        raise GeminiRefusal("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                            retry_after=retry_after(resp))
     try:
         data = resp.json()
     except ValueError:
@@ -287,7 +295,7 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
                 parts.append({"text": b})
         target_key = key if key is not None else GEMINI_API_KEY
         if not is_configured(target_key):
-            raise GeminiError("No Gemini API key is configured for this call.")
+            raise GeminiRefusal("No Gemini API key is configured for this call.")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or GEMINI_MODEL}:generateContent"
         body = {
             "system_instruction": {"parts": [{"text": system}]},
@@ -323,8 +331,8 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
         if resp.status_code == 429:
             raise QuotaExhausted("Gemini quota exceeded (HTTP 429).", retry_after=retry_after(resp))
         if resp.status_code == 503:
-            raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.",
-                              retry_after=retry_after(resp))
+            raise GeminiRefusal("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                                retry_after=retry_after(resp))
         if resp.status_code != 200:
             raise GeminiError(f"Gemini vision call failed (HTTP {resp.status_code}): {resp.text[:200]}")
         try:

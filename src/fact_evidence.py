@@ -19,6 +19,7 @@ from .checkpoints import fingerprint
 from .credits import sha256_file, text_sha256s
 from .trace_check import surfaces, SYSTEM, EVIDENCE_SYSTEM
 from .reference_facts import selected_reference, REFERENCE_FILE
+from .operator_jobs import Refusal
 
 
 def _digests(path):
@@ -157,7 +158,8 @@ def require_signing_key():
     from .record_signing import is_production, key_problem, warn_once
     why = key_problem()
     if why and is_production():
-        raise RuntimeError(why + ". Set FACT_RECORD_KEY in this environment's .env and restart.")
+        # a sentence for the operator: shown as it is (rc86 fix round 2, F1)
+        raise Refusal(why + ". Set FACT_RECORD_KEY in this environment's .env and restart.")
     if why:
         warn_once("no_key", why)
 
@@ -450,10 +452,12 @@ def recheck_problem(payload, rec, approved) -> str:
     return f"the re-check has no passing automated check behind it ({why})" if why else ""
 
 
-class RecheckUnavailable(RuntimeError):
+class RecheckUnavailable(Refusal):
     """A checker gave no verdict on the copy (quota, rate limit, outage, an empty or refused reply): nothing is
     recorded, and the re-check is tried again later (QF-110 review 1: an outage stored as a signed failure blocked the
-    booking for good)."""
+    booking for good). Its message is written here and in main._recheck_facts for the operator (a held booking's
+    notice says it), so Post for real and Post now show it as it is (a Refusal: rc86 fix round 2, F1). The same
+    class under the same name, still a RuntimeError: what catches it, and what a held booking says, are unchanged."""
 
 
 def run_recheck(payload, approved):

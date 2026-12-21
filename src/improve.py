@@ -1070,7 +1070,8 @@ def _append_queue(entry: str) -> str:
             return str(path.relative_to(config.BASE_DIR)).replace("\\", "/")
         except OSError as e:
             log.info("Could not write %s (%s).", path, e)
-    raise OSError("No writable improvement queue (docs/improvements or data/improvements).")
+    from .operator_jobs import Refusal   # a sentence for the operator: shown as it is (rc86 fix round 2, F1)
+    raise Refusal("No writable improvement queue (docs/improvements or data/improvements).")
 
 
 def revert(db, pid: str, by: str) -> str:

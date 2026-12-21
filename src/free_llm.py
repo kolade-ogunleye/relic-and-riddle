@@ -32,14 +32,16 @@ from typing import Type, TypeVar
 from pydantic import BaseModel
 
 from . import config, gemini, slowdown
-from .llm import BudgetExceeded, CreditExhausted, LLMError, ProviderUnavailable, note_served, served_count
+from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, note_served,
+                  served_count)
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
-class FreeQuotaUnavailable(LLMError):
-    """No free key, or its free quota is used up for now."""
+class FreeQuotaUnavailable(LLMRefusal):
+    """No free key, or its free quota is used up for now. Its message is written here for the operator (why the free
+    key did not take the call and why no billed key could), so it is shown as it is (rc86 fix round 2, F1)."""
 
 
 class PaidFallbackFailed(LLMError):

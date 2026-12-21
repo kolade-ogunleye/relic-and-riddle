@@ -4,6 +4,7 @@
 The fixtures are test_rc86_carousel_order's: the carousel bookings of 2026-12-20 14:00 ABT and the two episodes
 approved that afternoon (docs/reviews/rc86-carousel-2026-12-20/measure.py)."""
 import html
+import re
 from datetime import timedelta
 
 import pytest
@@ -324,3 +325,19 @@ def test_the_receipt_says_when_the_choice_comes_and_promises_no_notice_while_pau
     assert paused.endswith("; its page on Posting says what you can do") and "notice" not in paused
     buttons = bench.pv.posting_episode(db, ids["ep6"]["run_id"])[1]
     assert {"\u25b6\ufe0f Post anyway", "\u23f9 Let it expire"} <= {b["text"] for row in buttons for b in row}
+
+
+# ------------------------------------------------------------------ F6. one statement about the 48 hours
+
+def test_the_three_places_that_explain_the_48_hour_gap_say_the_same():
+    """.env.example, docs/sources.md and the comment beside CAROUSEL_GAP_HOURS give the same reason for the gap, and
+    none carries the provider quote the review could not verify (a commit had changed two of the three, so they
+    contradicted the third). The gap itself stays 48."""
+    texts = {name: " ".join((order.ROOT / name).read_text(encoding="utf-8").replace("#", " ").split())
+             for name in (".env.example", "docs/sources.md", "src/config.py")}
+    for name, text in texts.items():
+        assert re.search(r"flags (duplicate or )?similar content within 48 h", text), name
+        for claim in ("never reject a post", "not a provider block", "our own spacing", "currently turned off"):
+            assert claim not in text, (name, claim)
+    assert "CAROUSEL_GAP_HOURS=48" in texts[".env.example"]
+    assert 'os.getenv("CAROUSEL_GAP_HOURS", "48")' in texts["src/config.py"]

@@ -9334,12 +9334,13 @@ def regeneration_limit_refusal(db, run_id: str, booked: bool | None = None) -> s
     what still works. Plain words: the caller escapes them. For "Make a new version" (`booked` says whether a blocked
     booking stands: rc86 fix round 1, R1: the bookings were cancelled and the run sent back, then the worker
     refused); for Make again on a rejected run (`booked` None, R2: it said "is being made again" and the worker
-    refused), with the fresh start that works for its topic."""
+    refused), with the fresh start that works for its topic. A run held before it was booked has no booking to
+    book again or cancel: it too is told its topic's fresh start (fix round 2, F2: it ended at "Nothing was
+    changed." and named nothing that works)."""
     said = f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so no new version is made. "
-    if booked is None:
-        return said + _fresh_start_words(db, run_id)
-    return said + ("Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
-                   if booked else "Nothing was changed.")
+    if booked:
+        return said + "Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
+    return said + ("" if booked is None else "Nothing was changed. ") + _fresh_start_words(db, run_id)
 
 
 @contextlib.contextmanager

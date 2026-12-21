@@ -22,7 +22,7 @@ class JobCancelled(Exception):
 
 
 NOT_SAID = "Something went wrong inside the bot. Its log has the details."
-# Folders whose files are installed packages, never this program's own code, wherever they are (refusal_of)
+# Folders of the checkout whose files are installed packages, never this program's own code (refusal_of)
 INSTALLED_PARTS = frozenset({"site-packages", "dist-packages", ".venv", "venv"})
 NO_NETWORK = "A network request did not go through. Try again in a while."
 
@@ -51,12 +51,14 @@ def refusal_of(error: BaseException) -> str:
     if not frames:
         return ""
     try:   # this program's own code: the checkout this module is in (main.py, src, scripts)
-        raised = Path(frames[-1].filename).resolve()
+        # its path below the checkout (a ValueError when it is not under it)
+        below = Path(frames[-1].filename).resolve().relative_to(Path(__file__).resolve().parents[1]).parts
         # fix round 1, R6: never an installed package. Development and production keep `.venv` inside the checkout,
         # so "under the checkout" took requests' and PIL's ValueErrors for this program's own sentences ("Invalid
-        # URL 'api.example.org/bot<token>/getFile': No scheme supplied" was shown to the operator)
-        own = raised.is_relative_to(Path(__file__).resolve().parents[1]) and not (
-            {part.lower() for part in raised.parts} & INSTALLED_PARTS)
+        # URL 'api.example.org/bot<token>/getFile': No scheme supplied" was shown to the operator). Fix round 2, F3:
+        # the names are looked for below the checkout only: a checkout kept under a folder named venv or
+        # site-packages lost every sentence of its own
+        own = not ({part.lower() for part in below} & INSTALLED_PARTS)
     except (OSError, ValueError):
         own = False
     words = str(error).strip()

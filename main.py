@@ -2487,6 +2487,9 @@ class PipelineCoordinator:
             return "That run is no longer recorded."
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
+        if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
+            # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
+            return regeneration_limit_refusal(self.db, run_id)
         if not (OUTPUT_DIR / run_id).is_dir():
             # round 3, L3: a run a late outage stopped held its topic for this Re-render; it can't be resumed now, so
             # the hold ends here and Render works, as this answer says
@@ -2585,7 +2588,7 @@ class PipelineCoordinator:
             return ("Its Reel may already be live (it was uploaded, or its outcome is unknown), so no new version is "
                     "made: check the platforms first.")
         if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later
-            return regeneration_limit_refusal(booked=bool(blocked))
+            return regeneration_limit_refusal(self.db, run_id, booked=bool(blocked))
         if self.db.get_active_progress() is not None:
             return "A run is being made now; make the new version when it has finished."
         if self._cancel_bookings(run_id, "replaced by a new version") is None:   # QF-69: began to post meanwhile
@@ -9295,22 +9298,31 @@ REGENERATION_LIMIT_ACTIONS = [{"text": "📋 Queue", "callback_data": "qrefresh:
 def regeneration_limit_notice(db, run_id: str) -> str:
     """What is said when a new version of `run_id` is refused because its video has had them all, and the fresh start
     that works for its topic as it stands (set aside, or still in the queue)."""
+    return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
+            f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. "
+            f"{_fresh_start_words(db, run_id)}")
+
+
+def _fresh_start_words(db, run_id: str) -> str:
+    """The fresh start that works for the topic of `run_id` as it stands (set aside, or still in the queue)."""
     from src.db import SET_ASIDE_STATUSES
     topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
-    then = ("Its topic is set aside: restore it from Queue › Restorable for a fresh start."
+    return ("Its topic is set aside: restore it from Queue › Restorable for a fresh start."
             if topic.get("status") in SET_ASIDE_STATUSES else
             "Render the topic again from the queue for a fresh start.")
-    return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
-            f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. {then}")
 
 
-def regeneration_limit_refusal(booked: bool = False) -> str:
-    """Why "Make a new version" makes nothing for a video that has had all its new versions, said before anything is
-    changed (rc86 fix round 1, R1: the bookings were cancelled and the run sent back, then the worker refused), and
-    what still works on its screen. Plain words: the caller escapes them."""
-    return (f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so no new version is made. "
-            + ("Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
-               if booked else "Nothing was changed."))
+def regeneration_limit_refusal(db, run_id: str, booked: bool | None = None) -> str:
+    """Why nothing new is made of a video that has had all its new versions, said before anything is changed, and
+    what still works. Plain words: the caller escapes them. For "Make a new version" (`booked` says whether a blocked
+    booking stands: rc86 fix round 1, R1: the bookings were cancelled and the run sent back, then the worker
+    refused); for Make again on a rejected run (`booked` None, R2: it said "is being made again" and the worker
+    refused), with the fresh start that works for its topic."""
+    said = f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so no new version is made. "
+    if booked is None:
+        return said + _fresh_start_words(db, run_id)
+    return said + ("Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
+                   if booked else "Nothing was changed.")
 
 
 @contextlib.contextmanager

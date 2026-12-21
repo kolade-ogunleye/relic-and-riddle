@@ -42,7 +42,7 @@ def _make_a_new_version(c, run_id="run_bad"):
         launched.append(list(extra))
         return notifications.Outcome("started", done=True)
     reply = main_module.new_version(c, run_id, lambda rid: main_module.rerender_reply(c, rid, launch))
-    return getattr(reply, "text", reply), launched
+    return str(reply), launched
 
 
 def test_at_the_limit_nothing_is_cancelled_recorded_or_launched_and_the_reply_says_why(blocked):

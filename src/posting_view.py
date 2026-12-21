@@ -1163,8 +1163,11 @@ def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None)
     today = (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date()
     reach = post_schedule.carousel_platforms(today)
     if reach and "facebook" not in reach:
-        return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): carousels go to "
-                "Instagram only then. Retry the carousel on a Facebook carousel day.")
+        left = any("facebook" in post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS)
+        return (f"{today.strftime('%A')} is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): "
+                + ("carousels go to Instagram only then. Retry the carousel on a Facebook carousel day." if left else
+                   "the setting leaves none. To retry the carousel on Facebook, name a carousel day in it and "
+                   "restart."))
     held = feed_post_on(db, today)
     return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
             if held else None)

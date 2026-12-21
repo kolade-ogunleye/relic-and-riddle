@@ -691,7 +691,11 @@ that is not in `CAROUSEL_DAYS` is ignored; a value holding anything else (a typo
 `tue;wed;thu`) is not used at all, and carousels then go to Facebook on every carousel day. Either is said in one
 line of `logs\pipeline.log` when the daemon starts (it names `FACEBOOK_CAROUSEL_DAYS` and what was set aside);
 nothing is logged when the value is read whole. While the setting narrows Facebook, Status shows the days in use
-in one line ("Carousels on Facebook: Tue, Wed, Thu"), so check Status after the restart.
+in one line ("Carousels on Facebook: Tue, Wed, Thu"), so check Status after the restart. Setting or narrowing it
+moves no booking. Removing or widening `FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel: a day that
+becomes a Facebook carousel day again and already holds a booked Facebook text post or photo card keeps that one
+non-Reel feed post, so the carousel planned for it takes its next slot (and a carousel behind it may move by a
+slot as well), with one "Carousel waits" notice.
 
 **Stop receipt (since the r3 fixes, December 2026).** On a stop file or a release hold the launcher ends the
 worker tree with `taskkill /F`, so the bot cannot record a clean stop itself. After the worker is gone the

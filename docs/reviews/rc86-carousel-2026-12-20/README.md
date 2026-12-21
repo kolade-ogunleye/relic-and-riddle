@@ -351,3 +351,74 @@ newest, had its slot.
 - **Not verified here**: Linux, pyright, CI's ruff version (0.17.5; 0.17.3 locally), the clean chat beyond the
   lane's and this round's tests, production's `.env` and database, the Reel move function in the "Post anyway"
   measurement.
+
+## 9. Fix round 2 (part 2, the second review, 2026-12-21)
+
+The second independent review (of `24fd15d6..4089d6b1`: fix round 1 and part 2, carousel days per platform,
+`FACEBOOK_CAROUSEL_DAYS`) asked for six fixes; the lander added three of its optional items. Part 2's own record
+is `docs/reviews/rc86-carousel2-2026-12-20/README.md`. The new tests are `tests/test_rc86_carousel_fix2.py`.
+
+What changed:
+
+1. **Unset, the slot loop calls the poster as before.** On a slot whose day is outside `CAROUSEL_DAYS` (only a
+   stand-in slot is on one) the loop passed `platforms=[]`; before the setting existed it passed nothing. The
+   argument is now passed only on a carousel day that is not a Facebook carousel day (`main._post_carousel_if_due`).
+2. **An Instagram-only carousel holds no ledger row for Facebook.** Its rows are booked for every ledger platform
+   and recorded again at its slot; the Facebook ones stayed live under a booking that read "published", so a later
+   Facebook text post could be refused a fact Facebook was never shown. The rows of the platforms a carousel is
+   not sent to are released at the claim, before the request is made (`main._release_unsent_rows`, called by
+   `_post_photos`), and again when the daemon settles a claim its process never finished
+   (`_recover_photo_claims`, at start and on every pass). The checks and the meaning of a live row are unchanged.
+3. **The start line is in `pipeline.log`, and Status names a narrowed setting.** The reading of the setting keeps
+   what it set aside as data (`config.facebook_carousel_days_note`) and logs nothing; the daemon says it once,
+   after logging is set up (`post_schedule.log_carousel_days`, right after the time-zone line). Status shows one
+   line while some carousel day is Instagram only: "Carousels on Facebook: Tue, Wed, Thu (FACEBOOK_CAROUSEL_DAYS)",
+   or "Carousels go to Facebook on no day (FACEBOOK_CAROUSEL_DAYS)".
+4. **A wrong separator is not read as its first day.** For this setting a place between commas is a day only when
+   it is exactly three letters or a full English day name; anything else sets the whole value aside and is named
+   in the start line. `CAROUSEL_DAYS` is read as before (the first three letters of each place).
+5. **The restart-only recipe** no longer carries "never hides the installer's own error" (it installs nothing).
+6. **"(it worked first time on production, 2026-12-20)"** is cut from `docs/deployment.md`.
+7. Optional items: the retry refusal says so, and what to change, where the setting leaves no Facebook carousel
+   day; the spacing notice asks `posting_view.carousel_reach` whether its slot is Instagram only; and
+   `docs/deployment.md` says that removing or widening the setting later can move a waiting carousel.
+
+Measured on 2026-12-21 on this branch with fixes 1 to 4 and the optional items in the tree, against clean exports
+of `4089d6b1` ("before") and `a86b8916` (the code before the setting existed). The scripts are the second
+reviewer's (`b1call.py`, `b5.py`, `b8.py`, `b8b.py`, `b12.py`, `cmp.py`, on its bench `blib.py`), run from a copy;
+they are review evidence and are not in this repository. Four were changed in the copy, and only so: `b1call.py`
+finds the two lines it evaluates by their text (it named them by line number); `b5.py` calls the real
+`_release_unsent_rows` for the Instagram-only carousel it models, when the tree has it; `b8.py` calls the
+daemon's start line after `setup_logging` and also prints Status; `cmp.py` scrubs the wall clock of these runs.
+
+| Fix | Measure | Before | After |
+|---|---|---|---|
+| 1 | weekdays on which the loop passes an argument `a86b8916` did not, unset, default days (`b1call.py`) | 4 of 7 | 0 of 7 |
+| 1 | `tests/test_qf68_run_cost.py::test_carousel_draws_bind_run_id`, unchanged, clock on each weekday | 3 of 7 pass | 7 of 7 pass |
+| 2 | topics whose Facebook unused facts equal their value with the unsent copy's rows removed (`b5.py`, the 6 sample topics with carousel facts) | 2 of 6 | 6 of 6 |
+| 2 | later runs refused their text post only by those rows (`b5.py`) | 1 | 0 |
+| 3 | lines naming the setting in `pipeline.log`, started as the daemon starts, for "fri", "mon,tue", "tue,someday" with `CAROUSEL_DAYS` tue,wed,thu (`b8.py`) | 0, 0, 0 | 1, 1, 1 |
+| 3 | the same, setting unset | 0 | 0 |
+| 3 | Status lines naming the Facebook carousel days: "fri", "mon,tue" (narrowed); "tue,someday", unset | 0, 0; 0, 0 | 1, 1; 0, 0 |
+| 4 | "tue;wed;thu", "tue wed thu", "tue-thu", "tue/wed/thu", "tue.wed.thu", "tuesday wednesday", "mon..sun", "tuex": not used, with one line in `pipeline.log` naming the value as written (`b8.py`, `b8b.py`) | 0 of 8 | 8 of 8 |
+| 4 | "tue,wed,thu", " Tuesday , THU,tue ", "tue,,tue,TUE": read as before, no line (`b8b.py`) | 3 of 3 | 3 of 3 |
+
+Unset is as before (`b12.py` and `cmp.py`, the four bookings of 20 Dec on seven carousel days, this tree with the
+setting unset against `a86b8916`): 1,007 leaf outputs compared, 0 differ; the 8 requests are equal and so are the
+30 ledger rows after the posts. With the setting set to tue,wed,thu after the bookings exist: the same plan
+(Richat Tue 22 Dec 18:00, Voynich Thu 24 Dec 18:00, Gol Gumbaz Fri 25 Dec 11:00, Colossi Sat 26 Dec 18:00), no
+row, notice or request on the first pass, 6 requests at the slots, each equal to the request of the same key
+unset and on `a86b8916` (6 of 6); after the posts Gol Gumbaz and Colossi hold no Facebook ledger row.
+
+Limits of this round:
+
+- **A stop between a claim and its release** leaves the Facebook rows booked until the daemon settles the claim
+  (its next start or pass): a test stops the process there and at the upload, and checks the rows after the
+  recovery. A stop of the machine that also loses the database write is not modelled.
+- **A carousel leaves booked rows for platforms it never goes to at all** (a YouTube Short's, where Shorts are
+  on): older than the lane, the same on `a86b8916`, not changed here.
+- **"tues", "weds", "thurs" and the like are no longer days** for this setting (they were, by their first three
+  letters): the value is set aside and named, by the lander's ruling.
+- **The start line is said by the daemon**, not by the `bot` command.
+- The counts of the full test runs on the final commit are in the round's hand-back, not here (this file is part
+  of that commit). Not verified here: production's `.env`, database and log; the PowerShell recipe was read, not run.

@@ -6853,6 +6853,7 @@ class PipelineCoordinator:
             SPACING,
             acts_offered,
             carousel_outlook,
+            carousel_reach,
             expiry_reason,
             left_without,
             no_slot_told,
@@ -6901,7 +6902,7 @@ class PipelineCoordinator:
             # the slot it named), so an open notice never offers a slot it cannot have; an unchanged one is left.
             offer = [wait["kind"], bool(wait["lost"]), why_words(wait["why"]),
                      outcome["slot"].isoformat() if outcome["slot"] else None, outcome["blocked_by"]]
-            if outcome["slot"] and carousel_slot_words(outcome["slot"]) != post_schedule.fmt(outcome["slot"]):
+            if outcome["slot"] and carousel_reach(slot=outcome["slot"]):
                 offer.append(carousel_slot_words(outcome["slot"]))   # the slot it names is Instagram only: said
             lose = left_without(self.db, outcome.get("displaced", ()))
             if wait["kind"] == "slot":   # what its notice also says (rc86): the carousel Post anyway would leave

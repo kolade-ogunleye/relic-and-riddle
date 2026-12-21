@@ -430,3 +430,51 @@ def test_the_restart_recipe_carries_no_comment_about_an_installer_and_no_unverif
     assert bare.strip().startswith("try { Start-ScheduledTask -TaskName $task }") and bare != commented[0]
     own = [line for line in recipe[1:] if line not in install]
     assert own == [bare] and len(recipe) == 40 and len([line for line in recipe[1:] if line in install]) == 38
+
+
+# ------------------------------------------------------------------ optional items 4, 6 and 3
+
+def _facebook_failed(bench, monkeypatch, facebook):
+    """Richat's carousel reached Instagram and not Facebook on its Tuesday (a partial publish, as recorded); then
+    FACEBOOK_CAROUSEL_DAYS is `facebook`, and it is Friday."""
+    plat._days(monkeypatch, WEEK, None)
+    db, ids = bench.build("retry", M.TODAY, M.TODAY_NOW)
+    coord = plat._live(bench, db, ids, monkeypatch)
+    db.update_scheduled_post(ids["richat"]["car"], "unknown", detail={
+        "status": "unknown", "error": "Partial publish", "failed": {"facebook": "refused"}, "posted_parts": 1})
+    plat._days(monkeypatch, WEEK, facebook)
+    bench.clock.at = M.at("2026-12-25 09:00")
+    return db, coord, bench.carousel(db, ids["richat"])
+
+
+def test_where_the_setting_leaves_no_facebook_day_the_retry_refusal_says_so_and_what_to_change(bench, monkeypatch):
+    """It named "a Facebook carousel day" to retry on, though there was none. The question and the reply say the
+    same, and nothing is sent."""
+    db, coord, richat = _facebook_failed(bench, monkeypatch, [])
+    why = plat.pv.carousel_feed_refusal(db, richat)
+    assert why == ("Friday is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): the setting leaves none. To "
+                   "retry the carousel on Facebook, name a carousel day in it and restart.")
+    assert plat.pv._ask_consequence(db, "retrypost", str(richat["id"]))[2] == why
+    assert coord.retry_post(richat["id"]) == "🔁 Not retried: " + why and coord.sent == []
+    assert len("🔁 Not retried: " + why.replace("Friday", "Wednesday")) <= 200
+
+
+def test_where_a_facebook_day_is_left_the_retry_refusal_reads_as_it_did(bench, monkeypatch):
+    db, _, richat = _facebook_failed(bench, monkeypatch, MIDWEEK)
+    assert plat.pv.carousel_feed_refusal(db, richat) == (
+        "Friday is not a Facebook carousel day (FACEBOOK_CAROUSEL_DAYS): carousels go to Instagram only then. "
+        "Retry the carousel on a Facebook carousel day.")
+
+
+def test_the_spacing_notice_asks_the_one_reader_whether_its_slot_is_instagram_only():
+    """main._watch_carousel_spacing compared two formatted slot texts to learn it; posting_view.carousel_reach is
+    the reader every screen uses."""
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "!= post_schedule.fmt(" not in source
+    assert 'if outcome["slot"] and carousel_reach(slot=outcome["slot"]):' in source
+
+
+def test_the_document_says_that_widening_the_setting_later_can_move_a_waiting_carousel():
+    doc = " ".join((ROOT / "docs" / "deployment.md").read_text(encoding="utf-8").split())
+    assert ("Removing or widening `FACEBOOK_CAROUSEL_DAYS` later can move a waiting carousel") in doc
+    assert "one \"Carousel waits\" notice" in doc

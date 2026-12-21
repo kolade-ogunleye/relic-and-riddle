@@ -7,7 +7,8 @@
 2. 9:16 captions at 80 px (FONT_SIZE; the ASS size follows it). A bonded run (BETWEEN 94 AND 104 METRES) shrinks to
    CAPTION_BOND_MIN_SIZE rather than leave its figure; an old .env with FONT_SIZE=72 is warned about.
 3. Facebook galleries take at most 5 photos (FACEBOOK_PHOTOS).
-4. The AI illustration label reads exactly "AI ILLUSTRATION · NOT A PHOTO".
+4. The AI illustration label reads exactly "AI-GENERATED" (rc87, operator ruling 2026-12-21; "AI ILLUSTRATION · NOT A
+   PHOTO" from 2026-11-03).
 5. The Library of Congress source is on by default (MUSEUM_LOC_ENABLED).
 6. main.py hands the prepared hero to cover_selector.for_run.
 """
@@ -25,7 +26,7 @@ from PIL import Image, ImageDraw
 from src import end_card
 
 ROOT = Path(__file__).resolve().parent.parent
-LABEL = "AI ILLUSTRATION · NOT A PHOTO"
+LABEL = "AI-GENERATED"   # rc87 (2026-12-21): one label for every AI picture or clip
 
 
 def _config_defaults(tmp_path, *names, **env):
@@ -368,7 +369,8 @@ def test_the_label_draws_in_its_font_without_dropping_a_glyph():
     from src.typography import drawable, get_font
     assert drawable(LABEL, "IBM Plex Mono") == LABEL
     font = get_font("IBM Plex Mono", 30, weight=600)
-    assert font.getlength(LABEL) == font.getlength("[ HISTORICAL RECONSTRUCTION ]")   # the plates keep their width
+    # rc87: the plate is narrower than the 29-character labels' ("[ HISTORICAL RECONSTRUCTION ]", "AI ILLUSTRATION")
+    assert font.getlength(LABEL) < font.getlength("[ HISTORICAL RECONSTRUCTION ]")
 
 
 # ---------------------------------------------------------------- 5. the Library of Congress

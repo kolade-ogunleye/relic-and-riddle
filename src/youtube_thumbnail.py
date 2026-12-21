@@ -1303,9 +1303,9 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
 
 
 def _provenance(im: Image.Image):
-    """The existing on-screen disclosure (video_composer.RECON_BADGE_LABEL) bottom-left, clear of the timestamp
-    corner, in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's tokens: the badge face and
-    weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS corners, BADGE_PAD)."""
+    """The video's on-screen disclosure (video_composer.RECON_BADGE_LABEL, AI-GENERATED) bottom-left, clear of the
+    timestamp corner, in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's tokens: the badge
+    face and weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS corners, BADGE_PAD)."""
     from .video_composer import BADGE_PAD, BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
     f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT, role='credit')
     w = tracked_width(RECON_BADGE_LABEL, f, BADGE_TRACK)

@@ -197,7 +197,7 @@ Style: Plate,{family},39,&H26120E0B&,&H000000FF,&H00000000,&H00000000,0,0,0,0,10
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:02.00,Plate,,0,0,0,,{{\\pos(132,300)\\p1}}m 0 0 l {plate_w} 0 l {plate_w} 45 l 0 45{{\\p0}}
-Dialogue: 1,0:00:00.00,0:00:02.00,Badge,,0,0,0,,{{\\an7\\pos(146,300)}}AI ILLUSTRATION NOT A PHOTO
+Dialogue: 1,0:00:00.00,0:00:02.00,Badge,,0,0,0,,{{\\an7\\pos(146,300)}}AI-GENERATED
 """
 
 needs_libass = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg with libass is not installed here")

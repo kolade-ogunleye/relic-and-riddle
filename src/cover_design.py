@@ -1804,8 +1804,8 @@ def render_cover(im, copy, style, center_y=960, lay=None, tight=False, source=No
 
     `figure` (figure_check, round 3): what the fact sheet says about the copy's hero figure. A conflicted one
     (a range, a disputed value) is lifted out of the headline on every style; the monument draws a figure only
-    when the check lets it stand. `illustration`: the hero is a generated illustration, so the window carries
-    the on-screen disclosure label (the existing wording, video_composer.RECON_BADGE_LABEL). `reveal` (round 4):
+    when the check lets it stand. `illustration`: the hero is AI-made (ai_label.is_ai_picture), so the window
+    carries the on-screen disclosure label (video_composer.RECON_BADGE_LABEL, AI-GENERATED). `reveal` (round 4):
     the script's reveal or takeaway line; a tagline that answers it is dropped (resolving_tagline). `alternates`
     (tagline_alternates): the run's other verified lines a tagline the withheld figure emptied falls back to
     (operator ruling 7, 2026-11-16; fallback_tagline).
@@ -2024,60 +2024,47 @@ def sandwich_fill(copy, focus, source_size, figure=None):
 
 
 def _provenance(im, lay):
-    """The on-screen disclosure over a generated hero illustration: the existing wording
-    (video_composer.RECON_BADGE_LABEL) in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's
+    """The on-screen disclosure over an AI-made hero: the video's wording (video_composer.RECON_BADGE_LABEL,
+    AI-GENERATED since rc87) in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's
     tokens: the badge face and weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS
     corners) at the window's lower-left edge, inside the profile-grid square, measured like every other line.
 
     Freeze lane F cycle 4 (panel 5 TY r1, the Aswan Reel cover: the plate ran ~70 px past its photo window onto the
     INK field; on real heroes 29 of 49 cover cases, up to 242 px): the plate stands INSIDE the window it labels,
-    PROVENANCE_INSET from its left and right edges. The label on two lines, broken at its own separator (cycle 6: the
-    break replaces the separator; FX-TYPE2 S11: the one form on every cover), at the largest PROVENANCE_SIZES size that
+    PROVENANCE_INSET from its left and right edges. The label on one line (rc87: AI-GENERATED has no separator to break
+    at; the two-line form of FX-TYPE2 S11 was for the 29-character label), at the largest PROVENANCE_SIZES size that
     fits; LayoutError when it does not fit at the floor (the cover is refused and recorded, never drawn with the
     disclosure off its window or missing)."""
     from .refusal import LayoutError
     from .typography import tracked_width
-    from .video_composer import BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_lines, badge_plate
+    from .video_composer import BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
     comp = (lay.meta.get("composition") if lay is not None else None) or {}
     box = comp.get("image_box") or [84, 560, 996, 1100]
     x0, y1 = max(84, int(box[0]) + PROVENANCE_INSET), min(1460, int(box[3]) - PROVENANCE_INSET)
     room = int(box[2]) - PROVENANCE_INSET - x0
     fit = None
-    # freeze cycle 6 (panel 7 TY / BC): on two lines the label breaks at its separator, which the break replaces
-    # (badge_lines: never "AI ILLUSTRATION · /"), in the badge's tokens (face, weight, tracking, plate).
-    # FX-TYPE2 S11 (lander ruling 2026-12-04): the two-line form on EVERY cover, one form that fits the narrowest
-    # window (the one-line label needs 488 px at 24 px; the Aswan window holds 448), never one line on a wide window
-    # and two on a narrow one
-    lines = badge_lines(RECON_BADGE_LABEL)
-    for px in PROVENANCE_SIZES:
+    for px in PROVENANCE_SIZES:   # in the badge's tokens (face, weight, tracking, plate); one form on every cover
         font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
-        w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
+        w = tracked_width(RECON_BADGE_LABEL, font, BADGE_TRACK) + 2 * PROVENANCE_PAD[0]
         if w <= room:
-            fit = (px, lines, font, round(w))
+            fit = (px, font, round(w))
             break
     if fit is None:
         raise LayoutError(f"the AI disclosure does not fit its {int(box[2]) - int(box[0])} px photo window at "
-                          f"{PROVENANCE_SIZES[-1]} px on two lines (disclosure rule: the label sits inside the "
+                          f"{PROVENANCE_SIZES[-1]} px (disclosure rule: the label sits inside the "
                           f"window it labels)")
-    px, lines, font, w = fit
-    cap = cap_h_of(font)
-    h = cap + 2 * PROVENANCE_PAD[1] + (len(lines) - 1) * round(PROVENANCE_LEAD * cap)
-    plate = (x0, y1 - h, x0 + w, y1)
+    px, font, w = fit
+    plate = (x0, y1 - cap_h_of(font) - 2 * PROVENANCE_PAD[1], x0 + w, y1)
     im = badge_plate(im, plate)
-    ps = []
-    for k, ln in enumerate(lines):
-        base = y1 - PROVENANCE_PAD[1] - (len(lines) - 1 - k) * round(PROVENANCE_LEAD * cap)
-        im, p = place_text(im, (x0 + PROVENANCE_PAD[0], base), ln, font,
-                           brand.BONE, anchor="ls", target=5.1, track=BADGE_TRACK, halo_px=0)
-        ps.append(p)
+    im, p = place_text(im, (x0 + PROVENANCE_PAD[0], y1 - PROVENANCE_PAD[1]), RECON_BADGE_LABEL, font,
+                       brand.BONE, anchor="ls", target=5.1, track=BADGE_TRACK, halo_px=0)
     if lay is not None:
         # Kept in the renderer's record, not as a layout element: it sits on the photograph on purpose (the
         # window it labels), which the layout check would otherwise report as an overlap.
-        lay.meta.setdefault("plates", {})["provenance"] = ps
-        cs = [p.contrast for p in ps if p.contrast is not None]
-        lay.meta["provenance"] = {"label": RECON_BADGE_LABEL, "lines": list(lines), "px": px,
+        lay.meta.setdefault("plates", {})["provenance"] = [p]
+        lay.meta["provenance"] = {"label": RECON_BADGE_LABEL, "lines": [RECON_BADGE_LABEL], "px": px,
                                   "plate": [round(v) for v in plate], "window": [round(v) for v in box],
-                                  "contrast": min(cs) if cs else None}
+                                  "contrast": p.contrast}
     return im
 
 
@@ -2086,7 +2073,6 @@ PROVENANCE_PX, PROVENANCE_PAD = 30, (14, 10)
 # label steps only onto TYPE sizes, so it opens no new size site (lane F c4 CI: 28 / 26 were off the ladder)
 PROVENANCE_SIZES = (PROVENANCE_PX, round(type_px("credit", "tall")))
 PROVENANCE_INSET = 24       # design px: the plate's edge inside its photo window
-PROVENANCE_LEAD = 1.75      # cap heights between the two lines' baselines
 
 # The profile-grid proof (round 3): which recorded elements must carry the hook at grid size, and their floors in
 # px of cap height at 124 px wide. Texture elements (eyebrow, tagline, dimension word, disclosure) may go small,

@@ -176,23 +176,13 @@ CAPTION_HIDDEN = r"{\alpha&HFF&}"
 log = logging.getLogger(__name__)
 
 TRANS_DUR = 0.40
-# The on-screen disclosure over a generated illustration, in one place (2026-11-02): it says plainly what the picture
-# is (operator decision 2026-11-03; "[ HISTORICAL RECONSTRUCTION ]" until then, the same 29 monospaced characters, so
-# the plates keep their width). The covers and the YouTube thumbnail draw this same constant.
-RECON_BADGE_LABEL = "AI ILLUSTRATION · NOT A PHOTO"
+# The on-screen disclosure over every AI-made picture or clip, in one place (2026-11-02): one label, AI-GENERATED, for
+# AI illustrations and AI motion clips alike (operator ruling 2026-12-21, rc87; "AI ILLUSTRATION · NOT A PHOTO" from
+# 2026-11-03, "[ HISTORICAL RECONSTRUCTION ]" before). Which scenes carry it is ai_label.on_screen's rule, the
+# platforms' AI label's. The covers and the YouTube thumbnail draw this same constant.
+RECON_BADGE_LABEL = "AI-GENERATED"
 from .brand_system import SPEC as _SPEC   # noqa: E402
 BADGE_WEIGHT = _SPEC["badge.weight"]   # freeze cycle 5 (BOARD-05): the badge role's weight is the token, read here
-
-
-def _is_reconstruction_scene(item) -> bool:
-    p = Path(item)
-    if p.stem.startswith(("gap_gen_", "gen_")):
-        return True
-    try:
-        from .lineage import source_chain
-        return any(Path(s.get("path", "")).stem.startswith(("gap_gen_", "gen_")) for s in source_chain(p))
-    except Exception:  # noqa: BLE001 - an unreadable lineage is no reconstruction claim
-        return False
 
 
 # Clips that are a photograph in motion (QF-86): a parallax move (src/parallax.py render_clip) and an AI motion
@@ -241,15 +231,18 @@ def is_photo_still(item) -> bool:
 
 
 def reconstruction_badge_intervals(scene_images, durations, vo_dur: float) -> list[tuple[float, float]]:
-    """(start, end) seconds the reconstruction badge is on screen: each generated illustration's beat, widened by
+    """(start, end) seconds the AI badge is on screen: each AI-made scene's beat (ai_label.on_screen "ai": an AI
+    illustration, an AI motion clip, a copy of either; rc87, the platforms' AI-label rule, which fails closed: a
+    scene it cannot trace is held for review, ai_label.untraced_scenes, never passed silently unlabelled), widened by
     TRANS_DUR / 2 on each side so the crossfades into and out of it are covered (2026-11-02, the clip is visible
     from TRANS_DUR / 2 before its cut), clamped at 0 and merged where they touch."""
+    from .ai_label import on_screen
     out: list[tuple[float, float]] = []
     cur_t = 0.0
     n = max(1, len(scene_images))
     for i, item in enumerate(scene_images):
         dur = durations[i] if durations and i < len(durations) else (vo_dur / n)
-        if _is_reconstruction_scene(item):
+        if on_screen(item)[0] == "ai":
             start, end = max(0.0, cur_t - TRANS_DUR / 2), cur_t + dur + TRANS_DUR / 2
             if out and start <= out[-1][1]:
                 out[-1] = (out[-1][0], max(out[-1][1], end))
@@ -7013,11 +7006,9 @@ RECON_BADGE_CLEAR = 12   # px at 1080 wide: the badge plate keeps this clear of 
 BADGE_FORM_RULE = ("one AI badge form per format (freeze cycle 8, captype item 3): the label on ONE line in a corner, "
                    "on its plate, in either corner; a corner whose one-line plate is not free yields by the placement "
                    "rule (RECON_BADGE_RULE), never a second form")
-BADGE_ONE_FORM = True   # False: the cycle-6 two-line top-right form (the measured alternative, the cycle-6 pins)
 RECON_BADGE_CORNERS = ("top_left", "top_right")   # freeze cycle 6 (panel 7 C4): the badge's corner, then its alternative
 BADGE_PAD = (14, 10)   # px at 1080 (wide: scaled by the frame's height): the badge plate's padding on every surface
 BADGE_RADIUS = 8       # px at 1080: the badge plate's corner radius on every surface
-BADGE_LEAD = 1.75      # cap heights between the two lines' baselines of a badge set on two lines
 
 
 BADGE_TRACK = 1.5      # px of tracking per character at the badge's size (the caption style's Spacing)
@@ -7034,14 +7025,6 @@ def badge_plate(im: Image.Image, box: tuple[int, int, int, int], scale: float = 
     _Draw.Draw(layer).rounded_rectangle(box, radius=max(1, round(BADGE_RADIUS * scale)),
                                         fill=tuple(_brand.INK) + (round(255 * BADGE_PLATE_OPACITY),))
     return Image.alpha_composite(base, layer)
-
-
-def badge_lines(label: str = RECON_BADGE_LABEL) -> list[str]:
-    """The label on two lines, broken at its separator, which the break replaces (TY, panel 7: "AI ILLUSTRATION · /
-    NOT A PHOTO" left the separator dangling at a line end): ["AI ILLUSTRATION", "NOT A PHOTO"]. One line where the
-    label has no separator."""
-    head, sep, tail = label.partition(" · ")
-    return [head, tail] if sep else [label]
 
 
 def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> dict[str, Any]:
@@ -7063,11 +7046,10 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT, role='badge')
     font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT, role='badge')
     # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
-    # corner label, in either corner (BADGE_FORM_RULE); the two-line top-right form (cycle 6 C4) stood beside a stat
-    lines = [RECON_BADGE_LABEL] if BADGE_ONE_FORM or wide or corner != "top_right" else badge_lines()
-    widths = [unkerned_length(font, ln) + 1.5 * len(ln) for ln in lines]
+    # corner label, in either corner (BADGE_FORM_RULE). rc87: the label (AI-GENERATED) has no separator to break at,
+    # so the cycle-6 two-line top-right form (BADGE_ONE_FORM = False) and its line break (badge_lines) are gone
+    label = RECON_BADGE_LABEL
     hb = font.getbbox("H")
-    step = round(BADGE_LEAD * (hb[3] - hb[1]))   # baseline to baseline, as the covers set their two-line label
     if wide:
         from .graphics import WIDE_TITLE_SAFE
         left, y0 = round(WIDE_TITLE_SAFE[0] * width / 1920), round(WIDE_TITLE_SAFE[1] * height / 1080)
@@ -7076,15 +7058,15 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
         reel_x0, reel_y0, reel_x1, _ = _REEL_UI.box(width, height)
         left, y0 = reel_x0 + round(19 * width / VIDEO_WIDTH), reel_y0 + round(12 * height / VIDEO_HEIGHT)
         right = reel_x1 - round(19 * width / VIDEO_WIDTH)
-    plate_w = round(max(widths) + 2 * pad_x)
+    plate_w = round(unkerned_length(font, label) + BADGE_TRACK * len(label) + 2 * pad_x)
     # follow-up ruling (2026-11-27): one badge treatment: the plate is the cap height plus the padding above and below,
     # as the Reel cover and the thumbnail set it (cap_height + 2 x BADGE_PAD[1]); the label has no descenders
-    plate_h = round((hb[3] - hb[1]) + 2 * pad_y + (len(lines) - 1) * step)
+    plate_h = round((hb[3] - hb[1]) + 2 * pad_y)
     x0 = left if corner == "top_left" else right - plate_w
     text_y = round(y0 + pad_y - b_top)
     return {"px": badge_px, "fs": badge_fs, "box": (x0, y0, x0 + plate_w, y0 + plate_h), "corner": corner,
             "plate": (plate_w, plate_h), "text_pos": (x0 + pad_x, text_y),
-            "lines": [(ln, (x0 + pad_x, text_y + k * step)) for k, ln in enumerate(lines)]}
+            "lines": [(label, (x0 + pad_x, text_y))]}
 
 
 def badge_corner_for(clip: Path, width: int, height: int) -> tuple[str | None, list[str]]:
@@ -8671,7 +8653,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                        "minimum_read_s": contract["seconds"]})
             card_clock += duration
 
-        # Historical reconstruction badge intervals (crossfades included: reconstruction_badge_intervals)
+        # The AI badge's intervals: every AI-made scene's beat (crossfades included: reconstruction_badge_intervals)
         recon_intervals = reconstruction_badge_intervals(scene_images, caption_durations, vo_dur - caption_offset_s)
         # freeze cycle 5 (PLATES): the badge never overprints a neighbouring graphic's drawn elements (recorded)
         recon_intervals, badge_yielded = clear_badge_intervals(recon_intervals, scene_images, caption_durations,
@@ -9009,6 +8991,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             manifest["caption_graphic_overlap"] = caption_overlap
         if badge_yielded:     # freeze c5: where the AI badge yielded to a graphic's drawn elements, and why
             manifest["recon_badge_yielded"] = badge_yielded
+        # rc87: the scenes whose on-screen AI label could not be decided (always written: a manifest without the key
+        # was made before rc87); the release gate holds the video for review on any (release check ai_label_on_screen)
+        from .ai_label import untraced_scenes
+        manifest["ai_label_untraced"] = untraced_scenes(scene_images)
         manifest_path = output_mp4_path.with_suffix(".composition.json")
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         size_mb = os.path.getsize(output_mp4_path) / (1024 * 1024)

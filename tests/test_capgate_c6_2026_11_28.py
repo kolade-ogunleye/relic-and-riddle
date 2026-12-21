@@ -474,7 +474,7 @@ Style: ReconPlate,IBM Plex Mono SemiBold,30,&H26120E0B&,&H000000FF,&H00000000,&H
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:01.00,CapBox,,0,0,0,,{{\\pos(30,280)\\p1}}m 0 0 l 300 0 l 300 80 l 0 80{{\\p0}}
 Dialogue: 1,0:00:00.00,0:00:01.00,CapText,,0,0,0,,{{\\pos(180,320)\\q2}}{{\\c&H00F3EDE2&}}STONE ARCH
-{plate}Dialogue: 3,0:00:00.00,0:00:01.00,ReconBadge,,0,0,0,,{{\\an7\\pos(30,46)}}AI ILLUSTRATION
+{plate}Dialogue: 3,0:00:00.00,0:00:01.00,ReconBadge,,0,0,0,,{{\\an7\\pos(30,46)}}AI-GENERATED
 """
 BADGE_PLATE = "Dialogue: 2,0:00:00.00,0:00:01.00,ReconPlate,,0,0,0,,{\\pos(20,40)\\p1}m 0 0 l 300 0 l 300 46 l 0 46{\\p0}\n"
 

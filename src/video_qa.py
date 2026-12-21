@@ -215,8 +215,9 @@ _CONTENT_MISS = re.compile(r"(does ?n[o']t (show|depict|match|feature|include)|n
 
 
 def is_reconstruction(asset: Any) -> bool:
-    """Whether a scene file is a generated illustration (by its name, or its lineage back to one): the beats on
-    which the video composer puts the reconstruction badge."""
+    """Whether a scene file is a generated illustration (by its name, or its lineage back to one): beats on which
+    the video composer puts the AI badge (since rc87 it is also on AI motion clips: ai_label.on_screen; a style
+    remark is dropped only on an illustration, drop_reconstruction_aesthetic_findings)."""
     p = Path(str(asset))
     if p.stem.startswith(("gap_gen_", "gen_")):
         return True
@@ -238,8 +239,8 @@ def reconstruction_style_finding(severity: str, issue: str) -> bool:
 
 def drop_reconstruction_aesthetic_findings(report: Optional[QAReport], assets: Optional[List[Any]]) -> Optional[QAReport]:
     """The report without pure style remarks ("it is an illustration, not a photo") on beats whose picture is a
-    labelled illustration, the reconstruction badge on screen for that beat (the composer badges exactly these:
-    is_reconstruction). A finding that matches _WRONG_SUBJECT (an anachronism, an invented or wrong subject), says
+    labelled illustration, the AI badge on screen for that beat (the composer badges these: is_reconstruction).
+    A finding that matches _WRONG_SUBJECT (an anachronism, an invented or wrong subject), says
     what it fails to show, names a real defect, or is critical is always kept (QA lead, 2026-11-02)."""
     if report is None or not assets:
         return report

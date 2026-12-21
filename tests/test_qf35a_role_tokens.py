@@ -440,8 +440,9 @@ def test_the_reconstruction_badge_reads_its_face_from_the_brand(tmp_path):
         # round 2: the variable Cinzel draws as its static 600 instance, the weight the badge is measured at, embedded
         assert _style(third, "ReconBadge")[1] == _style(third, "ReconPlate")[1] == "RR Serif SemiBold"
         assert "fontname: RRSerifSemiBold.ttf" in third
-        badge = [line for line in third.splitlines() if "AI ILLUSTRATION" in line or r"\p1" in line]
-        assert badge and badge != [line for line in today.splitlines() if "AI ILLUSTRATION" in line or r"\p1" in line]
+        label = vc.RECON_BADGE_LABEL
+        badge = [line for line in third.splitlines() if label in line or r"\p1" in line]
+        assert badge and badge != [line for line in today.splitlines() if label in line or r"\p1" in line]
     with pytest.raises(ValueError):
         brand.BrandConfig("loop", fonts={**brand.DEFAULT_BRAND.fonts, "data": "badge"})
 

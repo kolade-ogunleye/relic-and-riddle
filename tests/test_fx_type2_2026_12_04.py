@@ -256,16 +256,17 @@ def test_s11_no_cover_style_draws_the_retired_hairline_rule():
 
 
 @pytest.mark.parametrize("window", [[84, 560, 996, 1100], [610, 560, 1058, 1100]])   # wide, and the Aswan-narrow 448
-def test_s11_the_cover_disclosure_is_the_two_line_form_on_every_window(window):
+def test_s11_the_cover_disclosure_is_one_form_on_every_window(window):
+    """S11: one form on every cover, wide or narrow window. rc87 (2026-12-21): the label is AI-GENERATED, one line
+    (the two-line form was for the 29-character "AI ILLUSTRATION · NOT A PHOTO"), at the first size on both."""
     from PIL import Image
 
     from src import still_layout
-    from src.cover_design import _provenance
-    from src.video_composer import badge_lines
+    from src.cover_design import PROVENANCE_SIZES, _provenance
     lay = still_layout.Layout("cover", (1080, 1920), (0, 0, 1080, 1920))
     lay.meta["composition"] = {"image_box": window}
     _provenance(Image.new("RGBA", (1080, 1920), (90, 70, 50, 255)), lay)
-    assert lay.meta["provenance"]["lines"] == badge_lines() == ["AI ILLUSTRATION", "NOT A PHOTO"]
+    assert lay.meta["provenance"]["lines"] == ["AI-GENERATED"] and lay.meta["provenance"]["px"] == PROVENANCE_SIZES[0]
 
 
 @pytest.mark.parametrize("raises", [False, True])

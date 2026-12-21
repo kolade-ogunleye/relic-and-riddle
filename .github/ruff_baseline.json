@@ -1477,7 +1477,7 @@
    "E501": 3
   },
   "tests/test_illustration_tier_2026_11_02.py": {
-   "E501": 7
+   "E501": 6
   },
   "tests/test_image_ranking.py": {
    "E501": 5

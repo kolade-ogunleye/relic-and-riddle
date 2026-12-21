@@ -269,6 +269,9 @@ def write_release_report(run, dry_run=False):
     disagree = _contradictions(payload)
     checks.append({"name": "signed_figures_agree", "status": "needs_review" if disagree else "pass",
                    "detail": disagree or "No two signed values state one quantity two ways."})
+    on_screen = ai_label_on_screen_check(master)
+    if on_screen is not None:
+        checks.append(on_screen)
     refused_frames = story_refusals(master.parent)
     if refused_frames:   # QF-94: shown and decided by the operator, never a silent short Story
         add("story_frames", False, refused_frames, review=True)
@@ -320,6 +323,28 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
                 "detail": [f"{CONTENT_ID_UNSAFE[:1].upper() + CONTENT_ID_UNSAFE[1:]} on monetised {where}: {b}" for b in unsafe]}
     return {"name": "music_content_id", "status": "pass",
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
+
+
+def ai_label_on_screen_check(master: Path) -> dict | None:
+    """rc87: the on-screen AI label (AI-GENERATED) is drawn over every scene the AI label's rule calls AI-made
+    (ai_label.on_screen); a scene the rule cannot trace was neither labelled nor passed, and the composer recorded it
+    (composition manifest "ai_label_untraced"). Any such scene holds the video for review, as music whose rights
+    cannot be traced does (music_content_id: needs_review, which a real post's gate blocks and a dry run shows). None
+    for a manifest that cannot be read (composition_inputs fails it) or was written before rc87 (no record)."""
+    try:
+        composition = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    untraced = composition.get("ai_label_untraced") if isinstance(composition, dict) else None
+    if not isinstance(untraced, list):
+        return None
+    if not untraced:
+        return {"name": "ai_label_on_screen", "status": "pass",
+                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}
+    return {"name": "ai_label_on_screen", "status": "needs_review",
+            "detail": [f"{u.get('scene') if isinstance(u, dict) else u}: not shown to be AI-made or real, so it is "
+                       f"shown without the AI-GENERATED label ({u.get('why') if isinstance(u, dict) else 'no reason'})"
+                       for u in untraced]}
 
 
 def _readable_ledger(ledger: Path) -> dict | None:
@@ -863,6 +888,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "font_rights": "Font rights", "image_attribution": "Photo credits", "description_attribution": "Photo credits",
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
+                "ai_label_on_screen": "On-screen AI label",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

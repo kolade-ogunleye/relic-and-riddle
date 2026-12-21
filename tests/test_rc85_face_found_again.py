@@ -2,10 +2,6 @@
 its surroundings looked at again at two sizes, each also mirrored). Production Borobudur run 57 blurred tree foliage
 in a misty jungle photo: YuNet scored the leaves 0.73 and the second look 0.15. On the labelled development candidates
 no face scored under 0.29 on the second look (docs/reviews/rc85-quality/face-found-again)."""
-import hashlib
-import os
-from pathlib import Path
-
 import cv2
 import numpy as np
 import pytest
@@ -132,38 +128,6 @@ def test_a_small_face_is_not_second_looked_and_stays_blurred(monkeypatch, local)
     assert privacy.REFIND_MIN_WIDTH == privacy.REFIND_WIDTHS[0]
 
 
-# Real run inputs (not in the repository): beat images whose small visitors' faces rc84 blurs and 4b295b18 did not.
-# Each runs where its photo is present, with the recorded SHA-256 prefix, under a root named in RR_FIXTURE_REPO (one or
-# more folders, separated by os.pathsep: the development checkout, the read-only production sample), and the model is.
-REAL_SMALL_FACES = [
-    ("output/run_wieliczka_salt_mine_1793538298/beat_images/beat10_2.jpg", "a6577d4dad818368", (2352, 3060, 26, 38)),
-    ("output/run_roman_self_healing_concrete_1793024565/beat_images/beat04_3.jpg", "d99f65a4b9d55a09",
-     (1732, 4367, 18, 25)),
-    ("output/run_roman_self_healing_concrete_1793019615/beat_images/beat04_1.jpg", "dc0fd1bf21676873",
-     (2421, 3764, 32, 47)),
-    ("output/run_roman_self_healing_concrete_1793163918/beat_images/beat03_3.jpg", "2c2753f150985850",
-     (1786, 4360, 26, 37)),
-    ("output/run_roman_self_healing_concrete_1795857682/beat_images/gap04_3.jpg", "2d9c88f23eb3769c",
-     (3314, 2326, 24, 30)),
-    ("output/run_gol_gumbaz_whispering_gallery_1793278143/beat_images/beat03_1.jpg", "53b6c844a41e97c9",
-     (2545, 1837, 18, 22)),
-]
-
-
-def _real_photo(rel, sha16):
-    for root in filter(None, (os.environ.get("RR_FIXTURE_REPO") or "").split(os.pathsep)):
-        path = Path(root) / rel
-        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()[:16] == sha16:
-            return path
-    return None
-
-
-@pytest.mark.parametrize("rel,sha16,box", REAL_SMALL_FACES, ids=[r[0].split("/")[1] for r in REAL_SMALL_FACES])
-def test_real_small_visitor_faces_stay_blurred(local, rel, sha16, box):
-    path = _real_photo(rel, sha16)
-    if path is None or not privacy.MODEL_PATH.exists():
-        pytest.skip("the run's photo (RR_FIXTURE_REPO) or the YuNet model (tools/yunet.onnx) is not here")
-    img = cv2.imread(str(path))
-    faces = privacy.detect_human_faces(img)
-    cx, cy = box[0] + box[2] // 2, box[1] + box[3] // 2
-    assert any(fx <= cx <= fx + fw and fy <= cy <= fy + fh for fx, fy, fw, fh in faces), box
+# Real beat images whose small visitors' faces rc84 blurs and 4b295b18 did not show real people and are never committed,
+# so CI cannot run them (a CI skip only ratchets down, QF-75): scripts/check_real_small_faces.py checks them where
+# the photos are, the development checkout and the read-only production sample.

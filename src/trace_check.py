@@ -412,7 +412,7 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
                 + "\n".join(trace_lines)
                 + "\n</writer_sentence_trace>"
             )
-    if judged:
+    if judged or only is None:
         prompt = (f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>"
                   f"{trace_hint}")
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
@@ -566,7 +566,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
     context."""
     from .reference_facts import with_reference_evidence
     judged = surfaces(payload) if only is None else [(w, t) for w, t in only if not _asks(t)]
-    if not judged:   # an edit of questions only: no claim to judge
+    if only is not None and not judged:   # an edit of questions only: no claim to judge
         return "pass", 100.0, [], "Edit: the changed or added sentences ask questions and state no claim."
     sheet = with_reference_evidence(sheet, payload)
     quotes, seen = [], set()

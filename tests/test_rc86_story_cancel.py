@@ -9,6 +9,7 @@ a held Reel booked again) booked them again. Now the button is there for every p
 alone are not booked again and the receipt says so once; Stories cancelled with their Reel or by a failed slot are
 booked again as before. Nothing reaches a network: the upload, the release checks and the vendor are stubbed.
 """
+import html
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -325,3 +326,308 @@ def test_a_posting_confirmation_does_not_promise_stories_cancelled_alone(co, mon
     co.db.update_scheduled_post(ids["story"], "cancelled", detail={"reason": "cancelled by the operator"})
     assert posting_view._post_now_followers(co.db, RUN, co.db.get_run(RUN)) == {"carousel"}
     assert run["status"] == "scheduled" and co.db.get_run(RUN)["status"] == "simulated"
+
+
+# ------------------------------------------------------------------ fix round 1 (independent review R-C1, R-C2, R-C4)
+# The Rebook and Retry Reel questions promised Stories cancelled alone ("Its Stories are booked for ...", "its Stories
+# and carousel are booked again after it"); the episode page advised Rebook on their row and named them in the Reel's
+# line; the Reel's cancel question said they were cancelled with it; the Rebook reply said "Booked again:" when
+# nothing was; and a Reel failing at its slot wrote "the Reel did not post" over a cancel landing between the pass's
+# list and its write, so Retry Reel booked them again. Each surface now reads stories_standing; when the Stories were
+# not cancelled alone (booked, posted, cancelled with their Reel or by a failed slot) every sentence is as it was.
+REBOOK_BELOW = "; its Reel has posted since: tap 📱 Rebook missing posts below"
+REBOOK_OPEN = "; its Reel has posted since: open the episode to book it again"
+NEXT_SLOT = "its carousel for its next carousel slot (Posting shows it once booked)."
+
+
+def _stories(co, ids, how):
+    """The Stories as the case has them: booked, posted, cancelled alone (the real handler) or with a given reason."""
+    if how == "alone":
+        assert co.cancel_post(ids["story"]).startswith("⏹ Stories booking cancelled for ")
+    elif how == "published":
+        co.db.update_scheduled_post(ids["story"], "published", detail={"posted_at": datetime.now(UTC).isoformat()})
+    elif how != "pending":
+        co.db.update_scheduled_post(ids["story"], "cancelled", detail={"reason": how})
+
+
+def _reel_posted(co, ids, stories, carousel):
+    """The Reel posted (after a retry); its Stories as `stories`; its carousel cancelled with `carousel`'s reason, or
+    cancelled alone by the operator."""
+    db = co.db
+    _stories(co, ids, stories)
+    db.update_scheduled_post(ids["reel"], "published", detail={"posted_at": datetime.now(UTC).isoformat()})
+    db.update_run(RUN, "published")
+    if carousel == "alone":
+        assert co.cancel_post(ids["carousel"]).startswith("⏹ Carousel booking cancelled for ")
+    else:
+        db.update_scheduled_post(ids["carousel"], "cancelled", detail={"reason": carousel})
+
+
+def _line(page, start):
+    return next((x for x in page.split("\n") if x.startswith(start)), None)
+
+
+def _reel_failed(co, ids, stories, monkeypatch):
+    db = co.db
+    _stories(co, ids, stories)
+    db.update_scheduled_post(ids["reel"], "failed", detail={"error": "the vendor refused it"})
+    db.update_scheduled_post(ids["carousel"], "cancelled", detail={"reason": FAILED_SLOT})
+    db.update_run(RUN, "failed")
+    monkeypatch.setattr(posting_view, "reel_targets", lambda: ["facebook", "instagram"])
+    monkeypatch.setattr(posting_view, "reel_failed_platforms", lambda db, run_id: (["instagram"], 0))
+
+
+# ------------------------------------------------------------------ R-C1: the questions
+@pytest.mark.parametrize("tiktok", [False, True])
+def test_rc1_the_rebook_question_does_not_promise_stories_cancelled_alone(co, monkeypatch, tiktok):
+    ids = _book(co)
+    _reel_posted(co, ids, "alone", "alone")
+    monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
+    text, buttons = posting_view.confirm_action(co.db, "rebook", co.db.run_key(RUN))
+    assert "Stories" not in text, text
+    if tiktok:
+        assert "📱 <b>Book carousel and TikTok again?</b>" in text
+        assert "Its TikTok is booked for " in text and f" and {NEXT_SLOT} Each posts when due." in text
+    else:
+        assert "📱 <b>Book carousel again?</b>" in text
+        assert ("\n\nIts carousel is booked for its next carousel slot (Posting shows it once booked). It posts when "
+                "due. You can cancel the bookings on Posting.") in text
+    assert _flat(buttons)[0]["text"] == "✅ Yes, do it"
+
+
+@pytest.mark.parametrize("tiktok", [False, True])
+def test_rc1_the_retry_reel_question_does_not_promise_stories_cancelled_alone(co, monkeypatch, tiktok):
+    ids = _book(co)
+    _reel_failed(co, ids, "alone", monkeypatch)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
+    text, _ = posting_view.confirm_action(co.db, "retryreel", co.db.run_key(RUN))
+    assert "Stories" not in text, text
+    assert ("; its carousel and TikTok are booked again after it." if tiktok
+            else "; its carousel is booked again after it.") in text
+
+
+@pytest.mark.parametrize("tiktok", [False, True])
+@pytest.mark.parametrize("how", [FAILED_SLOT, WITH_REEL])
+def test_the_questions_still_name_stories_cancelled_with_their_reel_or_a_failed_slot(co, monkeypatch, how, tiktok):
+    """Word for word as before: those Stories are booked again, so the questions name them."""
+    ids = _book(co)
+    _reel_posted(co, ids, how, FAILED_SLOT)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
+    text, _ = posting_view.confirm_action(co.db, "rebook", co.db.run_key(RUN))
+    if tiktok:
+        assert "📱 <b>Book Stories, carousel and TikTok again?</b>" in text
+        assert "\n\nIts Stories are booked for " in text and ", its TikTok for " in text
+        assert f" and {NEXT_SLOT} Each posts when due. You can cancel the bookings on Posting." in text
+    else:
+        assert "📱 <b>Book Stories and carousel again?</b>" in text
+        assert "\n\nIts Stories are booked for " in text and ", its TikTok" not in text
+        assert f" and {NEXT_SLOT} Each posts when due. You can cancel the bookings on Posting." in text
+
+
+@pytest.mark.parametrize("tiktok", [False, True])
+@pytest.mark.parametrize("how", [FAILED_SLOT, WITH_REEL])
+def test_the_retry_reel_question_still_names_stories_booked_again(co, monkeypatch, how, tiktok):
+    ids = _book(co)
+    _reel_failed(co, ids, how, monkeypatch)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
+    text, _ = posting_view.confirm_action(co.db, "retryreel", co.db.run_key(RUN))
+    assert ("(retry 1 of 2), after its release checks run again; its Stories, carousel and TikTok are booked again "
+            "after it. This can't be undone." if tiktok else "(retry 1 of 2), after its release checks run again; its "
+            "Stories and carousel are booked again after it. This can't be undone.") in text, text
+
+
+# ------------------------------------------------------------------ R-C2: the episode page
+@pytest.mark.parametrize("carousel,reel_line", [
+    ("alone", "  Carousel: not posted (see below)"),
+    (FAILED_SLOT, "  Carousel: cancelled with the failed slot")])
+def test_rc2_the_page_gives_no_rebook_advice_for_stories_cancelled_alone(co, carousel, reel_line):
+    ids = _book(co)
+    _reel_posted(co, ids, "alone", carousel)
+    page, buttons = posting_view.posting_episode(co.db, RUN)
+    assert _line(page, "📱 <b>Stories</b>") == "📱 <b>Stories</b> · cancelled: you cancelled it", page
+    assert _line(page, "  Carousel: ") == reel_line and "Stories and carousel" not in page
+    assert "Rebook missing posts below" in _line(page, "🖼 <b>Carousel</b>")   # the carousel is booked again: said
+    assert posting_view.REBOOK_LABEL in [b["text"] for b in _flat(buttons)]
+    story = _rows(co.db, "story")[0]
+    assert posting_view.status_words(co.db, story) == "cancelled: you cancelled it"   # the Posting list's words
+
+
+@pytest.mark.parametrize("how,why,reel_line", [
+    (FAILED_SLOT, "its Reel's slot failed, so it was not posted",
+     "  Stories and carousel: cancelled with the failed slot"),
+    (WITH_REEL, "you cancelled its Reel", "  Stories and carousel: not posted (see below)")])
+def test_the_page_still_advises_rebook_for_stories_booked_again(co, how, why, reel_line):
+    ids = _book(co)
+    _reel_posted(co, ids, how, FAILED_SLOT)
+    page, buttons = posting_view.posting_episode(co.db, RUN)
+    assert _line(page, "📱 <b>Stories</b>") == f"📱 <b>Stories</b> · cancelled: {html.escape(why)}{REBOOK_BELOW}"
+    assert _line(page, "  Stories and carousel: ") == reel_line
+    assert posting_view.REBOOK_LABEL in [b["text"] for b in _flat(buttons)]
+    story = _rows(co.db, "story")[0]
+    assert posting_view.status_words(co.db, story) == f"cancelled: {why}{REBOOK_OPEN}"
+
+
+@pytest.mark.parametrize("how", ["pending", "published"])
+def test_the_page_with_stories_booked_or_posted_is_as_before(co, how):
+    ids = _book(co)
+    _reel_posted(co, ids, how, "alone")
+    page, buttons = posting_view.posting_episode(co.db, RUN)
+    assert _line(page, "🖼 <b>Carousel</b>") == "🖼 <b>Carousel</b> · cancelled: you cancelled it"
+    assert "Stories and carousel:" not in page and "  Carousel: " not in page
+    assert posting_view.REBOOK_LABEL not in [b["text"] for b in _flat(buttons)]
+
+
+# ------------------------------------------------------------------ the Reel's cancel question
+@pytest.mark.parametrize("tiktok", [False, True])
+def test_the_reel_cancel_question_does_not_name_stories_already_cancelled_alone(co, tiktok):
+    ids = _book(co)
+    if tiktok:
+        co.db.add_scheduled_post(RUN, "tiktok", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [])
+    _stories(co, ids, "alone")
+    text, _ = posting_view.confirm_cancel(co.db, ids["reel"])
+    assert "Stories" not in text, text
+    assert ("Its Reel, carousel and TikTok bookings are all cancelled, its topic goes back to the queue, and " if tiktok
+            else "Its Reel and carousel bookings are cancelled, its topic goes back to the queue, and ") in text
+
+
+def test_the_reel_cancel_question_with_its_stories_booked_is_as_before(co):
+    ids = _book(co)
+    text, _ = posting_view.confirm_cancel(co.db, ids["reel"])
+    said = "\n\nIts Reel, Stories and carousel bookings are all cancelled, its topic goes back to the queue, and "
+    assert said in text, text
+
+
+# ------------------------------------------------------------------ the Rebook reply and its refusals
+def test_the_rebook_reply_says_only_what_it_did_when_nothing_is_booked(co, tmp_path):
+    ids = _book(co)
+    _reel_posted(co, ids, "alone", "alone")
+    for slide in (tmp_path / RUN / "carousel").glob("carousel_slide_*.jpg"):   # nothing left to book
+        slide.unlink()
+    before = co.db.list_scheduled_posts(("pending", "waiting", "cancelled", "published"), run_id=RUN)
+    reply = co.rebook_followers(RUN)
+    assert reply == LINE, reply
+    assert co.db.list_scheduled_posts(("pending", "waiting", "cancelled", "published"), run_id=RUN) == before
+
+
+def test_the_rebook_reply_still_says_booked_again_when_it_books(co):
+    ids = _book(co)
+    _reel_posted(co, ids, "alone", "alone")
+    reply = co.rebook_followers(RUN)
+    assert reply.startswith("📱 Booked again:\n📱 Stories: not booked (you cancelled it)\n🖼 Carousel: "), reply
+    assert reply.count(LINE) == 1
+
+
+def test_the_rebook_refusals_do_not_name_stories_cancelled_alone(co):
+    ids = _book(co)
+    _stories(co, ids, "alone")
+    key = co.db.run_key(RUN)
+    assert co.rebook_followers(RUN) == "📱 The Reel must be posted first; its carousel follows it."
+    text, _ = posting_view.confirm_action(co.db, "rebook", key)
+    assert "\n\nThe Reel must be posted first; its carousel follows it." in text, text
+    co.db.update_scheduled_post(ids["reel"], "published", detail={"posted_at": datetime.now(UTC).isoformat()})
+    co.db.update_run(RUN, "published")   # a stale Rebook: the carousel still waits
+    assert co.rebook_followers(RUN) == "📱 Its carousel is already booked or posted: see Posting."
+
+
+def test_the_rebook_refusals_with_stories_booked_are_as_before(co):
+    ids = _book(co)
+    key = co.db.run_key(RUN)
+    assert co.rebook_followers(RUN) == "📱 The Reel must be posted first; its Stories and carousel follow it."
+    text, _ = posting_view.confirm_action(co.db, "rebook", key)
+    assert "\n\nThe Reel must be posted first; its Stories and carousel follow it." in text, text
+    co.db.update_scheduled_post(ids["reel"], "published", detail={"posted_at": datetime.now(UTC).isoformat()})
+    co.db.update_run(RUN, "published")
+    assert co.rebook_followers(RUN) == "📱 Its Stories and carousel are already booked or posted: see Posting."
+
+
+def test_the_rebook_audit_name_is_neutral():
+    from src.control import audit_action_name
+    assert audit_action_name("rebook:r1:tok") == "Book missing posts again"
+
+
+# ------------------------------------------------------------------ R-C4: the failed slot's write keeps a cancel
+def _race(co, monkeypatch, cancel_id):
+    """The operator's cancel lands between the pass's list of the Reel's followers and its write over them."""
+    db = co.db
+    real_list = db.list_scheduled_posts
+    fired = []
+
+    def racing_list(statuses=("pending", "waiting"), run_id=None):
+        rows = real_list(statuses, run_id=run_id)
+        if statuses == ("pending", "waiting") and run_id == RUN and not fired:
+            fired.append(co.cancel_post(cancel_id))
+        return rows
+    monkeypatch.setattr(db, "list_scheduled_posts", racing_list)
+    return fired, real_list
+
+
+@pytest.mark.parametrize("outcome", ["failed", "unknown"])
+@pytest.mark.parametrize("kind", ["story", "tiktok"])
+def test_rc4_a_cancel_landing_while_the_reel_fails_keeps_its_reason(co, monkeypatch, kind, outcome):
+    ids = _book(co)
+    db = co.db
+    if kind == "tiktok":
+        ids["tiktok"] = db.add_scheduled_post(RUN, "tiktok", (datetime.now(UTC) + timedelta(days=2)).isoformat(), [])
+    reel = _rows(db, "reel")[0]
+    fired, real_list = _race(co, monkeypatch, ids[kind])
+    if outcome == "failed":   # its slot: the upload refused
+        monkeypatch.setattr(co, "_may_post", lambda run_id: True)
+        monkeypatch.setattr(co, "_publish_booking", lambda *a, **k: {"status": "failed",
+                                                                     "publish_result": {"error": "x"}})
+        co._post_one_due(reel, datetime.fromisoformat(reel["due_at"]))
+    else:                     # its upload never answered
+        co._unknown_booking(reel, TimeoutError("the upload timed out"))
+    monkeypatch.setattr(db, "list_scheduled_posts", real_list)
+    assert fired and fired[0].startswith("⏹ ") and "booking cancelled for " in fired[0], fired
+    assert [(p["status"], p["detail"]) for p in _rows(db, kind)] == [
+        ("cancelled", {"reason": "cancelled by the operator"})]
+    others = [k for k in ("story", "carousel", "tiktok") if k != kind and k in ids]
+    for other in others:   # the rest of its followers are cancelled with the failed slot, as before
+        assert [(p["status"], p["detail"]) for p in _rows(db, other)] == [("cancelled", {"reason": FAILED_SLOT})], other
+    if kind == "story":
+        assert posting_view.stories_standing(db, RUN) == "cancelled"
+    else:
+        assert posting_view.tiktok_standing(db, RUN) == "cancelled"
+
+
+def test_rc4_retry_reel_after_the_race_does_not_book_the_cancelled_stories(co, monkeypatch):
+    ids = _book(co)
+    db = co.db
+    reel = _rows(db, "reel")[0]
+    fired, real_list = _race(co, monkeypatch, ids["story"])
+    monkeypatch.setattr(co, "_may_post", lambda run_id: True)
+    monkeypatch.setattr(co, "_publish_booking", lambda *a, **k: {"status": "failed", "publish_result": {"error": "x"}})
+    co._post_one_due(reel, datetime.fromisoformat(reel["due_at"]))
+    monkeypatch.setattr(db, "list_scheduled_posts", real_list)
+    assert fired
+    db.update_run(RUN, "failed")
+    monkeypatch.setattr(co, "_reel_failed_platforms", lambda run_id: (["instagram"], 0))
+    monkeypatch.setattr(co, "_facebook_finishing", lambda run_id: None)
+    monkeypatch.setattr(co, "_receipt_settled", lambda run_id: None)
+    monkeypatch.setattr(co.publisher, "build_envelope", lambda *a, **k: {})
+    monkeypatch.setattr(co.publisher, "publish_reel", lambda envelope, dry_run=False: {"status": "published"})
+    co.alerts.clear()
+    reply = co._retry_reel_locked(RUN)
+    assert reply.startswith("🔁 Reel re-sent"), reply
+    assert [(p["status"], p["detail"]) for p in _rows(db, "story")] == [
+        ("cancelled", {"reason": "cancelled by the operator"})]   # 0 Stories rows added
+    assert "\n".join([reply, *co.alerts]).count(LINE) == 1
+
+
+@pytest.mark.parametrize("how", ["alone", "pending", FAILED_SLOT])
+def test_the_tiktok_not_booked_notice_names_stories_only_when_they_are_booked(co, monkeypatch, how):
+    """A TikTok booking that raises is said once; its notice says what is booked as usual, never Stories you cancelled
+    alone (Rebook, Retry Reel and a new booking reach it after their cancel)."""
+    ids = _book(co)
+    _stories(co, ids, how)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+
+    def broken(run, slot):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(co, "_book_tiktok_checked", broken)
+    co.alerts.clear()
+    assert co._book_tiktok(co.db.get_run(RUN), datetime.now(UTC)) == ["🎵 TikTok: not booked (RuntimeError: boom)"]
+    said = [a for a in co.alerts if "TikTok not booked" in a]
+    assert len(said) == 1, co.alerts
+    assert said[0].endswith("boom. The Reel and its carousel are booked as usual." if how == "alone"
+                            else "boom. The Reel, its Stories and carousel are booked as usual."), said

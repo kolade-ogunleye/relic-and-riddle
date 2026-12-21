@@ -3042,16 +3042,24 @@ class PipelineCoordinator:
         failed: operator, 2026-10-26, the Stories never went to Facebook or Instagram). The Stories go 45 minutes
         from now, the carousel in its next slot; never while either is still booked or already posted."""
         run = self.db.get_run(run_id) or {}
+        from src.posting_view import stories_standing   # Stories you cancelled alone are not named (rc86 review)
+        stories = stories_standing(self.db, run_id) != "cancelled"
         if run.get("status") != "published" or not run.get("master_video_path"):
-            return "📱 The Reel must be posted first; its Stories and carousel follow it."
+            return "📱 The Reel must be posted first; its " + (
+                "Stories and carousel follow it." if stories else "carousel follows it.")
         live = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "posting"),
                                                         run_id=run_id) if p["kind"] in ("story", "carousel")]
         if live:
-            return "📱 Its Stories and carousel are already booked or posted: see Posting."
+            return "📱 Its " + ("Stories and carousel are" if stories else "carousel is") + (
+                " already booked or posted: see Posting.")
+        every = ("pending", "waiting", "blocked", "posting", "published", "unknown", "failed", "cancelled", "expired")
+        before = {p["id"] for p in self.db.list_scheduled_posts(every, run_id=run_id)}
         lines = self._book_followers(run_id, Path(run["master_video_path"]).parent, datetime.now(timezone.utc))
         if not lines:
             return "📱 This episode has no Stories frames or carousel slides to post."
-        return "📱 Booked again:\n" + "\n".join(html.escape(x) for x in lines)
+        booked = any(p["id"] not in before for p in self.db.list_scheduled_posts(every, run_id=run_id))
+        # nothing booked (its Stories you cancelled alone, and no carousel): its lines say so, without "Booked again"
+        return ("📱 Booked again:\n" if booked else "") + "\n".join(html.escape(x) for x in lines)
 
     def post_youtube_short(self, run_id: str) -> str:
         """The YouTube Short of a Reel that posted without one (a Reel posted by Retry, or a Short that failed):
@@ -5808,8 +5816,11 @@ class PipelineCoordinator:
             return self._book_tiktok_checked(run, reel_slot)
         except Exception as e:   # noqa: BLE001 - the TikTok is extra: it never costs the Reel its booking
             log.exception("The TikTok of %s could not be booked.", run.get("run_id"))
+            from src.posting_view import stories_standing   # Stories you cancelled alone are not named (rc86)
+            rest = ("The Reel and its carousel" if stories_standing(self.db, run["run_id"]) == "cancelled"
+                    else "The Reel, its Stories and carousel")
             _notice(self, f"⚠️ <b>TikTok not booked</b> for {html.escape(self.db.run_label(run['run_id']))}: "
-                          f"{html.escape(_error_words(e))}. The Reel, its Stories and carousel are booked as usual.",
+                          f"{html.escape(_error_words(e))}. {rest} are booked as usual.",
                     section="needs", key=f"tiktok-not-booked:{run['run_id']}", run=run["run_id"], replace=True,
                     actions=self._episode_action(run["run_id"]))
             return [f"🎵 TikTok: not booked ({_error_words(e)})"]
@@ -5942,8 +5953,8 @@ class PipelineCoordinator:
                 "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
             if res["status"] != "published":
                 for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-                    if other["kind"] in REEL_FOLLOWERS:
-                        self.db.update_scheduled_post(other["id"], "cancelled",
+                    if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
+                        self.db.update_scheduled_post(other["id"], "cancelled", expect=other["status"],
                                                       detail={"reason": "the Reel did not post"})
         elif post["kind"] in ("story", "tiktok"):
             if run.get("status") == "scheduled":
@@ -6124,8 +6135,9 @@ class PipelineCoordinator:
             return
         self.db.update_scheduled_post(post["id"], "unknown", detail={"error": _error_words(exc)})
         for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-            if other["kind"] in REEL_FOLLOWERS:
-                self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
+            if other["kind"] in REEL_FOLLOWERS:   # one you cancelled since the list keeps your reason (R-C4)
+                self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"},
+                                              expect=other["status"])
         key = self.db.run_key(post["run_id"])
         text = (f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(post['run_id']))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(_error_words(exc))}). I won't retry automatically, "

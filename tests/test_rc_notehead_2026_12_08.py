@@ -361,6 +361,16 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
         # "Piri Reis Map · review · run N · closes 23:40": the name was cut to keep the run.
         named_day = len(closes.split()) > 2                            # "closes Mon 00:53", not "closes 23:40"
         assert shown == f"🎬 {'Piri Reis Map' if named_day else 'Piri Reis Map of 1513'} · review · {closes}"
+        # fix round 2, F5: the line above checks the one form the hour of the run gives. Both, at a fixed clock:
+        # the same item closing at 15:29, read an hour before (the same day) and 23 hours before (the day before)
+        from datetime import datetime, timedelta
+        from src.local_time import local
+        due = (local(datetime(2026, 12, 20, 12, 0).timestamp()) + timedelta(days=1)).replace(
+            hour=15, minute=29, second=0, microsecond=0).timestamp()
+        item = {**notes.open_item(db, "cond:reviews"), "due_at": due}
+        heads = [notes.plain(notes.open_heading(item, db.run_key, due - hours * 3600)) for hours in (1, 23)]
+        assert heads == ["🎬 Piri Reis Map of 1513 · review · closes 15:29",
+                         f"🎬 Piri Reis Map · review · closes {local(due).strftime('%a')} 15:29"]
 
 
 def _gate(db, monkeypatch, run):

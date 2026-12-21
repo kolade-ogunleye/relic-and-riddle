@@ -473,8 +473,10 @@ def test_p9_the_pin_strip_leads_with_the_open_items_title(db, monkeypatch):
     assert fake.pinned and fake.pinned[-1] == mid
     sent = fake.messages[mid]["text"]
     strip = " ".join(n.plain(sent).split())
-    # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes
-    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time())} ")
+    # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes. The pin is
+    # drawn at the real clock and names the day of a deadline that is not today (rc86 A8), so the same rule is read
+    # here (fix round 2, F5: without `day` this failed within a day of DEADLINE, before and after it)
+    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time(), day=True)} ")
 
 
 # ------------------------------------------------------------------ 10. proposal receipts

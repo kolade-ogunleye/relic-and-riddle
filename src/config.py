@@ -562,9 +562,8 @@ TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
 ANNIVERSARY_LEAD_MIN_DAYS = 7
 ANNIVERSARY_LEAD_MAX_DAYS = 14
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
-# A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (our own spacing between a topic's two feed
-# posts, not a provider block: Upload-Post's similar-content checks only add a warning and are turned off,
-# docs/sources.md, read 2026-12-20) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
+# A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
+# 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
 # hasn't posted, after the Reel's slot), but never before its first carousel slot CAROUSEL_GAP_HOURS after the Reel:
 # every carousel gets its slot (operator, 2026-11-03).
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))

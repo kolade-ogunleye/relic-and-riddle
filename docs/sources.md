@@ -96,10 +96,8 @@ https://ai.google.dev/gemini-api/docs/pricing
   - Basic: $24/mo, or $16/mo billed annually. Unlimited, within platform caps.
 - Limits: https://docs.upload-post.com/guides/limit-of-uploads/
   - Instagram: 50 posts per 24 hours; Facebook: 25 per 24 hours. Only successful publishes count.
-  - Its duplicate and similar-content checks (48 hours per account and network), read 2026-12-20: "These checks
-    never reject a post: they can only add a warning to the response, and they are currently turned off."
-- **For us:** a topic's carousel must not reuse the Reel's caption. The 48 hours between a Reel and its carousel are
-  our own spacing (`CAROUSEL_GAP_HOURS`, kept at 48), not a provider block.
+  - **It flags duplicate or similar content within 48 hours per account and network.**
+- **For us:** a topic's carousel must not reuse the Reel's caption, and must go out at least 48 hours after that Reel.
 
 ## Map and graphics data
 - Natural Earth (https://www.naturalearthdata.com/about/terms-of-use/): "All versions of Natural Earth

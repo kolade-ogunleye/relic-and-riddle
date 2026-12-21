@@ -2584,6 +2584,8 @@ class PipelineCoordinator:
                 x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id)):
             return ("Its Reel may already be live (it was uploaded, or its outcome is unknown), so no new version is "
                     "made: check the platforms first.")
+        if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later
+            return regeneration_limit_refusal(booked=bool(blocked))
         if self.db.get_active_progress() is not None:
             return "A run is being made now; make the new version when it has finished."
         if self._cancel_bookings(run_id, "replaced by a new version") is None:   # QF-69: began to post meanwhile
@@ -9300,6 +9302,15 @@ def regeneration_limit_notice(db, run_id: str) -> str:
             "Render the topic again from the queue for a fresh start.")
     return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
             f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. {then}")
+
+
+def regeneration_limit_refusal(booked: bool = False) -> str:
+    """Why "Make a new version" makes nothing for a video that has had all its new versions, said before anything is
+    changed (rc86 fix round 1, R1: the bookings were cancelled and the run sent back, then the worker refused), and
+    what still works on its screen. Plain words: the caller escapes them."""
+    return (f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so no new version is made. "
+            + ("Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
+               if booked else "Nothing was changed."))
 
 
 @contextlib.contextmanager

@@ -458,7 +458,7 @@ def stale_choice_words(db, post_id: Any) -> str:
     spacing (rc86 review). HTML."""
     post = _booking(db, str(post_id))
     if post is None or post["kind"] != "carousel":
-        return "🖼 That carousel's booking is not there any more: see Posting."
+        return "🖼 That carousel is not waiting any more: see Posting."   # its booking is gone
     label = html.escape(db.run_label(post["run_id"]))
     if post["status"] != "waiting":
         return (f"🖼 The carousel of {label} is not waiting any more ({html.escape(status_words(db, post))}). "

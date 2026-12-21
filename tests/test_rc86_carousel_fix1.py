@@ -301,7 +301,7 @@ def test_a_stale_button_is_answered_with_what_is_true_of_that_carousel(bench):
     reply = coord.post_carousel_anyway(ids["ep6"]["car"])
     assert not reply.done and reply == (f"🖼 The carousel of {label} is not waiting any more (posted). Nothing was "
                                         "changed.")
-    assert "not there any more" in coord.expire_spaced_carousel(10 ** 6)
+    assert coord.expire_spaced_carousel(10 ** 6) == "🖼 That carousel is not waiting any more: see Posting."
 
 
 def test_the_receipt_says_when_the_choice_comes_and_promises_no_notice_while_paused(bench):

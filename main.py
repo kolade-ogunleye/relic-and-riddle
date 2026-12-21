@@ -6913,15 +6913,17 @@ class PipelineCoordinator:
                               buttons=spacing_buttons(post, {"next": outcome["slot"]}))
 
     def _say_no_slot(self, post: dict[str, Any], detail: dict[str, Any], flag: str, offer: list, now: datetime,
-                     wait: dict[str, Any], text: str, **how: Any) -> None:
+                     wait: dict[str, Any], text: str, *, buttons: list | None = None,
+                     actions: list | None = None) -> None:
         """Sends a waiting carousel's Needs-you notice (_watch_carousel_spacing) and only then, when the send
         returned success (_notice), records on its booking that it was said (`flag`) and what it offered. rc86: the
         record was written first, so a send that failed, or a stop of the process between the two, left a booking
         that said its notice was raised and an operator who never got it. Until it is recorded the notice is owed:
         its booking keeps why it has no slot, and the next pass sends it. The panel opens the soonest deadline first
-        (`due`)."""
+        (`due`). Its caller gives the buttons of the choice, or the item's actions while there is none yet; say()
+        leaves out the one that is None."""
         if not _notice(self, text, section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
-                       due=wait["deadline"].timestamp(), **how):
+                       due=wait["deadline"].timestamp(), buttons=buttons, actions=actions):
             log.warning("The no-slot notice of carousel %s was not sent: the next pass sends it.", post["id"])
             return
         detail.setdefault(flag, now.isoformat())

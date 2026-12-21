@@ -35,7 +35,10 @@ class GroqError(Exception):
 
 
 class GroqQuota(GroqError, Refusal):
-    """The free plan's limit for now: a sentence written for the operator (rc86 fix round 2, F1), still a GroqError."""
+    """The free plan's limit for now: a sentence written for the operator (rc86 fix round 2, F1), still a GroqError.
+    The limit resets, so asking again later can work (temporary, fix round 3)."""
+
+    temporary = True
 
 
 def available() -> bool:

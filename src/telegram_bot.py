@@ -40,7 +40,7 @@ from .config import (
     is_configured,
 )
 from .db import PipelineDatabase
-from .operator_jobs import failure_words, refusal_of
+from .operator_jobs import failure_words, final_refusal, refusal_of
 from .operator_jobs import said as job_said
 from .ops import SecretMasker
 
@@ -168,12 +168,13 @@ from .telegram_ui import screen_name  # noqa: E402
 def refusal_screen(error: BaseException, tapped: bool = False):
     """rc86 A9: (text, buttons) for a command or a screen that raised: a refusal's own sentence, or what kind of
     failure it was (operator_jobs.failure_words), with the way home. `tapped`: a button whose topic or photo set
-    names nothing here any more says that first."""
+    names nothing here any more says that first. 🤔 is for a request that cannot be done; a temporary refusal (a
+    provider overloaded for now) is a failure that passes, so it is ⚠️ (fix round 3)."""
     from .telegram_images import UnknownReference
     words = html.escape(failure_words(error)[:300])
     if tapped and isinstance(error, UnknownReference):
         return f"🤔 That is no longer here.\n{words}", [[DONE_BUTTON]]
-    return ("🤔 " if refusal_of(error) else "⚠️ ") + words, [[DONE_BUTTON]]
+    return ("🤔 " if final_refusal(error) else "⚠️ ") + words, [[DONE_BUTTON]]
 
 
 def job_parent(resource: str) -> Optional[Dict[str, str]]:
@@ -2452,7 +2453,8 @@ class TelegramApprovalBot:
                     buttons = with_nav(buttons, self.back_for(destination[0][0], resource))
             elif job["state"] == "failed" and job.get("refused"):
                 # rc86 A9: the work refused (its handler's own sentence): said in plain words, not as a failed job,
-                # and with no Try again (the same request is refused the same way)
+                # and with no Try again (the same request is refused the same way). A temporary refusal is not
+                # "refused" (operator_jobs.final_refusal): it is a failure below, its sentence with Try again
                 text = f"⚠️ <b>{html.escape(title)}</b>: not done.\n{html.escape(job_said(job))}"
                 buttons = [*up, [DONE_BUTTON]]
             else:
@@ -7842,21 +7844,24 @@ class TelegramApprovalBot:
                     self._answer_callback(cq['id'], 'Failed')
                     if action in PANEL_ACTIONS:
                         log.warning('Navigation %s failed: %s', action, _MASKER.mask(str(e)))
-                        if refusal_of(e):
+                        if final_refusal(e):
                             # rc86 A9: a screen that refuses (its topic or set is gone, an empty or unknown
                             # reference) says so with the way home; Try again would be refused the same way
                             text, buttons = refusal_screen(e, tapped=True)
                         else:
                             label = {'ccov': 'Covers', 'cmusic': 'Music', 'mreview': 'music review'}.get(
                                 action, 'this screen')
-                            text = f'⚠️ Could not open {label}. Please try again.'
+                            # fix round 3: a temporary refusal says why, with Try again
+                            why = refusal_of(e)
+                            text = f'⚠️ Could not open {label}. ' + (html.escape(why[:300]) if why else
+                                                                     'Please try again.')
                             buttons = [[{'text': 'Try again', 'callback_data': f'{action}:{target}'}], [DONE_BUTTON]]
                         if not self.show_navigation_panel(msg_id, text, buttons, is_media):
                             self.notify(text, buttons=buttons, record_alert=False, group="studio")
                     else:
                         log.warning('The action %s failed: %s', action, _MASKER.mask(str(e)))
                         what = JOB_TITLES.get(action) or (screen_name(f"{action}:") or "That").split(" ", 1)[-1]
-                        text = (refusal_screen(e, tapped=True)[0] if refusal_of(e) else
+                        text = (refusal_screen(e, tapped=True)[0] if final_refusal(e) else
                                 f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}')
                         if clean_chat() and msg_id and self._is_dashboard(msg_id):
                             # rc86 A10: an action refused on a screen answers on that screen, as its answer would
@@ -8467,10 +8472,13 @@ class TelegramApprovalBot:
         except Exception as e:
             log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
             # rc86 A9: what went wrong in plain words; never the handler's own name for the command typed (/images
-            # for /photos) nor the exception's text. A refusal is not offered a Try again.
+            # for /photos) nor the exception's text. A refusal is not offered a Try again; a temporary one is, with
+            # its sentence (fix round 3)
             reply = refusal_screen(e)[0]
-            if target and retry and not refusal_of(e):
-                reply = (f"⚠️ Could not open {html.escape(retry[0])}. Try again.",
+            if target and retry and not final_refusal(e):
+                why = refusal_of(e)
+                reply = (f"⚠️ Could not open {html.escape(retry[0])}. "
+                         + (html.escape(why[:300]) if why else "Try again."),
                          [[{"text": "Try again", "callback_data": retry[1]}]])
         finally:
             if token is not None:

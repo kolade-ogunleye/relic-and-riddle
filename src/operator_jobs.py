@@ -33,7 +33,12 @@ class Refusal(RuntimeError):
     command layer shows by type (refusal_of), whichever file raises it: A9 showed only ValueErrors, so these
     sentences, shown by the release before it, became "Something went wrong inside the bot". Raise it only with
     words written for the operator, never with a library's or Python's own message: its text is shown as it is.
-    A RuntimeError, as these sites raised before, so every `except RuntimeError` still catches them."""
+    A RuntimeError, as these sites raised before, so every `except RuntimeError` still catches them.
+    `temporary`: whether time alone changes the answer (a provider overloaded, a quota that resets, the fact re-check
+    waiting). Decided by each class that raises it, never from its words: a temporary refusal is offered Try again
+    with its sentence, one that needs the operator (a key, credit, a budget or limit) is not (rc86 fix round 3)."""
+
+    temporary = False
 
 
 def refusal_of(error: BaseException) -> str:
@@ -63,6 +68,13 @@ def refusal_of(error: BaseException) -> str:
         own = False
     words = str(error).strip()
     return words if own and "raise" in (frames[-1].line or "").split() else ""
+
+
+def final_refusal(error: BaseException) -> str:
+    """rc86 fix round 3: refusal_of's sentence when asking again cannot change the answer, so no Try again is offered
+    with it; "" for a temporary refusal (Refusal.temporary: it is shown as a failure, with its sentence and Try again)
+    and for anything that is no refusal."""
+    return "" if isinstance(error, Refusal) and error.temporary else refusal_of(error)
 
 
 def _raised_at(error: BaseException, frames: int = 4) -> str:
@@ -214,7 +226,7 @@ class Jobs:
                 from .telegram_bot import _MASKER
                 job["error_detail"] = _MASKER.mask(str(exc))[:400]
                 job["said"] = _MASKER.mask(failure_words(exc))[:400]   # rc86 A9: what the operator is told
-                job["refused"] = bool(refusal_of(exc))
+                job["refused"] = bool(final_refusal(exc))   # fix round 3: a temporary one keeps Try again
                 # fix round 1, R7: "Its log has the details" is said only of a failure the log has. One record a
                 # failed job: its type, its masked text and where it was raised (no values: a traceback's own last
                 # line would carry the unmasked text)

@@ -87,7 +87,15 @@ class CreditExhausted(GeminiRefusal):
 
 
 class QuotaExhausted(GeminiRefusal):
-    """The key's quota (free-tier daily limit) is used up."""
+    """The key's quota (free-tier daily limit) is used up: it resets, so asking again later can work (temporary)."""
+
+    temporary = True
+
+
+class GeminiOverloaded(GeminiRefusal):
+    """HTTP 503: Gemini is overloaded for now; asking again later can work (temporary, rc86 fix round 3)."""
+
+    temporary = True
 
 
 class EmptyReply(GeminiError):
@@ -129,8 +137,8 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
         raise CreditExhausted("The Gemini key's prepaid credit is depleted (HTTP 402); top up the project's "
                               "billing in Google AI Studio.")
     if resp.status_code == 503:
-        raise GeminiRefusal("Gemini is temporarily overloaded (HTTP 503); try again later.",
-                            retry_after=retry_after(resp))
+        raise GeminiOverloaded("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                               retry_after=retry_after(resp))
     try:
         data = resp.json()
     except ValueError:
@@ -331,8 +339,8 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
         if resp.status_code == 429:
             raise QuotaExhausted("Gemini quota exceeded (HTTP 429).", retry_after=retry_after(resp))
         if resp.status_code == 503:
-            raise GeminiRefusal("Gemini is temporarily overloaded (HTTP 503); try again later.",
-                                retry_after=retry_after(resp))
+            raise GeminiOverloaded("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                                   retry_after=retry_after(resp))
         if resp.status_code != 200:
             raise GeminiError(f"Gemini vision call failed (HTTP {resp.status_code}): {resp.text[:200]}")
         try:

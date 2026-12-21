@@ -50,7 +50,11 @@ class PaidFallbackFailed(LLMError):
 
 
 class GeminiQuotaOutage(FreeQuotaUnavailable, ProviderUnavailable):
-    """The free model refused (429) or stayed overloaded (503) and no billed key could take the call: an outage."""
+    """The free model refused (429) or stayed overloaded (503) and no billed key could take the call: an outage, so
+    asking again later can work (temporary, rc86 fix round 3). A FreeQuotaUnavailable raised for no free key, for
+    FREE_TIER_HEAVY=false, or for the billed key's spent cap or credit is not: the operator or the month changes it."""
+
+    temporary = True
 
     def __init__(self, *args, providers=("Gemini",)):
         super().__init__(*args, providers=providers)

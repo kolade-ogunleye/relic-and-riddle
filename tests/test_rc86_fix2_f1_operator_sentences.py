@@ -236,6 +236,7 @@ def test_the_topic_ideas_job_says_claude_s_sentence_when_no_gemini_stands_behind
     """src/topic_proposer.py: Claude's error is raised again when Gemini is not set up. The job's card says it."""
     _proposing(monkeypatch, _claude_research(_claude(anthropic.BadRequestError, "Your credit balance is too low",
                                                      400)))
+    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # never the real bank's lock (data/topics)
     monkeypatch.setattr(gemini, "available", lambda: False)
     error = _raised(lambda: topic_proposer.propose(db))
     assert str(error) == CREDIT and _shown(error)
@@ -250,6 +251,7 @@ def test_the_topic_ideas_job_says_claude_s_sentence_when_no_gemini_stands_behind
 def test_the_topic_ideas_job_says_gemini_s_sentence_when_the_fallback_is_refused(db, monkeypatch):
     """src/topic_proposer.py: gemini.research is not caught. Its own sentence leaves the job as it is."""
     _proposing(monkeypatch, _claude_research(_claude(anthropic.InternalServerError, "upstream connect error", 500)))
+    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # never the real bank's lock (data/topics)
     monkeypatch.setattr(gemini, "available", lambda: True)
     monkeypatch.setattr(gemini, "GEMINI_API_KEY", "a-test-key")
     monkeypatch.setattr(gemini.requests, "post", lambda *a, **k: _Reply(402))

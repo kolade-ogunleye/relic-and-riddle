@@ -85,6 +85,7 @@ def test_an_empty_queue_s_sentence_is_a_refusal_and_still_caught_as_before():
 
 def test_no_research_provider_is_said_in_its_own_words(db, monkeypatch):
     from src import gemini, topic_proposer
+    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # never the real bank's lock (data/topics)
     monkeypatch.setattr(topic_proposer, "claude_available", lambda: False)
     monkeypatch.setattr(gemini, "available", lambda: False)
     error = _raised(lambda: topic_proposer.propose(db))

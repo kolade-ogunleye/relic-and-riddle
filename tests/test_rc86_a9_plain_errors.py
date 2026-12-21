@@ -22,6 +22,8 @@ HOME = [["🏠 Dashboard"]]
 
 
 def _rig(db, monkeypatch, tmp_path):
+    from src import topic_proposer
+    monkeypatch.setattr(topic_proposer, "BANK", db.topic_bank_file)   # never the real bank's lock (data/topics)
     assets = tmp_path / "assets"
     _pool(assets / db.list_all_topics()[0]["id"])
     bot, wire = make_bot(db, monkeypatch)

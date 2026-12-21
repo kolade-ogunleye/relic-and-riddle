@@ -119,7 +119,9 @@ def test_the_limit_refuses_only_regenerate_and_only_at_the_limit(db, tmp_path, m
     tap(bot, f"rvg:{key}", mid)
     assert "🔄 <b>Make a new version?</b>" in caption(fake, mid)
     assert tap(bot, f"rvs:{key}:hook", mid) == "regenerate"
-    assert answers(fake)[-1] == "New version started (Hook / story)"
+    # no note typed at the reason step: the new version waits for one, or Done (rc85; rc86 A5 starts it at once
+    # only when a note was kept)
+    assert answers(fake)[-1] == "New version (Hook / story): type a note or tap Done to start it"
     assert db.get_approval("under")["decision"] == "regenerate"
     assert json.loads(db.get_setting("decision_reason:under"))["reason"] == "hook"
     tap(bot, f"rvd:{key}", mid)                                            # Done: the decided review leaves

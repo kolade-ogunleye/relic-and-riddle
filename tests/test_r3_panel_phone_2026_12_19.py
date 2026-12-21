@@ -713,8 +713,13 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
     text, _ = render(db, now)
     closes = n.due_text(now + 11 * HOUR, now)
     # the head names tomorrow's day beside the whole subject (rc86 A8; no zone's label: fix round 1); the list line
-    # below is as it was
-    assert lines_of(text)[0] == f"🎬 Derinkuyu · review · {n.due_text(now + 11 * HOUR, now, day=True)} (+2)"
+    # below is as it was. T0 is a naive local time, so whether now + 11 h is another day depends on the machine's
+    # zone (UTC on CI): a deadline later today keeps the whole head (event, subject, deadline), as before A8
+    if n.other_day(now + 11 * HOUR, now):
+        head = f"🎬 Derinkuyu · review · {n.due_text(now + 11 * HOUR, now, day=True)} (+2)"
+    else:
+        head = f"🎬 Review waiting · Derinkuyu · {closes} (+2)"
+    assert lines_of(text)[0] == head
     n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="⏳", subject="Petra", now=now,
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)

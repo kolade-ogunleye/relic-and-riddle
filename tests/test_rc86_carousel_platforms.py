@@ -485,11 +485,13 @@ def test_four_weeks_of_bookings_keep_every_carousel_slot_and_one_facebook_feed_p
 # ------------------------------------------------------------------ R9. the documents
 
 def test_the_documents_name_the_setting_and_the_restart_recipe_uses_the_existing_blocks_commands():
-    template = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert "# FACEBOOK_CAROUSEL_DAYS=tue,wed,thu" in template       # listed, and not a value an install would take
-    assert not [line for line in template if line.startswith("FACEBOOK_CAROUSEL_DAYS")]
+    # rc87 (operator, 21 Dec): an active line, the setting after CAROUSEL_DAYS, so the settings check mirrors it:
+    # written in where it changes nothing, offered under "Yours to decide" where it narrows Facebook
+    # (tests/test_rc87_settings_template.py)
     from src import env_sync
-    assert "FACEBOOK_CAROUSEL_DAYS" not in env_sync.names_and_values(ROOT / ".env.example")
+    order = list(env_sync.template_entries(ROOT / ".env.example"))
+    assert order[order.index("CAROUSEL_DAYS") + 1] == "FACEBOOK_CAROUSEL_DAYS"
+    assert env_sync.names_and_values(ROOT / ".env.example")["FACEBOOK_CAROUSEL_DAYS"] == "tue,wed,thu"
     doc = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
     assert "FACEBOOK_CAROUSEL_DAYS=tue,wed,thu" in doc and "approved host administration" in doc
     blocks = doc.split("```powershell\n")

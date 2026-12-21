@@ -102,18 +102,24 @@ def read_env_file(path: Path) -> Dict[str, str]:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            k, v = k.strip(), v.strip()
+            k = k.strip()
             if k.startswith("export "):
                 k = k[len("export "):].strip()
-            if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                v = v[1:-1]
-            elif " #" in v:
-                v = v.split(" #", 1)[0].strip()
-            elif "\t#" in v:
-                v = v.split("\t#", 1)[0].strip()
             if k != ENV_FILE_SWITCH:
-                values.setdefault(k, v)  # the first line wins, as at start-up
+                values.setdefault(k, env_value(v))  # the first line wins, as at start-up
     return values
+
+
+def env_value(text: str) -> str:
+    """The value an .env line's text after "=" stands for: quotes taken off, or a trailing " # comment" dropped.
+    src/env_sync.py reads the template's values with it, so it compares what the code would read."""
+    v = text.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        return v[1:-1]
+    for mark in (" #", "\t#"):
+        if mark in v:
+            return v.split(mark, 1)[0].strip()
+    return v
 
 
 _load_env_file(BASE_DIR / ".env")

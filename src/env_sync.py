@@ -7,16 +7,21 @@ Run it on the machine whose .env it checks (each environment keeps its own .env;
 
     python scripts/env_reconcile.py            # report only: what is missing, by name
     python scripts/env_reconcile.py --apply    # add the missing non-secret settings, after a backup
+    python scripts/env_reconcile.py --apply --include-changes NAME   # also take the template's value of NAME
 
 What it does:
   - compares the setting NAMES in .env with those in .env.example (the release's template);
   - never prints a value from .env; only names, and the template's own (public) values;
-  - --apply backs .env up (.env.reconcile-<UTC>.bak beside it), then appends each missing non-secret setting
-    whose template value is what this environment already runs with (the code's default, since it is not set),
-    under a dated comment: nothing changes behaviour. It never changes or removes an existing line;
+  - --apply backs .env up (.env.reconcile-<UTC>.bak beside it), then writes in each missing non-secret setting
+    whose template value is what this environment already runs with (the code's default, since it is not set):
+    nothing changes behaviour. Each goes where the template has it, with the template's comment above it: after
+    the nearest setting before it in the template that .env already has (or right after a commented-out line of
+    its own name), and only when .env has none of those, at the end under a dated comment. It never changes,
+    moves or removes an existing line, and keeps the file's line endings (CRLF or LF) as found;
   - a missing setting whose template value differs from what runs now (a spending cap, a model, a posting time)
     is listed with both values for you to decide; it is never added on its own (each environment keeps its own
-    providers and caps: AGENTS.md);
+    providers and caps: AGENTS.md). `--apply --include-changes NAME ...` takes the template's value for the
+    named ones (all of them when none is named); a restart applies it, as settings are read at start;
   - a missing credential (a key, token, secret, password, chat or account id) is never invented: it is listed
     by name, for you to set.
 """
@@ -27,21 +32,46 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 from .config import BASE_DIR as ROOT  # the app root (RELIC_APP_ROOT under the production launcher)
+from .config import env_value
 # Credentials and personal details: never filled from the template (a placeholder is not a value)
 SECRET = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|_ID|_IDS|WEBHOOK|USER|EMAIL|PHONE|COOKIE|DSN|URL|CONTACT)$")
 NAME = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+# A commented-out setting ("# NAME=value"), and a line that heads a group rather than explaining the setting below
+# it ("# ====", "# ----", "# --- Gemini ---"): either ends the comment block a setting is written in with.
+COMMENTED = re.compile(r"^\s*#\s*([A-Z][A-Z0-9_]*)\s*=")
+RULE = re.compile(r"^\s*#\s*[=\-]{3}")
 
 
-def names_and_values(path: Path) -> Dict[str, str]:
-    """KEY -> value for each assignment line (comments and blanks skipped; the last assignment wins)."""
-    out: Dict[str, str] = {}
+def names_and_values(path: Path) -> dict[str, str]:
+    """KEY -> value for each assignment line, as the code reads it (quotes and a trailing " # comment" taken off:
+    config.env_value; comments and blanks skipped; the last assignment wins)."""
+    out: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         m = NAME.match(line)
         if m and not line.lstrip().startswith("#"):
-            out[m.group(1)] = line.split("=", 1)[1].strip()
+            out[m.group(1)] = env_value(line.split("=", 1)[1])
+    return out
+
+
+def template_entries(path: Path) -> dict[str, tuple[str, list[str]]]:
+    """NAME -> (its line, the comment lines directly above it) for each setting of the template, in its order.
+    The comment block is the run of comment lines right above the line, up to a blank line, another setting, a
+    commented-out setting or a group's heading."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out: dict[str, tuple[str, list[str]]] = {}
+    for i, line in enumerate(lines):
+        m = NAME.match(line)
+        if not m or line.lstrip().startswith("#"):
+            continue
+        start = i
+        while start > 0:
+            above = lines[start - 1]
+            if not above.lstrip().startswith("#") or COMMENTED.match(above) or RULE.match(above):
+                break
+            start -= 1
+        out[m.group(1)] = (line.rstrip(), lines[start:i])
     return out
 
 
@@ -49,11 +79,11 @@ def names_and_values(path: Path) -> Dict[str, str]:
 ALIASES = {"BEAT_IMAGES_ALLOW_SHARE_ALIKE": "IMAGES_ALLOW_SHARE_ALIKE"}
 
 
-def repeated(path: Path) -> List[str]:
+def repeated(path: Path) -> list[str]:
     """Settings written more than once, or under an old name beside the new one, in plain words: the operator
     turned on one of two IMAGES_ALLOW_SHARE_ALIKE lines and the other stayed in effect (prod, 2026-10-28).
     The first line is the one start-up reads. Secret values are never shown."""
-    seen: Dict[str, List[Tuple[int, str]]] = {}
+    seen: dict[str, list[tuple[int, str]]] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         m = NAME.match(line)
         if m and not line.lstrip().startswith("#"):
@@ -83,19 +113,44 @@ def _same(running, template: str) -> bool:
             return float(running) == float(t)
         except ValueError:
             return False
-    if isinstance(running, (list, tuple, set)):
-        return [str(x).strip() for x in running] == [x.strip() for x in t.split(",") if x.strip()]
+    items = [x.strip().lower() for x in t.split(",") if x.strip()]
+    if isinstance(running, (set, frozenset)):   # a set of names: the order the template writes them in is no matter
+        return {str(x).strip().lower() for x in running} == set(items)
+    if isinstance(running, (list, tuple)):
+        return [str(x).strip().lower() for x in running] == items
     return str(running).strip().lower() == t.lower()
 
 
+def shown(value) -> str:
+    """A running value as a setting is written: a list or set comma-separated, anything else as it is."""
+    if isinstance(value, (set, frozenset)):
+        return ",".join(sorted(str(x) for x in value))
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(x) for x in value)
+    return value
+
+
+# Settings src/config keeps under another name, or whose unset value means another setting's: what runs now. Every
+# active template setting resolves to a running value, this table or an attribute of its own name
+# (tests/test_rc87_settings_template.py), or it would always be "Yours to decide".
+RUNNING_AS = {
+    "DEFAULT_TIMEZONE": lambda c: c.TIMEZONE,
+    "SCHEDULE_DAILY_RUN_TIME": lambda c: c.DAILY_RUN_TIME,
+    # unset: every carousel day goes to Facebook
+    "FACEBOOK_CAROUSEL_DAYS": lambda c: c.CAROUSEL_DAYS if c.FACEBOOK_CAROUSEL_DAYS is None else c.FACEBOOK_CAROUSEL_DAYS,
+}
+
+
 def running_value(name: str):
-    """What this environment runs with for `name` now (src/config's attribute of that name), or a marker when
-    the code does not expose it under that name."""
+    """What this environment runs with for `name` now (src/config's attribute of that name, or RUNNING_AS), or a
+    marker when the code does not expose it."""
     try:
         sys.path.insert(0, str(ROOT))
         from src import config
     except Exception:
         return UNKNOWN
+    if name in RUNNING_AS:
+        return RUNNING_AS[name](config)
     return getattr(config, name, UNKNOWN)
 
 
@@ -122,7 +177,7 @@ def plan(env_path: Path, example_path: Path, running=running_value):
     return safe, differ, secrets, extra
 
 
-def blank_credentials(secrets: List[str], running=None) -> List[str]:
+def blank_credentials(secrets: list[str], running=None) -> list[str]:
     """The missing credentials that may be written as an empty line for the operator to fill in: those the code
     runs with empty now, so a blank one means the same as none (operator, 2026-10-28: "reconcile the file", not
     one by one). A credential with a built-in default (ELEVENLABS_VOICE_ID) is never blanked: empty would override it."""
@@ -130,21 +185,80 @@ def blank_credentials(secrets: List[str], running=None) -> List[str]:
     return [k for k in secrets if running(k) == ""]
 
 
-def apply(env_path: Path, missing: List[Tuple[str, str]], blanks: List[str] = ()) -> Path:
-    """Backs .env up, then appends the missing settings under a dated comment; returns the backup's path."""
+def placed(text: str, entries: dict[str, tuple[str, list[str]]], adding: list[str], tail: list[str]) -> str:
+    """`text` (an .env) with the lines `entries` gives for `adding` written in where the template has them: each
+    with its template comment block, after the nearest setting before it in the template's order that the file has
+    (or that was just written in), or with no comment right after a commented-out line of its own name, which
+    already explains it. A name with neither goes to `tail`, in order, for the caller to append. Existing lines
+    are kept byte for byte, in their order; the inserted lines take the file's own line ending."""
+    lines = text.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    at: dict[str, int] = {}          # a setting the file has (or will have): the index of the line it follows
+    commented: dict[str, int] = {}
+    for i, line in enumerate(lines):
+        m, c = NAME.match(line), COMMENTED.match(line)
+        if m and not line.lstrip().startswith("#"):
+            at.setdefault(m.group(1), i)
+        elif c:
+            commented.setdefault(c.group(1), i)
+    after: dict[int, list[str]] = {}
+    order = list(entries)
+    for position, name in enumerate(order):
+        if name not in adding:
+            continue
+        line, comments = entries[name]
+        if name in commented:
+            index, block = commented[name], [line]
+        else:
+            before = [n for n in order[:position] if n in at]
+            if not before:
+                tail.append(name)
+                continue
+            index, block = at[before[-1]], comments + [line]
+        after.setdefault(index, []).extend(block)
+        at[name] = index
+    out = []
+    for i, line in enumerate(lines):
+        if i in after and not line.endswith(("\n", "\r")):
+            line += newline          # the last line had no line end: it needs one before a line follows it
+        out.append(line)
+        out += [x + newline for x in after.get(i, [])]
+    return "".join(out)
+
+
+def apply(env_path: Path, missing: list[tuple[str, str]], blanks: list[str] = (), example_path: Path = None) -> Path:
+    """Backs .env up, then writes the missing settings in where the template has them (placed()), or appends them
+    under a dated comment when there is no template or no setting of the template before them; a credential in
+    `blanks` is written empty. Returns the backup's path."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     original = env_path.read_bytes() if env_path.exists() else b""
     backup = env_path.with_name(f".env.reconcile-{stamp}.bak")
     backup.write_bytes(original)
     text = original.decode("utf-8")
     newline = "\r\n" if "\r\n" in text else "\n"
-    block = [f"# Added by scripts/env_reconcile.py {stamp} from .env.example (the template's values)"]
-    block += [f"{k}={v}" for k, v in missing]
-    if blanks:  # empty, as the code runs now: the value is the operator's to paste after the "="
-        block += ["# Credentials to fill in (empty is the same as not set):"] + [f"{k}=" for k in blanks]
-    body = text + ("" if not text or text.endswith(("\n", "\r\n")) else newline) + newline.join(block) + newline
+    entries = template_entries(example_path) if example_path is not None and example_path.is_file() else {}
+    lines = {k: f"{k}={v}" for k, v in missing}
+    lines.update({k: f"{k}=" for k in blanks})   # empty, as the code runs now: the value is the operator's to paste
+    for k in [k for k in lines if k in entries]:
+        line, comments = entries[k]
+        # the template's own line (its inline comment too) when it holds this value; never a credential's placeholder
+        same = k not in blanks and env_value(line.split("=", 1)[1]) == env_value(lines[k].split("=", 1)[1])
+        entries[k] = (line if same else lines[k], comments)
+    tail: list[str] = []
+    text = placed(text, entries, [k for k in entries if k in lines], tail)
+    tail += [k for k in lines if k not in entries]
+    settings = [k for k in tail if k not in blanks]
+    credentials = [k for k in tail if k in blanks]
+    block = []
+    if settings:
+        block += [f"# Added by scripts/env_reconcile.py {stamp} from .env.example (the template's values)"]
+        block += [lines[k] for k in settings]
+    if credentials:
+        block += ["# Credentials to fill in (empty is the same as not set):"] + [lines[k] for k in credentials]
+    if block:
+        text += ("" if not text or text.endswith(("\n", "\r\n")) else newline) + newline.join(block) + newline
     tmp = env_path.with_name(env_path.name + ".reconcile-tmp")
-    tmp.write_bytes(body.encode("utf-8"))
+    tmp.write_bytes(text.encode("utf-8"))
     os.replace(tmp, env_path)  # whole or not at all
     return backup
 
@@ -152,8 +266,9 @@ def apply(env_path: Path, missing: List[Tuple[str, str]], blanks: List[str] = ()
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="Add the missing settings that change nothing (after a backup)")
-    parser.add_argument("--include-changes", action="store_true",
-                        help="With --apply: also add the missing settings whose template value differs from what runs now")
+    parser.add_argument("--include-changes", nargs="*", metavar="NAME", default=None,
+                        help="With --apply: also add the named missing settings whose template value differs from "
+                             "what runs now (every one of them when none is named)")
     parser.add_argument("--env", type=Path, default=ROOT / ".env")
     parser.add_argument("--example", type=Path, default=ROOT / ".env.example")
     args = parser.parse_args(argv)
@@ -162,21 +277,27 @@ def main(argv=None) -> int:
     for k, v in missing:
         print(f"  {k}={v}")
     print(f"Missing settings whose template value differs from what runs now ({len(differ)}); added only with "
-          "--apply --include-changes:")
+          "--apply --include-changes NAME:")
     for k, v, now in differ:
-        print(f"  {k}: template {v!r}, runs now with {now!r}")
+        print(f"  {k}: template {v!r}, runs now with {shown(now)!r}")
     print(f"Missing credentials ({len(secrets)}), to set yourself if this environment uses them:")
     for k in secrets:
         print(f"  {k}")
     print(f"Set here but not in the template ({len(extra)}), kept as they are:")
     for k in extra:
         print(f"  {k}")
-    adding = missing + ([(k, v) for k, v, _ in differ] if args.include_changes else [])
+    named = args.include_changes
+    changes = [] if named is None else [(k, v) for k, v, _ in differ if not named or k in named]
+    for k in [k for k in named or () if k not in {d[0] for d in differ}]:
+        print(f"{k} is not among the settings whose template value differs: nothing taken for it.")
+    adding = missing + changes
     blanks = blank_credentials(secrets, plan.__defaults__[0]) if args.apply else []  # the plan's own view of what runs now
     if args.apply and (adding or blanks):
-        backup = apply(args.env, adding, blanks)
+        backup = apply(args.env, adding, blanks, args.example)
         print(f"Added {len(adding)} setting(s)" + (f" and {len(blanks)} empty credential line(s) to fill in: "
-              + ", ".join(blanks) if blanks else "") + f"; the previous file is kept as {backup.name}. A restart applies them.")
+              + ", ".join(blanks) if blanks else "") + f"; the previous file is kept as {backup.name}. "
+              + (f"Restart to apply {', '.join(k for k, _ in changes)}: settings are read when the pipeline starts."
+                 if changes else "Nothing runs differently: the values added are the ones it runs with."))
     elif args.apply:
         print("Nothing to add.")
     return 0
@@ -188,7 +309,7 @@ def main(argv=None) -> int:
 LIVE_CREDENTIALS = ("EUROPEANA_API_KEY", "SMITHSONIAN_API_KEY")
 
 
-def pick_up_credentials(env_path: Path = None, idle=None) -> List[str]:
+def pick_up_credentials(env_path: Path = None, idle=None) -> list[str]:
     """Takes into this process each LIVE_CREDENTIALS key whose .env value differs from the one in use, and returns
     their names (never a value). A key that runs empty is taken at once (nothing used it). A key already set that
     .env changed (a rotation, QF-77) is taken only when `idle()` says no run or daemon job holds a lease, so a run
@@ -241,7 +362,7 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
     sections = []
     if safe:
         try:
-            apply(env_path, safe)
+            apply(env_path, safe, (), example_path)
             sections.append([f"<b>Added to .env</b> ({len(safe)}), the values it already ran with:"]
                             + bullets(f"{k} = {v}" for k, v in safe))
         except PermissionError:  # production's pipeline account may not write the app folder: said, nothing changed
@@ -257,8 +378,11 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
                             + bullets(f"{k} = {v}" for k, v in safe))
     if differ:
         sections.append([f"<b>Yours to decide</b> ({len(differ)}): missing, and the template differs from what runs now:"]
-                        + bullets(f"{k}: template {v} · now {now}" for k, v, now in differ)
-                        + ["To take the template's: <code>python scripts/env_reconcile.py --apply --include-changes</code>"])
+                        + bullets(f"{k}: template {v} · now {shown(now)}" for k, v, now in differ)
+                        + ["To take the template's, run <code>python scripts/env_reconcile.py --apply --include-changes "
+                           + html.escape(" ".join(k for k, _, _ in differ)) + "</code> (leave out a name to keep what "
+                           "runs now), then restart: settings are read when the pipeline starts (docs/deployment.md, "
+                           "\"Changing a setting\")."])
     try:
         twice = repeated(env_path) if env_path.is_file() else []
     except OSError:

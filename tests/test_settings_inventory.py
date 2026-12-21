@@ -13,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 _ARG = r'''\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)'|([A-Za-z_][A-Za-z0-9_.]*))'''
-READ = re.compile(r"(?:\bos\.getenv|\bos\.environ\.get|(?<![\w.])_env)\(" + _ARG)
+# _positive_minutes("X", ...): src/config.py's reader of a minutes setting (RUN_DEADLINE_*), as scripts/release_check.py
+READ = re.compile(r"(?:\bos\.getenv|\bos\.environ\.get|(?<![\w.])_env|\b_positive_minutes)\(" + _ARG)
 # A subscript read; an assignment (os.environ["X"] = ...) sets the variable and is not a read.
 SUBSCRIPT = re.compile(r"\bos\.environ\[" + _ARG + r"\s*\](?!\s*=(?!=))")
 CONSTANT = re.compile(r'''^\s*([A-Z_][A-Z0-9_]*)\s*=\s*["']([A-Z0-9_]+)["']''', re.MULTILINE)
@@ -75,3 +76,57 @@ def test_launcher_set_names_are_read_and_set_by_a_launcher():
                  + (ROOT / "src/service_runtime.py").read_text(encoding="utf-8"))
     unset = sorted(k for k in LAUNCHER_SET if not re.search(rf"(\$env:{k}\s*=|os\.environ\[\"{k}\"\]\s*=)", launchers))
     assert not unset, f"Not set by a launcher, so a real setting: {unset}"
+
+
+# rc87 (operator, 21 Dec: "add new parameters logically in .env.example ... and mirror it in .env for dev and prod"):
+# the settings check (src/env_sync.py) mirrors only ACTIVE template lines, so a setting the template showed only
+# commented out (FACEBOOK_CAROUSEL_DAYS and 52 other settings before rc87, besides two credentials) was never
+# mirrored nor offered. Every setting the code reads is now an active line of the template, a credential (never
+# filled from the template), or one of these, each with the reason it has no line an environment could take as is.
+NOT_ACTIVE = {
+    **{name: "set by a launcher in the process environment, never in .env" for name in LAUNCHER_SET},
+    "RELIC_WORKER_ATTEMPT": "set by the run supervisor in its worker's environment, never in .env",
+    "RELIC_IGNORE_ENV_FILE": "set only by a test session; a line for it in .env is never taken",
+    "RELIC_ENVIRONMENT": "production's launcher sets production (src/service_runtime.py) and development runs "
+                         "without it: no one line is right for both, and a wrong one changes the signing and "
+                         "backup rules",
+    "BEAT_IMAGES_ALLOW_SHARE_ALIKE": "the old name of IMAGES_ALLOW_SHARE_ALIKE, read only when that is unset "
+                                     "(src/env_sync.ALIASES)",
+    **{name: "a path whose default is this machine's own (the app root or the profile), so no one line is the "
+             "default everywhere" for name in ("REALESRGAN_BIN", "BACKUP_ONEDRIVE_DIR", "BACKUP_SPOOL_DIR",
+                                               "BACKUP_KEY_FILE", "ONEDRIVE_TOKEN_CACHE", "BACKUP_STATUS_FILE")},
+    **{f"TELEGRAM_TOPIC_{topic}": "the forum topic id in one Telegram group; the code's defaults are one group's, "
+                                  "and each environment's bot has its own"
+       for topic in ("STUDIO", "NEEDS", "REVIEWS", "RUNS", "INFO")},
+    **{name: "a measurement switch the review board's and builders' evidence processes set; a running environment "
+             "leaves it unset" for name in ("RR_PLATE_FORM", "RR_CAPTION_REEL_MEASURE", "PHOTO_LOAD_MEMO_MB")},
+}
+COMMENTED = re.compile(r"^#\s*([A-Z][A-Z0-9_]*)=", re.MULTILINE)
+
+
+def _template():
+    from src import env_sync
+    return env_sync, env_sync.names_and_values(ROOT / ".env.example")
+
+
+def test_every_setting_the_code_reads_is_an_active_template_line_a_credential_or_listed_with_its_reason():
+    env_sync, active = _template()
+    only_commented = sorted(k for k in _reads()
+                            if k not in active and not env_sync.is_secret(k) and k not in NOT_ACTIVE)
+    assert not only_commented, (f"Write these as active lines of .env.example, at the code's default (the settings "
+                                f"check then mirrors them), or list them in NOT_ACTIVE with the reason: "
+                                f"{only_commented}")
+    listed_but_active = sorted(set(NOT_ACTIVE) & set(active))
+    assert not listed_but_active, f"Active in the template now: drop from NOT_ACTIVE: {listed_but_active}"
+    stale = sorted(set(NOT_ACTIVE) - set(_reads()))
+    assert not stale, f"No longer read by the code: drop from NOT_ACTIVE: {stale}"
+
+
+def test_every_setting_the_template_names_is_one_the_code_reads():
+    """The other way round: a template line, active or commented out, for a setting the code no longer reads
+    (RR_CAPTION_WORD_ALONE stayed after captype c8 removed it) tells an operator to set something that does nothing."""
+    _, active = _template()
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    named = set(active) | set(COMMENTED.findall(example))
+    unread = sorted(named - set(_reads()))
+    assert not unread, f"The code does not read these: delete their lines from .env.example: {unread}"

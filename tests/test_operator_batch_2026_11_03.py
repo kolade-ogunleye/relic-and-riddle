@@ -335,7 +335,8 @@ def test_the_caption_size_and_loc_defaults_hold_without_a_dot_env(tmp_path):
 
 def test_the_env_example_documents_the_new_defaults():
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "\nFONT_SIZE=80\n" in example and "# MUSEUM_LOC_ENABLED=true" in example
+    # an active line since rc87 (every setting the code reads is one: tests/test_settings_inventory.py)
+    assert "\nFONT_SIZE=80\n" in example and "\nMUSEUM_LOC_ENABLED=true\n" in example
 
 
 # ---------------------------------------------------------------- 3. Facebook takes five

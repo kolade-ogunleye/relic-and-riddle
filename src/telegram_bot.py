@@ -7189,21 +7189,24 @@ class TelegramApprovalBot:
             log.debug('Could not record callback audit: %s', ea)
         return ok
 
-    def _end_typed_wait(self, said: bool = False) -> None:
+    def _end_typed_wait(self, tapped: Any = None) -> None:
         """rc86 A20: a bare /ask or /issue waits for the operator's next message; any other command or any button
         ends that wait, so text typed later is not saved as the question or report (it was, for 10 minutes, whatever
-        was done in between). `said`: the tap was on another panel, so the dashboard still shows the prompt: it
-        says the wait is over. The review panel's own typed input is not this wait: its panel says what it waits for."""
+        was done in between). `tapped`: the message whose button was tapped; on another panel than the dashboard, the
+        dashboard still shows the prompt: it says the wait is over. The review panel's own typed input is not this
+        wait: its panel says what it waits for."""
         from .review_panel import INPUT
         with self._panel_lock:
             waiting = self._awaiting
             if not waiting or waiting[0] == INPUT:
                 return
             self._awaiting = None
-        if said and clean_chat() and waiting[1] > time.time():
-            try:
-                self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: you "
-                                    "tapped a button instead. Send the command again to start over.", [[DONE_BUTTON]])
+        if tapped is not None and clean_chat() and waiting[1] > time.time():
+            try:   # which panel it was is read in here too (fix round 2): a failed read never costs the tap either
+                if not self._is_dashboard(tapped):
+                    self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: "
+                                        "you tapped a button instead. Send the command again to start over.",
+                                        [[DONE_BUTTON]])
             except Exception as e:  # noqa: BLE001 - rc86 fix round 1, R5: the tap (an Approve, say) is still dispatched
                 log.warning("Could not say that /%s stopped waiting for text: %s", waiting[0], _MASKER.mask(str(e)))
 
@@ -7390,9 +7393,9 @@ class TelegramApprovalBot:
                     if unusable:   # QF-220: answered truthfully, before any lookup
                         self._answer_callback(cq["id"], unusable)
                         continue
-                    if not cq["data"].strip():   # rc86 A19: no data: written as ignored (denied for anyone else)
-                        ok = self._audit_tap(cq, ignored=True)
-                        self._answer_callback(cq["id"], UNKNOWN_BUTTON if ok else "Not authorized.")
+                    if not cq["data"].strip():   # rc86 A19: no data: written as ignored, nothing run
+                        self._audit_tap(cq, ignored=True)
+                        self._answer_callback(cq["id"], UNKNOWN_BUTTON)
                         continue
                     if offline and self._stale_tap(cq["data"]):
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
@@ -7401,8 +7404,8 @@ class TelegramApprovalBot:
                         self._answer_callback(cq["id"], OFFLINE_TAP)
                         continue
                     message = cq.get("message") or {}
-                    if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")) and message.get("message_id"):
-                        self._end_typed_wait(said=not self._is_dashboard(message["message_id"]))   # rc86 A20
+                    if message.get("message_id"):
+                        self._end_typed_wait(tapped=message["message_id"])   # rc86 A20
                         with self._panel_lock:
                             mid = self._current_panel(message["message_id"])
                             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
@@ -7425,34 +7428,25 @@ class TelegramApprovalBot:
                     self._delete_soon(msg.get("message_id"))
                     continue
                 if clean and cq and action in PROGRESS_ACTIONS:
-                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
-                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
-                    else:
-                        self._answer_callback(cq["id"], "Not authorized.")
+                    self._audit_tap(cq)   # rc84 item 5: written as the navigator's taps are
+                    handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
                     continue
                 if clean and cq and action in REVIEW_ACTIONS:
                     # A standalone waiter owns this batch. Finish each review tap in update order
                     # before polling again or handing the worker's run back.
-                    if not self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
-                        self._answer_callback(cq["id"], "Not authorized.")
-                    elif review_wait:
+                    self._audit_tap(cq)   # rc84 item 5: written as the navigator's taps are
+                    if review_wait:
                         self.review.tap(cq, command_handler)
                     else:
                         handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
-                    if self._audit_tap(cq):   # rc84 item 5: written as the navigator's taps are
-                        handed = self._dispatch_tap(cq, settled,
-                                                    lambda tap=cq: self._notifications_tap(tap, command_handler))
-                    else:
-                        self._answer_callback(cq["id"], "Not authorized.")
+                    self._audit_tap(cq)   # rc84 item 5: written as the navigator's taps are
+                    handed = self._dispatch_tap(cq, settled,
+                                                lambda tap=cq: self._notifications_tap(tap, command_handler))
                     continue
                 media_upload = msg.get("caption") and any(msg.get(k) for k in ("photo","document","video","audio","voice"))
-                # rc86 A19: a cover tap is answered and queued only for the operator (it was "Working" and a job row
-                # for anyone, then denied); anyone else's falls through to the refusal every other tap gets
-                cover_tap = action in {"cov", "covlock"} and self._authorized(
-                    (cq or {}).get("from", {}).get("id"), ((cq or {}).get("message") or {}).get("chat", {}).get("id"))
-                if (media_upload and self._authorized(msg.get("from",{}).get("id"), msg.get("chat",{}).get("id"))) or cover_tap:
+                if media_upload or action in {"cov", "covlock"}:
                     if cq:
                         self._answer_callback(cq["id"], "Working")
                     self._submit_update(update, command_handler)
@@ -7462,11 +7456,10 @@ class TelegramApprovalBot:
                         handed = True
                         self._busy(cq, settled)
                         continue
-                    if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")):
-                        if action in JOB_TAPS:  # decided here, before the screen is queued (U-09); it then says so
-                            cq["_jobtap"] = self.job_tap(action, cq["data"].partition(":")[2], message.get("message_id"))
-                        if action not in RETIRED_ACTIONS:  # those answer with their own explanation
-                            self._answer_callback(cq["id"], "Request received")
+                    if action in JOB_TAPS:  # decided here, before the screen is queued (U-09); it then says so
+                        cq["_jobtap"] = self.job_tap(action, cq["data"].partition(":")[2], message.get("message_id"))
+                    if action not in RETIRED_ACTIONS:  # those answer with their own explanation
+                        self._answer_callback(cq["id"], "Request received")
                     handed = True
                     if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
                             item, command_handler))) is False:
@@ -7498,6 +7491,10 @@ class TelegramApprovalBot:
     def _process_update(self, update, command_handler):
         if self._refuse_stranger(update):   # rc86 fix round 1, R3: for every caller, before anything else
             return
+        # Past the gate (fix round 2, F6): a tap is the operator's; a message is the operator's or Telegram's own
+        # service line; an update that holds neither is nobody's, and nothing is done with it
+        if not update.get('callback_query') and not update.get('message'):
+            return
         if not update.get('callback_query') and service_message(update.get('message')):
             # Telegram's own line (auto-delete timer changed, a member or title change): nothing to answer, nothing
             # to say was not acted on (rc84 item 8)
@@ -7515,10 +7512,7 @@ class TelegramApprovalBot:
             chat_id = str((cq.get('message') or {}).get('chat', {}).get('id', ''))
             data_str = cq.get('data', '')
             action, _, target = data_str.partition(':')
-            ok = self._audit_tap(cq, ignored=not data_str.strip())
-            if not ok:
-                self._answer_callback(cq['id'], 'Not authorized.')
-                return
+            self._audit_tap(cq, ignored=not data_str.strip())
             if not data_str.strip():   # rc86 A19: a button with no data runs nothing ("Unknown command /")
                 self._answer_callback(cq['id'], UNKNOWN_BUTTON)
                 return
@@ -7880,14 +7874,7 @@ class TelegramApprovalBot:
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
         user_id = str(msg.get('from', {}).get('id', ''))
-        if (msg.get('from') and not typed.startswith('/')
-                and not self._authorized(user_id, msg.get('chat', {}).get('id', ''))):
-            # rc86 A19: checked first. Their typed commands are written (denied) further down; a photo or a file is
-            # a message whatever its caption says ("/issue x" under a photo left no row)
-            self._audit_stranger(msg)
-            return
         if (clean_chat() and typed and not typed.startswith('/') and command_handler is not None
-                and self._authorized(user_id, msg.get('chat', {}).get('id', ''))
                 and (prompt := self.review.waiting_input(user_id))
                 and self.review.typed(typed, command_handler, prompt, msg.get('reply_to_message'))):
             # The review panel asked for words (UI-01e, design §6.6): the next plain text, or a reply to the panel,
@@ -7897,66 +7884,63 @@ class TelegramApprovalBot:
             self._audit_typed(msg, f"{kind}:{self.db.run_key(prompt['run'])}{decided}")
             self._delete_soon(msg.get('message_id'))
             return
-        if self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
-            chat, user = (msg['chat']['id'], msg['from']['id'])
-            wizard = self.image_wizard()
-            state = wizard.load(chat, user)
-            text = (msg.get('text') or '').strip()
-            image = (msg.get('photo') or [None])[-1] or msg.get('document')
-            upload_match = re.match(r'^/photos\s+(?:upload\s+(\S.*)|(\S+)\s+upload)\s*$', text, re.IGNORECASE)
-            if upload_match:
-                ref = upload_match.group(1) or upload_match.group(2)
-                target = self._typed_panel() if clean_chat() else None
-                if target:
-                    # The clean chat (design §6.2, §10.1 "Upload wizard step sent fresh -> D"): the wizard opens in
-                    # the dashboard, as the button path does; its screen is the wizard (the 30-min return home).
-                    panel = target[0]
-                    with self._panel_lock:
-                        self._panel_screen[panel] = f"upload:{ref}"
-                else:
-                    panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
-                self._audit_typed(msg, text, kind='command')   # rc86 A4: as every other command is written
-                from .image_upload import TopicSwitch
+        chat, user = (msg['chat']['id'], msg['from']['id'])
+        wizard = self.image_wizard()
+        state = wizard.load(chat, user)
+        text = (msg.get('text') or '').strip()
+        image = (msg.get('photo') or [None])[-1] or msg.get('document')
+        upload_match = re.match(r'^/photos\s+(?:upload\s+(\S.*)|(\S+)\s+upload)\s*$', text, re.IGNORECASE)
+        if upload_match:
+            ref = upload_match.group(1) or upload_match.group(2)
+            target = self._typed_panel() if clean_chat() else None
+            if target:
+                # The clean chat (design §6.2, §10.1 "Upload wizard step sent fresh -> D"): the wizard opens in
+                # the dashboard, as the button path does; its screen is the wizard (the 30-min return home).
+                panel = target[0]
+                with self._panel_lock:
+                    self._panel_screen[panel] = f"upload:{ref}"
+            else:
+                panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
+            self._audit_typed(msg, text, kind='command')   # rc86 A4: as every other command is written
+            from .image_upload import TopicSwitch
+            try:
+                state = wizard.begin(chat, user, ref, panel)
+                self.show_upload(state)
+            except TopicSwitch as switch:   # QF-218: typed, as tapped: the open upload is never resumed for B
+                self.show_navigation_panel(panel, *upload_switch_screen(switch))
+            except ValueError as exc:
+                self.show_navigation_panel(panel, html.escape(str(exc)), [[DONE_BUTTON]])
+            if clean_chat() and msg.get('message_id'):
+                self._delete_soon(msg['message_id'])   # read and answered in the dashboard: it leaves (§6.7)
+            return
+        if state and (image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
+            if image and state['stage'] == 'file':
+                state['_navigation_revision'] = self._panel_revisions.get(self._current_panel(state['message_id']), 0)
+                self.jobs.submit(self._background(), 'Receiving image', lambda: self.receive_guided_image(msg, image, state), lambda job, result: False, resource=f"guided-image:{chat}:{user}")
+            elif image:
+                if clean_chat() and msg.get('message_id'):   # answered in the upload panel: it leaves (UI-01d)
+                    self._delete_soon(msg['message_id'])
+                self.show_upload(state, 'The image was already received. Please answer the current prompt.')
+            elif text:
+                if msg.get('message_id'):
+                    self._delete_soon(msg['message_id'])
                 try:
-                    state = wizard.begin(chat, user, ref, panel)
-                    self.show_upload(state)
-                except TopicSwitch as switch:   # QF-218: typed, as tapped: the open upload is never resumed for B
-                    self.show_navigation_panel(panel, *upload_switch_screen(switch))
+                    state = wizard.answer(chat, user, text)
+                    if state['stage'] == 'complete':
+                        self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
+                    else:
+                        self.show_upload(state)
                 except ValueError as exc:
-                    self.show_navigation_panel(panel, html.escape(str(exc)), [[DONE_BUTTON]])
-                if clean_chat() and msg.get('message_id'):
-                    self._delete_soon(msg['message_id'])   # read and answered in the dashboard: it leaves (§6.7)
-                return
-            if state and (image or (text and (not text.startswith('/')) and (not msg.get('reply_to_message')))):
-                if image and state['stage'] == 'file':
-                    state['_navigation_revision'] = self._panel_revisions.get(self._current_panel(state['message_id']), 0)
-                    self.jobs.submit(self._background(), 'Receiving image', lambda: self.receive_guided_image(msg, image, state), lambda job, result: False, resource=f"guided-image:{chat}:{user}")
-                elif image:
-                    if clean_chat() and msg.get('message_id'):   # answered in the upload panel: it leaves (UI-01d)
-                        self._delete_soon(msg['message_id'])
-                    self.show_upload(state, 'The image was already received. Please answer the current prompt.')
-                elif text:
-                    if msg.get('message_id'):
-                        self._delete_soon(msg['message_id'])
-                    try:
-                        state = wizard.answer(chat, user, text)
-                        if state['stage'] == 'complete':
-                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
-                        else:
-                            self.show_upload(state)
-                    except ValueError as exc:
-                        from .image_upload import TopicSwitch
-                        if isinstance(exc, TopicSwitch):   # QF-218: not answered into the open upload
-                            self.show_navigation_panel(state['message_id'], *upload_switch_screen(exc))
-                        else:
-                            self.show_upload(state, str(exc))
-                return
+                    from .image_upload import TopicSwitch
+                    if isinstance(exc, TopicSwitch):   # QF-218: not answered into the open upload
+                        self.show_navigation_panel(state['message_id'], *upload_switch_screen(exc))
+                    else:
+                        self.show_upload(state, str(exc))
+            return
         image_item = (msg.get('photo') or [None])[-1] or msg.get('document')
         image_caption = (msg.get('caption') or '').strip()
         # A photo sent with '/photos <topic> | source: … | licence: …' as its caption joins that topic's set
         if image_item and image_caption.split(' ', 1)[0].split('@')[0].lower() == '/photos' and '|' in image_caption:
-            if not self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
-                return
             try:
                 from . import config
                 from .telegram_images import parse_caption, add_image
@@ -7971,13 +7955,12 @@ class TelegramApprovalBot:
         photo_item = (msg.get('photo') or [None])[-1] or msg.get('document')
         photo_caption = (msg.get('caption') or '').strip()
         issue_waiting = bool(self._awaiting and self._awaiting[0] == 'issue' and self._awaiting[1] > time.time())
-        if (photo_item and clean_chat() and self.review.armed(user_id) and not photo_caption.startswith('/')
-                and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', ''))):
+        if photo_item and clean_chat() and self.review.armed(user_id) and not photo_caption.startswith('/'):
             # The review panel asked for text (UI-01e, design §6.6): the photo leaves and the panel says so.
             self._delete_soon(msg.get('message_id'))
             self.review.typed_photo()
             return
-        if photo_item and command_handler and not issue_waiting and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
+        if photo_item and command_handler and not issue_waiting:
             caption = photo_caption
             word = caption.split(' ', 1)[0].split('@')[0].lower()
             if word == '/ask':
@@ -8002,7 +7985,7 @@ class TelegramApprovalBot:
                 return
         doc_or_vid = msg.get('video') or msg.get('document')
         caption = (msg.get('caption') or '').strip()
-        if doc_or_vid and caption.split(' ',1)[0].split('@')[0].lower() == '/footage' and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
+        if doc_or_vid and caption.split(' ',1)[0].split('@')[0].lower() == '/footage':
             _, _, args = caption[1:].partition(' ')
             parts = [s.strip() for s in args.split('|')]
             topic_ref = parts[0]
@@ -8076,16 +8059,14 @@ class TelegramApprovalBot:
         photos = msg.get('photo')
         media_item = (photos[-1] if photos else None) or msg.get('document') or msg.get('video') or msg.get('audio') or msg.get('voice')
         caption = (msg.get('caption') or '').strip()
-        # Only the operator's own photo answers the pending /issue (anyone else's cancelled it: review, 2026-10-25)
         waiting_issue = bool(media_item and self._awaiting and self._awaiting[0] == 'issue' and self._awaiting[1] > time.time()
-                             and not caption.startswith('/')
-                             and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')))
+                             and not caption.startswith('/'))
         photo_source = None   # the run the bare /issue prompt was about, if it was replied to a card
         if waiting_issue:
             photo_source = self._awaiting[2] if len(self._awaiting) > 2 else None
             self._awaiting = None
             caption = '/issue ' + (caption or 'See the attached screenshot.')
-        if media_item and caption.split(' ',1)[0].split('@')[0].lower() == '/issue' and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
+        if media_item and caption.split(' ',1)[0].split('@')[0].lower() == '/issue':
             command, _, critique_text = caption[1:].partition(' ')
             command = 'issue'
             try:
@@ -8126,9 +8107,8 @@ class TelegramApprovalBot:
             return
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
-        is_auth = self._authorized(user_id, chat_id)
         remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
-        if is_auth and not text.startswith('/') and not reply_to:
+        if not text.startswith('/') and not reply_to:
             from .review_panel import INPUT
             with self._panel_lock:
                 waiting = self._awaiting
@@ -8146,12 +8126,12 @@ class TelegramApprovalBot:
                 log.info('Ignoring /%s addressed to @%s.', command[:40], addressed[:40])
                 return
             report = command == 'issue' and bool(self._awaiting) and self._awaiting[0] == 'issue'
-            if is_auth and not (command in {'ask', 'issue'} and not args.strip()) and not report:
+            if not (command in {'ask', 'issue'} and not args.strip()) and not report:
                 # rc86 A20: another command ends a bare /ask or /issue's wait for text. Not an explicit
                 # "/issue <text>" while a bare /issue waits: it is a report of its own, and the prompt stays open
                 # for its answer (TG G1 round 3, F1; fix round 1, R4)
                 self._end_typed_wait()
-            if command in {'ask', 'issue'} and not args.strip() and is_auth:
+            if command in {'ask', 'issue'} and not args.strip():
                 # Help can only send the bare command: the next message is the question or report.
                 if clean_chat() and self.review.armed():
                     self.review.cancelled_by(command)   # one input at a time: the review panel says so
@@ -8175,7 +8155,7 @@ class TelegramApprovalBot:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
             audit_payload = text
-        elif is_auth and (fb_edit := self._fb_text_edit(reply_to)):
+        elif (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'
             args = f'{fb_edit} {text}'
@@ -8186,11 +8166,11 @@ class TelegramApprovalBot:
             body = text[marker.end():].lstrip() if marker else text
             args = f'{edit_key} {body}'
             audit_payload = f'/edittext {text[:80]}'
-        elif is_auth and self._EDIT_MARKER.search((reply_to or {}).get('text') or text):
+        elif self._EDIT_MARKER.search((reply_to or {}).get('text') or text):
             self.notify("This edit prompt has closed, so nothing was changed.",
                         group="studio", record_alert=False, transient=True)
             return
-        elif is_auth and reply_to and (short_key := re.search('\\[Short (\\d+)\\]', reply_to.get('text') or '')):
+        elif reply_to and (short_key := re.search('\\[Short (\\d+)\\]', reply_to.get('text') or '')):
             # The YouTube Short's link, replied to its check screen (posting_view.short_check_screen): "It's on
             # YouTube" with its link; a link that is not a YouTube address is refused there
             command = 'shlive'
@@ -8203,7 +8183,7 @@ class TelegramApprovalBot:
             command = 'whytext'
             args = re.search('\\[run (\\d+)\\]', reply_to['text']).group(1) + ' ' + text
             audit_payload = f'/whytext {text[:80]}'
-        elif is_auth and clean_chat() and self.review.reason_note(text, reply_to):
+        elif clean_chat() and self.review.reason_note(text, reply_to):
             # rc86 A5: words typed, or replied to the review panel, while its reason step is open are that decision's
             # note (they were deleted with "Type a command, or use the buttons."; a reply became an /ask question)
             self._audit_typed(msg, f"rvtn:{self.db.run_key(self.review.view().get('run'))}")
@@ -8221,12 +8201,9 @@ class TelegramApprovalBot:
             self._leave_unanswered(msg)   # plain text that answers nothing
             return
         try:
-            self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='command', payload=audit_payload, status='allowed' if is_auth else 'denied')
+            self.db.record_audit_event(user_id=user_id, username=username, chat_id=chat_id, event_type='command', payload=audit_payload, status='allowed')
         except Exception as ea:
             log.debug('Could not record command audit: %s', ea)
-        if not is_auth:
-            log.warning('Ignoring command from unauthorized user %s.', user_id)
-            return
         if text.startswith('/'):
             from .telegram_commands import ALIASES, menu, normalise_command
             public = {entry["command"] for entry in menu()} | set(ALIASES)
@@ -8278,7 +8255,7 @@ class TelegramApprovalBot:
                 return
             self.show_dashboard(dash_text, dash_buttons, fresh=True)
             return
-        if command == 'progress' and is_auth and self.bring_progress_down():
+        if command == 'progress' and self.bring_progress_down():
             if msg.get('message_id'):
                 self._delete_soon(msg['message_id'])
             return

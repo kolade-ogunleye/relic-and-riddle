@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from src import beat_images
+from src import beat_images, url_guard
 from src.models import BeatQueries, BeatQuery, QAIssue, QAReport
 
 BEATS = [{"text": "Beneath Cappadocia lies a city.", "start": 0, "end": 3},
@@ -38,6 +38,30 @@ def test_source_downloads_up_to_three_per_beat_and_skips_duplicates(monkeypatch,
     assert [c["title"] for c in credits] == ["A", "B", "C", "D"]  # 3 for beat 2; "A" not repeated for beat 1
     assert [p.name for p in paths] == ["beat02_1.png", "beat02_2.png", "beat02_3.png", "beat01_1.png"]
     assert all(p.exists() for p in paths) and credits[3]["beat"] == 1
+
+
+def test_a_photo_over_the_download_cap_is_skipped_and_the_search_goes_on(monkeypatch, tmp_path):
+    # An archival original can be far over the cap (Smithsonian downloads of up to 185 MB, measured 2026-12-21):
+    # commons.download_jpeg raises a plain ValueError for it, which ended the whole photo search.
+    monkeypatch.setattr("src.free_llm.ready", lambda: True)
+    monkeypatch.setattr(beat_images, "screened_picture", lambda path, query: (True, "shows it", path))
+    monkeypatch.setattr(beat_images, "plan_queries", lambda b, t: BeatQueries(items=[
+        BeatQuery(beat=1, query="Derinkuyu", keywords=["derinkuyu"])]))
+    monkeypatch.setattr(beat_images.commons, "search", lambda q, limit, max_wait: [q])
+    found = [_cand("A"), _cand("B"), _cand("C")]
+    monkeypatch.setattr(beat_images.commons, "candidates", lambda pages, kw, sa: iter(found))
+
+    def fetch(url, dest, max_wait=30):
+        if url.endswith("A"):
+            raise ValueError("Download too large: 185,000,000 bytes declared (cap 50,000,000)")
+        if url.endswith("B"):
+            raise url_guard.RefusedURL("refusing to request https://elsewhere.example")
+        _picture(url).save(dest, "PNG")
+    monkeypatch.setattr(beat_images.commons, "download_jpeg", fetch)
+
+    paths, credits = beat_images.source(BEATS, TOPIC, tmp_path)
+
+    assert [c["title"] for c in credits] == ["C"] and [p.name for p in paths] == ["beat01_1.png"]
 
 
 def test_source_is_optional_without_claude(tmp_path):

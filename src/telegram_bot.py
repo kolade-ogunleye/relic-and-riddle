@@ -5289,7 +5289,9 @@ class TelegramApprovalBot:
             opened = self._panel_note.pop(mid, None) or {}
             before = list(opened.get("trail") or [])[:-1]
             callback = opened.get("before") or "cdash:"
-            if not before or before[-1] != callback:   # rc86 A11: the path did not end on what the dashboard showed
+            if callback in before:   # fix round 1, R10: the path up to the screen put back (an answer's own way back)
+                before = before[:len(before) - before[::-1].index(callback)]
+            else:   # rc86 A11: the path does not hold what is put back
                 before = [callback]
             self._panel_trail[mid] = before
             self._panel_screen[mid] = callback
@@ -5494,7 +5496,7 @@ class TelegramApprovalBot:
                                       "and tap again")
             self._answer_callback(cq["id"], "The dashboard is not available; open it with /dashboard")
             return
-        from .telegram_ui import replayable, step
+        from .telegram_ui import SCREENS, answered_from, replayable, step
         with self._panel_lock:
             mid = self._current_panel(int(stored))
             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
@@ -5508,13 +5510,25 @@ class TelegramApprovalBot:
                 trail = self._panel_trail[mid]
                 if not trail or trail[-1] != callback:   # stepped back onto it: its path is the one before, then it
                     trail = self._panel_trail[mid] = before + [callback]
-                # rc86 A11: ← Notification puts a screen back only when it is the one the dashboard showed. A job's
-                # card or an action's answer is no step of the path (fetchimages is not a screen), so under one the
-                # path still ends on an older screen that has nothing to do with the item (the weekly digest went
-                # "back" to a topic's pictures): the Dashboard is what ← shows then.
-                known = bool(before) and before[-1] == shown
-                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail),
-                                         "before": before[-1] if known else "cdash:"}
+                # rc86 A11: ← Notification puts back what the dashboard showed. A job's card is no step of the path
+                # (fetchimages is not a screen), so under one the path still ends on an older screen that has nothing
+                # to do with the item (the weekly digest went "back" to a topic's pictures): the Dashboard is what ←
+                # shows then. Fix round 1, R10: only then. A screen is put back as it was (Jobs too: its tap is a
+                # step of the path that is not recorded as the screen shown, so a path that ends past a screen
+                # shown ends on Jobs); under an action's answer or a screen that cannot be replayed (a photo set's
+                # sheet, a keep on it, a Post now's answer) it is the screen that answer's own ← names
+                # (answered_from: Photo sets, the episode, never the question again).
+                last = before[-1] if before else None
+                key = (shown or "").partition(":")[0]
+                if not shown or not last:
+                    put_back = "cdash:"
+                elif shown == last or replayable(shown):
+                    put_back = last
+                elif key in JOB_TITLES and key not in SCREENS:
+                    put_back = "cdash:"
+                else:
+                    put_back = answered_from(before, shown) or "cdash:"
+                self._panel_note[mid] = {"item": int(from_item), "trail": list(trail), "before": put_back}
             else:
                 self._panel_note.pop(mid, None)
         message = {"message_id": mid, "chat": {"id": self.chat_id}}

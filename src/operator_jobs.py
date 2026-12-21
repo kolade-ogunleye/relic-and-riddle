@@ -3,10 +3,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timezone
 import json
+import logging
 import os
 import threading
 from uuid import uuid4
 
+log = logging.getLogger(__name__)
 _CANCEL = ContextVar("operator_cancel", default=None)
 
 
@@ -47,6 +49,15 @@ def refusal_of(error: BaseException) -> str:
         own = False
     words = str(error).strip()
     return words if own and "raise" in (frames[-1].line or "").split() else ""
+
+
+def _raised_at(error: BaseException, frames: int = 4) -> str:
+    """Where an error was raised, for the log: the innermost frames as file:line in function, outermost first. No
+    source text and no values, so nothing a secret could be in."""
+    import traceback
+    from pathlib import Path
+    found = traceback.extract_tb(error.__traceback__)[-frames:]
+    return " > ".join(f"{Path(f.filename).name}:{f.lineno} in {f.name}" for f in found) or "an unknown place"
 
 
 def failure_words(error: BaseException) -> str:
@@ -190,6 +201,11 @@ class Jobs:
                 job["error_detail"] = _MASKER.mask(str(exc))[:400]
                 job["said"] = _MASKER.mask(failure_words(exc))[:400]   # rc86 A9: what the operator is told
                 job["refused"] = bool(refusal_of(exc))
+                # fix round 1, R7: "Its log has the details" is said only of a failure the log has. One record a
+                # failed job: its type, its masked text and where it was raised (no values: a traceback's own last
+                # line would carry the unmasked text)
+                log.warning("Job %s (%s) failed: %s: %s [raised at %s]", job["id"], title, type(exc).__name__,
+                            job["error_detail"], _raised_at(exc))
             with self.lock:
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._save(job)

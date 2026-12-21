@@ -7,6 +7,7 @@ lineage.made_from), and a copy recorded from a different photo never lends that 
 Evidence: docs/reviews/rc87-rights-2026-12-21/.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from src import beat_images, colour_balance, credits
+from src.credits import sha256_file
 from src.lineage import made_from, record_derived, sidecar, source_chain
 
 CC_BY = {"title": "Stone door", "artist": "A. Photographer", "license": "CC BY 4.0",
@@ -131,6 +133,59 @@ def test_a_copy_drawn_from_a_different_photo_never_passes_the_ledger(tmp_path):
     record_derived(copy, [photo_a], colour_balance.OPERATION, {})
     asset, _ = _asset(run_b, copy)
     assert asset["rights_status"] == "unverified" and asset["license"] is None
+
+
+# ---------------------------------------------------------------- fix round 1 (review F1): copies made before rc87
+
+def _pre_rc87(make, photo: Path, recorded_from: Path) -> Path:
+    """A copy as 0c5bb150 left it: in the folder its content-only key named (written out here as that commit had
+    it, not through lineage.legacy_key), its lineage naming `recorded_from`."""
+    sha = sha256_file(photo)
+    if make is _lamp_lit:
+        key, folder, op = f"{sha}|v{colour_balance.VERSION}", colour_balance.CACHE_DIR, colour_balance.OPERATION
+    else:
+        key, folder, op = f"{sha}|bottom|324", beat_images.TEXT_CROP_DIR, "text_crop"   # 13.5% of 2400 px
+    out = folder / hashlib.sha256(key.encode()).hexdigest()[:16] / photo.with_suffix(".png").name
+    out.parent.mkdir(parents=True)
+    Image.open(photo).save(out, "PNG")
+    record_derived(out, [recorded_from], op, {})
+    return out
+
+
+@pytest.mark.parametrize("make, prepare", [(_lamp_lit, colour_balance.balanced), (_labelled, _crop)],
+                         ids=["colour_balance", "text_crop"])
+def test_a_copy_made_before_rc87_from_this_file_keeps_its_path(tmp_path, make, prepare):
+    photo = make(tmp_path / "assets" / "topic_x" / "07_commons.jpg")
+    legacy = _pre_rc87(make, photo, photo)
+    assert prepare(photo) == legacy and made_from(legacy, photo)
+    assert [p.parent for p in legacy.parent.parent.glob("*/*.png")] == [legacy.parent]   # no second copy made
+
+
+@pytest.mark.parametrize("make, prepare", [(_lamp_lit, colour_balance.balanced), (_labelled, _crop)],
+                         ids=["colour_balance", "text_crop"])
+def test_a_copy_made_before_rc87_from_another_file_is_not_reused(tmp_path, make, prepare):
+    # Run 83 itself: the pre-rc87 copy was made from another run's byte-identical file. No false pass.
+    _, photo_a = _run(tmp_path, "run_a", make)
+    run_b, photo_b = _run(tmp_path, "run_b", make, like=photo_a)
+    legacy = _pre_rc87(make, photo_b, photo_a)
+    out = prepare(photo_b)
+    assert out != legacy and _sources(out) == [photo_b.resolve()] and _sources(legacy) == [photo_a.resolve()]
+    asset, issues = _asset(run_b, out)
+    assert asset["rights_status"] == "verified" and not issues
+
+
+def test_a_run_made_before_rc87_keeps_its_paid_motion_clip_on_a_re_render(tmp_path, monkeypatch):
+    # Review F1 (deploy_miss.py): the AI-motion memo is keyed by the prepared photo's path. A re-render after install
+    # must place the clip the earlier run paid for, not buy a new one (fix round 0: the path moved, nothing placed).
+    from src import motion
+    photo = _lamp_lit(tmp_path / "assets" / "topic_x" / "07_commons.jpg")
+    prepared_then = _pre_rc87(_lamp_lit, photo, photo)
+    clip = tmp_path / "output" / "run_x" / "motion" / "motion_01.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"paid clip")
+    monkeypatch.setattr(motion, "animatable", lambda p: True)
+    scenes, placed = motion._reuse([colour_balance.balanced(photo)], {str(prepared_then): (clip, "kling")})
+    assert placed == ["kling"] and scenes == [clip]
 
 
 def test_made_from_names_this_path_and_these_bytes_only(tmp_path):

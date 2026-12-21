@@ -91,6 +91,34 @@ rights by a stable identity (sha256, pageid) instead of a path. The first was ch
     after, as it should);
   - `made_from` unit checks: identical bytes at another path, no record, a changed source, an unreadable record.
 
+### Fix round 1 (review F1, N1)
+
+The review found that the new key gave every existing copy a new path at install. The AI-motion memo is keyed by
+the prepared photo's path (`motion._reuse`, `_clips_on_disk`, `_adopt_clips`), so a Re-render or Regenerate of a
+run made before install would no longer find its paid clip, and on production it could buy a new one. The callout
+locate answer (`callout_locate.json`, kept beside the prepared still) and the stage caches keyed by the hero's
+prepared path would miss too.
+
+- `src/lineage.py`: two more functions. `legacy_key(path, *settings)` is the content-only key 0c5bb150 used.
+  `cached_copy(source, *candidates)` returns the first candidate whose lineage names `source` itself (`made_from`).
+- `src/colour_balance.py` and `src/beat_images.py` (`crop_text_band`): a miss at the new key reads through the
+  0c5bb150 key's folder and reuses that copy only when its lineage names this very file. A run made before install
+  therefore keeps its prepared paths, and with them its motion clips, callout answers and stage caches. A pre-rc87
+  copy made from another file (run 83's case) still misses, so there is no false pass.
+- **The fallback is temporary:** it, and `lineage.legacy_key`, can be deleted once `retention --caches` has aged out
+  the folders made before rc87. The code says so at both call sites.
+- Tests (5 more, 11 in the file):
+  - **A pre-rc87 copy made from this file:** it is reused at its old path and no second copy is made (both caches).
+  - **A pre-rc87 copy made from another run's byte-identical file:** it is not reused, and the run's asset verifies
+    (both caches).
+  - **The reviewer's `deploy_miss.py` as a test:** `motion._reuse` places a pre-install run's paid clip after the
+    upgrade.
+
+  The pre-rc87 copies are written with 0c5bb150's key formula spelled out in the test, not through `legacy_key`.
+  Against round 0's cache code (715975d5), 3 of these fail, including the motion test: the clip is not placed. The
+  two "another file" tests pass there too, as a no-false-pass guard. The reviewer's harness, run as the review ran
+  it (base code, then this branch), now prints "same path as before: True" and "paid clip reused ... True".
+
 ## Measurements
 
 - Production sample (34 runs, 2026-10-24 to 11-06, read-only): of the ledger assets whose lineage passes through a
@@ -108,6 +136,11 @@ rights by a stable identity (sha256, pageid) instead of a path. The first was ch
 - The new tests against the base cache code (0c5bb150's `colour_balance.py` and `beat_images.py`): 4 failed (the
   run-83 shape and the stale-copy reuse, both caches), 2 passed (no false pass, `made_from`).
 - `scripts/lint_ratchet.py check`: OK, no new findings. No new modules.
+- Fix round 1:
+  - **Focused set:** the reviewer's 13 files plus `test_text_crop_2026_10_28` (`crop_text_band` changed), 14 files:
+    200 passed, 1 skipped (local); 200 passed, 1 skipped (`TZ=UTC0`).
+  - **The rc87 file alone:** 11 passed. Against round 0's cache code: 3 failed, 8 passed.
+  - **Lint ratchet:** OK.
 
 ## Deviations
 
@@ -116,14 +149,27 @@ rights by a stable identity (sha256, pageid) instead of a path. The first was ch
 
 ## Open risks
 
-- The key change makes every existing colour_balance and text_crop entry miss once after deploy, so each prepared
-  photo is made again on its next use. Old entries are freed by `retention --caches` once unreferenced and older
-  than `CACHE_RETENTION_DAYS`.
-- A text crop in a new folder has no cached second-look verdict (`.picture_text.json` sits beside the crop). The
-  first crop of a re-fetched photo, or of a pool photo after deploy, costs one more light-model look.
-- Downstream of a balanced copy, the privacy cache is keyed by that copy's path, so a re-fetched balanced photo now
-  gets its own face check, as unbalanced and upscaled photos already did. Cloud verification runs only where
-  `FACE_VERIFY_CLOUD` or the ambiguous-face option is on.
+- **At install:** after fix round 1, existing copies are reused where they are (the read-through above). Nothing is
+  made again for photos prepared before install, and paid motion clips, callout answers and stage caches still
+  match. Copies made from now on go under the new key. Legacy folders are freed by `retention --caches` once nothing
+  references them and they are older than `CACHE_RETENTION_DAYS`; then the fallback can go.
+- **Text crops (N1 corrected):** a crop's second look costs nothing new. The pool screen keeps its verdicts by the
+  crop's sha256 in the pool folder's `.picture_text.json` (`without_burned_in_text`), so a crop in a new folder
+  still hits there. The per-beat search looks at its crop again, as it did before rc87.
+- **Re-fetched photos, the remaining cost:** a byte-identical photo fetched again into a new run's folder now gets
+  its own balanced or cropped copy (CPU, median 3.6 s, see Measurements). Downstream it also gets:
+  - **its own face check:** the privacy cache is keyed by the copy's path, as it already was for unbalanced and
+    upscaled photos. Cloud verification runs only where `FACE_VERIFY_CLOUD` or the ambiguous-face option is on;
+  - **its own callout locate look:** `callout_locate.json` sits beside the prepared still. Before rc87 that run
+    would have shared the other run's answer (and lineage). This is one light vision look, and only when that photo
+    opens a callout.
+
+  **Paid motion, one narrow case:** a Regenerate whose earlier run animated a photo found per beat, and which
+  fetches that photo again into its own folder, would not place the earlier clip. `_adopt_clips` keys it by the
+  earlier run's prepared copy, which is no longer this run's. With media budget it would buy a new clip. Before rc87
+  that reuse came with the earlier run's lineage, so the photo was held for rights anyway. In the production sample,
+  0 of 17 motion clips were made from a run-folder photo (14 from pool photos as they are, 3 from privacy copies of
+  them; review record). Pool photos keep stable paths and are unaffected.
 - The upscale cache hit (`out.exists()`) does not check its lineage. It is path-keyed, so lineage names the right
   file, but a copy whose sidecar was lost would be reused without lineage. That holds the photo (fails safe); it is
   out of this lane's scope and not seen in the sample.

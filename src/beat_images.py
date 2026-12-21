@@ -926,7 +926,7 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
     source (src/lineage.py), so its credit and rights evidence resolve to the original. `operation` names the cut
     in that record (EDGE_OBJECT_CROP for a foreign object along the edge, `why` saying what it is)."""
     from . import commons
-    from .lineage import made_from, record_derived, source_key
+    from .lineage import cached_copy, legacy_key, record_derived, source_key
     path = Path(path)
     from .image_presentation import full_image
     if full_image(path):
@@ -948,10 +948,15 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
         if operation != "text_crop":
             settings.update(object=why, object_box=settings.pop("text_box"))
         # Keyed by the source's own identity (lineage.source_key: its path and bytes) and the cut, and reused only
-        # when its record names this very file (rc87): a byte-identical photo elsewhere gets its own copy.
-        out = TEXT_CROP_DIR / source_key(path, edge, str(k), operation) / path.with_suffix(".png").name
-        if out.is_file() and made_from(out, path):
-            return out
+        # when its record names this very file (rc87): a byte-identical photo elsewhere gets its own copy. A copy
+        # made before rc87 from this very file is reused where it is (lineage.legacy_key, the key it had then: delete
+        # this fallback once retention has aged out those folders).
+        name = path.with_suffix(".png").name
+        out = TEXT_CROP_DIR / source_key(path, edge, str(k), operation) / name
+        legacy = legacy_key(path, edge, str(k), *(() if operation == "text_crop" else (operation,)))
+        hit = cached_copy(path, out, TEXT_CROP_DIR / legacy / name)
+        if hit is not None:
+            return hit
         out.parent.mkdir(parents=True, exist_ok=True)
         cropped = im.crop(area)
         extra = {k2: im.info[k2] for k2 in ("exif", "icc_profile") if im.info.get(k2)}  # same orientation, colours

@@ -29,8 +29,9 @@ graphics and maps, clips, and anything already balanced (a copy this module made
 exposure are inside the thresholds: returned as it is, no copy). A corrected copy keeps its stem as a PNG in its own
 folder under cache/colour_balance (keyed by the source's path, hash and VERSION: lineage.source_key, so a resume
 or re-render pays nothing) and records its source and settings (src/lineage.py, operation "colour_balance"), so its
-credit and rights resolve to the original. A cached copy is reused only when its record names this very file
-(lineage.made_from). Never raises: on any failure the photo is used as it is.
+credit and rights resolve to the original. A cached copy, at this key or at the one used before rc87
+(lineage.legacy_key), is reused only when its record names this very file (lineage.made_from). Never raises: on
+any failure the photo is used as it is.
 """
 
 import logging
@@ -257,10 +258,14 @@ def balanced(path: Path) -> Path:
     try:
         if _skip(path) or not path.is_file():
             return path
-        from .lineage import made_from, record_derived, source_key
-        out = CACHE_DIR / source_key(path, f"v{VERSION}") / path.with_suffix(".png").name
-        if out.is_file() and made_from(out, path):
-            return out
+        from .lineage import cached_copy, legacy_key, record_derived, source_key
+        name = path.with_suffix(".png").name
+        out = CACHE_DIR / source_key(path, f"v{VERSION}") / name
+        # A copy made before rc87 from this very file is reused where it is (lineage.legacy_key: delete this
+        # fallback once retention has aged out those folders).
+        hit = cached_copy(path, out, CACHE_DIR / legacy_key(path, f"v{VERSION}") / name)
+        if hit is not None:
+            return hit
         with Image.open(path) as im:
             settings = plan(im)
             if settings is None:

@@ -9314,19 +9314,41 @@ REGENERATION_LIMIT_ACTIONS = [{"text": "📋 Queue", "callback_data": "qrefresh:
 
 def regeneration_limit_notice(db, run_id: str) -> str:
     """What is said when a new version of `run_id` is refused because its video has had them all, and the fresh start
-    that works for its topic as it stands (set aside, or still in the queue)."""
+    that works for its topic as it stands (_fresh_start_words)."""
     return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
             f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. "
             f"{_fresh_start_words(db, run_id)}")
 
 
+# What a topic held by a run of it waits for, by the topic's status: Queue lists it in neither of its lists
+_TOPIC_WAITS_FOR = {
+    "approved": "an approved video of it to be posted",
+    "in_production": "a run of it that is being made or waits for its review",
+    "scheduled": "its booked post (see Posting)",
+    "publishing": "a post of it that is being sent now",
+    "publish_unknown": "your answer on whether a post of it went out (see Posting)",
+}
+
+
 def _fresh_start_words(db, run_id: str) -> str:
-    """The fresh start that works for the topic of `run_id` as it stands (set aside, or still in the queue)."""
-    from src.db import SET_ASIDE_STATUSES
+    """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
+    every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
+    (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
+    by a run of it, with what it waits for."""
+    from src.control import stale_topics
+    from src.db import RESTORABLE_STATUSES, SET_ASIDE_STATUSES
     topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
-    return ("Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
-            if topic.get("status") in SET_ASIDE_STATUSES else
-            "Render the topic again from the queue for a fresh start.")
+    status = topic.get("status")
+    if status == "queued":
+        return "Render the topic again from the queue for a fresh start."
+    if status in SET_ASIDE_STATUSES:
+        return "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
+    if status in RESTORABLE_STATUSES or (status == "in_production" and topic.get("id") in stale_topics(db)):
+        return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
+    if status in _TOPIC_WAITS_FOR:
+        return (f"Its topic waits for {_TOPIC_WAITS_FOR[status]}, so the queue does not offer it now; a fresh start "
+                "can be made once that is settled.")
+    return "Open Queue to see where its topic stands."
 
 
 def regeneration_limit_refusal(db, run_id: str, booked: bool | None = None) -> str:

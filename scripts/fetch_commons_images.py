@@ -42,7 +42,8 @@ from src.commons import (  # noqa: E402
     search,
 )
 from src.credits import (  # noqa: E402
-    POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet,
+    PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits,
+    write_contact_sheet,
 )
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
@@ -58,6 +59,42 @@ def interleave(ranked_lists: list) -> list:
     for i in range(max((len(r) for r in ranked_lists), default=0)):
         out += [r[i] for r in ranked_lists if i < len(r)]
     return out
+
+
+HELD_LICENCES_LINE = "Held photo licences for "   # src/asset_pipeline._fetch relays this line to the pipeline log
+
+
+def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
+    """First step of a topic's fetch job (the bot's Fetch: src/telegram_images.fetch_images; the automatic fetch:
+    main(), below), before the search and whatever the set's size (rc87): the set's Openverse photos held back
+    because their licence was never confirmed at their own source page are asked there again
+    (museum_sources.reconfirm_openverse), as one writer of the pool's record (pool_lock), and saved to this host's
+    record (save_credits). A set with a photo confirmed waits for review again, as a set that gained a photo does
+    (_fetch_pass_locked: "new images always need a fresh look"): it is never approved by this.
+
+    Returns the outcome {"confirmed", "held", "stopped"}; None when the set holds no such photo, or its record
+    cannot be read (the fetch says so): then nothing is asked, locked or written."""
+    from src.museum_sources import reconfirm_openverse, unconfirmed
+    topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]
+    try:
+        if not any(unconfirmed(row) for row in load_credits(topic_dir)["images"]):
+            return None
+    except PHOTO_RECORD_ERRORS:
+        return None
+    from src.operator_jobs import checkpoint
+    checkpoint()
+    with pool_lock(topic_dir, wait=120):
+        credits = load_credits(topic_dir)   # read again as the one writer: an edit made meanwhile stands
+        outcome = reconfirm_openverse(credits["images"])
+        if outcome["confirmed"]:
+            credits["reviewed"] = False
+            save_credits(topic_dir, credits)
+    if not outcome["confirmed"] and not outcome["held"]:
+        return None
+    print(f"  {HELD_LICENCES_LINE}{topic['id']}: {outcome['confirmed']} confirmed at their source, "
+          f"{outcome['held']} still held" + (" (the source could not be asked; not asked again in this fetch)"
+                                             if outcome["stopped"] else ""))
+    return outcome
 
 
 def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
@@ -373,6 +410,7 @@ def main() -> int:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")
             continue
         try:
+            reconfirm_held(t, args.out_dir)
             if fetch_topic(t, spec, args.allow_share_alike, target_images=args.target_images,
                            assets_dir=args.out_dir) < MIN_SCENE_IMAGES:
                 short.append(t["id"])

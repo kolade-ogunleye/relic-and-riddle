@@ -1711,6 +1711,10 @@ def record_problem(data: Any) -> str:
 ATTRIBUTION_FIELDS = ("title", "artist", "author", "creator", "credit", "attribution", "license", "license_url",
                       "source", "attribution_required", "provider", "own_work")
 HASH_FIELDS = ("sha256", "source_sha256")
+# What this host read from a photo's own source page when it confirmed the licence there (license_verified_at:
+# museum_sources.reconfirm_openverse, rc87). A shipped entry that carries no such confirmation does not replace them:
+# the credit shown is the source's, and the confirmation never vouches for a licence the source did not state.
+SOURCE_STATED_FIELDS = ("artist", "license", "license_url")
 
 
 def _same_photo(entry: dict[str, Any], shipped: dict[str, Any], folder: Path | None) -> bool:
@@ -1732,7 +1736,8 @@ def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[s
     """`data` (this host's copy of a pool's record) with the attribution fields of every photo the shipped record
     also lists (the same photo: _same_photo) taken from the shipped record; its source_url, file and review fields
     (reviewed, verdicts, keeps) stay this host's. Rejected photos are corrected the same way. A photo the shipped
-    record does not list, an unreadable shipped record: unchanged."""
+    record does not list, an unreadable shipped record: unchanged. A photo whose licence this host confirmed at its
+    source keeps what the source stated (SOURCE_STATED_FIELDS) unless the shipped entry was confirmed there too."""
     try:
         shipped = json.loads(Path(shipped_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1756,8 +1761,11 @@ def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[s
                 candidates = by_url.get(str(entry.get("source_url") or "").strip(), [])
                 source = next((c for c in candidates if _same_photo(entry, c, folder)), None)
                 if source:
-                    entry = {**{k: v for k, v in entry.items() if k not in ATTRIBUTION_FIELDS},
-                             **{k: source[k] for k in ATTRIBUTION_FIELDS if k in source}}
+                    taken = [k for k in ATTRIBUTION_FIELDS
+                             if k not in SOURCE_STATED_FIELDS or not entry.get("license_verified_at")
+                             or source.get("license_verified_at")]
+                    entry = {**{k: v for k, v in entry.items() if k not in taken},
+                             **{k: source[k] for k in taken if k in source}}
             merged.append(entry)
         out[key] = merged
     return out

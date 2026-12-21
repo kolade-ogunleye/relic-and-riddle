@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import control
-from tests.test_ui01e_review_panel import a_review, answers, caption, deliver, labels, make_bot, tap
+from tests.test_ui01e_review_panel import a_review, caption, deliver, labels, make_bot, tap
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 LIMIT = control.MAX_REGENERATIONS

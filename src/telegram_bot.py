@@ -7239,7 +7239,8 @@ class TelegramApprovalBot:
         operator's own written as ignored."""
         cq = update.get('callback_query')
         if cq:
-            if self._authorized((cq.get('from') or {}).get('id'), ((cq.get('message') or {}).get('chat') or {}).get('id')):
+            chat_id = ((cq.get('message') or {}).get('chat') or {}).get('id')
+            if self._authorized((cq.get('from') or {}).get('id'), chat_id):
                 return False
             data = str(cq.get('data') or '')
             try:   # what the button stood for, when its record is still kept: Activity names the button they tried

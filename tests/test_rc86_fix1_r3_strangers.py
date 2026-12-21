@@ -128,7 +128,8 @@ def test_a_strangers_tap_of_every_kind_gets_only_not_authorized_and_one_denied_r
 def test_a_strangers_tap_while_every_slot_is_busy(db, monkeypatch):
     rig = Rig(db, monkeypatch)
     monkeypatch.setattr(rig.bot, "_slot_free", lambda: False)
-    wrong = {d: bad for d in ["cq:", "render:1", "cdash:"] if (bad := _wrong(rig.observe(lambda d=d: rig.tap(d)), [DENIED]))}
+    wrong = {d: bad for d in ["cq:", "render:1", "cdash:"]
+             if (bad := _wrong(rig.observe(lambda d=d: rig.tap(d)), [DENIED]))}
     assert wrong == {}                                    # the tip: "The bot is busy...", 0 rows, notifications-rev
 
 
@@ -173,7 +174,8 @@ def _messages(rig):
             "file_id": "v", "mime_type": "video/mp4"}, caption="1 footage"), message),
         "stranger, operator's chat: document": (msg(STRANGER, CHAT, document={"file_id": "d", "file_name": "a.jpg"}),
                                                 message),
-        "stranger, own chat: /issue, a quote and a reply naming two runs": (msg(STRANGER, STRANGER, **two_runs), command),
+        "stranger, own chat: /issue, a quote and a reply naming two runs": (msg(STRANGER, STRANGER, **two_runs),
+                                                                             command),
         "stranger, operator's chat: /issue, a quote and a reply naming two runs": (msg(STRANGER, CHAT, **two_runs),
                                                                                    command),
         "stranger, operator's chat: /pause@this_bot": (msg(STRANGER, CHAT, text="/pause@this_bot"), command),

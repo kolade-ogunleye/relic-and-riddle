@@ -91,7 +91,8 @@ def test_command_errors_are_reported_not_raised(db, monkeypatch):
     bot.poll_once(lambda c, a: (_ for _ in ()).throw(RuntimeError("<boom>")))
     bot.drain()
     assert "Working" in sent[0]                                  # the panel opens at the bottom of the chat
-    assert "failed" in shown[-1] and "<boom>" not in shown[-1]   # and the error is shown in it
+    # and the panel says so in plain words: never the exception's own text (rc86 A9; it was "/queue failed: <boom>")
+    assert "Something went wrong inside the bot" in shown[-1] and "boom" not in shown[-1]
 
 
 def test_notify_never_raises(db, monkeypatch):

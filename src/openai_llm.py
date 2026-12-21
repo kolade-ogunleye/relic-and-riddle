@@ -30,7 +30,7 @@ from typing import TypeVar
 from pydantic import BaseModel, ValidationError
 
 from . import config
-from .llm import CreditExhausted, LLMError, ProviderUnavailable, current_task, note_served
+from .llm import CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, current_task, note_served
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -253,7 +253,8 @@ def _status(e: Exception) -> str:
 
 def _translate(e: Exception, model: str) -> Exception:
     """The SDK's error as this pipeline's: an outage (OpenAIUnavailable), spent credit (OpenAICreditExhausted) or a
-    plain LLMError (a rejected key, an unknown model, a refused request: settings or content, never an outage)."""
+    plain LLMError (an unknown model, a refused request: settings or content, never an outage); a rejected key is an
+    LLMRefusal, its sentence written for the operator."""
     import openai
     if isinstance(e, openai.APITimeoutError):
         return OpenAIUnavailable(f"OpenAI ({model}) did not answer in time.")
@@ -271,7 +272,8 @@ def _translate(e: Exception, model: str) -> Exception:
             return OpenAICreditExhausted(f"OpenAI refused the call: {notice} (HTTP 429 {code}).")
         return OpenAIUnavailable(f"OpenAI ({model}) refused the call for now (HTTP 429): {e}")
     if isinstance(e, (openai.AuthenticationError, openai.PermissionDeniedError)):
-        return LLMError(f"OPENAI_API_KEY was rejected (HTTP {getattr(e, 'status_code', '?')}).")
+        # a sentence for the operator, as its Anthropic twin (rc86 fix round 3, O4): a refusal, not temporary
+        return LLMRefusal(f"OPENAI_API_KEY was rejected (HTTP {getattr(e, 'status_code', '?')}).")
     if isinstance(e, openai.InternalServerError) or (isinstance(e, openai.APIStatusError) and e.status_code >= 500):
         return OpenAIUnavailable(f"OpenAI ({model}) is overloaded or failing (HTTP {e.status_code}): {e}")
     if isinstance(e, openai.NotFoundError):

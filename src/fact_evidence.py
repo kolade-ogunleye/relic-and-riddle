@@ -19,6 +19,7 @@ from .checkpoints import fingerprint
 from .credits import sha256_file, text_sha256s
 from .trace_check import surfaces, SYSTEM, EVIDENCE_SYSTEM
 from .reference_facts import selected_reference, REFERENCE_FILE
+from .operator_jobs import Refusal
 
 
 def _digests(path):
@@ -157,7 +158,8 @@ def require_signing_key():
     from .record_signing import is_production, key_problem, warn_once
     why = key_problem()
     if why and is_production():
-        raise RuntimeError(why + ". Set FACT_RECORD_KEY in this environment's .env and restart.")
+        # a sentence for the operator: shown as it is (rc86 fix round 2, F1)
+        raise Refusal(why + ". Set FACT_RECORD_KEY in this environment's .env and restart.")
     if why:
         warn_once("no_key", why)
 
@@ -450,10 +452,32 @@ def recheck_problem(payload, rec, approved) -> str:
     return f"the re-check has no passing automated check behind it ({why})" if why else ""
 
 
-class RecheckUnavailable(RuntimeError):
+class RecheckUnavailable(Refusal):
     """A checker gave no verdict on the copy (quota, rate limit, outage, an empty or refused reply): nothing is
     recorded, and the re-check is tried again later (QF-110 review 1: an outage stored as a signed failure blocked the
-    booking for good)."""
+    booking for good). Its message is written here and in main._recheck_facts for the operator (a held booking's
+    notice says it), so Post for real and Post now show it as it is (a Refusal: rc86 fix round 2, F1). The same
+    class under the same name, still a RuntimeError: what catches it is unchanged. Temporary (fix round 3): the
+    re-check is tried again later, so Try again is offered with it."""
+
+    temporary = True
+
+
+def _no_verdict_words(which: str, error: Exception) -> str:
+    """Why `which` checker gave no verdict, in words for the operator (rc86 fix round 3, O1: it said the Python class
+    name, "trace check unavailable: QuotaExhausted"): a refusal's own sentence, an outage's few words, else a fixed
+    phrase. The error's type and masked text go to the log."""
+    import logging
+
+    from .llm import ProviderUnavailable
+    from .operator_jobs import refusal_of
+    from .telegram_bot import _MASKER
+    logging.getLogger(__name__).warning("The %s gave no verdict: %s: %s", which, type(error).__name__,
+                                        _MASKER.mask(str(error))[:300])
+    words = refusal_of(error).rstrip(".")
+    if not words and isinstance(error, ProviderUnavailable):
+        words = error.headline()
+    return f"{which} unavailable: {words or 'the checker failed'}"
 
 
 def run_recheck(payload, approved):
@@ -473,7 +497,7 @@ def run_recheck(payload, approved):
         with watch_served() as t_served:
             t_passed, _, t_audits, t_notes = trace_check.check(work, sheet)
     except Exception as e:  # quota, rate limit, network: no verdict on the copy
-        raise RecheckUnavailable(f"trace check unavailable: {type(e).__name__}") from e
+        raise RecheckUnavailable(_no_verdict_words("trace check", e)) from e
     if not t_audits:
         raise RecheckUnavailable(f"trace check gave no verdict: {t_notes}")
     if not t_passed:
@@ -482,7 +506,7 @@ def run_recheck(payload, approved):
         with watch_served() as e_served:
             e_status, _, e_audits, e_notes = trace_check.evidence_check(work, sheet)
     except Exception as e:
-        raise RecheckUnavailable(f"evidence check unavailable: {type(e).__name__}") from e
+        raise RecheckUnavailable(_no_verdict_words("evidence check", e)) from e
     if e_status not in ("pass", "fail") or not e_audits:
         raise RecheckUnavailable(f"evidence check gave no verdict: {e_notes}")
     if e_status != "pass":

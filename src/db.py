@@ -24,6 +24,7 @@ import time
 from typing import Dict, Any, ClassVar, Iterator, List, Optional
 
 from .config import APPROVAL_TIMEOUT_SECONDS, DATA_DIR, TOPICS_DIR
+from .operator_jobs import Refusal
 
 DB_PATH = DATA_DIR / "pipeline.db"
 # A topic stuck "in_production" longer than this is assumed to be from a crashed run.
@@ -60,8 +61,10 @@ SET_ASIDE_STATUSES = ("rejected", "failed", "cancelled", "fact_starved")
 RESTORABLE_STATUSES = SET_ASIDE_STATUSES + ("published", "archived")   # Queue's "Can be restored"
 
 
-class QueueEmpty(RuntimeError):
-    """Every topic is published, rejected or in production; nothing new to make."""
+class QueueEmpty(Refusal):
+    """Every topic is published, rejected or in production; nothing new to make. Its message is always a sentence for
+    the operator (why nothing is ready and what to do), so the job and command layer shows it (a Refusal: fix round
+    1, A9); still a RuntimeError."""
 
 
 def short_title(title: str) -> str:

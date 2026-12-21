@@ -32,14 +32,16 @@ from typing import Type, TypeVar
 from pydantic import BaseModel
 
 from . import config, gemini, slowdown
-from .llm import BudgetExceeded, CreditExhausted, LLMError, ProviderUnavailable, note_served, served_count
+from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, ProviderUnavailable, note_served,
+                  served_count)
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
-class FreeQuotaUnavailable(LLMError):
-    """No free key, or its free quota is used up for now."""
+class FreeQuotaUnavailable(LLMRefusal):
+    """No free key, or its free quota is used up for now. Its message is written here for the operator (why the free
+    key did not take the call and why no billed key could), so it is shown as it is (rc86 fix round 2, F1)."""
 
 
 class PaidFallbackFailed(LLMError):
@@ -48,7 +50,12 @@ class PaidFallbackFailed(LLMError):
 
 
 class GeminiQuotaOutage(FreeQuotaUnavailable, ProviderUnavailable):
-    """The free model refused (429) or stayed overloaded (503) and no billed key could take the call: an outage."""
+    """The free model refused (429) or stayed overloaded (503) and no billed key could take the call: an outage, so
+    asking again later can work (temporary, rc86 fix round 3). A FreeQuotaUnavailable raised for no free key, for
+    FREE_TIER_HEAVY=false, or for the billed key's spent cap or credit is not: the operator or the month changes it;
+    the same cap or credit after the free key's own outage is temporary on its instance (_billed_closed)."""
+
+    temporary = True
 
     def __init__(self, *args, providers=("Gemini",)):
         super().__init__(*args, providers=providers)
@@ -246,6 +253,19 @@ def _backoff(delay: float) -> float:
     return delay * random.uniform(1 - BACKOFF_JITTER, 1 + BACKOFF_JITTER)
 
 
+def _billed_closed(why: str, billed: str, outage: bool) -> FreeQuotaUnavailable:
+    """The refusal when the billed key cannot take a call the free key did not: its cap is spent or its credit is
+    (`billed` says which). With `outage` the cause is the free key's own quota or overload, which passes: the next
+    call asks the free key again, so it is temporary on this instance and says to try again later (rc86 fix round 4).
+    Its class stays FreeQuotaUnavailable: a GeminiQuotaOutage is a ProviderUnavailable (the outage, hold and standby
+    paths). Without `outage` (no free key, FREE_TIER_HEAVY=false) the operator or the month changes it."""
+    if not outage:
+        return FreeQuotaUnavailable(f"{why} {billed}")
+    error = FreeQuotaUnavailable(f"{why.rstrip('.')}. {billed} Try again later, when the free model can take it again.")
+    error.temporary = True
+    return error
+
+
 def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str, why: str,
                    outage: bool = False) -> T:
     """The capped billed key for a call the free key could not take. `outage`: the free key refused it (429) or stayed
@@ -273,8 +293,8 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
         from . import provider_status
         provider_status.note_capped("gemini-billed", f"the ${cap:.2f} monthly cap for {task_class} tasks is spent",
                                     until=provider_status.next_month())
-        raise FreeQuotaUnavailable(f"{why} The paid fallback for {task_class} tasks has reached its "
-                                   f"${cap:.2f} monthly cap (${spent:.2f} spent).")
+        raise _billed_closed(why, f"The paid fallback for {task_class} tasks has reached its ${cap:.2f} monthly cap "
+                                  f"(${spent:.2f} spent).", outage)
     # Said once per reason (a configured FREE_TIER_HEAVY=false put this line on every call: 66 of them in
     # production's log); later calls are logged at debug with the running spend.
     level = logging.DEBUG if why in _announced else logging.INFO
@@ -296,7 +316,7 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
             from . import provider_status
             provider_status.note_capped("gemini-billed", "its prepaid credit is depleted (HTTP 402); top up the project's "
                                         "billing in Google AI Studio")
-            raise FreeQuotaUnavailable(f"{why} The paid fallback cannot run either: {e}") from e
+            raise _billed_closed(why, f"The paid fallback cannot run either: {e}", outage) from e
         except gemini.GeminiError as e:  # the billed key failed too (its own quota, an outage)
             # A reply with no output (EmptyReply) is sent once more too: another sample usually answers.
             capacity = isinstance(e, gemini.QuotaExhausted) or _server_side(e)

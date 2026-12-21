@@ -92,11 +92,11 @@ def _normalize_id(tid: str) -> str:
 @serialized
 @llm_task("topic_proposals")
 def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
-    from .operator_jobs import checkpoint
+    from .operator_jobs import Refusal, checkpoint
     checkpoint()
     from . import gemini
     if not claude_available() and not gemini.available():
-        raise RuntimeError("Neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is configured.")
+        raise Refusal("Neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is configured.")
     existing = [t["title"] for t in _bank()["topics"]] + [p["title"] for p in pending(db).values()]
     candidate_count = max(n + 2, 5)
     prompt = (f"Find {candidate_count} new topics. Do not repeat or closely overlap these existing topics:\n"
@@ -117,7 +117,7 @@ def propose(db: PipelineDatabase, n: int = 3) -> list[TopicProposal]:
     checkpoint()
     if notes is None:
         if not gemini.available():
-            raise RuntimeError("Gemini is not configured as fallback.")
+            raise Refusal("Gemini is not configured as fallback.")
         notes, retrieved = gemini.research(RESEARCH_SYSTEM, prompt)
 
     sources_instruction = (

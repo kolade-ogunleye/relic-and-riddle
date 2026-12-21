@@ -473,8 +473,10 @@ def test_p9_the_pin_strip_leads_with_the_open_items_title(db, monkeypatch):
     assert fake.pinned and fake.pinned[-1] == mid
     sent = fake.messages[mid]["text"]
     strip = " ".join(n.plain(sent).split())
-    # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes
-    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time())} ")
+    # a timed item's pin is the compact form, its deadline whole (R2): what, its kind and when it closes. The pin is
+    # drawn at the real clock and names the day of a deadline that is not today (rc86 A8), so the same rule is read
+    # here (fix round 2, F5: without `day` this failed within a day of DEADLINE, before and after it)
+    assert strip.startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, time.time(), day=True)} ")
 
 
 # ------------------------------------------------------------------ 10. proposal receipts
@@ -599,7 +601,9 @@ def test_h1_on_the_dev_scenario_the_review_that_closes_opens_not_the_old_gate_it
     text, rows = render(db, now)
     head = lines_of(text)[0]
     assert n.panel_items(db, now)["needs"][0]["id"] == before["id"]           # the review is the open item
-    assert head == f"🎬 Underground City · review · {n.due_text(closes, now)} (+2)"   # subject cut, deadline kept
+    # subject cut, deadline kept; it closes tomorrow, so the head names the day (rc86 A8: it said "closes 07:09"),
+    # and the count is shortened before the subject loses its second word (fix round 1, the lander's ruling)
+    assert head == f"🎬 Underground City · review · {n.due_text(closes, now, day=True)} +2"
     assert "Closes at Sat 07:09." in n.plain(text)
     assert "Later" not in labels(rows)                                        # a review closes: never parked (H2)
     lines = also_waiting(text)
@@ -708,7 +712,9 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
            now=now - 21 * 86400)
     text, _ = render(db, now)
     closes = n.due_text(now + 11 * HOUR, now)
-    assert lines_of(text)[0] == f"🎬 Review waiting · Derinkuyu · {closes} (+2)"   # fits whole: event, deadline
+    # the head names tomorrow's day beside the whole subject (rc86 A8; no zone's label: fix round 1); the list line
+    # below is as it was
+    assert lines_of(text)[0] == f"🎬 Derinkuyu · review · {n.due_text(now + 11 * HOUR, now, day=True)} (+2)"
     n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="⏳", subject="Petra", now=now,
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)
@@ -866,7 +872,8 @@ def test_r2_a_lone_timed_items_pin_keeps_its_deadline_in_the_compact_form(db, su
     n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", emoji="🎬", subject=subject, now=T0,
            due_at=T0 + 11 * HOUR)
     head = lines_of(render(db, T0)[0])[0]
-    assert head == pin.format(c=n.due_text(T0 + 11 * HOUR, T0)) and n.tg_len(head) <= n.HEADING_ROOM
+    closes = n.due_text(T0 + 11 * HOUR, T0, day=True)   # tomorrow: the head names the day (rc86 A8)
+    assert head == pin.format(c=closes) and n.tg_len(head) <= n.HEADING_ROOM
 
 
 def test_r2_the_carousels_pin_keeps_its_deadline(db):
@@ -1290,7 +1297,7 @@ def test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_r
     st = n.panel_items(db, now)
     assert [i["id"] for i in st["needs"]] == [review["id"]] and not st["info"]
     assert _agree(db, now) == 1
-    assert n.due_text(review["due_at"], now) in lines_of(render(db, now)[0])[0]
+    assert n.due_text(review["due_at"], now, day=True) in lines_of(render(db, now)[0])[0]   # its day when not today
     assert n.refusal(review, {}, now) == "It has a deadline: it stays in Needs you."
 
 

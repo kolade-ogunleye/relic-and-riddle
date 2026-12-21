@@ -1263,13 +1263,22 @@ def needs_header(count: int, checked: str = "ok") -> str:
     return text + (" · checks incomplete" if checked == "failed" else "")
 
 
-def due_text(due: float, now: float, short: bool = False, zone: bool = False) -> str:
+def other_day(due: float, now: float) -> bool:
+    """Whether a deadline falls on another day than today, in the operator's zone."""
+    from .local_time import show
+    return show(float(due), "%Y%m%d") != show(float(now), "%Y%m%d")
+
+
+def due_text(due: float, now: float, short: bool = False, zone: bool = False, day: bool = False) -> str:
     """A deadline as a list line says it: "closes 07:09" within a day ("closes Sat 07:09" past it, "closed …" once it
     passed); `short` gives the time alone, for a line with no room for the word. A pin or list line has no room for
     the zone's label (rc84 item 1: on the 12-19 phone layout it cost the subject its words, "The Roman" became "no
-    slot"); a sentence (`zone`) says it: "07:09 ABT"."""
+    slot"); a sentence (`zone`) says it: "07:09 ABT". `day` (the open item's heading, rc86 A8): the weekday is named
+    whenever the deadline is not today, not only a day or more away: "closes 15:29" for tomorrow's 15:29, read at
+    15:56, said a time that had passed."""
     from .local_time import show
-    clock = "%H:%M" if abs(float(due) - now) < 86400 else "%a %H:%M"   # no zone: a line's own budget
+    far = abs(float(due) - now) >= 86400 or (day and other_day(due, now))
+    clock = "%a %H:%M" if far else "%H:%M"   # no zone: a line's own budget
     at = show(float(due), clock + " %Z" if zone else clock)
     return at if short else f"{'closes' if float(due) > now else 'closed'} {at}"
 
@@ -1282,7 +1291,8 @@ KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review 
               "production failed": "failed", "rejected, can be made again": "rejected",
               "blocked at the release gate": "blocked", "carousel without a slot": "no slot",
               "carousel held": "held", "photo sets not ready": "photos", "photos not ready": "photos",
-              "run interrupted": "interrupted", "run not started": "not started"}
+              "run interrupted": "interrupted", "run not started": "not started",
+              "regeneration limit reached": "no new version"}
 
 
 def kind_word(item: dict[str, Any]) -> str:
@@ -1354,13 +1364,22 @@ def _heading(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> st
     first that fits of subject and run, subject, subject cut at words (two content words at least), the run's place
     whole (shown_items sets it), then the event alone. Never an ellipsis, never a word cut."""
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
+    tail = _heading_tail(item, run_key, room)[0]
+    return (html.escape(lead) + f"<b>{html.escape(item['title'])}</b>"
+            + "".join(f" · {html.escape(t)}" for t in tail if t))
+
+
+def _heading_tail(item: dict[str, Any], run_key=None, room: int = HEADING_ROOM) -> tuple[list[str], bool]:
+    """What follows the event in an item's heading within `room` (_heading's order), and whether that names the
+    item's subject, whole or cut at words: not when it is the place, or nothing."""
+    lead = (item["emoji"] + " ") if item.get("emoji") else ""
     title, subject, place = item["title"], str(item.get("subject") or ""), str(item.get("place") or "")
     run = f"run {run_key(item['run_id']) if run_key else item['run_id']}" if item.get("run_id") else ""
     def fits(*tail):
         return tg_len(" · ".join([lead + title, *[t for t in tail if t]])) <= room
-    tail = next((t for t in ([subject, run], [subject], [words_within(subject, fits, least=2)], [place])
-                 if any(t) and fits(*t)), [])
-    return html.escape(lead) + f"<b>{html.escape(title)}</b>" + "".join(f" · {html.escape(t)}" for t in tail if t)
+    options = ([subject, run], [subject], [words_within(subject, fits, least=2)], [place])
+    at = next((k for k, t in enumerate(options) if any(t) and fits(*t)), None)
+    return ([] if at is None else options[at]), at is not None and at < 3 and bool(subject.strip())
 
 
 def lines_of(body: str) -> str:
@@ -1834,27 +1853,54 @@ def _steps(item: dict[str, Any], part: int, count: int) -> list[dict[str, str]]:
 def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> str:
     """The open item's heading, the message's first line (the pin strip leads with it): its emoji, event, subject and
     run (_heading), with "(+k)" when k more items share its subject. A timed item (a deadline) always shows it: beside
-    the full heading when that fits whole, else in the compact form "subject · kind · closes <time>", the subject cut
-    first and the deadline never (M1, R2)."""
+    the full heading when that fits whole, else in the compact form "subject · kind · closes <time>", where the run
+    number gives way first, then the subject's words, and the deadline never (M1, R2). The subject's words outrank
+    the count on every heading (ruling; fix round 2, F4): a count that would leave no word of the subject is
+    shortened ("+k") or left out."""
     extra = f" (+{more})" if more else ""
+    counts = tuple(dict.fromkeys((extra, f" +{more}" if more else "", "")))
+    subject = " ".join(str(item.get("subject") or "").split())
+
+    def whole(count: str) -> tuple[str, bool]:
+        """The full heading in the room `count` leaves, and whether it names the subject (an item that has one):
+        _heading gives the event alone, or the place, when no two words of the subject fit."""
+        room = HEADING_ROOM - tg_len(count)
+        return _heading(item, run_key, room), not subject or _heading_tail(item, run_key, room)[1]
     due = item.get("due_at")
-    full = _heading(item, run_key, HEADING_ROOM - tg_len(extra))
+    full, named = whole(extra)
     if not due:
-        return full + extra
-    tail = f" · {due_text(due, now)}"
-    if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
+        return next((text + count for count in counts for text, shown in [whole(count)] if shown), full + extra)
+    # rc86 A8: a deadline that is not today names its day; today's heading is as it was. Fix round 1 (ruling): the
+    # zone's label is not in the heading (the body says the full time with its zone; rc84 item 1: on a pin it cost
+    # the run number and the subject's words)
+    tail = f" · {due_text(due, now, day=True)}"
+    # F4: the full heading only while it names the subject. Given the room the count left, it was the event alone
+    # ("Carousel without a slot · closes Tue 00:40 (+1)") where the compact form below keeps a word and the count
+    if named and tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
         return full + html.escape(tail) + extra
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
-    subject = " ".join(str(item.get("subject") or "").split())
     run = f" · run {run_key(item['run_id']) if run_key else item['run_id']}" if (
         item.get("run_id") and "· run " in plain(full)) else ""   # the run, where the heading names it (F3)
-    for end, least in ((f" · {kind_word(item)}{run}{tail}{extra}", 2), (f" · {kind_word(item)}{tail}{extra}", 1)):
-        if not subject or (end != f" · {kind_word(item)}{tail}{extra}" and not run):
-            continue
-        name = subject if tg_len(lead + subject + end) <= HEADING_ROOM else words_within(
-            subject, lambda t, end=end: tg_len(lead + t + end) <= HEADING_ROOM, least=least)
-        if name:
-            return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
+    kind = f" · {kind_word(item)}"
+
+    def fits(name: str, end: str) -> bool:
+        return tg_len(lead + name + end) <= HEADING_ROOM
+
+    def compact(name: str, end: str) -> str:
+        return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
+    if subject:
+        # What gives way, in order (ruling, fix round 1): the run number, then the subject's words from the end. A
+        # subject of two or more words is never cut to one while the "(+k)" count can still be shortened ("+k") or
+        # left out; the deadline and its day never go.
+        if run and fits(subject, kind + run + tail + extra):
+            return compact(subject, kind + run + tail + extra)
+        for least in (2, 1):   # one word (of several) only when two fit under no form of the count
+            for count in counts:
+                end = kind + tail + count
+                name = subject if fits(subject, end) else words_within(
+                    subject, lambda t, end=end: fits(t, end), least=least)
+                if name:
+                    return compact(name, end)
     return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tail + extra)
 
 

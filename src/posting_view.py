@@ -644,11 +644,16 @@ def _post_line(db, p: Dict[str, Any], plan: Dict[int, datetime], outlook: dict[s
     return f"{icon} {name} {POST_ICON.get(p['status'], '•')} {html.escape(status_words(db, p))}" + _reach(p)
 
 
+def posting_pages(db) -> int:
+    """How many pages 🗓 Posting has (posting_panel's own count)."""
+    return max(1, (len(_episode_bookings(db)) + LIST_PAGE - 1) // LIST_PAGE)
+
+
 def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
     """🗓 Posting: a numbered list of the episodes, each post on its own line; a number opens one."""
     from .control import next_slot_line
     episodes = _episode_bookings(db)
-    pages = max(1, (len(episodes) + LIST_PAGE - 1) // LIST_PAGE)
+    pages = posting_pages(db)
     page = max(0, min(page, pages - 1))
     shown = episodes[page * LIST_PAGE:(page + 1) * LIST_PAGE]
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # as the dashboard counts it (QF-69b)

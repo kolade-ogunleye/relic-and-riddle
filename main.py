@@ -59,6 +59,8 @@ from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, 
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
+from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
+from src.control import REGENERATIONS_PREFIX, regeneration_limit_reached, regenerations_of
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
@@ -80,7 +82,6 @@ def fact_sheet_path(topic_id: str) -> Path:
     from src.fact_sheet import chosen
     return chosen(pipeline_config.DATA_DIR / "fact_sheets" / f"{topic_id}.json")
 
-MAX_REGENERATIONS = 2
 # Ends of a run that are outcomes, not failures (the run command exits 0 for these).
 class PreflightRefused(SystemExit):
     """P-02: the pre-flight refused the run (its Needs-you item, keyed "preflight", already says why). A SystemExit, as
@@ -624,7 +625,7 @@ class PipelineCoordinator:
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
         if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
-            self.db.set_setting("regenerations:" + run_id, str(_regenerations))
+            self.db.set_setting(REGENERATIONS_PREFIX + run_id, str(_regenerations))
         record_version(self.db, run_id, getattr(self, "_operator_feedback", None))
 
         from src.ops import RunLog
@@ -708,6 +709,9 @@ class PipelineCoordinator:
                         self._operator_feedback = None
             log.warning("Regeneration limit reached for '%s'.", tid)
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
+            # rc86 A1: said, never a topic set aside in silence (the review refuses a Regenerate at the limit first)
+            _notice(self, regeneration_limit_notice(self.db, run_id), section="needs", key=f"regen-limit:{run_id}",
+                    run=run_id, actions=REGENERATION_LIMIT_ACTIONS)
 
         if content_format == "dual":
             log.info("Dual-format requested; producing child 16:9 widescreen documentary...")
@@ -2022,10 +2026,18 @@ class PipelineCoordinator:
         labels = [f.replace("_", " ") for f in changes]  # "title, carousel caption and caption"
         names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
         topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
+        from src.llm import ProviderUnavailable
         try:
             self._verify_final_copy(payload, topic)
         except ValueError as e:
             return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
+        except ProviderUnavailable as e:
+            # rc86 fix round 2, F1: an outage's own message carries each tier's error (the SDK's or the server's
+            # text), which is for the log; what was unavailable is said in this program's words. A checker's own
+            # sentence (its budget, its credit, no key, no independent model) leaves as the Refusal it is
+            log.warning("The edit of %s was not fact-checked: %s", run_id, e)
+            return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
+                    "Try again later.")
         if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
             return "Review changed while checking the edit. Nothing was changed; open the current review."
         run_dir = Path(run["master_video_path"]).parent
@@ -2445,12 +2457,21 @@ class PipelineCoordinator:
         """A new version of a run sent back with Regenerate, guided by the reason given on its card. The live
         preflight travels with it (a regeneration after a resume ran without it: review, 2026-10-25)."""
         run = self.db.get_run(run_id) or {}
+        # Its place in its chain, kept (fix round 1: it was 1 again on a resumed run's review, one more paid version
+        # per resume). At the limit nothing is made and it is said, as run_cycle does after its own review.
+        count = regenerations_of(self.db, run_id) + 1
+        if count > MAX_REGENERATIONS:
+            log.warning("Regeneration limit reached for '%s'.", run.get("topic_id"))
+            self.topic_engine.record_status(run.get("topic_id"), "failed", run_id=run_id)
+            _notice(self, regeneration_limit_notice(self.db, run_id), section="needs", key=f"regen-limit:{run_id}",
+                    run=run_id, actions=REGENERATION_LIMIT_ACTIONS)
+            return {"status": "regenerate", "run_id": run_id}
         log.info("Regeneration requested; starting a fresh run for '%s'.", run.get("topic_id"))
         with regeneration_starting(self.db, run_id):   # rc84 item 6: its own start record, before the reason wait
             self._operator_feedback = self._await_reason(run_id)
             try:
                 return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live,
-                                      run.get("content_format") or "reel", 1)
+                                      run.get("content_format") or "reel", count)
             finally:
                 self._operator_feedback = None
 
@@ -2487,6 +2508,9 @@ class PipelineCoordinator:
             return "That run is no longer recorded."
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
+        if run["status"] in ("rejected", "regenerate") and regeneration_limit_reached(self.db, run_id):
+            # rc86 fix round 1, R2: Make again is a new version (remake_args); at the limit the worker made nothing
+            return regeneration_limit_refusal(self.db, run_id)
         if not (OUTPUT_DIR / run_id).is_dir():
             # round 3, L3: a run a late outage stopped held its topic for this Re-render; it can't be resumed now, so
             # the hold ends here and Render works, as this answer says
@@ -2607,6 +2631,8 @@ class PipelineCoordinator:
                 x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id)):
             return ("Its Reel may already be live (it was uploaded, or its outcome is unknown), so no new version is "
                     "made: check the platforms first.")
+        if regeneration_limit_reached(self.db, run_id):   # rc86 fix round 1, R1: the worker would refuse it later
+            return regeneration_limit_refusal(self.db, run_id, booked=bool(blocked))
         if self.db.get_active_progress() is not None:
             return "A run is being made now; make the new version when it has finished."
         if self._cancel_bookings(run_id, "replaced by a new version") is None:   # QF-69: began to post meanwhile
@@ -9511,6 +9537,105 @@ def _begin_audit(db, run_id: str) -> None:
         log.warning("Audit attempt of %s not recorded: %s", run_id, e)
 
 
+# The limit notice's one button (design §14.2: a Needs-you item offers its action): its fresh start is in the queue
+REGENERATION_LIMIT_ACTIONS = [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+
+
+def regeneration_limit_notice(db, run_id: str) -> str:
+    """What is said when a new version of `run_id` is refused because its video has had them all, and the fresh start
+    that works for its topic as it stands (_fresh_start_words)."""
+    return (f"🔁 <b>Regeneration limit reached</b> · {html.escape(db.run_label(run_id))}\n\n"
+            f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so nothing new was made. "
+            f"{_fresh_start_words(db, run_id)}")
+
+
+# What a topic held by a run of it waits for, by the topic's status: Queue lists it in neither of its lists
+_TOPIC_WAITS_FOR = {
+    "approved": "an approved video of it to be posted",
+    "in_production": "a run of it that is being made or waits for its review",
+    "scheduled": "its booked post (see Posting)",
+    "publishing": "a post of it that is being sent now",
+    "publish_unknown": "your answer on whether a post of it went out (see Posting)",
+}
+# rc86 fix rounds 4-5, O2: topic statuses a finished run of it can hold, and the finished statuses that hold them (a
+# simulated run never does: it puts its topic back to queued or published)
+_HELD_BY_A_FINISHED_RUN = ("approved", "in_production", "scheduled")
+_FINISHED_HOLDING = ("approved", "scheduled")
+# fix round 6, O2: what another run that holds the topic is, by its status, in the words that name it. The keys are
+# exactly control.LIVE_RUN_STATUSES (a test walks them); a run that holds it only by a booking in
+# _HOLDING_BOOKINGS is a post being sent or still booked, whatever its own status.
+_BEING_MADE = "a run of it that is being made or waits for its review"
+_FINISHED = "a run of it that is approved or booked"
+_POSTING = "a run of it whose post is being sent or still booked (see Posting)"
+_ANOTHER = "another run of it (see Reviews and Posting)"   # a live status not in _HOLDER_KINDS: never untrue
+_HOLDER_KINDS = {"producing": _BEING_MADE, "pending": _BEING_MADE, "started": _BEING_MADE,
+                 "pending_approval": _BEING_MADE, "approved": _FINISHED, "scheduled": _FINISHED,
+                 "publishing": _POSTING, "publish_unknown": _POSTING}
+_HOLDING_BOOKINGS = ("pending", "waiting", "blocked", "posting")   # nothing has posted it yet, or it is posting now
+
+
+def _other_holders(db, run_id: str) -> list[str]:
+    """What the other runs of `run_id`'s topic that hold it are (fix rounds 5-6, O2), as _HOLDER_KINDS words, one per
+    run: live (control.LIVE_RUN_STATUSES) or with a booking in _HOLDING_BOOKINGS."""
+    from src.control import LIVE_RUN_STATUSES
+    with db._conn() as conn:
+        rows = conn.execute("SELECT o.run_id, o.status FROM runs r JOIN runs o ON o.topic_id = r.topic_id "
+                            "AND o.run_id != r.run_id WHERE r.run_id = ?", (run_id,)).fetchall()
+    kinds = []
+    for row in rows:
+        if row["status"] in LIVE_RUN_STATUSES:
+            kinds.append(_HOLDER_KINDS.get(row["status"], _ANOTHER))
+        elif db.list_scheduled_posts(_HOLDING_BOOKINGS, run_id=row["run_id"]):
+            kinds.append(_POSTING)
+    return kinds
+
+
+def _fresh_start_words(db, run_id: str) -> str:
+    """The fresh start that works for the topic of `run_id` as it stands, as Queue shows it (rc86 fix round 3, O2:
+    every topic not set aside was told to render again from the queue): still queued, under "Can be restored"
+    (set aside, published, archived, or marked in production with its last run over: control.stale_topics), or held
+    by a run of it, with what it waits for, or by this approved or booked video itself when no other run of it holds
+    it (fix rounds 4-5: then it waits for nothing else, and nothing is promised)."""
+    from src.control import stale_topics
+    from src.db import RESTORABLE_STATUSES, SET_ASIDE_STATUSES
+    topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
+    status = topic.get("status")
+    if status == "queued":
+        return "Render the topic again from the queue for a fresh start."
+    if status in SET_ASIDE_STATUSES:
+        return "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
+    if status in RESTORABLE_STATUSES or (status == "in_production" and topic.get("id") in stale_topics(db)):
+        return "Its topic is in the queue's “Can be restored” list: restore it from there for a fresh start."
+    if status in _TOPIC_WAITS_FOR:
+        waits = _TOPIC_WAITS_FOR[status]
+        if status in _HELD_BY_A_FINISHED_RUN:
+            from src.control import LIVE_RUN_STATUSES
+            own, others = (db.get_run(run_id) or {}).get("status"), _other_holders(db, run_id)
+            if not others and own in _FINISHED_HOLDING:   # this video holds it: nothing else is waited for
+                return "Its topic is held by this video, so the queue does not offer it now."
+            if not others and own not in LIVE_RUN_STATUSES:   # no run of it holds it (a simulated run never does)
+                return "Open Queue to see where its topic stands."
+            if status == "in_production" and others:   # each kind of run that holds it, named once
+                waits = ", and ".join(k for k in (_BEING_MADE, _FINISHED, _POSTING, _ANOTHER) if k in others)
+        return (f"Its topic waits for {waits}, so the queue does not offer it now; a fresh start "
+                "can be made once that is settled.")
+    return "Open Queue to see where its topic stands."
+
+
+def regeneration_limit_refusal(db, run_id: str, booked: bool | None = None) -> str:
+    """Why nothing new is made of a video that has had all its new versions, said before anything is changed, and
+    what still works. Plain words: the caller escapes them. For "Make a new version" (`booked` says whether a blocked
+    booking stands: rc86 fix round 1, R1: the bookings were cancelled and the run sent back, then the worker
+    refused); for Make again on a rejected run (`booked` None, R2: it said "is being made again" and the worker
+    refused), with the fresh start that works for its topic. A run held before it was booked has no booking to
+    book again or cancel: it too is told its topic's fresh start (fix round 2, F2: it ended at "Nothing was
+    changed." and named nothing that works)."""
+    said = f"This video has had {MAX_REGENERATIONS} new versions, the most allowed, so no new version is made. "
+    if booked:
+        return said + "Nothing was changed: its booking stays as it was, and Book again or Cancel booking still work."
+    return said + ("" if booked is None else "Nothing was changed. ") + _fresh_start_words(db, run_id)
+
+
 @contextlib.contextmanager
 def regeneration_starting(db, run_id: str):
     """The start record of a regeneration of `run_id` (control.REGEN_STARTING_PREFIX), from before it waits for the
@@ -9761,12 +9886,17 @@ def _held_words(broken: str, live: bool = False, any_reason: bool = False, nothi
 
 def _error_words(error: Exception) -> str:
     """An error as said to the operator and compared for "said once": its type and first line, with object
-    addresses, long numbers and ids taken out (a network error carries a new address every minute)."""
-    text = str(error).strip().splitlines()[0] if str(error).strip() else ""
+    addresses, long numbers and ids taken out (a network error carries a new address every minute). A refusal is its
+    own sentence (operator_jobs.refusal_of), with no Python class name before it (rc86 fix round 3, O1:
+    "RecheckUnavailable: ...", "ValueError: Not posted: ...")."""
+    from src.operator_jobs import refusal_of
+    own = refusal_of(error)
+    text = (own or str(error)).strip()
+    text = text.splitlines()[0] if text else ""
     text = re.sub(r"0x[0-9a-fA-F]+", "0x…", text)
     text = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "…", text)
     text = re.sub(r"\b\d{5,}\b", "…", text)
-    return f"{type(error).__name__}: {text}"[:300]
+    return (text if own and text else f"{type(error).__name__}: {text}")[:300]
 
 
 POSTING_ERROR_KEY = "posting_error_said"
@@ -9970,12 +10100,13 @@ def main(argv=None) -> int:
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
                 # regeneration counted as the first: 2026-10-23 audit).
-                regenerations = int(coordinator.db.get_setting("regenerations:" + previous) or 0) + 1
+                regenerations = regenerations_of(coordinator.db, previous) + 1
                 if regenerations > MAX_REGENERATIONS:
-                    coordinator.telegram_bot.notify(
-                        f"🔁 <b>Regeneration limit reached</b> ({MAX_REGENERATIONS}) for {html.escape(coordinator.db.run_label(previous))}. "
-                        "Nothing new was made; Render the topic again from the queue for a fresh start.",
-                        group="runs")
+                    # rc86 A1: a Needs-you item (it rings): as an Info line nothing said the new version never came
+                    notifications.say(
+                        coordinator.telegram_bot.notify, regeneration_limit_notice(coordinator.db, previous),
+                        group="needs", section="needs", key=f"regen-limit:{previous}", run=previous,
+                        actions=REGENERATION_LIMIT_ACTIONS)
                     _write_result(getattr(args, "result_file", None), {"status": "regeneration_limit"})
                     return 0
             # A topic named without a regeneration or reused work is a Render of that topic (QF-173)
@@ -11112,6 +11243,11 @@ def main(argv=None) -> int:
         elif args.review_action in ("approve", "reject", "regenerate"):
             decision = {"approve": "approved", "reject": "rejected", "regenerate": "regenerate"}[args.review_action]
             appr = db.get_approval(args.run_id) or {}
+            if decision == "regenerate" and regeneration_limit_reached(db, args.run_id):
+                # rc86 A1: refused here as on the review panel: the worker would make nothing
+                print(f"Refusing: {args.run_id} has had {MAX_REGENERATIONS} new versions, the most allowed. "
+                      "The review stays open: approve, edit or reject it.")
+                return 1
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None
             if stale:

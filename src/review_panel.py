@@ -70,6 +70,8 @@ REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs",
 DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
 COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
+REASON_VERBS = {"rej": "Reject", "reg": "Regenerate"}   # a reason step's stamp -> the button that opens it again
+NOTE_SHOWN = 160                    # a kept note's words on a face (the whole note is stored): rc86 A5
 TITLE_ROOM = 160                    # a title longer than this is cut at a word on every face (UI-01g)
 HOOK_FLOOR = 60                     # ... and a hook or a typed note is never cut below this to make a face fit
 PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after this is given up (UI-01g)
@@ -635,6 +637,16 @@ class ReviewPanel:
         notice = f"\n<i>{_e(view['notice'])}</i>" if view.get("notice") else ""
         if face in ("reject", "regen"):
             return self._reason_face(view, index, total, key, title, payload)
+        if face == "limit":
+            # rc86 A1: Regenerate at the limit opens no reason step (the worker would make nothing): the face says
+            # so, the review stays open and undecided, and the way back is its Summary
+            from .control import NO_MORE_VERSIONS, no_more_versions_words
+            # fix round 1, R9: Approve is named only when the Summary this face goes back to offers it
+            summary = self._face({**view, "face": None, "tab": "sum"})[1]
+            approve = any(b.get("callback_data", "").partition(":")[0] == "rva" for row in summary for b in row)
+            text = (f"{self._head(index, total, 'sum')}\n{title}\n\n🔄 <b>{NO_MORE_VERSIONS}</b>\n"
+                    f"{no_more_versions_words(approve)}")
+            return text, [[{"text": "← Back to the review", "callback_data": f"rvt:{key}:sum"}]], None
         if face == "noted":
             labels = reason_labels()
             regen = view.get("decision") == "regenerate"
@@ -642,6 +654,8 @@ class ReviewPanel:
             head = (f"🔄 <b>New version</b> · {_e(said)}" if regen else f"❌ <b>Rejected</b> · {_e(said)}")
             ask = ("Add a note for the new version: type it now, or tap Done." if regen
                    else "Add a note for the improvement log: type it now, or tap Done.")
+            if view.get("kept"):   # rc86 A5: typed at the reason step, already saved with the decision
+                ask = f"📝 Note kept: “{_e(view['kept'])}”\nAdd to it: type now, or tap Done."
             row = [{"text": "Done", "callback_data": f"rvd:{key}"}]
             if not regen and float(config.REVIEW_UNDO_MINUTES) > 0:
                 row.append({"text": "↩️ Undo", "callback_data": f"rvu:{key}"})
@@ -1077,9 +1091,12 @@ class ReviewPanel:
             head = f"🔄 <b>Make a new version?</b>\nPick what to change; that starts it.{estimate}"
         else:
             head = ("❌ <b>Reject this version?</b>\nPick what was wrong; that rejects it. Nothing is posted, and the "
-                    "topic is set aside (restore it from Queue › Restorable).")
+                    "topic is set aside (restore it from the queue's “Can be restored” list).")
         left = max(0, int(float(view.get("face_until") or 0) - self.clock()))
-        text = f"{self._head(index, total, 'sum')}\n{title}\n\n{head}\nExpires in {max(1, (left + 59) // 60)} min"
+        note = self._kept_note(view)   # rc86 A5: words typed at this step go with the reason picked
+        kept = f"\n📝 Note kept: “{_e(cut(note, NOTE_SHOWN))}”" if note else ""
+        text = (f"{self._head(index, total, 'sum')}\n{title}\n\n{head}{kept}\n"
+                f"Expires in {max(1, (left + 59) // 60)} min")
         chips = [{"text": label, "callback_data": f"rvs:{key}:{code}"} for code, label in reason_labels().items()]
         rows = [chips[i:i + 2] for i in range(0, len(chips), 2)]
         if regen:
@@ -1591,6 +1608,8 @@ class ReviewPanel:
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
+            if self._no_more_versions(view, run_id, decision):   # rc86 A1: typed, as tapped
+                return True
             if not self._decide(view, message_id, decision, f"telegram:{prompt['user']}"):
                 self._toast_into(view, "This review is no longer waiting for a decision.")
                 return True
@@ -1602,8 +1621,9 @@ class ReviewPanel:
         if purpose == "noted":
             feedback = json.loads(self.db.get_setting(f"decision_reason:{run_id}") or "{}")
             record_reason(self.db, run_id, feedback.get("reason") or view.get("reason") or "other",
-                          feedback.get("decision") or view.get("decision") or "", text)
-            view.update(face=None, input=None, notice=None)
+                          feedback.get("decision") or view.get("decision") or "",
+                          "\n".join(t for t in (feedback.get("text") if view.get("kept") else "", text) if t))
+            view.update(face=None, input=None, notice=None, kept=None)
             self.draw(view=view, media=True)
             return True
         return False
@@ -1636,6 +1656,57 @@ class ReviewPanel:
             current.update(notice=self.REFUSED, resend=[current.get("run"), current.get("revision")])
             self.draw(view=current)
         return self.REFUSED
+
+    @staticmethod
+    def _kept_note(view: dict[str, Any]) -> str:
+        """rc86 A5: the words typed at this review's reason step (reason_note), for the version in view."""
+        note = view.get("note")
+        if isinstance(note, dict) and all(note.get(k) == view.get(k) for k in ("run", "revision")):
+            return str(note.get("text") or "")
+        return ""
+
+    @_serial
+    def reason_note(self, text: str, reply: dict[str, Any] | None = None) -> bool:
+        """rc86 A5: plain text (or a reply to this panel) while a reason step is open is that decision's note: kept
+        with the review, shown on the face, and saved with the reason picked. It was deleted with "Type a command, or
+        use the buttons." (a reply became an /ask question). Returns True when the text was taken. Typing gives the
+        step its five minutes again; a second message is added to the first."""
+        view = self.view()
+        message_id = self.message()
+        if (not message_id or view.get("face") not in ("reject", "regen") or view.get("revision") is None
+                or self.clock() >= float(view.get("face_until") or 0)):
+            return False
+        if reply is not None and self.bot._current_panel(reply.get("message_id")) != message_id:
+            return False
+        view["note"] = {"run": view.get("run"), "revision": view.get("revision"),
+                        "text": "\n".join(t for t in (self._kept_note(view), text.strip()) if t)}
+        view["face_until"] = self.clock() + REASON_SECONDS
+        self.draw(view=view)
+        return True
+
+    def _no_more_versions(self, view: dict[str, Any], run_id: str, wanted: str = "regenerate") -> str | None:
+        """rc86 A1: a Regenerate on a video that has had every new version it may have is refused before anything
+        is decided: the face says so (it goes back to the Summary by its button, or by itself like a reason step),
+        the review stays open and nothing is queued. Returns the toast, or None when a new version can be made."""
+        from .control import NO_MORE_VERSIONS, regeneration_limit_reached
+        if wanted != "regenerate" or not regeneration_limit_reached(self.db, run_id):
+            return None
+        self._disarm()
+        view.update(run=run_id, tab="sum", face="limit", face_until=self.clock() + REASON_SECONDS, input=None,
+                    notice=None, opened=self.clock())
+        self.draw(view=view, media=view.get("media") == "photo")
+        return NO_MORE_VERSIONS
+
+    def _timed_out(self, view: dict[str, Any], action: str, run_id: str | None, message_id, stamp) -> str | None:
+        """rc86 A5: the button ("Reject" / "Regenerate") that opens again the reason step this tap answers, when the
+        tap is late for that step and for no other cause: the step is still drawn past its time, or the panel's
+        clock restored it (tick kept its stamp). None for anything else (a changed review says so itself)."""
+        if (action not in {"rvs", "rvn", "rvk"} or not stamp or message_id != self.message()
+                or run_id != view.get("run") or stamp.count(".") != 2):
+            return None
+        late = (self.clock() >= float(view.get("face_until") or 0) if stamp == _control_revision(view)
+                else not view.get("face") and stamp == view.get("timed_out"))
+        return REASON_VERBS.get(stamp.split(".")[1]) if late else None
 
     def _toast_into(self, view: dict[str, Any], words: str) -> None:
         view.update(face=None, input=None, notice=words)
@@ -1816,7 +1887,12 @@ class ReviewPanel:
             return
         view = self.view()
         changed = False
-        if view.get("face") in ("reject", "regen") and now >= float(view.get("face_until") or 0):
+        if view.get("face") in ("reject", "regen", "limit") and now >= float(view.get("face_until") or 0):
+            if view.get("face") != "limit":   # rc86 A5: its buttons then answer "timed out", not "changed"
+                verb = REASON_VERBS[view["face"][:3]]
+                view.update(timed_out=_control_revision(view),
+                            notice=f"That prompt timed out. Tap {verb} again: your note is kept."
+                            if self._kept_note(view) else view.get("notice"))
             view.update(face=None)
             changed = True
         if view.get("face") == "carwait" and view.get("drawn_by") not in (None, self._process()):
@@ -1887,6 +1963,14 @@ class ReviewPanel:
                         answer = "Could not open the video. Try again."
             elif action == "rvua":
                 answer = self._undo_item(run_id, command_handler)
+            elif (verb := self._timed_out(view, action, run_id, message_id, stamp)):
+                # rc86 A5: the step's own five minutes ran out; nothing about the review changed
+                answer = ("That prompt timed out; the review is as it was." if action == "rvk" else
+                          f"That prompt timed out, so nothing was done. Tap {verb} again."
+                          + (" Your note is kept." if self._kept_note(view) else ""))
+                if view.get("face") in ("reject", "regen"):   # the panel's clock has not restored it yet
+                    view.update(timed_out=_control_revision(view), face=None, notice=None)
+                    self.draw(view=view)
             elif (message_id != self.message() or (action != "rvp" and run_id != view.get("run"))
                   or (stamp is not None and (not stamp or stamp != _control_revision(view)))
                   or (action in {"rvs", "rvn", "rvk"} and self.clock() >= float(view.get("face_until") or 0))):
@@ -1956,6 +2040,8 @@ class ReviewPanel:
                     self.draw(view=view, media=True)
                 else:
                     answer = self._refused_decision(view)
+            elif action == "rvg" and (refused := self._no_more_versions(view, run_id)):
+                answer = refused
             elif action in ("rvr", "rvg"):
                 view.update(run=run_id, tab="sum", face="reject" if action == "rvr" else "regen",
                             face_until=self.clock() + REASON_SECONDS, prompt=secrets.token_urlsafe(6),
@@ -1965,9 +2051,9 @@ class ReviewPanel:
                 else:
                     answer = "Could not open that prompt. Try again."
             elif action == "rvk":
-                view.update(face=None, notice=None)
+                answer = "Kept. Your note was dropped." if self._kept_note(view) else "Kept"
+                view.update(face=None, notice=None, note=None)
                 self.draw(view=view)
-                answer = "Kept"
             elif action == "rvs":
                 regen = view.get("face") == "regen"
                 wanted = "regenerate" if regen else "rejected"
@@ -1975,36 +2061,54 @@ class ReviewPanel:
                     answer = "Tap Reject or Regenerate first."
                 elif arg not in reason_labels():
                     answer = "That reason is no longer offered."
-                elif arg == "other":
+                elif refused := self._no_more_versions(view, run_id, wanted):   # a reason step drawn before the limit
+                    answer = refused
+                elif arg == "other" and not self._kept_note(view):
                     view.update(face="words", decision=wanted, notice=None)
                     self._arm(view, str(sender["id"]), INPUT_SECONDS)
                     answer = "Type it below and send" if self.draw(view=view) else "Could not open the text prompt."
                 elif self._decide(view, message_id, wanted, by):
                     decision = wanted
                     from .improve import record_reason
-                    # rc85: the card asks for a note; the new version starts on the note, Done or the window's end
-                    record_reason(self.db, run_id, arg, wanted, note_asked=regen)
+                    note = self._kept_note(view)   # rc86 A5: typed at this step, saved with the reason
+                    # rc85: with no note kept, the card asks for one and the new version starts on the note, Done or
+                    # the window's end; a note kept at the reason step (rc86 A5) is that note, so nothing is waited for
+                    record_reason(self.db, run_id, arg, wanted, note, note_asked=regen)
                     self._after_decision(run_id, wanted, arg)
-                    from .telegram_bot import REGEN_DETAIL_SECONDS
-                    seconds = REGEN_DETAIL_SECONDS if regen else REJECT_NOTE_SECONDS
-                    view.update(face="noted", decision=wanted, reason=arg, notice=None)
-                    self._arm(view, str(sender["id"]), seconds)
-                    self.draw(view=view)
-                    answer = (f"New version ({reason_labels()[arg]}): type a note or tap Done to start it" if regen
-                              else f"Rejected ({reason_labels()[arg]})")
+                    if regen and not note:
+                        answer = f"New version ({reason_labels()[arg]}): type a note or tap Done to start it"
+                    else:
+                        answer = ("New version started" if regen else "Rejected") + f" ({reason_labels()[arg]})"
+                    if arg == "other":   # the kept note is the operator's words: nothing more to ask
+                        view.update(face=None, notice=None, note=None)
+                        self.draw(view=view, media=True)
+                    else:
+                        from .telegram_bot import REGEN_DETAIL_SECONDS
+                        seconds = REGEN_DETAIL_SECONDS if regen else REJECT_NOTE_SECONDS
+                        view.update(face="noted", decision=wanted, reason=arg, notice=None, note=None,
+                                    kept=cut(note, NOTE_SHOWN) or None)
+                        self._arm(view, str(sender["id"]), seconds)
+                        self.draw(view=view)
                 else:
                     answer = self._refused_decision(view)
             elif action == "rvn":
                 if view.get("face") != "regen":
                     answer = "Tap Regenerate first."
+                elif refused := self._no_more_versions(view, run_id):
+                    answer = refused
                 elif self._decide(view, message_id, "regenerate", by):
                     decision = "regenerate"
-                    from .improve import note_done
-                    note_done(self.db, run_id)   # rc85: no note is coming, so the new version does not wait for one
-                    self._after_decision(run_id, "regenerate")
-                    view.update(face=None, notice=None)
+                    note = self._kept_note(view)
+                    if note:   # rc86 A5: words typed first are kept, as "In my words" keeps them
+                        from .improve import record_reason
+                        record_reason(self.db, run_id, "other", "regenerate", note)
+                    else:
+                        from .improve import note_done
+                        note_done(self.db, run_id)   # rc85: no note is coming, so the new version does not wait for one
+                    self._after_decision(run_id, "regenerate", "other" if note else None)
+                    view.update(face=None, notice=None, note=None)
                     self.draw(view=view, media=True)
-                    answer = "New version started"
+                    answer = "New version started" + (" (your note is kept)" if note else "")
                 else:
                     answer = self._refused_decision(view)
             elif action == "rvd":
@@ -2074,8 +2178,9 @@ class ReviewPanel:
             if job.get("state") == "completed" and isinstance(result, dict):
                 self._preview_done(run_id, result)
             else:
+                from .operator_jobs import said as job_said
                 why = ("It was cancelled." if job.get("state") == "cancelled" else "It could not be drawn"
-                       + (f": {_e(job.get('error_detail'))}." if job.get("error_detail") else "."))
+                       + (f": {_e(job_said(job).rstrip('.'))}." if job_said(job) else "."))   # rc86 A9
                 self._preview_done(run_id, {"pages": [], "note": f"⚠️ {why} Tap 🖼 Preview carousel to try again."})
             return True
         try:

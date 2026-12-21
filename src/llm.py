@@ -43,6 +43,7 @@ from .config import (
     is_configured,
 )
 from .models import Source
+from .operator_jobs import Refusal
 
 log = logging.getLogger(__name__)
 
@@ -70,11 +71,18 @@ class LLMError(RuntimeError):
     pass
 
 
-class CreditExhausted(LLMError):
+class LLMRefusal(LLMError, Refusal):
+    """rc86 fix round 2, F1: an LLMError whose message is a sentence written for the operator (no key, a rejected
+    key, spent credit, the monthly budget), so a job or command it stops shows it (operator_jobs.refusal_of). Marked
+    where it is raised: an LLMError that carries the SDK's or a server's text stays a plain LLMError, and its text
+    stays in the log. Still an LLMError, so every `except LLMError` catches it as before."""
+
+
+class CreditExhausted(LLMRefusal):
     pass
 
 
-class BudgetExceeded(LLMError):
+class BudgetExceeded(LLMRefusal):
     pass
 
 
@@ -97,7 +105,7 @@ class ProviderUnavailable(LLMError):
         return f"{self.who()} {'were' if len(set(self.providers)) > 1 else 'was'} unavailable"
 
 
-class IndependentCheckUnavailable(LLMError):
+class IndependentCheckUnavailable(LLMRefusal):
     """The second, independent fact check has no model to run on but the ones that wrote the draft (L-2): a matter of
     configuration (SECOND_CHECK_MODELS, the writer chain, a Gemini key) or of which model wrote it, never a provider
     outage (RC-LLMFAIL S1): it is said in plain words, the run stops as any failure does, and it never feeds the
@@ -202,7 +210,7 @@ def claude_available() -> bool:
 
 def _client() -> anthropic.Anthropic:
     if not claude_available():
-        raise LLMError("ANTHROPIC_API_KEY is not configured.")
+        raise LLMRefusal("ANTHROPIC_API_KEY is not configured.")
     # Retries are counted here, not inside the SDK (operator, 2026-10-25: Opus twice, then Sonnet once).
     return anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, max_retries=0)
 
@@ -308,8 +316,13 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
                 if "usage limit" in str(e).lower():
                     provider_status.note_capped("claude", "the API usage limit set in the Claude Console is reached; "
                                                 "raise it under Limits", until=provider_status.until_from(str(e)))
+                    # the SDK's own text names when access returns: that date is said, the text stays in the log
+                    until = provider_status.until_from(str(e))
+                    log.warning("Claude refused the call at the account's usage limit: %s", e)
                     raise CreditExhausted("The Anthropic account's API usage limit is reached (set in the Claude Console "
-                                          f"under Limits); raise it to continue. Details: {e}") from e
+                                          "under Limits); raise it to continue."
+                                          + (f" Access returns {until[:16].replace('T', ' ')} UTC." if until else "")
+                                          ) from e
                 raise LLMError(f"Claude rejected the request: {e}") from e
             except anthropic.NotFoundError as e:  # the model itself is not available: straight to the next one
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
@@ -325,7 +338,7 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
                     continue
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
             except anthropic.AuthenticationError as e:
-                raise LLMError("ANTHROPIC_API_KEY was rejected.") from e
+                raise LLMRefusal("ANTHROPIC_API_KEY was rejected.") from e
     if failures and all(isinstance(f, _CAPACITY_ERRORS) for f in failures):
         # every model was overloaded, rate-limited, failing on its side or unreachable: an outage (L-3)
         raise ProviderUnavailable(f"All Claude models failed; last error: {last}", providers=("Claude",)) from last

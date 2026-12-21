@@ -23,6 +23,7 @@ import requests
 from pydantic import BaseModel, ValidationError
 
 from . import config
+from .operator_jobs import Refusal
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -33,8 +34,11 @@ class GroqError(Exception):
     pass
 
 
-class GroqQuota(GroqError):
-    pass
+class GroqQuota(GroqError, Refusal):
+    """The free plan's limit for now: a sentence written for the operator (rc86 fix round 2, F1), still a GroqError.
+    The limit resets, so asking again later can work (temporary, fix round 3)."""
+
+    temporary = True
 
 
 def available() -> bool:

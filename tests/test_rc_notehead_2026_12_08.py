@@ -92,7 +92,9 @@ def test_a_long_hook_titles_review_waiting_heading_has_no_ellipsis_and_fits(db):
     pending(db, "run_nazca_53")
     notice_conditions.sync(db)
     shown = headings(db)
-    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time())
+    # the heading names the day of a deadline that is not today (rc86 A8): in the hour before midnight this said
+    # "closes 00:53" for a heading that reads "closes Mon 00:53" (the test failed by the clock)
+    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time(), day=True)
     # a review closes: its pin is the compact form, its deadline kept whole (R2), its place and run whole
     assert shown == [f"🎬 Nazca Lines · review · run {db.run_key('run_nazca_53')} · {closes}"]
     assert fits(shown[0])
@@ -348,14 +350,27 @@ def test_f1_a_review_waiting_never_ends_on_a_bare_run(long_db, topic):
     notice_conditions.sync(db)
     [shown] = headings(db)
     name, key = db.run_name(run), db.run_key(run)
-    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time())
+    closes = notes.due_text(notes.open_item(db, "cond:reviews")["due_at"], time.time(), day=True)   # as above
     # a review closes, so its pin is the compact form (R2): the place (cut at words first), "review", the run
     # whole where the heading names it, and the deadline never cut
     said = re.fullmatch(rf"🎬 (.+) · review(?: · run {key})? · {closes}", shown)
     assert said and name.startswith(said.group(1)) and fits(shown), shown
     assert notes.open_item(db, "cond:reviews")["alert"] == f"Review waiting · {name} · run {key}"
     if topic == "piri_reis_1513_map":
-        assert shown == f"🎬 Piri Reis Map · review · run {key} · {closes}"
+        # rc86 fix round 1, A8 (ruling): the run number gives way first, then words from the end. It read
+        # "Piri Reis Map · review · run N · closes 23:40": the name was cut to keep the run.
+        named_day = len(closes.split()) > 2                            # "closes Mon 00:53", not "closes 23:40"
+        assert shown == f"🎬 {'Piri Reis Map' if named_day else 'Piri Reis Map of 1513'} · review · {closes}"
+        # fix round 2, F5: the line above checks the one form the hour of the run gives. Both, at a fixed clock:
+        # the same item closing at 15:29, read an hour before (the same day) and 23 hours before (the day before)
+        from datetime import datetime, timedelta
+        from src.local_time import local
+        due = (local(datetime(2026, 12, 20, 12, 0).timestamp()) + timedelta(days=1)).replace(
+            hour=15, minute=29, second=0, microsecond=0).timestamp()
+        item = {**notes.open_item(db, "cond:reviews"), "due_at": due}
+        heads = [notes.plain(notes.open_heading(item, db.run_key, due - hours * 3600)) for hours in (1, 23)]
+        assert heads == ["🎬 Piri Reis Map of 1513 · review · closes 15:29",
+                         f"🎬 Piri Reis Map · review · closes {local(due).strftime('%a')} 15:29"]
 
 
 def _gate(db, monkeypatch, run):

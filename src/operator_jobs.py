@@ -3,10 +3,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta, timezone
 import json
+import logging
 import os
 import threading
 from uuid import uuid4
 
+log = logging.getLogger(__name__)
 _CANCEL = ContextVar("operator_cancel", default=None)
 
 
@@ -17,6 +19,85 @@ RUN_RESOURCES = {"ccar", "rvx"}
 
 class JobCancelled(Exception):
     pass
+
+
+NOT_SAID = "Something went wrong inside the bot. Its log has the details."
+# Folders of the checkout whose files are installed packages, never this program's own code (refusal_of)
+INSTALLED_PARTS = frozenset({"site-packages", "dist-packages", ".venv", "venv"})
+NO_NETWORK = "A network request did not go through. Try again in a while."
+
+
+class Refusal(RuntimeError):
+    """rc86 fix round 1, A9: a sentence written for the operator, raised where a ValueError does not fit (a report
+    that could not be given a number, an empty queue, no research provider configured). The one type the job and
+    command layer shows by type (refusal_of), whichever file raises it: A9 showed only ValueErrors, so these
+    sentences, shown by the release before it, became "Something went wrong inside the bot". Raise it only with
+    words written for the operator, never with a library's or Python's own message: its text is shown as it is.
+    A RuntimeError, as these sites raised before, so every `except RuntimeError` still catches them.
+    `temporary`: whether time alone changes the answer (a provider overloaded, a quota that resets, the fact re-check
+    waiting). Decided by each class that raises it, never from its words: a temporary refusal is offered Try again
+    with its sentence, one that needs the operator (a key, credit, a budget or limit) is not (rc86 fix round 3)."""
+
+    temporary = False
+
+
+def refusal_of(error: BaseException) -> str:
+    """rc86 A9: the sentence a handler refused with, written for the operator: a Refusal's message, or the message
+    of a ValueError raised by a `raise` statement of this program's own code ("Unknown topic number"). "" for
+    anything else: Python's own errors (a bad unpack, int("x")), a library's, a decode error. Their text is for the
+    log, never for a screen."""
+    if isinstance(error, Refusal):
+        return str(error).strip()
+    if not isinstance(error, ValueError) or isinstance(error, UnicodeError):
+        return ""
+    import traceback
+    from pathlib import Path
+    frames = traceback.extract_tb(error.__traceback__)
+    if not frames:
+        return ""
+    try:   # this program's own code: the checkout this module is in (main.py, src, scripts)
+        # its path below the checkout (a ValueError when it is not under it)
+        below = Path(frames[-1].filename).resolve().relative_to(Path(__file__).resolve().parents[1]).parts
+        # fix round 1, R6: never an installed package. Development and production keep `.venv` inside the checkout,
+        # so "under the checkout" took requests' and PIL's ValueErrors for this program's own sentences ("Invalid
+        # URL 'api.example.org/bot<token>/getFile': No scheme supplied" was shown to the operator). Fix round 2, F3:
+        # the names are looked for below the checkout only: a checkout kept under a folder named venv or
+        # site-packages lost every sentence of its own
+        own = not ({part.lower() for part in below} & INSTALLED_PARTS)
+    except (OSError, ValueError):
+        own = False
+    words = str(error).strip()
+    return words if own and "raise" in (frames[-1].line or "").split() else ""
+
+
+def final_refusal(error: BaseException) -> str:
+    """rc86 fix round 3: refusal_of's sentence when asking again cannot change the answer, so no Try again is offered
+    with it; "" for a temporary refusal (Refusal.temporary: it is shown as a failure, with its sentence and Try again)
+    and for anything that is no refusal."""
+    return "" if isinstance(error, Refusal) and error.temporary else refusal_of(error)
+
+
+def _raised_at(error: BaseException, frames: int = 4) -> str:
+    """Where an error was raised, for the log: the innermost frames as file:line in function, outermost first. No
+    source text and no values, so nothing a secret could be in."""
+    import traceback
+    from pathlib import Path
+    found = traceback.extract_tb(error.__traceback__)[-frames:]
+    return " > ".join(f"{Path(f.filename).name}:{f.lineno} in {f.name}" for f in found) or "an unknown place"
+
+
+def failure_words(error: BaseException) -> str:
+    """rc86 A9: what a failure says to the operator: a refusal's own sentence, else what kind of failure it was in
+    plain words. Never Python's exception text, the address of a failed request or a host's name."""
+    import requests
+    return refusal_of(error) or (
+        NO_NETWORK if isinstance(error, (requests.RequestException, ConnectionError, TimeoutError)) else NOT_SAID)
+
+
+def said(job: dict) -> str:
+    """What a failed job's record says to the operator (failure_words, kept at the failure); a record written by an
+    earlier release holds only the exception's text, which is not shown."""
+    return job.get("said") or (NOT_SAID if job.get("error_detail") else "")
 
 
 # rc85 (dev, 2026-12-20): a job record from 2026-10-22 stayed "running" after its process died; its PID was later
@@ -203,6 +284,13 @@ class Jobs:
                 job["error_type"] = type(exc).__name__
                 from .telegram_bot import _MASKER
                 job["error_detail"] = _MASKER.mask(str(exc))[:400]
+                job["said"] = _MASKER.mask(failure_words(exc))[:400]   # rc86 A9: what the operator is told
+                job["refused"] = bool(final_refusal(exc))   # fix round 3: a temporary one keeps Try again
+                # fix round 1, R7: "Its log has the details" is said only of a failure the log has. One record a
+                # failed job: its type, its masked text and where it was raised (no values: a traceback's own last
+                # line would carry the unmasked text)
+                log.warning("Job %s (%s) failed: %s: %s [raised at %s]", job["id"], title, type(exc).__name__,
+                            job["error_detail"], _raised_at(exc))
             with self.lock:
                 job["state"] = "cancelled" if state == "completed" and event.is_set() else state
                 self._save(job)

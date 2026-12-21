@@ -473,9 +473,11 @@ def _record_confirmation(record: dict, stated: dict) -> bool:
     same refusals as a new search (openverse_search). Where the source states the record's own licence, the record's
     licence link stays exactly as stored (Openverse's ends with a slash, Commons' does not: a booked post's credit
     line is built from today's record, and is not reworded for that); where it names the author the record's credit
-    already prints (credits.named_author), or nobody, the record's author stays as stored. What the record stated
-    before in a field the source's statement replaces is kept beside the confirmation (credits.REPLACED_AT_SOURCE)."""
-    from .credits import REPLACED_AT_SOURCE, SOURCE_STATED_FIELDS, license_allowed, named_author
+    already prints (credits.named_author), or nobody, the record's author stays as stored. Where that replaces
+    anything the record stated, two things are kept beside the confirmation, here and nowhere else: what the record
+    stated before in the fields replaced (credits.REPLACED_AT_SOURCE), and the author, licence and licence link as
+    the record reads now (credits.STATED_AT_SOURCE), which is what credits._confirmation_stands lets stand."""
+    from .credits import REPLACED_AT_SOURCE, SOURCE_STATED_FIELDS, STATED_AT_SOURCE, license_allowed, named_author
     licence = str(stated.get("license") or "")
     if not license_allowed(licence) or (public_domain(licence) and not recorded_basis_ok(stated)):
         return False
@@ -486,8 +488,9 @@ def _record_confirmation(record: dict, stated: dict) -> bool:
     if author and author != "Unknown" and not (printed and printed == named_author({"artist": author})):
         record["artist"] = author
     replaced = {field: value for field, value in before.items() if record.get(field) != value}
-    if replaced:   # what the record stated in the fields the source's statement replaced (credits._confirmation_stands)
+    if replaced:
         record[REPLACED_AT_SOURCE] = replaced
+        record[STATED_AT_SOURCE] = {field: record[field] for field in SOURCE_STATED_FIELDS if field in record}
     if stated.get("worldwide_basis"):
         record["worldwide_basis"] = stated["worldwide_basis"]
     else:

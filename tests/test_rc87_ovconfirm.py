@@ -158,9 +158,11 @@ def test_r2_a_held_record_takes_what_its_source_states_and_becomes_usable(monkey
     assert credits.rights_gap(record) == ""
     # nothing else moved: review marks, hashes, names
     stated = ("license", "license_url", "artist", "license_verified_at", "license_verification_source",
-              "license_verification_replaced")
+              "license_verification_replaced", "license_verification_stated")
     # what the record stated in the fields the source's statement replaced is kept beside the confirmation (fix round 1)
     assert record["license_verification_replaced"] == {k: before[k] for k in ("artist", "license", "license_url")}
+    # and so is what it reads now, under its own key: the one place the standing statement is read from (fix round 2)
+    assert record["license_verification_stated"] == {k: record[k] for k in ("artist", "license", "license_url")}
     assert {k: v for k, v in record.items() if k not in stated} == {k: v for k, v in before.items() if k not in stated}
     assert list(record)[:len(before)] == list(before)   # its keys keep their order; the evidence is added after
 

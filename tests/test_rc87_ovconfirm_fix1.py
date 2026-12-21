@@ -159,7 +159,8 @@ def test_f2_the_three_withdrawals_read_as_before_on_a_confirmed_entry(tmp_path):
     host = {**held(1), "artist": "Author 1", "license_url": BY_SA_3, "license": "CC BY-SA 3.0",
             "license_verified_at": "2026-12-21T00:00:00+00:00", "license_verification_source": held(1)["source_url"],
             credits.REPLACED_AT_SOURCE: {"artist": "Uploader 1", "license": "CC BY-SA 4.0",
-                                         "license_url": held(1)["license_url"]}}
+                                         "license_url": held(1)["license_url"]},
+            credits.STATED_AT_SOURCE: {"artist": "Author 1", "license": "CC BY-SA 3.0", "license_url": BY_SA_3}}
     shipped = tmp_path / "credits.json"
 
     def merged(over):

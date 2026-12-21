@@ -60,7 +60,7 @@ from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_headi
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
 from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, read by the review too (rc86 A1)
-from src.control import regeneration_limit_reached
+from src.control import REGENERATIONS_PREFIX, regeneration_limit_reached, regenerations_of
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
@@ -624,7 +624,7 @@ class PipelineCoordinator:
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
         if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
-            self.db.set_setting("regenerations:" + run_id, str(_regenerations))
+            self.db.set_setting(REGENERATIONS_PREFIX + run_id, str(_regenerations))
         record_version(self.db, run_id, getattr(self, "_operator_feedback", None))
 
         from src.ops import RunLog
@@ -2445,12 +2445,21 @@ class PipelineCoordinator:
         """A new version of a run sent back with Regenerate, guided by the reason given on its card. The live
         preflight travels with it (a regeneration after a resume ran without it: review, 2026-10-25)."""
         run = self.db.get_run(run_id) or {}
+        # Its place in its chain, kept (fix round 1: it was 1 again on a resumed run's review, one more paid version
+        # per resume). At the limit nothing is made and it is said, as run_cycle does after its own review.
+        count = regenerations_of(self.db, run_id) + 1
+        if count > MAX_REGENERATIONS:
+            log.warning("Regeneration limit reached for '%s'.", run.get("topic_id"))
+            self.topic_engine.record_status(run.get("topic_id"), "failed", run_id=run_id)
+            _notice(self, regeneration_limit_notice(self.db, run_id), section="needs", key=f"regen-limit:{run_id}",
+                    run=run_id, actions=REGENERATION_LIMIT_ACTIONS)
+            return {"status": "regenerate", "run_id": run_id}
         log.info("Regeneration requested; starting a fresh run for '%s'.", run.get("topic_id"))
         with regeneration_starting(self.db, run_id):   # rc84 item 6: its own start record, before the reason wait
             self._operator_feedback = self._await_reason(run_id)
             try:
                 return self.run_cycle(run["topic_id"], auto_approve, dry_run, require_live,
-                                      run.get("content_format") or "reel", 1)
+                                      run.get("content_format") or "reel", count)
             finally:
                 self._operator_feedback = None
 
@@ -9307,7 +9316,7 @@ def _fresh_start_words(db, run_id: str) -> str:
     """The fresh start that works for the topic of `run_id` as it stands (set aside, or still in the queue)."""
     from src.db import SET_ASIDE_STATUSES
     topic = db.get_topic_by_id((db.get_run(run_id) or {}).get("topic_id") or "") or {}
-    return ("Its topic is set aside: restore it from Queue › Restorable for a fresh start."
+    return ("Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start."
             if topic.get("status") in SET_ASIDE_STATUSES else
             "Render the topic again from the queue for a fresh start.")
 
@@ -9781,7 +9790,7 @@ def main(argv=None) -> int:
                     return 1
                 # The chain's count lives with the runs, so the limit holds across restarts (each resumed
                 # regeneration counted as the first: 2026-10-23 audit).
-                regenerations = int(coordinator.db.get_setting("regenerations:" + previous) or 0) + 1
+                regenerations = regenerations_of(coordinator.db, previous) + 1
                 if regenerations > MAX_REGENERATIONS:
                     # rc86 A1: a Needs-you item (it rings): as an Info line nothing said the new version never came
                     notifications.say(

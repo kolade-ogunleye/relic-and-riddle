@@ -1091,7 +1091,7 @@ class ReviewPanel:
             head = f"🔄 <b>Make a new version?</b>\nPick what to change; that starts it.{estimate}"
         else:
             head = ("❌ <b>Reject this version?</b>\nPick what was wrong; that rejects it. Nothing is posted, and the "
-                    "topic is set aside (restore it from Queue › Restorable).")
+                    "topic is set aside (restore it from the queue's “Can be restored” list).")
         left = max(0, int(float(view.get("face_until") or 0) - self.clock()))
         note = self._kept_note(view)   # rc86 A5: words typed at this step go with the reason picked
         kept = f"\n📝 Note kept: “{_e(cut(note, NOTE_SHOWN))}”" if note else ""

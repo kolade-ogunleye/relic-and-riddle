@@ -56,8 +56,8 @@ def test_the_fresh_start_named_is_the_one_that_works_for_a_topic_set_aside(coord
     c = coordinator
     _run(c, tmp_path, "rej", "rejected", LIMIT)
     c.db.record_topic_status("01_topic", "rejected", "rej")
-    assert c.rerender_refusal("rej").endswith("Its topic is set aside: restore it from Queue › Restorable for a "
-                                              "fresh start.")
+    assert c.rerender_refusal("rej").endswith(
+        "Its topic is set aside: restore it from the queue's “Can be restored” list for a fresh start.")
 
 
 def test_under_the_limit_make_again_starts_as_before(coordinator, tmp_path):

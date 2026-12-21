@@ -1291,7 +1291,8 @@ KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review 
               "production failed": "failed", "rejected, can be made again": "rejected",
               "blocked at the release gate": "blocked", "carousel without a slot": "no slot",
               "carousel held": "held", "photo sets not ready": "photos", "photos not ready": "photos",
-              "run interrupted": "interrupted", "run not started": "not started"}
+              "run interrupted": "interrupted", "run not started": "not started",
+              "regeneration limit reached": "no new version"}
 
 
 def kind_word(item: dict[str, Any]) -> str:

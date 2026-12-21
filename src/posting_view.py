@@ -242,10 +242,20 @@ def carousel_reach(post: dict[str, Any] | None = None, slot: datetime | None = N
     return INSTAGRAM_ONLY if sent and "facebook" not in sent else ""
 
 
+SET_ASIDE_CLIP = 40   # characters of a set-aside FACEBOOK_CAROUSEL_DAYS value Status quotes
+
+
 def facebook_days_line() -> str:
-    """Status's one line while FACEBOOK_CAROUSEL_DAYS narrows Facebook (some carousel day is Instagram only, by
-    post_schedule.carousel_platforms): the days a carousel also goes to Facebook, or that there is none. "" while
-    the setting is unset or names every carousel day: Status is then as it was."""
+    """Status's one line about FACEBOOK_CAROUSEL_DAYS, plain text (Status escapes it: it may quote operator text).
+    While the setting narrows Facebook (some carousel day is Instagram only, by post_schedule.carousel_platforms):
+    the days a carousel also goes to Facebook, or that there is none. While its value was set aside because it could
+    not be read (config.facebook_carousel_days_note, the one reader): the value as written, its whitespace collapsed
+    and clipped, and what happens instead. "" while the setting is unset or names every carousel day: Status is then
+    as it was."""
+    from . import config
+    if config.FACEBOOK_CAROUSEL_DAYS is None and config.facebook_carousel_days_note:
+        written = clip_words(" ".join(config.FACEBOOK_CAROUSEL_DAYS_RAW.split()), SET_ASIDE_CLIP)
+        return f'FACEBOOK_CAROUSEL_DAYS "{written}" not used: carousels go to Facebook on every carousel day'
     reach = {day: post_schedule.carousel_platforms(day) for day in post_schedule.WEEKDAYS}
     if not any(sent and "facebook" not in sent for sent in reach.values()):
         return ""

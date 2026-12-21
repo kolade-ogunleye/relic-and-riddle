@@ -1440,8 +1440,9 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         if len(upcoming) > 6:
             lines.append(f"   <i>…and {len(upcoming) - 6} more in Posting</i>")
     from .posting_view import facebook_days_line
-    if facebook_days_line():   # only while FACEBOOK_CAROUSEL_DAYS narrows Facebook: else Status is as it was
-        lines.append("• " + facebook_days_line())
+    facebook_days = facebook_days_line()   # only while FACEBOOK_CAROUSEL_DAYS narrows Facebook or was set aside
+    if facebook_days:
+        lines.append("• " + e(facebook_days))
 
     icons = {"failed": "❌", "simulated": "🧪", "published": "✅", "pending_approval": "🎬", "producing": "⏳",
              "rejected": "✖", "approved": "👍", "scheduled": "🗓", "cancelled": "⏹", "regenerate": "🔄",

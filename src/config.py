@@ -599,9 +599,10 @@ def facebook_carousel_days(raw: str | None, carousel_days: list[str]) -> tuple[l
 # Instagram only (post_schedule.carousel_platforms, read at the slot). Unset: every carousel day, as before. Facebook
 # text posts and photo cards (below) keep off these days only, so with carousels on all seven days they still have
 # days of their own. What the value's reading set aside, and why, is kept beside it ("" when nothing): the settings
-# are read before the log's file exists, so the daemon says it after it has set logging up, once per start.
-FACEBOOK_CAROUSEL_DAYS, facebook_carousel_days_note = facebook_carousel_days(os.getenv("FACEBOOK_CAROUSEL_DAYS"),
-                                                                             CAROUSEL_DAYS)
+# are read before the log's file exists, so the daemon says it after it has set logging up, once per start. The value
+# as written is kept too: Status names a value that was set aside (posting_view.facebook_days_line).
+FACEBOOK_CAROUSEL_DAYS_RAW = os.getenv("FACEBOOK_CAROUSEL_DAYS") or ""
+FACEBOOK_CAROUSEL_DAYS, facebook_carousel_days_note = facebook_carousel_days(FACEBOOK_CAROUSEL_DAYS_RAW, CAROUSEL_DAYS)
 # A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
 # 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
 # hasn't posted, after the Reel's slot), but never before its first carousel slot CAROUSEL_GAP_HOURS after the Reel:

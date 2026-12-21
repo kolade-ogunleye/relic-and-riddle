@@ -451,9 +451,14 @@ def _commons_file(pages: list, download_url: str, held: bool = False) -> dict | 
 
 
 def unconfirmed(record) -> bool:
-    """An Openverse photo whose licence was never confirmed at its own source page: held back for rights
-    (credits._evidence_gap, "licence not confirmed at source")."""
-    return isinstance(record, dict) and record.get("provider") == "openverse" and not record.get("license_verified_at")
+    """A held Openverse photo to ask its source about: its licence was never confirmed at its own source page
+    (credits._evidence_gap, "licence not confirmed at source"), and its record states a licence the project accepts.
+    A record with no licence, or a refused one, is withdrawn (credits.withdrawn_credit's rule), by a release or by
+    hand: no answer of the source undoes that, so it is not asked."""
+    from .credits import license_allowed
+    return (isinstance(record, dict) and record.get("provider") == "openverse"
+            and not record.get("license_verified_at")
+            and license_allowed(str(record.get("license") or ""), allow_share_alike=True))
 
 
 def _record_confirmation(record: dict, stated: dict) -> bool:
@@ -461,15 +466,20 @@ def _record_confirmation(record: dict, stated: dict) -> bool:
     link, the author and the worldwide basis, with when and where they were read. False, the record untouched, when
     the source states a licence credits.license_allowed refuses, or a public-domain mark with no worldwide basis: the
     same refusals as a new search (openverse_search). The record's own author stays where the source names nobody,
-    and its licence link where the source gives none for the same licence."""
-    from .credits import license_allowed
+    and its licence link where the source gives none for the same licence. What the record stated before in a field
+    the source's statement replaces is kept beside the confirmation (credits.REPLACED_AT_SOURCE)."""
+    from .credits import REPLACED_AT_SOURCE, SOURCE_STATED_FIELDS, license_allowed
     licence = str(stated.get("license") or "")
     if not license_allowed(licence) or (public_domain(licence) and not recorded_basis_ok(stated)):
         return False
+    before = {field: record.get(field) for field in SOURCE_STATED_FIELDS}
     link = stated.get("license_url") or (record.get("license_url") if licence == record.get("license") else "")
     record.update(license=licence, license_url=link or "")
     if stated.get("artist") and stated["artist"] != "Unknown":
         record["artist"] = stated["artist"]
+    replaced = {field: value for field, value in before.items() if record.get(field) != value}
+    if replaced:   # what the record stated in the fields the source's statement replaced (credits._confirmation_stands)
+        record[REPLACED_AT_SOURCE] = replaced
     if stated.get("worldwide_basis"):
         record["worldwide_basis"] = stated["worldwide_basis"]
     else:

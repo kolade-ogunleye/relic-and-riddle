@@ -1712,9 +1712,10 @@ ATTRIBUTION_FIELDS = ("title", "artist", "author", "creator", "credit", "attribu
                       "source", "attribution_required", "provider", "own_work")
 HASH_FIELDS = ("sha256", "source_sha256")
 # What this host read from a photo's own source page when it confirmed the licence there (license_verified_at:
-# museum_sources.reconfirm_openverse, rc87). A shipped entry that carries no such confirmation does not replace them:
-# the credit shown is the source's, and the confirmation never vouches for a licence the source did not state.
+# museum_sources.reconfirm_openverse, rc87), and where that confirmation keeps what the record stated before in the
+# fields the source's statement replaced (the shipped entry's, as this host read it then). See _confirmation_stands.
 SOURCE_STATED_FIELDS = ("artist", "license", "license_url")
+REPLACED_AT_SOURCE = "license_verification_replaced"
 
 
 def _same_photo(entry: dict[str, Any], shipped: dict[str, Any], folder: Path | None) -> bool:
@@ -1732,12 +1733,30 @@ def _same_photo(entry: dict[str, Any], shipped: dict[str, Any], folder: Path | N
     return True
 
 
+def _confirmation_stands(entry: dict[str, Any], shipped: dict[str, Any]) -> bool:
+    """Whether a photo this host confirmed at its source keeps the author, licence and licence link the source
+    stated (SOURCE_STATED_FIELDS) over the shipped entry of the same photo. The rule (rc87 review, F2): they stand
+    only while the shipped entry, not itself confirmed at the source, still states an accepted licence and exactly
+    what the record stated when the photo was confirmed (REPLACED_AT_SOURCE for the fields the source's statement
+    replaced, this host's own value for the others). Any shipped entry changed since reads as it did before this
+    host could confirm a photo: the release's attribution, whole. So a release's withdrawal (no licence, a refused
+    one, all rights reserved) and its corrections reach a confirmed photo, and a confirmation that replaced nothing
+    changes nothing here."""
+    replaced = entry.get(REPLACED_AT_SOURCE)
+    if not (entry.get("license_verified_at") and isinstance(replaced, dict) and replaced) \
+            or shipped.get("license_verified_at"):
+        return False
+    if not license_allowed(str(shipped.get("license") or ""), allow_share_alike=True):
+        return False   # withdrawn (withdrawn_credit's rule), whatever the record stated then
+    return all(shipped[k] == replaced.get(k, entry.get(k)) for k in SOURCE_STATED_FIELDS if k in shipped)
+
+
 def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[str, Any]:
     """`data` (this host's copy of a pool's record) with the attribution fields of every photo the shipped record
     also lists (the same photo: _same_photo) taken from the shipped record; its source_url, file and review fields
     (reviewed, verdicts, keeps) stay this host's. Rejected photos are corrected the same way. A photo the shipped
     record does not list, an unreadable shipped record: unchanged. A photo whose licence this host confirmed at its
-    source keeps what the source stated (SOURCE_STATED_FIELDS) unless the shipped entry was confirmed there too."""
+    source keeps what the source stated only while _confirmation_stands."""
     try:
         shipped = json.loads(Path(shipped_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1761,9 +1780,8 @@ def with_shipped_attribution(data: dict[str, Any], shipped_path: Path) -> dict[s
                 candidates = by_url.get(str(entry.get("source_url") or "").strip(), [])
                 source = next((c for c in candidates if _same_photo(entry, c, folder)), None)
                 if source:
-                    taken = [k for k in ATTRIBUTION_FIELDS
-                             if k not in SOURCE_STATED_FIELDS or not entry.get("license_verified_at")
-                             or source.get("license_verified_at")]
+                    stands = _confirmation_stands(entry, source)
+                    taken = [k for k in ATTRIBUTION_FIELDS if not (stands and k in SOURCE_STATED_FIELDS)]
                     entry = {**{k: v for k, v in entry.items() if k not in taken},
                              **{k: source[k] for k in taken if k in source}}
             merged.append(entry)

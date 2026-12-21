@@ -7206,10 +7206,11 @@ class PipelineCoordinator:
                 return
             # The platforms are read here, at the slot (post_schedule.carousel_platforms, the answer every screen
             # gave before it): on a carousel day that is not a Facebook carousel day the carousel goes to Instagram
-            # only, also one booked while the day still was one; nothing is booked again or moved. On the other
-            # days the call is as it was.
+            # only, also one booked while the day still was one; nothing is booked again or moved. On every other
+            # day the call is as it was, without the argument: a Facebook carousel day, and a day outside
+            # CAROUSEL_DAYS, where the helper names no platform (only a stand-in slot is on one).
             reach = post_schedule.carousel_platforms(slot)
-            only = {} if reach == post_schedule.CAROUSEL_PLATFORMS else {"platforms": list(reach)}
+            only = {"platforms": list(reach)} if reach and reach != post_schedule.CAROUSEL_PLATFORMS else {}
             if self._post_photos(post, run, "carousel", **only) == "cancelled":   # QF-69b: cancelled meanwhile
                 self.db.set_setting("carousel_posted_on", taken_on or "")
 

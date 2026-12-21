@@ -2,7 +2,10 @@
 
 The open item's heading said "closes 15:29" for a review closing tomorrow at 15:29, read at 15:56: within a day of
 now, so no weekday, though the time shown had already passed today. Now a deadline on another day (in the operator's
-zone) names its weekday, and its zone's label when the whole heading keeps its room; today's heading is as it was."""
+zone) names its weekday; today's heading is as it was. Fix round 1 (lander's ruling): the zone's label is not in the
+heading (the body keeps the full time with its zone), and what gives way past 50 units is the run number, then the
+subject's words, never to one word while the "(+N)" count can be shortened or left out
+(tests/test_rc86_fix1_a8_heading_ruling.py)."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -25,11 +28,11 @@ NOW = _at(0, 15, 56)
 ZONE = label(local(NOW))
 
 
-def test_a_deadline_tomorrow_names_its_weekday_and_zone_in_the_head():
+def test_a_deadline_tomorrow_names_its_weekday_in_the_head_and_no_zone():
     due = _at(1, 15, 29)                                              # 23 h 33 min away: "within a day"
     weekday = local(due).strftime("%a")
     head = n.plain(n.open_heading(_item(due=due), None, NOW))
-    assert head.endswith(f" · closes {weekday} 15:29 {ZONE}"), head   # base: "… · closes 15:29"
+    assert head.endswith(f" · closes {weekday} 15:29") and ZONE not in head, head   # base: "… · closes 15:29"
     assert n.tg_len(head) <= n.HEADING_ROOM
 
 
@@ -42,11 +45,14 @@ def test_a_deadline_today_keeps_its_head_with_no_weekday():
         n.due_text(_at(1, 15, 29), NOW, day=True) != "closes 15:29"   # base: no such form
 
 
-@pytest.mark.parametrize("subject", ["The Underground City of Derinkuyu and its eighteen levels",
-                                     "Egypt's Largest Obelisk Trapped in Bedrock at the Aswan quarries"])
-def test_a_long_subject_is_cut_first_and_the_weekday_never(subject):
+@pytest.mark.parametrize("subject, kept", [
+    ("The Underground City of Derinkuyu and its eighteen levels", "The Underground"),
+    ("Egypt's Largest Obelisk Trapped in Bedrock at the Aswan quarries", "Egypt's Largest")])
+def test_a_long_subject_is_cut_first_and_the_weekday_never(subject, kept):
     due = _at(1, 3, 29)
     weekday = local(due).strftime("%a")
     head = n.plain(n.open_heading(_item(subject=subject, due=due), None, NOW, more=2))
-    assert f"closes {weekday} 03:29" in head and head.endswith("(+2)"), head     # base: "closes 03:29"
+    # base: "closes 03:29". Fix round 1: the count is shortened before the subject loses its second word, or all of
+    # them (the first subject's heading had none left: "🎬 reviews · closes Mon 03:29 (+2)")
+    assert head == f"🎬 {kept} · reviews · closes {weekday} 03:29 +2", head
     assert n.tg_len(head) <= n.HEADING_ROOM

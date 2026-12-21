@@ -1843,37 +1843,45 @@ def _steps(item: dict[str, Any], part: int, count: int) -> list[dict[str, str]]:
 def open_heading(item: dict[str, Any], run_key, now: float, more: int = 0) -> str:
     """The open item's heading, the message's first line (the pin strip leads with it): its emoji, event, subject and
     run (_heading), with "(+k)" when k more items share its subject. A timed item (a deadline) always shows it: beside
-    the full heading when that fits whole, else in the compact form "subject · kind · closes <time>", the subject cut
-    first and the deadline never (M1, R2)."""
+    the full heading when that fits whole, else in the compact form "subject · kind · closes <time>", where the run
+    number gives way first, then the subject's words, and the deadline never (M1, R2)."""
     extra = f" (+{more})" if more else ""
     due = item.get("due_at")
     full = _heading(item, run_key, HEADING_ROOM - tg_len(extra))
     if not due:
         return full + extra
-    # rc86 A8: a deadline that is not today names its day, and its zone when the heading keeps its room for it (rc84
-    # item 1: the label never costs the subject a word); today's heading is as it was
-    tails = [f" · {due_text(due, now, day=True)}"]
-    if other_day(due, now):
-        tails.insert(0, f" · {due_text(due, now, zone=True, day=True)}")
-    for tail in tails:
-        if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
-            return full + html.escape(tail) + extra
+    # rc86 A8: a deadline that is not today names its day; today's heading is as it was. Fix round 1 (ruling): the
+    # zone's label is not in the heading (the body says the full time with its zone; rc84 item 1: on a pin it cost
+    # the run number and the subject's words)
+    tail = f" · {due_text(due, now, day=True)}"
+    if tg_len(plain(full) + tail + extra) <= HEADING_ROOM:
+        return full + html.escape(tail) + extra
     lead = (item["emoji"] + " ") if item.get("emoji") else ""
     subject = " ".join(str(item.get("subject") or "").split())
     run = f" · run {run_key(item['run_id']) if run_key else item['run_id']}" if (
         item.get("run_id") and "· run " in plain(full)) else ""   # the run, where the heading names it (F3)
-    for tail in tails:
-        for end, least in ((f" · {kind_word(item)}{run}{tail}{extra}", 2), (f" · {kind_word(item)}{tail}{extra}", 1)):
-            if not subject or (end != f" · {kind_word(item)}{tail}{extra}" and not run):
-                continue
-            whole = tg_len(lead + subject + end) <= HEADING_ROOM
-            if not whole and tail != tails[-1]:
-                continue   # the zone's label only beside the whole subject
-            name = subject if whole else words_within(
-                subject, lambda t, end=end: tg_len(lead + t + end) <= HEADING_ROOM, least=least)
-            if name:
-                return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
-    return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tails[-1] + extra)
+    kind = f" · {kind_word(item)}"
+
+    def fits(name: str, end: str) -> bool:
+        return tg_len(lead + name + end) <= HEADING_ROOM
+
+    def compact(name: str, end: str) -> str:
+        return html.escape(lead) + f"<b>{html.escape(name)}</b>" + html.escape(end)
+    if subject:
+        # What gives way, in order (ruling, fix round 1): the run number, then the subject's words from the end. A
+        # subject of two or more words is never cut to one while the "(+k)" count can still be shortened ("+k") or
+        # left out; the deadline and its day never go.
+        if run and fits(subject, kind + run + tail + extra):
+            return compact(subject, kind + run + tail + extra)
+        counts = tuple(dict.fromkeys((extra, f" +{more}" if more else "", "")))
+        for least in (2, 1):   # one word (of several) only when two fit under no form of the count
+            for count in counts:
+                end = kind + tail + count
+                name = subject if fits(subject, end) else words_within(
+                    subject, lambda t, end=end: fits(t, end), least=least)
+                if name:
+                    return compact(name, end)
+    return html.escape(lead) + f"<b>{html.escape(kind_word(item))}</b>" + html.escape(tail + extra)
 
 
 def _needs_view(db, st, state, item_id, now, run_key, checked):

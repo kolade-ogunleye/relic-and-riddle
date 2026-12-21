@@ -117,8 +117,7 @@ def test_p2_top_item_opens_in_full_with_its_real_buttons_only(db):
     post_all(db)
     top = n.open_item(db, "post-failed:7")
     text, rows = render(db)
-    head = f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW, zone=True)}\n"   # R2: deadline; rc86 A8: its zone
-    assert n.plain(text).startswith(head)
+    assert n.plain(text).startswith(f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}\n")   # R2: deadline
     assert "The Roman Cup That Shifts from Green to Red" in n.plain(text)   # its body, open
     own = [f"n:{top['id']}:{n.action_ref(a)}" for a in top["actions"]]
     assert cbs(rows[:2])[:2] == own
@@ -600,8 +599,9 @@ def test_h1_on_the_dev_scenario_the_review_that_closes_opens_not_the_old_gate_it
     text, rows = render(db, now)
     head = lines_of(text)[0]
     assert n.panel_items(db, now)["needs"][0]["id"] == before["id"]           # the review is the open item
-    # subject cut, deadline kept; it closes tomorrow, so the head names the day (rc86 A8: it said "closes 07:09")
-    assert head == f"🎬 Underground · review · {n.due_text(closes, now, day=True)} (+2)"
+    # subject cut, deadline kept; it closes tomorrow, so the head names the day (rc86 A8: it said "closes 07:09"),
+    # and the count is shortened before the subject loses its second word (fix round 1, the lander's ruling)
+    assert head == f"🎬 Underground City · review · {n.due_text(closes, now, day=True)} +2"
     assert "Closes at Sat 07:09." in n.plain(text)
     assert "Later" not in labels(rows)                                        # a review closes: never parked (H2)
     lines = also_waiting(text)
@@ -710,8 +710,9 @@ def test_m1_a_groups_line_and_pin_carry_its_most_urgent_members_kind_and_deadlin
            now=now - 21 * 86400)
     text, _ = render(db, now)
     closes = n.due_text(now + 11 * HOUR, now)
-    # the head names tomorrow's day and its zone beside the whole subject (rc86 A8); the list line below is as it was
-    assert lines_of(text)[0] == f"🎬 Derinkuyu · review · {n.due_text(now + 11 * HOUR, now, zone=True, day=True)} (+2)"
+    # the head names tomorrow's day beside the whole subject (rc86 A8; no zone's label: fix round 1); the list line
+    # below is as it was
+    assert lines_of(text)[0] == f"🎬 Derinkuyu · review · {n.due_text(now + 11 * HOUR, now, day=True)} (+2)"
     n.post(db, n.NEEDS, "post-failed:9", "Carousel without a slot", "w", emoji="⏳", subject="Petra", now=now,
            due_at=now + 2 * HOUR)                                               # a sooner deadline goes on top
     text, _ = render(db, now)
@@ -860,16 +861,16 @@ def test_r1_a_deadline_line_says_closes_with_its_mark_and_never_a_bare_time(db, 
         assert rest.startswith(("3. ⏰", "4. ⏰"))                               # a timeout keeps its own ⏰
 
 
-@pytest.mark.parametrize("subject, pin, zone", [
-    ("Underground City of Derinkuyu", "🎬 Underground City · review · {c}", False),   # no room for the zone's label
-    ("Nazca", "🎬 Review waiting · Nazca · {c}", True),                        # fits whole: the event and deadline
+@pytest.mark.parametrize("subject, pin", [
+    ("Underground City of Derinkuyu", "🎬 Underground City · review · {c}"),
+    ("Nazca", "🎬 Review waiting · Nazca · {c}"),                              # fits whole: the event and deadline
 ])
-def test_r2_a_lone_timed_items_pin_keeps_its_deadline_in_the_compact_form(db, subject, pin, zone):
+def test_r2_a_lone_timed_items_pin_keeps_its_deadline_in_the_compact_form(db, subject, pin):
     n = notes()
     n.post(db, n.NEEDS, "cond:reviews", "Review waiting", "x", emoji="🎬", subject=subject, now=T0,
            due_at=T0 + 11 * HOUR)
     head = lines_of(render(db, T0)[0])[0]
-    closes = n.due_text(T0 + 11 * HOUR, T0, zone=zone, day=True)   # tomorrow: the head names the day (rc86 A8)
+    closes = n.due_text(T0 + 11 * HOUR, T0, day=True)   # tomorrow: the head names the day (rc86 A8)
     assert head == pin.format(c=closes) and n.tg_len(head) <= n.HEADING_ROOM
 
 
@@ -877,7 +878,7 @@ def test_r2_the_carousels_pin_keeps_its_deadline(db):
     n = notes()
     post_all(db)
     head = lines_of(render(db)[0])[0]
-    assert head == f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW, zone=True)}"
+    assert head == f"⏳ Lycurgus Cup · no slot · {n.due_text(DEADLINE, NOW)}"
 
 
 def _dev_shape(db, now):
@@ -1266,7 +1267,7 @@ def test_m1_a_timed_or_publication_item_is_never_replaced(db, key, title, extra)
     assert n.needs_count(db, NOW) == len(stays) and _agree(db, NOW) == len(stays)
     assert item["id"] in {p["id"] for p in n.pending_pushes(db)}
     if extra.get("due_at"):
-        assert n.plain(render(db)[0]).splitlines()[0].endswith(n.due_text(DEADLINE, NOW, zone=True)), render(db)[0]
+        assert n.plain(render(db)[0]).splitlines()[0].endswith(n.due_text(DEADLINE, NOW)), render(db)[0]
 
 
 def test_m1_resending_a_replaced_review_then_approving_the_newer_run_keeps_the_review_in_needs_you(db, monkeypatch):

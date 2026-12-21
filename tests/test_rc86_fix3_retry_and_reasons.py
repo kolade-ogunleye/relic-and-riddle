@@ -465,7 +465,7 @@ def test_the_limit_refusal_names_the_fresh_start_queue_offers_for_its_topic(held
 def test_a_topic_marked_in_production_is_told_by_whether_its_last_run_is_over(held, db):
     db.record_topic_status("01_topic", "in_production", "held")
     db.update_run("held", "approved")                         # its newest run is this video, held: nothing else
-    assert main_module._fresh_start_words(db, "held") == (     # d595ffc0: "waits for a run ... being made or ... review"
+    assert main_module._fresh_start_words(db, "held") == (     # d595ffc0: "waits for a run ... being made ..."
         "Its topic is held by this video, so the queue does not offer it now.")
     db.update_run("held", "producing")                        # its newest run is being made
     assert main_module._fresh_start_words(db, "held") == (

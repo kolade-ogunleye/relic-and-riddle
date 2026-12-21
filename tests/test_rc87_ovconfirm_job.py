@@ -15,7 +15,7 @@ from scripts import fetch_commons_images as fetch
 from src import config, credits, image_review, telegram_images
 from tests import test_rc87_ovconfirm as source
 
-BY_SA, Commons, held, page = source.BY_SA, source.Commons, source.held, source.page
+BY_SA, Commons, counts, held, page = source.BY_SA, source.Commons, source.counts, source.held, source.page
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +62,7 @@ def test_r5_the_bots_fetch_re_confirms_first_even_when_the_set_is_full(db, searc
     api = Commons(monkeypatch, [page(n) for n in range(1, 13)])
     no_search(monkeypatch)
     topic_id, count, licences = telegram_images.fetch_images(db, searches, "1")
-    assert (topic_id, count, licences) == ("01_topic", 20, {"confirmed": 12, "held": 0, "stopped": False})
+    assert (topic_id, count, licences) == ("01_topic", 20, counts(12, 0))
     assert len(api.calls) == 1
     after = credits.load_credits(folder)
     assert [im["file"] for im in after["images"]] == [im["file"] for im in images]   # no photo added, none moved
@@ -185,7 +185,7 @@ def test_r7_a_set_with_nothing_confirmed_keeps_its_approval(searches, monkeypatc
     folder = save_set(searches / "01_topic", [held(n) for n in range(1, 4)])
     data = (folder / "credits.json").read_bytes()
     Commons(monkeypatch, [])   # every page gone
-    assert fetch.reconfirm_held({"id": "01_topic"}, searches) == {"confirmed": 0, "held": 3, "stopped": False}
+    assert fetch.reconfirm_held({"id": "01_topic"}, searches) == counts(0, 3)
     assert (folder / "credits.json").read_bytes() == data   # byte for byte
     assert credits.load_credits(folder)["reviewed"] is True
 
@@ -261,7 +261,7 @@ def test_r8_a_failed_write_leaves_the_old_record(checkout, monkeypatch):
 def test_r9_a_second_run_asks_nothing_and_changes_no_file(searches, monkeypatch):
     folder = save_set(searches / "01_topic", [held(n) for n in range(1, 13)])
     api = Commons(monkeypatch, [page(n) for n in range(1, 13)])
-    assert fetch.reconfirm_held({"id": "01_topic"}, searches) == {"confirmed": 12, "held": 0, "stopped": False}
+    assert fetch.reconfirm_held({"id": "01_topic"}, searches) == counts(12, 0)
     assert len(api.calls) == 1
     files = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
     stamps = {p.name: p.stat().st_mtime_ns for p in folder.iterdir() if p.is_file()}

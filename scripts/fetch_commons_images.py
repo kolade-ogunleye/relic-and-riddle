@@ -76,8 +76,8 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
     stored verdict, asking a model only about a photo that has none. An operator's set waits for the operator
     (review_pool leaves it). Nothing here approves a set.
 
-    Returns the outcome {"confirmed", "held", "stopped"}; None when the set holds no such photo, or its record
-    cannot be read (the fetch says so): then nothing is asked, locked or written."""
+    Returns reconfirm_openverse's outcome; None when the set holds no such photo, or its record cannot be read
+    (the fetch says so): then nothing is asked, locked or written."""
     from src.museum_sources import reconfirm_openverse, unconfirmed
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]
     try:
@@ -90,15 +90,17 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
     with pool_lock(topic_dir, wait=120):
         credits = load_credits(topic_dir)   # read again as the one writer: an edit made meanwhile stands
         outcome = reconfirm_openverse(credits["images"])
-        if outcome["confirmed"]:
+        if outcome["confirmed"]:   # only a photo that ends with no rights gap changes the set's approval
             credits["reviewed"] = False
             credits.pop("review_fingerprint", None)
+        if outcome["confirmed"] or outcome["other_hold"]:
             save_credits(topic_dir, credits)
     if not outcome["confirmed"] and not outcome["held"]:
         return None
     print(f"  {HELD_LICENCES_LINE}{topic['id']}: {outcome['confirmed']} confirmed at their source, "
-          f"{outcome['held']} still held" + (" (the source could not be asked; not asked again in this fetch)"
-                                             if outcome["stopped"] else ""))
+          f"{outcome['held']} still held"
+          + (f" ({outcome['unchecked']} could not be checked at a source)" if outcome["unchecked"] else "")
+          + (" (the source could not be asked; not asked again in this fetch)" if outcome["stopped"] else ""))
     return outcome
 
 

@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from scripts import fetch_commons_images as fetch
-from src import asset_pipeline, commons, config, credits, image_review
+from src import asset_pipeline, commons, config, credits, image_review, telegram_images
 from src import museum_sources as museums
 from tests import test_rc87_ovconfirm as source
 
@@ -466,3 +466,75 @@ def test_f4_after_the_bots_fetch_an_operators_set_waits_for_the_operator_and_is_
     # and the automatic review leaves the operator's set as it is: it waits for the operator
     assert image_review.review_pool(TOPIC, folder)["status"] == "operator decision stands"
     assert asset_pipeline.ensure_pool(TOPIC, assets) is False and credits.load_credits(folder)["reviewed"] is False
+
+
+# --------------------------------------------------- F5: what counts as confirmed, and what is said of the rest
+def counts(confirmed, held, stopped=False, unchecked=0, other_hold=0):
+    return {"confirmed": confirmed, "held": held, "unchecked": unchecked, "other_hold": other_hold, "stopped": stopped}
+
+
+def test_f5_a_photo_another_rights_check_still_holds_is_not_counted_and_keeps_the_sets_approval(tmp_path, monkeypatch):
+    from tests.test_rc87_ovconfirm_job import save_set
+    # neither the record nor its source gives the licence's link: confirmed at its source, and still held
+    folder = save_set(tmp_path / "assets" / "01_topic", [held(1, license_url=""), held(2, license_url="")],
+                      review_fingerprint="as reviewed")
+    api = Commons(monkeypatch, [page(1, link=""), page(2, link="")])
+    outcome = fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets")
+    assert outcome == counts(0, 2, other_hold=2)
+    after = credits.load_credits(folder)
+    assert [credits.rights_gap(image) for image in after["images"]] == ["no licence link"] * 2
+    assert all(image["license_verified_at"] for image in after["images"])   # the source's answer is kept
+    assert after["reviewed"] is True and after["review_fingerprint"] == "as reviewed"   # no usable photo changed
+    assert telegram_images.held_licences_text(outcome) == (
+        "2 photos stay held back for rights: the source confirmed their licence, and another rights check still "
+        "holds them.")
+    assert fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets") is None and len(api.calls) == 1   # asked once
+
+
+def test_f5_photos_that_could_not_be_checked_are_said_so(monkeypatch, capsys, tmp_path):
+    from tests.test_rc87_ovconfirm_job import save_set
+    monkeypatch.setattr(config, "FLICKR_API_KEY", "", raising=False)
+    monkeypatch.setattr(museums, "_get", lambda *a, **k: pytest.fail("nothing can be asked without a key"))
+    images = [held(1, "CC BY 2.0", source_url="https://www.flickr.com/photos/someone/123/",     # no key
+                   download_url="https://live.staticflickr.com/12/123_secret.jpg"),
+              held(2, source_url="https://photos.example.org/item/2"),                           # another aggregator
+              held(3, download_url=file_url("Site_view_3_(cropped).jpg")),                       # another address
+              held(4, source_url="https://commons.wikimedia.org/wiki/File:Site_view_4.jpg",
+                   download_url=file_url("Site_view_4_(cropped).jpg"))]                          # the same, by title
+    folder = save_set(tmp_path / "assets" / "01_topic", images)
+    data = credits.load_credits(folder)
+    Commons(monkeypatch, [api_page(3), api_page(4)])
+    outcome = fetch.reconfirm_held({"id": "01_topic"}, tmp_path / "assets")
+    assert outcome == counts(0, 4, unchecked=4) and credits.load_credits(folder) == data
+    said = telegram_images.held_licences_text(outcome)
+    assert said == "4 photos stay held back for rights: they could not be checked at their source."
+    assert "did not confirm" not in said
+    assert "0 confirmed at their source, 4 still held (4 could not be checked at a source)" in capsys.readouterr().out
+
+
+def test_f5_a_source_that_answers_for_the_file_and_refuses_did_not_confirm(monkeypatch):
+    Commons(monkeypatch, [api_page(1, "CC BY-NC 4.0"), api_page(3, artist="Unknown")])   # page 2 is gone
+    outcome = museums.reconfirm_openverse([held(1), held(2), held(3)])
+    assert outcome == counts(0, 3)
+    assert telegram_images.held_licences_text(outcome) == (
+        "3 photos stay held back for rights: the source did not confirm their licence.")
+
+
+@pytest.mark.parametrize("outcome, said", [
+    (counts(0, 1, unchecked=1), "1 photo stays held back for rights: it could not be checked at its source."),
+    (counts(3, 2, unchecked=2), "Licence confirmed at the source for 3 photos that were held back for rights; 2 more "
+                                "stay held back: they could not be checked at their source."),
+    (counts(3, 1, other_hold=1), "Licence confirmed at the source for 3 photos that were held back for rights; 1 more "
+                                 "stays held back: the source confirmed its licence, and another rights check still "
+                                 "holds it."),
+    (counts(8, 6, unchecked=3, other_hold=1),
+     "Licence confirmed at the source for 8 photos that were held back for rights; 6 more stay held back: 3 could not "
+     "be checked at their source, the source did not confirm the licence of 2, another rights check still holds 1."),
+    (counts(0, 3, unchecked=1), "3 photos stay held back for rights: 1 could not be checked at its source, the source "
+                                "did not confirm the licence of 2."),
+    (counts(0, 5, stopped=True, unchecked=2),
+     "5 photos stay held back for rights: the source could not be asked just now. Fetch again later."),
+    (counts(2, 0), "Licence confirmed at the source for 2 photos that were held back for rights."),
+])
+def test_f5_the_result_line_says_why_each_photo_is_still_held(outcome, said):
+    assert telegram_images.held_licences_text(outcome) == said

@@ -51,6 +51,12 @@ def page(n, licence="CC BY-SA 4.0", link=BY_SA, artist=None, **info):
         "descriptionurl": f"https://commons.wikimedia.org/wiki/File:Site_view_{n}.jpg", "extmetadata": meta, **info}]}
 
 
+def counts(confirmed, held, stopped=False, unchecked=0, other_hold=0):
+    """reconfirm_openverse's answer: of the photos still held, `unchecked` could not be checked at a source and
+    `other_hold` were confirmed there and are held by another rights check (fix round 1)."""
+    return {"confirmed": confirmed, "held": held, "unchecked": unchecked, "other_hold": other_hold, "stopped": stopped}
+
+
 class Commons:
     """commons._get's stand-in: answers a page-id query from `pages` (an id it does not hold is "missing", as the
     API answers a deleted page), and records every request."""
@@ -144,7 +150,7 @@ def test_r2_a_held_record_takes_what_its_source_states_and_becomes_usable(monkey
     record = held(1)
     before = copy.deepcopy(record)
     assert credits.rights_gap(record) == "licence not confirmed at source"
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 1, "held": 0, "stopped": False}
+    assert museums.reconfirm_openverse([record]) == counts(1, 0)
     # the credit is the source's
     assert record["license"] == "CC BY-SA 3.0" and record["artist"] == "A. Person"
     assert record["license_url"] == "https://creativecommons.org/licenses/by-sa/3.0"
@@ -168,7 +174,8 @@ def test_r2_without_a_confirmation_the_record_is_left_exactly_as_it_is(monkeypat
     api = Commons(monkeypatch, pages)
     record = held(1)
     before = json.dumps(record)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 0, "held": 1, "stopped": False}
+    # a page that states another file answers nothing about this one: not checked, rather than not confirmed
+    assert museums.reconfirm_openverse([record]) == counts(0, 1, unchecked=int(case == "another file"))
     assert json.dumps(record) == before and len(api.calls) == 1
     assert credits.rights_gap(record) == "licence not confirmed at source"
 
@@ -179,7 +186,7 @@ def test_r2_a_file_another_page_of_the_same_request_states_confirms_nothing(monk
     swapped = held(1, download_url=file_url("Site_view_2.jpg"))
     records = [swapped, held(2)]
     before = json.dumps(swapped)
-    assert museums.reconfirm_openverse(records) == {"confirmed": 1, "held": 1, "stopped": False}
+    assert museums.reconfirm_openverse(records) == counts(1, 1, unchecked=1)
     assert json.dumps(swapped) == before and records[1]["license_verified_at"] and len(api.calls) == 1
 
 
@@ -210,7 +217,7 @@ def test_r2_only_held_openverse_records_are_read(monkeypatch):
     confirmed = {**held(9), "license_verified_at": "2026-12-01T00:00:00+00:00"}
     records = others + [confirmed]
     before = json.dumps(records)
-    assert museums.reconfirm_openverse(records) == {"confirmed": 0, "held": 0, "stopped": False}
+    assert museums.reconfirm_openverse(records) == counts(0, 0)
     assert api.calls == [] and json.dumps(records) == before
 
 
@@ -231,7 +238,7 @@ def test_r2_a_flickr_photo_is_confirmed_where_a_key_is_set(monkeypatch):
     monkeypatch.setattr(config, "FLICKR_API_KEY", "", raising=False)
     assert museums.reconfirm_openverse([record])["confirmed"] == 0 and asked == []   # no key: held, nothing asked
     monkeypatch.setattr(config, "FLICKR_API_KEY", "fixture-key", raising=False)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 1, "held": 0, "stopped": False}
+    assert museums.reconfirm_openverse([record]) == counts(1, 0)
     assert record["artist"] == "Current author" and record["license"] == "CC BY 2.0"
     assert record["license_verification_source"] == "https://www.flickr.com/photos/someone/123/"
 
@@ -245,7 +252,7 @@ def test_r3_a_refused_licence_or_a_mark_without_a_basis_stays_held_and_unstamped
     api = Commons(monkeypatch, [page(1, stated)])   # the mark's page carries no template or category of a basis
     record = held(1, license="CC BY 4.0")
     before = json.dumps(record)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 0, "held": 1, "stopped": False}
+    assert museums.reconfirm_openverse([record]) == counts(0, 1)
     assert json.dumps(record) == before and "license_verified_at" not in record
     assert len(api.calls) == (2 if stated == "Public domain" else 1)
 
@@ -265,7 +272,7 @@ def test_r3_the_refusals_hold_whatever_reads_the_source(monkeypatch):
 def test_r4_page_ids_are_asked_fifty_to_a_request(monkeypatch, count, requests_made):
     api = Commons(monkeypatch, [page(n) for n in range(1, count + 1)])
     records = [held(n) for n in range(1, count + 1)]
-    assert museums.reconfirm_openverse(records) == {"confirmed": count, "held": 0, "stopped": False}
+    assert museums.reconfirm_openverse(records) == counts(count, 0)
     assert len(api.calls) == requests_made
     assert all(len(c["pageids"].split("|")) <= 50 for c in api.calls)
     asked = sorted(i for c in api.calls for i in c["pageids"].split("|"))
@@ -278,7 +285,7 @@ def test_r4_a_failed_request_stops_the_whole_re_confirm(monkeypatch, caplog):
     before = copy.deepcopy(records)
     with caplog.at_level(logging.INFO, logger="src.museum_sources"):
         outcome = museums.reconfirm_openverse(records)
-    assert outcome == {"confirmed": 50, "held": 70, "stopped": True}
+    assert outcome == counts(50, 70, stopped=True)
     assert len(api.calls) == 2   # the failed one is the last: no third batch, no second try
     untouched = [r for r in records if "license_verified_at" not in r]
     assert len(untouched) == 70 and all(r in before for r in untouched)
@@ -292,7 +299,7 @@ def test_r4_any_request_error_stops_it(monkeypatch, error):
     api = Commons(monkeypatch, [page(1)], fail_from=1, error=error)
     record = held(1)
     before = json.dumps(record)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 0, "held": 1, "stopped": True}
+    assert museums.reconfirm_openverse([record]) == counts(0, 1, stopped=True)
     assert json.dumps(record) == before and len(api.calls) == 1
 
 
@@ -301,7 +308,7 @@ def test_r4_an_api_error_answer_stops_it(monkeypatch):
     response.json.return_value = {"error": {"code": "toomanyvalues", "info": "Too many values"}}
     monkeypatch.setattr(commons, "_get", lambda *a, **k: response)
     record = held(1)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 0, "held": 1, "stopped": True}
+    assert museums.reconfirm_openverse([record]) == counts(0, 1, stopped=True)
     assert "license_verified_at" not in record
 
 
@@ -312,7 +319,7 @@ def test_r4_an_answer_that_cannot_be_read_stops_it_and_never_fails_the_fetch(mon
     records = [held(1), held(2), held(3)]
     with caplog.at_level(logging.WARNING, logger="src.museum_sources"):
         outcome = museums.reconfirm_openverse(records)   # does not raise
-    assert outcome == {"confirmed": 1, "held": 2, "stopped": True}
+    assert outcome == counts(1, 2, stopped=True)
     assert [bool(r.get("license_verified_at")) for r in records] == [True, False, False]
     assert len([r for r in caplog.records if r.name == "src.museum_sources"]) == 1
 
@@ -332,7 +339,7 @@ def test_r4_the_request_is_commons_get_with_its_contact_maxlag_and_retry_after(m
     monkeypatch.setattr(commons.requests, "get", get)
     monkeypatch.setattr(commons.time, "sleep", lambda seconds: None)
     record = held(1)
-    assert museums.reconfirm_openverse([record]) == {"confirmed": 0, "held": 1, "stopped": True}
+    assert museums.reconfirm_openverse([record]) == counts(0, 1, stopped=True)
     [(url, params, headers)] = made
     assert url == commons.API and params["maxlag"] == commons.MAXLAG and params["pageids"] == "1001"
     assert headers == commons.headers_for(commons.API) and "RelicAndRiddleBot" in headers["User-Agent"]
@@ -352,7 +359,7 @@ def test_r4_a_flickr_failure_stops_it_too(monkeypatch):
     records = [held(n, "CC BY 2.0", source_url=f"https://www.flickr.com/photos/someone/{n}/",
                     download_url=f"https://live.staticflickr.com/12/{n}_secret.jpg") for n in (1, 2, 3)]
     before = json.dumps(records)
-    assert museums.reconfirm_openverse(records) == {"confirmed": 0, "held": 3, "stopped": True}
+    assert museums.reconfirm_openverse(records) == counts(0, 3, stopped=True)
     assert json.dumps(records) == before
     assert len(asked) == 1   # the first photo's first question; the second and third photos are not asked
 
@@ -362,5 +369,5 @@ def test_r9_only_the_photos_still_held_are_asked_again(monkeypatch):
     records = [held(1), held(2)]
     assert museums.reconfirm_openverse(records)["confirmed"] == 1
     stamp = records[0]["license_verified_at"]
-    assert museums.reconfirm_openverse(records) == {"confirmed": 0, "held": 1, "stopped": False}
+    assert museums.reconfirm_openverse(records) == counts(0, 1)
     assert [c["pageids"] for c in api.calls] == ["1001|1002", "1002"] and records[0]["license_verified_at"] == stamp

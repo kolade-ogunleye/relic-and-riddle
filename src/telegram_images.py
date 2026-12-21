@@ -189,12 +189,27 @@ def fetch_images(db, assets_dir, ref):
 def held_licences_text(outcome) -> str:
     """One plain line for the Fetch result about the photos that were held back because their licence had never been
     confirmed at its source (fetch_images' third value), in the photo sheet's words ("held back for rights"); ""
-    when the set held none. Counts only: no file, no id."""
+    when the set held none. Counts only: no file, no id. Confirmed: only photos that ended with no rights gap. A
+    photo nothing could be asked about is said as not checked, never as one the source did not confirm."""
     if not outcome or not (outcome["confirmed"] or outcome["held"]):
         return ""
     confirmed, held = outcome["confirmed"], outcome["held"]
-    why = ("the source could not be asked just now. Fetch again later." if outcome.get("stopped") else
-           f"the source did not confirm {'its' if held == 1 else 'their'} licence.")
+    unchecked, other = outcome.get("unchecked", 0), outcome.get("other_hold", 0)
+    refused = held - unchecked - other   # asked about that very file, and not confirmed
+    its, it = ("its", "it") if held == 1 else ("their", "they")
+    if outcome.get("stopped"):
+        why = "the source could not be asked just now. Fetch again later."
+    elif refused == held:
+        why = f"the source did not confirm {its} licence."
+    elif unchecked == held:   # no key for the source, another aggregator, a file at another address
+        why = f"{it} could not be checked at {its} source."
+    elif other == held:
+        why = f"the source confirmed {its} licence, and another rights check still holds {'it' if held == 1 else 'them'}."
+    else:
+        why = ", ".join(
+            ([f"{unchecked} could not be checked at {'its' if unchecked == 1 else 'their'} source"] if unchecked else [])
+            + ([f"the source did not confirm the licence of {refused}"] if refused else [])
+            + ([f"another rights check still holds {other}"] if other else [])) + "."
     if not confirmed:
         return f"{held} photo{'s' if held != 1 else ''} stay{'s' if held == 1 else ''} held back for rights: {why}"
     text = (f"Licence confirmed at the source for {confirmed} photo{'s' if confirmed != 1 else ''} that "

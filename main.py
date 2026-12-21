@@ -7026,7 +7026,9 @@ class PipelineCoordinator:
                        done=True)
 
     def expire_spaced_carousel(self, post_id: Any) -> str:
-        """The alert's ⏹ Let it expire (QF-73): it expires now, its booking recording why. The reply is a
+        """The alert's ⏹ Let it expire (QF-73): it expires now, its booking recording why. While its Reel is only
+        booked nothing is changed (rc86 fix round 1: the button is offered once the Reel has posted, as Post anyway
+        is, and a call before that expired a carousel on a plan that is still a forecast). The reply is a
         notifications.Outcome (UI-01): done only when it expired."""
         from src.notifications import Outcome
         from src.posting_view import expiry_reason, spacing_wait
@@ -7034,6 +7036,10 @@ class PipelineCoordinator:
         if post is None:
             return Outcome("🖼 That carousel is not waiting for sensitive-topic spacing any more: see Posting.",
                            done=False)
+        label = html.escape(self.db.run_label(post["run_id"]))
+        if post_schedule.carousel_reel(self.db, post)[0] != "posted":   # as Post anyway: offered once it has posted
+            return Outcome(f"🖼 The carousel of {label} waits for its Reel, which has not posted yet: Let it expire "
+                           "is offered once it has. Nothing was changed.", done=False)
         wait = spacing_wait(self.db, post) or {}
         detail = {**(post.get("detail") or {}), **({"spacing_why": wait["why"]} if wait.get("why") else {})}
         why = detail.get("spacing_why") if isinstance(detail.get("spacing_why"), dict) else None
@@ -7041,8 +7047,8 @@ class PipelineCoordinator:
         _write_booking(self.db, post["id"], "expired", detail={
             **detail, "reason": reason, "by": "operator", "expired_at": datetime.now(UTC).isoformat()},
             expect=post.get("status"))
-        return Outcome(f"⏹ The carousel of {html.escape(self.db.run_label(post['run_id']))} won't post: you let it "
-                       f"expire ({reason}). Its Reel and other posts are not affected.", done=True)
+        return Outcome(f"⏹ The carousel of {label} won't post: you let it expire ({reason}). Its Reel and other "
+                       "posts are not affected.", done=True)
 
     def _post_carousel_if_due(self, now: datetime) -> None:
         self._say_owed_expiries()           # rc86: an expiry whose Info notice was not sent is said now

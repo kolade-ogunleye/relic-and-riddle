@@ -257,3 +257,23 @@ def test_the_load_line_counts_one_and_several(bench):
     assert bench.pv.load_line({"load": (7, 4)}) == ("🖼 7 carousels waiting, 4 with a slot; 3 have none before their "
                                                     "deadlines")
     assert bench.pv.load_line({"load": (0, 0)}) == bench.pv.load_line({"load": (3, 3)}) == ""
+
+
+# ------------------------------------------------------------------ F4. Let it expire waits for the Reel too
+
+def test_let_it_expire_changes_nothing_while_the_reel_is_only_booked(bench):
+    """Post anyway refused while the Reel was only booked; Let it expire, reached the same way (a button is offered
+    for neither until the Reel has posted), expired the carousel there and then. Both refuse now, and nothing is
+    written; once the Reel has posted it expires as before."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    coord = bench.coordinator(db)
+    _pass(bench, coord, M.TODAY_NOW)
+    before = bench.carousel(db, ids["ep6"])
+    reply = coord.expire_spaced_carousel(ids["ep6"]["car"])
+    assert not reply.done and "which has not posted yet: Let it expire is offered once it has." in reply
+    assert "Nothing was changed." in reply
+    after = bench.carousel(db, ids["ep6"])
+    assert (after["status"], after["detail"]) == ("waiting", before["detail"])
+    bench.daemon(coord, ids, M.MORE, M.TODAY_NOW + timedelta(minutes=1), order.POSTED)
+    reply = coord.expire_spaced_carousel(ids["ep6"]["car"])
+    assert reply.done and bench.carousel(db, ids["ep6"])["status"] == "expired"

@@ -7184,8 +7184,11 @@ class TelegramApprovalBot:
                 return
             self._awaiting = None
         if said and clean_chat() and waiting[1] > time.time():
-            self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: you "
-                                "tapped a button instead. Send the command again to start over.", [[DONE_BUTTON]])
+            try:
+                self.show_dashboard(f"⌨️ /{html.escape(str(waiting[0]))} is no longer waiting for your text: you "
+                                    "tapped a button instead. Send the command again to start over.", [[DONE_BUTTON]])
+            except Exception as e:  # noqa: BLE001 - rc86 fix round 1, R5: the tap (an Approve, say) is still dispatched
+                log.warning("Could not say that /%s stopped waiting for text: %s", waiting[0], _MASKER.mask(str(e)))
 
     def _for_another_bot(self, addressed: str) -> bool:
         """rc86 A19: whether a command's "@name" names another bot than this one. This bot's name is asked of

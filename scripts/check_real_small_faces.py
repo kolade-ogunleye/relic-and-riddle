@@ -60,7 +60,12 @@ def main(argv: list[str]) -> int:
             missing += 1
             print(f"MISSING  {rel} (sha256 {sha16}…)")
             continue
-        faces = privacy.detect_human_faces(cv2.imread(str(path)))
+        img = cv2.imread(str(path))
+        if img is None:   # present with its recorded hash, yet not a picture OpenCV reads
+            missing += 1
+            print(f"UNREADABLE  {rel}")
+            continue
+        faces = privacy.detect_human_faces(img)
         cx, cy = x + w // 2, y + h // 2
         found = any(fx <= cx <= fx + fw and fy <= cy <= fy + fh for fx, fy, fw, fh in faces)
         lost += not found

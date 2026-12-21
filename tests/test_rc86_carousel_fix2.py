@@ -406,3 +406,27 @@ def test_a_wrong_separator_is_one_line_of_the_pipeline_log_at_start(tmp_path):
     got, at_import, logged, console = _daemon_start(tmp_path, carousel=",".join(WEEK), facebook="tue;wed;thu")
     assert got is None and at_import == [] and len(logged) == len(console) == 1
     assert 'names "tue;wed;thu", which is not a weekday' in logged[0]
+
+
+# ------------------------------------------------------------------ fixes 5 and 6. the restart-only recipe
+
+NOTE = "# never hides the installer's own error"
+
+
+def test_the_restart_recipe_carries_no_comment_about_an_installer_and_no_unverified_claim():
+    """The recipe installs nothing, so the install block's "never hides the installer's own error" refers to
+    nothing in it: that one line is the install block's line with the trailing comment taken off, and each of the
+    other 39 is a line of the install block as written. The document no longer says it worked first time."""
+    doc = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
+    assert "worked first time" not in doc
+    blocks = doc.split("```powershell\n")
+    recipe = next(b.split("```")[0] for b in blocks if "# restart only" in b.splitlines()[0]).splitlines()
+    install = next(b.split("```")[0] for b in blocks if "Install-ContentReleaseDeployer.ps1 -Repository $repo" in b
+                   and "$stoppedBefore" in b).splitlines()
+    assert recipe[0] == "# restart only" and not [line for line in recipe if NOTE in line]
+    commented = [line for line in install if line.endswith(NOTE)]
+    assert len(commented) == 1                                # the install block keeps its comment
+    bare = commented[0].removesuffix(NOTE).rstrip()
+    assert bare.strip().startswith("try { Start-ScheduledTask -TaskName $task }") and bare != commented[0]
+    own = [line for line in recipe[1:] if line not in install]
+    assert own == [bare] and len(recipe) == 40 and len([line for line in recipe[1:] if line in install]) == 38

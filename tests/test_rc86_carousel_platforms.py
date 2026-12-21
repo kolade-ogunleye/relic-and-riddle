@@ -498,7 +498,12 @@ def test_the_documents_name_the_setting_and_the_restart_recipe_uses_the_existing
                    and "$stoppedBefore" in b)
     theirs = {line.strip() for line in install.splitlines()}
     mine = [line.strip() for line in recipe.splitlines()[1:] if line.strip()]
-    assert [line for line in mine if line not in theirs] == []   # every command is the existing block's, word for word
+    # every command is the existing block's, word for word; the one line whose trailing comment names the installer
+    # is that line without the comment (nothing is installed here), and no other line differs
+    note = "# never hides the installer's own error"
+    bare = [line.removesuffix(note).rstrip() for line in theirs if line.endswith(note)]
+    assert len(bare) == 1 and bare[0] not in theirs
+    assert [line for line in mine if line not in theirs] == bare
     for needed in ("Pipeline.hold", "RelicAndRiddle-ReleaseDeployer-Unattended",
                    "RelicAndRiddle-ProductionBackup-Unattended", "Test-ContentReleaseGate",
                    "New-Item -ItemType File -Path $stop", "Remove-Item -LiteralPath $stop",

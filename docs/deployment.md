@@ -625,10 +625,10 @@ the next start. This is the restart-only form of the block above: the same read-
 hold, the deployer not running, the backup not running, `Test-ContentReleaseGate` idle), then it writes
 `control\Pipeline.stop`, waits for the task to end, removes that file and starts
 `RelicAndRiddle-Production-Unattended`. No file is copied and nothing is installed. It needs approved host
-administration: the operator runs it from an elevated PowerShell on the VM (it worked first time on production,
-2026-12-20). Every line is a line of the block above, without its installer lines; paste the whole block, with
-nothing after it. Edit production's own `.env` first (each environment keeps its own; nothing is copied from the
-workstation), then:
+administration: the operator runs it from an elevated PowerShell on the VM. Every line is a line of the block
+above, without its installer lines (and without the one comment that names the installer); paste the whole block,
+with nothing after it. Edit production's own `.env` first (each environment keeps its own; nothing is copied from
+the workstation), then:
 
 ```powershell
 # restart only
@@ -662,7 +662,7 @@ workstation), then:
             } elseif (-not $wasRunning) {
                 Write-Host "Production was not running before this block: it is left as it was (not started)."
             } else {
-                try { Start-ScheduledTask -TaskName $task } catch { Write-Warning "Starting $task failed: $_" }   # never hides the installer's own error
+                try { Start-ScheduledTask -TaskName $task } catch { Write-Warning "Starting $task failed: $_" }
                 $state = 'unknown'
                 foreach ($i in 1..10) { Start-Sleep 3; $state = (Get-ScheduledTask -TaskName $task).State; if ($state -eq 'Running') { break } }
                 if ($state -eq 'Running') { Write-Host "Production: $state" }

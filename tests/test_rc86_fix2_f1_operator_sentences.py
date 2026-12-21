@@ -376,7 +376,7 @@ def test_post_for_real_says_why_the_fact_re_check_waits(promoting, db, state, wo
     assert str(error) == words and _shown(error)                # the tip: failure_words(error) == NOT_SAID
     assert type(error) is fe.RecheckUnavailable and type(error).__name__ == "RecheckUnavailable"
     assert isinstance(error, RuntimeError) and not isinstance(error, ValueError)
-    assert main._error_words(error) == f"RecheckUnavailable: {words}"   # a held booking's notice: as before
+    assert main._error_words(error) == words   # a held booking's notice: its sentence, no class name (fix round 3, O1)
     assert _held(db) == before and before[0] == "simulated"
 
 

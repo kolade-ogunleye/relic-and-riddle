@@ -259,6 +259,8 @@ def test_post_anyway_on_a_carousel_losing_to_an_earlier_deadline_takes_its_slot_
     r5 = qf73._carousel(db, "r5")
     assert r5["status"] == "expired" and "chose to post anyway" in posting_view.status_words(db, r5)
     assert len(_notices_for(carousel_week, r5["id"])) == 1
+    assert r5["detail"]["reason"] == "no carousel slot before its deadline"   # rc86: it was stored as spacing
+    assert len(qf73._expiry_notes(carousel_week)) == 1
 
 
 def test_post_anyway_on_a_sensitive_carousel_without_a_slot_keeps_spacing(carousel_week, frozen, tmp_path):
@@ -276,7 +278,7 @@ def test_post_anyway_on_a_sensitive_carousel_without_a_slot_keeps_spacing(carous
     qf73._passes(carousel_week, frozen, tuesday, 2)
     r0 = qf73._carousel(db, "r0")
     said = _notices_for(carousel_week, r0["id"])
-    assert len(said) == 1 and "Carousel without a slot" in said[0][0]
+    assert len(said) == 1 and "Carousel without a slot" in said[0][0] and "whose deadline is earlier" in said[0][0]
     reply = carousel_week.post_carousel_anyway(r0["id"])
     assert reply.done and "Thu 09 May" in reply and "spacing still applies" in reply
     assert "set aside" not in reply

@@ -162,9 +162,10 @@ def test_a_newer_ready_episode_takes_the_next_slot_after_a_refused_redraw(coord)
 
 
 def test_a_binding_hold_never_takes_the_slot_from_another_ready_episode(coord):
-    """The newest episode no longer matches its approval: the slot goes to the next ready one the same day."""
-    coord.make("r1", TUE - timedelta(days=3, hours=6))
-    coord.make("r2", TUE - timedelta(days=3))
+    """The episode the slot picks first (rc86: the earlier deadline; it was the newest booking) no longer matches its
+    approval: the slot goes to the next ready one the same day."""
+    coord.make("r1", TUE - timedelta(days=3))
+    coord.make("r2", TUE - timedelta(days=3, hours=6))
     _approve_on_card(coord, "r2")
     _substitute_photo(Path(coord.db.get_run("r2")["master_video_path"]).parent)
     _slot(coord, TUE)

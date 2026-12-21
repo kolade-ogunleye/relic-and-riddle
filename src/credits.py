@@ -1568,6 +1568,12 @@ def rights_evidence_ok(rec: Dict[str, Any]) -> bool:
     return not _evidence_gap(rec)
 
 
+def unconfirmed_at_source(rec: Any) -> bool:
+    """An Openverse photo whose licence was never confirmed at its own source page. One predicate for the hold
+    (_evidence_gap) and for the photos whose source is asked again (museum_sources.unconfirmed)."""
+    return isinstance(rec, dict) and rec.get("provider") == "openverse" and not rec.get("license_verified_at")
+
+
 def _evidence_gap(rec: dict[str, Any]) -> str:
     """Why rights_evidence_ok refuses `rec`, in the operator's words ("" when it accepts it)."""
     licence = str(rec.get("license", "") or "")
@@ -1581,7 +1587,7 @@ def _evidence_gap(rec: dict[str, Any]) -> str:
     from .image_rights import rights_held
     if rights_held(rec):  # public domain needs a worldwide basis: stored, or read from the record's own evidence
         return "public domain not shown worldwide"
-    if rec.get("provider") == "openverse" and not rec.get("license_verified_at"):
+    if unconfirmed_at_source(rec):
         return "licence not confirmed at source"
     if rec.get("license_url") or _PUBLIC_DOMAIN.match(licence.strip()):
         return ""

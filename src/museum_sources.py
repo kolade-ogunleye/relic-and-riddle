@@ -459,13 +459,11 @@ def _another_file(page: dict, address: str) -> bool:
 
 def unconfirmed(record) -> bool:
     """A held Openverse photo to ask its source about: its licence was never confirmed at its own source page
-    (credits._evidence_gap, "licence not confirmed at source"), and its record states a licence the project accepts.
+    (credits.unconfirmed_at_source, the hold's own predicate), and its record states a licence the project accepts.
     A record with no licence, or a refused one, is withdrawn (credits.withdrawn_credit's rule), by a release or by
     hand: no answer of the source undoes that, so it is not asked."""
-    from .credits import license_allowed
-    return (isinstance(record, dict) and record.get("provider") == "openverse"
-            and not record.get("license_verified_at")
-            and license_allowed(str(record.get("license") or ""), allow_share_alike=True))
+    from .credits import license_allowed, unconfirmed_at_source
+    return unconfirmed_at_source(record) and license_allowed(str(record.get("license") or ""), allow_share_alike=True)
 
 
 def _record_confirmation(record: dict, stated: dict) -> bool:

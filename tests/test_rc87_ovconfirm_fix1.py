@@ -73,12 +73,14 @@ def test_f1_a_new_search_still_compares_the_whole_address(monkeypatch, link):
     Commons(monkeypatch, [api_page(1, "CC BY 4.0")])
     item = {"foreign_landing_url": link, "url": file_url("Site_view_1.jpg")}
     assert museums._verify_openverse_source(item) is None
-    assert museums._verify_openverse_source({**item, "url": file_url("Site_view_1.jpg") + API_QUERY})["license"] == "CC BY 4.0"
+    whole = {**item, "url": file_url("Site_view_1.jpg") + API_QUERY}
+    assert museums._verify_openverse_source(whole)["license"] == "CC BY 4.0"
 
 
 def test_f1_one_stripping_for_the_line_search_and_the_re_confirm():
     from src import beat_images
-    row = {"title": "T", "source_url": "https://example.org/page", "download_url": file_url("Site_view_1.jpg") + API_QUERY}
+    row = {"title": "T", "source_url": "https://example.org/page",
+           "download_url": file_url("Site_view_1.jpg") + API_QUERY}
     assert commons.without_query(row["download_url"]) == file_url("Site_view_1.jpg")
     assert beat_images._source_names(row) == {"T", "https://example.org/page", file_url("Site_view_1.jpg")}
     assert commons.without_query(None) == "" and commons.without_query(file_url("a.jpg")) == file_url("a.jpg")
@@ -207,7 +209,7 @@ REAL_SHAPES = [("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0"
                ("CC BY-SA 2.0", "https://creativecommons.org/licenses/by-sa/2.0"),
                ("CC BY 2.0", "https://creativecommons.org/licenses/by/2.0")]
 SAME_AUTHORS = ["Uploader {n}", '<a href="//commons.wikimedia.org/wiki/User:Uploader_{n}" title="User:Uploader {n}">'
-                                "Uploader {n}</a>", "Uploader  {n}"]   # the author the record names, as a source words it
+                                "Uploader {n}</a>", "Uploader  {n}"]   # the record's author, as a source words it
 
 
 def shape(n):
@@ -224,13 +226,15 @@ def booked(folder, photos):
         (run / kind).mkdir(parents=True, exist_ok=True)
         stills = [run / kind / f"{kind}_{i:02d}.jpg" for i, _ in enumerate(photos, 1)]
         (run / kind / still_layout.SIDECAR).write_text(json.dumps(
-            {still.name: {"recipe": {"photo": str(photo)}} for still, photo in zip(stills, photos)}), encoding="utf-8")
+            {still.name: {"recipe": {"photo": str(photo)}} for still, photo in zip(stills, photos, strict=True)}),
+            encoding="utf-8")
         slides.append(stills)
     drawn = run / "stories" / "layout.json"
     if not drawn.is_file():   # each frame's credit as it was drawn: the lines its photo needed then
         drawn.write_text(json.dumps([{"frame": frame.name, "photo_credit": {
             "lines": (lines := multi_format.story_credit(photo)["lines"]), "drawn": lines, "fits": True, "px": 26,
-            "complete": True, "contrast": 21.0}} for frame, photo in zip(slides[1], photos)]), encoding="utf-8")
+            "complete": True, "contrast": 21.0}} for frame, photo in zip(slides[1], photos, strict=True)]),
+            encoding="utf-8")
     return multi_format.carousel_credits(slides[0])[0], multi_format.story_credit_report(slides[1])
 
 
@@ -250,7 +254,7 @@ def test_f3_a_source_stating_the_same_author_and_licence_rewords_no_credit_line(
     assert all(im["license_verified_at"] for im in after)
     # post time: 0 credit lines changed (every line changed before), and every Story frame still carries its credit
     lines_after, stories_after = booked(folder, photos)
-    assert sum(1 for a, b in zip(lines, lines_after) if a != b) == 0 and lines_after == lines
+    assert sum(1 for a, b in zip(lines, lines_after, strict=True) if a != b) == 0 and lines_after == lines
     assert stories_after == stories
     # the record: licence link (closing slash included) and author exactly as stored; the source replaced nothing
     assert json.dumps([(im["artist"], im["license"], im["license_url"]) for im in after]) == fingerprint
@@ -538,3 +542,16 @@ def test_f5_a_source_that_answers_for_the_file_and_refuses_did_not_confirm(monke
 ])
 def test_f5_the_result_line_says_why_each_photo_is_still_held(outcome, said):
     assert telegram_images.held_licences_text(outcome) == said
+
+
+# ------------------------------------------------------------ F6: one predicate for "a held Openverse record"
+def test_f6_the_hold_and_the_re_confirmation_share_one_predicate(monkeypatch):
+    shapes = [held(1), {**held(2), "license_verified_at": "2026-12-01T00:00:00+00:00"},
+              {**held(3), "provider": "commons"}, {**held(4), "provider": "met"}, held(5, "CC BY 2.0")]
+    for record in shapes:   # no behaviour change: held for this reason exactly when its source is to be asked
+        assert (credits._evidence_gap(record) == "licence not confirmed at source") is museums.unconfirmed(record) \
+            is credits.unconfirmed_at_source(record)
+    assert [museums.unconfirmed(record) for record in shapes] == [True, False, False, False, True]
+    assert not museums.unconfirmed(None) and not museums.unconfirmed("x")
+    monkeypatch.setattr(credits, "unconfirmed_at_source", lambda record: False)   # the one place both read
+    assert credits._evidence_gap(held(1)) == "" and museums.unconfirmed(held(1)) is False

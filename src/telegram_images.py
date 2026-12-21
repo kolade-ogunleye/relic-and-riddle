@@ -196,7 +196,7 @@ def held_licences_text(outcome) -> str:
     confirmed, held = outcome["confirmed"], outcome["held"]
     unchecked, other = outcome.get("unchecked", 0), outcome.get("other_hold", 0)
     refused = held - unchecked - other   # asked about that very file, and not confirmed
-    its, it = ("its", "it") if held == 1 else ("their", "they")
+    its, it, them = ("its", "it", "it") if held == 1 else ("their", "they", "them")
     if outcome.get("stopped"):
         why = "the source could not be asked just now. Fetch again later."
     elif refused == held:
@@ -204,10 +204,11 @@ def held_licences_text(outcome) -> str:
     elif unchecked == held:   # no key for the source, another aggregator, a file at another address
         why = f"{it} could not be checked at {its} source."
     elif other == held:
-        why = f"the source confirmed {its} licence, and another rights check still holds {'it' if held == 1 else 'them'}."
+        why = f"the source confirmed {its} licence, and another rights check still holds {them}."
     else:
         why = ", ".join(
-            ([f"{unchecked} could not be checked at {'its' if unchecked == 1 else 'their'} source"] if unchecked else [])
+            ([f"{unchecked} could not be checked at {'its' if unchecked == 1 else 'their'} source"]
+             if unchecked else [])
             + ([f"the source did not confirm the licence of {refused}"] if refused else [])
             + ([f"another rights check still holds {other}"] if other else [])) + "."
     if not confirmed:

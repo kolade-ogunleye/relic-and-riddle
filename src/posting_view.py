@@ -429,9 +429,9 @@ def carousel_receipt(db, post_id: int, now: datetime | None = None,
     takes its slot, and that a notice follows when one does (no_slot_told); "" when the plan holds nothing against
     it: no slot of its window is left, or its run is not posted by this bot)."""
     outlook = carousel_outlook(db, now, may_post=may_post)
-    wait = outlook["waits"].get(post_id)
     slot = outlook["plan"].get(post_id)
-    if slot or not wait:
+    wait = None if slot else outlook["waits"].get(post_id)
+    if not wait:
         return slot, ""
     return None, (spacing_words(wait) + (": " + why_words(wait["why"]) if wait["kind"] == "slot" else "")
                   + ("; a notice says what you can do" if no_slot_told(wait) and not wait["unconfirmed"] else ""))

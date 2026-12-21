@@ -274,8 +274,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
 
     Returns {"plan": {booking id: slot}, "over": the ids spacing is set aside for, "chosen": the ids Post anyway was
     chosen for (with or without spacing set aside), "now", "waits": {booking id: wait}, "refused": {booking id:
-    [(slot, spacing's reason), ...]}, "load": (the waiting carousels whose deadline is still ahead, the carousel slots
-    still to come inside any of their windows: load_line)}. A wait is given for a carousel spacing refused at a slot
+    [(slot, spacing's reason), ...]}, "load": (the waiting carousels this plan looked at, those of them it gives a
+    slot: load_line)}. A wait is given for a carousel spacing refused at a slot
     (in the plan, or earlier at its slot: its booking's "waiting_for"), one you chose to post anyway that gets no
     slot, one a carousel you chose to post anyway displaced (it would otherwise have taken that slot), and (QF-73b)
     one that loses every slot to other carousels, whose deadlines are earlier as a rule: {"kind": "spacing" | "slot",
@@ -304,7 +304,6 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
 
     def rank(p: dict[str, Any]) -> tuple:
         return _rank(p, deadlines[p["id"]], reels[p["id"]][1], overrides, lead, ahead)
-    slots = 0   # the carousel slots still to come inside a waiting carousel's window
     plan: dict[int, datetime] = out["plan"]
     shown: list[tuple[Any, datetime]] = []   # (topic, slot) of each sensitive carousel the plan posts
     taken = db.get_setting("carousel_posted_on")
@@ -318,7 +317,6 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         day += timedelta(days=1)
         if not slot or slot + SLOT_GRACE <= now or taken == slot.date().isoformat():
             continue
-        slots += any(post_schedule.carousel_may_take(slot, reels[p["id"]][1]) for p in waiting)
         eligible = []
         feed_day = slot.astimezone(post_schedule.tz()).date() in feed
         for p in waiting:
@@ -353,7 +351,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         if win["id"] in chosen and plain:   # the one that would have taken it, but for Post anyway
             runner = max(plain, key=rank)
             seen[runner["id"]]["displaced"] = seen[runner["id"]]["displaced"] or (slot, win)
-    out["load"] = (sum(1 for p in waiting if deadlines[p["id"]] >= now), slots)
+    out["load"] = (len(waiting), len(plan))
     for p in waiting:
         pid, s, detail = p["id"], seen[p["id"]], p.get("detail") or {}
         # spacing held it back: at a slot of the plan, or (no slot left to plan) at an earlier slot, its booking says
@@ -413,12 +411,16 @@ def acts_offered(wait: dict[str, Any]) -> bool:
 
 
 def load_line(outlook: dict[str, Any]) -> str:
-    """One line for Posting and Slots when more carousels wait than carousel slots come before their deadlines (so
-    some cannot post whatever the order), else ""."""
-    waiting, slots = outlook["load"]
-    if waiting <= slots:
+    """One line for Posting and Slots while the carousel plan leaves at least one waiting carousel without a slot,
+    else "". Its numbers are the plan's own (carousel_outlook's "load"). It compared the carousels with the slots
+    still to come in number, so six carousels beside six slots, none of them left in the sixth's window, showed
+    nothing (rc86 review)."""
+    waiting, placed = outlook["load"]
+    left = waiting - placed
+    if left <= 0:
         return ""
-    return f"🖼 {waiting} carousels waiting, {slots} slot{'' if slots == 1 else 's'} before their deadlines"
+    return (f"🖼 {waiting} carousel{'' if waiting == 1 else 's'} waiting, {placed} with a slot; {left} "
+            + ("has none before its deadline" if left == 1 else "have none before their deadlines"))
 
 
 def carousel_receipt(db, post_id: int, now: datetime | None = None,

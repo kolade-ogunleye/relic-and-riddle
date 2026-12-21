@@ -230,3 +230,30 @@ def test_the_three_post_anyway_texts_say_when_the_displaced_carousel_expires(ben
             "then unless a slot comes free")
     assert question.endswith(said + ".")
     assert reply.endswith(html.escape(said) + ", and you will get a notice for it.")
+
+
+# ------------------------------------------------------------------ F3. the load line counts what the plan leaves out
+
+def test_the_load_line_shows_on_both_screens_when_one_waiting_carousel_has_no_slot(bench):
+    """Six bookings at 20 Dec 14:30 ABT: six carousels wait and the plan gives five a slot. Posting and Slots both
+    say so, with the plan's own numbers (the line was absent: six carousels, six slots still to come). When every
+    waiting carousel has a slot, no line."""
+    db, ids = bench.build("six", M.MORE, M.TODAY_NOW)
+    now = M.TODAY_NOW + timedelta(minutes=30)
+    bench.clock.at = now
+    out = bench.pv.carousel_outlook(db, now)
+    assert out["load"] == (6, 5) == (len(ids), len(out["plan"]))
+    line = "🖼 6 carousels waiting, 5 with a slot; 1 has none before its deadline"
+    screens = [bench.pv.posting_panel(db, 0)[0], bench.pv.slots_screen(db, 0, now)[0]]
+    assert [text.splitlines().count(line) for text in screens] == [1, 1]
+    db.update_scheduled_post(ids["ep6"]["car"], "cancelled")          # five wait, five have a slot
+    out = bench.pv.carousel_outlook(db, now)
+    assert out["load"] == (5, 5) and bench.pv.load_line(out) == ""
+    assert "waiting," not in bench.pv.posting_panel(db, 0)[0] + bench.pv.slots_screen(db, 0, now)[0]
+
+
+def test_the_load_line_counts_one_and_several(bench):
+    assert bench.pv.load_line({"load": (1, 0)}) == "🖼 1 carousel waiting, 0 with a slot; 1 has none before its deadline"
+    assert bench.pv.load_line({"load": (7, 4)}) == ("🖼 7 carousels waiting, 4 with a slot; 3 have none before their "
+                                                    "deadlines")
+    assert bench.pv.load_line({"load": (0, 0)}) == bench.pv.load_line({"load": (3, 3)}) == ""

@@ -206,14 +206,14 @@ def test_once_its_reel_has_posted_the_notice_says_what_each_button_does(six):
 
 def test_the_screens_say_it_as_the_notice_does(six):
     """Posting warns, the episode screen says the plan is as booked and offers no action until its Reel has posted,
-    and the load line is absent while the slots suffice in number (six carousels, six slots: this one's window is
-    what fails)."""
+    and the load line counts it (fix round 1: six carousels, five with a slot)."""
     bench, db, ids, coord = six
     pv = bench.pv
     panel = pv.posting_panel(db, 0)[0] + pv.posting_panel(db, 1)[0]
     assert "Won't post: its carousel has no carousel slot before its deadline" in panel
     assert "this is the plan as booked, and it changes if the bookings do" in panel
-    assert "whose deadline is earlier" in panel and "carousels waiting" not in panel
+    assert "whose deadline is earlier" in panel
+    assert "🖼 6 carousels waiting, 5 with a slot; 1 has none before its deadline" in panel.splitlines()
     text, buttons = pv.posting_episode(db, ids["ep6"]["run_id"])
     assert "Waiting: no carousel slot before its deadline" in text
     assert "Post anyway and Let it expire are offered once it has posted." in text
@@ -406,11 +406,11 @@ def test_a_carousel_whose_reel_never_posted_expires_with_one_notice_saying_so(be
 
 # ------------------------------------------------------------------ 5. the load
 
-def test_posting_and_slots_show_the_load_only_when_carousels_outnumber_their_slots(bench):
-    line = "🖼 4 carousels waiting, 3 slots before their deadlines"
+def test_posting_and_slots_show_the_load_only_when_a_waiting_carousel_has_no_slot(bench):
+    line = "🖼 4 carousels waiting, 3 with a slot; 1 has none before its deadline"
     db, ids = bench.build("dec18", M.DEC18, M.DEC18_NOW)
     assert line in bench.pv.posting_panel(db)[0].splitlines()
     assert line in bench.pv.slots_screen(db, 0, M.DEC18_NOW)[0].splitlines()
     db, ids = bench.build("today", M.TODAY, M.TODAY_NOW)
     assert "carousels waiting" not in bench.pv.posting_panel(db)[0] + bench.pv.slots_screen(db, 0, M.TODAY_NOW)[0]
-    assert bench.pv.carousel_outlook(db, M.TODAY_NOW)["load"] == (4, 5)   # Thu 31 Dec is past every deadline
+    assert bench.pv.carousel_outlook(db, M.TODAY_NOW)["load"] == (4, 4)   # four wait, the plan places four

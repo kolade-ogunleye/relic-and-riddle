@@ -7804,9 +7804,11 @@ class TelegramApprovalBot:
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
         user_id = str(msg.get('from', {}).get('id', ''))
-        if (msg.get('from') and not self._authorized(user_id, msg.get('chat', {}).get('id', ''))
-                and not (typed or (msg.get('caption') or '').strip()).startswith('/')):
-            self._audit_stranger(msg)   # rc86 A19: checked first; their commands are written (denied) further down
+        if (msg.get('from') and not typed.startswith('/')
+                and not self._authorized(user_id, msg.get('chat', {}).get('id', ''))):
+            # rc86 A19: checked first. Their typed commands are written (denied) further down; a photo or a file is
+            # a message whatever its caption says ("/issue x" under a photo left no row)
+            self._audit_stranger(msg)
             return
         if (clean_chat() and typed and not typed.startswith('/') and command_handler is not None
                 and self._authorized(user_id, msg.get('chat', {}).get('id', ''))

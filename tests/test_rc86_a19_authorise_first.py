@@ -118,7 +118,8 @@ def test_a_command_addressed_to_another_bot_is_ignored(db, monkeypatch):
 
 
 @pytest.mark.parametrize("content, kind", [({"text": "hello"}, "text"), ({"photo": [{"file_id": "p"}]}, "photo"),
-                                           ({"sticker": {"file_id": "s"}}, "sticker")])
+                                           ({"sticker": {"file_id": "s"}}, "sticker"),
+                                           ({"photo": [{"file_id": "p"}], "caption": "/issue hello"}, "photo")])
 def test_a_strangers_message_leaves_one_denied_row_and_nothing_else(db, monkeypatch, content, kind):
     bot, fake, dash, tap, say, answers, handled = _rig(db, monkeypatch)
     sent = len(fake.calls)

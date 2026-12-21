@@ -61,7 +61,7 @@ def composer_clip_durs(durations: list[float], vo_dur: float) -> list[float]:
 COMPOSER_MARKS = ('input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]', "[{i}:v]tpad=stop_mode=clone:stop=-1",
                   "graphic_timing.fit(rec, clip_dur + graphic_timing.FRAME_TOLERANCE_S)", 'rec.get("built_speed")', "trim=duration={clip_dur:.9f}",
                   "clip_durs = [end - start for start, end in zip(starts, ends)]")
-# main.py's planner order: a graphic's cut moves later first (fit_graphic_beats), then a held still's (fit_holds, 9:16);
+# main.py's planner order: the cut before a graphic moves earlier first (fit_graphic_beats), then a held still's (fit_holds, 9:16);
 # then each graphic whose beat needs it is drawn faster and shown in its place (retime_for_beats, before the render)
 PLANNER_MARKS = ("fit_graphic_beats(beats, scenes, durations, words)", "fit_holds(beats, scenes, durations, words)",
                  "graphics.retime_for_beats(", "compose_video(render_scenes")

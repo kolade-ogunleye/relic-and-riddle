@@ -1,0 +1,209 @@
+{
+ "photos_present": "306/306",
+ "before": {
+  "faces_blurred": "320/336",
+  "non_faces_blurred": "436/900",
+  "borobudur": {
+   "assets/borobudur/01_commons.jpg": {
+    "face": "0/0",
+    "not": "17/18"
+   },
+   "assets/borobudur/03_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/05_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/06_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/07_commons.jpg": {
+    "face": "2/2",
+    "not": "0/0"
+   },
+   "assets/borobudur/10_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/12_commons.png": {
+    "face": "1/3",
+    "not": "0/2"
+   },
+   "assets/borobudur/14_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/15_commons.jpg": {
+    "face": "0/0",
+    "not": "7/9"
+   },
+   "assets/borobudur/19_commons.png": {
+    "face": "11/11",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat02_3.jpg": {
+    "face": "1/1",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat04_2.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_1.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_2.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_3.jpg": {
+    "face": "0/0",
+    "not": "2/3"
+   }
+  }
+ },
+ "after": {
+  "faces_blurred": "320/336",
+  "non_faces_blurred": "395/900",
+  "borobudur": {
+   "assets/borobudur/01_commons.jpg": {
+    "face": "0/0",
+    "not": "11/18"
+   },
+   "assets/borobudur/03_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/05_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/06_commons.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "assets/borobudur/07_commons.jpg": {
+    "face": "2/2",
+    "not": "0/0"
+   },
+   "assets/borobudur/10_commons.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "assets/borobudur/12_commons.png": {
+    "face": "1/3",
+    "not": "0/2"
+   },
+   "assets/borobudur/14_commons.jpg": {
+    "face": "0/0",
+    "not": "1/2"
+   },
+   "assets/borobudur/15_commons.jpg": {
+    "face": "0/0",
+    "not": "7/9"
+   },
+   "assets/borobudur/19_commons.png": {
+    "face": "11/11",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat02_3.jpg": {
+    "face": "1/1",
+    "not": "0/0"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat04_2.jpg": {
+    "face": "0/0",
+    "not": "1/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_1.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_2.jpg": {
+    "face": "0/0",
+    "not": "0/1"
+   },
+   "output/run_borobudur_1797783593/beat_images/beat06_3.jpg": {
+    "face": "0/0",
+    "not": "2/3"
+   }
+  }
+ },
+ "review_round_1": {
+  "gate": "no second look for a box narrower than REFIND_MIN_WIDTH (64 px)",
+  "full_scan": {
+   "photos": 1249,
+   "rc84_blurred_boxes": 1903,
+   "cleared_first_version_4b295b18": 216,
+   "cleared_now": 99,
+   "cleared_now_widths_px": [
+    76,
+    606
+   ],
+   "by_source": {
+    "development beat images": {
+     "photos": 217,
+     "boxes": 334,
+     "cleared_first_version": 33,
+     "cleared": 12
+    },
+    "production sample beat images": {
+     "photos": 143,
+     "boxes": 241,
+     "cleared_first_version": 36,
+     "cleared": 8
+    },
+    "production sample assets": {
+     "photos": 264,
+     "boxes": 391,
+     "cleared_first_version": 42,
+     "cleared": 26
+    },
+    "development assets": {
+     "photos": 625,
+     "boxes": 937,
+     "cleared_first_version": 105,
+     "cleared": 53
+    }
+   },
+   "boxes_looked_at_in_variants": 527,
+   "variant_clears_of_boxes_the_photo_keeps": {
+    "dark35": 74,
+    "half_contrast": 79,
+    "jpeg35": 11,
+    "half_size": 11
+   },
+   "variant_photos_full_pass": {
+    "what": "each box a variant would clear at the second look, with the whole photo transformed and the real detect_human_faces run on it (rc84's boxes, rc85's verdict)",
+    "looks": 101,
+    "rc84_blurs_the_spot": 6,
+    "rc85_clears_it": 6,
+    "those_cleared": "rock arch texture (Derinkuyu, twice), amber ornament, desert, roof tiles, a paper sign: no face"
+   },
+   "faces_lost_vs_rc84": 0
+  },
+  "labelled_beat_images": "beat_faces.json: 11 small visitors' faces (11 to 32 px), all blurred; 20 beat-image boxes still cleared, none a face",
+  "labelled_set_faces_64px_and_wider_second_look_min": {
+   "plain": 0.537,
+   "dark35": 0.235,
+   "half_contrast": 0.269,
+   "jpeg35": 0.562,
+   "half_size": 0.59,
+   "n": 59,
+   "source": "review round 1 labelled_scores (QF-50 + Borobudur sets); faces under 64 px are not looked at again"
+  },
+  "borobudur03_foliage": {
+   "box": [
+    1000,
+    1847,
+    203,
+    251
+   ],
+   "second_look": 0.147,
+   "cleared": true
+  }
+ }
+}

@@ -2476,16 +2476,25 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
                       words: list[dict[str, Any]], min_beat: float = MIN_BEAT
                       ) -> tuple[list[dict[str, Any]], list[float], list[dict[str, Any]]]:
     """FX-MOTION F01: a graphic whose words cannot be read on its beat even with its build played at
-    graphic_timing.SPEED_MAX gets a longer beat where the narration allows: the cut after it moves later, onto the
-    start of a word (cuts still land between words), by the least that covers the shortfall, while the next shot
-    keeps `min_beat` and is not itself a graphic. Returns (beats, durations, moves); a graphic that cannot be helped
-    is recorded with "cut": "kept" and its shortfall (the composer then shows it at SPEED_MAX)."""
+    graphic_timing.SPEED_MAX gets a longer beat where the narration allows, by the least that covers the shortfall:
+    the cut before it moves earlier into the pause after the line before, HOLD_CUT_MARGIN clear of that line's last
+    word. The shot before keeps `min_beat` and is not itself a graphic. The cut after it stays: segment_beats ends
+    each beat at the next line's first word, so the pause before the next line is already the graphic's own.
+    rc85 (production Borobudur runs 57 and 58): rc84 moved the cut after a map later onto a word of the next line,
+    so the map stayed 0.3 to 0.8 s into "the complex aligns ..." and the next line's caption showed over it; the
+    video check blocked the run. Every cut now lands at or before the first word of the line after it (late_cuts).
+    Returns (beats, durations, moves); a shortfall the pause cannot cover is recorded with "cut": "kept" and what is
+    left of it (the composer then shows the graphic at SPEED_MAX)."""
     from . import graphic_timing
     n = len(scenes)
     if not words or len(beats) != n or len(durations) != n:
         return beats, durations, []
     beats, durations = [dict(b) for b in beats], [float(d) for d in durations]
     moves: list[dict[str, Any]] = []
+
+    def free(j: int) -> bool:   # the shot before the graphic, which may give it time
+        return 0 <= j < n and not Path(scenes[j]).stem.startswith("graphic_")
+
     for k in range(n):
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
@@ -2493,27 +2502,52 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         short = graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
-        end = float(beats[k]["end"])
-        nxt_ok = k + 1 < n and not Path(scenes[k + 1]).stem.startswith("graphic_")
-        cut = None
-        if nxt_ok:
-            limit = end + durations[k + 1] - min_beat
-            cut = next((float(w["start"]) for w in words
-                        if end + short - 1e-6 <= float(w["start"]) <= limit + 1e-6), None)
-        if cut is None:
-            moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(short, 3)})
-            log.info("Beat %d: %s needs %.2f s more to be read; the narration leaves no room (next shot at its "
-                     "floor or a graphic).", k + 1, clip.name, short)
-            continue
-        shift = cut - end
-        durations[k] += shift
-        durations[k + 1] -= shift
-        beats[k]["end"] = cut
-        beats[k + 1]["start"] = cut
-        moves.append({"beat": k + 1, "clip": clip.name, "cut": "later", "seconds": round(shift, 3),
-                      "short_s": round(short, 3)})
-        log.info("Beat %d: %s's cut moved %.2f s later, onto a word, so its words are read.", k + 1, clip.name, shift)
+        start = float(beats[k]["start"])
+        earlier = 0.0
+        if free(k - 1):
+            prev_start = float(beats[k - 1]["start"])
+            said = [float(w["start"]) + float(w.get("dur", 0.0)) for w in words
+                    if prev_start - 1e-6 <= float(w["start"]) < start - 1e-6]
+            floor = max([prev_start + min_beat, *(t + HOLD_CUT_MARGIN for t in said)])
+            earlier = max(0.0, min(short, start - floor))
+        if earlier > 1e-6:
+            durations[k] += earlier
+            durations[k - 1] -= earlier
+            beats[k]["start"] = start - earlier
+            beats[k - 1]["end"] = start - earlier
+            moves.append({"beat": k + 1, "clip": clip.name, "cut": "earlier", "seconds": round(earlier, 3),
+                          "short_s": round(short, 3)})
+            log.info("Beat %d: %s's cut moved %.2f s earlier, into the pause after the line before.", k + 1,
+                     clip.name, earlier)
+        left = short - earlier
+        if left > 1e-6:
+            moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(left, 3)})
+            log.info("Beat %d: %s needs %.2f s more to be read; no pause beside it is long enough (its cuts stay at "
+                     "the lines' first words), so its build plays at the fastest speed.", k + 1, clip.name, left)
     return beats, durations, moves
+
+
+def late_cuts(beats: list[dict[str, Any]], durations: list[float], words: list[dict[str, Any]],
+              tolerance: float = 1e-6) -> list[dict[str, Any]]:
+    """The cuts (between `durations`, from 0) that land after the first word of the line they open: that line's
+    picture comes in after it has begun, and the shot before stays under its words and caption. A line's first word
+    is the first of its "word_span" (segment_beats), else the first word said from its start to its end. Each as
+    {"beat" (1-based, the beat the cut opens), "cut", "first_word", "late_s"}. `tolerance`: the frame rounding the
+    composer may add."""
+    out, at = [], 0.0
+    for k in range(min(len(durations), len(beats)) - 1):
+        at += float(durations[k])
+        nxt = beats[k + 1]
+        span = nxt.get("word_span")
+        if isinstance(span, (list, tuple)) and len(span) == 2 and 0 <= span[0] < span[1] <= len(words):
+            first = float(words[span[0]]["start"])
+        else:
+            lo, hi = float(nxt.get("start", at)), float(nxt.get("end", at + float(durations[k + 1])))
+            first = next((float(w["start"]) for w in words if lo - 1e-6 <= float(w["start"]) < hi - 1e-6), None)
+        if first is not None and at > first + tolerance:
+            out.append({"beat": k + 2, "cut": round(at, 3), "first_word": round(first, 3),
+                        "late_s": round(at - first, 3)})
+    return out
 
 
 def still_shortfall(n_beats: int, media: List[Path]) -> int:

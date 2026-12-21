@@ -1,0 +1,515 @@
+{
+ "what": "Review round 1 additions to the labelled set: the small visitors' faces production beat images lost under the first version of the second look, every beat-image box rc85 still clears, and the one real face a darkened or half-contrast variant would clear at the second look. Development photos as 'development:<path>'; production-sample photos by their SHA-256 prefix only (the sample is never committed, its paths included).",
+ "photos": [
+  {
+   "photo": "production sample",
+   "sha256_16": "d99f65a4b9d55a09",
+   "candidates": [
+    {
+     "box": [
+      1732,
+      4367,
+      18,
+      25
+     ],
+     "label": "face",
+     "note": "Pantheon crowd visitor (review round 1)",
+     "second_look": 0.0,
+     "rc85_blurs": true
+    },
+    {
+     "box": [
+      1827,
+      4309,
+      21,
+      29
+     ],
+     "label": "face",
+     "note": "Pantheon crowd visitor (review round 1)",
+     "second_look": 0.056,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "a6577d4dad818368",
+   "candidates": [
+    {
+     "box": [
+      2352,
+      3060,
+      26,
+      38
+     ],
+     "label": "face",
+     "note": "Wieliczka visitor (review round 1)",
+     "second_look": 0.062,
+     "rc85_blurs": true
+    },
+    {
+     "box": [
+      2463,
+      1772,
+      19,
+      24
+     ],
+     "label": "face",
+     "note": "Wieliczka visitor (review round 1)",
+     "second_look": 0.0,
+     "rc85_blurs": true
+    },
+    {
+     "box": [
+      2725,
+      1674,
+      15,
+      20
+     ],
+     "label": "face",
+     "note": "Wieliczka visitor (review round 1)",
+     "second_look": 0.064,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "dc0fd1bf21676873",
+   "candidates": [
+    {
+     "box": [
+      2421,
+      3764,
+      32,
+      47
+     ],
+     "label": "face",
+     "note": "Pantheon visitor (review round 1)",
+     "second_look": 0.181,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_roman_self_healing_concrete_1793163918/beat_images/beat03_3.jpg",
+   "sha256_16": "2c2753f150985850",
+   "candidates": [
+    {
+     "box": [
+      1786,
+      4360,
+      26,
+      37
+     ],
+     "label": "face",
+     "note": "Pantheon visitor (review round 1)",
+     "second_look": 0.078,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_roman_self_healing_concrete_1795857682/beat_images/gap04_3.jpg",
+   "sha256_16": "2d9c88f23eb3769c",
+   "candidates": [
+    {
+     "box": [
+      3314,
+      2326,
+      24,
+      30
+     ],
+     "label": "face",
+     "note": "Pantheon visitor (review round 1)",
+     "second_look": 0.106,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_gol_gumbaz_whispering_gallery_1793278143/beat_images/beat03_1.jpg",
+   "sha256_16": "53b6c844a41e97c9",
+   "candidates": [
+    {
+     "box": [
+      2425,
+      1840,
+      11,
+      14
+     ],
+     "label": "face",
+     "note": "Gol Gumbaz gallery visitor (review round 1)",
+     "second_look": 0.142,
+     "rc85_blurs": true
+    },
+    {
+     "box": [
+      2545,
+      1837,
+      18,
+      22
+     ],
+     "label": "face",
+     "note": "Gol Gumbaz gallery visitor (review round 1)",
+     "second_look": 0.145,
+     "rc85_blurs": true
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_derinkuyu_underground_city_1796825690/beat_images/beat08_1.png",
+   "sha256_16": "1265bee7edbe0d32",
+   "candidates": [
+    {
+     "box": [
+      1535,
+      5037,
+      389,
+      420
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_richat_structure_sahara_eye_1796046522/beat_images/beat10_2.jpg",
+   "sha256_16": "2b8283cfa6595420",
+   "candidates": [
+    {
+     "box": [
+      165,
+      2594,
+      365,
+      468
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.091,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_richat_structure_sahara_eye_1796776253/beat_images/beat10_2.jpg",
+   "sha256_16": "0fcea6a2984dd862",
+   "candidates": [
+    {
+     "box": [
+      446,
+      106,
+      545,
+      644
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.073,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_richat_structure_sahara_eye_1796776253/beat_images/beat10_3.jpg",
+   "sha256_16": "dd0b803e28c9f2e5",
+   "candidates": [
+    {
+     "box": [
+      7158,
+      2479,
+      311,
+      405
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    },
+    {
+     "box": [
+      7952,
+      4760,
+      294,
+      382
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.102,
+     "rc85_blurs": false
+    },
+    {
+     "box": [
+      2703,
+      1802,
+      447,
+      583
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.125,
+     "rc85_blurs": false
+    },
+    {
+     "box": [
+      7746,
+      2353,
+      411,
+      460
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    },
+    {
+     "box": [
+      7795,
+      3162,
+      299,
+      295
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_toxic_rivers_first_emperor_1796943884/beat_images/beat01_1.jpg",
+   "sha256_16": "fec3dcd8edde8563",
+   "candidates": [
+    {
+     "box": [
+      2157,
+      172,
+      473,
+      541
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.074,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_toxic_rivers_first_emperor_1796943884/beat_images/beat01_2.jpg",
+   "sha256_16": "311024f3d8a613e3",
+   "candidates": [
+    {
+     "box": [
+      10793,
+      6406,
+      486,
+      524
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_toxic_rivers_first_emperor_1797204301/beat_images/beat09_1.jpg",
+   "sha256_16": "c580810f8bdcacde",
+   "candidates": [
+    {
+     "box": [
+      10880,
+      8568,
+      351,
+      456
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.095,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "development:output/run_toxic_rivers_first_emperor_1797219124/beat_images/gap01_1.jpg",
+   "sha256_16": "c580810f8bdcacde",
+   "candidates": [
+    {
+     "box": [
+      10880,
+      8568,
+      351,
+      456
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.095,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "c0d3f39ff6b6f5e4",
+   "candidates": [
+    {
+     "box": [
+      3278,
+      2429,
+      76,
+      113
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.174,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "c0d3f39ff6b6f5e4",
+   "candidates": [
+    {
+     "box": [
+      3278,
+      2429,
+      76,
+      113
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.174,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "c0d3f39ff6b6f5e4",
+   "candidates": [
+    {
+     "box": [
+      3278,
+      2429,
+      76,
+      113
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.174,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "acd409c8db2d7cb0",
+   "candidates": [
+    {
+     "box": [
+      431,
+      1620,
+      344,
+      361
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.181,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "d29bcda9b581b172",
+   "candidates": [
+    {
+     "box": [
+      1322,
+      747,
+      462,
+      513
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "c150af765654787d",
+   "candidates": [
+    {
+     "box": [
+      714,
+      1775,
+      224,
+      354
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "8ed54a6fb28860ee",
+   "candidates": [
+    {
+     "box": [
+      3856,
+      581,
+      257,
+      396
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "c150af765654787d",
+   "candidates": [
+    {
+     "box": [
+      714,
+      1775,
+      224,
+      354
+     ],
+     "label": "not",
+     "note": "cleared by the second look; checked by eye (texture, ornament, painted icon, glass, manuscript)",
+     "second_look": 0.0,
+     "rc85_blurs": false
+    }
+   ]
+  },
+  {
+   "photo": "production sample",
+   "sha256_16": "8a10b7abeba550b1",
+   "candidates": [
+    {
+     "box": [
+      3521,
+      3115,
+      144,
+      230
+     ],
+     "label": "face",
+     "note": "a visitor's face reflected in a mirror: kept on the photo (0.73); a variant first pass does not find it (rc84 neither)",
+     "second_look": 0.732,
+     "rc85_blurs": true
+    }
+   ]
+  }
+ ]
+}

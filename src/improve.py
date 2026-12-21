@@ -569,12 +569,38 @@ def reclassify_ledger(db) -> int:
 
 
 # ------------------------------------------------------------------ your input
-def record_reason(db, run_id: str, reason: str, decision: str, text: str = "") -> None:
-    """A reason chip after Reject/Regenerate (and any words you add). Kept for the regenerated run."""
+# rc85 (production, rc83 and rc84): Regenerate -> Pictures showed "Add a note for the new version: type it now, or
+# tap Done", but the new version started at the reason tap and the note typed 20 s later was not used. A reason whose
+# card asks for a note is recorded with note "asked"; the new version waits (main._await_reason) until the note is
+# typed, Done is tapped (note "done"), or the note window ends.
+NOTE_ASKED, NOTE_DONE = "asked", "done"
+
+
+def record_reason(db, run_id: str, reason: str, decision: str, text: str = "", note_asked: bool = False) -> None:
+    """A reason chip after Reject/Regenerate (and any words you add). Kept for the regenerated run. `note_asked`: the
+    card now asks for a note (the review panel's "Add a note for the new version"): the new version waits for it."""
     run = db.get_run(run_id) or {}
     record(db, f"review.{reason}", text or REASONS.get(reason, reason), f"decision:{decision}",
            run_id=run_id, topic_id=run.get("topic_id"))
-    db.set_setting(f"decision_reason:{run_id}", json.dumps({"reason": reason, "text": text, "decision": decision}))
+    value = {"reason": reason, "text": text, "decision": decision}
+    if note_asked and not text:
+        value["note"] = NOTE_ASKED
+    db.set_setting(f"decision_reason:{run_id}", json.dumps(value))
+
+
+def note_done(db, run_id: str, decision: str = "regenerate") -> None:
+    """Done on the note prompt, or Redo without a note: no note is coming, the new version starts now. Keeps the
+    reason and words already recorded."""
+    current = operator_feedback(db, run_id) or {"decision": decision}
+    db.set_setting(f"decision_reason:{run_id}", json.dumps({**current, "note": NOTE_DONE}))
+
+
+def waiting_for_words(fb: dict[str, Any] | None) -> bool:
+    """Whether a regeneration should still wait for the operator's words on this feedback: a note the card asked for
+    and not yet typed or declined (Done), or "Other" without its words (the words decide what is kept)."""
+    if not fb or fb.get("text") or fb.get("note") == NOTE_DONE:
+        return False
+    return fb.get("note") == NOTE_ASKED or fb.get("reason") == "other"
 
 
 def operator_feedback(db, run_id: str) -> Optional[Dict[str, str]]:

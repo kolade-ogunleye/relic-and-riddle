@@ -22,8 +22,9 @@ to show, when it has landed, and its characters. Its `settle_s` is the last land
     more than SPEED_MAX (a 2.2 s camera travel takes no less than 1.1 s: the move stays a move, not a jump). The
     rest runs at its own pace. Picture only: the narration is never touched;
   - "short": even at SPEED_MAX the reading does not fit; `short_s` says by how much. The planner lengthens the
-    graphic's beat by that much where the narration allows (scene_planner.fit_graphic_beats: the cut after it moves
-    later, to a word's start, while the next shot keeps MIN_BEAT), before the composer retimes.
+    graphic's beat by that much where the narration's pause after the line before allows (scene_planner.
+    fit_graphic_beats: the cut before it moves earlier, while the shot before keeps MIN_BEAT; the cut after it stays
+    at the next line's first word), before the composer retimes.
 
 Round 3 (2026-12-04): the faster build is DRAWN, not resampled: graphics.retime_for_beats re-draws each graphic
 needed() names under graphics.built_at(speed, settle_s) (every renderer reads its frames' time from

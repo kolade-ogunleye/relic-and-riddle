@@ -9,8 +9,9 @@ usage: python matte.py in.png out.png --sky-rows <last row with sky beside the o
    pixel is joined to the object (the crown's rays the mask lost); inside it the old opacity is kept, except enclosed
    sky (a key-sky region of SKY_HOLE_MIN px or more: the sky between the raised arm and the head).
 4. The colour of every part-opaque pixel is unmixed from its row's sky: F = (C - (1 - a) B) / a.
-5. Below `base_top` (the foundation's lower step and the fort's wall, cut level at the crop's sides) the outline is a
-   battered plinth: its half-width grows from the step's at base_top to the full crop at the ground, antialiased.
+5. Below `base_top` (the foundation's lower step and the fort's wall, which run on past the crop's sides) the photo is
+   kept as it is and faded out over BASE_FADE px at the crop's sides (rc87 review: the first re-matte drew a battered
+   plinth the monument does not have).
 6. Solid islands under SPECK_MAX px (lit grains of sky the key grew) are removed with their faint rim.
 """
 import argparse
@@ -25,6 +26,7 @@ EDGE_BAND = 5
 SKY_HOLE_MIN = 25
 SKY_TINT, SKY_TINT_SIGMA = 15, 8
 SPECK_MAX = 12
+BASE_FADE = 48
 
 ap = argparse.ArgumentParser()
 ap.add_argument("src"); ap.add_argument("out")
@@ -84,16 +86,12 @@ new[edge] = np.where(grown[edge] | old[edge], mix[edge], 0.0)
 new[sky_rows & ~old & ~grown] = 0.0
 new[hole] = np.minimum(new[hole], key[hole])
 
-# 5. the base: a battered plinth from base_top to the ground
+# 5. the base: the photo's own lower step and fort wall, faded out over BASE_FADE px at the crop's sides (they run on
+#    past the crop); no outline is drawn that the monument does not have
 y0 = a.base_top
-cols = np.nonzero(alpha[y0 - 4] > 0.5)[0]
-half0, half1, cx = (cols.max() - cols.min() + 1) / 2, w / 2, w / 2
-for y in range(y0, h):
-    t = (y - y0) / max(1, h - 1 - y0)
-    half = half0 + (half1 - half0) * t
-    xs = np.arange(w) + 0.5
-    cover = np.clip(half - np.abs(xs - cx) + 0.5, 0, 1)
-    new[y] = np.minimum(np.maximum(new[y], cover * (alpha[y] > 0.5)), cover)
+xs = np.arange(w) + 0.5
+fade = np.clip(np.minimum(xs, w - xs) / BASE_FADE, 0, 1)
+new[y0:] = np.minimum((alpha[y0:] > 0.5).astype(float), fade[None, :])
 
 new[new < 8 / 255] = 0.0
 
@@ -127,6 +125,6 @@ out = np.dstack([np.where(new[..., None] > 0, F, rgb), new * 255]).round().astyp
 Image.fromarray(out, "RGBA").save(a.out, optimize=True)
 if a.report:
     json.dump({"key": [KEY_LO, KEY_HI], "edge_band": EDGE_BAND, "sky_hole_min": SKY_HOLE_MIN,
-               "sky_rows": a.sky_rows, "base_top": a.base_top, "base_half_width": [half0, half1],
+               "sky_rows": a.sky_rows, "base_top": a.base_top, "base_fade": BASE_FADE,
                "grown_px": int((grown & ~old).sum()), "hole_px": int(hole.sum()), "speck_px": int(speck.sum())},
               open(a.report, "w", encoding="utf-8", newline="\n"), indent=1)

@@ -312,10 +312,25 @@ _POSTER_ONLY = None   # set below: a context variable; True draws every frame an
 
 
 def landmark_files() -> list[Path]:
-    """The data a scale graphic's pixels depend on besides code: the reference file and every photo cut-out it names
-    (rc87, review: a changed cut-out left every cache key that holds a render of it unchanged)."""
-    from .reference_facts import references
-    return [REFERENCE_FILE, *sorted({REFERENCE_FILE.parent / str(r["photo"]) for r in references() if r.get("photo")})]
+    """What a scale graphic's landmark depends on besides the drawing code: the selection rule (reference_facts.py:
+    INACTIVE, the window), the reference file and every photo cut-out it names (rc87, review: a changed cut-out, or a
+    landmark switched off, left every cache key that holds a render of it unchanged)."""
+    from . import reference_facts
+    return [Path(reference_facts.__file__), REFERENCE_FILE,
+            *sorted({REFERENCE_FILE.parent / str(r["photo"]) for r in reference_facts.references() if r.get("photo")})]
+
+
+def record_poster(clip) -> Path | None:
+    """The poster beside a recorded graphic clip (its .jpg), given a lineage record that names the clip, so whatever
+    reads the poster (a carousel's diagram slide: credits.ledger_photo_credits) reaches the clip's ledger asset and
+    the credits its lineage declares (rc87 review R6: the Statue of Liberty cut-out's credit). None when there is
+    no poster."""
+    from .lineage import record_derived
+    poster = Path(clip).with_suffix(".jpg")
+    if not poster.is_file():
+        return None
+    record_derived(poster, [clip], "poster_frame")
+    return poster
 
 
 def landmark_credit(fact: dict[str, Any]) -> tuple[list[Path], list[dict[str, Any]]]:
@@ -16884,8 +16899,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             if result and sidecar(result).is_file():
                 import json
                 declaration = json.loads(sidecar(result).read_text(encoding="utf-8"))
+                poster = record_poster(result)
                 checkpoint.complete("graphic", inputs, [result, Path(result).with_suffix(".jpg"),
-                                    sidecar(result), Path(declaration["sources"][0]["path"])])
+                                    sidecar(result), Path(declaration["sources"][0]["path"]),
+                                    *([sidecar(poster)] if poster else [])])
             return result
         except LayoutError as e:   # QF-23: refused rather than drawn with its copy cut; held for the review card
             if retime is not None:   # F2: the faster draw refused; its x1 clip ships (retime_for_beats records it)

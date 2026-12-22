@@ -218,6 +218,13 @@ def credit_line_problems(line: str) -> list:
                 (("an e-mail address", _EMAIL), ("a link", _WEB), ("a handle or hashtag", _HANDLE))
                 for f in text for m in [pattern.search(f)] if m]
     problems += [f"not a source or licence URL: {u!r}" for u in urls if u != "Unknown" and _credit_url(u) != u]
+    # rc87 review R2: a published line never prints "Unknown" for its author, title, licence or licence link (an NPS
+    # photo's public-domain line printed "| Unknown" in its licence slot). The source slot keeps it for the operator's
+    # own photograph, which has no public page (incomplete_credit).
+    if len(fields) == 5 and not works:
+        problems += [f"\"Unknown\" printed as the credit's {slot}" for slot, value in
+                     zip(("author", "title", "licence", "source link", "licence link"), fields, strict=True)
+                     if value == "Unknown" and slot != "source link"]
     from .script_engine import find_banned_tropes
     problems += [f"banned phrase in the credit: {t!r}" for t in find_banned_tropes(" ".join(text))]
     return problems
@@ -243,9 +250,9 @@ def rewrite_credit_line(line: str) -> str:
     author = sanitise_credit_text(author)
     if author.lower() in ("", "unknown"):   # a line printed before AUTHOR_AT_SOURCE said "Unknown"
         author = AUTHOR_AT_SOURCE
-    return "📷 " + " | ".join([author, credit_title({"title": title}),
-                               sanitise_credit_text(licence) or "Unknown", _credit_url(source),
-                               _credit_url(licence_url)])
+    licence = sanitise_credit_text(licence) or "Unknown"
+    return "📷 " + " | ".join([author, credit_title({"title": title}), licence, _credit_url(source),
+                               _licence_link(licence, _credit_url(source), licence_url)])
 
 
 def rewrite_credit_lines(text: str) -> str:
@@ -304,9 +311,18 @@ def asset_attribution(record):
     # The author is the name the artist field states, not the whole field (author_name; design review 2026-10-29).
     # Author, title and licence are sanitised and the title capped (QF-42): no link, address, handle or hashtag
     # of an uploader's reaches the post; the source page and licence keep their URL slots.
-    return "📷 " + " | ".join([author_name(record), credit_title(record),
-                               sanitise_credit_text(record.get("license")) or "Unknown",
-                               _credit_url(record.get("source_url")), _credit_url(record.get("license_url"))])
+    licence = sanitise_credit_text(record.get("license")) or "Unknown"
+    source = _credit_url(record.get("source_url"))
+    return "📷 " + " | ".join([author_name(record), credit_title(record), licence, source,
+                               _licence_link(licence, source, record.get("license_url"))])
+
+
+def _licence_link(licence: str, source: str, licence_url) -> str:
+    """A credit's licence slot: the licence's own URL; for public domain, which has no licence to link to, the source
+    page that states it when none is recorded (rc87 review R2: an NPS photo's line printed "Unknown" there, and a
+    published line never prints "Unknown": credit_line_problems)."""
+    link = _credit_url(licence_url)
+    return source if link == "Unknown" and _PUBLIC_DOMAIN.match(licence) else link
 
 
 def _reference_records(data) -> list[dict[str, Any]]:
@@ -504,7 +520,7 @@ def compact_photo_credits(records: list) -> tuple[list[str], list[str]]:
         seen.add(long)
         author, title, licence, source, licence_url = _credit_fields(long) or [""] * 5
         link = short_source_url(record)
-        if "Unknown" in (link, licence_url, source) or not (author and licence):
+        if "Unknown" in (link, licence_url, source) or not (author and licence) or _PUBLIC_DOMAIN.match(licence):
             continue
         group = groups.setdefault((licence, licence_link_key(licence_url)),
                                   {"licence": licence, "link": licence_url, "authors": {}, "stands_for": []})
@@ -694,7 +710,10 @@ def ledger_photo_credits(data: dict, photo: Path) -> list[dict[str, Any]] | None
         if not isinstance(asset, dict):
             continue
         made_from = {_file_key(p) for p in asset.get("source_paths") or []}
-        is_or_from_asset = bool(_file_keys(asset.get("path")) & paths) or (asset.get("sha256") or None) in sums
+        # the asset is the photo, one the photo was made from, or one standing in for such a file (a graphic drawn
+        # again at a faster speed: its derived_from; a carousel's redrawn diagram names the run's own clip, rc87 R6)
+        is_or_from_asset = bool((_file_keys(asset.get("path")) | _file_keys((asset.get("derived_from") or {}).get(
+            "path"))) & paths) or (asset.get("sha256") or None) in sums
         asset_from_photo = bool(own & made_from) or bool(own_sum and own_sum in {recorded.get(p) for p in made_from})
         if not (is_or_from_asset or asset_from_photo):
             continue
@@ -739,8 +758,10 @@ def incomplete_credit(item: dict[str, Any], regenerate: bool = True) -> str:
     record = item.get("record") or {}
     # The operator's own photograph has no public page: its source is recorded as "Own work ..." (image_upload).
     own = bool(record.get("own_work")) or str(record.get("source_url") or "").strip().lower().startswith("own work")
+    # a public-domain line has no licence to link to (asset_attribution prints its source page there), but one that
+    # prints "Unknown" in the slot is incomplete (rc87 review R2)
     wanted = ([] if own else [("its source link", source)]) + (
-        [] if _PUBLIC_DOMAIN.match(licence) else [("its licence link", licence_url)])
+        [] if _PUBLIC_DOMAIN.match(licence) and licence_url != "Unknown" else [("its licence link", licence_url)])
     lacking = [what for what, value in wanted if value == "Unknown" or _credit_url(value) != value]
     if (item["kind"] == "image" and fields[0].removeprefix("📷").strip() == AUTHOR_AT_SOURCE
             and _names_someone(record)):

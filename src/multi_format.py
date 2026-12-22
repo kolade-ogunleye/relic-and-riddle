@@ -5251,6 +5251,29 @@ def _jpeg_like(im: Image.Image, kw: dict[str, Any]) -> Image.Image:
         return back.convert("RGB")
 
 
+def _record_redraw(drawn: Path, poster: Path, kind: str, spec: Any) -> None:
+    """A lineage record for a diagram redrawn for a slide, naming the run's own clip of that diagram (the poster's
+    .mp4, the asset the run's provenance ledger holds) and, for a scale, the landmark photo it draws with its credit,
+    so the carousel credits what the slide shows (credits.ledger_photo_credits; rc87 review R6: the redrawn scale
+    slide's Statue of Liberty was in no record and every carousel with it was held). Kept as it is when it already
+    names this drawing; none is written when the run's clip is gone (the slide is then held, as before)."""
+    from . import graphics
+    from .credits import sha256_file
+    from .lineage import record_derived, sidecar
+    clip = Path(poster).with_suffix(".mp4")
+    if not clip.is_file():
+        return
+    try:
+        if sidecar(drawn).is_file() and json.loads(sidecar(drawn).read_text(encoding="utf-8")).get("sha256") == \
+                sha256_file(drawn):
+            return
+        landmark, credits = graphics.landmark_credit(spec) if kind == "scale" else ([], [])
+        record_derived(drawn, [clip, *landmark], "redrawn_poster",
+                       {"original_drawing": True, "source_credits": credits})
+    except (OSError, ValueError) as e:
+        log.warning("Diagram slide: the %s drawing's lineage not recorded (%s).", kind, e)
+
+
 def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | None,
                    room: tuple[int, int] | None = None, slide_width: int | None = None,
                    boosts: dict[str, tuple[float, float, str]] | None = None) -> tuple[Path | None, str]:
@@ -5314,6 +5337,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
             floor is None or slide_drawing(out.with_suffix(".jpg"))) and cached is not None:
         # SYS-A-c4-4: the parts the cached drawing left out are recorded again, never dropped on a cache hit
         record_drawing_omissions(payload, cached, outer, out.with_suffix(".jpg"))
+        _record_redraw(out.with_suffix(".jpg"), poster, kind, spec)
         return out.with_suffix(".jpg"), "redrawn under the active brand (cached)"
     # SYS-A-c4-4 (freeze integration 4): the redraw runs with the omission ledger open, as graphics.make_all runs the
     # graphics: a part the renderer leaves out (refusal.omit: a scale's refused referent note, a map's name, a
@@ -5350,6 +5374,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     except OSError as e:   # the drawing is used; its rows are recorded below (a later call draws it again)
         log.warning("Diagram slide: the %s drawing's omissions not stored beside it (%s).", kind, e)
     record_drawing_omissions(payload, rows, outer, out.with_suffix(".jpg"))
+    _record_redraw(out.with_suffix(".jpg"), poster, kind, spec)
     if floor is not None:
         Path(str(out.with_suffix(".jpg")) + DRAWING_SIDECAR).write_text(
             json.dumps({"drawing_floor": floor, "size": list(size)}, indent=1, ensure_ascii=False),

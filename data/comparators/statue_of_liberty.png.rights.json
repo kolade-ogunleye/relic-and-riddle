@@ -1,6 +1,6 @@
 {
   "path": "data/comparators/statue_of_liberty.png",
-  "sha256": "fce5727b7d9432873e3738c06e7cd6fa5dc61d2ad12ced06ef9790b121bfc196",
+  "sha256": "942eefcbf914bb4f7677daa7a2cbb0c25365a30e21adabfaba813e92fc7261e7",
   "kind": "photo cut-out (scale graphic landmark R_LIBERTY)",
   "source": {
     "archive": "NPGallery (National Park Service)",
@@ -40,7 +40,7 @@
     "ground_row": 2092,
     "fort_wall_band": "below row 1862 (the foundation's lower step and Fort Wood's walls) kept only within x 1716-2284, centred on the pedestal (x 2000) and 0.36 of the height across, the width the drawn statue kept: the star wall's full spread is not drawn",
     "colour": "unchanged",
-    "rematte": "rc87 (2026-12-21): re-matted from the cut-out's own pixels (the photo's colour is kept under transparent pixels): the sky's colour per row, a colour key, edge opacity from the object's colour beside each edge pixel, the sky unmixed from part-opaque pixels; the crown's rays and the sky between the raised arm and the head recovered; below row 1360 of the crop (the foundation's lower step and Fort Wood's wall) a battered plinth widening to the crop at the ground in place of the cut rectangle; solid specks under 12 px (lit grains of sky) removed (docs/reviews/rc87-comparators-2026-12-22/scripts/matte.py; sky fringe 15,495 -> 81 px)"
+    "rematte": "rc87 (2026-12-21): re-matted from the cut-out's own pixels (the photo's colour is kept under transparent pixels): the sky's colour per row, a colour key, edge opacity from the object's colour beside each edge pixel, the sky unmixed from part-opaque pixels; the crown's rays and the sky between the raised arm and the head recovered; below row 1360 of the crop (the foundation's lower step and Fort Wood's wall, which run on past the crop) the photo kept and faded out over 48 px at the crop's sides in place of the cut rectangle; solid specks under 12 px (lit grains of sky) removed (docs/reviews/rc87-comparators-2026-12-22/scripts/matte.py; sky fringe 15,495 -> 81 px)"
   },
   "measured_height": {
     "reference_feet": 305.0833,
@@ -53,7 +53,7 @@
     "artist": "National Park Service",
     "title": "The Statue of Liberty on Liberty Island",
     "license": "Public domain",
-    "license_url": "",
+    "license_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
     "source_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
     "attribution_required": true,
     "attribution_basis": "Public domain asks no credit; NPGallery's photo credit field reads \"NPS Photo\", so the photo is credited as the source asks, like any photo a source asks a credit for (credits.asset_attribution).",

@@ -154,7 +154,8 @@ def test_a_run_drawing_the_liberty_photo_credits_it_in_its_description(tmp_path,
     """rc87 fix 2: the Statue of Liberty cut-out (an NPS photo) reached no credit and no ledger record: the scale
     graphic declared itself an original drawing with no media. Production's fact (Derinkuyu, about 280 ft deep)."""
     from src import graphics
-    from src.credits import add_provenance_attributions, generate_provenance_ledger, ledger_photo_credits
+    from src.credits import (CREDITED_TEXT_FIELDS, add_provenance_attributions, credit_line_problems,
+                             generate_provenance_ledger, ledger_photo_credits)
     monkeypatch.setattr("src.config.ASSETS_DIR", tmp_path / "assets")
     payload = {"scale_fact": dict(DERINKUYU), "narration_script": "", "caption": "Caption",
                "description": "Description"}
@@ -170,9 +171,31 @@ def test_a_run_drawing_the_liberty_photo_credits_it_in_its_description(tmp_path,
     assert ledger_photo_credits(data, liberty) == [asset]
     add_provenance_attributions(payload, ledger)
     line = next(ln for ln in payload["description"].splitlines() if "npgallery.nps.gov" in ln)
-    assert line.startswith("📷 National Park Service | The Statue of Liberty on Liberty Island | Public domain | "
-                           "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35")
+    page = "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35"
+    # rc87 review R2: the whole line; its licence slot is the asset page that states "Public domain:Full Granting
+    # Rights", never "Unknown"
+    assert line == ("📷 National Park Service | The Statue of Liberty on Liberty Island | Public domain | "
+                    f"{page} | {page}")
     assert line in payload["caption"]
+    assert credit_line_problems(line) == []
+    for field in CREDITED_TEXT_FIELDS:
+        assert "Unknown" not in str(payload.get(field) or ""), field
+
+
+def test_a_published_credit_line_never_prints_unknown():
+    """rc87 review R2: "Unknown" in a line's author, title, licence or licence link is a credit-line problem (the
+    release gate's credit_lines check holds it) and an incomplete credit (licence_credits), public domain included.
+    The source slot keeps it for the operator's own photograph, which has no public page."""
+    from src.credits import credit_line_problems, incomplete_credit
+    page = "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35"
+    bad = f"📷 National Park Service | The Statue of Liberty on Liberty Island | Public domain | {page} | Unknown"
+    assert credit_line_problems(bad) == ['"Unknown" printed as the credit\'s licence link']
+    assert incomplete_credit({"kind": "image", "line": bad, "record": {}}) == "its licence link"
+    good = bad.replace("| Unknown", f"| {page}")
+    assert credit_line_problems(good) == [] and incomplete_credit({"kind": "image", "line": good, "record": {}}) == ""
+    assert credit_line_problems(f"📷 Unknown | Untitled | CC BY 4.0 | {page} | {page}")
+    own = "📷 The operator | My photo | CC BY 4.0 | Unknown | https://creativecommons.org/licenses/by/4.0"
+    assert credit_line_problems(own) == []
 
 
 def test_a_drawn_landmark_declares_no_photo():
@@ -230,15 +253,21 @@ def test_the_liberty_cut_out_carries_no_sky_fringe(ground):
     assert sky.sum() < 200
 
 
-def test_the_liberty_base_is_a_plinth_not_a_cut_rectangle():
+def test_the_liberty_base_fades_at_the_crop_not_a_cut_rectangle():
     """rc87 fix 5: below the foundation's upper step the rc85 cut-out was the crop's full width from row 1360 to the
-    ground (a rectangle cut at the crop's sides). Now the outline widens row by row to the ground (a battered plinth),
-    still standing on the crop's full width at the ground (its last row is the ground, its width the cut-out's)."""
+    ground, cut hard at the crop's sides (a rectangle). The review of the first re-matte (a straight diagonal plinth
+    through the step's ledge and the fort wall's courses) asked for no outline the monument does not have: the photo's
+    lower step and wall are kept as they are and fade out at the crop's sides, the same in every row (no slope) below
+    the step's own corner on the right (rows 1360-1369, the photo's outline, kept)."""
     import numpy as np
-    solid = _liberty_rgba()[..., 3] > 127
-    widths = [int(np.ptp(np.nonzero(row)[0])) + 1 for row in solid[1362:]]
-    assert widths[-1] == solid.shape[1] and widths[0] <= 0.9 * solid.shape[1]
-    assert all(b >= a for a, b in itertools.pairwise(widths))
+    alpha = _liberty_rgba()[..., 3]
+    base = alpha[1370:]
+    assert (base == base[0]).all()                                  # every row alike: no battered outline
+    row = base[0]
+    width = row.size
+    assert row[0] == 0 and row[-1] == 0 and (row[60:width - 60] == 255).all()
+    ramp = row[:60]
+    assert all(b >= a for a, b in itertools.pairwise(ramp)) and 30 <= int(np.argmax(ramp == 255)) <= 60
 
 
 def test_the_liberty_cut_out_carries_no_speck():
@@ -250,3 +279,100 @@ def test_the_liberty_cut_out_carries_no_speck():
     from scipy import ndimage
     islands, _n = ndimage.label(_liberty_rgba()[..., 3] > 127, structure=np.ones((3, 3)))
     assert min(np.bincount(islands.ravel())[1:]) >= 50
+
+
+@pytest.mark.parametrize("fact,credited", [(DERINKUYU, True),
+                                           ({"value": 450.0, "unit": "ft", "dimension": "height",
+                                             "subject": "Tower", "approximate": True}, False)],
+                         ids=["liberty", "pyramid"])
+def test_a_carousel_scale_slide_credits_the_photo_it_shows(tmp_path, monkeypatch, fact, credited):
+    """rc87 review R6: the stored scale poster and the slide's redrawn drawing were in no record the run's ledger
+    could follow (ledger_photo_credits None), so main._carousel_request held every carousel with a scale slide
+    (CarouselCreditHold) and the Liberty credit reached no carousel caption. Now both posters lead to the run's scale
+    clip: the Liberty slide asks the Liberty line, a drawn pyramid asks none."""
+    import json
+
+    from src import graphics, multi_format
+    from src.credits import asset_attribution, generate_provenance_ledger, ledger_photo_credits, withdrawn_credit
+    monkeypatch.setattr("src.config.ASSETS_DIR", tmp_path / "assets")
+    payload = {"scale_fact": dict(fact), "narration_script": "", "caption": "Caption", "description": "Description"}
+    made = graphics.make_all(payload, {"id": "t", "location": {}}, tmp_path, only={"scale"})
+    scale = next(p for p in made if p.name == "graphic_scale.mp4")
+    ledger = json.loads(generate_provenance_ledger(tmp_path, {"id": "t"}, payload, scale,
+                                                   media_items=[scale]).read_text(encoding="utf-8"))
+    poster = scale.with_suffix(".jpg")
+    drawn, _why = multi_format.current_poster(tmp_path / "carousel_draw", poster, payload, room=(1296, 1100),
+                                              slide_width=1440)
+    assert drawn is not None and drawn != poster
+    for shown in (poster, drawn):
+        found = ledger_photo_credits(ledger, shown)
+        assert withdrawn_credit(shown) == ""
+        if credited:
+            assert [asset_attribution(a) for a in found] == [asset_attribution(ledger["assets"][0])], shown
+            assert "npgallery.nps.gov" in asset_attribution(found[0])
+        else:
+            assert found == [], shown
+
+
+def _liberty_drawn(monkeypatch, tmp_path, value, dimension, size, carousel=False, gone=()):
+    """The drawn height (px) of the Statue of Liberty cut-out on a scale graphic's last frame: the render loop as
+    make_all runs it, one frame a second and no encoder (the paste's own height, graphics._paste_photo)."""
+    from src import graphics
+    from src.refusal import collecting
+    seen = {}
+    real = graphics._paste_photo
+
+    def paste(d, photo, cx, base_y, h, colour):
+        seen["h"] = h
+        return real(d, photo, cx, base_y, h, colour)
+
+    def encode(frames, path, n, width=1080, height=1920):
+        for _frame in frames:
+            pass
+        return path
+    monkeypatch.setattr(graphics, "VIDEO_FPS", 1)
+    monkeypatch.setattr(graphics, "graded_frame", lambda frame, work, vignette=False: None)
+    monkeypatch.setattr(graphics, "_encode", encode)
+    monkeypatch.setattr(graphics, "_paste_photo", paste)
+    fact = {"value": float(value), "unit": "ft", "dimension": dimension, "subject": "Test subject",
+            "approximate": False, reference_facts.EXCLUDED: list(gone)}
+    assert reference_facts.selected_reference(fact)["id"] == "R_LIBERTY"
+    extra = {"drawing_floor": graphics.diagram_label_floor(1440)} if carousel else {}
+    with collecting():
+        graphics.render_scale(fact, tmp_path / "s.mp4", *size, **extra)
+    return seen["h"]
+
+
+FORMATS = {"9x16": ((1080, 1920), False), "16x9": ((1920, 1080), False), "carousel": ((1296, 1100), True)}
+
+
+@pytest.mark.parametrize("fmt,kailasa,derinkuyu,smallest",
+                         [("9x16", 627, 496, 289), ("16x9", 618, 656, 309), ("carousel", 980.5, 998, 474.5)])
+def test_a_liberty_pick_keeps_its_footprint_and_its_likeness_floor(monkeypatch, tmp_path, fmt, kailasa, derinkuyu,
+                                                                    smallest):
+    """rc87 review R4: a 5 px speck in the cut-out's top rows laid the 9:16 Kailasa chart 17 % shorter, unseen: the
+    drawn height of a Liberty pick is pinned per format (production's Kailasa, 107 ft; Derinkuyu, 280 ft deep).
+    R5: the smallest it is ever drawn (PHOTO_MAX_RATIO: a 610 ft subject with the pyramid excluded) stays at the
+    size the blind reads named it at 90 or more; a larger ratio picks no Liberty."""
+    size, carousel = FORMATS[fmt]
+    assert _liberty_drawn(monkeypatch, tmp_path, 107, "height", size, carousel) == pytest.approx(kailasa, abs=2)
+    assert _liberty_drawn(monkeypatch, tmp_path, 280, "depth", size, carousel) == pytest.approx(derinkuyu, abs=2)
+    assert _liberty_drawn(monkeypatch, tmp_path, 610, "height", size, carousel, ["R_PYRAMID"]) == \
+        pytest.approx(smallest, abs=2)
+
+
+def test_a_photo_landmark_is_never_picked_past_its_likeness_ratio():
+    """rc87 review R5: the smallest 16:9 Statue of Liberty (209 px, a 900 ft subject with the pyramid excluded) was
+    named at 85 by a fresh reader. A photo landmark is picked only up to PHOTO_MAX_RATIO times smaller than the
+    subject; past it the next landmark that fits, else none."""
+    pick = reference_facts.selected_reference
+    assert reference_facts.PHOTO_MAX_RATIO == 2
+    for unit, scale in (("ft", 1.0), ("m", 3.28084)):
+        for v in range(300, 1000, 7):
+            for gone in ([], ["R_PYRAMID"]):
+                ref = pick({"value": v / scale, "unit": unit, reference_facts.EXCLUDED: gone})
+                if ref and ref.get("photo"):
+                    assert v / ref["feet"] <= reference_facts.PHOTO_MAX_RATIO + 1e-9, (v, unit, gone)
+    assert pick({"value": 900, "unit": "ft", reference_facts.EXCLUDED: ["R_PYRAMID"]}) is None
+    assert pick({"value": 610, "unit": "ft", reference_facts.EXCLUDED: ["R_PYRAMID"]})["id"] == "R_LIBERTY"
+    assert pick({"value": 900, "unit": "ft"})["id"] == "R_PYRAMID"

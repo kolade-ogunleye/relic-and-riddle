@@ -61,6 +61,13 @@ PERSON = "R_US_HEIGHT"
 # (41 pt) at 4x, 90 px (32 pt) at 5x and 43 px (16 pt) at 10.4x (the Colossi); a blind read called it a person "at a
 # glance" at 4x and "barely" at 5x. The floor is 110 px on the 1080 x 1920 frame (40 pt), so 4x.
 PERSON_FALLBACK_MAX_RATIO = 4
+# A photo landmark is drawn only up to this many times smaller than the subject (rc87 review R5): its likeness was
+# measured on blind reads of the renders (two fresh readers, unlabelled crops) at 90-92 at 196-322 px and at 85 for
+# the 209 px 16:9 crop (900 ft, 2.95x, where the pyramid was excluded), against 97-99 from 496 px up. At 2x the
+# Statue of Liberty stands about 290 px on 9:16 and 310 px on 16:9 (the drawn height is the plot's height over the
+# ratio): past it the next landmark that fits is drawn, or none. The drawn landmarks (the pyramid) and the person keep
+# their own rules.
+PHOTO_MAX_RATIO = 2
 # References kept with their data (and cut-out, and rights record) but never selected. A landmark is active only after
 # it passes the likeness gate: a blind viewer names it from unlabelled renders, confidently, at every drawn size.
 # r4 fixes C, lander D1 (2026-12-19): the Mount Rushmore head's drawing failed it (the video check read it as a moai on
@@ -104,6 +111,8 @@ def selected_reference(scale_fact, rows=None):
     pool = [r for r in (references() if rows is None else rows) if r["id"] not in gone]
 
     def reads(r):
+        if r.get("photo") and feet / r["feet"] > PHOTO_MAX_RATIO:
+            return False
         return r["id"] != PERSON or feet / r["feet"] <= PERSON_FALLBACK_MAX_RATIO
     inside = [r for r in pool if 1 / 3 <= feet / r["feet"] <= 3 and reads(r)]
     if not inside:

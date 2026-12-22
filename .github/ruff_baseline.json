@@ -404,7 +404,7 @@
    "UP045": 3
   },
   "src/fact_evidence.py": {
-   "E501": 2
+   "E501": 1
   },
   "src/fact_sheet.py": {
    "E501": 33,

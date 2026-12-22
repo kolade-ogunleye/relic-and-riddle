@@ -340,28 +340,35 @@ def _badged_before_rc87(scene: object) -> bool:
 
 
 def _untraced_why(scene: str, why: str) -> str:
-    """Why a scene cannot be traced, without naming the scene again ("the record of scene_02.mp4 cannot be read",
-    after the scene's own name, is "its record cannot be read")."""
+    """Why a scene cannot be traced, without naming the scene again, so scenes that share a reason share its words:
+    "the record of scene_02.mp4 cannot be read" after the scene's own name is "its record cannot be read", and any
+    other mention of it is "it" (a ledger's "the rights of scene_01.mp4 are not verified": "its rights ...")."""
     name = Path(scene).name
-    return (str(why or "no reason").replace(f"the record of {name}", "its record")
-            .replace(f"the records of {name}", "its records").replace(f"{name} is missing", "its file is missing"))
+    said = str(why or "no reason")
+    for words, plain in (("the records of {}", "its records"), ("the record of {}", "its record"),
+                         ("the rights of {}", "its rights"), ("{} is missing", "its file is missing"),
+                         ("{} here", "the file here"), ("{}", "it")):
+        said = said.replace(words.format(name), plain)
+    return said.replace("its file is missing, and provenance.json cannot verify it: ", "file gone; provenance.json: ")
+
+
+SHOWN_PER_REASON = 3   # scenes named for one reason before "and N more" (the card cuts a long finding)
+REASONS_SHOWN = 2      # reasons said before "N more for other reasons"
+REASON_CHARS = 110     # a reason's words at most (cut at a word): cards cut a long finding (review Summary, notices)
 
 
 def _together(names: list[str], beats: list[int]) -> tuple[str, bool]:
-    """Scenes named as one subject, ("AI motion clips 2 and 4 (beats 1, 5)", plural): AI motion clips by their
-    numbers, any other by its own name (asset_names)."""
+    """Scenes named as one subject, (words, plural): AI motion clips by their beats ("the AI motion clips at beats 1
+    and 4"; asset_names names motion_NN.mp4 by its own number, which is not its beat), any other by its own name."""
     from .asset_names import operator_text
 
     def listed(items: list[str]) -> str:
         return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-    said = [operator_text(n) for n in names]
-    where = f" ({'beat' if len(beats) == 1 else 'beats'} {', '.join(str(b) for b in beats)})"
-    clip = "AI motion clip "
-    if all(s.startswith(clip) for s in said):
-        subject = ("AI motion clip " if len(said) == 1 else "AI motion clips ") + listed([s[len(clip):] for s in said])
-    else:
-        subject = listed(said)
-    return subject + where, len(said) > 1
+    clip = [str(b) for n, b in zip(names, beats, strict=True) if operator_text(n).startswith("AI motion clip ")]
+    other = [operator_text(n) for n in names if not operator_text(n).startswith("AI motion clip ")]
+    parts = ([f"the AI motion clip{'s' if len(clip) > 1 else ''} at beat{'s' if len(clip) > 1 else ''} "
+              + listed(clip)] if clip else []) + other
+    return listed(parts), len(names) > 1
 
 
 def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
@@ -369,10 +376,13 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
     on-screen label it needs now, [] when every scene is real or a labelled illustration. Decided from the manifest's
     own scene list (ai_label.scene_verdicts: on_screen, and for a scene whose file or record is gone, the run's
     provenance ledger, QF-65d; rc87 F1): an AI-made scene that composer did not label (an AI motion clip: it badged
-    illustrations only), an illustration whose captions draw no badge, or a scene that neither proves. At most three
-    findings (the card shows three), each subject first, its reason after: the unlabelled AI scenes together, the
-    unlabelled illustrations together, the untraceable scenes together; the advice (hold_advice, worded per surface)
-    is the last sentence of the last one, so it is never cut. A scene is named by its beat, its place in the video."""
+    illustrations only), an illustration whose captions draw no badge, or a scene that neither proves. A scene the
+    ledger shows made from a real photo, held only for its rights, is not AI-made: the rights checks (asset_rights,
+    Photo rights) hold it, not this one (rc87 FU-A1). At most three findings (the card shows three), each subject
+    first, its reason after: the unlabelled AI scenes together, the unlabelled illustrations together, the untraceable
+    scenes grouped by their reason, SHOWN_PER_REASON named per reason, REASONS_SHOWN reasons; the advice (hold_advice,
+    worded per surface) is the last sentence of the last finding. A scene is named by its beat, its place in the
+    video."""
     from .ai_label import on_screen, scene_verdicts
     advice = hold_advice.AI_LABEL_RERENDER
     manifest = Path(master).with_suffix(".composition.json")
@@ -381,7 +391,7 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
         rows = found[0]
     else:   # a list of scenes records no checksum, so no ledger can vouch for one
         scenes = composition.get("scenes")
-        rows = [(str(s), *on_screen(s)) for s in (scenes if isinstance(scenes, list) else [])]
+        rows = [(str(s), *on_screen(s), False) for s in (scenes if isinstance(scenes, list) else [])]
     if not rows:
         return [f"the video's record lists no scenes, so its AI label cannot be checked. {advice}"]
     try:
@@ -393,11 +403,11 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
     undrawn: list[int] = []
     untraced: list[tuple[str, int, str]] = []
     seen: set[str] = set()
-    for beat, (scene, verdict, why) in enumerate(rows, start=1):
+    for beat, (scene, verdict, why, rights_held) in enumerate(rows, start=1):
         if scene in seen:
             continue
         seen.add(scene)
-        if verdict == "unknown":
+        if verdict == "unknown" and not rights_held:
             untraced.append((Path(scene).name, beat, _untraced_why(scene, why)))
         elif verdict == "ai" and not _badged_before_rc87(scene):
             unlabelled.append((Path(scene).name, beat))
@@ -416,14 +426,22 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
                         f"{'their' if many else 'its'} captions draw none")
     if untraced:
         from .asset_names import operator_text
+        def short(why: str) -> str:
+            return why if len(why) <= REASON_CHARS else why[:REASON_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "…"
         by_why: dict[str, list[str]] = {}
-        for n, _, why in untraced:   # scenes that share a reason, with it said once
-            by_why.setdefault(why, []).append(operator_text(n))
-        named = [f"{' and '.join(ns)} ({'each: ' if len(ns) > 1 else ''}{why})" for why, ns in by_why.items()]
-        many = len(untraced) > 1
+        for n, _, why in untraced:   # scenes that share a reason (as the operator reads it), with it said once
+            by_why.setdefault(short(operator_text(why)), []).append(operator_text(n))
+        named = []
+        for why, ns in by_why.items():
+            shown = (" and ".join([", ".join(ns[:-1]), ns[-1]]) if 1 < len(ns) <= SHOWN_PER_REASON else
+                     ", ".join(ns[:SHOWN_PER_REASON]) + f" and {len(ns) - SHOWN_PER_REASON} more"
+                     if len(ns) > SHOWN_PER_REASON else ns[0])
+            named.append(f"{shown} ({'each: ' if len(ns) > 1 else ''}{why})")
+        if len(named) > REASONS_SHOWN:
+            rest = sum(len(ns) for ns in list(by_why.values())[REASONS_SHOWN:])
+            named = named[:REASONS_SHOWN] + [f"{rest} more for other reasons"]
         findings.append((", ".join(named[:-1]) + " and " if len(named) > 1 else "") + named[-1]
-                        + " cannot be shown to be AI-made or real, so whether "
-                        + ("they need" if many else "it needs") + f" the label is not known: {before}")
+                        + " cannot be checked for AI" + ("" if findings else f": {before}"))
     return [*findings[:-1], f"{findings[-1]}. {advice}"] if findings else []
 
 

@@ -80,17 +80,34 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
   serves both) and held only when neither proves it. The hold is subject first, its reason after, one finding per
   kind (unlabelled AI scenes together, unlabelled illustrations, untraceable scenes; at most three, which the card
   shows), and the advice (`hold_advice.AI_LABEL_RERENDER`, worded per surface) is the last sentence of the last
-  finding, so it is never cut. An AI motion clip is "AI motion clip N" (`asset_names` maps `motion_NN.mp4`) with its
-  beat. Real text, pre-rc87 Nazca dev run (motion_02 at beat 1):
+  finding. An AI motion clip is named by its beat ("the AI motion clip at beat 1"; `asset_names` maps
+  `motion_NN.mp4` to "AI motion clip N" elsewhere). Real text, pre-rc87 Nazca dev run (motion_02 at beat 1):
   - before, booked post: "On-screen AI label: motion_02.mp4: AI-made (AI motion clip (motion_02.mp4, kling-3.0)) and
     shown without the AI-GENERATED label; composed before the on-screen AI label covered it; a new render labels it
     (a new version is one).; beat 6's moving shot: not shown to be AI-made or real (beat 2's picture is missing);
     composed before ... (repeated per scene)"
-  - after, booked post: "On-screen AI label: AI motion clip 2 (beat 1) is AI-made but has no AI-GENERATED label:
+  - after, booked post: "On-screen AI label: the AI motion clip at beat 1 is AI-made but has no AI-GENERATED label:
     this video was made before the label existed. A new version labels it."
   - after, review card: "... this video was made before the label existed. Regenerate makes a new version that
     labels it."
-  - several clips: "AI motion clips 1 and 4 (beats 1, 4) are AI-made but have no AI-GENERATED label: ..."
+  - several clips: "the AI motion clips at beats 1 and 4 are AI-made but have no AI-GENERATED label: ..."
+- **Follow-up FU-1, FU-2, FU-A1 (second re-review).**
+  - FU-2: a source photo whose record cannot be followed inside the ledger check is "unknown" (held with its
+    reason), never an exception out of `write_release_report`.
+  - FU-1: untraceable scenes are grouped by their reason as the operator reads it (the scene's own name taken out
+    of ledger reasons, the ledger boilerplate shortened to "file gone; provenance.json: ..."), 3 named per reason
+    then "and N more", 2 reasons then "N more for other reasons", each reason cut at a word at 110 chars.
+    Production sample (33 pre-rc87 manifests, read-only): review-line lengths max 2323 before, 391 after; 15 of the
+    19 holds are 183 chars. Trepanation 1793711111, review card: before, one 2323-char line listing 9 scenes each
+    with its own copy of "the rights of scene_NN.mp4 are not verified: ..."; after, "On-screen AI label: one of
+    the topic's photos (file gone; provenance.json: it does not show what made it) cannot be checked for AI: this
+    video was made before the label existed. Regenerate makes a new version that labels it." (224 chars).
+  - FU-A1: a freed clip the ledger shows made from a credited photo, nothing AI, but held for its rights is not an
+    AI-label hold (`scene_verdicts` marks it `rights_held`); Photo rights (`asset_rights`) holds it, as it already
+    did on that run.
+  - Surface limit (not changed here): the Story/carousel "not posted" notice cuts all checks' reasons, joined, at
+    300 chars (main.py `_block_booking`), and the review Summary cuts a blocking note at a word; the AI-label line
+    is 183-266 chars in 18 of 19 sample holds, 391 at worst.
   - dev copy, 24 pre-rc87 manifests: 15 pass / 9 held before; 20 pass / 4 held after, the 4 being exactly the runs
     with an unlabelled AI motion clip (the 5 held only on freed files now verify from their ledgers).
 

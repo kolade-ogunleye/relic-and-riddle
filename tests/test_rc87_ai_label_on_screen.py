@@ -208,9 +208,69 @@ def test_an_old_masters_freed_scene_is_verified_from_the_runs_provenance_ledger(
     (run / "provenance.json").unlink()
     held = release.ai_label_on_screen_check(master)
     assert held["status"] == "needs_review"
-    assert held["detail"] == ["beat 1's moving shot (its file is missing, and provenance.json cannot verify it: the "
-                              "run has none) cannot be shown to be AI-made or real, so whether it needs the label is "
-                              "not known: this video was made before the label existed. Re-render it to label it."]
+    assert held["detail"] == ["beat 1's moving shot (file gone; provenance.json: the run has none) cannot be checked "
+                              "for AI: this video was made before the label existed. Re-render it to label it."]
+
+
+def test_a_source_record_that_cannot_be_followed_holds_the_old_master_and_never_raises(tmp_path, monkeypatch):
+    """rc87 FU-2 (failed on 25e93f1e: RuntimeError out of ai_label._ledger_scene, so write_release_report crashed):
+    the ledger path traces the freed clip's photo again; a record that cannot be followed there is "unknown", held
+    with its reason, as on_screen does for the scene itself."""
+    from tests.test_qf65d_older_stills_provenance import _older_run
+    run, photo = _older_run(tmp_path, monkeypatch)
+    real = ai_label.trace
+
+    def broken(path, *a, **k):
+        if Path(str(path)).name == photo.name:
+            raise RuntimeError("broken record")
+        return real(path, *a, **k)
+    monkeypatch.setattr(ai_label, "trace", broken)
+    held = release.ai_label_on_screen_check(run / "topic_master.mp4")
+    assert held["status"] == "needs_review"
+    assert held["detail"] == ["beat 1's moving shot (file gone; provenance.json: the records of one of the topic's "
+                              "photos cannot be followed) cannot be checked for AI: this video was made before the "
+                              "label existed. Re-render it to label it."]
+
+
+def test_a_freed_clip_the_ledger_shows_real_but_holds_for_rights_is_not_an_ai_label_hold(tmp_path, monkeypatch):
+    """rc87 FU-A1 (failed on 25e93f1e: "cannot be shown to be AI-made or real"): the ledger shows the clip made from
+    a credited photo, nothing AI; only its rights are held, which asset_rights (Photo rights) holds, not this check."""
+    from tests.test_qf65d_older_stills_provenance import _older_run
+    run, _ = _older_run(tmp_path, monkeypatch)
+    ledger = json.loads((run / "provenance.json").read_text(encoding="utf-8"))
+    for asset in ledger["assets"]:
+        if asset["file"] == "scene_01.mp4":
+            asset.pop("rights_status")
+    (run / "provenance.json").write_text(json.dumps(ledger), encoding="utf-8")
+    rows, decisions = ai_label.scene_verdicts(run, run / "topic_master.composition.json")
+    assert [(Path(sc).name, v, held) for sc, v, _, held in rows] == [("scene_01.mp4", "unknown", True),
+                                                                      ("graphic_map.mp4", "real", False)]
+    assert decisions[0]["decision"] == "held"
+    assert release.ai_label_on_screen_check(run / "topic_master.mp4")["status"] == "pass"
+
+
+def test_nine_freed_scenes_with_one_reason_are_one_short_finding_with_the_advice_last(tmp_path, monkeypatch):
+    """rc87 FU-1 (failed on 25e93f1e: one 2214-char finding, each scene repeating its own copy of the reason, as on
+    production run trepanation_miracle_1793711111): the scene's own name leaves the reason, so the nine share it;
+    three are named, then "and 6 more"; the advice ends the line on every surface."""
+    scenes = [tmp_path / "parallax" / f"scene_0{k}.mp4" for k in range(1, 10)]
+    master = _old_master(tmp_path / "nine", scenes, False)
+    rows = [(str(sc), "unknown", f"{sc.name} is missing, and provenance.json cannot verify it: the rights of {sc.name} "
+             "are not verified: rights unverified, and the licence record of its photo has no author or title", False)
+            for sc in scenes]
+    monkeypatch.setattr(ai_label, "scene_verdicts", lambda *_a: (rows, []))
+    report = {"checks": [release.ai_label_on_screen_check(master)]}
+    head = ("On-screen AI label: beat 1's moving shot, beat 2's moving shot, beat 3's moving shot and 6 more (each: "
+            "file gone; provenance.json: its rights are not verified: rights unverified, and the licence record of "
+            "its…) cannot be checked for AI: this video was made before the label existed. ")
+    for surface, advice in ((hold_advice.BOOKED, "A new version labels it."),
+                            (hold_advice.REVIEW, "Regenerate makes a new version that labels it."),
+                            (hold_advice.FAILED, "A new render labels it.")):
+        (line,) = release.plain_block_reasons(report, surface=surface)
+        assert line == head + advice and len(line) < 350, (len(line), line)   # 2214 chars before
+    held = [(sc, v, w, True) for sc, v, w, _ in rows]   # the same scenes held for rights only: no AI-label hold
+    monkeypatch.setattr(ai_label, "scene_verdicts", lambda *_a: (held, []))
+    assert release.ai_label_on_screen_check(master)["status"] == "pass"
 
 
 def test_an_old_masters_ai_motion_clip_is_held_in_plain_words_on_each_surface(tmp_path, monkeypatch):
@@ -222,7 +282,7 @@ def test_an_old_masters_ai_motion_clip_is_held_in_plain_words_on_each_surface(tm
     assert operator_text("motion/motion_02.mp4 is missing") == "AI motion clip 2 is missing"
     run, _ = _older_run(tmp_path, monkeypatch, "motion")   # scenes: beat 1 parallax, beat 2 map, beat 3 AI motion
     report = {"checks": [release.ai_label_on_screen_check(run / "topic_master.mp4")]}
-    said = ("On-screen AI label: AI motion clip 1 (beat 3) is AI-made but has no AI-GENERATED label: this video was "
+    said = ("On-screen AI label: the AI motion clip at beat 3 is AI-made but has no AI-GENERATED label: this video was "
             "made before the label existed. ")
     assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [said + "A new version labels it."]
     assert release.plain_block_reasons(report, surface=hold_advice.REVIEW) == [
@@ -327,8 +387,8 @@ def test_a_master_composed_before_rc87_is_held_when_its_ai_scene_went_out_unlabe
     Image.new("RGB", (64, 64), (90, 90, 90)).save(art)
     gone = run / "parallax" / "scene_05.mp4"   # not here: cannot be traced
     for name, scenes, badge, why in (("motion", [photo, clip], True,
-                                      "AI motion clip 1 (beat 2) is AI-made but has no AI-GENERATED label"),
-                                     ("gone", [photo, gone], False, "cannot be shown to be AI-made or real"),
+                                      "the AI motion clip at beat 2 is AI-made but has no AI-GENERATED label"),
+                                     ("gone", [photo, gone], False, "cannot be checked for AI"),
                                      ("art", [photo, art], False, "the AI illustration of beat 2 has no AI-GENERATED "
                                                                   "label: its captions draw none")):
         check = release.ai_label_on_screen_check(_old_master(tmp_path / name, scenes, badge))
@@ -339,8 +399,8 @@ def test_a_master_composed_before_rc87_is_held_when_its_ai_scene_went_out_unlabe
     report = {"checks": [release.ai_label_on_screen_check(_old_master(tmp_path / "motion2", [clip], True))]}
     assert release.blocking_checks(report) == report["checks"]
     assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [
-        "On-screen AI label: AI motion clip 1 (beat 1) is AI-made but has no AI-GENERATED label: this video was made "
-        "before the label existed. A new version labels it."]
+        "On-screen AI label: the AI motion clip at beat 1 is AI-made but has no AI-GENERATED label: this video was "
+        "made before the label existed. A new version labels it."]
 
 
 def test_several_unlabelled_clips_are_one_finding_and_the_advice_is_never_cut(tmp_path):
@@ -360,12 +420,11 @@ def test_several_unlabelled_clips_are_one_finding_and_the_advice_is_never_cut(tm
     report = {"checks": [check]}
     assert len(check["detail"]) == 3
     (line,) = release.plain_block_reasons(report, surface=hold_advice.REVIEW)
-    assert line.startswith("On-screen AI label: AI motion clips 1 and 4 (beats 1, 4) are AI-made but have no "
+    assert line.startswith("On-screen AI label: the AI motion clips at beats 1 and 4 are AI-made but have no "
                            "AI-GENERATED label: this video was made before the label existed; the AI illustration of "
                            "beat 6 has no AI-GENERATED label: its captions draw none; beat 7's moving shot and beat 8's"
-                           " moving shot (each: its file is missing, and provenance.json cannot verify it: the run has "
-                           "none) cannot be shown to be AI-made or real, so whether they need the label is not known: "
-                           "this video was made before the label existed. ")
+                           " moving shot (each: file gone; provenance.json: the run has none) cannot be checked for "
+                           "AI. ")
     assert line.endswith("Regenerate makes a new version that labels it.") and "more)" not in line
 
 

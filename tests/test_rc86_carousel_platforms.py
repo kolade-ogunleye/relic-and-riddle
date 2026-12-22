@@ -139,14 +139,17 @@ FEEDS = [  # (FB_TEXT_POSTS, its days, the photo cards' days): each lane at its 
     (True, WEEK, WEEK), (True, ["mon", "fri"], WEEK), (False, [], WEEK)]
 
 
-def test_facebook_never_has_two_feed_posts_on_a_day_whatever_the_two_day_sets(monkeypatch):
+def test_facebook_never_has_two_feed_posts_on_a_day_whatever_the_two_day_sets(monkeypatch, request):
     """Every CAROUSEL_DAYS set (2^7) with every FACEBOOK_CAROUSEL_DAYS value (2^7: each set of weekdays as the
     setting's text, the empty one being unset), read through the setting's own parser, over four weeks with every
     slot booked: a carousel in every carousel slot, a text post and a photo card in every slot of theirs. On no
     local day does Facebook get more than one of the three; and each lane has exactly the days the design gives it
     (so "none at all" would not pass)."""
+    before = logging.root.manager.disable
     logging.disable(logging.WARNING)                          # the lanes log every day they leave out
-    monkeypatch.setattr(logging.root.manager, "disable", logging.WARNING)   # restored after the test
+    # logging.disable, not the attribute, restores it: it also clears the loggers' cached answers, which would
+    # otherwise keep later tests' DEBUG and INFO lines out (the run-log tests failed on a shared CI worker)
+    request.addfinalizer(lambda: logging.disable(before))
     start = date(2026, 12, 21)                                # a Monday
     days = [start + timedelta(days=n) for n in range(28)]
     names = [WEEK[d.weekday()] for d in days]

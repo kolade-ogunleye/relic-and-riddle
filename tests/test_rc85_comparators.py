@@ -109,8 +109,10 @@ def test_a_photo_reference_is_selected_as_before():
 def test_no_pick_returns_an_inactive_landmark():
     """rc87 fix 1: a landmark that has not passed the blind likeness gate (INACTIVE) is never selected, at any size, in
     either unit, whatever else the run excludes (graphic_repair's misread landmarks), by the scale fact or by the
-    graphic's own pick."""
+    graphic's own pick. rc87 review R3: the Mount Rushmore head itself is named (it is the landmark that has not
+    passed), so emptying INACTIVE again fails here, not only where a pin happens to cover its band."""
     pick = reference_facts.selected_reference
+    assert "R_RUSHMORE_HEAD" in reference_facts.INACTIVE
     sizes = [round(0.5 * 1.02 ** k, 3) for k in range(420)]          # 0.5 ft to about 2,000 ft
     exclusions = ([], ["R_LIBERTY"], ["R_US_HEIGHT"], ["R_LIBERTY", "R_PYRAMID", "R_US_HEIGHT"])
     for unit in ("ft", "m"):
@@ -118,7 +120,8 @@ def test_no_pick_returns_an_inactive_landmark():
             for v in sizes:
                 fact = {"value": v, "unit": unit, reference_facts.EXCLUDED: gone}
                 ref = pick(fact)
-                assert ref is None or ref["id"] not in reference_facts.INACTIVE, (v, unit, gone)
+                assert ref is None or ref["id"] not in reference_facts.INACTIVE | {"R_RUSHMORE_HEAD"}, (v, unit, gone)
     for v in sizes:
         drawn = graphics.pick_reference(v)
-        assert drawn is None or reference_facts.reference_by_label(drawn[0])["id"] not in reference_facts.INACTIVE, v
+        assert drawn is None or reference_facts.reference_by_label(drawn[0])["id"] not in \
+            reference_facts.INACTIVE | {"R_RUSHMORE_HEAD"}, v

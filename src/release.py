@@ -347,15 +347,34 @@ def _untraced_why(scene: str, why: str) -> str:
             .replace(f"the records of {name}", "its records").replace(f"{name} is missing", "its file is missing"))
 
 
+def _together(names: list[str], beats: list[int]) -> tuple[str, bool]:
+    """Scenes named as one subject, ("AI motion clips 2 and 4 (beats 1, 5)", plural): AI motion clips by their
+    numbers, any other by its own name (asset_names)."""
+    from .asset_names import operator_text
+
+    def listed(items: list[str]) -> str:
+        return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+    said = [operator_text(n) for n in names]
+    where = f" ({'beat' if len(beats) == 1 else 'beats'} {', '.join(str(b) for b in beats)})"
+    clip = "AI motion clip "
+    if all(s.startswith(clip) for s in said):
+        subject = ("AI motion clip " if len(said) == 1 else "AI motion clips ") + listed([s[len(clip):] for s in said])
+    else:
+        subject = listed(said)
+    return subject + where, len(said) > 1
+
+
 def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
-    """For a master composed before rc87 (its manifest has no "ai_label_untraced"): each scene that went out without
-    the on-screen label it needs now, after the advice, said once and first (the card shows a check's first three
-    findings); [] when every scene is real or a labelled illustration.
-    Decided from the manifest's own scene list (ai_label.scene_verdicts: on_screen, and for a scene whose file or
-    record is gone, the run's provenance ledger, QF-65d; rc87 F1): one that neither proves, an AI-made one that
-    composer did not label (an AI motion clip: it badged illustrations only), or an illustration whose captions file
-    draws no badge. A scene is named by its beat (its place in the video, as asset_names names scene_NN.mp4)."""
+    """For a master composed before rc87 (its manifest has no "ai_label_untraced"): what went out without the
+    on-screen label it needs now, [] when every scene is real or a labelled illustration. Decided from the manifest's
+    own scene list (ai_label.scene_verdicts: on_screen, and for a scene whose file or record is gone, the run's
+    provenance ledger, QF-65d; rc87 F1): an AI-made scene that composer did not label (an AI motion clip: it badged
+    illustrations only), an illustration whose captions draw no badge, or a scene that neither proves. At most three
+    findings (the card shows three), each subject first, its reason after: the unlabelled AI scenes together, the
+    unlabelled illustrations together, the untraceable scenes together; the advice (hold_advice, worded per surface)
+    is the last sentence of the last one, so it is never cut. A scene is named by its beat, its place in the video."""
     from .ai_label import on_screen, scene_verdicts
+    advice = hold_advice.AI_LABEL_RERENDER
     manifest = Path(master).with_suffix(".composition.json")
     found = scene_verdicts(Path(master).parent, manifest)
     if found is not None:
@@ -364,29 +383,48 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
         scenes = composition.get("scenes")
         rows = [(str(s), *on_screen(s)) for s in (scenes if isinstance(scenes, list) else [])]
     if not rows:
-        return [hold_advice.AI_LABEL_RERENDER,
-                f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked"]
+        return [f"the video's record lists no scenes, so its AI label cannot be checked. {advice}"]
     try:
         captions = (Path(master).parent / (Path(master).stem + "_captions.ass")).read_text(encoding="utf-8")
     except OSError:
         captions = ""
     badge_drawn = any(ln.startswith("Dialogue:") and ",ReconBadge," in ln for ln in captions.splitlines())
-    lines: list[str] = []
+    unlabelled: list[tuple[str, int]] = []
+    undrawn: list[int] = []
+    untraced: list[tuple[str, int, str]] = []
     seen: set[str] = set()
     for beat, (scene, verdict, why) in enumerate(rows, start=1):
         if scene in seen:
             continue
         seen.add(scene)
-        name = Path(scene).name   # asset_names says it as the operator knows it (scene_NN, motion_NN, graphic_x)
         if verdict == "unknown":
-            lines.append(f"{name}: not shown to be AI-made or real ({_untraced_why(scene, why)})")
+            untraced.append((Path(scene).name, beat, _untraced_why(scene, why)))
         elif verdict == "ai" and not _badged_before_rc87(scene):
-            lines.append(f"{name}, beat {beat}: AI-made and shown without the AI-GENERATED label"
-                         if not Path(scene).stem.startswith("scene_") else
-                         f"{name}: AI-made and shown without the AI-GENERATED label")
+            unlabelled.append((Path(scene).name, beat))
         elif verdict == "ai" and not badge_drawn:
-            lines.append(f"beat {beat}'s AI illustration: its captions draw no AI label")
-    return [hold_advice.AI_LABEL_RERENDER, *lines] if lines else []
+            undrawn.append(beat)
+    before = "this video was made before the label existed"
+    findings: list[str] = []
+    if unlabelled:
+        subject, many = _together([n for n, _ in unlabelled], [b for _, b in unlabelled])
+        findings.append(f"{subject} {'are' if many else 'is'} AI-made but "
+                        f"{'have' if many else 'has'} no AI-GENERATED label: {before}")
+    if undrawn:
+        many = len(undrawn) > 1
+        findings.append(f"the AI illustration{'s' if many else ''} of beat{'s' if many else ''} "
+                        f"{', '.join(str(b) for b in undrawn)} {'have' if many else 'has'} no AI-GENERATED label: "
+                        f"{'their' if many else 'its'} captions draw none")
+    if untraced:
+        from .asset_names import operator_text
+        by_why: dict[str, list[str]] = {}
+        for n, _, why in untraced:   # scenes that share a reason, with it said once
+            by_why.setdefault(why, []).append(operator_text(n))
+        named = [f"{' and '.join(ns)} ({'each: ' if len(ns) > 1 else ''}{why})" for why, ns in by_why.items()]
+        many = len(untraced) > 1
+        findings.append((", ".join(named[:-1]) + " and " if len(named) > 1 else "") + named[-1]
+                        + " cannot be shown to be AI-made or real, so whether "
+                        + ("they need" if many else "it needs") + f" the label is not known: {before}")
+    return [*findings[:-1], f"{findings[-1]}. {advice}"] if findings else []
 
 
 def ai_label_on_screen_check(master: Path) -> dict | None:

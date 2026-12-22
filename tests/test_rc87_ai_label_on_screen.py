@@ -208,25 +208,26 @@ def test_an_old_masters_freed_scene_is_verified_from_the_runs_provenance_ledger(
     (run / "provenance.json").unlink()
     held = release.ai_label_on_screen_check(master)
     assert held["status"] == "needs_review"
-    assert held["detail"][1] == ("scene_01.mp4: not shown to be AI-made or real (its file is missing, and "
-                                 "provenance.json cannot verify it: the run has none)")
+    assert held["detail"] == ["beat 1's moving shot (its file is missing, and provenance.json cannot verify it: the "
+                              "run has none) cannot be shown to be AI-made or real, so whether it needs the label is "
+                              "not known: this video was made before the label existed. Re-render it to label it."]
 
 
 def test_an_old_masters_ai_motion_clip_is_held_in_plain_words_on_each_surface(tmp_path, monkeypatch):
     """rc87 F2 (failed on b8577f8b: "motion_01.mp4: AI-made (AI motion clip (motion_01.mp4, kling))", the advice after
-    every scene): the clip by its plain name and its beat, the advice once, each surface in its own words."""
+    every scene): the clip by its plain name and its beat, subject first, the reason after, the advice last, each
+    surface in its own words."""
     from src.asset_names import operator_text
     from tests.test_qf65d_older_stills_provenance import _older_run
     assert operator_text("motion/motion_02.mp4 is missing") == "AI motion clip 2 is missing"
     run, _ = _older_run(tmp_path, monkeypatch, "motion")   # scenes: beat 1 parallax, beat 2 map, beat 3 AI motion
     report = {"checks": [release.ai_label_on_screen_check(run / "topic_master.mp4")]}
-    scene = "AI motion clip 1, beat 3: AI-made and shown without the AI-GENERATED label"
-    assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [
-        "On-screen AI label: composed before the on-screen AI label covered it; a new render labels it (a new version"
-        f" is one); {scene}"]
+    said = ("On-screen AI label: AI motion clip 1 (beat 3) is AI-made but has no AI-GENERATED label: this video was "
+            "made before the label existed. ")
+    assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [said + "A new version labels it."]
     assert release.plain_block_reasons(report, surface=hold_advice.REVIEW) == [
-        f"On-screen AI label: composed before the on-screen AI label covered it; a new render labels it: Regenerate "
-        f"makes one; {scene}"]
+        said + "Regenerate makes a new version that labels it."]
+    assert release.plain_block_reasons(report, surface=hold_advice.FAILED) == [said + "A new render labels it."]
     assert "motion_0" not in str(release.plain_block_reasons(report))
 
 
@@ -325,18 +326,47 @@ def test_a_master_composed_before_rc87_is_held_when_its_ai_scene_went_out_unlabe
     art = run / "gap_gen_beat03.png"
     Image.new("RGB", (64, 64), (90, 90, 90)).save(art)
     gone = run / "parallax" / "scene_05.mp4"   # not here: cannot be traced
-    for name, scenes, badge, why in (("motion", [photo, clip], True, "shown without the AI-GENERATED label"),
-                                     ("gone", [photo, gone], False, "not shown to be AI-made or real"),
-                                     ("art", [photo, art], False, "draw no AI label")):
+    for name, scenes, badge, why in (("motion", [photo, clip], True,
+                                      "AI motion clip 1 (beat 2) is AI-made but has no AI-GENERATED label"),
+                                     ("gone", [photo, gone], False, "cannot be shown to be AI-made or real"),
+                                     ("art", [photo, art], False, "the AI illustration of beat 2 has no AI-GENERATED "
+                                                                  "label: its captions draw none")):
         check = release.ai_label_on_screen_check(_old_master(tmp_path / name, scenes, badge))
         assert check["status"] == "needs_review", name
-        # one table's advice, said once and first (the card shows three findings), then the scene
-        assert check["detail"][0] == hold_advice.AI_LABEL_RERENDER and len(check["detail"]) == 2
-        assert why in check["detail"][1], (name, check["detail"])
+        # subject first, the reason after; the advice (one table's, per surface) last, in the same finding
+        assert len(check["detail"]) == 1 and why in check["detail"][0], (name, check["detail"])
+        assert check["detail"][0].endswith(". " + hold_advice.AI_LABEL_RERENDER)
     report = {"checks": [release.ai_label_on_screen_check(_old_master(tmp_path / "motion2", [clip], True))]}
     assert release.blocking_checks(report) == report["checks"]
-    booked = release.plain_block_reasons(report, surface=hold_advice.BOOKED)[0]
-    assert "a new render labels it (a new version is one); AI motion clip 1, beat 1: AI-made" in booked
+    assert release.plain_block_reasons(report, surface=hold_advice.BOOKED) == [
+        "On-screen AI label: AI motion clip 1 (beat 1) is AI-made but has no AI-GENERATED label: this video was made "
+        "before the label existed. A new version labels it."]
+
+
+def test_several_unlabelled_clips_are_one_finding_and_the_advice_is_never_cut(tmp_path):
+    """The card shows a check's first three findings: several clips are named together, and the advice ends the
+    last finding (at most three: unlabelled AI scenes, unlabelled illustrations, untraceable scenes)."""
+    photo = _photo(tmp_path / "assets" / "topic")
+    run = tmp_path / "output" / "run_x"
+    clip = _motion_clip(run, photo)
+    other = _record(run / "motion" / "motion_04.mp4", "ai_motion", [run / "motion" / "motion_01_anchor.jpg"],
+                    {"provider": "kling-3.0", "ai_generated": True})
+    art = run / "gap_gen_beat06.png"
+    Image.new("RGB", (64, 64), (90, 90, 90)).save(art)
+    gone = [run / "parallax" / f"scene_0{k}.mp4" for k in (7, 8)]
+    photos = [_photo(tmp_path / "assets" / "topic", f"0{k}_commons.jpg") for k in (2, 3, 5)]   # one scene each
+    scenes = [clip, photos[0], photos[1], other, photos[2], art, *gone]
+    check = release.ai_label_on_screen_check(_old_master(tmp_path / "many", scenes, False))
+    report = {"checks": [check]}
+    assert len(check["detail"]) == 3
+    (line,) = release.plain_block_reasons(report, surface=hold_advice.REVIEW)
+    assert line.startswith("On-screen AI label: AI motion clips 1 and 4 (beats 1, 4) are AI-made but have no "
+                           "AI-GENERATED label: this video was made before the label existed; the AI illustration of "
+                           "beat 6 has no AI-GENERATED label: its captions draw none; beat 7's moving shot and beat 8's"
+                           " moving shot (each: its file is missing, and provenance.json cannot verify it: the run has "
+                           "none) cannot be shown to be AI-made or real, so whether they need the label is not known: "
+                           "this video was made before the label existed. ")
+    assert line.endswith("Regenerate makes a new version that labels it.") and "more)" not in line
 
 
 def test_a_master_composed_before_rc87_passes_with_no_ai_scene_or_a_labelled_illustration(tmp_path):

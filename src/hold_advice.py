@@ -60,8 +60,8 @@ GRAPHIC_COLOURS = ": re-render with an accent clear of them."
 # (D-12).
 RERENDER = "Re-render the video."
 # src/release.py, ai_label_on_screen: a master composed before rc87 shows an AI-made scene unlabelled, or one that
-# cannot be traced (rc87 fix round 1, R2). The check's first finding, before the scenes (no full stop: they follow).
-AI_LABEL_RERENDER = "composed before the on-screen AI label covered it; re-render it to label it"
+# cannot be traced (rc87 fix round 1, R2): the last sentence of the check's last finding.
+AI_LABEL_RERENDER = "Re-render it to label it."
 
 # Where a new render is made, in each surface's words: the review's Regenerate makes one; a held booking's Make a new
 # version is one; a failed run's Details say whether and how it can be made again.
@@ -133,7 +133,8 @@ PHRASES: dict[str, dict[str, str]] = {
     DROPOUT: _render_phrases("check the voice and the music there in a new render"),
     GRAPHIC_COLOURS: _render_phrases(": a new render needs an accent clear of them"),
     RERENDER: _render_phrases("A new render is needed"),
-    AI_LABEL_RERENDER: _render_phrases("composed before the on-screen AI label covered it; a new render labels it", ""),
+    AI_LABEL_RERENDER: {REVIEW: "Regenerate makes a new version that labels it.", BOOKED: "A new version labels it.",
+                        FAILED: "A new render labels it."},
 }
 
 

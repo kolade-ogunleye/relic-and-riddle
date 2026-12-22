@@ -1,0 +1,15 @@
+crop_01 | Generic pyramid | 60
+crop_02 | Generic standing human figure silhouette | 85
+crop_03 | Gol Gumbaz, Vijayapura | 90
+crop_04 | Generic pyramid | 60
+crop_05 | Underground city in Cappadocia (likely Derinkuyu) | 70
+crop_06 | Statue of Liberty | 90
+crop_07 | Statue of Liberty | 90
+crop_08 | Kailasa Temple, Ellora | 80
+crop_09 | Statue of Liberty | 98
+crop_10 | Statue of Liberty | 97
+crop_11 | Statue of Liberty | 99
+crop_12 | George Washington's head, Mount Rushmore | 85
+crop_13 | Statue of Liberty | 97
+crop_14 | George Washington's head, Mount Rushmore | 90
+crop_15 | Generic standing human figure silhouette | 90

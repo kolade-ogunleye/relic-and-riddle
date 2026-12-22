@@ -118,10 +118,11 @@ class LengthPlan:
 
     def photos_short(self, minutes: float) -> int:
         """Approved photos the pictures lack for `minutes` (0 when pictures are not counted)."""
-        if self.photos is None:
+        photos = self.photos
+        if photos is None:
             return 0
         need, extra = minutes * 60 - 1e-9, 0
-        while replace(self, photos=self.photos + extra).picture_seconds < need:
+        while (replace(self, photos=photos + extra).picture_seconds or 0.0) < need:
             extra += 1
         return extra
 

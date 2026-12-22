@@ -267,8 +267,9 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
     made as a new file would have had only the folder's inherited rules, as would a backup written anew (rc87
     review R1). On Windows the new content goes into a temporary file given .env's DACL while it is empty, and
     opened for writing AND deleting before any byte is written (so a file this account could not delete never
-    receives the data); kernel32 ReplaceFileW then puts it in place, keeping the replaced file's security, and
-    renames the original (its DACL included) to `backup`. Elsewhere both take .env's mode bits.
+    receives the data); refused, it is deleted through the handle that created it, which holds DELETE whatever DACL
+    the file was given (rc87 integration); kernel32 ReplaceFileW then puts it in place, keeping the replaced file's
+    security, and renames the original (its DACL included) to `backup`. Elsewhere both take .env's mode bits.
     A DACL is never widened (rc87 review R2). On any failure `path` is as it was and each file this call made is
     emptied, then deleted; one that cannot be deleted stays empty with .env's own rules, and its name is on the
     raised error's `left` (a list). The error is raised: PermissionError where access was refused, an OSError
@@ -361,13 +362,17 @@ def _win32():
     advapi32.GetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
                                           ctypes.POINTER(wintypes.DWORD)]
     advapi32.GetFileSecurityW.restype = wintypes.BOOL
-    advapi32.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID]
-    advapi32.SetFileSecurityW.restype = wintypes.BOOL
+    advapi32.SetKernelObjectSecurity.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID]
+    advapi32.SetKernelObjectSecurity.restype = wintypes.BOOL
+    kernel32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    kernel32.SetFileInformationByHandle.restype = wintypes.BOOL
     return ctypes, wintypes, kernel32, advapi32
 
 
 DACL_SECURITY_INFORMATION = 0x4
-GENERIC_WRITE, DELETE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL = 0x40000000, 0x00010000, 3, 0x80
+GENERIC_WRITE, DELETE, WRITE_DAC, CREATE_NEW, OPEN_EXISTING = 0x40000000, 0x00010000, 0x00040000, 1, 3
+FILE_SHARE_READ_WRITE_DELETE, FILE_SHARE_DELETE, FILE_ATTRIBUTE_NORMAL = 0x7, 0x4, 0x80
+FILE_DISPOSITION_INFO_CLASS = 4             # FileDispositionInfo: SetFileInformationByHandle deletes at close
 ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 = 1177   # ReplaceFileW: the original is already renamed to the backup's name
 REPLACE_WAITS = (0.1, 0.25, 0.5, 1.0)       # a scanner or indexer holding the new file: tried again after these
 
@@ -381,13 +386,29 @@ def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
     sd = ctypes.create_string_buffer(max(need.value, 1))
     if not advapi32.GetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, sd, need.value, ctypes.byref(need)):
         raise ctypes.WinError(ctypes.get_last_error())
-    _create_new(tmp)                                             # empty until it carries .env's own DACL
-    if not advapi32.SetFileSecurityW(str(tmp), DACL_SECURITY_INFORMATION, sd):
+    invalid = (None, ctypes.c_void_p(-1).value)
+    # Made new and empty by a handle that holds DELETE (a file another account made first is never used; one this
+    # account may not delete is never made): access is checked when a handle opens, so this one deletes the file
+    # whatever DACL it is then given. .env's DACL can deny this account DELETE, and where the folder grants no
+    # FILE_DELETE_CHILD (CI's Windows runner: Modify) nothing else could remove the file (rc87 integration).
+    keeper = kernel32.CreateFileW(str(tmp), DELETE | WRITE_DAC, FILE_SHARE_READ_WRITE_DELETE, None, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL, None)
+    if keeper in invalid:
         raise ctypes.WinError(ctypes.get_last_error())
-    # Write and delete access proved on the still-empty file, under .env's DACL: refused here, no byte was written
-    handle = kernel32.CreateFileW(str(tmp), GENERIC_WRITE | DELETE, 0, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
-    if handle is None or handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not advapi32.SetKernelObjectSecurity(keeper, DACL_SECURITY_INFORMATION, sd):   # .env's own DACL
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Write and delete access proved on the still-empty file, under .env's DACL: refused here, no byte was written
+        handle = kernel32.CreateFileW(str(tmp), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, None, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, None)
+        if handle in invalid:
+            raise ctypes.WinError(ctypes.get_last_error())
+    except BaseException:
+        gone = ctypes.c_ubyte(1)                                 # FILE_DISPOSITION_INFO.DeleteFile: gone at close
+        kernel32.SetFileInformationByHandle(keeper, FILE_DISPOSITION_INFO_CLASS, ctypes.byref(gone), 1)
+        kernel32.CloseHandle(keeper)
+        raise
+    kernel32.CloseHandle(keeper)   # the open above proved DELETE by name under .env's DACL: _discard can delete it
     try:
         fd = msvcrt.open_osfhandle(handle, os.O_WRONLY)
     except OSError:

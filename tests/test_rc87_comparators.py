@@ -12,9 +12,12 @@ import json
 from pathlib import Path
 
 import pytest
+from omission_ledger import omission_ledger
 
 from src import fact_evidence, reference_facts
 from src.fact_evidence import drift_only, fact_review_problem
+
+_AUTOUSE = (omission_ledger,)   # autouse: the omission ledger opens round each test, as make_all opens it
 
 REPO_FILE = reference_facts.REFERENCE_FILE
 
@@ -318,7 +321,6 @@ def _liberty_drawn(monkeypatch, tmp_path, value, dimension, size, carousel=False
     """The drawn height (px) of the Statue of Liberty cut-out on a scale graphic's last frame: the render loop as
     make_all runs it, one frame a second and no encoder (the paste's own height, graphics._paste_photo)."""
     from src import graphics
-    from src.refusal import collecting
     seen = {}
     real = graphics._paste_photo
 
@@ -338,8 +340,7 @@ def _liberty_drawn(monkeypatch, tmp_path, value, dimension, size, carousel=False
             "approximate": False, reference_facts.EXCLUDED: list(gone)}
     assert reference_facts.selected_reference(fact)["id"] == "R_LIBERTY"
     extra = {"drawing_floor": graphics.diagram_label_floor(1440)} if carousel else {}
-    with collecting():
-        graphics.render_scale(fact, tmp_path / "s.mp4", *size, **extra)
+    graphics.render_scale(fact, tmp_path / "s.mp4", *size, **extra)
     return seen["h"]
 
 

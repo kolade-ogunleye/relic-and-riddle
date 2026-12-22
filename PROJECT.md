@@ -98,6 +98,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
+| `src/edit_refusal.py` | An Edit text the fact check refused, kept with its run and said whole (rc87). |
 | `src/encoded_audio.py` | Measure the delivered AAC, including codec overshoot, before certifying a master. |
 | `src/encoding.py` | Shared encoder detection with a tested CPU fallback. |
 | `src/end_card.py` | The 9:16 Reel ends on the loop bridge (loop_bridge, below) |

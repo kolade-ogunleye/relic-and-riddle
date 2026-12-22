@@ -52,7 +52,7 @@ def test_a_release_that_changes_the_reference_file_does_not_hold_an_approved_run
     payload = run(280)
     assert payload["fact_review"]["reference_sha256"] == hashlib.sha256(ref.read_bytes()).hexdigest()
     assert fact_review_problem(payload) == ""
-    _release(ref, REPO_FILE.read_bytes())                # this release's file (photo cut-outs, no Elizabeth Tower)
+    _release(ref, _blob("rc87"))                         # this release's file (photo cut-outs, no Elizabeth Tower)
     assert fact_review_problem(payload) == ""            # held on 0c5bb150: "must match ... research file"
     assert not drift_only(payload)                       # current as it is: no re-check is asked for
 
@@ -76,7 +76,7 @@ def test_a_size_that_gains_a_landmark_is_checked_again_not_held_for_good(booked,
 def test_a_new_run_is_checked_against_the_new_file(booked):
     ref, _, run = booked
     old = run(280)
-    _release(ref, REPO_FILE.read_bytes())
+    _release(ref, _blob("rc87"))
     new = run(280)
     assert new["fact_review"]["reference_sha256"] == hashlib.sha256(ref.read_bytes()).hexdigest()
     assert new["fact_review"]["reference_sha256"] != old["fact_review"]["reference_sha256"]
@@ -91,7 +91,7 @@ def test_a_reference_file_no_release_shipped_still_holds(booked):
     ref.write_bytes(ref.read_bytes().replace(b"305.0", b"306.0"))
     payload = run(280)
     assert fact_review_problem(payload) == ""
-    _release(ref, REPO_FILE.read_bytes())
+    _release(ref, _blob("rc87"))
     assert "research file" in fact_review_problem(payload)
 
 
@@ -101,7 +101,7 @@ def test_every_shipped_reference_file_is_listed():
     lf = REPO_FILE.read_bytes().replace(b"\r\n", b"\n")
     for content in (lf, lf.replace(b"\n", b"\r\n")):
         assert hashlib.sha256(content).hexdigest() in reference_facts.RELEASED_REFERENCE_DIGESTS
-    for rev in ("rc78", "rc86"):
+    for rev in ("rc78", "rc86", "rc87"):
         assert hashlib.sha256(_blob(rev)).hexdigest() in reference_facts.RELEASED_REFERENCE_DIGESTS
 
 

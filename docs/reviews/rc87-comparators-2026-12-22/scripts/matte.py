@@ -11,6 +11,7 @@ usage: python matte.py in.png out.png --sky-rows <last row with sky beside the o
 4. The colour of every part-opaque pixel is unmixed from its row's sky: F = (C - (1 - a) B) / a.
 5. Below `base_top` (the foundation's lower step and the fort's wall, cut level at the crop's sides) the outline is a
    battered plinth: its half-width grows from the step's at base_top to the full crop at the ground, antialiased.
+6. Solid islands under SPECK_MAX px (lit grains of sky the key grew) are removed with their faint rim.
 """
 import argparse
 import json
@@ -23,6 +24,7 @@ KEY_LO, KEY_HI = 16.0, 42.0
 EDGE_BAND = 5
 SKY_HOLE_MIN = 25
 SKY_TINT, SKY_TINT_SIGMA = 15, 8
+SPECK_MAX = 12
 
 ap = argparse.ArgumentParser()
 ap.add_argument("src"); ap.add_argument("out")
@@ -95,6 +97,16 @@ for y in range(y0, h):
 
 new[new < 8 / 255] = 0.0
 
+# 6. specks: a solid island under SPECK_MAX px that the key grew from a lit grain of sky is no part of the object
+#    (a 5 px one beside the flame widened the torch's measured reach and moved its figure); its faint rim goes with
+#    it, except where that rim also touches the object. Thin rays stay (their solid islands are 70 px and more).
+solid_now = new > 0.5
+islands, n = ndimage.label(solid_now, structure=np.ones((3, 3)))
+counts = np.bincount(islands.ravel())
+speck = np.isin(islands, 1 + np.nonzero(counts[1:] < SPECK_MAX)[0])
+body = ndimage.binary_dilation(solid_now & ~speck, structure=np.ones((3, 3)))
+new[speck | (ndimage.binary_dilation(speck, structure=np.ones((3, 3))) & ~body & (new <= 0.5))] = 0.0
+
 # 4. unmix the sky from part-opaque pixels, weighted toward the object's colour beside it as the opacity falls (the
 #    sum is unstable there); an edge pixel still sky-coloured after that (a thin ray lit by the sky, too thin for a
 #    solid core) takes the object's colour from wider round it (SKY_TINT_SIGMA), at its own brightness
@@ -116,5 +128,5 @@ Image.fromarray(out, "RGBA").save(a.out, optimize=True)
 if a.report:
     json.dump({"key": [KEY_LO, KEY_HI], "edge_band": EDGE_BAND, "sky_hole_min": SKY_HOLE_MIN,
                "sky_rows": a.sky_rows, "base_top": a.base_top, "base_half_width": [half0, half1],
-               "grown_px": int((grown & ~old).sum()), "hole_px": int(hole.sum())},
+               "grown_px": int((grown & ~old).sum()), "hole_px": int(hole.sum()), "speck_px": int(speck.sum())},
               open(a.report, "w", encoding="utf-8", newline="\n"), indent=1)

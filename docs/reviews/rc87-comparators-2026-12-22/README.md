@@ -39,16 +39,21 @@ and research (`drift_only` is True). Before, it was held for good. See the open 
   | composited on a light ground | 1,307 | 81 |
 
   - The reviewer's 13,308 probably used a looser rule. Under blue > max(red, green) + 15 at any alpha the count is
-    15,495 → 2,344.
-  - The 2,344 that remain are shaded copper (mean colour 43, 78, 97 against the sky's 118, 150, 196). Of them,
+    15,495 → 2,343.
+  - The 2,343 that remain are shaded copper (mean colour 43, 78, 97 against the sky's 118, 150, 196). Of them,
     1,116 sit more than 10 px inside the outline.
-- **Re-matte** (`v3`):
+- **Re-matte** (`v4`):
   - key 16 to 42 (RGB distance from the row's sky)
-  - edge band 5 px; 3,781 px recovered (rays, the flame's left tongue); 1,069 px of enclosed sky removed
+  - edge band 5 px; 3,781 px recovered (the crown's rays); 1,069 px of enclosed sky removed
   - plinth half-width 239 → 284 px, from row 1360 down to the ground
-  - size 568 x 1575 and ground row unchanged; the proportion gate passes (unchanged)
-  - `crown_reach` 0.050 → 0.053, because the flame's tongue is kept (changed pin; the hand under the flame is 0.063).
-    The 9:16 Aswan obelisk note is omitted on both sides alike, so this is not a regression.
+  - 16 px of solid specks removed (step 6), the largest a 5 px grain of sky beside the flame. The first re-matte
+    (`v3`) kept it. That widened `crown_reach` from 0.050 to 0.053, and the board's Aswan obelisk (138 ft) lost its
+    referent note on 9:16 (`test_freeze_lane_a_c1`, which passes on 0c5bb150 and 4efadf6d). Now `crown_reach` is
+    0.047, and the rc85 pin (0.045 to 0.050) holds unchanged. Test: `test_the_liberty_cut_out_carries_no_speck`.
+  - size 568 x 1575 and ground row unchanged; 393,846 opaque px (rc85: 403,251); the proportion gate passes
+    (unchanged)
+  - The sheets, the blind likeness crops and the after sweep were made from `v3`. It differs from `v4` in 24 pixels
+    (specks of 1 to 5 px, rows 7 to 9 and below the crown), none visible at the sizes drawn.
 - **Scale of the Liberty paste** against its 1,575 source rows. Facts swept: 102 to 900 ft, heights and depths, all three
   formats.
 

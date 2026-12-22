@@ -1,6 +1,6 @@
 {
   "path": "data/comparators/statue_of_liberty.png",
-  "sha256": "8a177bbaf6102fee28f274781c1a6d6f6090e3104f99d31137bccd9845b3d116",
+  "sha256": "fce5727b7d9432873e3738c06e7cd6fa5dc61d2ad12ced06ef9790b121bfc196",
   "kind": "photo cut-out (scale graphic landmark R_LIBERTY)",
   "source": {
     "archive": "NPGallery (National Park Service)",
@@ -40,7 +40,7 @@
     "ground_row": 2092,
     "fort_wall_band": "below row 1862 (the foundation's lower step and Fort Wood's walls) kept only within x 1716-2284, centred on the pedestal (x 2000) and 0.36 of the height across, the width the drawn statue kept: the star wall's full spread is not drawn",
     "colour": "unchanged",
-    "rematte": "rc87 (2026-12-21): re-matted from the cut-out's own pixels (the photo's colour is kept under transparent pixels): the sky's colour per row, a colour key, edge opacity from the object's colour beside each edge pixel, the sky unmixed from part-opaque pixels; the crown's rays and the sky between the raised arm and the head recovered; below row 1360 of the crop (the foundation's lower step and Fort Wood's wall) a battered plinth widening to the crop at the ground in place of the cut rectangle (docs/reviews/rc87-comparators-2026-12-22/scripts/matte.py; sky fringe 15,495 -> 81 px)"
+    "rematte": "rc87 (2026-12-21): re-matted from the cut-out's own pixels (the photo's colour is kept under transparent pixels): the sky's colour per row, a colour key, edge opacity from the object's colour beside each edge pixel, the sky unmixed from part-opaque pixels; the crown's rays and the sky between the raised arm and the head recovered; below row 1360 of the crop (the foundation's lower step and Fort Wood's wall) a battered plinth widening to the crop at the ground in place of the cut rectangle; solid specks under 12 px (lit grains of sky) removed (docs/reviews/rc87-comparators-2026-12-22/scripts/matte.py; sky fringe 15,495 -> 81 px)"
   },
   "measured_height": {
     "reference_feet": 305.0833,

@@ -211,3 +211,14 @@ def test_the_liberty_base_is_a_plinth_not_a_cut_rectangle():
     widths = [int(np.ptp(np.nonzero(row)[0])) + 1 for row in solid[1362:]]
     assert widths[-1] == solid.shape[1] and widths[0] <= 0.9 * solid.shape[1]
     assert all(b >= a for a, b in itertools.pairwise(widths))
+
+
+def test_the_liberty_cut_out_carries_no_speck():
+    """rc87 fix 5 (found by the TZ=UTC0 run of test_freeze_lane_a_c1): the first re-matte kept a 5 px solid grain of
+    sky beside the flame. It widened the torch's measured reach (crown_reach, 0.050 -> 0.053) and the board's Aswan
+    obelisk lost its referent note on 9:16. Every solid island of the cut-out is the body or a crown ray (70 px and
+    more), never a speck."""
+    import numpy as np
+    from scipy import ndimage
+    islands, _n = ndimage.label(_liberty_rgba()[..., 3] > 127, structure=np.ones((3, 3)))
+    assert min(np.bincount(islands.ravel())[1:]) >= 50

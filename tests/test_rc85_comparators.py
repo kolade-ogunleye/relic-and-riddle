@@ -88,9 +88,7 @@ def test_the_figures_tick_starts_clear_of_the_torch():
     widest opaque pixel of the top band (crown_reach), never on the flame; 2 px is the resampled edge's fringe."""
     label = LIBERTY["label"]
     reach = graphics.crown_reach(label)
-    # the flame's tip, left of the centre line (not the hand under it, 0.063); changed pin (rc87 re-matte: the flame's
-    # left tongue, lost in the rc85 mask, is kept, 0.050 -> 0.053)
-    assert 0.045 < reach < 0.06
+    assert 0.045 < reach <= 0.05          # the flame's tip, left of the centre line (not the hand under it, 0.063)
     for h in (900, 490, 300):
         mask = graphics.landmark_mask((800, 1000), label, 400, 950, h, pad=0)
         top = mask[950 - h: 950 - h + max(1, round(h * graphics.PHOTO_CROWN_BAND))]

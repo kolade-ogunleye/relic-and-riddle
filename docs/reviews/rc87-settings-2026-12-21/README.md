@@ -1,0 +1,130 @@
+# rc87 lane: the settings check mirrors the template logically (2026-12-21)
+
+Operator, 21 Dec: "The procedure must add new parameters logically in .env.example in dev and mirror it in .env for
+dev and prod." Branch `claude/rc87-settings`, base v1.0.0-rc86 (`0c5bb150`).
+
+## Root cause (evidence)
+
+`src/env_sync.py` (run by the daemon at every start, and by `scripts/env_reconcile.py`) had three faults:
+
+1. **It saw only active template lines.** `names_and_values()` skips comment lines, so a setting the template showed
+   commented out was never mirrored nor offered. Measured on `0c5bb150` (every `os.getenv` / `os.environ` /
+   `_positive_minutes` read in `src/` and `main.py`, by the scanner of `tests/test_settings_inventory.py`): **55
+   settings the code reads were only commented out** in `.env.example` (53 settings and 2 credentials),
+   `FACEBOOK_CAROUSEL_DAYS` (`.env.example` line 405) among them. The guard that should have caught it,
+   `test_every_setting_is_documented_in_the_env_example`, accepted the name anywhere in the file, a comment included.
+2. **It appended at the end.** `apply()` wrote every missing setting under a dated comment at the end of `.env`,
+   away from the settings it belongs with and without its explanation.
+3. **It compared some values wrongly**, so a setting that changes nothing would have been "Yours to decide":
+   at the code's defaults (empty `.env`), the plan listed 9 differing settings where only 2 really differ:
+   `FOOTAGE_MAX_SHARE` (the template value kept its ` # Max 40%...` inline comment), `MONETISED_PLATFORMS`,
+   `ENGAGEMENT_ASK_PLATFORMS`, `ELEVENLABS_FALLBACK_FORMAT_TIERS` (a set compared as an ordered list),
+   `FB_TEXT_POST_DAYS` (the code lowercases `F1`), and `DEFAULT_TIMEZONE`, `SCHEDULE_DAILY_RUN_TIME` ("not exposed by
+   the code under this name": `config.TIMEZONE`, `config.DAILY_RUN_TIME`).
+
+A fourth, the other way round: `.env.example` still told the operator about `RR_CAPTION_WORD_ALONE`, which the code
+has not read since captype c8 (`6580b40d` removed `config.CAPTION_WORD_ALONE`).
+
+## What changed (file: what)
+
+- `.env.example`: 38 settings active at the code's own default (each listed below), `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu`
+  active directly after `CAROUSEL_DAYS` with its comment rewritten (no longer "Unset (as here)"; says the settings
+  check offers it where it narrows Facebook); the "uncomment to change them" header rewritten; the stale
+  `RR_CAPTION_WORD_ALONE` block deleted; the hook-rule prose line no longer reads as a commented setting
+  (`# HOOK_MAX_WORDS=12 ...`).
+- `src/env_sync.py`: `template_entries()` (each setting's line and the comment block right above it); `placed()`
+  writes a missing setting after the nearest earlier template setting the file has (or right after a commented-out
+  line of its own name, without a second comment), in the template's order; only with neither does it go to the end
+  under the dated header. Existing lines are kept byte for byte, the file's CRLF/LF is kept, the backup is kept.
+  Values are compared as the code reads them (`config.env_value`), sets as sets, lists case-insensitively;
+  `RUNNING_AS` resolves the settings the code keeps under another name or whose unset value means another setting's
+  (`FACEBOOK_CAROUSEL_DAYS` unset = every `CAROUSEL_DAYS` day). `--include-changes [NAME ...]` takes only the named
+  differing settings (all when none is named). "Yours to decide" now names the command with the settings and says
+  "then restart: settings are read when the pipeline starts". Typing annotations modernised (ruff UP006/UP035 to 0).
+- `src/config.py`: `env_value()` taken out of `read_env_file()` (same behaviour), so the check reads the template as
+  start-up reads `.env`.
+- `tests/test_settings_inventory.py`: every setting the code reads is an active template line, a credential, or in
+  `NOT_ACTIVE` with its reason; every setting the template names (active or `# NAME=`) is one the code reads; the
+  scanner now also sees `_positive_minutes("X", ...)`.
+- `tests/test_rc87_settings_template.py` (new): development- and production-shaped made-up environments run through
+  the real template and `src/config.py` in a fresh interpreter; placement, comment blocks, CRLF, fallback, credential
+  blanks, inline comments, value comparison, `--include-changes NAME`.
+- `tests/test_env_reconcile.py`: the apply test now pins the in-place result; `tests/test_rc86_carousel_platforms.py`
+  R9 pins the active line after `CAROUSEL_DAYS`; `tests/made_up_env.py`: the stale name dropped.
+- `docs/deployment.md` ("Changing a setting": a setting a release adds; the `FACEBOOK_CAROUSEL_DAYS` paragraph),
+  `scripts/README.md` (`env_reconcile.py` row); `.github/ruff_baseline.json` lowered (3 rules of `src/env_sync.py`).
+
+## The 55 settings that were only commented, and what was done with each
+
+Activated with the code's default (37), so an environment without the line has it written in and runs the same:
+`OPENAI_MODEL`, `CALLOUTS_ENABLED`, `FACE_PRIVACY_ENABLED`, `FACE_PRIVACY_SKIN_THRESHOLD`, `FACE_VERIFY_CLOUD`,
+`FACE_VERIFY_CLOUD_AMBIGUOUS`, `BACKUP_ENABLED`, `BACKUP_TRANSPORT` (`sync-folder`, the default; the old comment showed
+`onedrive-api` as an example), `ONEDRIVE_SCOPE`, `ONEDRIVE_BACKUP_PATH` (empty, the default), `BACKUP_SYNC_FOLDER_FALLBACK`,
+`BACKUP_DATABASE_KEEP`, `BACKUP_SNAPSHOT_KEEP`, `RENDER_ENCODING_SLOTS`, `PICTURE_CASCADE`, `DETAIL_CROP_MIN_WIDTH`,
+`TOPIC_MIN_AUTHORITATIVE_IMAGES`, `MUSEUM_OPENVERSE_ENABLED`, `MUSEUM_LOC_ENABLED`, `MUSEUM_ARTIC_ENABLED`, and the 17
+`IMAGE_GEN_*` settings (`MODEL`, `API`, `CANDIDATES`, `MAX_CALLS_PER_RUN`, `MAX_RUNTIME_SHARE`, `MAX_LONGFORM`,
+`LONGFORM_SECONDS`, `MIN_SHOT_SECONDS`, `REQUIRE_OCR`, `MIN_SHARPNESS`, `REFERENCE_MAX`, `REFERENCE_MIN_CONFIDENCE`,
+`REMOTE_REFERENCES`, `IMAGE_SIZE`, `SHOW_MIN_SIDE`, `TIMEOUT`, `COST_USD`).
+
+Activated with a decided value (1): `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` (the brief's step 1).
+
+Credentials (2), left commented: `FLICKR_API_KEY`, `ONEDRIVE_CLIENT_ID` (a credential is never filled from the template).
+
+Allow-listed in `tests/test_settings_inventory.py` `NOT_ACTIVE`, commented line kept (15):
+- `RELIC_ENVIRONMENT`: production's launcher sets it, development runs without it; no one line fits both.
+- `REALESRGAN_BIN`, `BACKUP_ONEDRIVE_DIR`, `BACKUP_SPOOL_DIR`, `BACKUP_KEY_FILE`, `ONEDRIVE_TOKEN_CACHE`,
+  `BACKUP_STATUS_FILE`: a path whose default is the machine's own (app root or profile).
+- `TELEGRAM_TOPIC_STUDIO`, `_NEEDS`, `_REVIEWS`, `_RUNS`, `_INFO`: forum topic ids of one Telegram group; each
+  environment's bot has its own.
+- `RR_PLATE_FORM`, `RR_CAPTION_REEL_MEASURE`, `PHOTO_LOAD_MEMO_MB`: measurement switches for evidence processes.
+
+Also read but never written as a template line (allow-listed, 8): the launcher/supervisor/test-set `RELIC_APP_ROOT`,
+`RELIC_DEPLOY_REQUEST`, `RELIC_DEPLOY_STATUS`, `RELIC_RELEASE_RECEIPT`, `RELIC_STOP_RECEIPT`, `RELIC_WORKER_ATTEMPT`,
+`RELIC_IGNORE_ENV_FILE`, and the old name `BEAT_IMAGES_ALLOW_SHARE_ALIKE`.
+
+## Measurements
+
+- At the code's defaults (empty `.env`), the plan's "differ" list: before 9 names (5 compared wrongly, 2 not
+  resolved, 2 real), after exactly `PAID_FALLBACK_LIGHT_MONTHLY_USD` (template 5, code 0) and `CLAUDE_BUDGET_MODEL`
+  (template `claude-haiku-5-5`, code empty): spending settings the template recommends, declared in the test.
+- Development-shaped made-up `.env` (the pre-rc87 template, `CAROUSEL_DAYS=tue,wed,thu`, LF): the start writes in all
+  38 activated settings, each right after its old commented line; "Yours to decide" is empty; a second start says
+  nothing; the fresh config reads `FACEBOOK_CAROUSEL_DAYS = ['tue', 'wed', 'thu']`.
+- Production-shaped made-up `.env` (bare `KEY=value` lines, `CAROUSEL_DAYS` all seven, CRLF): 37 written in with
+  their template comments, CRLF kept; "Yours to decide (1)": `FACEBOOK_CAROUSEL_DAYS: template tue,wed,thu · now
+  mon,tue,wed,thu,fri,sat,sun` with `--apply --include-changes FACEBOOK_CAROUSEL_DAYS` and the restart; running that
+  command writes it, with its comment, right after `CAROUSEL_DAYS`, and the next start reads `['tue', 'wed', 'thu']`.
+- Fails before, passes after: the 14 new or changed tests were run against the `0c5bb150` tree (code and template as
+  then) and all 14 failed; 16 others in those files passed there and here.
+
+## Tests
+
+Every touched test file and every test file that reads the template, `src/env_sync.py`, `read_env_file`,
+`worker_environment` or the inventory (23 files), one file at a time with `-n 4`:
+- local time zone: 824 passed, 0 failed (`test_env_file_not_read.py` and `test_operator_batch_2026_11_03.py` each
+  failed once on an assertion of the old template, `BACKUP_TRANSPORT`'s made-up value and `# MUSEUM_LOC_ENABLED=true`;
+  both fixed and re-run: 61 passed);
+- `TZ=UTC0`: 824 passed, 0 failed (`test_qf73_topic_bank.py`, 99, run on its own after the per-file run's
+  20-minute limit stopped it under load).
+`src/config.py` is imported by the whole suite; its change is `env_value()` taken out of `read_env_file()` with the
+same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `python scripts/lint_ratchet.py check` OK
+(baseline lowered for `src/env_sync.py`: E501 10 to 9, UP006 12 to 0, UP035 3 to 0).
+
+## Deviations
+
+- Beyond the brief: a missing setting whose own commented-out line is in `.env` goes right after that line without a
+  second copy of the comment (environments copied from the old template have those lines), and
+  `--include-changes` accepts names, so the bot's one command takes only the settings listed.
+- Beyond the brief: the value comparison fixes (root cause 3) and the deleted stale `RR_CAPTION_WORD_ALONE` lines with
+  a reverse guard; both are the same class (the template and the code disagreeing about a setting).
+
+## Open risks
+
+- A value written into `.env` at today's default stays there: if a later release changes that default, the
+  environment keeps the old value until the operator changes it (the same as every active template line before).
+- Real dev/prod `.env` files were not read (gates): the placement is proved on made-up files of both shapes, not on
+  the real ones. A file with a UTF-8 byte-order mark would hide its first setting from the check (and from start-up,
+  which reads it the same way); unchanged here.
+- On production the first start after the install lists the 37 settings once ("Not in .env, already in effect" when
+  the pipeline account cannot write `.env`); measured on the made-up files the message is 1,766 characters
+  (development) and 2,156 (production), under Telegram's 4,096.

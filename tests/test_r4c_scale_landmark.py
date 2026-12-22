@@ -143,22 +143,22 @@ def test_a_cut_off_or_narration_finding_never_swaps_the_landmark(db, monkeypatch
     assert graphic_repair.misread_landmarks(found, pyramid)
 
 
-def test_rushmore_is_back_as_a_photo_and_the_person_stands_in_only_where_it_reads():
-    """Lander D1 put the drawn Rushmore head out of use; rc85 comparators brings it back as an NPS photo of
-    Washington's head, so the Colossi (60 ft) and every subject from 20 ft (1/3 of 60) take it. Lander D2: the person
-    only up to 4 times smaller than the subject (112 px on the 9:16 frame), in its own band or as the stand-in."""
-    assert reference_facts.selected_reference(dict(COLOSSI))["id"] == "R_RUSHMORE_HEAD"
-    assert reference_facts.selected_reference(dict(COLOSSI, value=20))["id"] == "R_RUSHMORE_HEAD"
-    assert reference_facts.selected_reference(dict(COLOSSI, value=19))["id"] == "R_US_HEIGHT"
+def test_rushmore_is_out_of_use_and_the_person_stands_in_only_where_it_reads():
+    """Lander D1 and D2: no height selects the Rushmore head (rc87: its NPS photo cut-out did not pass the blind
+    likeness gate either; it is kept, inactive); the person only up to 4 times smaller than the subject (112 px on the
+    9:16 frame), in its own band or as the stand-in; nothing below that. Changed pin (rc87): rc85 had it selected."""
+    assert all((reference_facts.selected_reference(dict(COLOSSI, value=v)) or {}).get("id") != "R_RUSHMORE_HEAD"
+               for v in range(18, 200))
+    assert reference_facts.selected_reference(dict(COLOSSI)) is None                 # 10.4 times: none reads
+    assert reference_facts.selected_reference(dict(COLOSSI, value=20))["id"] == "R_US_HEIGHT"
+    assert reference_facts.selected_reference(dict(COLOSSI, value=23))["id"] == "R_US_HEIGHT"
+    assert reference_facts.selected_reference(dict(COLOSSI, value=24)) is None
     assert reference_facts.selected_reference(dict(COLOSSI, value=12))["id"] == "R_US_HEIGHT"   # its own band
-    gone = dict(COLOSSI, excluded_references=["R_RUSHMORE_HEAD"])
-    assert reference_facts.selected_reference(gone) is None                                   # 10.4 times: none reads
-    assert reference_facts.selected_reference(dict(gone, value=23))["id"] == "R_US_HEIGHT"
-    assert reference_facts.selected_reference(dict(gone, value=24)) is None
     fact = dict(TOWER, excluded_references=["R_LIBERTY"])
     assert reference_facts.selected_reference(TOWER)["id"] == "R_LIBERTY"
     assert reference_facts.selected_reference(fact)["id"] == "R_PYRAMID"             # the next that fits
     assert reference_facts.selected_reference(dict(fact, excluded_references=["R_LIBERTY", "R_PYRAMID"])) is None
+    assert "R_RUSHMORE_HEAD" in reference_facts.INACTIVE                            # kept, never selected
 
 
 NOT_MISREADS = (   # review G4's false-positive probes, each a major finding on the scale graphic
@@ -210,8 +210,9 @@ def test_a_failed_redraw_keeps_the_landmark_and_says_why():
     rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [])
     assert str(rows[0].get("kept")).startswith("the drawing against Great Pyramid") and "excluded_references" not in \
         payload["scale_fact"]
-    payload = {"scale_fact": dict(COLOSSI)}                         # only the Rushmore head fits 60 ft
-    found = [Flag(3, clip, COLOSSI_FINDING, "scale", 6.0, 9.0, "d", "major")]
+    # only the Statue of Liberty fits 103 ft (changed pin, rc87: rc85 used the Colossi against the Rushmore head,
+    # which is inactive again)
+    payload = {"scale_fact": dict(TOWER, value=103)}
     rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [clip])
     assert rows[0].get("kept") == "no other landmark fits the subject" and "excluded_references" not in \
         payload["scale_fact"]

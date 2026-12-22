@@ -160,6 +160,10 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
   any title-like line out of every setting's comment block.
 - Fails before, passes after (the round-0 tip with the new tests): 8 failed (R1 deny and write-denied cases, the
   failing replace, A1, A3 twice, A4, A6).
+- Tests after round 1, the reviewer's 24 files (the 23 above and `test_captype_c8_round2_2026_12_01.py`), one file
+  at a time with `-n 4`: local 844 passed, 1 skipped, 0 failed; `TZ=UTC0` 844 passed, 1 skipped, 0 failed (the
+  skip is the POSIX mode-bits test, which runs on CI's Linux runner). Lint: `lint_ratchet.py check` OK (baseline
+  for `src/env_sync.py` E501 lowered to 6).
 
 ## Backlog (review A2)
 

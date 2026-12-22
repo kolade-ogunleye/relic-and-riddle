@@ -49,10 +49,14 @@ def test_a_photo_landmark_ships_with_its_provenance(ref):
     assert rights["source"]["page_url"].startswith("https://npgallery.nps.gov/AssetDetail/")
     with Image.open(path) as im:
         assert im.mode == "RGBA"
-        alpha = np.asarray(im.getchannel("A")) > 127
-    rows, cols = np.nonzero(alpha.any(axis=1))[0], np.nonzero(alpha.any(axis=0))[0]
+        level = np.asarray(im.getchannel("A"))
+    alpha = level > 127
+    rows = np.nonzero(alpha.any(axis=1))[0]
     assert rows.min() == 0 and rows.max() == alpha.shape[0] - 1              # top to ground: its sourced height
-    assert cols.min() == 0 and cols.max() == alpha.shape[1] - 1              # its width is its cut-out's
+    # its width is its cut-out's: changed pin (rc87 review round 2: the Statue of Liberty's base, the lower step and
+    # the fort wall that run on past the crop, fades out over its last 48 px at each side; visible within 2 px)
+    cols = np.nonzero((level > 0).any(axis=0))[0]
+    assert cols.min() <= 2 and cols.max() >= alpha.shape[1] - 3
 
 
 def test_the_statue_and_its_pedestal_are_in_true_proportion():

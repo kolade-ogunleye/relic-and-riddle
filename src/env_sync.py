@@ -265,10 +265,14 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
     """Writes `data` as `path`, whole or not at all, and keeps the file it replaces as `backup`, both with `path`'s
     own access rules: on production .env denies the release deployer's account read (play 54), and a replacement
     made as a new file would have had only the folder's inherited rules, as would a backup written anew (rc87
-    review R1). On Windows the new content goes into a temporary file given .env's DACL before anything is written
-    to it, then kernel32 ReplaceFileW puts it in place, keeping the replaced file's security, and renames the
-    original (its DACL included) to `backup`; elsewhere both take .env's mode bits. Any failure leaves `path` as it
-    was and no temporary file or backup behind, and is raised (PermissionError where access was refused)."""
+    review R1). On Windows the new content goes into a temporary file given .env's DACL while it is empty, and
+    opened for writing AND deleting before any byte is written (so a file this account could not delete never
+    receives the data); kernel32 ReplaceFileW then puts it in place, keeping the replaced file's security, and
+    renames the original (its DACL included) to `backup`. Elsewhere both take .env's mode bits.
+    A DACL is never widened (rc87 review R2). On any failure `path` is as it was and each file this call made is
+    emptied, then deleted; one that cannot be deleted stays empty with .env's own rules, and its name is on the
+    raised error's `left` (a list). The error is raised: PermissionError where access was refused, an OSError
+    whose winerror is 32 or 33 where another program held a file (sharing_violation())."""
     tmp = path.with_name(path.name + ".reconcile-tmp")
     had_backup = backup.exists()
     try:
@@ -286,29 +290,43 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
                     f.write(content)
                 os.chmod(target, mode)
             os.replace(tmp, path)
-    except BaseException:
-        _remove(tmp)
-        if not had_backup and path.exists():
-            _remove(backup)
+    except BaseException as e:
+        made = [tmp] + ([backup] if not had_backup and path.exists() else [])   # never the original's only copy
+        left = [f.name for f in made if not _discard(f)]
+        if isinstance(e, OSError):
+            e.left = left
         raise
 
 
-def _remove(path: Path) -> None:
-    """Deletes a file this module made, if it is there; one whose copied DACL refuses us is opened up first (the
-    owner may always change the DACL), so a refusal never leaves it behind. Never raises."""
+def sharing_violation(e: BaseException) -> bool:
+    """Whether another program held the file (Windows ERROR_SHARING_VIOLATION or ERROR_LOCK_VIOLATION): Python
+    raises it as a PermissionError, but this account may write; trying again later is the remedy."""
+    return getattr(e, "winerror", None) in (32, 33)
+
+
+def _discard(path: Path) -> bool:
+    """Empties a file this module made, then deletes it (a held file is tried again for about a second). True when
+    it is gone; False when it is left, empty, with the access rules it had. Never raises, never widens a DACL."""
+    import time
     if not os.path.lexists(path):
-        return
+        return True
     try:
-        os.remove(path)
-        return
+        with open(path, "r+b") as f:
+            f.truncate(0)
+            f.flush()
+            os.fsync(f.fileno())
     except OSError:
         pass
-    if os.name == "nt":
+    for wait in (0, 0.1, 0.3, 0.6):
+        time.sleep(wait)
         try:
-            _windows_open_dacl(path)
             os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
         except OSError:
-            pass
+            continue
+    return False
 
 
 def _win32():
@@ -319,6 +337,11 @@ def _win32():
     kernel32.ReplaceFileW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
                                       wintypes.LPVOID, wintypes.LPVOID]
     kernel32.ReplaceFileW.restype = wintypes.BOOL
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
     advapi32.GetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
                                           ctypes.POINTER(wintypes.DWORD)]
     advapi32.GetFileSecurityW.restype = wintypes.BOOL
@@ -328,10 +351,14 @@ def _win32():
 
 
 DACL_SECURITY_INFORMATION = 0x4
+GENERIC_WRITE, DELETE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL = 0x40000000, 0x00010000, 3, 0x80
 ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 = 1177   # ReplaceFileW: the original is already renamed to the backup's name
+REPLACE_WAITS = (0.1, 0.25, 0.5, 1.0)       # a scanner or indexer holding the new file: tried again after these
 
 
 def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
+    import msvcrt
+    import time
     ctypes, wintypes, kernel32, advapi32 = _win32()
     need = wintypes.DWORD(0)
     advapi32.GetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, None, 0, ctypes.byref(need))
@@ -341,23 +368,30 @@ def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
     tmp.write_bytes(b"")                                         # empty until it carries .env's own DACL
     if not advapi32.SetFileSecurityW(str(tmp), DACL_SECURITY_INFORMATION, sd):
         raise ctypes.WinError(ctypes.get_last_error())
-    with open(tmp, "r+b") as f:                                  # refused here when .env's DACL refuses us writing
+    # Write and delete access proved on the still-empty file, under .env's DACL: refused here, no byte was written
+    handle = kernel32.CreateFileW(str(tmp), GENERIC_WRITE | DELETE, 0, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    if handle is None or handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY)
+    except OSError:
+        kernel32.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, "wb") as f:                               # closes the handle
         f.write(data)
-    if not kernel32.ReplaceFileW(str(path), str(tmp), str(backup), 0, None, None):
+    for wait in REPLACE_WAITS + (None,):
+        if kernel32.ReplaceFileW(str(path), str(tmp), str(backup), 0, None, None):
+            return
         code = ctypes.get_last_error()
         if code == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 and backup.exists() and not path.exists():
-            os.replace(backup, path)                             # the original back under its name, DACL and all
-        raise ctypes.WinError(code)
-
-
-def _windows_open_dacl(path: Path) -> None:
-    """Gives `path` a NULL DACL, so a file of ours whose copied DACL refuses us can be deleted."""
-    ctypes, wintypes, _, advapi32 = _win32()
-    sd = ctypes.create_string_buffer(64)                         # SECURITY_DESCRIPTOR_MIN_LENGTH is 40 on x64
-    if not (advapi32.InitializeSecurityDescriptor(sd, 1)
-            and advapi32.SetSecurityDescriptorDacl(sd, True, None, False)
-            and advapi32.SetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, sd)):
-        raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                os.replace(backup, path)                         # the original back under its name, DACL and all
+            except OSError as e:
+                raise OSError(e.errno, f"{path.name} is missing: the original is kept as {backup.name}; rename it "
+                                       f"back to {path.name}", None, getattr(e, "winerror", None)) from e
+        if code not in (32, 33) or wait is None:
+            raise ctypes.WinError(code)
+        time.sleep(wait)
 
 
 def main(argv=None) -> int:
@@ -391,7 +425,17 @@ def main(argv=None) -> int:
     adding = missing + changes
     blanks = blank_credentials(secrets, plan.__defaults__[0]) if args.apply else []  # the plan's own view of what runs now
     if args.apply and (adding or blanks):
-        backup = apply(args.env, adding, blanks, args.example)
+        try:
+            backup = apply(args.env, adding, blanks, args.example)
+        except OSError as e:
+            left = getattr(e, "left", [])
+            print(("Another program held the file; try again. " if sharing_violation(e)
+                   else "This account cannot write .env. " if isinstance(e, PermissionError)
+                   else f"{type(e).__name__}: {e}. ")
+                  + (f"{args.env.name} was not changed." if args.env.exists() else "")
+                  + (f" Left beside it, empty (it could not be deleted): {', '.join(left)}. Delete it." if left
+                     else ""))
+            return 1
         print(f"Added {len(adding)} setting(s)" + (f" and {len(blanks)} empty credential line(s) to fill in: "
               + ", ".join(blanks) if blanks else "") + f"; the previous file is kept as {backup.name}. "
               + (f"Restart to apply {', '.join(k for k, _ in changes)}: settings are read when the pipeline starts."
@@ -455,15 +499,15 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
         safe, differ, secrets, _ = plan(env_path, example_path)
     except Exception as e:
         return f"⚙️ Settings check did not run: {html.escape(str(e)[:200])}"
-    written = None
+    written, left = None, []
     if safe:
         try:
             apply(env_path, safe, (), example_path)
             written = "added"
-        except PermissionError:  # production's pipeline account may not write .env: said, nothing changed
-            written = "refused"
-        except OSError as e:
-            written = type(e).__name__
+        except OSError as e:   # production's pipeline account may not write .env; a scanner may hold it: said
+            left = getattr(e, "left", [])
+            written = ("held" if sharing_violation(e) else "refused" if isinstance(e, PermissionError)
+                       else type(e).__name__)
     try:
         twice = repeated(env_path) if env_path.is_file() else []
     except OSError:
@@ -495,9 +539,17 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
                              "without them, so nothing needs doing:"] + listing(pairs)
                             + ["This account cannot write .env, so nothing was changed. Optional, to list them in "
                                "the file (a backup is kept): <code>python scripts/env_reconcile.py --apply</code>"])
+        elif written == "held":
+            sections.append([f"<b>Not in .env yet, already in effect</b> ({len(safe)}): the code runs with these "
+                             "values without them:"] + listing(pairs)
+                            + ["Another program held the file, so nothing was changed; try again: they are written "
+                               "at the next start, or now with <code>python scripts/env_reconcile.py --apply</code>"])
         elif written:
             sections.append([f"<b>Missing from .env</b> ({len(safe)}), not written in ({html.escape(written)}):"]
                             + listing(pairs))
+        if left:
+            sections[-1].append("Left beside .env, empty (it could not be deleted): "
+                                + ", ".join(f"<code>{html.escape(n)}</code>" for n in left) + ". Delete it.")
         if differ:
             sections.append([f"<b>Yours to decide</b> ({len(differ)}): missing, and the template differs from what "
                              "runs now:"]

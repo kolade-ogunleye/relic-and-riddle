@@ -360,6 +360,151 @@ def test_a_failing_replace_leaves_env_as_it_was_and_no_file_beside_it(tmp_path, 
     assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.example"]
 
 
+# ------------------------------------------------------------------ review R2: a DACL is never widened
+
+def _cleanup_watch(monkeypatch) -> list[tuple[str, bytes, str]]:
+    """Each attempt to delete a file beside .env, as the module made it: (name, content, its access rules)."""
+    seen, real = [], os.remove
+
+    def watched(path, *a, **k):
+        p = Path(path)
+        if p.name.startswith(".env.") and p.exists():
+            try:
+                content = p.read_bytes()
+            except OSError:
+                content = b"<unreadable>"
+            seen.append((p.name, content, _icacls(str(p))))
+        return real(path, *a, **k)
+    monkeypatch.setattr(os, "remove", watched)
+    return seen
+
+
+def _no_wide_dacl(folder: Path, seen) -> None:
+    for name, _, acl in seen:
+        assert "No permissions are set" not in acl and "Everyone:(F)" not in acl, name
+    for f in folder.iterdir():
+        acl = _icacls(str(f))
+        assert "No permissions are set" not in acl and "Everyone:(F)" not in acl, f.name
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_file_this_account_may_write_but_not_delete_never_receives_the_data(tmp_path, monkeypatch):
+    """R2, reviewer case 1: .env lets this account read and write but not delete, and the folder denies it
+    delete-child. Round 1 wrote the whole new .env into the temporary file, then, refused its delete, gave it a NULL
+    DACL (every account full control). Now delete access is proved on the empty file first: nothing is written, the
+    file it cannot delete stays empty with .env's own rules, and is named."""
+    import getpass
+    user = getpass.getuser()
+    folder = tmp_path / "f"
+    folder.mkdir()
+    env, example = folder / ".env", folder / ".env.example"
+    env.write_bytes(b"MADE_UP_SECRET_KEY=not-a-real-secret\r\nA=1\r\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    _icacls(str(env), "/inheritance:r", "/grant:r", f"{user}:(R,W)")
+    _icacls(str(folder), "/deny", f"{user}:(DC)")
+    seen = _cleanup_watch(monkeypatch)
+    try:
+        with pytest.raises(PermissionError) as raised:
+            env_sync.apply(env, [("B", "2")], (), example)
+        assert all(content == b"" for _, content, _ in seen), seen
+        _no_wide_dacl(folder, seen)
+        assert (folder / ".env.reconcile-tmp").read_bytes() == b""
+        assert f"{user}:(R,W)" in _icacls(str(folder / ".env.reconcile-tmp"))
+        assert raised.value.left == [".env.reconcile-tmp"]
+        assert env.read_bytes() == b"MADE_UP_SECRET_KEY=not-a-real-secret\r\nA=1\r\n"
+    finally:
+        subprocess.run(["icacls", str(folder), "/remove:d", user], capture_output=True, check=False)
+        for f in folder.iterdir():
+            subprocess.run(["icacls", str(f), "/grant", f"{user}:F"], capture_output=True, check=False)
+
+
+def _scanner(monkeypatch, times: int) -> list:
+    """Another program (a virus scanner, the indexer) opens the new file as ReplaceFileW is called, `times` times;
+    its handles stay open until the test closes them."""
+    real, handles = env_sync._win32, []
+
+    def patched():
+        ctypes, wintypes, kernel32, advapi32 = real()
+
+        class Kernel32:
+            def __getattr__(self, name):
+                return getattr(kernel32, name)
+
+            def ReplaceFileW(self, replaced, replacement, backup, *rest):
+                if len(handles) < times:
+                    handles.append(open(replacement, "rb"))
+                elif handles and not handles[-1].closed:
+                    for h in handles:
+                        h.close()
+                return kernel32.ReplaceFileW(replaced, replacement, backup, *rest)
+        return ctypes, wintypes, Kernel32(), advapi32
+    monkeypatch.setattr(env_sync, "_win32", patched)
+    monkeypatch.setattr(env_sync, "REPLACE_WAITS", (0.01, 0.02, 0.05, 0.1), raising=False)
+    return handles
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_file_another_program_holds_is_emptied_kept_with_envs_rules_and_said_as_held(tmp_path, monkeypatch):
+    """R2, reviewer case 2: a reader holding the new file made ReplaceFileW and the delete fail with a sharing
+    violation; round 1 then gave it a NULL DACL and left it, the whole .env in it, readable by any account; the bot
+    said "cannot write .env". Now: tried again, then emptied, kept with .env's rules, named; the bot says held."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    before = b"MADE_UP_SECRET_KEY=not-a-real-secret\r\nA=1\r\n"
+    env.write_bytes(before)
+    example.write_bytes(b"A=1\nB=2\n")
+    _icacls(str(env), "/deny", "*S-1-5-32-546:(R)")
+    monkeypatch.setattr(env_sync.plan, "__defaults__", (lambda name: {"A": "1", "B": "2"}.get(name),))
+    seen = _cleanup_watch(monkeypatch)
+    handles = _scanner(monkeypatch, times=99)
+    try:
+        with pytest.raises(OSError) as raised:
+            env_sync.apply(env, [("B", "2")], (), example)
+        assert all(content == b"" for _, content, _ in seen), seen
+        _no_wide_dacl(tmp_path, seen)
+        assert (tmp_path / ".env.reconcile-tmp").read_bytes() == b""
+        assert "Guests:(DENY)(R)" in _icacls(str(tmp_path / ".env.reconcile-tmp"))
+        assert raised.value.winerror == 32 and env_sync.sharing_violation(raised.value)
+        assert raised.value.left == [".env.reconcile-tmp"]
+        assert len(handles) > 1   # tried again
+        note = env_sync.sync_on_start(env, example)
+        assert "Another program held the file, so nothing was changed; try again" in note
+        assert "cannot write .env" not in note
+        assert "<code>.env.reconcile-tmp</code>" in note
+    finally:
+        for h in handles:
+            h.close()
+    assert env.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_file_held_for_a_moment_is_written_at_a_later_try(tmp_path, monkeypatch):
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\r\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    handles = _scanner(monkeypatch, times=2)
+    backup = env_sync.apply(env, [("B", "2")], (), example)
+    assert env.read_bytes() == b"A=1\r\nB=2\r\n" and backup.read_bytes() == b"A=1\r\n"
+    assert len(handles) == 2 and all(h.closed for h in handles)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([".env", ".env.example", backup.name])
+
+
+def test_the_command_says_a_held_file_is_to_be_tried_again(tmp_path, monkeypatch, capsys):
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    monkeypatch.setattr(env_sync.plan, "__defaults__", (lambda name: {"A": "1", "B": "2"}.get(name),))
+
+    def held(*_args):
+        e = PermissionError(13, "The process cannot access the file")
+        e.winerror, e.left = 32, []
+        raise e
+    monkeypatch.setattr(env_sync, "replace_keeping_access", held)
+    assert env_sync.main(["--apply", "--env", str(env), "--example", str(example)]) == 1
+    out = capsys.readouterr().out
+    assert "Another program held the file; try again. .env was not changed." in out
+    assert "cannot write" not in out
+
+
 # ------------------------------------------------------------------ review advisories
 
 def test_a_setting_that_followed_another_says_it_no_longer_does_once_written(tmp_path, monkeypatch):

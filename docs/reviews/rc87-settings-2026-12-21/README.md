@@ -165,6 +165,40 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
   skip is the POSIX mode-bits test, which runs on CI's Linux runner). Lint: `lint_ratchet.py check` OK (baseline
   for `src/env_sync.py` E501 lowered to 6).
 
+## Fix round 2 (re-review MERGE-AFTER-FIXES)
+
+- **R2, the clean-up could expose `.env`.** Round 1 wrote the whole new `.env` into `.env.reconcile-tmp` before
+  `ReplaceFileW`. When the replace failed and the delete was refused, the clean-up gave that file a NULL DACL
+  (every account full control) and deleted it; when the delete still failed (another program holding the file),
+  the file stayed with the secrets in it, readable by any account that can list the folder. The bot also called a
+  sharing violation "cannot write .env". Now (`src/env_sync.py`):
+  - the NULL DACL function is deleted; no code path changes a DACL except to copy `.env`'s onto the new, empty file;
+  - after copying the DACL, the still-empty file is opened with `GENERIC_WRITE|DELETE` (`CreateFileW`, no sharing)
+    and the data is written through that handle: a DACL that refuses delete fails there, before any byte;
+  - `ReplaceFileW` is tried again after 0.1, 0.25, 0.5 and 1 s on a sharing or lock violation (32, 33);
+  - on any failure each file the call made (the temporary file; the backup only while `.env` is in place) is
+    truncated to zero bytes, then deleted (tried again for about a second); one that cannot be deleted stays empty
+    with the rules it had (`.env`'s) and is named on the error (`left`), in the bot's message and in the command's;
+  - a sharing violation is said as "Another program held the file, so nothing was changed; try again" (bot) and
+    "Another program held the file; try again." (command, exit 1), not "cannot write .env";
+  - a `ReplaceFileW` 1177 whose restore fails says `.env` is missing and its original is kept under the backup's
+    name (reviewer advisory).
+- Measured with the reviewer's scripts on made-up files (`null_dacl_check.py` needed a copy that watches the new
+  clean-up, since the NULL DACL function it spied on no longer exists):
+
+  | Scenario | Before (a362664b) | After |
+  |---|---|---|
+  | `null_dacl_check` (write, no delete) | data written; NULL DACL ("No permissions are set. All users have full control.") while it held `MADE_UP_SECRET_KEY=...B=2`; then deleted | refused at the delete check (WinError 5), nothing written; `.env.reconcile-tmp` left empty with `.env`'s `(R,W)` entry, named |
+  | `null_dacl_check hold` | `.env.reconcile-tmp` left with the full content and a NULL DACL | left empty with `.env`'s `(R,W)` entry |
+  | `null_dacl_sharing` (reader holds it) | WinError 32; `.env.reconcile-tmp` left with the full content and a NULL DACL | WinError 32 after four tries; left empty with `.env`'s `Guests:(DENY)(R)`; the bot says held |
+
+- Tests: `test_a_file_this_account_may_write_but_not_delete_never_receives_the_data`,
+  `test_a_file_another_program_holds_is_emptied_kept_with_envs_rules_and_said_as_held` (each watches every delete
+  the module attempts: content empty, no NULL or Everyone-full DACL by `icacls`, on those files and on every file
+  left), `test_a_file_held_for_a_moment_is_written_at_a_later_try`,
+  `test_the_command_says_a_held_file_is_to_be_tried_again`. On a362664b all four fail: the first two on the
+  watched file holding the data under "No permissions are set".
+
 ## Backlog (review A2)
 
 A value written at today's default stays in `.env` when a later release changes that default. It matters most for

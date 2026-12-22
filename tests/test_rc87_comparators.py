@@ -8,6 +8,7 @@
 """
 import hashlib
 import itertools
+import json
 from pathlib import Path
 
 import pytest
@@ -99,14 +100,43 @@ def test_a_reference_file_no_release_shipped_still_holds(booked):
     assert "research file" in fact_review_problem(payload)
 
 
-def test_every_shipped_reference_file_is_listed():
-    """The current file is listed (LF and CRLF), so the next change to it keeps this release's reviews current: append
-    the new file's pair to reference_facts.RELEASED_REFERENCE_DIGESTS when you change it."""
+def test_every_shipped_reference_file_is_kept():
+    """The current file is kept whole in data/reference_history (read as LF and as CRLF), so the next change to it
+    keeps this release's reviews current where their rows hold: add the file there when you change it."""
     lf = REPO_FILE.read_bytes().replace(b"\r\n", b"\n")
-    for content in (lf, lf.replace(b"\n", b"\r\n")):
-        assert hashlib.sha256(content).hexdigest() in reference_facts.RELEASED_REFERENCE_DIGESTS
-    for rev in ("rc78", "rc86", "rc87"):
-        assert hashlib.sha256(_blob(rev)).hexdigest() in reference_facts.RELEASED_REFERENCE_DIGESTS
+    for content in (lf, *(_blob(rev) for rev in ("rc78", "rc86", "rc87"))):
+        for blob in (content, content.replace(b"\n", b"\r\n")):
+            rows = reference_facts.released_references(hashlib.sha256(blob).hexdigest())
+            assert rows == json.loads(content)["references"]
+
+
+@pytest.mark.parametrize("old,new", [(b'"feet": 305.0', b'"feet": 300.0'),
+                                     (b"305 feet 1 inch", b"300 feet 1 inch"),
+                                     (b"home.nps.gov/stli", b"www.nps.gov/stli")],
+                         ids=["feet", "statement", "source"])
+def test_a_release_that_corrects_the_runs_own_landmark_holds_it(booked, old, new):
+    """rc87 review R1: the 280 ft run was checked and drawn against the Statue of Liberty at 305 ft; a release that
+    corrects that row (its figure, its statement, its source) is a fact change, not a code change: the run is held
+    (as on 0c5bb150) and never re-checked against copy that names the corrected row while the video shows the old."""
+    ref, _, run = booked
+    payload = run(280)
+    corrected = _blob("rc87")
+    assert old in corrected
+    _release(ref, corrected.replace(old, new))
+    assert "research file" in fact_review_problem(payload)
+    assert not drift_only(payload)
+
+
+def test_a_release_that_replaces_the_runs_landmark_holds_it(booked):
+    """A 310 ft run drawn against Elizabeth Tower (rc86's file); rc87's file has no Elizabeth Tower, so the run would
+    now be named against the Great Pyramid while its video shows the tower: held."""
+    ref, _, run = booked
+    payload = run(310)
+    assert reference_facts.selected_reference(payload["scale_fact"])["id"] == "R_ELIZABETH"
+    _release(ref, _blob("rc87"))
+    assert reference_facts.selected_reference(payload["scale_fact"])["id"] == "R_PYRAMID"
+    assert "research file" in fact_review_problem(payload)
+    assert not drift_only(payload)
 
 
 def test_the_record_of_a_new_stamp_is_unchanged(booked):
@@ -123,8 +153,6 @@ DERINKUYU = {"value": 280.0, "unit": "ft", "dimension": "depth", "subject": "Der
 def test_a_run_drawing_the_liberty_photo_credits_it_in_its_description(tmp_path, monkeypatch):
     """rc87 fix 2: the Statue of Liberty cut-out (an NPS photo) reached no credit and no ledger record: the scale
     graphic declared itself an original drawing with no media. Production's fact (Derinkuyu, about 280 ft deep)."""
-    import json
-
     from src import graphics
     from src.credits import add_provenance_attributions, generate_provenance_ledger, ledger_photo_credits
     monkeypatch.setattr("src.config.ASSETS_DIR", tmp_path / "assets")

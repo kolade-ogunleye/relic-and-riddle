@@ -1,7 +1,9 @@
 """Source-backed scale references shared by rendering and factual review."""
+import hashlib
 import json
 import math
 import re
+from functools import lru_cache
 
 from .config import DATA_DIR
 
@@ -12,23 +14,41 @@ def references():
     return json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))["references"]
 
 
-# Every reference file a release has shipped, as its SHA-256 with LF and with CRLF line endings (production's tree
-# keeps CRLF files: credits.text_sha256s). A fact review records the reference file it was checked against
-# (fact_evidence: reference_sha256); hazard decision 2026-12-21: a run approved under an earlier release's file posts
-# what was approved, so a review made against any shipped file stays current when a release changes the file, while
-# a new run is checked against the file it renders with. Append the file's pair whenever it changes
-# (tests/test_rc87_comparators.py fails until the current file is listed).
-RELEASED_REFERENCE_DIGESTS = frozenset({
-    # e705f505 (v1.0.0-rc1 .. rc78)
-    "b431081e6357cc5dcaf382ecf31987977cd240f071e2ae9eb8dc3dfdf4d167da",
-    "9dabace6e8aabaf719ad709c0429ec25ddd2f22084815ac1284e1761cd5f36a7",
-    # 899899e9 (v1.0.0-rc79 .. rc86)
-    "11e18a6389e6ea0e5886d7936a3c9deda0b11fa875888ebba9232778c1c87a2a",
-    "30d6eafeafc2c9a6799ab23b89c03d832952f748e2a6e3633875d1a3b1bb9d42",
-    # f94ecbcb (the rc85 comparators change, first shipped in rc87: photo cut-outs, Elizabeth Tower dropped)
-    "78b987cf51475c1d8dac8a72d32e9d85eb570c9af1f37a4ab75c106bf6943c5f",
-    "b71b1472353b6d8ba3f338065fa6eab5119bf817032ba726b2b94812006620f2",
-})
+# Every reference file a release has shipped, kept whole as <its LF sha256>.json (a copy of the file, LF or CRLF as
+# the host's checkout writes it). A fact review records the reference file it was checked against (fact_evidence:
+# reference_sha256, the file's bytes as checked out, so CRLF on production). Hazard decision 2026-12-21, narrowed by
+# the rc87 review (R1): a run checked against an earlier release's file stays current when a release changes the file
+# only while the reference row its fact selected under that file is, fact for fact, the row today's file selects
+# (released_row, same_reference); a row corrected, removed or replaced holds the run. Add the file here whenever it
+# changes (tests/test_rc87_comparators.py fails until the current file is kept).
+HISTORY_DIR = DATA_DIR / "reference_history"
+# The fields a reference row states as fact or source (what the checkers and the drawing read); its cut-out ("photo")
+# is how it is drawn, not what it states.
+FACT_FIELDS = ("id", "label", "feet", "context", "statement", "quote", "source_url")
+
+
+@lru_cache(maxsize=1)
+def _released_files():
+    """{sha256 of a shipped file as LF or as CRLF: its references} for every file kept in HISTORY_DIR."""
+    out = {}
+    for path in sorted(HISTORY_DIR.glob("*.json")) if HISTORY_DIR.is_dir() else []:
+        lf = path.read_bytes().replace(b"\r\n", b"\n")
+        rows = json.loads(lf.decode("utf-8"))["references"]
+        for content in (lf, lf.replace(b"\n", b"\r\n")):
+            out[hashlib.sha256(content).hexdigest()] = rows
+    return out
+
+
+def released_references(digest):
+    """The references of the shipped reference file whose sha256 (LF or CRLF) is `digest`, or None."""
+    return _released_files().get(str(digest or ""))
+
+
+def same_reference(old, new):
+    """Whether two reference rows state the same thing (FACT_FIELDS); None and None are the same."""
+    if old is None or new is None:
+        return old is None and new is None
+    return all(old.get(k) == new.get(k) for k in FACT_FIELDS)
 
 
 # r4 fixes C: the scale fact's references a run's video check found misread or mislabelled (their ids), never drawn
@@ -69,7 +89,8 @@ def excluded(scale_fact):
     return {str(x) for x in ((scale_fact or {}).get(EXCLUDED) or []) if x}
 
 
-def selected_reference(scale_fact):
+def selected_reference(scale_fact, rows=None):
+    """The reference `scale_fact` is drawn against, from today's file or from `rows` (a shipped file's references)."""
     if not scale_fact:
         return None
     feet = scale_fact["value"] * (3.28084 if scale_fact["unit"] == "m" else 1)
@@ -80,7 +101,7 @@ def selected_reference(scale_fact):
     # ratio. The person only where it reads (PERSON_FALLBACK_MAX_RATIO), and, where no landmark fits, as the stand-in
     # within that ratio; else nothing (the scale graphic is declined). Inactive and excluded references never.
     gone = excluded(scale_fact) | INACTIVE
-    pool = [r for r in references() if r["id"] not in gone]
+    pool = [r for r in (references() if rows is None else rows) if r["id"] not in gone]
 
     def reads(r):
         return r["id"] != PERSON or feet / r["feet"] <= PERSON_FALLBACK_MAX_RATIO

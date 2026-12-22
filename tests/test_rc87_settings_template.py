@@ -329,6 +329,37 @@ def test_an_env_this_account_may_not_write_is_left_as_it_was_with_no_file_beside
     assert env.read_bytes() == before
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_refused_env_leaves_no_file_where_the_folder_grants_no_delete_child(tmp_path):
+    """CI on the rc87 integration (Windows runner only): the folder granted this account Modify, as the runner's
+    temporary folder does (no FILE_DELETE_CHILD), so a temporary file given .env's DACL (this account denied DELETE)
+    could be deleted by no one but its creator's own open handle, and was left beside .env. The temporary file is
+    created holding DELETE, and deleted through that handle whatever DACL it was given."""
+    import getpass
+    user = getpass.getuser()
+    folder = tmp_path / "app"
+    folder.mkdir()
+    _icacls(str(folder), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)M")   # the runner's grant: no DC
+    env, example = folder / ".env", folder / ".env.example"
+    example.write_bytes(TEMPLATE.encode("utf-8"))
+    before = b"SCRIPT_ENGINE=free\r\n"
+    env.write_bytes(before)
+    _icacls(str(env), "/deny", f"{user}:(WD,AD,DE)")
+    try:
+        with pytest.raises(PermissionError) as raised:
+            env_sync.apply(env, [("FONT_NAME", "Anton")], (), example)
+        assert getattr(raised.value, "left", []) == []
+        assert sorted(p.name for p in folder.iterdir()) == [".env", ".env.example"]
+        note = env_sync.sync_on_start(env, example)
+        assert "This account cannot write .env, so nothing was changed" in note
+        assert sorted(p.name for p in folder.iterdir()) == [".env", ".env.example"]
+    finally:
+        for p in folder.iterdir():   # this account owns them: its deny entries lifted so the folder can be removed
+            subprocess.run(["icacls", str(p), "/remove:d", user], capture_output=True, check=False)
+        subprocess.run(["icacls", str(folder), "/reset", "/T"], capture_output=True, check=False)
+    assert env.read_bytes() == before
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
 def test_env_and_its_backup_keep_the_files_mode(tmp_path):
     env, example = tmp_path / ".env", tmp_path / ".env.example"
@@ -391,8 +422,8 @@ def _no_wide_dacl(folder: Path, seen) -> None:
 def test_a_file_this_account_may_write_but_not_delete_never_receives_the_data(tmp_path, monkeypatch):
     """R2, reviewer case 1: .env lets this account read and write but not delete, and the folder denies it
     delete-child. Round 1 wrote the whole new .env into the temporary file, then, refused its delete, gave it a NULL
-    DACL (every account full control). Now delete access is proved on the empty file first: nothing is written, the
-    file it cannot delete stays empty with .env's own rules, and is named."""
+    DACL (every account full control). Now delete access is proved on the empty file first: nothing is written, and
+    (rc87 integration) the file is deleted, empty and with .env's own rules, through the handle that created it."""
     import getpass
     user = getpass.getuser()
     folder = tmp_path / "f"
@@ -403,19 +434,46 @@ def test_a_file_this_account_may_write_but_not_delete_never_receives_the_data(tm
     _icacls(str(env), "/inheritance:r", "/grant:r", f"{user}:(R,W)")
     _icacls(str(folder), "/deny", f"{user}:(DC)")
     seen = _cleanup_watch(monkeypatch)
+    deleted = _handle_deletes(monkeypatch)
     try:
         with pytest.raises(PermissionError) as raised:
             env_sync.apply(env, [("B", "2")], (), example)
         assert all(content == b"" for _, content, _ in seen), seen
         _no_wide_dacl(folder, seen)
-        assert (folder / ".env.reconcile-tmp").read_bytes() == b""
-        assert f"{user}:(R,W)" in _icacls(str(folder / ".env.reconcile-tmp"))
-        assert raised.value.left == [".env.reconcile-tmp"]
+        assert [(name, size) for name, size, _ in deleted] == [(".env.reconcile-tmp", 0)]
+        assert f"{user}:(R,W)" in deleted[0][2] and "No permissions are set" not in deleted[0][2]
+        assert raised.value.left == []
+        assert sorted(p.name for p in folder.iterdir()) == [".env", ".env.example"]
         assert env.read_bytes() == b"MADE_UP_SECRET_KEY=not-a-real-secret\r\nA=1\r\n"
     finally:
         subprocess.run(["icacls", str(folder), "/remove:d", user], capture_output=True, check=False)
         for f in folder.iterdir():
             subprocess.run(["icacls", str(f), "/grant", f"{user}:F"], capture_output=True, check=False)
+
+
+def _handle_deletes(monkeypatch) -> list[tuple[str, int, str]]:
+    """Each file deleted through a handle (SetFileInformationByHandle, FileDispositionInfo) as it was at that moment:
+    (name, size, its access rules)."""
+    real, seen = env_sync._win32, []
+
+    def patched():
+        ctypes, wintypes, kernel32, advapi32 = real()
+
+        class Kernel32:
+            def __getattr__(self, name):
+                return getattr(kernel32, name)
+
+            def SetFileInformationByHandle(self, handle, cls, info, size):
+                name = ctypes.create_unicode_buffer(1024)
+                kernel32.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD,
+                                                               wintypes.DWORD]
+                kernel32.GetFinalPathNameByHandleW(handle, name, 1024, 0)
+                path = Path(name.value.removeprefix("\\\\?\\"))
+                seen.append((path.name, path.stat().st_size, _icacls(str(path))))
+                return kernel32.SetFileInformationByHandle(handle, cls, info, size)
+        return ctypes, wintypes, Kernel32(), advapi32
+    monkeypatch.setattr(env_sync, "_win32", patched)
+    return seen
 
 
 def _scanner(monkeypatch, times: int) -> list:

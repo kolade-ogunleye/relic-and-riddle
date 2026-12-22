@@ -1,0 +1,23 @@
+Round 2 blind likeness (2026-12-22): two fresh readers, each its own agent, saw only the 19 unlabelled PNGs of the pack
+(a neutral folder each; the key was moved out before they started). Their answers as returned, one line a crop:
+crop | reader A: answer, confidence | reader B: answer, confidence
+
+crop_01 | standing human figure, generic scale figure, 90 | drawn human figure, generic scale figure, 85
+crop_02 | flat pyramid drawing (Giza 45, "a pyramid" 95) | drawn pyramid, generic, 60
+crop_03 | salt-mine chapel, probably Wieliczka, 60 | salt-mine chapel, probably Wieliczka, 55
+crop_04 | Statue of Liberty with its pedestal, 98 | Statue of Liberty, 97
+crop_05 | Statue of Liberty with its pedestal, 98 | Statue of Liberty, 97
+crop_06 | George Washington's head, Mount Rushmore, 92 | Mount Rushmore, Washington's head, 88
+crop_07 | Statue of Liberty with its pedestal, 97 | Statue of Liberty, 96
+crop_08 | George Washington's head, Mount Rushmore, 90 | Mount Rushmore, Washington's head, 87
+crop_09 | Statue of Liberty with its pedestal, 99 | Statue of Liberty, 98
+crop_10 | flat pyramid drawing (Giza 45, "a pyramid" 95) | drawn pyramid, generic, 60
+crop_11 | Statue of Liberty with its pedestal, 97 | Statue of Liberty, 96
+crop_12 | Kailasa Temple, Ellora, 92 | Kailasa Temple, Ellora, 90
+crop_13 | Gol Gumbaz, Vijayapura, 96 | Gol Gumbaz, Vijayapura, 93
+crop_14 | Unfinished Obelisk, Aswan, 92 | Unfinished Obelisk, Aswan, 88
+crop_15 | Statue of Liberty with its pedestal, 98 | Statue of Liberty, 96
+crop_16 | Statue of Liberty with its pedestal, 97 (notes a white bar across the torch arm) | Statue of Liberty, 95 (same note)
+crop_17 | drawn human figure, very small, 85 | drawn human figure, tiny, 80
+crop_18 | Statue of Liberty with its pedestal, 97 | Statue of Liberty, 96
+crop_19 | Statue of Liberty with its pedestal, 98 | Statue of Liberty, 97

@@ -32,7 +32,10 @@ def test_review_card_shows_the_release_gates_measurements_not_a_fixed_claim():
         {"name": "asset_rights", "status": "needs_review", "detail": ["C:/x/motion/motion_01.mp4"]}]}
     card = TelegramApprovalBot.format_card_text({"title": "T"}, "run_x", release=report)
     assert "42.3 s" in card and "-14.2 LUFS" in card and "A/V drift 7 ms" in card
-    assert "asset_rights: motion_01.mp4" in card and "C:/x/motion" not in card
+    # the rights hold is still shown, its file named as the operator knows it (rc87 ai-label F2: asset_names says
+    # "AI motion clip N" for motion_NN.mp4), never by a host path or a file name
+    assert "<b>Release gate:</b> blocked" in card
+    assert "asset_rights: AI motion clip 1" in card and "C:/x/motion" not in card and "motion_01" not in card
     assert "Balanced Sub-Bass" not in card
     assert "<b>Release gate:</b> <i>unavailable</i>" in TelegramApprovalBot.format_card_text({"title": "T"}, "run_x")
 

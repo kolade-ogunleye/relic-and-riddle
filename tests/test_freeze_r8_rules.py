@@ -253,8 +253,14 @@ def test_the_act_dissolve_reads_its_token_and_is_a_true_crossfade():
     # freeze cycle 4 (SYS-E-c4-1): the transition is the token's crossfade ease (brand_system.xfade_transition), never
     # ffmpeg's "dissolve" dither; linear is xfade's own fade
     from src.brand_system import xfade_transition
-    from src.video_composer import act_dissolve_transition
-    assert "act_dissolve_s()" in src and "act_dissolve_transition()" in src and "transition=dissolve" not in src
+    from src.video_composer import act_dissolve_transition, scene_timeline
+    # rc87 (ai-label): compose_video cuts on scene_timeline, which the AI badge's intervals are read from too; the
+    # dissolve's length is read there, its transition where the xfade is built
+    assert "scene_timeline(" in src and "act_dissolve_transition()" in src and "transition=dissolve" not in src
+    assert "act_dissolve_s()" in inspect.getsource(scene_timeline)
+    line = scene_timeline([2.0, 2.0, 2.0], 6.0, act_cuts=[4.0])
+    assert line["fades"] == [0.0, act_dissolve_s()]                           # a cut, then the act's dissolve
+    assert line["ends"][1] - line["starts"][2] == pytest.approx(act_dissolve_s())   # the clips overlap by it
     assert act_dissolve_transition() == xfade_transition(tok("motion.act_dissolve_ease"))
     with brand.use(brand.DEFAULT_BRAND.derive("linear probe", system={"motion.act_dissolve_ease": "linear"})):
         assert act_dissolve_transition() == "transition=fade"

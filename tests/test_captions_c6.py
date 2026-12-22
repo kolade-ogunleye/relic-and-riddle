@@ -243,11 +243,10 @@ def _poster(tmp_path: Path, corners: list[str]) -> Path:
     return clip
 
 
-@pytest.mark.cycle6_badge
 def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
     """Panel 7 C4 (captions__amber_room_heist__badge__encoded: the plate overprinted the top of the '36'). Over a
-    graphic whose ink stands in the badge's corner, the badge stands in its documented alternative (top right, two
-    lines, no separator), recorded; never over the ink."""
+    graphic whose ink stands in the badge's corner, the badge stands in its documented alternative (top right, the
+    same one line: BADGE_FORM_RULE; rc87, AI-GENERATED), recorded; never over the ink."""
     words, emph = _amber()
     clip = _poster(tmp_path, ["top_left"])
     cap, rate = _build(tmp_path, words, emph, False, reconstruction_intervals=[(0.0, 6.0)],
@@ -256,12 +255,11 @@ def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
     alt = vc.recon_badge_geometry(1080, 1920, "top_right")
     assert any(f"\\pos({alt['box'][0]},{alt['box'][1]})" in body for s, body in ev if s == "ReconPlate")
     texts = [re.sub(r"\{[^}]*\}", "", body) for s, body in ev if s == "ReconBadge"]
-    assert texts == ["AI ILLUSTRATION", "NOT A PHOTO"]
+    assert texts == ["AI-GENERATED"]
     assert rate["badge"] == [{"start": 0.0, "end": 6.0, "corner": "top_right", "graphic": "graphic_numbers.mp4",
                               "why": rate["badge"][0]["why"]}] and rate["badge"][0]["why"]
 
 
-@pytest.mark.cycle6_badge
 def test_the_badge_yields_where_neither_corner_is_free_and_stays_on_a_photo(tmp_path):
     words, emph = _amber()
     clip = _poster(tmp_path, ["top_left", "top_right"])
@@ -278,11 +276,6 @@ def test_the_badge_yields_where_neither_corner_is_free_and_stays_on_a_photo(tmp_
     one = _poster(tmp_path, ["top_left"])
     assert vc.clear_badge_intervals([(0.0, 8.0)], [tmp_path / "gen_01.png", one, tmp_path / "x.jpg"],
                                     [2.0, 4.0, 2.0], 1080, 1920) == ([(0.0, 8.0)], [])
-
-
-def test_the_badge_lines_drop_the_separator_at_the_break():
-    assert vc.badge_lines() == ["AI ILLUSTRATION", "NOT A PHOTO"]
-    assert " ".join(vc.badge_lines()).replace(" ", "") == vc.RECON_BADGE_LABEL.replace(" · ", "").replace(" ", "")
 
 
 def test_a_corner_is_judged_on_every_frame_the_badge_covers(tmp_path):
@@ -312,7 +305,6 @@ def test_a_corner_is_judged_on_every_frame_the_badge_covers(tmp_path):
     assert [r["corner"] for r in plan] == ["top_left"]
 
 
-@pytest.mark.cycle6_badge
 def test_the_badge_never_jumps_corner_for_a_short_stretch(tmp_path):
     """Review B2: a 0.2 s crossfade over a graphic whose ink takes the badge's place does not move the badge to its
     alternative corner for 6 frames: it yields there, recorded; the illustration's own beat keeps its place."""
@@ -335,15 +327,15 @@ def test_a_range_joiner_is_never_gold(tmp_path):
 
 
 def test_the_reel_cover_badge_is_the_caption_badge_treatment():
-    """Panel 7 BC / TY: three treatments and 'AI ILLUSTRATION · /'. The cover's two-line label carries no separator
-    at its line end, in BONE on the badge plate tokens."""
+    """Panel 7 BC / TY: three treatments. The cover's label (rc87: AI-GENERATED, one line even on a narrow window) in
+    BONE on the badge plate tokens."""
     from src import cover_design, still_layout
     lay = still_layout.Layout("reel_cover", (1080, 1920), (0, 0, 1080, 1920))
-    lay.meta["composition"] = {"image_box": [300, 560, 760, 1100]}   # a narrow window: the label takes two lines
+    lay.meta["composition"] = {"image_box": [300, 560, 760, 1100]}   # a narrow window: still one line
     im = Image.new("RGB", (1080, 1920), (240, 236, 228))
     out = cover_design._provenance(im, lay)
     rec = lay.meta["provenance"]
-    assert rec["lines"] == ["AI ILLUSTRATION", "NOT A PHOTO"]
+    assert rec["lines"] == ["AI-GENERATED"]
     x0, y0, x1, y1 = rec["plate"]
     plate = out.convert("RGB").getpixel((x0 + 2 + vc.BADGE_RADIUS, y1 - 3))
     want = tuple(round(vc.BADGE_PLATE_OPACITY * i + (1 - vc.BADGE_PLATE_OPACITY) * g)

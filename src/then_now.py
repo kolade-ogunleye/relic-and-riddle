@@ -1619,6 +1619,19 @@ def _encode(frames: Any, out: Path, n: int, width: int = VIDEO_WIDTH, height: in
     return out
 
 
+def record(clip: Path, old: Path, old_c: dict[str, Any], new: Path, new_c: dict[str, Any]) -> None:
+    """The clip's lineage record (src/lineage.py record_graphic: our own drawing over the two photos it shows, with
+    their credits), so the AI label's rule traces it to the photos (rc87 fix round 1, A1: with no record it was
+    "unknown" and held the video). A record that cannot be written leaves it untraced, which holds for review."""
+    from .lineage import record_graphic
+    try:
+        record_graphic(clip, Path(__file__), {"builder": "then_now", "years": [old_c.get("year"), new_c.get("year")]},
+                       media_sources=[old, new],
+                       source_credits=[{**c, "path": str(Path(p).resolve())} for p, c in ((old, old_c), (new, new_c))])
+    except (OSError, TypeError, ValueError) as e:
+        log.warning("Then-and-now: the clip's lineage was not recorded (%s).", e)
+
+
 def make(topic: dict[str, Any], work_dir: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
          grade_bias: float = 0.0) -> tuple[Path | None, list[dict[str, Any]]]:
     """(clip, credits of both photos) or (None, []). `grade_bias`: the bias the master grades the run's photos with;
@@ -1641,6 +1654,8 @@ def make(topic: dict[str, Any], work_dir: Path, width: int = VIDEO_WIDTH, height
         reg = Path(old).parent / REGISTRATION_SIDECAR
         if clip and reg.exists():   # the registration's measured numbers beside the clip, as its contrast is
             Path(str(clip) + ".registration.json").write_text(reg.read_text(encoding="utf-8"), encoding="utf-8")
+        if clip:
+            record(clip, old, old_c, new, new_c)
         return clip, [old_c, new_c]
     except Exception as e:  # optional graphic
         log.warning("Then-and-now failed: %s", e)

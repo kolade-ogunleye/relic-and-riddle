@@ -426,10 +426,8 @@ def test_lane_f_c4_disclosure_stands_inside_its_window(width):
     plate = rec["plate"]
     assert box[0] + cd.PROVENANCE_INSET <= plate[0] and plate[2] <= box[2] - cd.PROVENANCE_INSET, (plate, box)
     assert box[1] <= plate[1] and plate[3] <= box[3] - cd.PROVENANCE_INSET
-    # freeze cycle 6 (panel 7 TY / BC; 2026-11-27): on two lines the break replaces the separator (never
-    # "AI ILLUSTRATION · /"): the drawn words are the label's, the lines the label's own (video_composer.badge_lines)
-    from src.video_composer import badge_lines
-    assert [p.text for p in ps] == rec["lines"] and rec["lines"] in ([RECON_BADGE_LABEL], badge_lines())
+    # the drawn words are the label's, on one line (rc87: AI-GENERATED; the two-line form broke the 29-character label)
+    assert [p.text for p in ps] == rec["lines"] == [RECON_BADGE_LABEL]
     assert all(p.font.size >= min(cd.PROVENANCE_SIZES) for p in ps)
     assert all(plate[0] <= p.box[0] and p.box[2] <= plate[2] and plate[1] <= p.box[1] and p.box[3] <= plate[3]
                for p in ps)
@@ -524,10 +522,11 @@ def test_lane_f_c4_composition_passes_the_chapter_set():
 
 def test_lane_f_c4_disclosure_badge_never_holds_on_a_data_card(tmp_path):
     """Operator rule (panel 5 AD r2 AD-08, a forced board case): the AI disclosure labels AI-made imagery only. A
-    graphic beat (data, chapter or myth card) next to an illustration carries the badge only inside the crossfade
-    it shares with it (TRANS_DUR / 2), never over its own held frames; one not next to an illustration never; a run
-    with no illustration has none."""
-    from src.video_composer import TRANS_DUR, reconstruction_badge_intervals
+    graphic beat (data, chapter or myth card) next to an illustration carries the badge only inside a crossfade it
+    shares with it, never over its own held frames; at a hard cut (these boundaries) on none of its frames (rc87 fix
+    round 1: the badge ends half a frame before the cut, so it overlaps the beat by less than one frame); one not
+    next to an illustration never; a run with no illustration has none."""
+    from src.video_composer import reconstruction_badge_intervals
     scenes = [tmp_path / "a.jpg", tmp_path / "gap_gen_x.jpg", tmp_path / "graphic_numbers_01.mp4",
               tmp_path / "b.jpg", tmp_path / "graphic_chapter_02.mp4", tmp_path / "gap_gen_y.jpg",
               tmp_path / "graphic_mythfact_01.mp4"]
@@ -540,6 +539,6 @@ def test_lane_f_c4_disclosure_badge_never_holds_on_a_data_card(tmp_path):
         a, b = starts[i], starts[i] + durs[i]
         on = sum(max(0.0, min(b, e) - max(a, st)) for st, e in got)
         near = sum(scenes[j].name.startswith("gap_gen_") for j in (i - 1, i + 1) if 0 <= j < len(scenes))
-        assert on <= near * TRANS_DUR / 2 + 1e-9, (s.name, on)
+        assert on <= near * (0.5 / 30 + 1e-4), (s.name, on)   # under a frame (edges at 4 dp): no graphic frame
     plain = [tmp_path / "a.jpg", tmp_path / "graphic_numbers_01.mp4", tmp_path / "b.jpg"]
     assert reconstruction_badge_intervals(plain, [3.0, 3.0, 3.0], 9.0) == []

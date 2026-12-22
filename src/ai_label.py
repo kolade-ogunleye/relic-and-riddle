@@ -18,6 +18,8 @@ Now every post's flag is derived from the records of the files it shows, and the
                   provenance.json, bound by sha256 (QF-65d), its rights decided by ledger_rights and recorded
                   (rights_decisions, QF-65e)
   card_line       the review card's line: whether the label is on, and why
+  on_screen       the on-screen label (rc87): trace's verdict on a composed scene; the composer draws AI-GENERATED
+                  over "ai", and an "unknown" scene holds the release for review (untraced_scenes)
 
 What each platform takes (cited in docs/reviews/quality-fixes-2026-11/QF-65a/README.md): Instagram's is_ai_generated
 (Reels, photos, carousels), Facebook's facebook_is_ai_generated (Reels only), YouTube's containsSyntheticMedia;
@@ -114,6 +116,31 @@ def is_ai_picture(path: Any) -> bool:
         return True
     return verdict == "ai" or (verdict == "unknown" and why.startswith("the record of ")
                                and why.endswith(" cannot be read"))
+
+
+def on_screen(path: Any) -> tuple[str, str]:
+    """The on-screen AI label's verdict on one composed scene (rc87, operator ruling 2026-12-21: one label,
+    AI-GENERATED, for every AI-made picture or clip): trace's, the rule the platforms' label applies to the same
+    scene (assess_video), so the picture and the post never disagree. "ai" (an image_gen illustration, an AI motion
+    clip, a copy of either, anything a record calls AI-generated): labelled while it is on screen. "real" (a credited
+    photo, its upscale or parallax move, archive film, our own graphic): not labelled. "unknown": neither labelled
+    nor passed: the composer records it (untraced_scenes, in the composition manifest) and the release gate holds the
+    video for review (release check ai_label_on_screen). A trace that raises is "unknown"."""
+    try:
+        return trace(path)
+    except Exception as exc:  # noqa: BLE001 - a record that cannot be followed is never passed as real
+        return "unknown", f"the records of {Path(str(path)).name} cannot be followed ({type(exc).__name__})"
+
+
+def untraced_scenes(paths: Iterable[Any]) -> list[dict[str, str]]:
+    """Each composed scene whose on-screen label cannot be decided (on_screen "unknown"), once, in order:
+    {"scene": its file name, "why": the reason}. [] when every scene traces to AI or real media."""
+    out: dict[str, dict[str, str]] = {}
+    for p in paths or []:
+        verdict, why = on_screen(p)
+        if verdict == "unknown":
+            out.setdefault(str(p), {"scene": Path(str(p)).name, "why": why})
+    return list(out.values())
 
 
 def real_stills(paths: Iterable[Any]) -> tuple[list[Any], list[Any]]:

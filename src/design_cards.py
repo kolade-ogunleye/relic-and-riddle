@@ -4906,7 +4906,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         md.rectangle([prov[0], prov[1], prov[2], prov[3]], fill=brand.INK + (255,))
         card._el("provenance_plate", "mark", "", "", None, 0, brand.INK, prov[:2], "", 0.0, tuple(prov), hook)
         card.roles["provenance_plate"] = "mark"
-        # lane F cycle 4: the disclosure may set on two lines (cover_design.provenance_fit); every line is drawn
+        # every line of the disclosure is drawn (cover_design._provenance: one line since rc87, AI-GENERATED)
         pps = lay.meta["plates"]["provenance"]
         for k, pp in enumerate(pps):
             if pp.contrast is None or pp.contrast < HOOK_TARGET:

@@ -465,8 +465,8 @@ class VisualEngine:
                     copy["tagline"] = fb[1]
             return copy
         copy = settle(copy)
-        from .scene_planner import is_illustration
-        self._illustration = is_illustration(Path(hero_image_path))
+        from .ai_label import is_ai_picture   # rc87: the AI label's rule, as the video's badge (ai_label.on_screen)
+        self._illustration = is_ai_picture(Path(hero_image_path))
 
         with Image.open(hero_image_path) as source:
             self._hero_source = ImageOps.exif_transpose(source).convert("RGBA")
@@ -955,12 +955,12 @@ def youtube_render_inputs(script_payload: Dict[str, Any], hero_image_path: Path 
         from .subject_region import placement_focus as reviewed_focus   # layout c8: the reviewed box
         from .image_presentation import full_image
         from .photo_hygiene import clean_hero
-        from .scene_planner import is_illustration
+        from .ai_label import is_ai_picture
         with Image.open(hero_image_path) as source:
             src = ImageOps.exif_transpose(source).convert("RGBA")
         src.info["essential_full_image"] = full_image(Path(hero_image_path))
         out["source"], out["focus"] = clean_hero(src, reviewed_focus(Path(hero_image_path)))
-        out["illustration"] = is_illustration(Path(hero_image_path))
+        out["illustration"] = is_ai_picture(Path(hero_image_path))   # rc87: the AI label's rule
     return out
 
 

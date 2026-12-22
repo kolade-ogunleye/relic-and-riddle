@@ -269,6 +269,9 @@ def write_release_report(run, dry_run=False):
     disagree = _contradictions(payload)
     checks.append({"name": "signed_figures_agree", "status": "needs_review" if disagree else "pass",
                    "detail": disagree or "No two signed values state one quantity two ways."})
+    on_screen = ai_label_on_screen_check(master)
+    if on_screen is not None:
+        checks.append(on_screen)
     refused_frames = story_refusals(master.parent)
     if refused_frames:   # QF-94: shown and decided by the operator, never a silent short Story
         add("story_frames", False, refused_frames, review=True)
@@ -320,6 +323,80 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
                 "detail": [f"{CONTENT_ID_UNSAFE[:1].upper() + CONTENT_ID_UNSAFE[1:]} on monetised {where}: {b}" for b in unsafe]}
     return {"name": "music_content_id", "status": "pass",
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
+
+
+def _badged_before_rc87(scene: object) -> bool:
+    """Whether the composer before rc87 drew its AI badge over `scene`: an image_gen illustration (gap_gen_, gen_) by
+    its name or a name on its lineage chain; never an AI motion clip."""
+    from .ai_label import ILLUSTRATION_PREFIXES
+    from .lineage import source_chain
+    path = Path(str(scene))
+    if path.stem.startswith(ILLUSTRATION_PREFIXES):
+        return True
+    try:
+        return any(Path(str(s.get("path", ""))).stem.startswith(ILLUSTRATION_PREFIXES) for s in source_chain(path))
+    except Exception:  # noqa: BLE001 - as that composer read it: an unreadable lineage was no illustration
+        return False
+
+
+def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
+    """For a master composed before rc87 (its manifest has no "ai_label_untraced"): each scene that went out without
+    the on-screen label it needs now, decided from the manifest's own scene list (ai_label.on_screen): one that
+    cannot be traced, an AI-made one that composer did not label (an AI motion clip: it badged illustrations only),
+    or an illustration whose captions file draws no badge. [] when every scene is real or a labelled illustration."""
+    from .ai_label import on_screen
+    advice = hold_advice.AI_LABEL_RERENDER
+    scenes = composition.get("scenes")
+    scenes = list(scenes) if isinstance(scenes, (dict, list)) else []
+    if not scenes:
+        return [f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked; {advice}"]
+    try:
+        captions = (Path(master).parent / (Path(master).stem + "_captions.ass")).read_text(encoding="utf-8")
+    except OSError:
+        captions = ""
+    badge_drawn = any(ln.startswith("Dialogue:") and ",ReconBadge," in ln for ln in captions.splitlines())
+    lines: list[str] = []
+    for scene in dict.fromkeys(str(s) for s in scenes):
+        verdict, why = on_screen(scene)
+        name = Path(scene).name
+        if verdict == "unknown":
+            lines.append(f"{name}: not shown to be AI-made or real ({why}); {advice}")
+        elif verdict == "ai" and not _badged_before_rc87(scene):
+            lines.append(f"{name}: AI-made ({why}) and shown without the AI-GENERATED label; {advice}")
+        elif verdict == "ai" and not badge_drawn:
+            lines.append(f"{name}: an AI illustration, but its captions file draws no AI label; {advice}")
+    return lines
+
+
+def ai_label_on_screen_check(master: Path) -> dict | None:
+    """rc87: the on-screen AI label (AI-GENERATED) is drawn over every scene the AI label's rule calls AI-made
+    (ai_label.on_screen); a scene the rule cannot trace was neither labelled nor passed, and the composer recorded it
+    (composition manifest "ai_label_untraced"). Any such scene holds the video for review, as music whose rights
+    cannot be traced does (music_content_id: needs_review, which a real post's gate blocks and a dry run shows).
+    A master composed before rc87 (no record; the release report is written again at post time with the deployed
+    code) is decided from its manifest's scenes (_pre_rc87_label): one that needs the label and went out without it
+    is held, to be re-rendered; one with no AI scene passes (fix round 1, R2). None for a manifest that cannot be
+    read (composition_inputs fails it)."""
+    try:
+        composition = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(composition, dict):
+        return None
+    untraced = composition.get("ai_label_untraced")
+    if not isinstance(untraced, list):
+        held = _pre_rc87_label(master, composition)
+        if not held:
+            return {"name": "ai_label_on_screen", "status": "pass",
+                    "detail": "Composed before rc87: no scene needs the AI label it went out without."}
+        return {"name": "ai_label_on_screen", "status": "needs_review", "detail": held}
+    if not untraced:
+        return {"name": "ai_label_on_screen", "status": "pass",
+                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}
+    return {"name": "ai_label_on_screen", "status": "needs_review",
+            "detail": [f"{u.get('scene') if isinstance(u, dict) else u}: not shown to be AI-made or real, so it is "
+                       f"shown without the AI-GENERATED label ({u.get('why') if isinstance(u, dict) else 'no reason'})"
+                       for u in untraced]}
 
 
 def _readable_ledger(ledger: Path) -> dict | None:
@@ -863,6 +940,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "font_rights": "Font rights", "image_attribution": "Photo credits", "description_attribution": "Photo credits",
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
+                "ai_label_on_screen": "On-screen AI label",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

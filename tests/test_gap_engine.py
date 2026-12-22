@@ -70,7 +70,7 @@ def test_precision_map_card_urban_targeting():
 # ---------------------------------------------------------------------------
 
 def test_video_composer_reconstruction_badge(tmp_path):
-    """Verifies that build_subtitles emits the AI ILLUSTRATION · NOT A PHOTO badge event for designated intervals."""
+    """Verifies that build_subtitles emits the AI-GENERATED badge event for designated intervals."""
     composer = VideoComposer(tmp_path)
     ass_file = tmp_path / "test_captions.ass"
     words = [
@@ -92,7 +92,7 @@ def test_video_composer_reconstruction_badge(tmp_path):
     assert ass_file.exists()
     content = ass_file.read_text(encoding="utf-8")
     assert "Style: ReconBadge" in content
-    assert "AI ILLUSTRATION · NOT A PHOTO" in content   # item 4 (2026-11-03): was "[ HISTORICAL RECONSTRUCTION ]"
+    assert "AI-GENERATED" in content   # rc87 (2026-12-21): was "AI ILLUSTRATION · NOT A PHOTO" (2026-11-03)
     assert "ReconBadge" in content
 
 
@@ -312,5 +312,5 @@ def test_recon_badge_upper_third_and_lineage_derivation(tmp_path):
     assert "Style: ReconPlate" in content
     # QF-24 (decision QF-24/QF-87 layout, deliberate change): 19 px inside the organic Reel box (x 132; it was x 84,
     # 19 px inside the ads box), the text 14 px in from the plate (x 146; was 98)
-    assert r"\an7\pos(146," in content and "}AI ILLUSTRATION · NOT A PHOTO" in content
+    assert r"\an7\pos(146," in content and "}AI-GENERATED" in content
     assert r"{\pos(132,300)\p1}" in content

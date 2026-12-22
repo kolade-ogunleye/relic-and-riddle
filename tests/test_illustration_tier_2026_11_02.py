@@ -33,7 +33,6 @@ from src.brand import BONE, INK2
 from src.models import QAIssue, QAReport
 from src.video_composer import (
     RECON_BADGE_LABEL,
-    TRANS_DUR,
     reconstruction_badge_intervals,
 )
 
@@ -442,12 +441,15 @@ def test_never_on_a_cover_and_not_when_checkers_cannot_run(tmp_path, monkeypatch
 
 
 # ------------------------------------------------------------------ A6. badge timing
-def test_the_badge_covers_the_crossfades(tmp_path):
+def test_the_badge_covers_exactly_the_illustrations_frames(tmp_path):
+    """rc87 fix round 1: at a hard cut the badge's edges are the cut frames (half a frame before each scene's first
+    frame), no longer the beat widened by TRANS_DUR / 2 over the neighbouring shots."""
+    half = 0.5 / 30
     scenes = [tmp_path / "a.jpg", tmp_path / "gap_gen_x.jpg", tmp_path / "b.jpg", tmp_path / "gap_gen_y.jpg"]
     got = reconstruction_badge_intervals(scenes, [3.0, 4.0, 2.0, 3.0], 12.0)
-    assert got == [(3.0 - TRANS_DUR / 2, 7.0 + TRANS_DUR / 2), (9.0 - TRANS_DUR / 2, 12.0 + TRANS_DUR / 2)]
+    assert got == [(round(3.0 - half, 4), round(7.0 - half, 4)), (round(9.0 - half, 4), round(12.0 - half, 4))]
     assert reconstruction_badge_intervals([tmp_path / "gap_gen_z.jpg"], [2.0], 2.0)[0][0] == 0.0
-    assert RECON_BADGE_LABEL == "AI ILLUSTRATION · NOT A PHOTO"   # item 4 (2026-11-03): was "[ HISTORICAL RECONSTRUCTION ]"
+    assert RECON_BADGE_LABEL == "AI-GENERATED"   # rc87 (2026-12-21): was "AI ILLUSTRATION · NOT A PHOTO" (2026-11-03)
 
 
 # ------------------------------------------------------------------ B8. protected lines

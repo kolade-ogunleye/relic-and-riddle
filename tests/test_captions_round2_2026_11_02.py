@@ -383,12 +383,13 @@ def test_widescreen_reconstruction_badge_is_bone_plex_mono_on_an_ink_plate(tmp_p
                                           reconstruction_intervals=[(0.0, 2.0)]).read_text(encoding="utf-8")
     style = next(ln for ln in ass.splitlines() if ln.startswith("Style: ReconBadge,")).split(",")
     # QF-133: the name libass knows the measured 600 file by ("IBM Plex Mono" drew in a system fallback face)
-    assert style[1] == "IBM Plex Mono SmBld" and int(style[2]) == ass_font_size("IBM Plex Mono", 26, 600)
+    # rc87 (2026-12-21): 32 px at 1080 (26 before)
+    assert style[1] == "IBM Plex Mono SmBld" and int(style[2]) == ass_font_size("IBM Plex Mono", 32, 600)
     assert style[3] == brand.ass_colour(brand.BONE) and style[7] == "-1"
     plate_style = next(ln for ln in ass.splitlines() if ln.startswith("Style: ReconPlate,")).split(",")
     assert plate_style[3] == brand.ass_colour(brand.INK, 0x26)
     (_, _, badge), = _events(ass, "ReconBadge")
-    assert _plain(badge) == "AI ILLUSTRATION · NOT A PHOTO"   # item 4 (2026-11-03): was "[ HISTORICAL RECONSTRUCTION ]"
+    assert _plain(badge) == "AI-GENERATED"   # rc87 (2026-12-21): was "AI ILLUSTRATION · NOT A PHOTO" (2026-11-03)
     x, y = map(int, re.search(r"\\an7\\pos\((\d+),(\d+)\)", badge).groups())
     (_, _, plate), = _events(ass, "ReconPlate")
     px, py = map(int, re.search(r"\\pos\((\d+),(\d+)\)", plate).groups())
@@ -406,7 +407,7 @@ def test_portrait_reconstruction_badge_gets_a_plate_and_keeps_its_wording(tmp_pa
     px, py = map(int, re.search(r"\\pos\((\d+),(\d+)\)", plate).groups())
     box = safe_zones.safe_box("reel")
     assert box[0] <= px and box[1] <= py <= 320
-    assert "AI ILLUSTRATION · NOT A PHOTO" in ass   # item 4 (2026-11-03): was "[ HISTORICAL RECONSTRUCTION ]"
+    assert "AI-GENERATED" in ass   # rc87 (2026-12-21): was "AI ILLUSTRATION · NOT A PHOTO" (2026-11-03)
 
 
 # ---------------------------------------------------------------- safe zones
@@ -434,5 +435,5 @@ def test_portrait_reconstruction_badge_is_readable_top_left(tmp_path):
     # QF-24 (decision QF-24/QF-87 layout, deliberate change): 19 px inside the organic Reel box's left edge (x 113),
     # 12 px under its top, as it stood 19 px inside the ads box (x 84, 65-888) before
     assert r"\pos(132,300)" in plate
-    width = get_font("IBM Plex Mono", RECON_SIZE_PORTRAIT, weight=600).getlength("AI ILLUSTRATION · NOT A PHOTO")
+    width = get_font("IBM Plex Mono", RECON_SIZE_PORTRAIT, weight=600).getlength("AI-GENERATED")
     assert 132 + width + 60 <= 848  # plate stays clear of the right rail (the organic box's x 848; was 888)

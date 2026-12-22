@@ -197,7 +197,7 @@ Style: Plate,{family},39,&H26120E0B&,&H000000FF,&H00000000,&H00000000,0,0,0,0,10
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:02.00,Plate,,0,0,0,,{{\\pos(132,300)\\p1}}m 0 0 l {plate_w} 0 l {plate_w} 45 l 0 45{{\\p0}}
-Dialogue: 1,0:00:00.00,0:00:02.00,Badge,,0,0,0,,{{\\an7\\pos(146,300)}}AI ILLUSTRATION NOT A PHOTO
+Dialogue: 1,0:00:00.00,0:00:02.00,Badge,,0,0,0,,{{\\an7\\pos(146,300)}}AI-GENERATED
 """
 
 needs_libass = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg with libass is not installed here")
@@ -207,7 +207,7 @@ needs_libass = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 @pytest.mark.parametrize("family,plate_w,want", [
     ("RR Critic Test No Such Family", 900, {"glyph_fallback"}),        # QF-133: a face libass never resolves
     ("Anton", 900, set()),                                           # a bundled face, its plate wide enough
-    ("Anton", 200, {"plate_overrun"}),                               # the badge runs past its plate
+    ("Anton", 120, {"plate_overrun"}),                               # the badge runs past its plate (rc87: 12 chars)
 ])
 def test_caption_faces_and_plates_are_judged_on_libass_pixels(tmp_path, family, plate_w, want):
     vc = critic()

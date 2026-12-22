@@ -178,3 +178,35 @@ def test_a_changed_cut_out_changes_every_key_that_holds_a_render_of_it(tmp_path,
     finally:
         graphics.drawing_code.cache_clear()
     assert file_inputs(graphics.landmark_files()) != sources
+
+
+def _liberty_rgba():
+    import numpy as np
+    from PIL import Image
+    lib = next(r for r in reference_facts.references() if r["id"] == "R_LIBERTY")
+    with Image.open(REPO_FILE.parent / lib["photo"]) as im:
+        return np.asarray(im.convert("RGBA")).astype(float)
+
+
+@pytest.mark.parametrize("ground", [(12, 14, 18), (235, 235, 235)], ids=["dark", "light"])
+def test_the_liberty_cut_out_carries_no_sky_fringe(ground):
+    """rc87 fix 5: the rc85 matte left the photo's sky round the arm, the crown and the left edge. Counted at full size
+    on a dark and a light ground: a visible pixel (alpha >= 8) that reads sky-blue there (its blue over its red and
+    green by more than 25, and over 120). 913 dark and 1,307 light on 4efadf6d; under 200 now (81 measured)."""
+    import numpy as np
+    px = _liberty_rgba()
+    a = px[..., 3:] / 255
+    comp = px[..., :3] * a + np.array(ground) * (1 - a)
+    sky = (comp[..., 2] - np.maximum(comp[..., 0], comp[..., 1]) > 25) & (comp[..., 2] > 120) & (a[..., 0] >= 8 / 255)
+    assert sky.sum() < 200
+
+
+def test_the_liberty_base_is_a_plinth_not_a_cut_rectangle():
+    """rc87 fix 5: below the foundation's upper step the rc85 cut-out was the crop's full width from row 1360 to the
+    ground (a rectangle cut at the crop's sides). Now the outline widens row by row to the ground (a battered plinth),
+    still standing on the crop's full width at the ground (its last row is the ground, its width the cut-out's)."""
+    import numpy as np
+    solid = _liberty_rgba()[..., 3] > 127
+    widths = [int(np.ptp(np.nonzero(row)[0])) + 1 for row in solid[1362:]]
+    assert widths[-1] == solid.shape[1] and widths[0] <= 0.9 * solid.shape[1]
+    assert all(b >= a for a, b in zip(widths, widths[1:]))

@@ -391,11 +391,24 @@ def subject_keywords(proposed: list[str], names: list[str], setting: frozenset =
     named = frozenset(w for n in names for w in _words(n))   # a place word of its own name names it
     cores = [keyword_core(n, setting, proper) for n in names]
     found = [k for c in cores for k in (c, stem(c))] + [
-        _norm(k) for k in proposed or [] if specific_keyword(k, setting - named - town, proper)]
+        _norm(k) for k in proposed or [] if specific_keyword(k, setting - named - town, proper)
+        and not truncation(k, names)]
     found = [k for k in dict.fromkeys(found) if k]
     if not found and names:
         found = [_norm(names[0])]
     return [k for k in found if not any(o != k and o in k for o in found)]
+
+
+def truncation(text: str, names: list[str]) -> bool:
+    """Whether `text` is one word that begins a longer word of the subject's `names` and is shorter than a stem may be
+    (STEM_MIN): it is no name of the subject alone. A title keyword is a substring test, and such a word, searched
+    bare or kept as a keyword, answers every file whose title begins the same way (rc88, production 2026-12-22:
+    Wikidata's label "Baia" for the page "Baiae" was searched first and, as the shorter keyword, replaced "baiae";
+    Commons answered Baia Mare, Baia Sprie, Santa Baia and the footballer Vitor Baia)."""
+    words = _words(text)
+    if len(words) != 1 or _unspaced(words[0]) or len(words[0]) >= STEM_MIN:
+        return False
+    return any(w != words[0] and w.startswith(words[0]) for name in names for w in _words(name))
 
 
 def setting_words(*places: str) -> frozenset:
@@ -513,9 +526,11 @@ def subject_page(candidates) -> tuple[str, dict]:
 
 def _page_names(page: str, found: dict, places: tuple) -> tuple[list[str], list[str], list[str]]:
     """(the names, the naming parts and the non-English languages) the subject `page` gives its spec (`found`: its
-    subject_names answer)."""
+    subject_names answer). A Wikidata name that is a short start of another of its names (truncation: the label
+    "Baia" of the page "Baiae") is none of them: the page itself always is."""
     native = found.get("native") or []
-    names = list(dict.fromkeys(n for n in [found.get("label", ""), page, *[t for t, _ in native]] if n))[:NAMES_MAX]
+    every = [n for n in [found.get("label", ""), page, *[t for t, _ in native]] if n]
+    names = list(dict.fromkeys(n for n in every if n == page or not truncation(n, every)))[:NAMES_MAX]
     parts = [p for p in found.get("parts") or [] if naming_part(p, setting_words(*places))][:PARTS_MAX]
     return names, parts, [lang for lang in dict.fromkeys(lang for _, lang in native) if lang != "en"]
 
@@ -539,7 +554,7 @@ def _named_spec(spec: dict, page: str, found: dict, places: tuple, city: str) ->
     queries: dict[str, str] = {}
     for q in [*names, *parts[:PARTS_SEARCHED], *spec.get("queries", [])]:
         q = " ".join(str(q or "").split())
-        if q:
+        if q and not truncation(q, names):   # never searched bare (a page's own name is never one)
             queries.setdefault(q.casefold(), q)
     # Without a page, the subject's bare name (the first search) names it for its keywords, never a display title
     named = [*names, *parts] or list(queries.values())[:1]

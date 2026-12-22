@@ -100,14 +100,21 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
     Production sample (33 pre-rc87 manifests, read-only): review-line lengths max 2323 before, 391 after; 15 of the
     19 holds are 183 chars. Trepanation 1793711111, review card: before, one 2323-char line listing 9 scenes each
     with its own copy of "the rights of scene_NN.mp4 are not verified: ..."; after, "On-screen AI label: one of
-    the topic's photos (file gone; provenance.json: it does not show what made it) cannot be checked for AI: this
-    video was made before the label existed. Regenerate makes a new version that labels it." (224 chars).
+    the topic's photos (its file is gone and the run's records do not show what made it) cannot be checked for AI:
+    this video was made before the label existed. Regenerate makes a new version that labels it." (230 chars).
   - FU-A1: a freed clip the ledger shows made from a credited photo, nothing AI, but held for its rights is not an
     AI-label hold (`scene_verdicts` marks it `rights_held`); Photo rights (`asset_rights`) holds it, as it already
     did on that run.
-  - Surface limit (not changed here): the Story/carousel "not posted" notice cuts all checks' reasons, joined, at
-    300 chars (main.py `_block_booking`), and the review Summary cuts a blocking note at a word; the AI-label line
-    is 183-266 chars in 18 of 19 sample holds, 391 at worst.
+  - Final wording: the reasons are plain words (`release._untraced_why`: "its file is gone and its photo is not the
+    one recorded", "... and the run's records do not show what made it"; no file names, provenance.json or
+    checksums on the card), and moving shots that share a reason are named by their beats ("the moving shots at
+    beats 4, 7 and 10"). The Story/carousel "not posted" notice reads the release report on the booked surface
+    (main.py `_block_reasons`, cut at 300 chars): every sample hold fits it, worst 288 chars (Antikythera
+    1792951635): "On-screen AI label: the AI motion clip at beat 1 is AI-made but has no AI-GENERATED label: this
+    video was made before the label existed; the moving shots at beats 4, 7 and 10 (each: its file is gone and its
+    photo is not the one recorded) cannot be checked for AI. A new version labels it." Review-card lines: 183 (15
+    of 19), 216, 221, 230, 310. That notice joins all blocking checks' reasons, so another check before this one can
+    still push it past 300.
   - dev copy, 24 pre-rc87 manifests: 15 pass / 9 held before; 20 pass / 4 held after, the 4 being exactly the runs
     with an unlabelled AI motion clip (the 5 held only on freed files now verify from their ledgers).
 

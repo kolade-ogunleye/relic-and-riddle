@@ -208,8 +208,9 @@ def test_an_old_masters_freed_scene_is_verified_from_the_runs_provenance_ledger(
     (run / "provenance.json").unlink()
     held = release.ai_label_on_screen_check(master)
     assert held["status"] == "needs_review"
-    assert held["detail"] == ["beat 1's moving shot (file gone; provenance.json: the run has none) cannot be checked "
-                              "for AI: this video was made before the label existed. Re-render it to label it."]
+    assert held["detail"] == ["beat 1's moving shot (its file is gone and the run kept no record of its files) cannot "
+                              "be checked for AI: this video was made before the label existed. Re-render it to label "
+                              "it."]
 
 
 def test_a_source_record_that_cannot_be_followed_holds_the_old_master_and_never_raises(tmp_path, monkeypatch):
@@ -227,9 +228,8 @@ def test_a_source_record_that_cannot_be_followed_holds_the_old_master_and_never_
     monkeypatch.setattr(ai_label, "trace", broken)
     held = release.ai_label_on_screen_check(run / "topic_master.mp4")
     assert held["status"] == "needs_review"
-    assert held["detail"] == ["beat 1's moving shot (file gone; provenance.json: the records of one of the topic's "
-                              "photos cannot be followed) cannot be checked for AI: this video was made before the "
-                              "label existed. Re-render it to label it."]
+    assert held["detail"] == ["beat 1's moving shot (its file is gone and its photo's record cannot be read) cannot be "
+                              "checked for AI: this video was made before the label existed. Re-render it to label it."]
 
 
 def test_a_freed_clip_the_ledger_shows_real_but_holds_for_rights_is_not_an_ai_label_hold(tmp_path, monkeypatch):
@@ -249,6 +249,22 @@ def test_a_freed_clip_the_ledger_shows_real_but_holds_for_rights_is_not_an_ai_la
     assert release.ai_label_on_screen_check(run / "topic_master.mp4")["status"] == "pass"
 
 
+def test_the_untraced_reasons_are_said_in_plain_words():
+    """rc87 final wording: no file names, provenance.json or checksums on the card; the developer's words stay in
+    the records and logs."""
+    said = release._untraced_why
+    ledger = "scene_04.mp4 is missing, and provenance.json cannot verify it: "
+    assert said("scene_04.mp4", ledger + "02_commons.jpg here is not the recorded photo (checksum mismatch)") == (
+        "its file is gone and its photo is not the one recorded")
+    assert said("scene_04.mp4", ledger + "it does not show what made scene_04.mp4") == (
+        "its file is gone and the run's records do not show what made it")
+    assert said("scene_04.mp4", ledger + "the run has none") == (
+        "its file is gone and the run kept no record of its files")
+    assert said("scene_04.mp4", "the record of scene_04.mp4 cannot be read") == "its record cannot be read"
+    for text in (said("scene_04.mp4", ledger + w) for w in ("no record of scene_04.mp4", "something new")):
+        assert not any(dev in text for dev in ("provenance", "checksum", ".mp4", ".jpg")), text
+
+
 def test_nine_freed_scenes_with_one_reason_are_one_short_finding_with_the_advice_last(tmp_path, monkeypatch):
     """rc87 FU-1 (failed on 25e93f1e: one 2214-char finding, each scene repeating its own copy of the reason, as on
     production run trepanation_miracle_1793711111): the scene's own name leaves the reason, so the nine share it;
@@ -260,14 +276,13 @@ def test_nine_freed_scenes_with_one_reason_are_one_short_finding_with_the_advice
             for sc in scenes]
     monkeypatch.setattr(ai_label, "scene_verdicts", lambda *_a: (rows, []))
     report = {"checks": [release.ai_label_on_screen_check(master)]}
-    head = ("On-screen AI label: beat 1's moving shot, beat 2's moving shot, beat 3's moving shot and 6 more (each: "
-            "file gone; provenance.json: its rights are not verified: rights unverified, and the licence record of "
-            "its…) cannot be checked for AI: this video was made before the label existed. ")
+    head = ("On-screen AI label: the moving shots at beats 1, 2, 3 and 6 more (each: its file is gone and its records "
+            "cannot confirm it) cannot be checked for AI: this video was made before the label existed. ")
     for surface, advice in ((hold_advice.BOOKED, "A new version labels it."),
                             (hold_advice.REVIEW, "Regenerate makes a new version that labels it."),
                             (hold_advice.FAILED, "A new render labels it.")):
         (line,) = release.plain_block_reasons(report, surface=surface)
-        assert line == head + advice and len(line) < 350, (len(line), line)   # 2214 chars before
+        assert line == head + advice and len(line) <= 300, (len(line), line)   # 2214 chars before; a notice: 300
     held = [(sc, v, w, True) for sc, v, w, _ in rows]   # the same scenes held for rights only: no AI-label hold
     monkeypatch.setattr(ai_label, "scene_verdicts", lambda *_a: (held, []))
     assert release.ai_label_on_screen_check(master)["status"] == "pass"
@@ -422,8 +437,8 @@ def test_several_unlabelled_clips_are_one_finding_and_the_advice_is_never_cut(tm
     (line,) = release.plain_block_reasons(report, surface=hold_advice.REVIEW)
     assert line.startswith("On-screen AI label: the AI motion clips at beats 1 and 4 are AI-made but have no "
                            "AI-GENERATED label: this video was made before the label existed; the AI illustration of "
-                           "beat 6 has no AI-GENERATED label: its captions draw none; beat 7's moving shot and beat 8's"
-                           " moving shot (each: file gone; provenance.json: the run has none) cannot be checked for "
+                           "beat 6 has no AI-GENERATED label: its captions draw none; the moving shots at beats 7 and 8"
+                           " (each: its file is gone and the run kept no record of its files) cannot be checked for "
                            "AI. ")
     assert line.endswith("Regenerate makes a new version that labels it.") and "more)" not in line
 

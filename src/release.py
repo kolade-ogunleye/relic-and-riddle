@@ -339,17 +339,62 @@ def _badged_before_rc87(scene: object) -> bool:
         return False
 
 
+# Why a scene cannot be traced, in the operator's words: what on_screen found (the scene's own record), then what
+# the run's provenance ledger says (ai_label.scene_verdicts joins them with ", and provenance.json cannot verify it:").
+# Each pattern is matched once the scene's own name is "it"; anything not listed is said as "its records cannot
+# confirm it" (the Checks page's Photo rights and Source files lines carry the detail).
+_OWN_PLAIN = ((r"its file is missing", "its file is gone"),
+              (r"its records? cannot be (?:read|followed).*", "its record cannot be read"),
+              (r"a (?:clip|picture) with no (?:record|credit or lineage record).*", "it has no record of its source"),
+              (r"a cyclic media record.*", "its record loops back on itself"))
+_LEDGER_PLAIN = ((r"the run has none", "the run kept no record of its files"),
+                 (r"it cannot be read", "the run's records cannot be read"),
+                 (r"(?:it records no checksum for the video's manifest|the video's manifest .* is not the one it "
+                  r"recorded.*|it records another master video.*)", "the run's records are for another version"),
+                 (r"no record of it", "the run's records do not list it"),
+                 (r"it does not show what made it", "the run's records do not show what made it"),
+                 (r"it records no photo for it", "the run's records name no photo for it"),
+                 (r".* here is not the recorded photo.*", "its photo is not the one recorded"),
+                 (r"(?:the file here is not the recorded file|it records other bytes for it).*",
+                  "it is not the file recorded"),
+                 (r"the records of .* cannot be followed", "its photo's record cannot be read"),
+                 (r"none of the pictures it was made from is here to check", "none of its photos is here to check"))
+
+
+def _plain(said: str, table: tuple[tuple[str, str], ...]) -> str:
+    return next((plain for pattern, plain in table if re.fullmatch(pattern, said.strip())),
+                "its records cannot confirm it")
+
+
 def _untraced_why(scene: str, why: str) -> str:
-    """Why a scene cannot be traced, without naming the scene again, so scenes that share a reason share its words:
-    "the record of scene_02.mp4 cannot be read" after the scene's own name is "its record cannot be read", and any
-    other mention of it is "it" (a ledger's "the rights of scene_01.mp4 are not verified": "its rights ...")."""
+    """Why a scene cannot be traced, in plain words and without naming the scene again, so scenes that share a reason
+    share its words ("its file is gone and its photo is not the one recorded"): the developer's words (file names,
+    provenance.json, checksums) stay in the records and the logs."""
     name = Path(scene).name
     said = str(why or "no reason")
     for words, plain in (("the records of {}", "its records"), ("the record of {}", "its record"),
                          ("the rights of {}", "its rights"), ("{} is missing", "its file is missing"),
                          ("{} here", "the file here"), ("{}", "it")):
         said = said.replace(words.format(name), plain)
-    return said.replace("its file is missing, and provenance.json cannot verify it: ", "file gone; provenance.json: ")
+    own, _, ledger = said.partition(", and provenance.json cannot verify it: ")
+    own = _plain(own, _OWN_PLAIN)
+    return f"{own} and {_plain(ledger, _LEDGER_PLAIN)}" if ledger else own
+
+
+def _named(names: list[str], shown: int) -> str:
+    """Scenes listed: the moving shots by their beats together ("the moving shots at beats 4, 7 and 10"), any other
+    by its name; `shown` at most, then "and N more"."""
+    beats = [re.fullmatch(r"beat (\d+)'s moving shot", n) for n in names]
+    if len(names) > 1 and all(beats):
+        items, lead = [m[1] for m in beats if m], "the moving shots at beats "
+    else:
+        items, lead = list(names), ""
+    more = len(items) - shown
+    items = items[:shown]
+    listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+    if more > 0:
+        listed = ", ".join(items) + f" and {more} more"
+    return lead + listed
 
 
 SHOWN_PER_REASON = 3   # scenes named for one reason before "and N more" (the card cuts a long finding)
@@ -433,10 +478,7 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
             by_why.setdefault(short(operator_text(why)), []).append(operator_text(n))
         named = []
         for why, ns in by_why.items():
-            shown = (" and ".join([", ".join(ns[:-1]), ns[-1]]) if 1 < len(ns) <= SHOWN_PER_REASON else
-                     ", ".join(ns[:SHOWN_PER_REASON]) + f" and {len(ns) - SHOWN_PER_REASON} more"
-                     if len(ns) > SHOWN_PER_REASON else ns[0])
-            named.append(f"{shown} ({'each: ' if len(ns) > 1 else ''}{why})")
+            named.append(f"{_named(ns, SHOWN_PER_REASON)} ({'each: ' if len(ns) > 1 else ''}{why})")
         if len(named) > REASONS_SHOWN:
             rest = sum(len(ns) for ns in list(by_why.values())[REASONS_SHOWN:])
             named = named[:REASONS_SHOWN] + [f"{rest} more for other reasons"]

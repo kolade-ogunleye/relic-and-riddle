@@ -107,6 +107,7 @@ class DraftFact(BaseModel):
     measures: list[DraftMeasure] = []  # QF-61: structured measures the statement states
     description: str = ""     # QF-61b: for a fact that states a number, one number-free sentence of what its quotes
     #                           say the thing looks like (form, material, setting); "" when they describe nothing
+    conflicts_with: list[str] = []   # rc87: ids of this draft's facts giving another reading of the same thing
 
 
 CARD_TEXT_MAX = 84   # characters: a card-ready statement or a myth's correction

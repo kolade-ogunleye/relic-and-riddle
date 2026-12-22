@@ -412,7 +412,7 @@ def _edit_coordinator(db, sent, notes):
     co = PipelineCoordinator.__new__(PipelineCoordinator)
     co.db = db
     co.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    co._verify_final_copy = lambda *args: None
+    co._verify_final_copy = lambda *args, **kw: None
     co.telegram_bot = SimpleNamespace(
         _strip_buttons=lambda mid: None, notify=lambda text, **kw: notes.append((text, kw)) or True,
         send_approval_request=lambda video, thumb, payload, rid: sent.append((Path(video).name, time.time())))

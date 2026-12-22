@@ -852,7 +852,11 @@ def mandatory_hedges_note(sheet: Optional[Dict[str, Any]], texts: Optional[List[
     for f in facts:
         words = _hedge_words(f)
         lines.append(f"- {_clip(f['statement'], 160)} -> hedged: {_clip(f['hedge'], 220)}"
-                     + (f' (the hedge: "{words}")' if words else ""))
+                     + (f' (the hedge: "{words}")' if words else "")
+                     # rc87: one of two conflicting readings: stated flatly anywhere, it is refused (trace_check)
+                     + (f" (one reading; {', '.join(f['conflicts_with'])} gives another: say it as a reading, "
+                        "\"thought to show\", \"interpretations differ\", or leave it out)"
+                        if f.get("conflicts_with") else ""))
     return ("\n\nMANDATORY HEDGES: these figures are disputed. Every text that states one keeps its hedge, or an "
             "equivalent (\"about\", \"roughly\", \"an estimated\", \"up to\", a range): the narration, the caption, "
             "the carousel caption, the first comment, every story and carousel slide, and every graphic (titles and "

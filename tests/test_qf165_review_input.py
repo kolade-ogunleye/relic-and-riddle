@@ -112,7 +112,7 @@ def test_redelivery_before_the_edit_handler_starts_preserves_the_new_cut(db, tmp
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
     checked = []
 
-    def verify(payload, topic):
+    def verify(payload, topic, **kw):
         checked.append(payload)
         raise ValueError("Unexpected fact check on a superseded edit")
 

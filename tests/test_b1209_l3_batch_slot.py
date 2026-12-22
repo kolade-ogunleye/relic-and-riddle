@@ -416,7 +416,7 @@ def test_r2_f1_an_edit_while_a_run_is_being_made_calls_no_checker(db, tmp_path, 
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    coordinator._verify_final_copy = lambda payload, topic: checked.append(payload["caption"])
+    coordinator._verify_final_copy = lambda payload, topic, **kw: checked.append(payload["caption"])
     coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None, send_approval_request=lambda *a: None)
     monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})
     _run(db, "run_next", _topics(db)[1], "producing")                  # the batch's next episode, being made

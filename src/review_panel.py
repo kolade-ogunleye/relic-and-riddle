@@ -969,6 +969,12 @@ class ReviewPanel:
             )
             if posted.get("error"):
                 return [f"⚠️ <b>{evidence.hold}</b>\n{_e(posted['error'])}"]
+            run_id = (view or {}).get("run")
+            if run_id:   # rc87: an Edit text the fact check refused on this revision, every claim it refused
+                from . import edit_refusal
+                revision = (self.db.get_approval(run_id) or {}).get("revision")
+                refused = edit_refusal.load(self.db.get_run(run_id), revision)
+                blocks += edit_refusal.blocks(refused) if refused else []
             if evidence.hold:
                 blocks.append(f"⚠️ <b>{evidence.hold}</b>")
             copy = posted.get("copy") or {}
@@ -1638,11 +1644,14 @@ class ReviewPanel:
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
         """After Edit text: a copy delivered again shows its Summary (deliver did it); one that was not (refused, or
-        the same words) says why on Posts."""
+        the same words) says why on Posts. A refusal's list of claims is left to Posts, which shows every one from
+        the run (rc87: the notice was the reply cut at 300 characters, so one claim at most); its line before them is
+        whole in itself."""
         after = self.view()
         if after.get("run") == run_id and after.get("revision") == revision and after.get("face") == "got":
             from .notifications import clip, plain
-            after.update(face=None, tab="pst", sub=1, notice=clip(plain(reply or ""), 300) or None)
+            said = plain(reply or "").split("\n• ", 1)[0]
+            after.update(face=None, tab="pst", sub=1, notice=clip(said, 300) or None)
             self.draw(view=after)
 
     REFUSED = "This copy is not verified or changed, or the review has closed. Resend it for review."

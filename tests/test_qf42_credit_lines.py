@@ -201,7 +201,7 @@ def test_an_edit_rewrites_the_old_credit_lines_of_every_public_field(db, tmp_pat
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
     coordinator.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
-    coordinator._verify_final_copy = lambda payload, topic: None
+    coordinator._verify_final_copy = lambda payload, topic, **kw: None
     coordinator.telegram_bot = SimpleNamespace(_strip_buttons=lambda mid: None, send_approval_request=lambda *a: None)
     monkeypatch.setattr("src.release.write_release_report", lambda run: {"checks": []})
     coordinator.edit_copy("review", {"caption": "New wording."})

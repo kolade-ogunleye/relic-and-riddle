@@ -445,6 +445,32 @@ def voice_identity(engine) -> dict:
     return {"voice_id": voice} if provider and isinstance(voice, str) and voice.strip() else {}
 
 
+def _edit_review(approved, payload, sheet_path):
+    """(the check record of `approved`'s review, the sentences an edit changed or added: trace_check.edit_scope) when
+    `approved`, the copy before an edit, carries a review that is current, signed and passing on the sheet at
+    `sheet_path`; else (None, None) and the whole copy is checked. rc87: Edit text checked the whole copy again, so a
+    sentence that passed at generation could be refused on the next edit (production, 2026-12-21)."""
+    if not isinstance(approved, dict):
+        return None, None
+    from src import trace_check
+    from src.fact_evidence import checked_fact_review
+    ok, why = checked_fact_review(approved)
+    review = approved.get("fact_review") if isinstance(approved.get("fact_review"), dict) else {}
+    try:
+        same_sheet = Path(str(review.get("sheet_path") or "")).resolve() == Path(sheet_path).resolve()
+    except (OSError, ValueError):
+        same_sheet = False
+    if not ok or not same_sheet:
+        log.info("The edit is checked in full: the copy before it has no current review on this sheet (%s).",
+                 why or "its review is of another fact sheet")
+        return None, None
+    only = trace_check.edit_scope(approved, payload)
+    if only is None:
+        log.info("The edit is checked in full: it changed copy outside Edit text's fields.")
+        return None, None
+    return review["check"], only
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -1991,6 +2017,8 @@ class PipelineCoordinator:
             return "Nothing to change."
         if len(changes.get("title", "")) > 60:
             return f"Titles are at most 60 characters (this one is {len(changes['title'])})."
+        import copy
+        approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
         old = {f: payload.get(f, "") for f in changes}
         from src.credits import keep_attribution, keep_hashtags
@@ -2027,8 +2055,19 @@ class PipelineCoordinator:
         names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
         topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
         from src.llm import ProviderUnavailable
+        from src.trace_check import FactCheckRefused
         try:
-            self._verify_final_copy(payload, topic)
+            self._verify_final_copy(payload, topic, approved=approved)
+        except FactCheckRefused as e:
+            from src import edit_refusal
+            # every refused claim said, and kept with the run for this review (rc87)
+            found = edit_refusal.claims(e.findings)
+            log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
+            if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
+                return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
+                        f"Try again later.\n<i>{html.escape(edit_refusal.clip(str(e), 300))}</i>")
+            edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), list(changes), found, str(e))
+            return edit_refusal.reply(names, found)
         except ValueError as e:
             return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
         except ProviderUnavailable as e:
@@ -4292,7 +4331,11 @@ class PipelineCoordinator:
             except Exception as e:  # noqa: BLE001 - the card is a courtesy: it never stops the run
                 log.debug("Progress card not updated: %s", e)
 
-    def _verify_final_copy(self, payload, topic):
+    def _verify_final_copy(self, payload, topic, approved=None):
+        """Both fact checks on the public copy, then the signed stamp (FactCheckRefused, a ValueError, when either
+        refuses: its findings name every refused claim). `approved` (Edit text, rc87): the copy before the edit; when
+        its own review is current and signed on this sheet, only the sentences the edit changed or added are judged
+        (trace_check.edit_scope) and the rest keeps that review's verdict, its audits carried into the new record."""
         from src.fact_evidence import current_fact_review
         from src import fact_sheet, trace_check
         if current_fact_review(payload):
@@ -4306,26 +4349,50 @@ class PipelineCoordinator:
         # checked against the on-subject facts the writer was given (L2 round 3: a left-out fact supports nothing);
         # the signed review still binds the file's digest, a superset of the facts checked
         sheet = fact_sheet.used_sheet(topic["id"], topic, json.loads(sheet_path.read_text(encoding="utf-8")))
+        prior, only = _edit_review(approved, payload, sheet_path)
+        scope = {} if only is None else {"only": only}
         # the models that ANSWERED go on the gate record, not the configured ones
         from src.llm import watch_served
         with watch_served() as t_served:
-            passed, _, audits, notes = trace_check.check(payload, sheet)
+            if only == []:   # the edit only removed or moved text: nothing new to judge
+                passed, audits, notes = True, [], "Edit: no sentence changed or added."
+            else:
+                passed, _, audits, notes = trace_check.check(payload, sheet, **scope)
         payload["guardrail_passed"] = passed
         payload["final_fact_audits"] = audits
         if not passed:
-            raise ValueError("Final public copy failed fact verification: " + notes)
+            raise trace_check.FactCheckRefused("Final public copy failed fact verification: " + notes,
+                                               getattr(notes, "items", ()))
         with watch_served() as e_served:
-            status, confidence, evidence_audits, evidence_notes = trace_check.evidence_check(payload, sheet)
+            if only == []:
+                evidence = ("pass", 100.0, [], "Edit: no sentence changed or added.")
+            else:
+                evidence = trace_check.evidence_check(payload, sheet, **scope)
+        status, confidence, evidence_audits, evidence_notes = evidence
         payload["second_check"] = {"status": status, "confidence": confidence,
                                     "audits": evidence_audits, "summary": evidence_notes}
         if status != "pass":
             payload["guardrail_passed"] = False
-            raise ValueError("Final public copy failed evidence verification: " + evidence_notes)
+            raise trace_check.FactCheckRefused("Final public copy failed evidence verification: " + evidence_notes,
+                                               getattr(evidence_notes, "items", ()))
         from src.fact_evidence import stamp_checked_review
         from src.record_signing import key_problem
         models = trace_check.checker_models()
         served = {"trace_check": t_served, "evidence_check": e_served}
         models = {k: " + ".join(dict.fromkeys(served[k])) if served[k] else v for k, v in models.items()}
+        if prior is not None:
+            # the unchanged copy keeps its review: that review's audits go on with the edit's; with nothing new to
+            # judge no checker ran, and the record says so, naming the earlier review's checker as earlier (D2)
+            from src.fact_evidence import EDIT_KEPT, NO_CHECKER
+            kept = f"; {EDIT_KEPT} ({str(prior.get('public_fingerprint') or '')[:12]})"
+            if only == []:
+                for key, run in (("trace_check", prior["trace"]), ("evidence_check", prior["evidence"])):
+                    models[key] = f"{NO_CHECKER} (the earlier review's: {run['model']})"
+            audits = audits + list(prior["trace"]["audits"])
+            evidence_audits = evidence_audits + list(prior["evidence"]["audits"])
+            notes, evidence_notes = str(notes) + kept, str(evidence_notes) + kept
+            payload["final_fact_audits"] = audits
+            payload["second_check"].update(audits=evidence_audits, summary=evidence_notes)
         if key_problem():
             # development with no FACT_RECORD_KEY (production stopped above): no record can be signed, so none is
             # stamped; the release gate says why and nothing publishes, as with an unsigned record before

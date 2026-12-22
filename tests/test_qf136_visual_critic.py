@@ -207,7 +207,7 @@ needs_libass = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 @pytest.mark.parametrize("family,plate_w,want", [
     ("RR Critic Test No Such Family", 900, {"glyph_fallback"}),        # QF-133: a face libass never resolves
     ("Anton", 900, set()),                                           # a bundled face, its plate wide enough
-    ("Anton", 200, {"plate_overrun"}),                               # the badge runs past its plate
+    ("Anton", 120, {"plate_overrun"}),                               # the badge runs past its plate (rc87: 12 chars)
 ])
 def test_caption_faces_and_plates_are_judged_on_libass_pixels(tmp_path, family, plate_w, want):
     vc = critic()

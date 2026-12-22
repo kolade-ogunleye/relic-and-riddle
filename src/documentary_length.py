@@ -25,8 +25,10 @@ FACTS_PER_MINUTE = 4.5
 PHOTO_SECONDS = 7.5
 GRAPHIC_SECONDS = 9.0
 WORDS_PER_MINUTE = 140        # 4:00-12:00 is 560-1,680 words
-WORDS_PER_ACT = 220           # about 1:35 an act: 5 acts up to 8:00, 8 at 12:00
-MIN_ACTS, MAX_ACTS = 5, 8
+WORDS_PER_ACT = 220           # about 1:35 an act: 3 acts at 4:00-5:30, 5 at 8:00, 8 at 12:00
+# Acts scale with the length (lander ruling Q5, 2026-12-20): at least 3, so a 4:00 documentary is not cut into acts
+# of 112 words each (5 at the old minimum).
+MIN_ACTS, MAX_ACTS = 3, 8
 # The 16:9 cut takes no footage yet (main.produce_deep_dive plans the approved photos and the channel's graphics only),
 # so approved archive film can contribute no seconds to it: counted, it would be shown as photos held longer (padding).
 # Its clips are listed on the progress card and counted at their usable segment once the cut shows them.

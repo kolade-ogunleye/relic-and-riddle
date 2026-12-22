@@ -1290,7 +1290,8 @@ class PipelineCoordinator:
           and the approved pictures (and approved archive film, once the 16:9 cut shows it); under the floor
           (DOC_FLOOR_MINUTES) the topic stays Reel-only, and under the target (DOC_TARGET_MINUTES) the progress card
           says what would reach it
-        - Act-by-act chunked fact verification (5-8 acts, outlined first, each act checked and rewritten on its own)
+        - Act-by-act chunked fact verification (3-8 acts by length, outlined first, each act checked and rewritten on
+          its own)
         - Sidechain audio ducking with multi-movement score
         - 16:9 aspect-aware compositing (blurred backdrops for vertical/square photos)
         - The production encoder on every machine (libx264, QF-134)

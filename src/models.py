@@ -321,14 +321,14 @@ class DocumentaryRetitle(BaseModel):
 
 
 class DeepDivePackage(BaseModel):
-    """The full long-form documentary script package: 5-8 acts, as long as its evidence allows (doc-S2, doc-adaptive:
+    """The full long-form documentary script package: 3-8 acts, as long as its evidence allows (doc-S2, doc-adaptive:
     DOC_FLOOR_MINUTES to DOC_MAX_MINUTES)."""
     topic_id: str
     title: str                               # e.g. "The Underground City of Derinkuyu"
     youtube_title: str                       # e.g. "The 18-Story Subterranean Metropolis: How Derinkuyu Protected 20,000 People"
     description: str                         # Multi-paragraph YouTube / Facebook In-Stream description with chapter timestamps
     tags: List[str]                          # SEO tags
-    acts: List[DocumentaryAct]               # 5-8 acts (documentary_length.LengthPlan.acts)
+    acts: List[DocumentaryAct]               # 3-8 acts (documentary_length.LengthPlan.acts)
     closing_debate_question: str             # High-engagement MSI closing question
     sources: List[Source]
     # Lane B cycle 3 follow-up: the 16:9 thumbnail's own short headline (one or two lines, line 2 the payoff), held to

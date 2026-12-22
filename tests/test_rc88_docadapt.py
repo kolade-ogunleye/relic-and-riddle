@@ -210,3 +210,14 @@ def test_archive_orgs_429_stops_the_whole_film_search_and_is_not_recorded(ap, db
     assert not db.get_setting(ap.FILM_SEARCH_SETTING + "01_topic")   # searched again another night
     assert ap.documentary_film_intake([{"id": "01_topic", "title": "Topic 1"}], db, tmp_path) == []
     assert len(asked) == 1
+
+
+# ---------------------------------------------------------------------------------------------- 4. acts by length
+
+
+def test_acts_scale_with_the_length_from_three():
+    """Lander ruling Q5 (2026-12-20): a 4:00 documentary has 3 acts (5 at the old minimum: 112 words an act)."""
+    from src import documentary_length as dl
+    assert dl.MIN_ACTS == 3
+    assert [dl.plan(facts, None).acts for facts in (18, 23, 25, 36, 54)] == [3, 3, 4, 5, 8]   # 4:00 ... 12:00
+    assert all(w >= dl.WORDS_PER_ACT * 0.8 for w in dl.plan(18, None).act_words())

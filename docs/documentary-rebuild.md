@@ -14,15 +14,16 @@ The formats that run are set in `.env`, not in code:
 | `DOC_TARGET_MINUTES` | minutes (default `8.0`, the mid-roll length): preferred whenever the supply allows it | default | default |
 | `DOC_FLOOR_MINUTES` | minutes (default `4.0`): under it the topic stays Reel-only | default | default |
 | `DOC_MAX_MINUTES` | minutes (default `12.0`): the cap | default | default |
+| `YOUTUBE_SHORTS_PRIVACY` | `public`, `unlisted`, `private` (default `YOUTUBE_PRIVACY`) | `unlisted` to start | `unlisted` |
 
 The documentary's length is adaptive (operator ruling 2026-12-20, `src/documentary_length.py`): the least of the cap,
 what its deep fact sheet's facts support and what its pictures can show (approved photos, the planned graphics, and
 approved archive film once the 16:9 cut shows it), never padded. A documentary under the target says on its progress
 card why and what would reach it ("4:40, limited by pictures: 8:00 needs 26 more photos"). Topics with a deep fact sheet
-are documentary candidates: their nightly photo refresh aims at the photos the target needs, their archive film is
-searched for once per refresh period (it waits in `footage/pending/` for the operator), and the photo screens show
-"documentary: N of M photos".
-| `YOUTUBE_SHORTS_PRIVACY` | `public`, `unlisted`, `private` (default `YOUTUBE_PRIVACY`) | `unlisted` to start | `unlisted` |
+are documentary candidates: one candidate a night has its photo refresh aim at the photos the target needs, and one
+has its archive film searched for (each once per refresh period; film waits in `footage/pending/` for the operator),
+only from the daemon with `COMMONS_CONTACT` set, and any host's HTTP 429 stops the search (rc88). The photo screens
+show "documentary: N of M photos". Its acts scale with its length: 3 at 4:00, 5 at 8:00, 8 at 12:00.
 
 - A format not listed in `VIDEO_FORMATS` is declined on every route before anything is spent: the
   Telegram queue (its "Reel + 16:9 documentary" button is hidden, and an older copy of the button
@@ -38,7 +39,8 @@ normal promotion procedure (`docs/deployment.md`).
 
 ## Goal
 
-An 8–15 minute documentary that:
+A documentary of 4–12 minutes, 8 preferred (`DOC_FLOOR_MINUTES` to `DOC_MAX_MINUTES`, `DOC_TARGET_MINUTES`;
+operator ruling 2026-12-20: as long as its facts and pictures support, never padded) that:
 - hooks in its first 30 seconds;
 - keeps viewers watching (chapters, each act with a turn or question, no static stretches);
 - starts conversation (a sourced open question, pinned first comment);
@@ -82,7 +84,8 @@ channels. It also doesn't fix gaps 2–4, which are the real reasons the video f
 
 ## Acceptance criteria (for re-enabling in production)
 
-- 8–15 minutes. Every factual sentence is still traced to the fact sheet, as now.
+- 4–12 minutes of narration as its supply allows, 8 preferred (lander ruling Q5, 2026-12-20), with its acts scaled
+  to the length (3–8). Every factual sentence is still traced to the fact sheet, as now.
 - At least one original graphic per act. No still shown longer than 12 seconds without motion.
 - A scene plan that follows the narration even when the vision model is unavailable.
 - An operator review of three consecutive dev documentaries on different topics, all approved without

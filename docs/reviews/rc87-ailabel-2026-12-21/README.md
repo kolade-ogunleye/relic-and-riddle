@@ -34,8 +34,9 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
   - The two-line form is deleted: `badge_lines`, `BADGE_ONE_FORM`, `BADGE_LEAD`, and the multi-line branch of
     `recon_badge_geometry`. The plate width uses `BADGE_TRACK`, which equals the literal 1.5 it replaces.
 - `src/release.py`: adds the `ai_label_on_screen` check (plain name "On-screen AI label"). If the manifest records any
-  untraced scene, the check is `needs_review`; with none it passes. A manifest without the record (made before rc87) or
-  an unreadable one gets no check, because `composition_inputs` already fails an unreadable manifest.
+  untraced scene, the check is `needs_review`; with none it passes. A master composed before rc87 is decided from its
+  manifest's own scenes (fix round 1, R2, below). An unreadable manifest gets no check, because `composition_inputs`
+  already fails it.
 - `src/config.py`: `RECON_SIZE_WIDE` goes from 26 to 32.
 - `src/cover_design.py`: `_provenance` draws one line, `AI-GENERATED`, at the first `PROVENANCE_SIZES` size that fits. The
   multi-line code and `PROVENANCE_LEAD` are deleted. The size rules are unchanged.
@@ -44,10 +45,38 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
   illustration is now labelled.
 - `src/youtube_thumbnail.py`, `src/design_cards.py`, `src/video_qa.py`: docstrings and comments only. They describe the
   new wording and scope.
-- Tests: the new `tests/test_rc87_ai_label_on_screen.py` (11 tests). The tests that pinned the old wording, size or
+- Tests: the new `tests/test_rc87_ai_label_on_screen.py` (25 tests after fix round 1). The tests that pinned the old wording, size or
   two-line form are updated (list below). The `cycle6_badge` marker and its fixture are removed from `tests/conftest.py`.
 - `.github/ruff_baseline.json`: the E501 count for `tests/test_illustration_tier_2026_11_02.py` drops from 7 to 6,
   because one long line was shortened.
+
+### Fix round 1 (independent review: merge after fixes)
+
+- **R1, badge timing from the composed timeline.** `video_composer.scene_timeline` is now the one place the scene
+  boundaries (frame-rounded), the act dissolves and each clip's span are computed. `compose_video` cuts the picture on
+  it, and `reconstruction_badge_intervals` reads the badge from it. The badge is on exactly the frames an AI-made scene
+  shows:
+  - at a hard cut (every 9:16 boundary, most 16:9 ones), from half a frame before the scene's first frame to half a
+    frame before the next scene's first frame, so the centisecond event times never take in a neighbour's frame or miss
+    one of the scene's;
+  - at an act dissolve (0.5 s), over the whole dissolve: 0.25 s each side;
+  - for an AI scene 0 under the opening hook, from the first frame after the hook starts to dissolve into it
+    (`HOOK_HOLD`, 1.07 s), not from the caption offset (1.4 s).
+  The fixed `TRANS_DUR / 2` pad is gone.
+- **R2, masters composed before rc87.** A manifest with no `ai_label_untraced` record is decided from its own scene
+  list. Any scene `on_screen` cannot trace, any AI-made scene the old composer did not badge (it badged gap_gen_/gen_
+  illustrations only, so every AI motion clip), or an illustration whose captions file has no `ReconBadge` event holds
+  the video: `needs_review`, "composed before the on-screen AI label covered it; Re-render to label it". A pre-rc87
+  master with no AI scene, or with only badged illustrations, passes.
+- **R3, cache key.** `src/ai_label.py` is in both master render caches' rule lists (`main.py`, 16:9 "sources" and 9:16
+  "rules"), so a change to the rule re-renders the master.
+- **A1, lineage for then-and-now and photo callouts.** `then_now.record` and `callouts.record` write the clip's
+  `record_graphic` lineage (our own drawing over the photos it shows; then-and-now with both photos' credits). The
+  clips now trace "real" over real photos and "ai" over an AI picture, instead of "unknown" (a hold).
+
+**Release notes line (R2):** after rc87 is installed, a pending or booked video composed before rc87 that shows an AI
+motion clip, or a scene that cannot be traced, is held at post time ("On-screen AI label: ... Re-render to label it")
+until it is re-rendered. Videos with no AI-made scene, or only labelled illustrations, are not affected.
 
 ### How "unknown" is handled (brief, defect 2)
 
@@ -88,7 +117,12 @@ verdicts there are files that are missing from the copy, which a composer always
 | tests/test_qf35a_role_tokens.py | finds badge lines by "AI ILLUSTRATION" | by the constant |
 | tests/test_capgate_c6_2026_11_28.py, tests/test_qf136_visual_critic.py | synthetic ASS fixtures with the old text | `AI-GENERATED` |
 | tests/conftest.py | `cycle6_badge` fixture and marker | removed |
-| src/publisher.py `ILLUSTRATION_DISCLOSURE` (caption text, not the on-screen label) | "Contains AI-generated illustrations…" | unchanged (see risks) |
+| src/publisher.py `ILLUSTRATION_DISCLOSURE` (caption text, not the on-screen label) | "Contains AI-generated illustrations…" | unchanged (see backlog A3) |
+| src/then_now.py `record`, src/callouts.py `record` (fix round 1, A1) | lineage of the then-and-now and photo-callout clips | traced to their photos: labelled when one is AI-made |
+| Story frames (src/multi_format.py:1742-1747) | AI pictures excluded by construction (QF-65c: `real_stills`, `is_ai_picture` on the hero) | nothing to label |
+| Carousel slides, both copies (src/multi_format.py:2614-2633, 4425-4429; src/carousel_lazy.py:128-129, 172-174, 216) | AI pictures excluded (QF-65c: `real_stills`, `is_ai_picture`) | nothing to label |
+| Facebook photo card (src/fb_photo_card.py:133-135 `_reviewed_real`) | only a photo that traces to a credited real photo | nothing to label |
+| Videos as stills | a video is never a Story frame or slide (`is_video` filters above) | n/a |
 
 ## Measurements
 
@@ -96,9 +130,22 @@ verdicts there are files that are missing from the copy, which a composer always
 - Badge at 16:9: 32 px, plate 276x42 px at (153, 129) at 1920x1080. It was 26 px, 524x38 px.
 - Composed segment through `compose_video` and libass, with real run data: a credited photo of the topic, the run's real
   AI motion clip (`motion_01.mp4`, record `ai_motion`, kling-3.0), the photo again; the run's real narration (first 8 s)
-  and words. Badge events run 2.30-5.70 s over the clip's beat at 2.5-5.5 s, which includes half a crossfade either
-  side. Mean luma of the plate's top rows is 96.6 at 1.2 s (photo, no plate), 26-32 from 2.3 to 5.3 s (INK plate), and
-  100.1 at 5.7 s (photo, no plate). Manifest `ai_label_untraced: []`.
+  and words. Hard cuts at frame 75 (2.5 s) and 165 (5.5 s). The plate is found frame by frame (mean luma of its top
+  rows under 80). Manifest `ai_label_untraced: []`.
+  - Before fix round 1: events 2.30-5.70 s; label on frames 69-170 (102 frames), 6 frames over the real photo on each
+    side.
+  - After: events 2.48-5.48 s; label on frames 75-164 (90 frames), exactly the clip.
+- R1 exposure (reviewer's production-sample measurement): 16 of 33 runs with a motion clip, all 9:16; 22 AI/neighbour
+  boundaries, all hard cuts, 15 onto a real photo's parallax clip. Each put the label over the neighbour for 6 frames
+  (3.0 s across the 16 runs). After R1: 0 frames.
+- R2 on the parked dev copy (24 manifests, all pre-rc87): 15 pass, 9 held. 4 of the 9 are held for an AI motion clip
+  shown unlabelled (the case R2 catches); the rest for scene files missing from the copy (a host that composed the run
+  keeps them).
+- A1, production sample run_roman_self_healing_concrete (copied to scratch, the sample untouched):
+  `graphic_thennow.mp4` traced "unknown" ("a clip with no record of where it came from"), so it was held; with the
+  record `then_now.record` writes it traces "real" and is not untraced. Its `asset_rights` hold is decided separately
+  by its photos' licences (`credits.py`: embedded media are verified only with a full licence record and no
+  attribution requirement), so it may still hold there.
 - Stress set: the brightest, darkest and busiest badge corner among 260 asset photos, measured on the new box grown by
   20 px.
   - 9:16: greek_fire_siphon/06 (mean luma 251), wieliczka_salt_mine/07 (2), trepanation_miracle/15 (edges 145).
@@ -117,7 +164,9 @@ verdicts there are files that are missing from the copy, which a composer always
 - `thumbnail_cover_before_after.jpg`, `youtube_thumbnail_before_after.jpg`: the Reel cover and the YouTube thumbnail of
   the real run (its script_metadata), on a frame of its real AI motion clip as the hero, rendered by each tree's own
   renderers.
-- `composed_segment_strip.jpg`: frames of the composed segment above, at 1.2, 2.3, 2.7, 4.0, 5.3, 5.7 and 7.0 s.
+- `composed_segment_strip.jpg`: the cut frames of the composed segment above, before fix round 1 (top) and after
+  (bottom): frames 69 and 74 (real photo), 75 and 164 (AI clip), 165 and 170 (real photo), each with a full-resolution
+  crop of the badge corner and whether the label is on.
 
 ## Tests
 
@@ -135,18 +184,23 @@ verdicts there are files that are missing from the copy, which a composer always
 
 ## Open risks
 
-- **Hard cuts.** `reconstruction_badge_intervals` widens every AI beat by TRANS_DUR / 2 (0.2 s, 6 frames) on both
-  sides. Most boundaries are hard cuts (dissolves only at act boundaries), so the badge also stands over the
-  neighbouring real shot for 6 frames on each side (2.3-2.5 s and 5.5-5.7 s in the segment). This is the existing
-  mechanism the brief names, and it is unchanged here. "Exactly while visible" would need the boundary fades passed in,
-  which also touches `badge_plan`'s minimum-dwell and corner rules.
+- **Under the opening hook.** For an AI scene 0, the badge now shows from the hook's dissolve start (1.07 s), while
+  the hook card is fading out over it. Not rendered with a real hook card in this lane (the timing is tested on the
+  captions file). A hook element in the badge corner during those ~0.3 s would be overprinted; check on the next dev
+  run with a motion clip first.
 - **Video check findings.** `video_qa.is_reconstruction`, which drops "it is an illustration" style findings, still
   covers illustrations only. A style remark on an AI motion beat is still counted. This was left as is so that real
   motion defects are not hidden.
-- **Caption disclosure.** The caption line `ILLUSTRATION_DISCLOSURE` ("Contains AI-generated illustrations…") is still
-  driven by illustrations only. A run with only an AI motion clip has the on-screen label and the platform flag, but no
-  caption line. This is out of this lane's scope.
-- **Masters made before rc87.** Their composition manifests have no `ai_label_untraced` record, so the release check is
-  skipped for them. Masters already composed with a motion clip (pending approvals or bookings) keep no on-screen label
-  until re-rendered. Their platform AI label is still on.
+- **Masters made before rc87 (R2).** Pending or booked videos with an AI motion clip are held at post time until
+  re-rendered (release notes line above). On production, 16 of 33 sampled runs had a motion clip.
 - **New release check.** `ai_label_on_screen` adds a line under the card's passed checks ("On-screen AI label").
+
+## Backlog (not in this lane)
+
+- **A3, caption sentence.** `ILLUSTRATION_DISCLOSURE` ("Contains AI-generated illustrations…") stays
+  illustration-only. Decided: the on-screen label plus the platforms' AI labels (`is_ai_generated`,
+  `containsSyntheticMedia`, TikTok `is_aigc`) carry feed disclosure.
+- **A4, TikTok inset.** TikTok is published (`publisher.publish_tiktok`) but has no `safe_zones.PLATFORM_UI` inset, so
+  the badge and captions are not verified against TikTok's overlay.
+- **A6, dead code.** `video_composer.splice_single_beat` has no production caller and would splice a beat with no
+  captions or badge; remove in a later sweep.

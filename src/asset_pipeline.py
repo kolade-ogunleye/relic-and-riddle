@@ -184,9 +184,6 @@ def documentary_refresh_pick(topics: Iterable[dict[str, Any]], assets_dir: Path 
     and only with COMMONS_CONTACT set (Wikimedia's User-Agent policy) and no host's 429 held (rate_limit_hold)."""
     from . import config
     from .documentary_length import photo_target
-    if not config.COMMONS_CONTACT:
-        log.info("No documentary photo search tonight: COMMONS_CONTACT is not set.")
-        return None
     if rate_limit_hold():
         return None
     for topic in topics:
@@ -198,6 +195,9 @@ def documentary_refresh_pick(topics: Iterable[dict[str, Any]], assets_dir: Path 
         except PHOTO_RECORD_ERRORS:
             continue
         if documentary_refresh_due(credits, target):
+            if not config.COMMONS_CONTACT:
+                log.info("No documentary photo search tonight for %s: COMMONS_CONTACT is not set.", topic["id"])
+                return None
             return topic["id"]
     return None
 

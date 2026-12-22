@@ -321,12 +321,23 @@ def current_fact_review(payload):
         return False
 
 
+def reference_current(review):
+    """Whether the stamp's scale reference still holds: the reference file it was checked against (reference_sha256)
+    is today's or one a release shipped (reference_facts.RELEASED_REFERENCE_DIGESTS); a stamp that records none was
+    checked with no landmark (record_fact_review records the file whenever one is selected) and needs none.
+    Hazard decision 2026-12-21: a release that changes the reference file, or that makes a landmark selectable for a
+    size that had none, never holds a run already checked (its video was drawn against the file it was checked with);
+    a new run is stamped with the file as it is (record_fact_review). Before this, both shapes were held at posting
+    (a stamp's digest had to be today's file's, whenever today's file selects a landmark)."""
+    from .reference_facts import RELEASED_REFERENCE_DIGESTS
+    recorded = review.get("reference_sha256")
+    return not recorded or recorded in _digests(REFERENCE_FILE) | RELEASED_REFERENCE_DIGESTS
+
+
 def _current_unsigned(payload):
     review = payload.get("fact_review") or {}
-    reference_current = (not selected_reference(payload.get("scale_fact")) or
-                         review.get("reference_sha256") in _digests(REFERENCE_FILE))
     valid_rules = {review_rules_fingerprint(), "79415fa9c90d9a5027f19d13e77f998cf14dfdf848dc59042819e993438c455d"}
-    return bool(reference_current and review.get("review_rules_fingerprint") in valid_rules and
+    return bool(reference_current(review) and review.get("review_rules_fingerprint") in valid_rules and
                 payload.get("guardrail_passed") is True and review.get("sheet_sha256") and
                 review.get("public_fingerprint") == public_fingerprint(payload) and
                 review["sheet_sha256"] in _digests(review.get("sheet_path", "")))
@@ -339,7 +350,8 @@ def _current_unsigned(payload):
 # gate is now content-bound: when only those code fingerprints moved, the copy is checked again under the current
 # rules, and the result is kept beside the run (RECHECK_FILE, signed "fact_recheck"). Only a passing re-check of the
 # very content the operator approved (main.PipelineCoordinator._approved_fingerprint) lets it post. A changed or
-# missing fact sheet, a changed reference file, an unsigned or altered stamp, or changed copy still blocks.
+# missing fact sheet, a reference file no release shipped (reference_current), an unsigned or altered stamp, or changed
+# copy still blocks.
 RECHECK_FILE = "fact_recheck.json"
 
 
@@ -370,8 +382,9 @@ def drift_only(payload) -> bool:
       - a stamp made before records were signed (2026-11-03; production's code until then wrote no signature, no
         checker record and no LF digest): operator decision A has the copy checked again, which the re-check is.
     Either way the stamp's research file must be unchanged (its sha256, and its LF digest where recorded), the
-    reference file too when the script uses one, and the guardrail must have passed. A stamp carrying signed fields
-    but no signature, a signature that does not hold, or a changed sheet is never re-checked: it blocks."""
+    reference file it records a shipped one (reference_current), and the guardrail must have passed. A stamp carrying
+    signed fields but no signature, a signature that does not hold, or a changed sheet is never re-checked: it
+    blocks."""
     from .record_signing import key_problem, problem
     if key_problem():
         return False
@@ -384,7 +397,7 @@ def drift_only(payload) -> bool:
         sheet = recheck_sheet(payload)
         if sheet is None or not review.get("sheet_sha256") or review["sheet_sha256"] not in _digests(sheet):
             return False
-        if selected_reference(payload.get("scale_fact")) and review.get("reference_sha256") not in _digests(REFERENCE_FILE):
+        if not reference_current(review):
             return False
         if not review.get("signature"):
             # made before signing: none of the fields signing added may be present without the signature

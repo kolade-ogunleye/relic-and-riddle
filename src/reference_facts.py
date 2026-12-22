@@ -12,6 +12,25 @@ def references():
     return json.loads(REFERENCE_FILE.read_text(encoding="utf-8"))["references"]
 
 
+# Every reference file a release has shipped, as its SHA-256 with LF and with CRLF line endings (production's tree
+# keeps CRLF files: credits.text_sha256s). A fact review records the reference file it was checked against
+# (fact_evidence: reference_sha256); hazard decision 2026-12-21: a run approved under an earlier release's file posts
+# what was approved, so a review made against any shipped file stays current when a release changes the file, while
+# a new run is checked against the file it renders with. Append the file's pair whenever it changes
+# (tests/test_rc87_comparators.py fails until the current file is listed).
+RELEASED_REFERENCE_DIGESTS = frozenset({
+    # e705f505 (v1.0.0-rc1 .. rc78)
+    "b431081e6357cc5dcaf382ecf31987977cd240f071e2ae9eb8dc3dfdf4d167da",
+    "9dabace6e8aabaf719ad709c0429ec25ddd2f22084815ac1284e1761cd5f36a7",
+    # 899899e9 (v1.0.0-rc79 .. rc86)
+    "11e18a6389e6ea0e5886d7936a3c9deda0b11fa875888ebba9232778c1c87a2a",
+    "30d6eafeafc2c9a6799ab23b89c03d832952f748e2a6e3633875d1a3b1bb9d42",
+    # f94ecbcb (the rc85 comparators change, first shipped in rc87: photo cut-outs, Elizabeth Tower dropped)
+    "78b987cf51475c1d8dac8a72d32e9d85eb570c9af1f37a4ab75c106bf6943c5f",
+    "b71b1472353b6d8ba3f338065fa6eab5119bf817032ba726b2b94812006620f2",
+})
+
+
 # r4 fixes C: the scale fact's references a run's video check found misread or mislabelled (their ids), never drawn
 # again for that run (graphic_repair.exclude_misread_landmarks); every reader of the fact's reference sees the same
 EXCLUDED = "excluded_references"

@@ -275,8 +275,11 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
     whose winerror is 32 or 33 where another program held a file (sharing_violation())."""
     tmp = path.with_name(path.name + ".reconcile-tmp")
     had_backup = backup.exists()
-    if os.path.lexists(tmp) and not _discard(tmp):   # one a crash or another account left: never written into
-        e = FileExistsError(17, f"{tmp.name} is beside {path.name} and cannot be deleted; delete it and try again")
+    stuck = _discard(tmp)   # one a crash or another account left: emptied and deleted, never written into
+    if stuck:
+        message = f"{tmp.name} is beside {path.name} and cannot be deleted; delete it and try again"
+        e = (OSError(stuck.errno, message, None, stuck.winerror) if sharing_violation(stuck)
+             else FileExistsError(17, message))
         e.left = [tmp.name]
         raise e
     try:
@@ -297,7 +300,7 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
             os.replace(tmp, path)
     except BaseException as e:
         made = [tmp] + ([backup] if not had_backup and path.exists() else [])   # never the original's only copy
-        left = [f.name for f in made if not _discard(f)]
+        left = [f.name for f in made if _discard(f)]
         if isinstance(e, OSError):
             e.left = left
         raise
@@ -315,12 +318,14 @@ def sharing_violation(e: BaseException) -> bool:
     return getattr(e, "winerror", None) in (32, 33)
 
 
-def _discard(path: Path) -> bool:
-    """Empties a file this module made, then deletes it (a held file is tried again for about a second). True when
-    it is gone; False when it is left, empty, with the access rules it had. Never raises, never widens a DACL."""
+def _discard(path: Path) -> OSError | None:
+    """Empties a file this module made, then deletes it (a held file is tried again for about a second). None when
+    it is gone; the delete's last error when it is left, empty, with the access rules it had. Never raises, never
+    widens a DACL."""
     import time
     if not os.path.lexists(path):
-        return True
+        return None
+    error = None
     try:
         with open(path, "r+b") as f:
             f.truncate(0)
@@ -332,12 +337,12 @@ def _discard(path: Path) -> bool:
         time.sleep(wait)
         try:
             os.remove(path)
-            return True
+            return None
         except FileNotFoundError:
-            return True
-        except OSError:
-            continue
-    return False
+            return None
+        except OSError as e:
+            error = e
+    return error
 
 
 def _win32():

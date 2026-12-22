@@ -212,6 +212,10 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
   `test_a_temporary_file_already_beside_env_is_emptied_and_deleted_never_written_into` (fails on 596475b4: the
   planted file, by its file ID, became the new `.env`) and
   `test_a_temporary_file_beside_env_that_cannot_be_deleted_stops_the_write_before_any_data`.
+  A leftover another program still holds is said as held (the bot's "try again"), not as an unknown error.
+- Tests: `test_rc87_settings_template.py` and `test_env_reconcile.py`, `-n 4`: local 37 passed, 1 skipped;
+  `TZ=UTC0` 37 passed, 1 skipped. Lint OK. The reviewer's sharing and hold scripts give the same result as
+  above (the file left empty, with `.env`'s rules).
 
 ## Backlog (review A2)
 

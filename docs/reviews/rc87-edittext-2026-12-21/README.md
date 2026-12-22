@@ -141,6 +141,11 @@ no `conflicts_with` give no finding, so every existing sheet and booking is unaf
 On 9f42cd63 the new and changed tests give 17 failed and 20 passed (the passes are the guards and the unchanged
 first-round tests); on the fix tip the file gives 39 passed.
 
+Fix-round test run: the 29 test files that call `trace_check.check`, `evidence_check`, `disputed_readings`,
+`edit_scope`, `fact_review_shown` or `_verify_final_copy` (this file, `test_empirical_claims` and the 5 stub-touched
+files included), 4 workers: 873 passed in the local time zone and 873 passed under TZ=UTC0. Lint: `lint_ratchet.py
+check` OK; `lint_ratchet.py pyright` 0 errors on its 20 modules.
+
 The reviewer's probes, before and after:
 
 | Probe | 9f42cd63 | Fix round 1 |

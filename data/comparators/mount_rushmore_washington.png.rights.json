@@ -1,0 +1,76 @@
+{
+  "path": "data/comparators/mount_rushmore_washington.png",
+  "sha256": "f74f0ccc5c91790009a2ba6b03941bbedc9004d6246732301701a4748d65ea09",
+  "kind": "photo cut-out (scale graphic landmark R_RUSHMORE_HEAD: George Washington's carved head, chin to crown)",
+  "source": {
+    "archive": "NPGallery (National Park Service)",
+    "asset_id": "f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+    "title": "Full view of Mount Rushmore",
+    "description": "View of the sculpture from the Sculptor's Studio area.",
+    "page_url": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+    "download_url": "https://npgallery.nps.gov/GetAsset/f4e0ced6-155d-4519-3e34-d86ac510e7e2/original.jpg",
+    "original_file_name": "F4E18C2A-155D-4519-3E8D85894115E792.JPG",
+    "original_size": [
+      2592,
+      1944
+    ],
+    "original_sha256": "e807d628e987bee5712e58803d3b9583d1b94ed093a430db85a3b1591e53e995",
+    "photo_credit_field": "NPS Photo",
+    "retrieved_at": "2026-12-20T17:10:43Z"
+  },
+  "licence": "Public domain",
+  "licence_verbatim": {
+    "Constraints Information": "Public domain:Full Granting Rights",
+    "Copyright": "Permission must be secured from the individual copyright owners to reproduce any copyrighted materials contained within this website. Digital assets without any copyright restrictions are public domain."
+  },
+  "licence_basis": "The photo: a work of the U.S. Government (17 U.S.C. 105: NPS photo, constraint field re-checked at download). The sculpture: registered 10 Nov 1941 (Catalog of Copyright Entries, Works of Art 1941, G 38930-38933, Gutzon Borglum, proprietor Lincoln Borglum); no renewal found in the 1968-1970 Works of Art volumes; lander ruling 2026-12-20: public domain by non-renewal (1909 Act). Residual risk: OCR full-text search; the Copyright Office card catalog offline (docs/reviews/rc85-comparators-2026-12-20/COPYRIGHT_SEARCH.md).",
+  "credit": "Photo: National Park Service (public domain)",
+  "attribution_required": false,
+  "commercial_use": true,
+  "nps_arrowhead_in_frame": false,
+  "endorsement": "No NPS or Department of the Interior endorsement is stated or implied; no NPS insignia is shown.",
+  "people": "None.",
+  "edits": {
+    "method": "the sky removed by colour (blue over red and green, above row 760); the head's outline against the rock traced as a polygon (docs/reviews/rc85-comparators-2026-12-20/scripts/rushmore_polygon.json), feathered 1.5 px",
+    "crop_box": [
+      412,
+      436,
+      983,
+      985
+    ],
+    "ground_row": 985,
+    "chin_row_note": "the cut-out's last row is Washington's chin (about +-25 px, +-2.7 ft); its first his crown: 60 ft",
+    "colour": "unchanged",
+    "framing": "Washington's head alone: the four chins are not level (Lincoln's sits about 0.9 head-heights lower), so no four-face cut-out stands on the ground line at 60 ft"
+  },
+  "measured": {
+    "reference_feet": 60.0,
+    "rows_chin_to_crown": 549,
+    "nose_rows_in_original": [
+      595,
+      758
+    ],
+    "nose_ft": 17.8,
+    "nps_nose_ft": 21.0,
+    "nose_error": "-15 %",
+    "note": "the nose, root to base, read off a row grid on the original; a three-quarter view from below the carving, so a cross-check only: the 60 ft height is the cut-out's rows by construction"
+  },
+  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md",
+  "credit_record": {
+    "artist": "National Park Service",
+    "title": "Full view of Mount Rushmore",
+    "license": "Public domain",
+    "license_url": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+    "source_url": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+    "attribution_required": true,
+    "attribution_basis": "Public domain asks no credit; NPGallery's photo credit field reads \"NPS Photo\", so the photo is credited as the source asks, like any photo a source asks a credit for (credits.asset_attribution).",
+    "license_verified_at": "2026-12-20T17:10:43Z",
+    "worldwide_basis": {
+      "kind": "us-federal-work",
+      "evidence": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+      "checked_at": "2026-12-20T17:10:43Z",
+      "third_party": false,
+      "scope": "US federal work, 17 U.S.C. 105: an NPS photo (NPGallery constraint \"Public domain:Full Granting Rights\", credit field \"NPS Photo\")"
+    }
+  }
+}

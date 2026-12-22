@@ -1,0 +1,508 @@
+{
+ "colossi_60ft_916": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT"
+  ]
+ },
+ "colossi_60ft_169": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT"
+  ]
+ },
+ "colossi_60ft_carousel": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure nearly the same"
+  ]
+ },
+ "kailasa_107ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the derived figure about 3 times"
+  ]
+ },
+ "kailasa_107ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 3 times"
+  ]
+ },
+ "kailasa_107ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 3 times"
+  ]
+ },
+ "obelisk_138ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the axis figure 300",
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the derived figure about 2 times"
+  ]
+ },
+ "obelisk_138ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 2 times"
+  ]
+ },
+ "obelisk_138ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 2 times"
+  ]
+ },
+ "golgumbaz_178ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the axis figure 300",
+   "the derived figure about 1.7 times"
+  ]
+ },
+ "golgumbaz_178ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 1.7 times"
+  ]
+ },
+ "golgumbaz_178ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the axis figure 200",
+   "the derived figure about 1.7 times"
+  ]
+ },
+ "derinkuyu_280ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure ABOUT 25 FT"
+  ]
+ },
+ "derinkuyu_280ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure ABOUT 25 FT"
+  ]
+ },
+ "derinkuyu_280ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure ABOUT 25 FT"
+  ]
+ },
+ "pharos_330ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "pharos_330ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "pharos_330ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "wieliczka_327m_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the derived figure ABOUT 181 M"
+  ]
+ },
+ "wieliczka_327m_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the axis figure 300",
+   "the derived figure ABOUT 181 M"
+  ]
+ },
+ "wieliczka_327m_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the axis figure 300",
+   "the derived figure ABOUT 181 M"
+  ]
+ },
+ "sweep_8ft_916": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the referent note U.S. ADULT MAN",
+   "the derived figure about 1.4 times"
+  ]
+ },
+ "sweep_8ft_169": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the derived figure about 1.4 times"
+  ]
+ },
+ "sweep_8ft_carousel": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the derived figure about 1.4 times"
+  ]
+ },
+ "sweep_15ft_916": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the referent note U.S. ADULT MAN",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_15ft_169": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_15ft_carousel": {
+  "rendered": true,
+  "reference": "R_US_HEIGHT",
+  "omitted": [
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_20ft_916": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the subject's name TEST SUBJECT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_20ft_169": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_20ft_carousel": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_23ft_916": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the subject's name TEST SUBJECT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_23ft_169": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_23ft_carousel": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_30ft_916": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_30ft_169": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_30ft_carousel": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_40ft_916": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_40ft_169": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_40ft_carousel": {
+  "rendered": true,
+  "reference": "R_RUSHMORE_HEAD",
+  "omitted": [
+   "the landmark's figure 60 FT",
+   "the referent note MOUNT RUSHMORE HEAD, CARVED HEAD HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_102ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_102ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_102ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the axis figure 100",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_150ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the axis figure 300",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_150ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_150ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_250ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the axis figure 300",
+   "the derived figure about 1.2 times"
+  ]
+ },
+ "sweep_250ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP",
+   "the derived figure about 1.2 times"
+  ]
+ },
+ "sweep_250ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "the derived figure about 1.2 times"
+  ]
+ },
+ "sweep_450ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT"
+  ]
+ },
+ "sweep_450ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT"
+  ]
+ },
+ "sweep_450ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT"
+  ]
+ },
+ "sweep_700ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_700ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the landmark's figure ABOUT 481 FT",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_700ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the axis figure 700",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.5 times"
+  ]
+ },
+ "sweep_900ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.9 times"
+  ]
+ },
+ "sweep_900ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the landmark's figure ABOUT 481 FT",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.9 times"
+  ]
+ },
+ "sweep_900ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the axis figure 900",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 1.9 times"
+  ]
+ },
+ "sweep_1200ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_1200ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the landmark's figure ABOUT 481 FT",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_1200ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the axis figure 1,200",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 2 times"
+  ]
+ },
+ "sweep_1440ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_1440ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the landmark's figure ABOUT 481 FT",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ },
+ "sweep_1440ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "the landmark's figure ABOUT 481 FT",
+   "the referent note GREAT PYRAMID, ORIGINAL HEIGHT",
+   "the derived figure about 3 times"
+  ]
+ }
+}

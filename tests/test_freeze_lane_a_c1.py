@@ -468,6 +468,6 @@ def test_a_landmarks_referent_note_is_drawn_whole_at_its_floor_or_recorded_refus
 
 
 def test_the_referent_note_keeps_off_the_landmarks_drawn_pixels():
-    m = graphics.landmark_mask(TALL, "Statue of Liberty (ground to torch)", 600, 900, 400)
+    m = graphics.landmark_mask(TALL, "Statue of Liberty (total)", 600, 900, 400)     # rc85: its photo cut-out
     assert m.any() and not graphics.off_mask(m, (590, 700, 610, 720))     # inside the statue's body
     assert graphics.off_mask(m, (100, 100, 200, 150))                       # open air

@@ -8,8 +8,8 @@ next plan showed the same graphic"). A finding that says the drawn landmark read
 for the run (the payload's scale_fact and the run folder's record) and the graphic is drawn again in place against the
 next landmark that fits, or the person where it reads. Lander D1 (2026-12-19): the Rushmore head fails the likeness
 gate on every judge and is never selected; the Colossi (60 ft) then draw no scale graphic (the person would be 10.4
-times smaller, 43 px on the 9:16 frame). The repair cases use a 290 ft subject, between the Statue of Liberty (305 ft)
-and Elizabeth Tower (316 ft).
+times smaller, 43 px on the 9:16 frame). The repair cases use a 290 ft subject: the Statue of Liberty (305 ft), then
+the Great Pyramid (481 ft) once Liberty is excluded (rc85 comparators: Elizabeth Tower is dropped).
 
 The stage is the real render loop offline (tests/test_d16_graphic_repair._setup), with a scale graphic whose bytes
 are the landmark it is drawn against.
@@ -100,22 +100,22 @@ def _run(db, monkeypatch, tmp_path, curated_payload, planner):
 def test_a_misread_landmark_is_excluded_and_the_beat_is_drawn_again(db, monkeypatch, tmp_path, curated_payload):
     """Base: one render, then "Repair stopped ... the next plan showed the same graphic". Now the Statue of Liberty is
     excluded for the run, recorded in the run folder, said on the card, and the second render shows the scale graphic
-    drawn against Elizabeth Tower."""
+    drawn against the Great Pyramid."""
     payload, renders, drawn = _run(db, monkeypatch, tmp_path, curated_payload, "always")
     assert len(renders) == 2
     assert [name for name, _sha in renders[1]][2] == "graphic_scale.mp4"
     assert renders[0][2][1] != renders[1][2][1]                        # its bytes changed: the span did
-    assert drawn == [("R_LIBERTY", []), ("R_ELIZABETH", ["scale"])]
+    assert drawn == [("R_LIBERTY", []), ("R_PYRAMID", ["scale"])]
     assert payload["scale_fact"]["excluded_references"] == ["R_LIBERTY"]
     rows = [r for a in payload["self_healing_actions"] for r in a.get("landmark_excluded") or []]
     assert [(r.get("id"), r["excluded"], r.get("drawn")) for r in rows] == [("R_LIBERTY", "Statue of Liberty (total)",
-                                                                    "Elizabeth Tower")]
+                                                                    "Great Pyramid (original)")]
     assert not any(a.get("stopped") for a in payload["self_healing_actions"])
     assert "Repair stopped" not in (payload.get("scene_plan_note") or "")
     # review F3 and F8: kept in the run folder, and the card says what changed and why, in plain words
     assert [r["id"] for r in graphic_repair.recorded_exclusions(tmp_path / "run")] == ["R_LIBERTY"]
     note = payload.get("scene_plan_note") or ""
-    assert "Scale comparison changed: Elizabeth Tower replaces Statue of Liberty" in note and "R_LIBERTY" not in note
+    assert "Scale comparison changed: Great Pyramid replaces Statue of Liberty" in note and "R_LIBERTY" not in note
 
 
 def test_a_major_misread_redraws_the_graphic_rather_than_withdrawing_it(db, monkeypatch, tmp_path,
@@ -144,8 +144,9 @@ def test_a_cut_off_or_narration_finding_never_swaps_the_landmark(db, monkeypatch
 
 
 def test_rushmore_is_out_of_use_and_the_person_stands_in_only_where_it_reads():
-    """Lander D1 and D2: no height selects the Rushmore head; the person only up to 4 times smaller than the subject
-    (112 px on the 9:16 frame), in its own band or as the stand-in; nothing below that."""
+    """Lander D1 and D2: no height selects the Rushmore head (rc87: its NPS photo cut-out did not pass the blind
+    likeness gate either; it is kept, inactive); the person only up to 4 times smaller than the subject (112 px on the
+    9:16 frame), in its own band or as the stand-in; nothing below that. Changed pin (rc87): rc85 had it selected."""
     assert all((reference_facts.selected_reference(dict(COLOSSI, value=v)) or {}).get("id") != "R_RUSHMORE_HEAD"
                for v in range(18, 200))
     assert reference_facts.selected_reference(dict(COLOSSI)) is None                 # 10.4 times: none reads
@@ -155,10 +156,9 @@ def test_rushmore_is_out_of_use_and_the_person_stands_in_only_where_it_reads():
     assert reference_facts.selected_reference(dict(COLOSSI, value=12))["id"] == "R_US_HEIGHT"   # its own band
     fact = dict(TOWER, excluded_references=["R_LIBERTY"])
     assert reference_facts.selected_reference(TOWER)["id"] == "R_LIBERTY"
-    assert reference_facts.selected_reference(fact)["id"] == "R_ELIZABETH"           # the next that fits
-    assert reference_facts.selected_reference(dict(fact, excluded_references=["R_LIBERTY", "R_ELIZABETH"]))["id"] \
-        == "R_PYRAMID"
-    assert "R_RUSHMORE_HEAD" in getattr(reference_facts, "INACTIVE", ())      # kept, never selected
+    assert reference_facts.selected_reference(fact)["id"] == "R_PYRAMID"             # the next that fits
+    assert reference_facts.selected_reference(dict(fact, excluded_references=["R_LIBERTY", "R_PYRAMID"])) is None
+    assert "R_RUSHMORE_HEAD" in reference_facts.INACTIVE                            # kept, never selected
 
 
 NOT_MISREADS = (   # review G4's false-positive probes, each a major finding on the scale graphic
@@ -179,8 +179,8 @@ def test_a_cue_and_a_landmark_in_different_clauses_or_a_weak_word_is_not_a_misre
     comparison drawing) stand together in one clause; "stylized", "generic", "incorrect", "rather than" and "does not
     show" are not cues, and "labelled as" counts only with a landmark's name after it."""
     assert not graphic_repair.misread_finding(finding, "major", graphic_repair.LANDMARK_WORDS[kind])
-    assert graphic_repair.misread_finding("Labelled as Big Ben but shows a church spire.", "major",
-                                          graphic_repair.LANDMARK_WORDS["elizabeth"])
+    assert graphic_repair.misread_finding("Labelled as Mount Rushmore but shows a moai.", "major",
+                                          graphic_repair.LANDMARK_WORDS["rushmore"])
 
 
 def test_only_a_finding_that_says_the_drawn_landmark_reads_as_something_else_excludes_it(tmp_path):
@@ -193,10 +193,10 @@ def test_only_a_finding_that_says_the_drawn_landmark_reads_as_something_else_exc
     assert graphic_repair.misread_landmarks([flag("Lady Liberty's statue reads as a street lamp.")], TOWER)
     assert graphic_repair.misread_landmarks(
         [flag("The comparison figure is a generic spire, not the landmark its label names.")], TOWER)
-    tower = dict(TOWER, excluded_references=["R_LIBERTY"])        # drawn against Elizabeth Tower
-    assert graphic_repair.misread_landmarks([flag("Labelled as Big Ben but shows a church spire.")], tower)
-    assert graphic_repair.misread_landmarks([flag("The Elizabeth-style tower does not look like Big Ben.")], tower)
-    assert not graphic_repair.misread_landmarks([flag("Labelled as Big Ben but shows a church spire.")], TOWER)
+    tower = dict(TOWER, excluded_references=["R_LIBERTY"])        # drawn against the Great Pyramid
+    assert graphic_repair.misread_landmarks([flag("Labelled as the Great Pyramid but shows a mountain.")], tower)
+    assert graphic_repair.misread_landmarks([flag("The pyramid drawing does not look like the Great Pyramid.")], tower)
+    assert not graphic_repair.misread_landmarks([flag("Labelled as the Great Pyramid but shows a mountain.")], TOWER)
     assert not graphic_repair.misread_landmarks([flag("The gold block reads as an office tower.")], TOWER)
     assert not graphic_repair.misread_landmarks([flag(FINDING, tmp_path / "temple.jpg")], TOWER)
     assert not graphic_repair.misread_landmarks([flag(FINDING, severity="minor")], TOWER)
@@ -208,9 +208,11 @@ def test_a_failed_redraw_keeps_the_landmark_and_says_why():
     clip = Path("graphic_scale.mp4")
     found = [Flag(3, clip, FINDING, "scale", 6.0, 9.0, "d", "major")]
     rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [])
-    assert str(rows[0].get("kept")).startswith("the drawing against Elizabeth Tower") and "excluded_references" not in \
+    assert str(rows[0].get("kept")).startswith("the drawing against Great Pyramid") and "excluded_references" not in \
         payload["scale_fact"]
-    payload = {"scale_fact": dict(TOWER, value=103)}               # only the Statue of Liberty fits 103 ft
+    # only the Statue of Liberty fits 103 ft (changed pin, rc87: rc85 used the Colossi against the Rushmore head,
+    # which is inactive again)
+    payload = {"scale_fact": dict(TOWER, value=103)}
     rows = graphic_repair.exclude_misread_landmarks(found, payload, lambda: [clip])
     assert rows[0].get("kept") == "no other landmark fits the subject" and "excluded_references" not in \
         payload["scale_fact"]
@@ -285,7 +287,7 @@ def test_the_scale_still_is_asked_whether_its_landmark_reads_and_a_misread_one_i
     coord, redrawn = _coordinator(monkeypatch, payload, still)
     rows = coord._early_scale_check(payload, {}, tmp_path, None, {}, None)
     assert asked == [("graphic_scale.jpg", "It stood about 290 feet tall.", "the Statue of Liberty")]   # its kind
-    assert payload["scale_fact"]["excluded_references"] == ["R_LIBERTY"] and redrawn == ["R_ELIZABETH"]
+    assert payload["scale_fact"]["excluded_references"] == ["R_LIBERTY"] and redrawn == ["R_PYRAMID"]
     assert rows[0]["finding"] == "the comparison drawing reads as a street lamp, not as the Statue of Liberty"
     assert payload["self_healing_actions"][-1] == {"attempt": 0, "before_render": True, "landmark_excluded": rows}
     assert [r["id"] for r in graphic_repair.recorded_exclusions(tmp_path)] == ["R_LIBERTY"]
@@ -306,7 +308,7 @@ def test_the_likeness_question_names_what_is_drawn_and_never_asks_about_the_pers
     still = _still(tmp_path)
     asked = []
     monkeypatch.setattr(video_qa, "review_scale_still", lambda path, line, label="": asked.append(label))
-    for value, want in ((500, ["a pyramid"]), (20, [])):
+    for value, want in ((500, ["a pyramid"]), (12, [])):
         asked.clear()
         payload = {"scale_fact": {**TOWER, "value": value}, "narration_script": " ".join(LINES)}
         coord, _redrawn = _coordinator(monkeypatch, payload, still)
@@ -371,7 +373,8 @@ def test_a_re_render_keeps_the_landmark_the_run_excluded(tmp_path):
     (run / "graphics").mkdir(parents=True)
     (run / "scale_exclusions.json").write_text(
         '[{"beat": 3, "id": "R_LIBERTY", "label": "Statue of Liberty (total)", "excluded": "Statue of Liberty (total)",'
-        ' "finding": "reads as a street lamp", "drawn": "Elizabeth Tower", "fact": [290, "ft"]}]', encoding="utf-8")
+        ' "finding": "reads as a street lamp", "drawn": "Great Pyramid (original)", "fact": [290, "ft"]}]',
+        encoding="utf-8")
     payload = {"scale_fact": dict(TOWER)}                      # as verified_script.json saved it
     graphics.make_all(payload, {"id": "t", "title": "T"}, run / "graphics", only={"timeline"})
     assert payload["scale_fact"].get("excluded_references") == ["R_LIBERTY"]
@@ -392,7 +395,8 @@ def test_a_regenerate_that_keeps_the_script_keeps_the_landmark_excluded(monkeypa
     (previous / "verified_script.json").write_text(json.dumps(saved), encoding="utf-8")
     (previous / "scale_exclusions.json").write_text(json.dumps([{
         "beat": 3, "id": "R_LIBERTY", "label": "Statue of Liberty (total)", "excluded": "Statue of Liberty (total)",
-        "finding": "reads as a street lamp", "drawn": "Elizabeth Tower", "fact": [290, "ft"]}]), encoding="utf-8")
+        "finding": "reads as a street lamp", "drawn": "Great Pyramid (original)", "fact": [290, "ft"]}]),
+        encoding="utf-8")
     coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     monkeypatch.setattr(coord, "_previous_run_dir", lambda: previous, raising=False)
     monkeypatch.setattr(main.PipelineCoordinator, "_passes_today", staticmethod(lambda saved, origin: True))
@@ -409,7 +413,7 @@ def test_on_9x16_the_bar_is_named_and_each_legend_stands_under_its_own_figure(mo
     import numpy as np
     from src import graphics
     from tests.test_r4_graphics_2026_11_02 import _render
-    fact = dict(COLOSSI, value=20, subject="The Colossi of Memnon")
+    fact = dict(COLOSSI, value=19, subject="The Colossi of Memnon")   # the person (from 20 ft, the Rushmore head)
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
     rows = dict(st["plates"])
     assert rows.get("subject_name") is not None and rows["subject_name"].text == "COLOSSI OF MEMNON"
@@ -442,16 +446,17 @@ def test_every_9x16_bar_is_named_a_lengths_and_a_long_names_too(monkeypatch, tmp
 
 
 def test_an_axis_figure_and_its_tick_keep_clear_of_the_landmarks_words(monkeypatch, tmp_path):
-    """Review G8: with Liberty excluded, Kailasa (107 ft) is drawn against Elizabeth Tower, and the axis "300" kept
+    """Review G8: with Liberty excluded, Kailasa (107 ft) was drawn against Elizabeth Tower, and the axis "300" kept
     its own box 6 px clear of the legend while its tick ran into "ELIZABETH TOWER". A figure and its tick (ruler
-    figures stand 14 px left of the tick, which runs 24 px past them) keep SCALE_TEXT_GAP from the landmark's words."""
+    figures stand 14 px left of the tick, which runs 24 px past them) keep SCALE_TEXT_GAP from the landmark's words.
+    rc85 comparators (Elizabeth Tower dropped): the 178 ft mausoleum with Liberty excluded, against the pyramid."""
     from src import graphics
     from tests.test_r4_graphics_2026_11_02 import _render
-    fact = {"value": 107, "unit": "ft", "dimension": "height", "subject": "Kailasa Temple", "approximate": True,
-            "excluded_references": ["R_LIBERTY"]}
+    fact = {"value": 178.0, "unit": "ft", "dimension": "height", "subject": "Mausoleum of Mohammed Adil Shah",
+            "approximate": False, "excluded_references": ["R_LIBERTY"]}
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4", 1080, 1920), fps=1)
     words = [p.box for n, p in st["plates"] if n.startswith(("ref_label", "ref_note", "ref_name"))]
-    assert words and any("ELIZABETH" in p.text for n, p in st["plates"] if n.startswith(("ref_", "ref")))
+    assert words and any("PYRAMID" in p.text for n, p in st["plates"] if n.startswith(("ref_", "ref")))
     for n, p in st["plates"]:
         if n.startswith("ruler"):
             reach = (p.box[0], p.box[1], p.box[2] + 24, p.box[3])

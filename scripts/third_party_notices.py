@@ -69,6 +69,11 @@ TAIL = """
   `fonts/license_evidence.json`.
 - spaCy English model in `data/nlp/en_core_web_sm`: MIT (Explosion), recorded in `data/nlp/manifest.json`.
 - Map data fetched into `tools/geo` (Natural Earth, public domain) and the other data sources: `docs/sources.md`.
+- The scale graphic's photo landmarks in `data/comparators/` (the Statue of Liberty; George Washington's carved head
+  on Mount Rushmore): U.S. National Park Service photos from NPGallery, public domain (17 U.S.C. 105); "Photo:
+  National Park Service (public domain)". Each one's source, licence fields and edits are in its `.rights.json`. The
+  Mount Rushmore carving was registered in 1941 (G 38930-38933) and not renewed in 1968-69 (public domain by
+  non-renewal; search record in `docs/reviews/rc85-comparators-2026-12-20/`). No NPS endorsement is implied.
 - The narrator's listening takes in `data/voice/listening/` were generated with the project's ElevenLabs account
   (paid plan) for the operator's review (QF-78).
 """

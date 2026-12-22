@@ -1,0 +1,129 @@
+{
+ "colossi_60ft_916": {
+  "rendered": false,
+  "error": "LayoutError: scale graphic declined: no sourced comparison reads at 60 ft (a landmark within 1/3x-3x, or the person up to 4x smaller; out of use: R_RUSHMORE_HEAD) (reference_facts.selected_reference)"
+ },
+ "colossi_60ft_169": {
+  "rendered": false,
+  "error": "LayoutError: scale graphic declined: no sourced comparison reads at 60 ft (a landmark within 1/3x-3x, or the person up to 4x smaller; out of use: R_RUSHMORE_HEAD) (reference_facts.selected_reference)"
+ },
+ "colossi_60ft_carousel": {
+  "rendered": false,
+  "error": "LayoutError: scale graphic declined: no sourced comparison reads at 60 ft (a landmark within 1/3x-3x, or the person up to 4x smaller; out of use: R_RUSHMORE_HEAD) (reference_facts.selected_reference)"
+ },
+ "kailasa_107ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale kailasa_107ft_916.mp4', 'omitted': 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP': under its figure: the figure is not clear; free side block: the figure is not clear; tick form: no wrap in 3 rows at 30 px; the landmark is named alone (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale kailasa_107ft_916.mp4', 'omitted': 'the derived figure about 3 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 3 times': the run's evidence does not sign it ('about 3 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "kailasa_107ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale kailasa_107ft_169.mp4', 'omitted': 'the derived figure about 3 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 3 times': the run's evidence does not sign it ('about 3 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "kailasa_107ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale kailasa_107ft_carousel.mp4', 'omitted': 'the derived figure about 3 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 3 times': the run's evidence does not sign it ('about 3 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "obelisk_138ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale obelisk_138ft_916.mp4', 'omitted': 'the axis figure 300', 'rule': \"an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES)\", 'reason': \"drawn without 'the axis figure 300': it would stand in the heading's band (rule: an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES))\", 'drawn': True}",
+   "{'surface': 'scale obelisk_138ft_916.mp4', 'omitted': 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP': under its figure: the figure is not clear; free side block: the figure is not clear; tick form: the figure is not clear (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale obelisk_138ft_916.mp4', 'omitted': 'the derived figure about 2 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 2 times': the run's evidence does not sign it ('about 2 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "obelisk_138ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale obelisk_138ft_169.mp4', 'omitted': 'the derived figure about 2 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 2 times': the run's evidence does not sign it ('about 2 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "obelisk_138ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale obelisk_138ft_carousel.mp4', 'omitted': 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP': under its figure: no wrap in 3 rows at 36 px; free side block: no wrap in 3 rows at 36 px; tick form: no wrap in 3 rows at 36 px; the landmark is named alone (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale obelisk_138ft_carousel.mp4', 'omitted': 'the derived figure about 2 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 2 times': the run's evidence does not sign it ('about 2 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "golgumbaz_178ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale golgumbaz_178ft_916.mp4', 'omitted': 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note STATUE OF LIBERTY, GROUND TO TORCH TIP': under its figure: the figure is not clear; free side block: the figure is not clear; tick form: the figure is not clear (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale golgumbaz_178ft_916.mp4', 'omitted': 'the axis figure 300', 'rule': \"an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES)\", 'reason': \"drawn without 'the axis figure 300': it would stand in the heading's band (rule: an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES))\", 'drawn': True}",
+   "{'surface': 'scale golgumbaz_178ft_916.mp4', 'omitted': 'the derived figure about 1.7 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.7 times': the run's evidence does not sign it ('about 1.7 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "golgumbaz_178ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale golgumbaz_178ft_169.mp4', 'omitted': 'the derived figure about 1.7 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.7 times': the run's evidence does not sign it ('about 1.7 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "golgumbaz_178ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale golgumbaz_178ft_carousel.mp4', 'omitted': 'the axis figure 200', 'rule': \"an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES)\", 'reason': \"drawn without 'the axis figure 200': it would stand on the row of the bar's figure (rule: an axis figure yields to a stated quantity, to another label and to the frame's margin, never the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES))\", 'drawn': True}",
+   "{'surface': 'scale golgumbaz_178ft_carousel.mp4', 'omitted': 'the derived figure about 1.7 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.7 times': the run's evidence does not sign it ('about 1.7 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "derinkuyu_280ft_916": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale derinkuyu_280ft_916.mp4', 'omitted': 'the derived figure ABOUT 25 FT', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure ABOUT 25 FT': the run's evidence does not sign it ('ABOUT 25 FT': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "derinkuyu_280ft_169": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale derinkuyu_280ft_169.mp4', 'omitted': 'the derived figure ABOUT 25 FT', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure ABOUT 25 FT': the run's evidence does not sign it ('ABOUT 25 FT': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "derinkuyu_280ft_carousel": {
+  "rendered": true,
+  "reference": "R_LIBERTY",
+  "omitted": [
+   "{'surface': 'scale derinkuyu_280ft_carousel.mp4', 'omitted': 'the derived figure ABOUT 25 FT', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure ABOUT 25 FT': the run's evidence does not sign it ('ABOUT 25 FT': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "pharos_330ft_916": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "{'surface': 'scale pharos_330ft_916.mp4', 'omitted': 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT': under its figure: no wrap in 3 rows at 30 px; free side block: the figure is not clear; tick form: no wrap in 3 rows at 30 px (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale pharos_330ft_916.mp4', 'omitted': 'the derived figure about 1.5 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.5 times': the run's evidence does not sign it ('about 1.5 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "pharos_330ft_169": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "{'surface': 'scale pharos_330ft_169.mp4', 'omitted': 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT': under its figure: the note is not clear; free side block: the note is not clear; tick form: no wrap in 3 rows at 30 px; the landmark is named alone (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale pharos_330ft_169.mp4', 'omitted': 'the derived figure about 1.5 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.5 times': the run's evidence does not sign it ('about 1.5 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ },
+ "pharos_330ft_carousel": {
+  "rendered": true,
+  "reference": "R_PYRAMID",
+  "omitted": [
+   "{'surface': 'scale pharos_330ft_carousel.mp4', 'omitted': 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT', 'rule': \"a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4)\", 'reason': \"drawn without 'the referent note GREAT PYRAMID, ORIGINAL HEIGHT': under its figure: the note is not clear; free side block: the note is not clear; tick form: no wrap in 3 rows at 36 px; the landmark is named alone (rule: a scale drawing's stated quantities and notes are drawn whole or recorded (lane A cycle 4))\", 'drawn': True}",
+   "{'surface': 'scale pharos_330ft_carousel.mp4', 'omitted': 'the derived figure about 1.5 times', 'rule': 'a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26)', 'reason': \"drawn without 'the derived figure about 1.5 times': the run's evidence does not sign it ('about 1.5 times': no evidence passed to the drawing) (rule: a derived figure is drawn only from signed operands labelled on the drawing, by difference, ratio or sum, hedged unless exact, with its derivation recorded (lander ruling 2026-11-26))\", 'drawn': True}"
+  ]
+ }
+}

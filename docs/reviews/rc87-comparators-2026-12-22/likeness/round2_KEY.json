@@ -1,0 +1,87 @@
+{
+ "crop_01.png": {
+  "truth": "decoy: person drawing",
+  "drawn_px": 900
+ },
+ "crop_02.png": {
+  "truth": "decoy: Great Pyramid drawing",
+  "drawn_px": 300
+ },
+ "crop_03.png": {
+  "truth": "decoy: production photo assets/01_commons.jpg",
+  "drawn_px": 333
+ },
+ "crop_04.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "smallest_carousel",
+  "drawn_px": 474
+ },
+ "crop_05.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "smallest_169",
+  "drawn_px": 309
+ },
+ "crop_06.png": {
+  "truth": "decoy: Mount Rushmore head cut-out (inactive)",
+  "drawn_px": 900
+ },
+ "crop_07.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "smallest_916",
+  "drawn_px": 289
+ },
+ "crop_08.png": {
+  "truth": "decoy: Mount Rushmore head cut-out (inactive)",
+  "drawn_px": 300
+ },
+ "crop_09.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "kailasa_carousel",
+  "drawn_px": 980
+ },
+ "crop_10.png": {
+  "truth": "decoy: Great Pyramid drawing",
+  "drawn_px": 900
+ },
+ "crop_11.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "mid_169",
+  "drawn_px": 377
+ },
+ "crop_12.png": {
+  "truth": "decoy: production photo assets/02_commons.jpg",
+  "drawn_px": 700
+ },
+ "crop_13.png": {
+  "truth": "decoy: production photo assets/02_commons.jpg",
+  "drawn_px": 225
+ },
+ "crop_14.png": {
+  "truth": "decoy: production photo assets/01_commons.jpg",
+  "drawn_px": 667
+ },
+ "crop_15.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "kailasa_169",
+  "drawn_px": 618
+ },
+ "crop_16.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "derinkuyu_916",
+  "drawn_px": 496
+ },
+ "crop_17.png": {
+  "truth": "decoy: person drawing",
+  "drawn_px": 300
+ },
+ "crop_18.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "mid_916",
+  "drawn_px": 353
+ },
+ "crop_19.png": {
+  "truth": "Statue of Liberty (render)",
+  "case": "kailasa_916",
+  "drawn_px": 627
+ }
+}

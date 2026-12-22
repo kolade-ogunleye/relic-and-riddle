@@ -54,4 +54,5 @@ def test_depth_wording_when_the_landmark_would_vanish() -> None:
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (1080, 1920)))
     assert graphics._silhouette(d, "Great Pyramid (original)", 540, 1000, 300, (180, 180, 180)) == pytest.approx(471)
-    assert graphics._silhouette_width("Statue of Liberty (total)") == 0.36
+    # rc85 comparators: the Statue of Liberty is its NPS photo cut-out, its width per px of height the cut-out's own
+    assert graphics._silhouette_width("Statue of Liberty (total)") == pytest.approx(0.36, abs=0.005)

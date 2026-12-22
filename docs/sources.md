@@ -131,9 +131,14 @@ https://ai.google.dev/gemini-api/docs/pricing
     run at INFO with its type and lag.
   - **No write calls exist.** The project makes no edit, upload, login or `wbedit*` call to any Wikimedia host (no
     POST at all): the exception covers reads only, and must not be extended to a write if one is ever added.
-- Scale-graphic references (src/graphics.py REFERENCES): Statue of Liberty 305 ft 1 in ground to torch
-  (U.S. National Park Service); Elizabeth Tower ("Big Ben") 96 m / 316 ft (UK Parliament); Great
-  Pyramid of Giza about 138.5 m / 454 ft today.
+- Scale-graphic references (data/reference_facts.json): Statue of Liberty 305 ft 1 in ground to torch
+  (U.S. National Park Service), drawn from an NPS public-domain photo cut-out
+  (data/comparators/statue_of_liberty.png and its .rights.json: NPGallery asset, licence verbatim, credit
+  "Photo: National Park Service (public domain)"); Great Pyramid original height 146.5 m (Egypt's Ministry of
+  Tourism and Antiquities); Mount Rushmore head 60 ft (NPS), drawn from an NPS public-domain photo cut-out of
+  Washington's head (data/comparators/mount_rushmore_washington.png and its .rights.json; the carving's 1941
+  registration was not renewed); U.S. adult man 5 ft 9 in (CDC).
+  Elizabeth Tower was dropped (rc85 comparators, 2026-12-20).
 
 ## Local model files (checked 2026-11-15, QF-136)
 The visual critic (src/visual_critic.py) adds no model: it reuses the pipeline's face model, and its text checks

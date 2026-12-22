@@ -16,7 +16,7 @@ from src.reference_facts import REFERENCE_FILE, references
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 BRAND = {brand.INK, brand.INK2, brand.BONE, brand.STONE, brand.STONE_LT, brand.GOLD, brand.GOLD_DIM}
 # Each reference's true width per unit of height, from its source's figures (see SILHOUETTE_WIDTH).
-TRUE_WIDTH = {"R_PYRAMID": 230.33 / 146.5, "R_ELIZABETH": 12.0 / 96.3}
+TRUE_WIDTH = {"R_PYRAMID": 230.33 / 146.5}
 
 
 def _drawn(label: str, h: int) -> tuple[np.ndarray, int, int]:
@@ -58,7 +58,9 @@ def test_pyramid_faces_rise_at_51_8_degrees_to_the_original_apex():
     assert ink[base - 598, size // 2 - 2: size // 2 + 3].any()                   # a sharp apex, not truncated
 
 
-@pytest.mark.parametrize("ref", references(), ids=lambda r: r["id"])
+# rc85 comparators: a photo landmark (its row names a cut-out) keeps the photo's own colours
+# (tests/test_rc85_comparators.py)
+@pytest.mark.parametrize("ref", [r for r in references() if not r.get("photo")], ids=lambda r: r["id"])
 def test_drawings_use_brand_colours_and_shade_one_side(ref):
     arr, _, _ = _drawn(ref["label"], 600)
     colours = {tuple(c) for c in np.unique(arr.reshape(-1, 3), axis=0)}

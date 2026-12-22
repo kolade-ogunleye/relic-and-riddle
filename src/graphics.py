@@ -311,15 +311,53 @@ BRAND_STAMP = ".brand.json"
 _POSTER_ONLY = None   # set below: a context variable; True draws every frame and keeps the poster, no clip encoded
 
 
+def landmark_files() -> list[Path]:
+    """What a scale graphic's landmark depends on besides the drawing code: the selection rule (reference_facts.py:
+    INACTIVE, the window), the reference file and every photo cut-out it names (rc87, review: a changed cut-out, or a
+    landmark switched off, left every cache key that holds a render of it unchanged)."""
+    from . import reference_facts
+    return [Path(reference_facts.__file__), REFERENCE_FILE,
+            *sorted({REFERENCE_FILE.parent / str(r["photo"]) for r in reference_facts.references() if r.get("photo")})]
+
+
+def record_poster(clip) -> Path | None:
+    """The poster beside a recorded graphic clip (its .jpg), given a lineage record that names the clip, so whatever
+    reads the poster (a carousel's diagram slide: credits.ledger_photo_credits) reaches the clip's ledger asset and
+    the credits its lineage declares (rc87 review R6: the Statue of Liberty cut-out's credit). None when there is
+    no poster."""
+    from .lineage import record_derived
+    poster = Path(clip).with_suffix(".jpg")
+    if not poster.is_file():
+        return None
+    record_derived(poster, [clip], "poster_frame")
+    return poster
+
+
+def landmark_credit(fact: dict[str, Any]) -> tuple[list[Path], list[dict[str, Any]]]:
+    """([the photo cut-out], [its credit record]) of the landmark the scale `fact` draws, or ([], []) for a drawn one:
+    the photo is a source the graphic is made from, credited as its rights record (<photo>.rights.json
+    "credit_record") says, like any photo of the run (rc87, review: the NPS photos reached no credit, no ledger)."""
+    import json
+    ref = selected_reference(fact)
+    if not ref or not ref.get("photo"):
+        return [], []
+    photo = (REFERENCE_FILE.parent / str(ref["photo"])).resolve()
+    rights = json.loads(photo.with_name(photo.name + ".rights.json").read_text(encoding="utf-8"))
+    return [photo], [{**rights["credit_record"], "path": str(photo), "file": str(photo)}]
+
+
 @lru_cache(maxsize=1)
 def drawing_code() -> str:
-    """A hash of the code a graphic's pixels depend on (this module, the brand, its system, the type engine)."""
+    """A hash of what a graphic's pixels depend on: the code (this module, the brand, its system, the type engine)
+    and the landmark data (landmark_files: the reference file and its photo cut-outs)."""
     import hashlib
     here = Path(__file__).parent
     h = hashlib.sha256()
     for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py"):
         f = here / name
         h.update(name.encode("ascii") + (f.read_bytes() if f.is_file() else b""))
+    for f in landmark_files():
+        h.update(f.name.encode("utf-8") + (f.read_bytes() if f.is_file() else b""))
     return h.hexdigest()
 
 
@@ -10854,20 +10892,68 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         _FEED_PX.reset(feed)
 
 
-# Each landmark's width per px of its height, from its sourced proportions (reference_facts.json heights):
-# the Statue of Liberty's Fort Wood star wall (about 110 ft across) against 305 ft; Elizabeth Tower's 12 m square
-# shaft with its clock stage and corner pinnacles against 96.3 m; the Great Pyramid's 230.3 m base against its
-# original 146.5 m (faces at 51.8 degrees); an adult man's arms-at-side width, about 0.27 of his height.
-# Freeze cycle 3 (lane A, stress item 1: a 60 ft subject, Memnon, had no landmark in 1/3x-3x and the scale returned
-# None): Washington's carved head on Mount Rushmore, 60 ft (NPS), fills the 17-102 ft gap between the person and the
-# Statue of Liberty; its width is the face and the wig's rolls against the head's height.
-SILHOUETTE_WIDTH = {"liberty": 0.36, "elizabeth": 0.15, "pyramid": 1.57, "person": 0.256, "rushmore": 0.70}
+# Each drawn landmark's width per px of its height, from its sourced proportions (reference_facts.json heights):
+# the Great Pyramid's 230.3 m base against its original 146.5 m (faces at 51.8 degrees); an adult man's arms-at-side
+# width, about 0.27 of his height.
+# A photo landmark (rc85 comparators plan: a reference row with a "photo": the Statue of Liberty, and Washington's
+# carved head on Mount Rushmore, 60 ft, which fills the 17-102 ft gap between the person and the Statue of Liberty)
+# takes its width from its cut-out (landmark_photo), never from this table.
+SILHOUETTE_WIDTH = {"pyramid": 1.57, "person": 0.256}
 
 
 def _landmark_kind(label: str) -> str:
     low = label.lower()
-    return ("liberty" if "liberty" in low else "elizabeth" if ("elizabeth" in low or "big ben" in low) else
-            "pyramid" if "pyramid" in low else "rushmore" if "rushmore" in low else "person")
+    return ("liberty" if "liberty" in low else "pyramid" if "pyramid" in low else
+            "rushmore" if "rushmore" in low else "person")
+
+
+# rc85 comparators plan (operator-approved 2026-12-19/20): a landmark is drawn as a realistic photo cut-out where one
+# is legally safe. Its reference row names the cut-out ("photo", a path beside the reference file: an RGBA PNG cropped
+# to the object, its last row the ground and its first the landmark's top, so its height is the reference's sourced
+# height) beside its provenance (<photo>.rights.json: source, licence verbatim, credit). The photo is pasted at the
+# drawing's scale on the brand ground; a mask or a test colour (landmark_mask's white, a test's grey) fills its outline
+# in that one colour, as a drawing's tones do.
+_PHOTO_CACHE: dict[str, Image.Image] = {}
+
+
+def landmark_photo(label: str) -> Image.Image | None:
+    """The RGBA cut-out of the reference labelled `label`, or None for a drawn landmark. A named cut-out that is
+    missing is an error (the asset ships with the code)."""
+    from .reference_facts import REFERENCE_FILE, reference_by_label
+    rel = str((reference_by_label(label) or {}).get("photo") or "")
+    if not rel:
+        return None
+    path = REFERENCE_FILE.parent / rel
+    stat = path.stat()
+    key = f"{rel}:{stat.st_mtime_ns}:{stat.st_size}"     # a cut-out replaced in place is read again
+    if key not in _PHOTO_CACHE:
+        with Image.open(path) as src:
+            _PHOTO_CACHE[key] = src.convert("RGBA")
+    return _PHOTO_CACHE[key]
+
+
+def _draw_canvas(d) -> Image.Image | None:
+    """The image a Draw paints on (raster.Draw's im, PIL's ImageDraw's _image)."""
+    im = getattr(d, "im", None)
+    return im if isinstance(im, Image.Image) else getattr(d, "_image", None)
+
+
+def _paste_photo(d, photo: Image.Image, cx: float, base_y: float, h: float, colour) -> float:
+    """`photo` `h` px tall, centred on cx, standing on base_y; its width in px. The brand colour (STONE_LT, the
+    drawing's own tone) pastes the photo; any other colour fills its outline in that colour (a mask, a test)."""
+    w = h * photo.width / photo.height
+    target = _draw_canvas(d)
+    size = (max(1, round(w)), max(1, round(h)))
+    if target is None or size[1] < 2:
+        return w
+    scaled = photo.resize(size, Image.LANCZOS)
+    at = (round(cx - size[0] / 2), round(base_y - size[1]))
+    alpha = scaled.getchannel("A")
+    if tuple(colour) == tuple(brand.STONE_LT):
+        target.paste(scaled.convert(target.mode) if target.mode != "RGBA" else scaled, at, alpha)
+    else:
+        target.paste(Image.new(target.mode, size, tuple(colour)[:len(target.getbands())]), at, alpha)
+    return w
 
 
 # Landmark prototype (claude/freeze-landmark-proto): one flat-vector style for the landmarks and the subject. Four
@@ -11009,77 +11095,6 @@ class _LandmarkPen:
             self.d.line([self.pt(x, y) for x, y in pts], fill=fill or self.ink, width=width or self.lw)
 
 
-def _draw_liberty(p: _LandmarkPen) -> None:
-    """The Statue of Liberty in the prototype's four tones, in path units (1000 = 305 ft, ground to torch tip).
-    References (NPS, "Statue Statistics", nps.gov/stli/learn/historyculture/statue-statistics.htm): ground to torch
-    305 ft 1 in; foundation (Fort Wood level) 65 ft -> 213; granite pedestal 89 ft -> top at 154 ft = 505; heel to top
-    of head 111 ft 1 in -> head top at about 870; right arm 42 ft long, 12 ft at its thickest (-> 39 units, drawn 26
-    at the forearm); tablet 23 ft 7 in x 13 ft 7 in (-> 77 x 45 units, drawn edge-on and tilted). Widths of the star
-    wall, foundation steps and pedestal courses are read from the NPS elevation drawings (approximate, not a cited
-    figure) and kept to SILHOUETTE_WIDTH's 0.36 overall (the star wall's points). Facing us: her raised right arm on
-    our left, the tablet on our right; lit from the upper left, every mass shaded on its right."""
-    lt, sh, dk = p.light, p.shade, p.dark
-    # Fort Wood's star wall: bastion points facing us, lit and shaded facets alternating, its lit left edge.
-    p.path("M-180 0 H180 L170 45 H-170 Z", lt)
-    for x0 in (-120, 0, 120):
-        p.path(f"M{x0} 0 H{x0 + 60} L{x0 + 56} 45 H{x0 + 4} Z", sh)
-    p.edge(-180, 0, -170, 45)
-    # The foundation: a stepped, truncated pyramid of concrete; each step's left edge lit.
-    for y0, y1, a, b in ((45, 105, 148, 138), (105, 160, 128, 118), (160, 213, 110, 102)):
-        p.path(f"M{-a} {y0} H{a} L{b} {y1} H{-b} Z", lt)
-        p.path(f"M{a * 0.55:.1f} {y0} H{a} L{b} {y1} H{b * 0.55:.1f} Z", sh)
-        p.edge(-a, y0, -b, y1)
-        p.band(-a, a, y0)                                                       # its joint, at feed width
-    # The granite pedestal: base course, dado and its door, cornice, the loggia, top cornice, parapet.
-    for x, y0, y1, s in ((98, 213, 250, 56), (84, 250, 365, 45), (93, 365, 380, 52), (79, 380, 452, 42),
-                         (90, 452, 470, 50), (74, 470, 505, 40)):
-        p.path(f"M{-x} {y0} H{x} V{y1} H{-x} Z", lt)
-        p.path(f"M{s} {y0} H{x} V{y1} H{s} Z", sh)
-        p.edge(-x, y0, -x, y1)
-    for x, y in ((84, 365), (79, 452)):                                         # the cornices' shadows
-        p.band(-x, x, y)
-    if p.fine(30):
-        p.path("M-16 262 H16 V332 Q0 346 -16 332 Z", dk)                       # the door, arched
-    if p.fine(20):
-        for x in (-50, -8, 34):                                                 # the loggia's three openings
-            p.path(f"M{x - 11} 392 H{x + 11} V432 Q{x} 446 {x - 11} 432 Z", dk)
-    # The figure on its plinth: the robe, falling in curves to a flared hem, its right side in shade.
-    p.path("M-46 505 H46 V517 H-46 Z", lt)
-    p.path("M-64 516 H62 Q55 610 50 690 Q46 760 38 788 L20 800 H-20 L-42 786 Q-47 700 -54 610 Z", lt)
-    p.path("M16 516 H62 Q55 610 50 690 Q46 760 38 788 L24 795 Q30 700 24 610 Z", sh)
-    p.edge(-64, 516, -54, 610)
-    p.edge(-54, 610, -48, 700)
-    p.edge(-48, 700, -42, 786)
-    if p.fine(16):
-        p.path("M-46 516 H-30 L-38 632 Z", sh)                                   # two deep folds at the hem
-        p.path("M-14 516 H2 L-8 604 Z", sh)
-    p.path("M-48 636 L-46 664 L40 780 L38 750 Z", sh)                           # the stola across her body
-    # The tablet, held against her left side, tilted out: its lit face and shaded edge; her forearm across it.
-    p.path("M28 655 L56 650 L80 748 L54 756 Z", lt)
-    p.path("M56 650 L66 652 L88 746 L80 748 Z", sh)
-    p.path("M16 722 L60 700 L66 717 L24 740 Z", lt)
-    # Neck, head (its right side in shade) and the crown's seven rays.
-    p.path("M-11 794 H11 V816 H-11 Z", lt)
-    p.path("M0 808 Q22 808 20 838 Q18 868 0 868 Q-20 868 -20 838 Q-22 808 0 808 Z", lt)
-    p.path("M6 809 Q22 810 20 838 Q18 866 4 868 Q14 838 6 809 Z", sh)
-    p.path("M-24 848 H24 V860 H-24 Z", lt)
-    for k in range(7):
-        a = math.radians(-72 + k * 24)
-        bx, by = 18 * math.sin(a), 855 + 6 * math.cos(a)
-        tx, ty = bx + 40 * math.sin(a), by + 40 * math.cos(a)
-        nx, ny = 7 * math.cos(a), -7 * math.sin(a)
-        p.path(f"M{bx - nx:.1f} {by - ny:.1f} L{bx + nx:.1f} {by + ny:.1f} L{tx:.1f} {ty:.1f} Z",
-               sh if k > 3 else lt)
-    # The raised right arm (its right side in shade), the sleeve falling from it, the torch and its lit flame.
-    p.path("M-44 774 L-18 790 L-46 932 L-72 928 Z", lt)
-    p.path("M-28 784 L-18 790 L-46 932 L-56 930 Z", sh)
-    p.path("M-44 776 Q-68 822 -72 864 L-62 892 Q-58 850 -46 828 Z", sh)
-    p.path("M-64 928 H-52 L-56 956 H-68 Z", sh)
-    p.path("M-88 956 H-38 L-44 970 H-82 Z", lt)
-    p.path("M-55 956 H-38 L-44 970 H-58 Z", sh)
-    p.path("M-78 970 H-48 Q-44 986 -56 1000 Q-60 990 -66 994 Q-80 986 -78 970 Z", p.rim)
-
-
 def _draw_pyramid(p: _LandmarkPen) -> None:
     """The Great Pyramid in the prototype's tones, seen a little off its axis. References: Petrie's survey (The
     Pyramids and Temples of Gizeh, 1883) as reported by Lehner (The Complete Pyramids, 1997): base side 230.33 m,
@@ -11098,61 +11113,6 @@ def _draw_pyramid(p: _LandmarkPen) -> None:
     cap = 40
     if p.fine(cap * 1.4):
         p.path(f"M{-half * cap / 1000:.1f} {1000 - cap} H{split * cap / 1000:.1f} L0 1000 Z", p.rim)
-
-
-def _draw_elizabeth(p: _LandmarkPen) -> None:
-    """Parliament's 96.3 m: a 12 m square shaft of Perpendicular panelling, the clock stage (dials 7 m across,
-    their centres about 55 m up), the belfry's arcade, the iron roof and lantern, the spire and its finial."""
-    p.rect(-0.066, 0.0, 0.066, 0.03)
-    p.rect(-0.0623, 0.03, 0.0623, 0.53)
-    p.rect(0.03, 0.03, 0.0623, 0.53, p.shade)
-    # freeze cycle 3 (lane A, the earlier ruling: Elizabeth Tower in the landmark prototype's four tones): a RIM
-    # inside the lit left arris of the shaft, the clock stage and the belfry (rim_u, the feed-width band)
-    r = p.rim_u / FEED_PATH_UNITS
-    rims = p.rim_u <= LANDMARK_BAND_MAX_U
-    if rims:
-        p.rect(-0.0623, 0.03, -0.0623 + r, 0.53, p.rim)
-    if p.detail:
-        for x in (-0.045, -0.015, 0.015, 0.045):                         # the shaft's vertical panels
-            p.line([(x, 0.05), (x, 0.52)], p.gold)
-        for k in range(1, 5):                                            # its string courses
-            yy = 0.03 + k * 0.1
-            p.line([(-0.0623, yy), (0.0623, yy)], p.ink)
-        for x in (-0.03, 0.0, 0.03):                                     # lancet windows in the upper stages
-            for y0 in (0.36, 0.42, 0.475):
-                p.rect(x - 0.005, y0, x + 0.005, y0 + 0.035, p.ink)
-    # The clock stage, a little wider, with its dial, gable and corner pinnacles.
-    p.rect(-0.069, 0.53, 0.069, 0.618)
-    p.rect(0.034, 0.53, 0.069, 0.618, p.shade)
-    if rims:
-        p.rect(-0.069, 0.53, -0.069 + r, 0.618, p.rim)
-    p.ellipse(0.0, 0.571, 0.036, 0.036, fill=(*brand.BONE, 255), outline=p.ink, width=max(1, p.lw))
-    if p.detail:
-        p.line([(0.0, 0.571), (0.0, 0.597)], width=max(1, p.lw))
-        p.line([(0.0, 0.571), (0.018, 0.56)], width=max(1, p.lw))
-    p.poly([(-0.05, 0.618), (0.05, 0.618), (0.0, 0.652)])
-    for s in (-1, 1):
-        p.poly([(s * 0.069, 0.618), (s * 0.057, 0.618), (s * 0.063, 0.668)])
-    # The belfry and its arcade.
-    p.rect(-0.058, 0.618, 0.058, 0.70)
-    p.rect(0.03, 0.618, 0.058, 0.70, p.shade)
-    if rims:
-        p.rect(-0.058, 0.618, -0.058 + r, 0.70, p.rim)
-    p.poly([(-0.05, 0.618), (0.05, 0.618), (0.0, 0.652)])
-    for x in (-0.03, 0.0, 0.03):
-        p.poly([(x - 0.009, 0.632), (x + 0.009, 0.632), (x + 0.009, 0.676), (x, 0.688), (x - 0.009, 0.676)], p.ink)
-    p.rect(-0.066, 0.70, 0.066, 0.714)
-    for s in (-1, 1):
-        p.poly([(s * 0.074, 0.714), (s * 0.058, 0.714), (s * 0.066, 0.78)])
-    # The iron roof, lantern, spire and finial.
-    p.poly([(-0.056, 0.714), (0.056, 0.714), (0.031, 0.84), (-0.031, 0.84)])
-    p.poly([(0.018, 0.714), (0.056, 0.714), (0.031, 0.84), (0.01, 0.84)], p.shade)
-    p.rect(-0.025, 0.84, 0.025, 0.882)
-    if p.detail:
-        p.rect(-0.012, 0.848, 0.012, 0.874, p.ink)
-    p.poly([(-0.021, 0.882), (0.021, 0.882), (0.0, 0.985)])
-    p.poly([(0.006, 0.882), (0.021, 0.882), (0.0, 0.985)], p.shade)
-    p.rect(-0.003, 0.975, 0.003, 1.0)
 
 
 def _draw_person(p: _LandmarkPen) -> None:
@@ -11185,49 +11145,19 @@ def _draw_person(p: _LandmarkPen) -> None:
                 (-0.126 + r, 0.6), (-0.128 + r, 0.74), (-0.122 + r, 0.81)], p.rim)
 
 
-def _draw_rushmore(p: _LandmarkPen) -> None:
-    """George Washington's carved head on Mount Rushmore in the prototype's four tones, path units (1000 = 60 ft,
-    chin to crown). Reference (NPS, "How Big Are The Heads?", nps.gov/moru/learn/kidsyouth/how-big-are-the-heads.htm):
-    the head 60 ft, the nose 21 ft (-> 350 units), the mouth 18 ft wide (-> 300), the eyes 11 ft wide (-> 183). The
-    face's breadth and the wig's side rolls are read from the carving's photographs (approximate, not a cited
-    figure), kept to SILHOUETTE_WIDTH's 0.70. Frontal, lit from the upper left: the right cheek, the nose's right
-    side and the right roll in shade, a RIM inside the lit left contour, the eyes and mouth in the dark ink."""
-    lt, sh, dk = p.light, p.shade, p.dark
-    # the wig's side rolls behind the face (Washington's 18th-century queue), the right one in shade
-    p.path("M-300 430 Q-372 560 -340 760 Q-300 800 -270 740 Q-300 600 -270 470 Z", lt)
-    p.path("M300 430 Q372 560 340 760 Q300 800 270 740 Q300 600 270 470 Z", sh)
-    # the face mass: chin, jaw, cheeks and the crown
-    p.path("M-150 0 H150 Q280 80 315 380 Q335 700 200 900 Q100 1000 0 1000 Q-100 1000 -200 900 Q-335 700 -315 380 "
-           "Q-280 80 -150 0 Z", lt)
-    p.path("M70 0 H150 Q280 80 315 380 Q335 700 200 900 Q150 950 90 975 Q240 700 210 380 Q180 110 70 0 Z", sh)
-    # the hair swept back from the brow over the crown (a cap in shade, its lit left part a step lighter: the rim)
-    p.path("M-318 640 Q-330 900 -150 975 Q0 1010 150 975 Q330 900 318 640 Q280 800 150 830 Q0 850 -150 830 "
-           "Q-280 800 -318 640 Z", sh)
-    p.path("M-318 640 Q-330 900 -150 975 Q-100 990 -60 995 Q-250 930 -280 760 Z", p.rim)
-    p.band(-230, 230, 650)                                                   # the brow's shadow
-    if p.fine(30):                                                            # the eyes, 11 ft across
-        p.path("M-185 580 Q-95 625 -5 580 Q-95 548 -185 580 Z", dk)
-        p.path("M5 580 Q95 625 185 580 Q95 548 5 580 Z", dk)
-    p.path("M0 640 L62 318 Q30 296 0 300 Z", sh)                             # the nose's shaded side, 21 ft
-    if p.fine(14):
-        p.path("M-58 314 Q-40 296 -18 304 Q-38 318 -58 314 Z", dk)            # the nostrils
-        p.path("M58 314 Q40 296 18 304 Q38 318 58 314 Z", dk)
-    if p.fine(15):
-        p.path("M-150 200 Q0 175 150 200 Q0 222 -150 200 Z", dk)              # the mouth, 18 ft wide
-
-
-_LANDMARK_DRAWINGS = {"liberty": _draw_liberty, "elizabeth": _draw_elizabeth, "pyramid": _draw_pyramid,
-                      "person": _draw_person, "rushmore": _draw_rushmore}
+_LANDMARK_DRAWINGS = {"pyramid": _draw_pyramid, "person": _draw_person}
 
 
 def _silhouette(d: ImageDraw.ImageDraw, label: str, cx: float, base_y: float, h: float, colour,
                 min_px: float | None = None) -> float:
-    """The reference landmark as a flat illustration (2026-11-02 rebuild: the old outlines read as a lamp post, a
-    chimney and a wedge), `h` px tall standing on `base_y`, in one fill with a shaded side and INK / GOLD_DIM
-    detail lines: the Statue of Liberty (star wall, stepped foundation, pedestal, robed figure, crown, tablet and
-    raised torch), Elizabeth Tower (panelled shaft, clock, belfry, roof, spire), the Great Pyramid (lit and shaded
-    faces, original apex), else an adult standing. Its height is the landmark's true height on the scale and its
-    width _silhouette_width(label) * h; returns that width."""
+    """The reference landmark, `h` px tall standing on `base_y`: its photo cut-out where its reference names one
+    (landmark_photo: the Statue of Liberty), else a flat illustration (2026-11-02 rebuild) in one fill with a shaded
+    side and INK / GOLD_DIM detail lines: the Great Pyramid (lit and shaded faces, original apex), else an adult
+    standing. Its height is the landmark's true height on the scale and its width _silhouette_width(label) * h;
+    returns that width."""
+    photo = landmark_photo(label)
+    if photo is not None:
+        return _paste_photo(d, photo, cx, base_y, h, colour)
     kind = _landmark_kind(label)
     if h >= 2:
         _LANDMARK_DRAWINGS[kind](_LandmarkPen(d, cx, base_y, h, colour, min_px))
@@ -11238,18 +11168,35 @@ def _silhouette(d: ImageDraw.ImageDraw, label: str, cx: float, base_y: float, h:
 
 
 # The landmark's half-width at its top, per px of its height: where its figure's tick starts (beside the top, off the
-# drawing). 0.05 fits the spires, torch and apex; freeze lane A cycle 3: the Rushmore head is round to its crown, so a
-# 0.05 tick began inside the head and its figure and note found no clear place (refused, "CARVED HEAD HEIGHT").
-CROWN_REACH = {"rushmore": 0.24}
+# drawing). 0.05 fits a drawing's apex; a photo cut-out's is measured (crown_reach: freeze lane A cycle 3 found a round
+# crown's 0.05 tick began inside the head and its figure and note found no clear place).
+CROWN_REACH_DRAWN = 0.05
+# A photo cut-out's tick is a hairline on its top rows: it starts beyond the widest opaque pixel of the top
+# PHOTO_CROWN_BAND of the cut-out's height (the rows the hairline covers). The figure and note beside it keep off the
+# photo by its landmark_mask, not by this reach: measured over the top 3 % (the hand under the Statue of Liberty's
+# flame), the reach pushed the free-side note past the 9:16 ruler and the board's Aswan obelisk lost its note.
+PHOTO_CROWN_BAND = 0.005
+PHOTO_CROWN_AIR = 0.0     # per px of its height: the tick's start clear of that band
 
 
 def crown_reach(label: str) -> float:
-    """How far right or left of the landmark's centre line its figure's tick starts, per px of its height."""
-    return CROWN_REACH.get(_landmark_kind(label), 0.05)
+    """How far right or left of the landmark's centre line its figure's tick starts, per px of its height: for a photo
+    cut-out, beyond its widest opaque pixel in its top PHOTO_CROWN_BAND (a torch held off the centre line)."""
+    photo = landmark_photo(label)
+    if photo is None:
+        return CROWN_REACH_DRAWN
+    import numpy as np
+    band = np.asarray(photo.getchannel("A"))[:max(1, round(photo.height * PHOTO_CROWN_BAND))] > 127
+    xs = np.nonzero(band.any(axis=0))[0]
+    half = max(abs(xs.min() + 0.5 - photo.width / 2), abs(xs.max() + 0.5 - photo.width / 2)) if xs.size else 0.0
+    return half / photo.height + PHOTO_CROWN_AIR
 
 
 def _silhouette_width(label: str) -> float:
     """A landmark silhouette's width per px of its height (as _silhouette draws it)."""
+    photo = landmark_photo(label)
+    if photo is not None:
+        return photo.width / photo.height
     return SILHOUETTE_WIDTH[_landmark_kind(label)]
 
 
@@ -16901,7 +16848,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             # the photo's grade (QF-86): its code and the master's curve
             source_files += [Path(__file__).with_name("photo_grade.py"), Path(__file__).with_name("video_composer.py")]
         if name == "scale":
-            source_files.append(REFERENCE_FILE)
+            source_files += landmark_files()
         if name in ("map", "route"):
             source_files += [p for p in (geo.COUNTRIES_FILE, geo.RELIEF_FILE) if p.is_file()]
         from .encoding import delivery_video_encoder
@@ -16935,8 +16882,9 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             if result and name in original_builders:
                 from .lineage import record_graphic
                 media = [photo] if name in PHOTO_BUILDERS and photo else []
+                landmark, credits = landmark_credit(payload["scale_fact"]) if name == "scale" else ([], [])
                 record_graphic(result, Path(__file__), {"payload": payload, "builder": name,
-                               "width": width, "height": height}, media,
+                               "width": width, "height": height}, media + landmark, credits,
                                dependencies=[REFERENCE_FILE] if name == "scale" else [])
             if result and name in ("map", "route"):
                 from .lineage import record_graphic
@@ -16951,8 +16899,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             if result and sidecar(result).is_file():
                 import json
                 declaration = json.loads(sidecar(result).read_text(encoding="utf-8"))
+                poster = record_poster(result)
                 checkpoint.complete("graphic", inputs, [result, Path(result).with_suffix(".jpg"),
-                                    sidecar(result), Path(declaration["sources"][0]["path"])])
+                                    sidecar(result), Path(declaration["sources"][0]["path"]),
+                                    *([sidecar(poster)] if poster else [])])
             return result
         except LayoutError as e:   # QF-23: refused rather than drawn with its copy cut; held for the review card
             if retime is not None:   # F2: the faster draw refused; its x1 clip ships (retime_for_beats records it)

@@ -331,7 +331,7 @@ def withdrawal_note(run_dir: Path | str) -> str:
 # same graphic") and the run stayed blocked. A finding on the scale graphic that names the landmark it draws now
 # excludes that landmark for the run (reference_facts.EXCLUDED in the payload's scale_fact, which every reader of the
 # fact's reference honours) and the graphic is drawn again with the next landmark that fits, or the person.
-LANDMARK_WORDS = {"liberty": ("statue of liberty", "liberty"), "elizabeth": ("elizabeth tower", "big ben"),
+LANDMARK_WORDS = {"liberty": ("statue of liberty", "liberty"),
                   "pyramid": ("great pyramid", "pyramid"), "rushmore": ("mount rushmore", "rushmore", "washington"),
                   "person": ("person", "man", "human", "adult", "figure of a")}
 # Review F4: a finding acts only where it says the drawing reads as something else or carries the wrong label, never

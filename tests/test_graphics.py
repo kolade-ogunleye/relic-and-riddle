@@ -41,7 +41,8 @@ def test_year_text_and_reference_choice():
     assert graphics.pick_reference(280)[0] == "Statue of Liberty (total)"
     # changed pin, r4 fixes C lander D1/D2 (2026-12-19): the Rushmore head is out of use (it fails the likeness gate);
     # 18-23 ft compares with the person (up to 4x smaller, 112 px on the 9:16 frame), never the 305 ft statue at
-    # 1/15; 24 ft has no comparison until the comparator plan
+    # 1/15; 24 ft has no comparison until the comparator plan (rc87: the Rushmore photo cut-out stays inactive, it did
+    # not pass the blind likeness gate)
     assert graphics.pick_reference(20)[0] == "U.S. adult man (2021-23 mean)"
     assert graphics.pick_reference(18)[0] == "U.S. adult man (2021-23 mean)"
     assert graphics.pick_reference(24) is None

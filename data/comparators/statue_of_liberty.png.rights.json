@@ -1,0 +1,69 @@
+{
+  "path": "data/comparators/statue_of_liberty.png",
+  "sha256": "942eefcbf914bb4f7677daa7a2cbb0c25365a30e21adabfaba813e92fc7261e7",
+  "kind": "photo cut-out (scale graphic landmark R_LIBERTY)",
+  "source": {
+    "archive": "NPGallery (National Park Service)",
+    "asset_id": "3454fd91-1dd8-b71b-0b21-a93398840c35",
+    "title": "The Statue of Liberty on Liberty Island",
+    "page_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+    "download_url": "https://npgallery.nps.gov/GetAsset/3454fd91-1dd8-b71b-0b21-a93398840c35/original.jpg",
+    "original_file_name": "3457A073-1DD8-B71B-0BEB2FF4DD540CD5.jpg",
+    "original_size": [
+      4211,
+      2749
+    ],
+    "original_sha256": "5fb4fda60256b7921826182a31f9929479926dbe7b946e0a3dcc66752fb2b8b3",
+    "photo_credit_field": "NPS Photo",
+    "retrieved_at": "2026-12-20T17:10:43Z"
+  },
+  "licence": "Public domain",
+  "licence_verbatim": {
+    "Constraints Information": "Public domain:Full Granting Rights",
+    "Copyright": "Permission must be secured from the individual copyright owners to reproduce any copyrighted materials contained within this website. Digital assets without any copyright restrictions are public domain."
+  },
+  "licence_basis": "A work of the U.S. Government (17 U.S.C. 105: NPS photo, constraint field re-checked at download). The sculpture (Bartholdi, dedicated 1886) is in the public domain.",
+  "credit": "Photo: National Park Service (public domain)",
+  "attribution_required": false,
+  "commercial_use": true,
+  "nps_arrowhead_in_frame": false,
+  "endorsement": "No NPS or Department of the Interior endorsement is stated or implied; no NPS insignia is shown.",
+  "people": "Visitors on Fort Wood's walls are a few px at any drawn size; none is identifiable.",
+  "edits": {
+    "method": "salient-object mask by BiRefNet general lite (MIT; the rembg ONNX export, run locally), eroded 1 px; alpha under 24 cleared",
+    "crop_box": [
+      1716,
+      517,
+      2284,
+      2092
+    ],
+    "ground_row": 2092,
+    "fort_wall_band": "below row 1862 (the foundation's lower step and Fort Wood's walls) kept only within x 1716-2284, centred on the pedestal (x 2000) and 0.36 of the height across, the width the drawn statue kept: the star wall's full spread is not drawn",
+    "colour": "unchanged",
+    "rematte": "rc87 (2026-12-21): re-matted from the cut-out's own pixels (the photo's colour is kept under transparent pixels): the sky's colour per row, a colour key, edge opacity from the object's colour beside each edge pixel, the sky unmixed from part-opaque pixels; the crown's rays and the sky between the raised arm and the head recovered; below row 1360 of the crop (the foundation's lower step and Fort Wood's wall, which run on past the crop) the photo kept and faded out over 48 px at the crop's sides in place of the cut rectangle; solid specks under 12 px (lit grains of sky) removed (docs/reviews/rc87-comparators-2026-12-22/scripts/matte.py; sky fringe 15,495 -> 81 px)"
+  },
+  "measured_height": {
+    "reference_feet": 305.0833,
+    "rows": 1575,
+    "statue_fraction": 0.5346,
+    "nps_statue_fraction": 0.4952
+  },
+  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md",
+  "credit_record": {
+    "artist": "National Park Service",
+    "title": "The Statue of Liberty on Liberty Island",
+    "license": "Public domain",
+    "license_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+    "source_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+    "attribution_required": true,
+    "attribution_basis": "Public domain asks no credit; NPGallery's photo credit field reads \"NPS Photo\", so the photo is credited as the source asks, like any photo a source asks a credit for (credits.asset_attribution).",
+    "license_verified_at": "2026-12-20T17:10:43Z",
+    "worldwide_basis": {
+      "kind": "us-federal-work",
+      "evidence": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+      "checked_at": "2026-12-20T17:10:43Z",
+      "third_party": false,
+      "scope": "US federal work, 17 U.S.C. 105: an NPS photo (NPGallery constraint \"Public domain:Full Granting Rights\", credit field \"NPS Photo\")"
+    }
+  }
+}

@@ -269,11 +269,26 @@ def fact_review_problem(payload):
     return ""
 
 
+# An edit's record (main._verify_final_copy, rc87): its summaries say the unchanged copy keeps the review of the copy
+# before the edit, and a checker that had nothing new to judge is named as not run.
+EDIT_KEPT = "the unchanged copy keeps its review"
+NO_CHECKER = "no checker ran"
+
+
 def fact_review_shown(payload):
-    """The release gate's "facts" detail when it passes: the checkers that ran, never the person's review."""
+    """The release gate's "facts" detail when it passes: the checkers that ran, never the person's review; an edit's
+    pass says it judged the edit, the rest keeping the review of the copy before it (review of rc87, D2)."""
     rec = (payload.get("fact_review") or {}).get("check") or {}
-    return ("Automated fact check passed on this copy and is signed: trace check ("
-            f"{rec.get('trace', {}).get('model')}) and evidence check ({rec.get('evidence', {}).get('model')}).")
+    trace, evidence = rec.get("trace") or {}, rec.get("evidence") or {}
+    if EDIT_KEPT not in str(trace.get("summary") or ""):
+        return ("Automated fact check passed on this copy and is signed: trace check ("
+                f"{trace.get('model')}) and evidence check ({evidence.get('model')}).")
+    if str(trace.get("model") or "").startswith(NO_CHECKER):
+        return ("Automated fact check passed and is signed: this copy is an edit that wrote no new sentence, so no "
+                "checker ran; it keeps the review of the copy before it.")
+    return ("Automated fact check passed and is signed: this copy is an edit; trace check "
+            f"({trace.get('model')}) and evidence check ({evidence.get('model')}) judged the sentences it changed, "
+            "added or gave new context, and the rest keeps the review of the copy before it.")
 
 
 def human_review_record(topic_id, reviewer, reviewed_at, script_sha256):

@@ -30,13 +30,14 @@ Branch `claude/rc87-edittext`, base `v1.0.0-rc86` (0c5bb150).
 
 | File | What |
 |---|---|
-| `src/trace_check.py` | `edit_scope(approved, payload)`: the (surface, sentence) pairs an edit changed or added, matched by normalised text on the same surface. A headline (title, YouTube title, cover) is one unit. Removed or moved text gives `[]`; a change outside Edit text's surfaces gives `None` (full check). `check()`/`evidence_check()` take `only=`: they judge those sentences, give the rest of the copy as `<checked_copy>` context (user prompt only, so the rules fingerprint does not change), and skip questions. The number check and headline gate run on the changed sentences; the caption's headline is checked only when its first line changed. `Findings` (a `str` carrying each finding) and `FactCheckRefused` (a `ValueError` with `findings`). `disputed_readings()`: the deterministic gate for conflicting readings, run in `check()` (every surface) and `check_act()`. |
-| `main.py` | `_edit_review()`: an edit is scoped only when the copy before it carries a current, signed, passing review on the same sheet file (`checked_fact_review` plus the sheet path). Otherwise the whole copy is checked, as before. `_verify_final_copy(..., approved=None)`: in scope, it judges the changed sentences only, or none when nothing new was written. It then signs a new record whose audits are the edit's plus the prior review's, whose summary says the unchanged copy keeps its review (prior fingerprint), and whose model is the prior one when no checker ran. Refusals raise `FactCheckRefused`. `edit_copy` passes the approved copy. On a refusal it keeps every claim with the run and replies with all of them. |
+| `src/trace_check.py` | `edit_scope(approved, payload)`: the (surface, sentence) pairs an edit changed, added, or gave new context (fix round 1): a sentence the surface does not hold, and an unchanged one that no longer follows a sentence it followed there. A headline (title, YouTube title, cover) is one unit. Removing sentences at a surface's end gives `[]`; a change outside Edit text's surfaces gives `None` (full check). `check()`/`evidence_check()` take `only=`: the model judges those sentences, questions included, with the rest of the copy as `<checked_copy>` context (user prompt only, so the rules fingerprint does not change). The deterministic layers (numbers, number cards, headline gate, readings) read the whole copy. An empty report passes in an edit only when every judged sentence asks or invites the viewer (`_claim_free`); otherwise it refuses with each sentence named. `Findings` (a `str` carrying each finding) and `FactCheckRefused` (a `ValueError` with `findings`). `disputed_readings()`: the deterministic gate for conflicting readings, run in `check()` (every surface) and `check_act()`. |
+| `main.py` | `_edit_review()`: an edit is scoped only when the copy before it carries a current, signed, passing review on the same sheet file (`checked_fact_review` plus the sheet path). Otherwise the whole copy is checked, as before. `_verify_final_copy(..., approved=None)`: in scope, it judges the edit's sentences, or none when nothing new was written. It then signs a new record whose audits are the edit's plus the prior review's, and whose summary says the unchanged copy keeps its review (prior fingerprint). When no checker ran, each model is recorded as "no checker ran (the earlier review's: <model>)". Refusals raise `FactCheckRefused`. `edit_copy` passes the approved copy. On a refusal it keeps every claim with the run and replies with all of them; a refusal that names no claim is said and kept the same way, its reason as the item. |
+| `src/fact_evidence.py` | `EDIT_KEPT`, `NO_CHECKER`. `fact_review_shown` says when a pass judged an edit (and which checkers judged it), or that no checker ran because the edit wrote no new sentence (fix round 1, D2). |
 | `src/edit_refusal.py` (new) | The reply: a first line that stands on its own, then one bullet per claim. A claim is clipped to 200 characters and its reason to 160, each marked "…". Claims past 3,500 characters are counted ("…and N more: all N are kept with the run"), never cut mid-claim. Storage is `edit_refused.json` beside the run, keyed to the review revision. Panel blocks come from that file. |
 | `src/review_panel.py` | The Posts page lists the kept refusal for the current revision (paged by `paginate`). The notice after an edit is the reply's text before its list, not the reply cut at 300. |
 | `src/fact_sheet.py`, `src/models.py` | `DraftFact.conflicts_with`, and the writer is told to use it for conflicting readings. `mark_conflicts()` marks both kept facts `disputed`, gives each `conflicts_with` and a `dispute_note`, and adds a reading hedge ("one reading holds that …; interpretations differ.") when the writer gave none. `as_prompt` adds `[CONFLICTS with Fx: never state either reading as settled]`. `FACT_SCHEMA_VERSION` 3 → 4. |
 | `src/script_engine.py` | MANDATORY HEDGES names a conflicting reading and how to say it. |
-| `tests/test_rc87_edit_text_scope.py` (new) | 18 tests, listed below. |
+| `tests/test_rc87_edit_text_scope.py` (new) | 39 tests (18 in the first round, the rest in fix round 1). |
 | 6 test files | Stubs of `_verify_final_copy` accept the new keyword (`**kw`): `test_b1209_l3_batch_slot`, `test_qf165_review_input`, `test_qf42_credit_lines`, `test_telegram_release_safety` (4 stubs), `test_tg_g1_round3_2026_12_05`. |
 | `.github/ruff_baseline.json` | Lowered: `src/trace_check.py` E501 34→32 and UP006 25→12 (the touched signatures now use built-in generics). The recorded ruff version is now the lock's 0.17.5. |
 
@@ -44,10 +45,14 @@ Branch `claude/rc87-edittext`, base `v1.0.0-rc86` (0c5bb150).
 
 For each fact with `conflicts_with`, the gate takes the content words that only that reading has: words of at least
 4 letters, stemmed, with stop words and hedge words removed. A sentence states the reading flatly when it has two of
-those words (or the reading's single one), has no hedge wording, and is not a question. Hedge wording is
+those words (or the reading's single one), has no hedge wording, and is not a question that asks. Hedge wording is
 `narrative_hedges.markers`, or a reading phrase: "thought to", "interpreted as", "interpretations differ", "may",
-"one reading", "some scholars", and similar. Such a sentence is refused with the other reading named. Sheets with no
-`conflicts_with` give no finding, so every existing sheet and booking is unaffected.
+"one reading", "some scholars", and similar. Since fix round 1 the sentence must also hold one of the words the two
+readings share ("carved", "slab"), so a sentence about something else is not taken for a reading ("The city's founding
+chiefs levelled the mountaintop."). When the readings share only names (capitalised wherever they occur, as a site's
+name), they are readings of the topic itself and every sentence is held, so the Göbekli Tepe catch stays. A statement
+with a question tag (", right?") is no question. Such a sentence is refused with the other reading named. Sheets with
+no `conflicts_with` give no finding, so every existing sheet and booking is unaffected.
 
 ## Measurements
 
@@ -84,7 +89,7 @@ those words (or the reading's single one), has no hedge wording, and is not a qu
 | `test_an_edit_judges_only_the_sentence_it_changed_and_keeps_the_unchanged_opening_s_verdict` | refused for the opening | passes; the record is current and signed, and the prior audits are carried |
 | `test_an_edit_that_only_removes_a_sentence_asks_no_checker` | both checkers called | none called |
 | `test_a_copy_with_no_current_review_is_checked_whole` | (guard) | the whole copy is checked |
-| `test_edit_scope_is_by_sentence_on_the_same_surface_and_a_headline_is_one_unit`, `test_an_edit_scoped_check_skips_questions_and_judges_the_rest_with_the_copy_as_context` | new API | pass |
+| `test_edit_scope_is_by_sentence_on_the_same_surface_and_a_headline_is_one_unit`, `test_an_edit_scoped_check_judges_the_changed_sentences_with_the_copy_as_context` | new API | pass (a reorder now gives both moved sentences, fix round 1) |
 | `test_three_refused_claims_are_all_shown_whole_and_kept_with_the_run` | one claim, cut at 500; nothing kept | three claims, each whole and marked; kept; listed on Posts for this revision only |
 | `test_a_long_list_is_counted_past_the_message_room_never_cut_mid_claim`, `test_the_panel_notice_is_the_refusal_s_line_not_its_list_cut_at_300` | notice cut at 300 | the first line, whole |
 | `test_conflicting_readings_are_both_marked_disputed_with_a_note`, `test_a_reading_whose_other_side_was_not_kept_stands_as_it_is` | no marking | both disputed, with a note and hedges |
@@ -99,16 +104,54 @@ those words (or the reading's single one), has no hedge wording, and is not a qu
    rules drop stands as it is.
 2. **What a scoped edit's record says.** The record is still one signed check record per checker over the new
    public fingerprint. Its audits are the edit's plus the prior review's (including claims from removed sentences),
-   and its summary says the unchanged copy keeps its review and gives the prior fingerprint. A reviewer should decide
-   whether the gate's "check ran on this copy" wording needs to change.
+   and its summary says the unchanged copy keeps its review and gives the prior fingerprint. Since fix round 1 the
+   release gate says so ("this copy is an edit; ... judged the sentences it changed, added or gave new context"), and
+   a record where no checker ran names none as having run.
 3. **No partial check without a trusted prior review.** With no FACT_RECORD_KEY, a stale review (rules or sheet
    changed) or another sheet file, the whole copy is checked as before. On development without a key, every edit is
    a full check.
 4. **Changed sentences are judged with context.** A changed sentence is judged with the rest of the copy as context,
    so a pronoun can be resolved. The checker could still list a context claim despite the instruction; that claim
-   would then be judged. This is narrower than before, but not zero.
+   would then be judged. This is narrower than before, but not zero. The sentence right after an edited, inserted or
+   removed one is judged too (its context changed), so an edit in mid-caption sends two sentences, not one.
 5. **The reading gate is a word-overlap rule.** A reading phrased with none of its own words is left to the LLM
    checker, which already marks a dropped hedge on a DISPUTED fact as "overstated". A hedge word anywhere in the
-   sentence ("may") clears it.
+   sentence ("may") clears it (review D4, backlog). The shared-subject rule (D5) lets a reading pass when its
+   subject is said only by a pronoun or another name ("They show war prisoners."); the LLM checkers still read it.
+7. **What counts as claim-free in an edit.** An empty report passes only when each judged sentence asks (a question,
+   not a statement with a tag), opens with an invitation to the viewer ("Imagine", "Picture", "Look", ...) and
+   holds no figure or superlative, or holds no word. A question that presupposes a claim passes on an empty report;
+   the checker sees it, as at generation.
+8. **A refusal that names no claim** (an evidence check rejected or unavailable) is shown in the refusal's display
+   with its reason as the one item, so its first line says "1 claim refused".
 6. **The refusal file.** `edit_refused.json` is written in the run folder. A later successful edit bumps the review
    revision, so a stale refusal is not shown.
+
+## Fix round 1 (review: MERGE-AFTER-FIXES)
+
+| Item | Change | Test that fails on 9f42cd63 |
+|---|---|---|
+| R1 | `edit_scope` also scopes an unchanged sentence that no longer follows the sentence it followed (insertion, removal or reorder before it) | `test_an_unchanged_sentence_given_new_context_is_judged_again` (4 rows; the production-case and last-sentence rows are guards), `test_an_edit_that_removes_a_hedge_sends_the_sentence_that_leaned_on_it_to_both_checkers`, `test_edit_scope_is_by_sentence_...` (reorder), `test_an_edit_that_only_removes_a_sentence_asks_no_checker` (record) |
+| R2 | every changed sentence goes to both checkers, questions included; a tag question is a statement; an empty report passes only on asking or inviting sentences | `test_a_changed_question_goes_to_the_checker` (2), `test_a_checker_that_reviews_no_claim_passes_a_question_or_an_invitation_only`, `test_the_evidence_check_judges_a_changed_question_and_passes_an_invitation` |
+| D1 | numbers, number cards, headline gate and readings read the whole copy in an edit; `_headline_part` deleted | `test_the_deterministic_layers_read_the_whole_copy_in_an_edit` |
+| D2 | release-gate line for an edit's pass; "no checker ran" instead of the earlier model | `test_an_edit_s_pass_says_on_the_release_gate_that_it_judged_the_edit`, `test_an_edit_that_only_removes_a_sentence_asks_no_checker` |
+| D3 | an invitation-only edit passes on an empty report; every refusal uses the refusal display and is kept | `test_a_checker_that_reviews_no_claim_...`, `test_an_edit_the_checker_finds_no_claim_in_is_refused_with_every_sentence_shown` |
+| D5 | the reading gate needs a word both readings share, unless they share only names | `test_a_reading_is_held_only_where_it_speaks_of_what_both_readings_read` (2 D5 rows, the tag-question row); `test_readings_of_the_topic_itself_...` is a guard (passes before and after) |
+
+On 9f42cd63 the new and changed tests give 17 failed and 20 passed (the passes are the guards and the unchanged
+first-round tests); on the fix tip the file gives 39 passed.
+
+The reviewer's probes, before and after:
+
+| Probe | 9f42cd63 | Fix round 1 |
+|---|---|---|
+| P1 reorder | `[]` | all three sentences |
+| P2 removal before "It shows conquered towns." | `[]` | that sentence |
+| P3 insertion before it | the inserted sentence only | the inserted sentence and "It shows conquered towns." |
+| P4 "Legend has it" removed | `[]` | "A king lies buried beneath the plaza." |
+| P5 a changed question | passes with 0 model calls | each checker called; with an empty report "Why did ...?" passes, ", right?" and ", didn't you know?" fail |
+| Prototype: production case | the edited sentence | the edited sentence (unchanged opening not judged) |
+| Readings: Monte Albán pair over 34 runs | 0 hits in 1,186 sentences | 0 hits |
+| Readings: Göbekli Tepe run | 1 hit (the story slide) | the same 1 hit; the two questions on that run that ask are not refused |
+| "The city's founding chiefs levelled the mountaintop." / "Its first community chiefs ruled from the plaza." | refused | pass |
+| D4 hedge-word escapes (5 sentences) | pass | pass (backlog) |

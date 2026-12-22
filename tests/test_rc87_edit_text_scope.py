@@ -101,7 +101,10 @@ def test_an_edit_that_only_removes_a_sentence_asks_no_checker(review, db, monkey
     assert judged == []
     saved = db.get_run("review")["script_payload"]
     assert fact_evidence.fact_review_problem(saved) == ""
-    assert saved["fact_review"]["check"]["trace"]["model"] == "mock-trace"   # the review's own checker, no new one
+    trace = saved["fact_review"]["check"]["trace"]
+    # no checker ran, and the record says so (review of rc87, D2: it named the earlier model as if it had run now)
+    assert trace["model"] == f"{fact_evidence.NO_CHECKER} (the earlier review's: mock-trace)"
+    assert "no checker ran" in fact_evidence.fact_review_shown(saved)
 
 
 def test_a_copy_with_no_current_review_is_checked_whole(review, db, monkeypatch):
@@ -120,8 +123,10 @@ def test_edit_scope_is_by_sentence_on_the_same_surface_and_a_headline_is_one_uni
     approved = {"title": "The levelled mountain", "caption": f"{OPENING} {SECOND}\n#History",
                 "first_comment": "Which feat impresses you most?"}
     assert trace_check.edit_scope(approved, dict(approved)) == []
-    moved = dict(approved, caption=f"{SECOND}\n\n{OPENING}  \n#Ancient")      # reordered, re-spaced, new hashtag
-    assert trace_check.edit_scope(approved, moved) == []
+    spaced = dict(approved, caption=f"{OPENING}\n\n{SECOND}  \n#Ancient")     # re-spaced, a new hashtag
+    assert trace_check.edit_scope(approved, spaced) == []
+    moved = dict(approved, caption=f"{SECOND} {OPENING}\n#History")           # reordered: each has new context
+    assert trace_check.edit_scope(approved, moved) == [("caption", SECOND), ("caption", OPENING)]
     title = dict(approved, title="The levelled mountain city")
     assert trace_check.edit_scope(approved, title) == [("title", "The levelled mountain city")]
     added = dict(approved, first_comment="Which feat impresses you most? It took centuries.")
@@ -130,7 +135,7 @@ def test_edit_scope_is_by_sentence_on_the_same_surface_and_a_headline_is_one_uni
     assert trace_check.edit_scope(approved, dict(approved, narration_script="New narration.")) is None
 
 
-def test_an_edit_scoped_check_skips_questions_and_judges_the_rest_with_the_copy_as_context(monkeypatch):
+def test_an_edit_scoped_check_judges_the_changed_sentences_with_the_copy_as_context(monkeypatch):
     seen = []
 
     def model(system, prompt, schema, **kw):
@@ -139,8 +144,6 @@ def test_an_edit_scoped_check_skips_questions_and_judges_the_rest_with_the_copy_
             claim="The slabs line the plaza.", where="caption", fact_ids=["F1"], verdict="traced", note="")])
     monkeypatch.setattr(free_llm, "call", model)
     payload = {"title": "T", "caption": f"{OPENING} The slabs line the plaza. Which do you prefer?"}
-    passed, _, audits, notes = trace_check.check(payload, SHEET, only=[("caption", "Which do you prefer?")])
-    assert passed and audits == [] and seen == []                        # a question only: no model call
     passed, _, audits, _ = trace_check.check(payload, SHEET, only=[("caption", "The slabs line the plaza.")])
     assert passed and len(seen) == 1
     package = seen[0].split("<package>")[1].split("</package>")[0]
@@ -276,3 +279,145 @@ def test_a_documentary_act_is_held_to_the_same_rule(monkeypatch):
     passed, findings = trace_check.check_act("The slabs show sacrificed war prisoners.", _conflicting_sheet(), 2)
     assert not passed and "(Act 2; disputed reading" in findings[0]
     assert trace_check.check_act("The slabs may show war prisoners.", _conflicting_sheet(), 2) == (True, [])
+
+
+# ------------------------------------------------------------------ review of rc87, fix round 1
+# Each fails on 9f42cd63 (the lane before its review).
+SLABS = "The Danzantes are carved slabs. Building J stands beside them. It shows conquered towns."
+
+
+@pytest.mark.parametrize("before, after, judged", [
+    # R1: a removal, an insertion or a reorder before an unchanged sentence gives it new context, so it is judged
+    (SLABS, "The Danzantes are carved slabs. It shows conquered towns.", ["It shows conquered towns."]),
+    (SLABS, "The Danzantes are carved slabs. Building J stands beside them. The South Platform is the tallest. "
+            "It shows conquered towns.", ["The South Platform is the tallest.", "It shows conquered towns."]),
+    ("Legend has it, and no record confirms it. A king lies buried beneath the plaza.",
+     "A king lies buried beneath the plaza.", ["A king lies buried beneath the plaza."]),
+    ("Building J is shaped like an arrowhead. The palace sits to its north. It was an observatory, some say.",
+     "The palace sits to its north. Building J is shaped like an arrowhead. It was an observatory, some say.",
+     ["The palace sits to its north.", "Building J is shaped like an arrowhead.", "It was an observatory, some say."]),
+    # the production case: the second sentence edited; the unchanged opening is not judged again
+    (f"{OPENING} {SECOND}", f"{OPENING} The slabs line the plaza.", ["The slabs line the plaza."]),
+    # the last sentence removed: nothing new, nothing judged
+    (SLABS, "The Danzantes are carved slabs. Building J stands beside them.", []),
+])
+def test_an_unchanged_sentence_given_new_context_is_judged_again(before, after, judged):
+    scope = trace_check.edit_scope({"title": "T", "caption": before}, {"title": "T", "caption": after})
+    assert scope == [("caption", s) for s in judged]
+
+
+def test_an_edit_that_removes_a_hedge_sends_the_sentence_that_leaned_on_it_to_both_checkers(review, db, monkeypatch):
+    payload = db.get_run("review")["script_payload"]
+    legend = "Legend has it, and no record confirms it."
+    payload["caption"] = f"{OPENING} {legend} A king lies buried beneath the plaza.\n\n#History"
+    stamp_as_checked(payload, review.sheet)
+    db.update_run("review", "pending_approval", script_payload=payload)
+    judged = []
+    _strict_checkers(monkeypatch, judged)
+    assert review.edit_copy("review", {"caption": f"{OPENING} A king lies buried beneath the plaza.\n\n#History"}
+                            ).startswith("✅")
+    assert [asked for _, asked in judged] == [[("caption", "A king lies buried beneath the plaza.")]] * 2
+
+
+def _reply(claims):
+    return lambda system, prompt, schema, **kw: schema(claims=claims)
+
+
+@pytest.mark.parametrize("sentence", ["The Danzantes show war prisoners, right?",
+                                      "Why did the Zapotecs sacrifice their own kings on this hill?"])
+def test_a_changed_question_goes_to_the_checker(sentence, monkeypatch):
+    """R2: a changed sentence ending in "?" reached no checker, so ", right?" took a flat claim past both."""
+    seen = []
+
+    def model(system, prompt, schema, **kw):
+        seen.append(prompt.split("<package>")[1].split("</package>")[0].strip())
+        return schema(claims=[trace_check.TracedClaim(claim=sentence, where="caption", verdict="untraced",
+                                                      claim_type="domain_fact", note="No fact states it.")])
+    monkeypatch.setattr(free_llm, "call", model)
+    passed, _, _, notes = trace_check.check({"title": "T", "caption": f"{OPENING} {sentence}"}, SHEET,
+                                            only=[("caption", sentence)])
+    assert seen == [f"[caption] {sentence}"] and not passed and notes.items[0]["claim"] == sentence
+
+
+def test_a_checker_that_reviews_no_claim_passes_a_question_or_an_invitation_only(monkeypatch):
+    """R2 and D3: an empty report passes when every judged sentence asks or invites the viewer ("Imagine the view
+    from up here." was refused as "returned no reviewed claims"); a tag question or a statement does not."""
+    monkeypatch.setattr(free_llm, "call", _reply([]))
+    for said, passes in (("Imagine the view from up here.", True), ("Which carving would you climb to see?", True),
+                         ("The slabs show war prisoners, right?", False), ("The slabs line the plaza.", False)):
+        passed, _, audits, notes = trace_check.check({"title": "T", "caption": f"{OPENING} {said}"}, SHEET,
+                                                     only=[("caption", said)])
+        assert passed is passes and audits == [], said
+        if not passes:
+            assert notes.items == ({"claim": said, "where": "caption", "why": notes.items[0]["why"]},)
+    # the whole copy always holds a claim: an empty report on it fails, as before
+    assert trace_check.check({"title": "T", "caption": "Imagine the view."}, SHEET)[0] is False
+
+
+def test_the_evidence_check_judges_a_changed_question_and_passes_an_invitation(monkeypatch):
+    seen = []
+
+    def model(system, prompt, schema, **kw):
+        seen.append(prompt)
+        return schema(claims=[])
+    monkeypatch.setattr(free_llm, "call", model)
+    monkeypatch.setattr(trace_check, "gemini_checker_available", lambda: False)
+    monkeypatch.setattr(trace_check, "_independent_claude", lambda payload: ["independent"])
+    payload = {"title": "T", "caption": f"{OPENING} Imagine the view from up here. Were the slabs trophies?"}
+    status, _, _, _ = trace_check.evidence_check(payload, SHEET, only=[("caption", "Were the slabs trophies?")])
+    assert status == "pass" and "Were the slabs trophies?" in seen[-1]
+    status, _, _, notes = trace_check.evidence_check(payload, SHEET, only=[("caption", "The slabs were trophies.")])
+    assert status == "fail" and notes.items[0]["claim"] == "The slabs were trophies."
+
+
+def test_an_edit_the_checker_finds_no_claim_in_is_refused_with_every_sentence_shown(review, db, monkeypatch):
+    """D3: the refusal said the old 500-character text; it is the edit refusal's own display, kept with the run."""
+    monkeypatch.setattr(free_llm, "call", _reply([]))
+    said = "The slabs line the plaza."
+    reply = review.edit_copy("review", {"caption": f"{OPENING} {said}\n\n#History"})
+    assert reply.split("\n") == ["❌ Not changed: the new caption failed the fact check (1 claim refused).",
+                                 f"• “{said}” (caption): the checker reviewed no claim in it; say it so a fact can "
+                                 "be checked, or leave it out"]
+    kept = json.loads((review.run_dir / edit_refusal.EDIT_REFUSED_FILE).read_text(encoding="utf-8"))
+    assert [c["claim"] for c in kept["claims"]] == [said]
+
+
+def test_the_deterministic_layers_read_the_whole_copy_in_an_edit(monkeypatch):
+    """D1: the number check ran only on the changed sentences, so an unsupported figure elsewhere was not read."""
+    monkeypatch.setattr(free_llm, "call", _reply([trace_check.TracedClaim(
+        claim="The slabs line the plaza.", where="caption", fact_ids=["F1"], verdict="traced", note="")]))
+    payload = {"title": "T", "caption": "Workers levelled 9,999 tonnes of rock. The slabs line the plaza."}
+    passed, _, _, notes = trace_check.check(payload, SHEET, only=[("caption", "The slabs line the plaza.")])
+    assert not passed and "caption: 9999 is not in the fact sheet" in notes, notes
+
+
+def test_an_edit_s_pass_says_on_the_release_gate_that_it_judged_the_edit(review, db, monkeypatch):
+    """D2: the gate said "passed on this copy" for an edit whose unchanged sentences no checker read again."""
+    _strict_checkers(monkeypatch, [])
+    assert review.edit_copy("review", {"caption": f"{OPENING} The slabs line the plaza.\n\n#History"}).startswith("✅")
+    shown = fact_evidence.fact_review_shown(db.get_run("review")["script_payload"])
+    assert "this copy is an edit" in shown and "the rest keeps the review of the copy before it" in shown
+
+
+@pytest.mark.parametrize("sentence, refused", [
+    ("The city's founding chiefs levelled the mountaintop.", False),     # D5: not about the carvings
+    ("Its first community chiefs ruled from the plaza.", False),
+    ("The slabs show tortured war prisoners.", True),
+    ("The slabs show tortured war prisoners, right?", True),             # R2: a tag question states it
+    ("Do the carved slabs show tortured war prisoners, or founding chiefs?", False),   # a question asks
+    ("SLABS OR CHIEFS Were the carved slabs of tortured war prisoners?", False),      # behind a heading
+])
+def test_a_reading_is_held_only_where_it_speaks_of_what_both_readings_read(sentence, refused):
+    assert bool(trace_check.disputed_readings([("caption", sentence)], _conflicting_sheet())) is refused
+
+
+def test_readings_of_the_topic_itself_are_held_where_the_copy_does_not_name_it():
+    """D5 keeps the review's measured catch: readings sharing only the site's name hold every sentence."""
+    facts = [{"id": i, "statement": s, "kind": "other", "disputed": False, "hedge": "", "evidence": []} for i, s in (
+        ("R1", "Gobekli Tepe was a ritual sanctuary visited by nomadic hunter-gatherers, not a place where people "
+               "lived."),
+        ("R2", "Gobekli Tepe was a permanent settlement with domestic buildings and water management."))]
+    sheet = {"topic_id": "x", "facts": fact_sheet.mark_conflicts(facts, {"R1": ["R2"]})}
+    slide = ("ANCIENT SANCTUARY OLDEST MEGALITHS BUILT BY FORAGERS Hunter-gatherers erected monumental stone "
+             "enclosures in south-eastern Anatolia between 9500 and 9000 BCE.")
+    assert trace_check.disputed_readings([("story", slide)], sheet)

@@ -2060,13 +2060,12 @@ class PipelineCoordinator:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
             from src import edit_refusal
-            found = edit_refusal.claims(e.findings)
+            # every refused claim said, and kept with the run for this review (rc87); a refusal that names no claim
+            # (an evidence check rejected or unavailable) is said and kept the same way, its reason as the item
+            found = edit_refusal.claims(e.findings) or [{"claim": str(e), "where": "", "why": ""}]
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
-            if found:   # every refused claim said, and kept with the run for this review (rc87)
-                edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), list(changes), found,
-                                  str(e))
-                return edit_refusal.reply(names, found)
-            return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
+            edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), list(changes), found, str(e))
+            return edit_refusal.reply(names, found)
         except ValueError as e:
             return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
         except ProviderUnavailable as e:
@@ -4380,13 +4379,13 @@ class PipelineCoordinator:
         served = {"trace_check": t_served, "evidence_check": e_served}
         models = {k: " + ".join(dict.fromkeys(served[k])) if served[k] else v for k, v in models.items()}
         if prior is not None:
-            # the unchanged copy keeps its review: that review's audits go on with the edit's, and a checker that
-            # judged nothing new is named by the model of that review
-            kept = f"; the unchanged copy keeps its review ({str(prior.get('public_fingerprint') or '')[:12]})"
-            if not audits:   # no claim was judged (questions only, or nothing new): no checker ran
-                models["trace_check"] = prior["trace"]["model"]
-            if not evidence_audits:
-                models["evidence_check"] = prior["evidence"]["model"]
+            # the unchanged copy keeps its review: that review's audits go on with the edit's; with nothing new to
+            # judge no checker ran, and the record says so, naming the earlier review's checker as earlier (D2)
+            from src.fact_evidence import EDIT_KEPT, NO_CHECKER
+            kept = f"; {EDIT_KEPT} ({str(prior.get('public_fingerprint') or '')[:12]})"
+            if only == []:
+                for key, run in (("trace_check", prior["trace"]), ("evidence_check", prior["evidence"])):
+                    models[key] = f"{NO_CHECKER} (the earlier review's: {run['model']})"
             audits = audits + list(prior["trace"]["audits"])
             evidence_audits = evidence_audits + list(prior["evidence"]["audits"])
             notes, evidence_notes = str(notes) + kept, str(evidence_notes) + kept

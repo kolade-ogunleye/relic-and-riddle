@@ -198,6 +198,8 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
   left), `test_a_file_held_for_a_moment_is_written_at_a_later_try`,
   `test_the_command_says_a_held_file_is_to_be_tried_again`. On a362664b all four fail: the first two on the
   watched file holding the data under "No permissions are set".
+- Tests after round 2, the same 24 files one at a time with `-n 4`: local 848 passed, 1 skipped, 0 failed;
+  `TZ=UTC0` 848 passed, 1 skipped, 0 failed. Lint: `lint_ratchet.py check` OK.
 
 ## Backlog (review A2)
 

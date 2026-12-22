@@ -7,6 +7,7 @@
   approved; a release that changes the file never holds it, and a new run is checked against the new file.
 """
 import hashlib
+import itertools
 from pathlib import Path
 
 import pytest
@@ -209,4 +210,4 @@ def test_the_liberty_base_is_a_plinth_not_a_cut_rectangle():
     solid = _liberty_rgba()[..., 3] > 127
     widths = [int(np.ptp(np.nonzero(row)[0])) + 1 for row in solid[1362:]]
     assert widths[-1] == solid.shape[1] and widths[0] <= 0.9 * solid.shape[1]
-    assert all(b >= a for a, b in zip(widths, widths[1:]))
+    assert all(b >= a for a, b in itertools.pairwise(widths))

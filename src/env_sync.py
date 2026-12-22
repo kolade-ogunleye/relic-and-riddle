@@ -275,8 +275,13 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
     whose winerror is 32 or 33 where another program held a file (sharing_violation())."""
     tmp = path.with_name(path.name + ".reconcile-tmp")
     had_backup = backup.exists()
+    if os.path.lexists(tmp) and not _discard(tmp):   # one a crash or another account left: never written into
+        e = FileExistsError(17, f"{tmp.name} is beside {path.name} and cannot be deleted; delete it and try again")
+        e.left = [tmp.name]
+        raise e
     try:
         if not path.exists():  # nothing to protect yet: a new file, and an empty backup as before
+            _create_new(tmp)
             tmp.write_bytes(data)
             backup.write_bytes(b"")
             os.replace(tmp, path)
@@ -285,7 +290,7 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
         else:
             mode = stat.S_IMODE(path.stat().st_mode)
             for target, content in ((backup, path.read_bytes()), (tmp, data)):
-                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | (os.O_EXCL if target == tmp else os.O_TRUNC), 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(content)
                 os.chmod(target, mode)
@@ -296,6 +301,12 @@ def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
         if isinstance(e, OSError):
             e.left = left
         raise
+
+
+def _create_new(path: Path) -> None:
+    """Creates `path` empty, as a file of this account's: failing if one is there, so a file another account made
+    first (and keeps owner rights over, its DACL included) never receives .env's data (rc87 re-review)."""
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600))
 
 
 def sharing_violation(e: BaseException) -> bool:
@@ -365,7 +376,7 @@ def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
     sd = ctypes.create_string_buffer(max(need.value, 1))
     if not advapi32.GetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, sd, need.value, ctypes.byref(need)):
         raise ctypes.WinError(ctypes.get_last_error())
-    tmp.write_bytes(b"")                                         # empty until it carries .env's own DACL
+    _create_new(tmp)                                             # empty until it carries .env's own DACL
     if not advapi32.SetFileSecurityW(str(tmp), DACL_SECURITY_INFORMATION, sd):
         raise ctypes.WinError(ctypes.get_last_error())
     # Write and delete access proved on the still-empty file, under .env's DACL: refused here, no byte was written

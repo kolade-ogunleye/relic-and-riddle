@@ -201,6 +201,18 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
 - Tests after round 2, the same 24 files one at a time with `-n 4`: local 848 passed, 1 skipped, 0 failed;
   `TZ=UTC0` 848 passed, 1 skipped, 0 failed. Lint: `lint_ratchet.py check` OK.
 
+## Re-review advisories (fix round 2, MERGE)
+
+- `docs/deployment.md` now says what a crash part way through the write leaves: `.env.reconcile-tmp` holding the
+  new `.env`'s data under `.env`'s own rules, until the next write empties and deletes it.
+- The temporary file is created exclusively (`O_CREAT|O_EXCL`, `_create_new`). One already there (a crash, or a
+  file another account made first and so keeps owner rights over, its DACL included) is emptied and deleted
+  through the clean-up (`_discard`) first; if it cannot be deleted, the write stops before any data, the file is
+  named (`left`) and `.env` is unchanged. Tests:
+  `test_a_temporary_file_already_beside_env_is_emptied_and_deleted_never_written_into` (fails on 596475b4: the
+  planted file, by its file ID, became the new `.env`) and
+  `test_a_temporary_file_beside_env_that_cannot_be_deleted_stops_the_write_before_any_data`.
+
 ## Backlog (review A2)
 
 A value written at today's default stays in `.env` when a later release changes that default. It matters most for

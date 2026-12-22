@@ -505,6 +505,47 @@ def test_the_command_says_a_held_file_is_to_be_tried_again(tmp_path, monkeypatch
     assert "cannot write" not in out
 
 
+def test_a_temporary_file_already_beside_env_is_emptied_and_deleted_never_written_into(tmp_path, monkeypatch):
+    """Re-review (2): a `.env.reconcile-tmp` already there (left by a crash, or made first by another account, which
+    keeps owner rights over its DACL) was opened and written into. Now it is emptied and deleted through the
+    clean-up, and a new file is created exclusively for the data."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\r\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    stale = tmp_path / ".env.reconcile-tmp"
+    stale.write_bytes(b"PLANTED=made-up\n")
+    planted = os.stat(stale).st_ino
+    seen = []
+    real = env_sync._discard
+    monkeypatch.setattr(env_sync, "_discard", lambda p: seen.append(p.name) or real(p))
+    backup = env_sync.apply(env, [("B", "2")], (), example)
+    assert env.read_bytes() == b"A=1\r\nB=2\r\n" and backup.read_bytes() == b"A=1\r\n"
+    assert os.stat(env).st_ino != planted          # the data went into a file of its own making
+    assert seen == [".env.reconcile-tmp"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([".env", ".env.example", backup.name])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_temporary_file_beside_env_that_cannot_be_deleted_stops_the_write_before_any_data(tmp_path):
+    import getpass
+    user = getpass.getuser()
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\r\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    stale = tmp_path / ".env.reconcile-tmp"
+    stale.write_bytes(b"")
+    _icacls(str(stale), "/deny", f"{user}:(WD,AD,DE)")
+    _icacls(str(tmp_path), "/deny", f"{user}:(DC)")
+    try:
+        with pytest.raises(OSError) as raised:
+            env_sync.apply(env, [("B", "2")], (), example)
+        assert raised.value.left == [".env.reconcile-tmp"]
+        assert stale.read_bytes() == b"" and env.read_bytes() == b"A=1\r\n"
+    finally:
+        subprocess.run(["icacls", str(tmp_path), "/remove:d", user], capture_output=True, check=False)
+        subprocess.run(["icacls", str(stale), "/remove:d", user], capture_output=True, check=False)
+
+
 # ------------------------------------------------------------------ review advisories
 
 def test_a_setting_that_followed_another_says_it_no_longer_does_once_written(tmp_path, monkeypatch):

@@ -720,8 +720,10 @@ in place with `ReplaceFileW`, so production's deny for the deployer's account st
 same rules, becomes the backup `.env.reconcile-<UTC>.bak`; the new file must be writable and deletable under
 `.env`'s rules before anything is written to it, and an access rule is never widened. A write that fails leaves
 `.env` as it was; a file it made and could not delete is left empty, with `.env`'s rules, and the bot names it:
-delete it); nothing runs differently, so no restart is needed. Where production's pipeline account cannot write
-`.env`, the bot lists them as "Not in .env, already in effect" instead; where another program (a virus scanner,
+delete it. After a crash part way through the write, `.env.reconcile-tmp` can instead hold the new `.env`'s data,
+under `.env`'s own rules, until the next write (at the next start, or `env_reconcile.py --apply`) empties and
+deletes it, then creates the file anew); nothing runs differently, so no restart is needed. Where production's
+pipeline account cannot write `.env`, the bot lists them as "Not in .env, already in effect" instead; where another program (a virus scanner,
 the indexer) held the file through a few tries, it says so: they are written at the next start, or with
 `python scripts/env_reconcile.py --apply`. A missing setting whose template value would change what runs is
 never written on its own: the bot lists it under "Yours to decide" with both values and the command that takes

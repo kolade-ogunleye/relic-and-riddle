@@ -47,5 +47,22 @@
     "statue_fraction": 0.5346,
     "nps_statue_fraction": 0.4952
   },
-  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md"
+  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md",
+  "credit_record": {
+    "artist": "National Park Service",
+    "title": "The Statue of Liberty on Liberty Island",
+    "license": "Public domain",
+    "license_url": "",
+    "source_url": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+    "attribution_required": true,
+    "attribution_basis": "Public domain asks no credit; NPGallery's photo credit field reads \"NPS Photo\", so the photo is credited as the source asks, like any photo a source asks a credit for (credits.asset_attribution).",
+    "license_verified_at": "2026-12-20T17:10:43Z",
+    "worldwide_basis": {
+      "kind": "us-federal-work",
+      "evidence": "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35",
+      "checked_at": "2026-12-20T17:10:43Z",
+      "third_party": false,
+      "scope": "US federal work, 17 U.S.C. 105: an NPS photo (NPGallery constraint \"Public domain:Full Granting Rights\", credit field \"NPS Photo\")"
+    }
+  }
 }

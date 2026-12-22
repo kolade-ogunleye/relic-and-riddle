@@ -55,5 +55,22 @@
     "nose_error": "-15 %",
     "note": "the nose, root to base, read off a row grid on the original; a three-quarter view from below the carving, so a cross-check only: the 60 ft height is the cut-out's rows by construction"
   },
-  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md"
+  "evidence": "docs/reviews/rc85-comparators-2026-12-20/README.md",
+  "credit_record": {
+    "artist": "National Park Service",
+    "title": "Full view of Mount Rushmore",
+    "license": "Public domain",
+    "license_url": "",
+    "source_url": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+    "attribution_required": true,
+    "attribution_basis": "Public domain asks no credit; NPGallery's photo credit field reads \"NPS Photo\", so the photo is credited as the source asks, like any photo a source asks a credit for (credits.asset_attribution).",
+    "license_verified_at": "2026-12-20T17:10:43Z",
+    "worldwide_basis": {
+      "kind": "us-federal-work",
+      "evidence": "https://npgallery.nps.gov/AssetDetail/f4e0ced6-155d-4519-3e34-d86ac510e7e2",
+      "checked_at": "2026-12-20T17:10:43Z",
+      "third_party": false,
+      "scope": "US federal work, 17 U.S.C. 105: an NPS photo (NPGallery constraint \"Public domain:Full Granting Rights\", credit field \"NPS Photo\")"
+    }
+  }
 }

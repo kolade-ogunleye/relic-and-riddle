@@ -1266,6 +1266,14 @@ def generate_provenance_ledger(
                 for source in source_paths)]
         matches = [c for c in matches if not c.get("_resolved_path") or
                    c["_resolved_path"] in {str(path), *(str(p) for p in source_paths)}]
+        if not matches and chain:
+            # rc87: a graphic made from a photo that no credits.json lists (the scale graphic's landmark cut-out) is
+            # credited by the credit its own lineage record declares for that photo, where the source asks one
+            # printed (a map's Natural Earth data asks none: its record stays the drawing's, verified as embedded)
+            from .lineage import sidecar as _sidecar
+            declared = json.loads(_sidecar(path).read_text(encoding="utf-8")).get("settings") or {}
+            matches = [c for c in declared.get("source_credits") or [] if isinstance(c, dict)
+                       and c.get("path") in {str(p) for p in source_paths} and c.get("attribution_required")]
         # Identical credit records may occur in both run-local and topic credits.
         matches = list({json.dumps(c, sort_keys=True): c for c in matches}.values())
         rec = matches[0] if len(matches) == 1 else {}

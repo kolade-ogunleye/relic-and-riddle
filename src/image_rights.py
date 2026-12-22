@@ -255,7 +255,9 @@ def recorded_basis_ok(record: dict) -> bool:
         return bool(value.get("source_life_term") and value.get("us_basis"))
     if kind in ("commons-pd-self", "commons-pd-user", "commons-pd-usgov"):
         return True
-    if kind == "nasa-own-work":
+    # a US federal work from the agency's own archive, no third-party claim (NASA's; rc87: an NPS photo from
+    # NPGallery, the scale graphic's comparators in data/comparators/)
+    if kind in ("nasa-own-work", "us-federal-work"):
         return value.get("third_party") is False
     if kind == "loc-no-known-restrictions":
         return bool(value.get("statement")) and value.get("us_only") is False

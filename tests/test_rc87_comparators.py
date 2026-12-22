@@ -1,5 +1,8 @@
 """rc87 comparators fix round (the independent review of the rc85 comparators, 2026-12-20/21).
 
+- Rights: a run that draws a photo landmark credits it as any photo of the run is credited: its lineage record names
+  the cut-out and its credit, the provenance ledger records it verified, and the description carries its line.
+- Cache: every key that holds a render of a cut-out changes when the cut-out's bytes do.
 - Hazard (decision 2026-12-21): a run approved under an earlier release's data/reference_facts.json posts what was
   approved; a release that changes the file never holds it, and a new run is checked against the new file.
 """
@@ -110,3 +113,68 @@ def test_the_record_of_a_new_stamp_is_unchanged(booked):
     ref, _, run = booked
     assert run(280)["fact_review"]["reference_path"] == str(ref.resolve())
     assert "reference_path" not in run(5000)["fact_review"]
+
+
+DERINKUYU = {"value": 280.0, "unit": "ft", "dimension": "depth", "subject": "Derinkuyu underground city",
+             "approximate": True}
+
+
+def test_a_run_drawing_the_liberty_photo_credits_it_in_its_description(tmp_path, monkeypatch):
+    """rc87 fix 2: the Statue of Liberty cut-out (an NPS photo) reached no credit and no ledger record: the scale
+    graphic declared itself an original drawing with no media. Production's fact (Derinkuyu, about 280 ft deep)."""
+    import json
+
+    from src import graphics
+    from src.credits import add_provenance_attributions, generate_provenance_ledger, ledger_photo_credits
+    monkeypatch.setattr("src.config.ASSETS_DIR", tmp_path / "assets")
+    payload = {"scale_fact": dict(DERINKUYU), "narration_script": "", "caption": "Caption",
+               "description": "Description"}
+    made = graphics.make_all(payload, {"id": "t", "location": {}}, tmp_path, only={"scale"})
+    scale = next(p for p in made if p.name == "graphic_scale.mp4")
+    liberty = (REPO_FILE.parent / reference_facts.selected_reference(DERINKUYU)["photo"]).resolve()
+    ledger = generate_provenance_ledger(tmp_path, {"id": "t"}, payload, scale, media_items=[scale])
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    (asset,) = data["assets"]
+    assert asset["rights_status"] == "verified" and asset["license"] == "Public domain"
+    assert str(liberty) in asset["source_paths"] and asset["artist"] == "National Park Service"
+    assert asset["worldwide_basis"]["kind"] == "us-federal-work"
+    assert ledger_photo_credits(data, liberty) == [asset]
+    add_provenance_attributions(payload, ledger)
+    line = next(ln for ln in payload["description"].splitlines() if "npgallery.nps.gov" in ln)
+    assert line.startswith("📷 National Park Service | The Statue of Liberty on Liberty Island | Public domain | "
+                           "https://npgallery.nps.gov/AssetDetail/3454fd91-1dd8-b71b-0b21-a93398840c35")
+    assert line in payload["caption"]
+
+
+def test_a_drawn_landmark_declares_no_photo():
+    from src import graphics
+    assert graphics.landmark_credit({"value": 8, "unit": "ft"}) == ([], [])          # the person
+    assert graphics.landmark_credit({"value": 450, "unit": "ft"}) == ([], [])        # the pyramid
+    assert graphics.landmark_credit({"value": 24, "unit": "ft"}) == ([], [])         # none (Rushmore inactive)
+
+
+def test_a_changed_cut_out_changes_every_key_that_holds_a_render_of_it(tmp_path, monkeypatch):
+    """rc87 fix 3: the scale clip's stage cache (make_all: graphics.landmark_files in its sources) and the stored and
+    carousel posters' stamp (graphics.drawing_code) hashed the code and the reference file, never the cut-out."""
+    import shutil
+
+    from src import graphics
+    from src.checkpoints import file_inputs
+    data = tmp_path / "data"
+    shutil.copytree(REPO_FILE.parent / "comparators", data / "comparators")
+    shutil.copy(REPO_FILE, data / REPO_FILE.name)
+    monkeypatch.setattr(reference_facts, "REFERENCE_FILE", data / REPO_FILE.name)
+    monkeypatch.setattr(graphics, "REFERENCE_FILE", data / REPO_FILE.name)
+    liberty = data / "comparators" / "statue_of_liberty.png"
+    assert liberty in graphics.landmark_files()
+    graphics.drawing_code.cache_clear()     # once a process (a release restarts it); here, before and after
+    code, sources = graphics.drawing_code(), file_inputs(graphics.landmark_files())
+    raw = bytearray(liberty.read_bytes())
+    raw[-20] ^= 0xFF                      # one byte of the file (its PNG trailer area), nothing else
+    liberty.write_bytes(bytes(raw))
+    graphics.drawing_code.cache_clear()
+    try:
+        assert graphics.drawing_code() != code
+    finally:
+        graphics.drawing_code.cache_clear()
+    assert file_inputs(graphics.landmark_files()) != sources

@@ -311,15 +311,38 @@ BRAND_STAMP = ".brand.json"
 _POSTER_ONLY = None   # set below: a context variable; True draws every frame and keeps the poster, no clip encoded
 
 
+def landmark_files() -> list[Path]:
+    """The data a scale graphic's pixels depend on besides code: the reference file and every photo cut-out it names
+    (rc87, review: a changed cut-out left every cache key that holds a render of it unchanged)."""
+    from .reference_facts import references
+    return [REFERENCE_FILE, *sorted({REFERENCE_FILE.parent / str(r["photo"]) for r in references() if r.get("photo")})]
+
+
+def landmark_credit(fact: dict[str, Any]) -> tuple[list[Path], list[dict[str, Any]]]:
+    """([the photo cut-out], [its credit record]) of the landmark the scale `fact` draws, or ([], []) for a drawn one:
+    the photo is a source the graphic is made from, credited as its rights record (<photo>.rights.json
+    "credit_record") says, like any photo of the run (rc87, review: the NPS photos reached no credit, no ledger)."""
+    import json
+    ref = selected_reference(fact)
+    if not ref or not ref.get("photo"):
+        return [], []
+    photo = (REFERENCE_FILE.parent / str(ref["photo"])).resolve()
+    rights = json.loads(photo.with_name(photo.name + ".rights.json").read_text(encoding="utf-8"))
+    return [photo], [{**rights["credit_record"], "path": str(photo), "file": str(photo)}]
+
+
 @lru_cache(maxsize=1)
 def drawing_code() -> str:
-    """A hash of the code a graphic's pixels depend on (this module, the brand, its system, the type engine)."""
+    """A hash of what a graphic's pixels depend on: the code (this module, the brand, its system, the type engine)
+    and the landmark data (landmark_files: the reference file and its photo cut-outs)."""
     import hashlib
     here = Path(__file__).parent
     h = hashlib.sha256()
     for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py"):
         f = here / name
         h.update(name.encode("ascii") + (f.read_bytes() if f.is_file() else b""))
+    for f in landmark_files():
+        h.update(f.name.encode("utf-8") + (f.read_bytes() if f.is_file() else b""))
     return h.hexdigest()
 
 
@@ -10885,10 +10908,13 @@ def landmark_photo(label: str) -> Image.Image | None:
     rel = str((reference_by_label(label) or {}).get("photo") or "")
     if not rel:
         return None
-    if rel not in _PHOTO_CACHE:
-        with Image.open(REFERENCE_FILE.parent / rel) as src:
-            _PHOTO_CACHE[rel] = src.convert("RGBA")
-    return _PHOTO_CACHE[rel]
+    path = REFERENCE_FILE.parent / rel
+    stat = path.stat()
+    key = f"{rel}:{stat.st_mtime_ns}:{stat.st_size}"     # a cut-out replaced in place is read again
+    if key not in _PHOTO_CACHE:
+        with Image.open(path) as src:
+            _PHOTO_CACHE[key] = src.convert("RGBA")
+    return _PHOTO_CACHE[key]
 
 
 def _draw_canvas(d) -> Image.Image | None:
@@ -16807,7 +16833,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             # the photo's grade (QF-86): its code and the master's curve
             source_files += [Path(__file__).with_name("photo_grade.py"), Path(__file__).with_name("video_composer.py")]
         if name == "scale":
-            source_files.append(REFERENCE_FILE)
+            source_files += landmark_files()
         if name in ("map", "route"):
             source_files += [p for p in (geo.COUNTRIES_FILE, geo.RELIEF_FILE) if p.is_file()]
         from .encoding import delivery_video_encoder
@@ -16841,8 +16867,9 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             if result and name in original_builders:
                 from .lineage import record_graphic
                 media = [photo] if name in PHOTO_BUILDERS and photo else []
+                landmark, credits = landmark_credit(payload["scale_fact"]) if name == "scale" else ([], [])
                 record_graphic(result, Path(__file__), {"payload": payload, "builder": name,
-                               "width": width, "height": height}, media,
+                               "width": width, "height": height}, media + landmark, credits,
                                dependencies=[REFERENCE_FILE] if name == "scale" else [])
             if result and name in ("map", "route"):
                 from .lineage import record_graphic

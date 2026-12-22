@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import ai_label, release
+from src import ai_label, hold_advice, release
 from src import video_composer as vc
 from src.lineage import record_derived, sidecar
 
@@ -296,9 +296,12 @@ def test_a_master_composed_before_rc87_is_held_when_its_ai_scene_went_out_unlabe
                                      ("art", [photo, art], False, "draws no AI label")):
         check = release.ai_label_on_screen_check(_old_master(tmp_path / name, scenes, badge))
         assert check["status"] == "needs_review", name
-        assert len(check["detail"]) == 1 and why in check["detail"][0] and "Re-render to label it" in check["detail"][0]
+        assert len(check["detail"]) == 1 and why in check["detail"][0]
+        assert check["detail"][0].endswith(hold_advice.AI_LABEL_RERENDER)   # one table's advice, per surface
     report = {"checks": [release.ai_label_on_screen_check(_old_master(tmp_path / "motion2", [clip], True))]}
     assert release.blocking_checks(report) == report["checks"]
+    booked = release.plain_block_reasons(report, surface=hold_advice.BOOKED)[0]
+    assert "a new render labels it (a new version is one)." in booked
 
 
 def test_a_master_composed_before_rc87_passes_with_no_ai_scene_or_a_labelled_illustration(tmp_path):

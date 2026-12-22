@@ -325,9 +325,6 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
 
 
-PRE_RC87_LABEL = "composed before the on-screen AI label covered it; Re-render to label it"
-
-
 def _badged_before_rc87(scene: object) -> bool:
     """Whether the composer before rc87 drew its AI badge over `scene`: an image_gen illustration (gap_gen_, gen_) by
     its name or a name on its lineage chain; never an AI motion clip."""
@@ -348,11 +345,11 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
     cannot be traced, an AI-made one that composer did not label (an AI motion clip: it badged illustrations only),
     or an illustration whose captions file draws no badge. [] when every scene is real or a labelled illustration."""
     from .ai_label import on_screen
+    advice = hold_advice.AI_LABEL_RERENDER
     scenes = composition.get("scenes")
     scenes = list(scenes) if isinstance(scenes, (dict, list)) else []
     if not scenes:
-        return [f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked; "
-                f"{PRE_RC87_LABEL}"]
+        return [f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked; {advice}"]
     try:
         captions = (Path(master).parent / (Path(master).stem + "_captions.ass")).read_text(encoding="utf-8")
     except OSError:
@@ -363,11 +360,11 @@ def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
         verdict, why = on_screen(scene)
         name = Path(scene).name
         if verdict == "unknown":
-            lines.append(f"{name}: not shown to be AI-made or real ({why}); {PRE_RC87_LABEL}")
+            lines.append(f"{name}: not shown to be AI-made or real ({why}); {advice}")
         elif verdict == "ai" and not _badged_before_rc87(scene):
-            lines.append(f"{name}: AI-made ({why}) and shown without the AI-GENERATED label; {PRE_RC87_LABEL}")
+            lines.append(f"{name}: AI-made ({why}) and shown without the AI-GENERATED label; {advice}")
         elif verdict == "ai" and not badge_drawn:
-            lines.append(f"{name}: an AI illustration, but its captions file draws no AI label; {PRE_RC87_LABEL}")
+            lines.append(f"{name}: an AI illustration, but its captions file draws no AI label; {advice}")
     return lines
 
 

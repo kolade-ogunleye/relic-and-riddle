@@ -539,6 +539,6 @@ def test_lane_f_c4_disclosure_badge_never_holds_on_a_data_card(tmp_path):
         a, b = starts[i], starts[i] + durs[i]
         on = sum(max(0.0, min(b, e) - max(a, st)) for st, e in got)
         near = sum(scenes[j].name.startswith("gap_gen_") for j in (i - 1, i + 1) if 0 <= j < len(scenes))
-        assert on <= near * 0.5 / 30 + 1e-6, (s.name, on)   # less than a frame: no frame of the graphic
+        assert on <= near * (0.5 / 30 + 1e-4), (s.name, on)   # under a frame (edges at 4 dp): no graphic frame
     plain = [tmp_path / "a.jpg", tmp_path / "graphic_numbers_01.mp4", tmp_path / "b.jpg"]
     assert reconstruction_badge_intervals(plain, [3.0, 3.0, 3.0], 9.0) == []

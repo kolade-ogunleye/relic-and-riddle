@@ -66,7 +66,8 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
 - **R2, masters composed before rc87.** A manifest with no `ai_label_untraced` record is decided from its own scene
   list. Any scene `on_screen` cannot trace, any AI-made scene the old composer did not badge (it badged gap_gen_/gen_
   illustrations only, so every AI motion clip), or an illustration whose captions file has no `ReconBadge` event holds
-  the video: `needs_review`, "composed before the on-screen AI label covered it; Re-render to label it". A pre-rc87
+  the video: `needs_review`, "composed before the on-screen AI label covered it; re-render it to label it"
+  (`hold_advice.AI_LABEL_RERENDER`, worded per surface: "a new version is one" on a held booking). A pre-rc87
   master with no AI scene, or with only badged illustrations, passes.
 - **R3, cache key.** `src/ai_label.py` is in both master render caches' rule lists (`main.py`, 16:9 "sources" and 9:16
   "rules"), so a change to the rule re-renders the master.
@@ -75,7 +76,7 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
   clips now trace "real" over real photos and "ai" over an AI picture, instead of "unknown" (a hold).
 
 **Release notes line (R2):** after rc87 is installed, a pending or booked video composed before rc87 that shows an AI
-motion clip, or a scene that cannot be traced, is held at post time ("On-screen AI label: ... Re-render to label it")
+motion clip, or a scene that cannot be traced, is held at post time ("On-screen AI label: ... a new render labels it")
 until it is re-rendered. Videos with no AI-made scene, or only labelled illustrations, are not affected.
 
 ### How "unknown" is handled (brief, defect 2)

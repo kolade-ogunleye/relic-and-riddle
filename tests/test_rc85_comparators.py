@@ -33,7 +33,8 @@ def test_liberty_and_rushmore_are_photo_references_and_elizabeth_is_gone():
     assert [r["id"] for r in PHOTO_REFS] == ["R_LIBERTY", "R_RUSHMORE_HEAD"]
     drawn = set(graphics._LANDMARK_DRAWINGS) | set(graphics.SILHOUETTE_WIDTH)
     assert not {"elizabeth", "liberty", "rushmore"} & drawn
-    assert not reference_facts.INACTIVE
+    # changed pin (rc87): the Rushmore cut-out is kept with its record but inactive (blind likeness 40-58 %)
+    assert reference_facts.INACTIVE == {"R_RUSHMORE_HEAD"}
 
 
 @pytest.mark.parametrize("ref", PHOTO_REFS, ids=lambda r: r["id"])
@@ -97,9 +98,27 @@ def test_the_figures_tick_starts_clear_of_the_torch():
 
 def test_a_photo_reference_is_selected_as_before():
     """The selection window is unchanged: 107 ft and 280 ft against the Statue of Liberty, 330 ft against the
-    pyramid, the Colossi (60 ft) against Washington's head."""
+    pyramid; the Colossi (60 ft) have no comparison while Washington's head is inactive (changed pin, rc87)."""
     pick = reference_facts.selected_reference
     assert pick({"value": 107, "unit": "ft"})["id"] == "R_LIBERTY"
     assert pick({"value": 280, "unit": "ft"})["id"] == "R_LIBERTY"
     assert pick({"value": 330, "unit": "ft"})["id"] == "R_PYRAMID"
-    assert pick({"value": 60, "unit": "ft"})["id"] == "R_RUSHMORE_HEAD"
+    assert pick({"value": 60, "unit": "ft"}) is None
+
+
+def test_no_pick_returns_an_inactive_landmark():
+    """rc87 fix 1: a landmark that has not passed the blind likeness gate (INACTIVE) is never selected, at any size, in
+    either unit, whatever else the run excludes (graphic_repair's misread landmarks), by the scale fact or by the
+    graphic's own pick."""
+    pick = reference_facts.selected_reference
+    sizes = [round(0.5 * 1.02 ** k, 3) for k in range(420)]          # 0.5 ft to about 2,000 ft
+    exclusions = ([], ["R_LIBERTY"], ["R_US_HEIGHT"], ["R_LIBERTY", "R_PYRAMID", "R_US_HEIGHT"])
+    for unit in ("ft", "m"):
+        for gone in exclusions:
+            for v in sizes:
+                fact = {"value": v, "unit": unit, reference_facts.EXCLUDED: gone}
+                ref = pick(fact)
+                assert ref is None or ref["id"] not in reference_facts.INACTIVE, (v, unit, gone)
+    for v in sizes:
+        drawn = graphics.pick_reference(v)
+        assert drawn is None or reference_facts.reference_by_label(drawn[0])["id"] not in reference_facts.INACTIVE, v

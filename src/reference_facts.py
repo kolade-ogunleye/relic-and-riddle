@@ -22,12 +22,14 @@ PERSON = "R_US_HEIGHT"
 # (41 pt) at 4x, 90 px (32 pt) at 5x and 43 px (16 pt) at 10.4x (the Colossi); a blind read called it a person "at a
 # glance" at 4x and "barely" at 5x. The floor is 110 px on the 1080 x 1920 frame (40 pt), so 4x.
 PERSON_FALLBACK_MAX_RATIO = 4
-# References kept with their data but never selected (none today). r4 fixes C, lander D1 (2026-12-19) put the Mount
-# Rushmore head here: its drawing failed the likeness gate on every judge (the video check read it as a moai on
-# run_singing_colossi_of_memnon_1797694835). rc85 comparators (2026-12-20): it returns as an NPS photo cut-out of
-# Washington's head. The Catalog of Copyright Entries lists the four heads (Works of Art 1941, G 38930-38933) with no
-# renewal in 1968-70; lander ruling: public domain by non-renewal (docs/reviews/rc85-comparators-2026-12-20).
-INACTIVE: frozenset = frozenset()
+# References kept with their data (and cut-out, and rights record) but never selected. A landmark is active only after
+# it passes the likeness gate: a blind viewer names it from unlabelled renders, confidently, at every drawn size.
+# r4 fixes C, lander D1 (2026-12-19): the Mount Rushmore head's drawing failed it (the video check read it as a moai on
+# run_singing_colossi_of_memnon_1797694835). rc85 comparators (2026-12-20) made it an NPS photo cut-out of Washington's
+# head; rc87 (the independent review's blind read, 2026-12-21): named, but at 40-58 % confidence at every size (the
+# traced polygon's cut edges, a flat bottom through the collar; a single head loses what makes the carving nameable)
+# against 93-96 % for the Statue of Liberty, so it stays out until a cut-out passes.
+INACTIVE: frozenset = frozenset({"R_RUSHMORE_HEAD"})
 
 # r4 fixes C, lander ruling on review G5 (2026-12-19): the likeness question asks whether a drawing reads as what is
 # drawn, never as words no drawing can show (a nationality, "Great"); the person is never asked (D2 gates it by its

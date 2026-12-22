@@ -182,7 +182,8 @@ def require_identity(spec: dict, anchor: dict) -> None:
                  "disambiguation page, or Wikidata did not answer" if title
                  else "it has no Wikidata item or Wikipedia page title")
         raise ValueError(f"Photo search needs a verified subject identity or explicit namesake exclusions: {named}. "
-                         "Use /photos N upload to supply photos")
+                         "Set its page with /photos N subject followed by the page title, or use /photos N upload to "
+                         "supply photos")
 
 
 # ------------------------------------------------------------------------- a new topic's names and title keywords
@@ -273,17 +274,53 @@ def _unspaced(word: str) -> bool:
 _NAME_WORD = re.compile(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*")
 
 
+def kind_words(names: list[str]) -> frozenset:
+    """The common English words (common_words) of a subject's names of two or more words: each says what kind of
+    thing it is or of what, never alone which one, however capitalised (rc87, production 2026-12-21: "tunnel",
+    capitalised in "Tunnel of Eupalinos", passed as a proper name and admitted six Met photos of other tunnels;
+    "Cup" of "Lycurgus Cup", "Amber" and "Room" of "Amber Room", "Zimbabwe" of "Great Zimbabwe"). Such a name names
+    its subject only whole (keyword_core). In a name "X of Y" they are X's words: Y is a name of its own ("Delhi" of
+    "Iron pillar of Delhi", the subject's own town). Each part of a name is read alone ("Kailasa Temple, Ellora"),
+    and a one-word name is its own name ("Pantheon")."""
+    found = set()
+    for name in names:
+        for part in re.split(r"[,()]", name or ""):
+            words = [_norm(w) for w in _NAME_WORD.findall(part)]
+            if len(words) > 1:
+                found.update(w for w in (words[:words.index("of")] if "of" in words[1:] else words)
+                             if w in common_words())
+    return frozenset(found)
+
+
 def proper_words(names: list[str], queries: list[str] = ()) -> frozenset:
     """The words capitalised in the subject's own names (Antikythera, Damascus) and in its proposed `queries`: its
     names, never common words. A query's first word is capitalised as every sentence's is (review R2-1: "Steel blade
     Damascus pattern" names no "steel"): it counts only when the word after it is capitalised too, a run of names
-    ("Pantheon Rome dome interior", "Caesarea Maritima harbour"), or when it is capitalised elsewhere."""
+    ("Pantheon Rome dome interior", "Caesarea Maritima harbour"), or when it is capitalised elsewhere. A word of the
+    subject's kind in its names (kind_words: "Tunnel" of "Tunnel of Eupalinos") is never one, however written."""
     words = [w for n in names for w in _NAME_WORD.findall(n or "") if w[:1].isupper()]
     for query in queries:
         found = _NAME_WORD.findall(query or "")
         words += [w for i, w in enumerate(found) if w[:1].isupper()
                   and (i > 0 or (len(found) > 1 and found[1][:1].isupper()))]
-    return frozenset(_norm(w) for w in words)
+    return frozenset(_norm(w) for w in words) - kind_words(names)
+
+
+def naming_keywords(spec: dict) -> list[str]:
+    """The title keywords of a topic's spec that name its subject (KEYWORD_RULE without a setting): a keyword of its
+    kind alone ("tunnel" for the Tunnel of Eupalinos), of generic words alone ("baths of") or one common word that
+    is no proper name of it, is left out. A museum's search answers any object whose text has a word of the search
+    (rc87: Met photos of the Sutro Tunnel and a railway tunnel at Vienne, for the Tunnel of Eupalinos), so only these
+    admit a museum's objects; a spec written before this rule keeps its keywords for Commons, whose searches are
+    the subject's own. Its names: its exact page title; its proper names also from its searches. A proper name of
+    generic words, every word capitalised in them ("Terracotta Army", a part's name: keyword_core), names it too."""
+    names = [str(spec.get("wikidata_title") or "")]
+    proper = proper_words(names, [str(q) for q in spec.get("queries") or []])
+
+    def names_it(keyword: str) -> bool:
+        words = _words(keyword)
+        return specific_keyword(keyword, proper=proper) or (len(words) > 1 and all(w in proper for w in words))
+    return [k for k in spec.get("keywords") or [] if isinstance(k, str) and names_it(k)]
 
 
 def common_word(keyword: str, proper: frozenset = frozenset()) -> bool:
@@ -392,7 +429,8 @@ def subject_names(title: str) -> dict:
     if not params:
         return {}
     try:
-        entities = commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=60).json().get("entities", {})
+        answer = commons._get(WIKIDATA_API, params=params, timeout=30, max_wait=60).json()
+        entities = answer.get("entities", {})
     except Exception as exc:   # noqa: BLE001 - a name lookup never blocks adding a topic: its page title still names it
         reason = f"Wikidata did not answer for {title!r} ({type(exc).__name__}: {str(exc)[:160]})"
         log.warning("Photo search names not checked: %s; the page title alone names the subject", reason)
@@ -411,6 +449,11 @@ def subject_names(title: str) -> dict:
             if 1 < len(text) <= 200 and re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]+)?", language):
                 native.append((text, language))
     out = {"qid": entity["id"], "label": label.strip(), "native": list(dict.fromkeys(native)), "parts": []}
+    # The page as Wikipedia writes it, when Wikidata normalised the title asked (its case, a redirect's target)
+    normalized = [n.get("to") for n in ((answer.get("normalized") or {}) if isinstance(answer, dict) else {}).values()
+                  if isinstance(n, dict) and n.get("from") == title and isinstance(n.get("to"), str)]
+    if normalized and _title(normalized[0]):
+        out["page"] = _title(normalized[0])
     # The subject's parts (P527 "has part": the Terracotta Army of the First Emperor's mausoleum, the figures of the
     # Nazca lines) are named in its photos' titles: their English labels, one more request
     parts = [claim.get("mainsnak", {}).get("datavalue", {}).get("value", {}) for claim in
@@ -435,35 +478,142 @@ def naming_part(part: str, setting: frozenset = frozenset()) -> bool:
     """Whether a part of the subject (Wikidata P527) names one thing of its own (review R2-4): its core is specific
     and is not made of common words alone unless they are a name ("Terracotta Army", "Nazca hummingbird" yes;
     "steel", "wrought iron", "gold leaf": materials, never)."""
-    proper = proper_words([part])
+    proper = frozenset(_norm(w) for w in _NAME_WORD.findall(part or "") if w[:1].isupper())   # its name, whole
     core = keyword_core(part, setting, proper)
     return bool(core) and not all(w in common_words() and w not in proper for w in _words(core))
 
 
-def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), city: str = "") -> dict:
-    """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
-    subject's bare name and its native and official names (subject_names), then the searches proposed; its title
-    keywords are subject_keywords of those names in its `places` (city, region, country), its own town `city`
-    allowed (town_words); its languages are the native names' (query_plan then searches the item's label in them
-    too). When Wikidata did not answer, the spec says so ("names_unchecked": the reason), so the topic can be
-    re-specced. Then structured_spec: the shot plan, from the bare name, and the page title."""
-    page = " ".join(str(wikipedia_title or "").split())[:200]
-    found = subject_names(page) if page else {}
+def _title(text) -> str:
+    return " ".join(str(text or "").split())[:200]
+
+
+SUBJECT_PAGES_MAX = 4   # candidate page titles asked for a new topic's subject (one Wikidata request each)
+
+
+def subject_page(candidates) -> tuple[str, dict]:
+    """The subject's exact English Wikipedia page among `candidates` (titles, in order): (title, its subject_names
+    answer) for the first that names one item, never a missing or disambiguation page; ("", {"unchecked": reason,
+    "title": the title asked}) when Wikidata did not answer (none is asked after it); ("", {"tried": [titles]}) when
+    none names one. At most SUBJECT_PAGES_MAX are asked."""
+    tried: list[str] = []
+    for candidate in candidates:
+        title = _title(candidate)
+        if not title or title.casefold() in {t.casefold() for t in tried}:
+            continue
+        if len(tried) >= SUBJECT_PAGES_MAX:
+            break
+        tried.append(title)
+        found = subject_names(title)
+        if found.get("qid"):
+            return title, found
+        if found.get("unchecked"):
+            return "", {**found, "title": title}
+    return "", {"tried": tried}
+
+
+def _page_names(page: str, found: dict, places: tuple) -> tuple[list[str], list[str], list[str]]:
+    """(the names, the naming parts and the non-English languages) the subject `page` gives its spec (`found`: its
+    subject_names answer)."""
     native = found.get("native") or []
     names = list(dict.fromkeys(n for n in [found.get("label", ""), page, *[t for t, _ in native]] if n))[:NAMES_MAX]
     parts = [p for p in found.get("parts") or [] if naming_part(p, setting_words(*places))][:PARTS_MAX]
+    return names, parts, [lang for lang in dict.fromkeys(lang for _, lang in native) if lang != "en"]
+
+
+def _page_derivation(page: str, found: dict, places: tuple, queries: list, languages: list) -> dict:
+    """What a subject page put into a spec, so a page named later can take it out again (with_subject_page): its
+    names and parts (searches), their keyword cores and stems (subject_keywords), and the languages it added."""
+    names, parts, page_languages = _page_names(page, found, places)
+    named = [*names, *parts]
+    setting, proper = setting_words(*places), proper_words(named, queries)
+    cores = [keyword_core(n, setting, proper) for n in named]
+    keywords = [k for c in cores for k in (c, stem(c)) if k] + [_norm(n) for n in named[:1]]
+    return {"names": named, "keywords": list(dict.fromkeys(keywords)),
+            "languages": [lang for lang in page_languages if lang not in languages]}
+
+
+def _named_spec(spec: dict, page: str, found: dict, places: tuple, city: str) -> dict:
+    """`spec` with the searches and title keywords of the subject `page` names (`found`: its subject_names answer).
+    What the page put in is recorded ("subject_derived": _page_derivation)."""
+    names, parts, languages = _page_names(page, found, places)
     queries: dict[str, str] = {}
     for q in [*names, *parts[:PARTS_SEARCHED], *spec.get("queries", [])]:
         q = " ".join(str(q or "").split())
         if q:
             queries.setdefault(q.casefold(), q)
+    # Without a page, the subject's bare name (the first search) names it for its keywords, never a display title
+    named = [*names, *parts] or list(queries.values())[:1]
     out = {**spec, "queries": list(queries.values()),
-           "keywords": subject_keywords(spec.get("keywords") or [], [*names, *parts], setting_words(*places),
+           "keywords": subject_keywords(spec.get("keywords") or [], named, setting_words(*places),
                                         queries=list(spec.get("queries") or []), town=town_words(city, places))}
-    out.pop("names_unchecked", None)
+    for stale in ("names_unchecked", "subject_unresolved", "subject_derived"):
+        out.pop(stale, None)
     if found.get("unchecked"):
         out["names_unchecked"] = found["unchecked"]
-    languages = [lang for lang in dict.fromkeys(lang for _, lang in native) if lang != "en"]
+    if page:
+        out["subject_derived"] = _page_derivation(page, found, places, list(spec.get("queries") or []),
+                                                  list(spec.get("languages") or []))
     if languages:
         out["languages"] = list(dict.fromkeys([*spec.get("languages", []), *languages]))[:4]
     return structured_spec(out, wikipedia_title=page)
+
+
+def new_topic_spec(spec: dict, wikipedia_title: str = "", places: tuple = (), city: str = "",
+                   candidates=()) -> dict:
+    """A new topic's photo search spec (an approved proposal, a topic added by title): its searches start with the
+    subject's bare name and its native and official names (subject_names), then the searches proposed; its title
+    keywords are subject_keywords of those names in its `places` (city, region, country), its own town `city`
+    allowed (town_words); its languages are the native names' (query_plan then searches the item's label in them
+    too). When Wikidata did not answer, the spec says so ("names_unchecked": the reason), so the topic can be
+    re-specced. Then structured_spec: the shot plan, from the bare name, and the page title.
+
+    `wikipedia_title` is a page the subject is known by (a topic added by its title). Otherwise the page is the
+    first of `candidates` that is an exact page (subject_page; an approved proposal's cited pages and its own
+    searches, rc87). When none is, nothing is taken for the page: the spec says so ("subject_unresolved") and the
+    fetch is held until the operator names the page (/photos N subject). When Wikidata did not answer, the candidate
+    asked is the page, verified when the photos are fetched (require_identity)."""
+    page = _title(wikipedia_title)
+    if page:
+        return _named_spec(spec, page, subject_names(page), places, city)
+    page, found = subject_page(candidates)
+    if not page and found.get("unchecked"):
+        page = found["title"]
+    out = _named_spec(spec, page, found, places, city)
+    if not page:
+        tried = "; ".join(found.get("tried") or []) or "none given"
+        out["subject_unresolved"] = f"no exact English Wikipedia page among: {tried}"
+    return out
+
+
+def with_subject_page(spec: dict, page: str, found: dict, places: tuple = (), city: str = "",
+                      previous: dict | None = None) -> dict:
+    """`spec` with the subject page the operator named (/photos N subject, rc87): `found` is that page's
+    subject_names answer, and must name one item; the page is stored as Wikipedia writes it when Wikidata normalised
+    it. Everything the earlier page put in leaves the spec (review R1: a wrong page that was a real item kept its
+    native name searched, as a keyword and its language): its names and parts leave the searches, their keyword cores
+    and stems the keywords, the languages it added the languages. They are the spec's record ("subject_derived");
+    a spec written before the record is read from `previous`, the earlier page's subject_names answer (asked before
+    the topic store is locked), else its title alone. The title keywords are derived again (subject_keywords keeps
+    only those that name the subject); a shot plan drawn from the earlier first search is drawn again from the new
+    one; a curated QID gives way to the page."""
+    if not found.get("qid"):
+        raise ValueError("The page names no Wikidata item")
+    old_page, old_first = _title(spec.get("wikidata_title")), _title((spec.get("queries") or [""])[0])
+    derived = spec.get("subject_derived")
+    if not isinstance(derived, dict):
+        derived = _page_derivation(old_page, previous if (previous or {}).get("qid") else {}, places,
+                                   list(spec.get("queries") or []), []) if old_page else {}
+    names = {_title(n).casefold() for n in [old_page, *(derived.get("names") or [])] if _title(n)}
+    keys = {_norm(k) for k in derived.get("keywords") or []}
+    languages = set(derived.get("languages") or [])
+    stale = ("wikidata_title", "qid", "subject_unresolved", "names_unchecked", "subject_derived", "languages")
+    base = {k: v for k, v in spec.items() if k not in stale}
+    base["queries"] = [q for q in spec.get("queries") or [] if _title(q).casefold() not in names]
+    base["keywords"] = [k for k in spec.get("keywords") or [] if _norm(k) not in keys]
+    kept = [lang for lang in spec.get("languages") or [] if lang not in languages]
+    if kept:
+        base["languages"] = kept
+    shots = spec.get("shot_queries") or []
+    if shots and old_first and all(str(s.get("query", "")).startswith(old_first + " ") for s in shots):
+        base.pop("shot_queries")
+    return _named_spec(base, _title(found.get("page") or page), found, places, city)

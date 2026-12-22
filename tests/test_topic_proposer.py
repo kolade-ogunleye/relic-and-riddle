@@ -41,7 +41,9 @@ def test_propose_keeps_only_verified_new_ideas(wired, monkeypatch):
 
 def test_add_appends_to_bank_queries_and_db(wired, monkeypatch):
     db, queries = wired
-    monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[_proposal("roman_dodecahedron")]))
+    # rc87: the subject's page and name come from its own searches (the first its bare name), never its title
+    proposal = _proposal("roman_dodecahedron").model_copy(update={"image_queries": ["Roman dodecahedron", "site"]})
+    monkeypatch.setattr(tp, "structured_call", lambda *a, **k: TopicProposals(topics=[proposal]))
     tp.propose(db)
     topic_id = tp.add(db, "roman_dodecahedron")
     assert topic_id == "roman_dodecahedron"

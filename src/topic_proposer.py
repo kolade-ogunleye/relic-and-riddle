@@ -210,17 +210,20 @@ def origin_note(topic: dict) -> str:
     return f"🗂 Topic origin: {added.get('by', '?')}, {added.get('via', '?')}, {added.get('at', '?')}" + chip
 
 
-def _wikipedia_title(p: TopicProposal) -> str:
-    """The English Wikipedia page a proposal cites, else its title: the exact sitelink its photo subject is verified
-    by (photo_queries.require_identity), never a search hit."""
+def _subject_pages(p: TopicProposal) -> list[str]:
+    """Where a proposal's subject page may be, in order (photo_queries.subject_page takes the first exact page): the
+    English Wikipedia pages it cites, then its own photo searches, the first of which is the subject's bare name and
+    the next its local or official name. Never its title: a display title ("Rust-Proof Iron Pillar of Delhi") names
+    no page, and it was taken for one when no Wikipedia page was cited (rc87: 3 of 10 production topics)."""
     from urllib.parse import unquote, urlparse
+    pages = []
     for source in p.sources:
         url = urlparse(str(source.url))
         if url.netloc.lower() in {"en.wikipedia.org", "en.m.wikipedia.org"} and url.path.startswith("/wiki/"):
             page = unquote(url.path.removeprefix("/wiki/")).replace("_", " ").strip()
             if page and ":" not in page:
-                return page
-    return p.title
+                pages.append(page)
+    return pages + list(p.image_queries)
 
 
 @serialized
@@ -266,7 +269,7 @@ def add(db: PipelineDatabase, slug: str) -> str:
             "archetypes": decomp.get("archetypes", {}),
         }
     from .photo_queries import new_topic_spec
-    queries[topic_id] = new_topic_spec(queries[topic_id], wikipedia_title=_wikipedia_title(p),
+    queries[topic_id] = new_topic_spec(queries[topic_id], candidates=_subject_pages(p),
                                        places=(p.location.city, p.location.region, p.location.country),
                                        city=p.location.city)
     from .topic_store import commit
@@ -274,6 +277,29 @@ def add(db: PipelineDatabase, slug: str) -> str:
     db.set_setting(PENDING_KEY, json.dumps(store))
     db._seed_topics_from_json()
     return topic_id
+
+
+@serialized
+def set_subject_page(topic_id: str, page: str, found: dict, previous: dict | None = None) -> dict:
+    """Stores the subject page the operator named for a topic of this host (/photos N subject, rc87) in its photo
+    search spec, and returns the spec. `found`: the page's photo_queries.subject_names answer, asked before (never
+    under the topic store's lock); `previous`: the earlier page's, for a spec that has no record of what that page
+    put in (photo_queries.with_subject_page). A topic whose searches ship with the release is refused: a release's
+    spec is the release's (topic_store.read_queries), so the change would not hold."""
+    from .photo_queries import with_subject_page
+    from .topic_store import commit, read_queries, shipped_ids
+    if topic_id in shipped_ids(QUERIES):
+        raise ValueError("This topic's photo searches come with the release, so its subject page is set there")
+    queries = read_queries(QUERIES)
+    if not isinstance(queries.get(topic_id), dict):
+        raise ValueError("This topic has no photo searches yet: upload your own photos")
+    bank = _bank()
+    location = next((t.get("location") or {} for t in bank.get("topics", []) if t.get("id") == topic_id), {})
+    places = tuple(str(location.get(k) or "") for k in ("city", "region", "country"))
+    queries[topic_id] = with_subject_page(queries[topic_id], page, found, places=places, city=places[0],
+                                          previous=previous)
+    commit(BANK, QUERIES, bank, queries)
+    return queries[topic_id]
 
 
 @serialized

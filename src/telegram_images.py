@@ -161,6 +161,27 @@ def _image_queries():
 FETCH_HOLD = "No curated photo search for this topic yet: upload your own photos."
 
 
+def subject_line(topic_id, serial):
+    """(the topic photo card's line on the page its photos are checked against, whether this host may set it) (rc87):
+    a page the operator can see is wrong (a display title taken for one) or missing, and change with /photos N
+    subject. A topic whose searches ship with the release has its page set there. ("", False) without searches."""
+    from . import config
+    from .topic_store import shipped_ids
+    try:
+        spec = _image_queries().get(topic_id)
+        settable = topic_id not in shipped_ids(config.TOPICS_DIR / "image_queries.json")
+    except (OSError, ValueError):
+        return "", False
+    if not isinstance(spec, dict):
+        return "", False
+    if spec.get("wikidata_title"):
+        return f"📖 Subject page: {spec['wikidata_title']}", settable
+    if spec.get("qid"):
+        return f"📖 Subject: Wikidata item {spec['qid']}", settable
+    return (f"📖 Subject page: none found. Set it with /photos {serial} subject and the page title"
+            if settable else "📖 Subject page: none"), settable
+
+
 def fetch_hold(topic_id):
     """Why Fetch cannot run for this topic ("" when it can): the screens and the fetch read the same searches."""
     try:

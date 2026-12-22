@@ -22,8 +22,9 @@ GROUPS = {
         ("ideas", "Topic ideas · research · waiting · unesco"),
     ],
     "Pictures and media": [
-        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · 4 restore · "
-                   "[Use the sheet to keep or drop photos. Restore puts back photos the automatic review dropped.]"),
+        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · 4 restore · 4 subject Page title · "
+                   "[Use the sheet to keep or drop photos. Restore puts back photos the automatic review dropped. "
+                   "Subject names the topic's English Wikipedia page, which its photos are checked against.]"),
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
         ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "
@@ -48,7 +49,7 @@ GROUPS = {
 # names were removed on 2026-10-25 (operator: no retired command should still be mentioned or half-work).
 ALIASES = {"start": "dashboard"}
 PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep",
-               "upload": "upload", "restore": "restore"}
+               "upload": "upload", "restore": "restore", "subject": "photosubject"}
 
 
 def menu():
@@ -126,7 +127,8 @@ def normalise_command(command, args):
         if len(words) > 1 and words[1].lower() in PHOTO_VERBS:  # /photos 4 review · /photos 4 keep 2 7
             verb = words[1].lower()
             return (PHOTO_VERBS[verb],
-                    " ".join([words[0]] + words[2:]) if verb in ("keep", "drop", "unkeep", "restore") else words[0])
+                    " ".join([words[0]] + words[2:]) if verb in ("keep", "drop", "unkeep", "restore", "subject")
+                    else words[0])
         return "image", words[0]
     elif command == "ideas":
         if first in ("research", "waiting", "unesco"):

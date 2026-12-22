@@ -1916,9 +1916,6 @@
   "tests/test_qf54a_photo_search.py": {
    "E501": 1
   },
-  "tests/test_qf55_category_anchor.py": {
-   "E501": 1
-  },
   "tests/test_qf56_photo_merit.py": {
    "E501": 1
   },

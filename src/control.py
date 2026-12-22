@@ -4682,14 +4682,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                            if cr["images"] else "No photos yet.")
             except PHOTO_RECORD_ERRORS:   # a damaged record is named, never a crash (TG-G4 review S1-2)
                 return heading + "\n\nPhoto credits unreadable.", back
-            from .telegram_images import fetch_hold
+            from .telegram_images import fetch_hold, subject_line
             hold = fetch_hold(topic["id"])   # Fetch is offered only where it can run (TG-G4 review S2-2)
             upload = {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}
             buttons = [[upload] if hold else
                        [job_button(db, f"fetchimages:{args}", "🔎 Fetch more" if cr["images"] else "🔎 Fetch photos"), upload]]
             if cr["images"]:
                 buttons.append([{"text": "🖼 Review the set", "callback_data": f"review:{args}"}])
-            note = f"\n\n🔎 {html.escape(hold)}" if hold else ""
+            # The page its photos are checked against, and the way to set it on a topic of this host (rc87)
+            subject, settable = subject_line(topic["id"], topic["serial"])
+            if settable:
+                buttons.append([{"text": "📖 Set the subject page",
+                                 "copy_text": {"text": f"/photos {args} subject "}}])
+            note = (f"\n\n{html.escape(subject)}" if subject else "") + (f"\n\n🔎 {html.escape(hold)}" if hold else "")
             doors = ("Fetch licensed photos, upload your own with guided prompts, or review this set." if cr["images"]
                      else "Fetch licensed photos or upload your own with guided prompts.")
             return f"{heading}\n\n{summary}{note}\n\n{doors} New images need human review.", buttons + back
@@ -4789,6 +4794,45 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if revision in available_photo_drops(topic_dir):
                 back.insert(0, [photo_undo_button(ref, revision)])
             return html.escape(msg) + f"\n<b>{html.escape(set_title(topic_dir))}</b>", back
+        if command == "photosubject":   # the English Wikipedia page a topic's photos are checked against (rc87)
+            ref, _, page = args.strip().partition(" ")
+            page = " ".join(page.split())
+            if not ref or not page:
+                return ("📖 <b>Subject page</b>\n\nType /photos N subject and the exact title of the topic's English "
+                        "Wikipedia page, as the page writes it.",
+                        [[{"text": "🖼 Photo sets", "callback_data": "imagepick:0"}], [HOME]])
+            from .telegram_images import topic_for
+            topic = topic_for(db, ref, check_producing=False)   # searches only: the next fetch reads them
+            ref = topic_ref(topic["id"])
+            named = f"\n<b>{html.escape(topic['title'])}</b>"
+            back = [[{"text": "🖼 Topic pictures", "callback_data": f"imagehelp:{ref}"}], [HOME]]
+            from .photo_queries import subject_names
+            found = subject_names(page)   # asked before the topic store is locked: it can wait out a rate limit
+            if not found.get("qid"):
+                why = ("Wikidata did not answer, so the page could not be checked. Try again in a few minutes."
+                       if found.get("unchecked") else
+                       f"“{page}” is not an exact English Wikipedia page title (nor a redirect to one), or it is a "
+                       "disambiguation page. Copy the title from the top of the page.")
+                return f"📖 <b>Subject page not set</b>\n{html.escape(why)}{named}", back
+            # A spec written before its page's names were recorded: the earlier page's names, asked now (review R1)
+            from .telegram_images import _image_queries
+            earlier = _image_queries().get(topic["id"]) or {}
+            previous = None
+            if earlier.get("wikidata_title") and not isinstance(earlier.get("subject_derived"), dict):
+                previous = subject_names(str(earlier["wikidata_title"]))
+                if previous.get("unchecked"):
+                    return ("📖 <b>Subject page not set</b>\nWikidata did not answer for the earlier page, so its "
+                            f"names could not be taken out. Try again in a few minutes.{named}", back)
+            from . import topic_proposer
+            try:
+                spec = topic_proposer.set_subject_page(topic["id"], page, found, previous=previous)
+            except ValueError as refused:
+                return f"📖 <b>Subject page not set</b>\n{html.escape(str(refused))}{named}", back
+            page = spec["wikidata_title"]   # as Wikipedia writes it
+            label = str(found.get("label") or "")
+            item = f" ({label})" if label and label.casefold() != page.casefold() else ""
+            return (f"📖 <b>Subject page set</b>: {html.escape(page + item)}{named}\nThe next photo fetch checks its "
+                    f"photos against this page and searches first for “{html.escape(spec['queries'][0])}”.", back)
         if command == "restore":   # the photos the automatic review dropped, back as kept by you (row A3)
             from .credits import dropped_revision, restore_images, review_dropped
             parts = args.split()
@@ -5715,7 +5759,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         command, args = normalise_command(command, args)
         ref = (args.split() or [""])[0].split("@", 1)[0]
         try:
-            if command in ("fetchimages", "filmfind") and (ref or command == "filmfind"):
+            if command in ("fetchimages", "filmfind", "photosubject") and (ref or command == "filmfind"):
                 topic_for(db, ref, check_producing=False)
             elif command == "review" and ref:
                 _resolve_topic_dir(ref, assets_dir, db=db)

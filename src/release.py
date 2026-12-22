@@ -325,19 +325,74 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
 
 
+PRE_RC87_LABEL = "composed before the on-screen AI label covered it; Re-render to label it"
+
+
+def _badged_before_rc87(scene: object) -> bool:
+    """Whether the composer before rc87 drew its AI badge over `scene`: an image_gen illustration (gap_gen_, gen_) by
+    its name or a name on its lineage chain; never an AI motion clip."""
+    from .ai_label import ILLUSTRATION_PREFIXES
+    from .lineage import source_chain
+    path = Path(str(scene))
+    if path.stem.startswith(ILLUSTRATION_PREFIXES):
+        return True
+    try:
+        return any(Path(str(s.get("path", ""))).stem.startswith(ILLUSTRATION_PREFIXES) for s in source_chain(path))
+    except Exception:  # noqa: BLE001 - as that composer read it: an unreadable lineage was no illustration
+        return False
+
+
+def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
+    """For a master composed before rc87 (its manifest has no "ai_label_untraced"): each scene that went out without
+    the on-screen label it needs now, decided from the manifest's own scene list (ai_label.on_screen): one that
+    cannot be traced, an AI-made one that composer did not label (an AI motion clip: it badged illustrations only),
+    or an illustration whose captions file draws no badge. [] when every scene is real or a labelled illustration."""
+    from .ai_label import on_screen
+    scenes = composition.get("scenes")
+    scenes = list(scenes) if isinstance(scenes, (dict, list)) else []
+    if not scenes:
+        return [f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked; "
+                f"{PRE_RC87_LABEL}"]
+    try:
+        captions = (Path(master).parent / (Path(master).stem + "_captions.ass")).read_text(encoding="utf-8")
+    except OSError:
+        captions = ""
+    badge_drawn = any(ln.startswith("Dialogue:") and ",ReconBadge," in ln for ln in captions.splitlines())
+    lines: list[str] = []
+    for scene in dict.fromkeys(str(s) for s in scenes):
+        verdict, why = on_screen(scene)
+        name = Path(scene).name
+        if verdict == "unknown":
+            lines.append(f"{name}: not shown to be AI-made or real ({why}); {PRE_RC87_LABEL}")
+        elif verdict == "ai" and not _badged_before_rc87(scene):
+            lines.append(f"{name}: AI-made ({why}) and shown without the AI-GENERATED label; {PRE_RC87_LABEL}")
+        elif verdict == "ai" and not badge_drawn:
+            lines.append(f"{name}: an AI illustration, but its captions file draws no AI label; {PRE_RC87_LABEL}")
+    return lines
+
+
 def ai_label_on_screen_check(master: Path) -> dict | None:
     """rc87: the on-screen AI label (AI-GENERATED) is drawn over every scene the AI label's rule calls AI-made
     (ai_label.on_screen); a scene the rule cannot trace was neither labelled nor passed, and the composer recorded it
     (composition manifest "ai_label_untraced"). Any such scene holds the video for review, as music whose rights
-    cannot be traced does (music_content_id: needs_review, which a real post's gate blocks and a dry run shows). None
-    for a manifest that cannot be read (composition_inputs fails it) or was written before rc87 (no record)."""
+    cannot be traced does (music_content_id: needs_review, which a real post's gate blocks and a dry run shows).
+    A master composed before rc87 (no record; the release report is written again at post time with the deployed
+    code) is decided from its manifest's scenes (_pre_rc87_label): one that needs the label and went out without it
+    is held, to be re-rendered; one with no AI scene passes (fix round 1, R2). None for a manifest that cannot be
+    read (composition_inputs fails it)."""
     try:
         composition = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    untraced = composition.get("ai_label_untraced") if isinstance(composition, dict) else None
-    if not isinstance(untraced, list):
+    if not isinstance(composition, dict):
         return None
+    untraced = composition.get("ai_label_untraced")
+    if not isinstance(untraced, list):
+        held = _pre_rc87_label(master, composition)
+        if not held:
+            return {"name": "ai_label_on_screen", "status": "pass",
+                    "detail": "Composed before rc87: no scene needs the AI label it went out without."}
+        return {"name": "ai_label_on_screen", "status": "needs_review", "detail": held}
     if not untraced:
         return {"name": "ai_label_on_screen", "status": "pass",
                 "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}

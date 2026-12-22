@@ -230,26 +230,71 @@ def is_photo_still(item) -> bool:
     return not any(Path(s).stem.startswith(_NOT_PHOTO_STEMS) for s in chain)
 
 
-def reconstruction_badge_intervals(scene_images, durations, vo_dur: float) -> list[tuple[float, float]]:
-    """(start, end) seconds the AI badge is on screen: each AI-made scene's beat (ai_label.on_screen "ai": an AI
-    illustration, an AI motion clip, a copy of either; rc87, the platforms' AI-label rule, which fails closed: a
-    scene it cannot trace is held for review, ai_label.untraced_scenes, never passed silently unlabelled), widened by
-    TRANS_DUR / 2 on each side so the crossfades into and out of it are covered (2026-11-02, the clip is visible
-    from TRANS_DUR / 2 before its cut), clamped at 0 and merged where they touch."""
+def scene_timeline(durations: list[float], vo_dur: float,
+                   act_cuts: list[float] | None = None) -> dict[str, list[float]]:
+    """The composed scene timeline (video seconds), the one compose_video cuts the picture on: `boundaries` (each
+    scene boundary rounded to the nearest frame), `fades` (act_dissolve_s at a boundary listed in act_cuts, else 0: a
+    hard cut), and each scene's clip span `starts` / `ends` (a boundary, or half its dissolve before / after it). A
+    cut consumes no overlap; each clip at a dissolve supplies half of it, so later boundaries never drift."""
+    n = len(durations)
+    boundaries = [round(sum(durations[:k + 1]) * VIDEO_FPS) / VIDEO_FPS for k in range(n - 1)]
+    fades = [act_dissolve_s() if any(abs(b - a) <= 0.5 / VIDEO_FPS + 1e-6 for a in (act_cuts or [])) else 0.0
+             for b in boundaries]
+    starts = [0.0, *[b - fade / 2 for b, fade in zip(boundaries, fades)]]
+    ends = [*[b + fade / 2 for b, fade in zip(boundaries, fades)], math.ceil(vo_dur * VIDEO_FPS) / VIDEO_FPS]
+    return {"boundaries": boundaries, "fades": fades, "starts": starts, "ends": ends}
+
+
+def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_cuts: list[float] | None = None,
+                                   offset_s: float = 0.0, hook_fade_at: float | None = None
+                                   ) -> list[tuple[float, float]]:
+    """(start, end) caption seconds (video seconds less `offset_s`, the opening hook's) the AI badge is on screen:
+    exactly the frames on which an AI-made scene (ai_label.on_screen "ai": an AI illustration, an AI motion clip, a
+    copy of either; the platforms' AI-label rule, which fails closed: a scene it cannot trace is held for review,
+    ai_label.untraced_scenes) is visible in the composed timeline (scene_timeline over the video `durations`), its
+    crossfades included (operator ruling 2026-12-21). rc87 fix round 1: the badge was the beat widened by a fixed
+    TRANS_DUR / 2, so at a hard cut (every 9:16 boundary) it stood 6 frames over the neighbouring real shot, and at the
+    0.5 s act dissolve it came 0.05 s late.
+    Each edge sits half a frame before a frame, so the centisecond event times can never take in a neighbour's frame
+    or miss one of the scene's:
+    - at a hard cut, the cut: from half a frame before the scene's first frame, to half a frame before the next one's;
+    - at a dissolve, the whole dissolve: the scene shows on every frame strictly inside it (at its ends it is fully
+      transparent), from the first frame after the dissolve starts to the last one before it ends;
+    - scene 0 under an opening hook (`hook_fade_at`: when the hook starts to dissolve into it, video seconds), from
+      the first frame after that; with no hook, from frame 0.
+    Merged where they touch."""
     from .ai_label import on_screen
+    n = len(scene_images)
+    if not durations or len(durations) != n:
+        durations = [vo_dur / max(1, n)] * n
+    line = scene_timeline(list(durations), vo_dur, act_cuts)
+    fps, eps = VIDEO_FPS, 1e-6
+
+    def first_frame(i: int) -> int:
+        if i == 0:
+            return 0 if hook_fade_at is None else math.floor(hook_fade_at * fps + eps) + 1
+        if line["fades"][i - 1]:
+            return math.floor(line["starts"][i] * fps + eps) + 1
+        return round(line["starts"][i] * fps)
+
+    def end_frame(i: int) -> int:   # exclusive
+        if i < n - 1 and line["fades"][i]:
+            return math.ceil(line["ends"][i] * fps - eps)
+        return round(line["ends"][i] * fps)
+
     out: list[tuple[float, float]] = []
-    cur_t = 0.0
-    n = max(1, len(scene_images))
     for i, item in enumerate(scene_images):
-        dur = durations[i] if durations and i < len(durations) else (vo_dur / n)
-        if on_screen(item)[0] == "ai":
-            start, end = max(0.0, cur_t - TRANS_DUR / 2), cur_t + dur + TRANS_DUR / 2
-            if out and start <= out[-1][1]:
-                out[-1] = (out[-1][0], max(out[-1][1], end))
-            else:
-                out.append((start, end))
-        cur_t += dur
+        if on_screen(item)[0] != "ai":
+            continue
+        start = round((first_frame(i) - 0.5) / fps - offset_s, 4) if first_frame(i) else round(-offset_s, 4)
+        end = round((end_frame(i) - 0.5) / fps - offset_s, 4)
+        if out and start <= out[-1][1] + eps:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
     return out
+
+
 # An AI motion clip keeps a locked camera (motion.build_motion_prompt: camera moves warped the architecture), so
 # an opening that is one held still for its first seconds (Meta's Creator assistant, 2026-10-28: "viewers decide
 # in under two seconds"). The opening clip gets the stills' push on top (still_camera's "hook" preset, moving from
@@ -7244,8 +7289,8 @@ def clear_badge_intervals(intervals: list[tuple[float, float]], scene_images: li
                           width: int, height: int) -> tuple[list[tuple[float, float]], list[dict[str, Any]]]:
     """The reconstruction badge's intervals with every stretch over a graphic clip whose badge corner is not free
     taken out, and what was taken out (freeze cycle 5, stream PLATES; panel 6 AD r2: the plate overprinted the top
-    of a numbers graphic's figure). The badge is on for a generated illustration's beat and half a crossfade either
-    side (reconstruction_badge_intervals), so it reaches a neighbouring graphic for TRANS_DUR / 2: there it stays
+    of a numbers graphic's figure). The badge is on while an AI-made scene is visible, its crossfades included
+    (reconstruction_badge_intervals), so at an act dissolve it reaches a neighbouring graphic: there it stays
     only where its plate (recon_badge_geometry, grown by RECON_BADGE_CLEAR) is shown free of the graphic's drawn
     elements (badge_corner_occupied); else the badge yields at the cut (the drawn content keeps its corner; the
     illustration's own beat is disclosed whole). Freeze cycle 6 round 2 (review B1, B2): the stretches are
@@ -8653,8 +8698,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                        "minimum_read_s": contract["seconds"]})
             card_clock += duration
 
-        # The AI badge's intervals: every AI-made scene's beat (crossfades included: reconstruction_badge_intervals)
-        recon_intervals = reconstruction_badge_intervals(scene_images, caption_durations, vo_dur - caption_offset_s)
+        # The AI badge's intervals: exactly the frames each AI-made scene is visible on, crossfades and the opening
+        # hook's dissolve included (reconstruction_badge_intervals over scene_timeline, the cuts the picture is made on)
+        from .design_cards import HOOK_HOLD
+        hook_fade_at = min(HOOK_HOLD, caption_offset_s) if opening_card else None
+        recon_intervals = reconstruction_badge_intervals(scene_images, durations, vo_dur, act_cuts=act_cuts,
+                                                         offset_s=caption_offset_s, hook_fade_at=hook_fade_at)
         # freeze cycle 5 (PLATES): the badge never overprints a neighbouring graphic's drawn elements (recorded)
         recon_intervals, badge_yielded = clear_badge_intervals(recon_intervals, scene_images, caption_durations,
                                                                width, height)
@@ -8701,14 +8750,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         self.export_subtitles_srt(words, srt_path)
         self.export_subtitles_vtt(words, vtt_path)
 
-        # A cut consumes no overlap. Only an actual act boundary gets a dissolve;
-        # each adjacent clip supplies half its overlap so later boundaries never drift.
-        boundaries = [round(sum(durations[:k + 1]) * VIDEO_FPS) / VIDEO_FPS for k in range(n - 1)]
-        fades = [act_dissolve_s() if any(abs(b - a) <= 0.5 / VIDEO_FPS + 1e-6 for a in (act_cuts or []))
-                 else 0.0 for b in boundaries]
-        starts = [0.0, *[b - fade / 2 for b, fade in zip(boundaries, fades)]]
-        ends = [*[b + fade / 2 for b, fade in zip(boundaries, fades)],
-                math.ceil(vo_dur * VIDEO_FPS) / VIDEO_FPS]
+        # A cut consumes no overlap. Only an actual act boundary gets a dissolve (scene_timeline, which the badge's
+        # intervals above are read from too).
+        timeline = scene_timeline(durations, vo_dur, act_cuts)
+        boundaries, fades, starts, ends = (timeline[k] for k in ("boundaries", "fades", "starts", "ends"))
         clip_durs = [end - start for start, end in zip(starts, ends)]
         if any(d <= 0 for d in clip_durs):
             raise RenderError("Scene boundaries must increase and fit inside the narration")
@@ -8842,8 +8887,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # tone; a hard switch at the offset jumped (frame-to-frame MAE ~35 against ~1.2 of normal motion). The hook
             # dissolves into the first picture over its own exit (from HOOK_HOLD, when its type starts to leave, to the
             # offset), on a smoothstep alpha so the handover itself steps like ordinary motion.
-            from .design_cards import HOOK_HOLD
-            fade_at = min(HOOK_HOLD, caption_offset_s)
+            fade_at = hook_fade_at   # min(HOOK_HOLD, offset): the badge over an AI scene 0 starts here too
             fade_s = max(caption_offset_s - fade_at, 1.0 / VIDEO_FPS)
             ramp = f"clip((T-{fade_at:.6f})/{fade_s:.6f},0,1)"
             filter_parts.append(f"color=c=black:s=16x16:r={VIDEO_FPS}:d={caption_offset_s:.9f},format=gray,"

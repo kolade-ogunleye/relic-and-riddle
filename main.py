@@ -1726,7 +1726,8 @@ class PipelineCoordinator:
                          "presentation": policy_inputs(extended_scenes),
                          "sources": file_inputs([*extended_scenes, vo_path, bed_path, words_path,
                          Path("src/video_composer.py"), Path("src/encoded_audio.py"), Path("src/encoding.py"),
-                         Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py")]),
+                         Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py"),
+                         Path("src/ai_label.py")]),   # rc87: which scenes carry the on-screen AI label
                          "durations": durations, "emphasis": topic.get("key_facts", [])[:5],
                          "act_cuts": act_cuts or []}
         if checkpoints.reusable("deep_render", render_inputs):
@@ -5451,7 +5452,8 @@ class PipelineCoordinator:
                              "rules": file_inputs([Path("src/video_composer.py"), Path("src/end_card.py"), Path("src/config.py"),
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),
                                                    Path("src/still_camera.py"), Path("src/camera_motion.py"),
-                                                   Path("src/graphic_timing.py")]),
+                                                   Path("src/graphic_timing.py"),
+                                                   Path("src/ai_label.py")]),   # rc87: the on-screen AI label's rule
                              "fonts": packaging_inputs["fonts"]}
             self._check_cancel(run_id)
             if not render_checkpoint.reusable("master", render_inputs):

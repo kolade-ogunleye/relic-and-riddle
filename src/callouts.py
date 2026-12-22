@@ -3143,6 +3143,17 @@ def label_holds(hedged: str, plain: str, fmt: str) -> bool:
     return got is not None and (want is None or got >= want)
 
 
+def record(clip: Path, photo: Path, labels: list[str]) -> None:
+    """The clip's lineage record (src/lineage.py record_graphic: our own drawing over the photo it labels), so the AI
+    label's rule traces it to that photo (rc87 fix round 1, A1: with no record it was "unknown" and held the video).
+    A record that cannot be written leaves it untraced, which holds for review."""
+    from .lineage import record_graphic
+    try:
+        record_graphic(clip, Path(__file__), {"builder": "callouts", "labels": list(labels)}, media_sources=[photo])
+    except (OSError, TypeError, ValueError) as e:
+        log.warning("Callouts: the clip's lineage was not recorded (%s).", e)
+
+
 def make(payload: dict[str, Any], topic: dict[str, Any], photos: list[Path], work_dir: Path, width: int = VIDEO_WIDTH,
          height: int = VIDEO_HEIGHT, words: list[dict[str, Any]] | None = None, approved: Any = ...,
          auto_approve: bool = False, grade_bias: float | None = None) -> Path | None:
@@ -3232,6 +3243,7 @@ def make(payload: dict[str, Any], topic: dict[str, Any], photos: list[Path], wor
         if drawn is not None and drawn != [p[0] for p in points]:
             keep = [k for k, p in enumerate(points) if p[0] in drawn]
             points, reveal, info = [points[k] for k in keep], [reveal[k] for k in keep], [info[k] for k in keep]
+        record(clip, photo, [p[0] for p in points])
         Path(str(clip) + ".cues.json").write_text(json.dumps(
             {"anchor_beat": anchor, "labels": [p[0] for p in points], "reveal": reveal,
              "cues": [dict(i, label=p[0], cue=r) for p, r, i in zip(points, reveal, info)]}), encoding="utf-8")

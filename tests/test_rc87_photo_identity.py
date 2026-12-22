@@ -35,7 +35,15 @@ def _item(qid: str, label: str) -> dict:
 
 
 # The three production topics' subjects: their real pages, and the titles the proposals carried
+# A wrong page that is a real item (review R1): its native name is searched, a keyword and its language
+QUTB = _item("Q9000006", "Qutb Minar")
+QUTB["entities"]["Q9000006"]["claims"] = {"P1705": [{"mainsnak": {"datavalue": {"value": {
+    "text": "कुतुब मीनार", "language": "hi"}}}}]}
 PAGES = {"Iron pillar of Delhi": _item("Q9000001", "Iron pillar of Delhi"),
+         "Qutb Minar": QUTB,
+         # wbgetentities normalize=1: the title as Wikipedia writes it (its first letter, a redirect's target)
+         "iron pillar of delhi": {**_item("Q9000001", "Iron pillar of Delhi"), "normalized": {
+             "n": {"from": "iron pillar of delhi", "to": "Iron pillar of Delhi"}}},
          "Baiae": _item("Q9000002", "Baiae"),
          "Las Médulas": _item("Q9000003", "Las Médulas"),
          "Tunnel of Eupalinos": _item("Q9000004", "Tunnel of Eupalinos"),
@@ -303,3 +311,52 @@ def test_a_topic_whose_searches_ship_with_the_release_is_refused(host_topic, mon
 def test_the_command_without_a_page_says_how(host_topic):
     _queries, handler = host_topic
     assert "the exact title of the topic's English Wikipedia page" in _text(handler("photos", "1 subject"))
+
+
+# ------------------------------------------------------------ fix round 1 (review R1): the earlier page leaves fully
+def _wrong_page_spec():
+    return pq.new_topic_spec({"queries": ["Qutb Minar", "Iron pillar Delhi"],
+                              "keywords": ["qutb minar", "iron pillar", "qutb"]},
+                             candidates=["Qutb Minar", "Iron pillar Delhi"], places=("Delhi", "Delhi", "India"),
+                             city="Delhi")
+
+
+def _without_the_earlier_page(spec):
+    assert spec["wikidata_title"] == "Iron pillar of Delhi" and spec["queries"] == ["Iron pillar of Delhi",
+                                                                                    "Iron pillar Delhi"]
+    assert "कुतुब मीनार" not in spec["keywords"] and "languages" not in spec
+    assert spec["subject_derived"]["names"] == ["Iron pillar of Delhi"]
+
+
+def test_a_wrong_page_that_is_a_real_item_leaves_with_all_it_put_in(wikidata):
+    spec = _wrong_page_spec()
+    assert "कुतुब मीनार" in spec["queries"] and "कुतुब मीनार" in spec["keywords"] and spec["languages"] == ["hi"]
+    fixed = pq.with_subject_page(spec, "Iron pillar of Delhi", pq.subject_names("Iron pillar of Delhi"),
+                                 places=("Delhi", "Delhi", "India"), city="Delhi")
+    _without_the_earlier_page(fixed)
+    assert fixed["keywords"] == ["pillar of delhi", "iron pillar", "qutb"]   # the proposal's own stay
+
+
+def test_a_spec_without_the_record_reads_the_earlier_page_from_wikidata(wikidata):
+    spec = {k: v for k, v in _wrong_page_spec().items() if k != "subject_derived"}   # written before the record
+    fixed = pq.with_subject_page(spec, "Iron pillar of Delhi", pq.subject_names("Iron pillar of Delhi"),
+                                 places=("Delhi", "Delhi", "India"), city="Delhi",
+                                 previous=pq.subject_names("Qutb Minar"))
+    _without_the_earlier_page(fixed)
+
+
+def test_the_operator_command_asks_the_earlier_pages_names_for_an_older_spec(db, tmp_path, monkeypatch, wikidata):
+    queries = tmp_path / "image_queries.json"
+    spec = {k: v for k, v in _wrong_page_spec().items() if k != "subject_derived"}
+    queries.write_text(json.dumps({"01_topic": spec}), encoding="utf-8")
+    monkeypatch.setattr(tp, "BANK", db.topic_bank_file)
+    monkeypatch.setattr(tp, "QUERIES", queries)
+    monkeypatch.setattr(config, "TOPICS_DIR", tmp_path)
+    from src.control import make_command_handler
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
+    wikidata.clear()
+    assert "Subject page set" in _text(handler("photos", "1 subject iron pillar of delhi"))
+    assert [c["titles"] for c in wikidata] == ["iron pillar of delhi", "Qutb Minar"]
+    stored = json.loads(queries.read_text(encoding="utf-8"))["01_topic"]
+    assert stored["wikidata_title"] == "Iron pillar of Delhi"   # as Wikipedia writes it, not as typed
+    assert "कुतुब मीनार" not in stored["queries"] + stored["keywords"] and "languages" not in stored

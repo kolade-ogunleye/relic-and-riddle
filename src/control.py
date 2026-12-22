@@ -4814,11 +4814,21 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                        f"“{page}” is not an exact English Wikipedia page title (nor a redirect to one), or it is a "
                        "disambiguation page. Copy the title from the top of the page.")
                 return f"📖 <b>Subject page not set</b>\n{html.escape(why)}{named}", back
+            # A spec written before its page's names were recorded: the earlier page's names, asked now (review R1)
+            from .telegram_images import _image_queries
+            earlier = _image_queries().get(topic["id"]) or {}
+            previous = None
+            if earlier.get("wikidata_title") and not isinstance(earlier.get("subject_derived"), dict):
+                previous = subject_names(str(earlier["wikidata_title"]))
+                if previous.get("unchecked"):
+                    return ("📖 <b>Subject page not set</b>\nWikidata did not answer for the earlier page, so its "
+                            f"names could not be taken out. Try again in a few minutes.{named}", back)
             from . import topic_proposer
             try:
-                spec = topic_proposer.set_subject_page(topic["id"], page, found)
+                spec = topic_proposer.set_subject_page(topic["id"], page, found, previous=previous)
             except ValueError as refused:
                 return f"📖 <b>Subject page not set</b>\n{html.escape(str(refused))}{named}", back
+            page = spec["wikidata_title"]   # as Wikipedia writes it
             label = str(found.get("label") or "")
             item = f" ({label})" if label and label.casefold() != page.casefold() else ""
             return (f"📖 <b>Subject page set</b>: {html.escape(page + item)}{named}\nThe next photo fetch checks its "

@@ -280,11 +280,12 @@ def add(db: PipelineDatabase, slug: str) -> str:
 
 
 @serialized
-def set_subject_page(topic_id: str, page: str, found: dict) -> dict:
+def set_subject_page(topic_id: str, page: str, found: dict, previous: dict | None = None) -> dict:
     """Stores the subject page the operator named for a topic of this host (/photos N subject, rc87) in its photo
     search spec, and returns the spec. `found`: the page's photo_queries.subject_names answer, asked before (never
-    under the topic store's lock). A topic whose searches ship with the release is refused: a release's spec is the
-    release's (topic_store.read_queries), so the change would not hold."""
+    under the topic store's lock); `previous`: the earlier page's, for a spec that has no record of what that page
+    put in (photo_queries.with_subject_page). A topic whose searches ship with the release is refused: a release's
+    spec is the release's (topic_store.read_queries), so the change would not hold."""
     from .photo_queries import with_subject_page
     from .topic_store import commit, read_queries, shipped_ids
     if topic_id in shipped_ids(QUERIES):
@@ -295,7 +296,8 @@ def set_subject_page(topic_id: str, page: str, found: dict) -> dict:
     bank = _bank()
     location = next((t.get("location") or {} for t in bank.get("topics", []) if t.get("id") == topic_id), {})
     places = tuple(str(location.get(k) or "") for k in ("city", "region", "country"))
-    queries[topic_id] = with_subject_page(queries[topic_id], page, found, places=places, city=places[0])
+    queries[topic_id] = with_subject_page(queries[topic_id], page, found, places=places, city=places[0],
+                                          previous=previous)
     commit(BANK, QUERIES, bank, queries)
     return queries[topic_id]
 

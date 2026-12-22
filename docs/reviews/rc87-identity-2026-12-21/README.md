@@ -36,13 +36,22 @@ class, not the subject) is the same class: "cup" for the Lycurgus Cup admits eve
   proposal's own searches, never its title. `add()` passes them as candidates. `set_subject_page()` stores an
   operator-named page in a host topic's spec (under the topic-store lock; a release's spec is refused).
 - `src/photo_queries.py`:
-  - `subject_page(candidates)`: the first exact, non-disambiguation page (at most 4 asked; stops at a Wikidata
-    outage, whose candidate is then verified at fetch as before).
+  - `subject_page(candidates)`: the first exact, non-disambiguation page (at most 4 candidates looked up, plus one
+    parts lookup for the page that resolves: up to 5 HTTP calls; stops at a Wikidata outage, whose candidate is
+    then verified at fetch as before).
   - `new_topic_spec(..., candidates=...)`: without an exact page the spec says so (`subject_unresolved`), carries
     no `wikidata_title`, and its first search and keyword name are the subject's bare name (its first search).
     `require_identity` holds the fetch and now names `/photos N subject`.
-  - `with_subject_page(spec, page, found, ...)`: the operator's page and its names lead the searches, the old page
-    leaves them, keywords are derived again, a generated shot plan is redrawn, a curated QID gives way.
+  - `with_subject_page(spec, page, found, ...)`: the operator's page and its names lead the searches, keywords are
+    derived again, a generated shot plan is redrawn, a curated QID gives way, and the page is stored as Wikipedia
+    writes it when Wikidata normalised the title typed (`subject_names` returns it as `page`). Fix round 1 (review
+    R1): everything the earlier page put in leaves the spec: its names, native and official names and parts leave
+    the searches, their keyword cores and stems the keywords, the languages it added the languages. A spec records
+    them (`subject_derived`, written by `_named_spec`); for a spec written before the record, the command asks the
+    earlier page's names on Wikidata before the topic store is locked (refused with "try again" when Wikidata does
+    not answer), else the earlier title alone leaves. Reviewer's repro (a wrong page "Qutb Minar" with the Hindi
+    native name "कुतुब मीनार", corrected to "Iron pillar of Delhi"): before the fix the corrected spec still searched
+    "कुतुब मीनार", kept it as a keyword and kept the language `hi`; after, none of the three.
   - `kind_words(names)`: the common English words of a multi-word name (X's words in "X of Y") say what kind of
     thing it is; `proper_words` never counts them as proper names. `naming_part` keeps its own whole-name reading.
   - `naming_keywords(spec)`: the spec keywords that name the subject (specific, or a multi-word proper name).
@@ -86,7 +95,7 @@ naming keywords admit 296 of 304 too.
 
 ## Tests
 
-- New: `tests/test_rc87_photo_identity.py` (22). All 22 fail on the base tree (0c5bb150, exported with
+- New: `tests/test_rc87_photo_identity.py` (25; the 3 of fix round 1 fail on 983c6195). The first 22 fail on the base tree (0c5bb150, exported with
   `git archive`): the base takes the display title as the page and first search, keeps "tunnel", and has no
   subject command.
 - Changed: `tests/test_qf55_category_anchor.py` (the proposer test asserted the old fallback to the display title;
@@ -113,5 +122,7 @@ naming keywords admit 296 of 304 too.
   card now shows the page so the operator can see it and set the right one with `/photos N subject`.
 - Existing production topics keep their stored page (three carry their display title) until the operator sets
   it; nothing migrates them.
-- Add asks Wikidata up to four times under the topic-store lock (before, once); a rate limit is waited out once
-  and the remaining candidates are not asked.
+- Add makes up to 5 Wikidata HTTP calls under the topic-store lock (4 candidate lookups and the resolved page's
+  parts lookup; before, up to 2); a rate limit is waited out once and the remaining candidates are not asked.
+  `/photos N subject` on a spec written before the record makes one more lookup (the earlier page), outside the
+  lock.

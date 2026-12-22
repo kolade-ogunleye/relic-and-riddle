@@ -2341,8 +2341,8 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
         return found
 
 
-def _name_unset_phrases(words: List[Dict[str, Any]], emphasis: Optional[List[str]], phrases, sentence_at: List[int],
-                        found: List[Dict[str, Any]]) -> None:
+def _name_unset_phrases(words: list[dict[str, Any]], emphasis: list[str] | None, phrases, sentence_at: list[int],
+                        found: list[dict[str, Any]]) -> None:
     """rc88 (script.caption_break, 5 times in 4 production runs): the breaker's search is exhaustive (one dynamic
     programme over every burst of the sentence, caption_construct), so a burst kept ending on a closed word means no
     construction ends it on a phrase boundary. The two that would: the burst cut at the phrase boundary before the
@@ -2364,7 +2364,7 @@ def _name_unset_phrases(words: List[Dict[str, Any]], emphasis: Optional[List[str
     def free(k: int) -> bool:   # a phrase boundary after word k
         return classes[k][0] == cc.FREE
 
-    def unset(i: int, j: int) -> Optional[Dict[str, Any]]:
+    def unset(i: int, j: int) -> dict[str, Any] | None:
         if i >= j or run.form_at(i, j, smallest) is not None:
             return None
         shown = vc._phrase_words(raw[i:j])
@@ -2383,7 +2383,7 @@ def _name_unset_phrases(words: List[Dict[str, Any]], emphasis: Optional[List[str
         first = start_of[end]
         before = next((k for k in range(end - 1, first - 1, -1) if free(k)), None)
         after = next((k + 1 for k in range(end, hi - 1) if free(k)), hi)
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         if before is not None:   # the closed word opening the next caption
             out += [u for u in (unset(first, before + 1), unset(before + 1, after)) if u]
         else:   # no phrase boundary before it in the caption: it stays with what it introduces
@@ -2421,7 +2421,7 @@ def caption_break_problems(narration: str, emphasis: Optional[List[str]] = None)
         log.warning("Caption break lint could not plan the narration (%s).", e)
         return []
     by_sentence: Dict[str, List[str]] = {}
-    unset: Dict[str, List[Dict[str, Any]]] = {}
+    unset: dict[str, list[dict[str, Any]]] = {}
     for f in found:
         by_sentence.setdefault(f["sentence"], []).append(f["shown"])
         for u in f.get("unset") or []:
@@ -2436,7 +2436,7 @@ def caption_break_problems(narration: str, emphasis: Optional[List[str]] = None)
             for sentence, shown in by_sentence.items()]
 
 
-def _unset_reason(unset: List[Dict[str, Any]]) -> str:
+def _unset_reason(unset: list[dict[str, Any]]) -> str:
     """rc88: what keeps the natural break from being made, measured (caption_break_findings' "unset"), and the edit
     that removes it: shorter words in that phrase, where a few letters decide it (two of the five production
     sentences were 2-3 px over the line at the smallest caption size)."""

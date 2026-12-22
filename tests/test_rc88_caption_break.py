@@ -27,7 +27,8 @@ def test_the_finding_names_the_phrase_no_caption_can_hold(sentence, shown, phras
     assert found[0]["unset"] == [{"phrase": phrase, "letters_over": over}]
     problems = caption_break_problems(sentence)
     assert len(problems) == 1 and problems[0].startswith(CAPTION_BREAK_PROBLEM)
-    assert f"“{phrase}” (about {over} letter" in problems[0] and "Use shorter common words in that phrase" in problems[0]
+    assert f"“{phrase}” (about {over} letter" in problems[0]
+    assert "Use shorter common words in that phrase" in problems[0]
     assert "keeping every fact, figure, name and hedge" in problems[0]        # the QF-150 guards are still asked
     assert blocking_problems(problems) == [] and improve.classify(problems[0]) == "script.caption_break"
 

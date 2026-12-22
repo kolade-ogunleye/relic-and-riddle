@@ -8056,7 +8056,7 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
     return line + ", carousel slides: 0"
 
 
-def regeneration_note(feedback: Dict[str, Any]) -> str:
+def regeneration_note(feedback: dict[str, Any]) -> str:
     """A regeneration's reason and the operator's whole note, as its cards show it: each card shortens it only past
     its own limit (rc88: a 160-character cap cut it at 'inhabited' with 2,366 characters to spare)."""
     from src.improve import REASONS

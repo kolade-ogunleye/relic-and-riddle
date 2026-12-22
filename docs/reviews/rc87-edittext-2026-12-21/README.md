@@ -185,3 +185,6 @@ The reviewer's probes, before and after:
 The reviewer's `probe_fix1.py` with empty reports: on fea75be1, 10 of the 16 sentences passed; now 2 pass ("Imagine the
 view from up here.", "Which feat impresses you most?") and every other one is refused by both checkers, "Why did the
 Zapotecs ...?" included (a name). `probe_readings.py` gives the same output as after round 1.
+
+Round 2 test run: the lane file, local time zone: 54 passed. The same 29 files as round 1 under TZ=UTC0, 4 workers:
+888 passed. Lint: `lint_ratchet.py check` OK; `lint_ratchet.py pyright` 0 errors.

@@ -5353,8 +5353,8 @@ class PipelineCoordinator:
                                                   "holds_unrepaired": holds_unrepaired}
                 if not coverage_gate["ok"]:
                     self.db.update_run(run_id, "producing", script_payload=payload)
-                    raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])
-                                             + ". Add distinct photos or revise the storyboard before rendering.")
+                    from src.scene_planner import coverage_refusal
+                    raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held))
             if holds_repaired:   # beside the other repairs (no card section lists them)
                 payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
                                                                        "holds_repaired": holds_repaired})

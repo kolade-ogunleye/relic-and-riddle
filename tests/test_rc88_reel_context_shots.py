@@ -1,0 +1,177 @@
+"""rc88 B: a held shot the Reel gate refuses where unused photos of the topic were left (production, Amber Room
+re-render 2026-12-22; Hal Saflieni 2026-12-18 and Borobudur 2026-12-20 the same class).
+
+The Amber Room set: 18 on-topic photos, every one an inside view or a detail of the room. Beats 4 and 7 said lines
+no photo shows ("soldiers ... dismantled the entire", "Royal Air Force bombing in August 1944 struck."); a declared
+stand-in for a named subject was an exterior view or a plan only, so none existed: the previous shot was held (10.2 s
+and 9.0 s, two repeats) and the plan gate stopped the run. Now an inside view of the topic's own stands in after
+every exterior view and plan when no record of the set names what the line names; a line that names a feature the
+records name (the Holy of Holies) keeps the 2026-12-18 rule. Where the hold stays, the run's failure says why: the
+set is too thin, or none of the photos left may stand in.
+
+Records are shaped from production's (archive title, the photo review's reason; no shot class)."""
+
+from pathlib import Path
+
+import pytest
+
+from src import config, scene_planner
+from src.picture_coverage import NAMED_SUBJECT
+from tests.test_stab_standin import HYPOGEUM, LINE, SUBJECT, beats_for, looks, make_set
+
+AMBER = "The Amber Room Heist"
+SOLDIERS = "By one estimate, soldiers of Nazi Germany's Army Group North dismantled the entire"
+BOMBING = "Royal Air Force bombing in August 1944 struck."
+# 18 photos as production's set records them: inside views and details of the reconstructed room
+ROOM = [
+    ("Reconstructed Amber Room IMG 6163 12.jpg", "Clear view of the reconstructed Amber Room in Catherine Palace."),
+    ("Reconstructed Amber Room IMG 6163 11.jpg", "Clear view of the reconstructed Amber Room corner and wall panels."),
+    ("Reconstructed Amber Room IMG 6182 01.jpg", "Detailed view of the upper frieze and amber paneling."),
+    ("Reconstructed Amber Room IMG 6222 07.jpg", "Upper wall and ceiling detail of the reconstructed Amber Room."),
+    ("20230518 Reconstructed Amber Room 12.jpg", "Wall detail showing amber mosaic paneling in the room."),
+    ("20230518 Reconstructed Amber Room 14.jpg", "Amber mosaic wall panels with mirrored sconces in the room."),
+    ("20230518 Reconstructed Amber Room 08.jpg", "Upper gilded frieze and amber panels of the reconstructed room."),
+    ("20230518 Reconstructed Amber Room 24.jpg", "View above the doorway showing gilded carvings and amber paneling."),
+    # unused by the plan
+    ("20230518 Reconstructed Amber Room 02.jpg",
+     "Upward view toward the painted ceiling and gilded cornice of the Amber Room."),
+    ("Reconstructed Amber Room IMG 6182 15.jpg",
+     "View of the upper wall, windows, and ornate doorway in the reconstructed Amber Room."),
+    ("20230518 Reconstructed Amber Room 09.jpg", "Arched windows and gilded mirrors on the window wall of the room."),
+    ("Reconstructed Amber Room IMG 6182 20.jpg", "Florentine mosaic within amber frame and corner table."),
+    ("Reconstructed Amber Room IMG 6163 15.jpg", "Close-up of the ornate corner clock and amber wall mosaic."),
+    ("20230518 Reconstructed Amber Room 20.jpg", "Wide shot of the corner of the room with mosaic panels."),
+    ("20230518 Reconstructed Amber Room 16.jpg", "Detail of carved gilded frames on the amber wall."),
+    ("20230518 Reconstructed Amber Room 18.jpg", "Close-up of an amber panel with a carved cartouche."),
+    ("20230518 Reconstructed Amber Room 21.jpg", "Detail of the parquet floor and lower amber panels."),
+    ("20230518 Reconstructed Amber Room 22.jpg", "Detail of a gilded sconce on an amber wall."),
+]
+SOLDIERS_AT, BOMBING_AT = 3, 6          # beats 4 and 7 (0-based)
+SECONDS = [5.0, 5.2, 5.1, 5.1, 4.6, 4.5, 4.5, 5.0, 4.0]   # beats 3-4 held: 10.2 s, beats 6-7: 9.0 s; 9: a graphic
+
+
+@pytest.fixture(autouse=True)
+def reel(tmp_path, monkeypatch):
+    # the stand-in lane's Reel set-up (test_stab_standin.reel is autouse there, not here)
+    from src import beat_images, image_gen, picture_coverage
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1080)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1920)
+    monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
+    monkeypatch.setattr(image_gen, "find_references", lambda *a, **k: ([], "no reference (test)"))
+    monkeypatch.setattr(picture_coverage, "locate_feature", lambda *a, **k: None)
+    scene_planner._folder_credits.cache_clear()
+    yield
+    scene_planner._folder_credits.cache_clear()
+
+
+def amber_beats(visual):
+    beats = [{"start": sum(SECONDS[:i]), "end": sum(SECONDS[:i + 1]), "text": f"The amber panels part {i + 1}."}
+             for i in range(len(SECONDS))]
+    for k, line in ((SOLDIERS_AT, SOLDIERS), (BOMBING_AT, BOMBING)):
+        beats[k] = {**beats[k], "text": line, **({"visual": visual} if visual else {})}
+    return beats
+
+
+def unmatched(monkeypatch):
+    """Every photo shows its own beat's line; no photo shows beat 4's or beat 7's."""
+    from src import beat_images
+
+    def look(path, query, size=512, ask=None):
+        ok = SOLDIERS not in str(query) and BOMBING not in str(query)
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+
+
+def plan(tmp_path, records, scenes_of, visual):
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in records])
+    beats = amber_beats(visual)
+    scenes = scenes_of(pool) + [tmp_path / "run" / "graphic_numbers.mp4"]   # 8 photo beats and our graphic
+    out, fit = scene_planner.fit_to_lines(beats, scenes, pool, AMBER, durations=SECONDS, work_dir=tmp_path / "run")
+    fits = {b - 1: True for b in fit["fits"]}
+    fits.update({u["beat"] - 1: False for u in fit["unshown"]})
+    available = len({scene_planner.picture_id(p) for p in pool})
+    beats, out, seconds, _where, held = scene_planner.hold_for_short_pool(beats, out, list(SECONDS), fits=fits,
+                                                                          available=available)
+    return pool, out, seconds, fit, held
+
+
+@pytest.mark.parametrize("visual", [NAMED_SUBJECT, None])
+def test_the_amber_plan_takes_unused_photos_of_the_room_and_passes_the_gate(tmp_path, monkeypatch, visual):
+    unmatched(monkeypatch)
+    pool, out, seconds, fit, held = plan(tmp_path, ROOM, lambda pool: list(pool[:8]), visual)
+    gate = scene_planner.reel_photo_coverage(out, seconds)
+    assert gate["ok"], gate["problems"]
+    assert gate["repeats"] == [] and gate["long_holds"] == [] and gate["distinct"] == 8
+    assert fit["held"] == [] and [r["beat"] for r in fit["stand_in"]] == [4, 7]
+    for k in (SOLDIERS_AT, BOMBING_AT):    # an unused photo of the room, never one the plan shows elsewhere
+        assert out[k] in pool[8:] and out.count(out[k]) == 1
+    assert all(u["fallback"] == "stand_in" for u in fit["unshown"])
+
+
+def test_a_five_photo_set_for_eight_beats_still_fails_and_says_the_set_is_thin(tmp_path, monkeypatch):
+    unmatched(monkeypatch)
+    pool, out, seconds, fit, held = plan(tmp_path, ROOM[:5],
+                                         lambda pool: [pool[0], pool[1], pool[2], pool[3], pool[4],
+                                                       pool[2], pool[3], pool[4]], NAMED_SUBJECT)
+    gate = scene_planner.reel_photo_coverage(out, seconds)
+    assert not gate["ok"]
+    message = scene_planner.coverage_refusal(gate, fit, held)
+    assert message.startswith("Reel photo coverage: ")
+    assert "The photo set is too thin (5 distinct photos for 8 photo beats): no unused photo of the topic was left " \
+           "for “By one estimate, soldiers of Nazi Germany" in message
+    assert message.endswith(" Add distinct photos or revise the storyboard before rendering.")
+    # beat 4: nothing left; beat 7: its own pick (a detail, no stand-in) was left by beat 4's hold
+    assert [u["hold_refused"] for u in fit["unshown"]] == ["thin", "no_stand_in"]
+
+
+def test_a_line_naming_a_feature_the_set_records_keeps_the_ruling_and_says_why(tmp_path, monkeypatch):
+    """Hal Saflieni (2026-12-18 ruling, test_stab_standin): the Holy of Holies is named by the set's own records, so
+    no inside view stands in; the shot is held and the failure says that photos were left but none may stand in."""
+    pool = make_set(tmp_path / "topic", HYPOGEUM)
+    looks(monkeypatch, LINE, set())
+    out, fit = scene_planner.fit_to_lines(beats_for(LINE, NAMED_SUBJECT), list(pool[:9]), pool, SUBJECT,
+                                          work_dir=tmp_path / "run")
+    assert not fit.get("stand_in") and fit["held"][-1]["beat"] == 7
+    [row] = [u for u in fit["unshown"] if u.get("hold_refused")]
+    assert row["hold_refused"] == "no_stand_in"
+    gate = scene_planner.reel_photo_coverage(out, [4.5] * 9)
+    assert not gate["ok"]
+    assert "Unused photos of the topic are left, but none may stand in for “Sunlight during" in \
+        scene_planner.coverage_refusal(gate, fit, {"short": False})
+
+
+def test_an_exterior_view_still_comes_before_an_inside_one(tmp_path):
+    records = [("Hero.jpg", "Hero."), ROOM[8],
+               ("Reconstructed Amber Room exterior.jpg", "Exterior view of the palace from the park."), ROOM[9]]
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in records])
+    got = scene_planner._stand_in(1, BOMBING, [pool[0], pool[0]], pool[1:], [], NAMED_SUBJECT, None, AMBER)
+    assert got == pool[2]
+    inside = scene_planner._stand_in(1, BOMBING, [pool[0], pool[0]], [pool[1], pool[3]], [], NAMED_SUBJECT, None,
+                                     AMBER)
+    assert inside in (pool[1], pool[3])
+
+
+def test_a_landscape_video_is_unchanged(tmp_path, monkeypatch):
+    """16:9 has no plan gate (_hold_refused is False there): the previous shot is held, as before."""
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1920)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1080)
+    unmatched(monkeypatch)
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM])
+    out, fit = scene_planner.fit_to_lines(amber_beats(NAMED_SUBJECT), list(pool[:8]), pool, AMBER,
+                                          durations=SECONDS, work_dir=tmp_path / "run")
+    assert not fit.get("stand_in") and out[SOLDIERS_AT] == pool[SOLDIERS_AT - 1]
+    assert not any(u.get("hold_refused") for u in fit["unshown"])
+
+
+def test_the_message_is_unchanged_when_no_hold_was_refused():
+    gate = {"problems": ["a photograph on screen over 6 s: beat 4 6.1 s"]}
+    assert scene_planner.coverage_refusal(gate, {"unshown": []}, {"short": False}) == (
+        "Reel photo coverage: a photograph on screen over 6 s: beat 4 6.1 s. Add distinct photos or revise the "
+        "storyboard before rendering.")
+
+
+def test_the_main_run_raises_the_planners_message():
+    source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    assert "raise MissingAssetsError(coverage_refusal(coverage_gate, fit_report, held))" in source

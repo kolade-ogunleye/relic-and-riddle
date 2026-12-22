@@ -1446,6 +1446,38 @@ def short_sending_line(since: str, timed: bool = True) -> str:
             f"{show(at.timestamp() + SHORT_SENDING_SECONDS, '%H:%M %Z')}")
 
 
+def short_limit_line(until: float) -> str:
+    """A YouTube refusal for the daily upload limit of Upload-Post's project (publisher.daily_limit_until): when it
+    resets, in the operator's zone, and that a retry before then fails again (rc88, production 22 Dec). Plain text."""
+    return (f"YouTube's daily upload limit for Upload-Post was reached: it resets at {short_limit_time(until)}"
+            ", and a retry before then fails again")
+
+
+def short_limit_time(until: float) -> str:
+    from .local_time import show
+    return show(until, "%H:%M %Z on %d %b")
+
+
+def short_last_words(db, run_id: str) -> tuple[str, float | None]:
+    """Upload-Post's own words on the Short's newest failed attempt ("" when none were kept) and, while it is still
+    ahead, the time before which a retry fails again."""
+    import json
+    from .publisher import short_retry_after
+    payloads = []
+    for row in db.list_publications(run_id):
+        if row.get("channel") != "youtube-shorts":
+            continue
+        try:
+            said = json.loads(row.get("response_payload_json") or "{}")
+        except ValueError:
+            continue
+        if isinstance(said, dict):
+            payloads.append(dict(said, row_status=row.get("status")))
+    words = next((str(p["said"]) for p in reversed(payloads) if p.get("row_status") == "failed"
+                  and isinstance(p.get("said"), str) and p["said"].strip()), "")
+    return words, short_retry_after(payloads)
+
+
 def short_unsettled(shorts: list) -> bool:
     """A Short whose newest row is "unknown" or "failed", none published or simulated: it is found or settled through
     🔎 Check YouTube Short (operator ruling 2026-12-19), never re-sent by Post Short now."""
@@ -1614,20 +1646,26 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
     lines = [f"🔎 <b>YouTube Short not found</b>\n{label}", ""]
     lines.append("Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
     lines += _attempt_lines(db, run_id)
-    if any(a.startswith("retry") or a.startswith("new upload") for a in short_attempts(db, run_id)):
+    words, until = short_last_words(db, run_id)
+    if words:   # rc88: its own reason, never only "failed"
+        lines += [f"Upload-Post's last word: {e(words.rstrip('.'))}."]
+    if until:
+        lines += [f"<b>{e(short_limit_line(until))}.</b>"]
+    if not until and any(a.startswith("retry") or a.startswith("new upload") for a in short_attempts(db, run_id)):
         lines += ["Upload-Post reported those failed or unfinished. That is not YouTube refusing it (on 17 Dec a "
                   "Short it called failed was live): look in YouTube Studio before you answer."]
     lines += ["", "Look for it in YouTube Studio (Content, Shorts), then say:",
               "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
               "📤 <b>Not there, post it</b>: Upload-Post retries it, or it is uploaded once more as a new upload. It "
               "goes up on YouTube at once."]
-    hold = _short_hold(db, run_id)
+    hold = _short_hold(db, run_id) or (until and f"before {short_limit_time(until)} it fails again; tap 🔎 Check "
+                                                 "YouTube Short after then")
     token = None if hold else issue_consent(db, SHORT_REPOST_CONSENT, run_id, _short_repost_binding(db, run_id),
                                             seconds=SHORT_REPOST_SECONDS, exclusive=True)
     if not token:
         lines += ["", f"<i>Not there, post it is not offered: {e(hold or 'its files cannot be read now')}</i>"]
     lines += ["", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
-    rows = [studio, live]
+    rows = [studio, live] + ([again] if until else [])
     if token:
         rows.append([{"text": "📤 Not there, post it", "callback_data": f"shnot:{key}:{token}"}])
     return "\n".join(lines), rows + [back]

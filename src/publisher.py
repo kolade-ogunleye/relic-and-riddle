@@ -20,6 +20,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime, timezone
 from pathlib import Path
@@ -689,36 +690,90 @@ class UploadPostPublisher:
         if live and failed:
             # The failed platform's own reason travels with the outcome (the first Stories, 2026-10-24: only
             # "failed=['instagram']" was kept and the cause was lost), and the record lets a retry target it.
-            reasons = {r["platform"]: str(r.get("error") or r.get("message") or r.get("detail") or "no reason given")[:300] for r in failed}
+            reasons = {r["platform"]: platform_words(r) or "no reason given" for r in failed}
             why = "; ".join(f"{p}: {reason}" for p, reason in reasons.items())
             error = PublishUnknown(f"Partial publish: ok={[r['platform'] for r in live]} failed={list(reasons)} ({why})")
             error.failed = reasons  # type: ignore[attr-defined]
             error.ok = {r["platform"]: r.get("post_url") or r.get("url") for r in live}  # type: ignore[attr-defined]
             raise error
-        error = PublishFailed(f"Upload-Post reported no successful platform: {raw}")
+        # Its own words, never its record (rc88: the record names the account's e-mail address)
+        error = PublishFailed(f"Upload-Post reported no successful platform: {upload_post_said(raw)}")
         error.said = upload_post_said(raw)  # type: ignore[attr-defined]
+        error.retry_after = daily_limit_until(raw)  # type: ignore[attr-defined]
         raise error
 
 
-def upload_post_said(body: Any) -> str:
-    """Upload-Post's own words for an answer, as plain text (review round 3, R3-3): its message or error field, else
-    each platform's, else its status. Never a dump of the record."""
-    def words(record: Any) -> str:
-        if not isinstance(record, dict):
-            return ""
-        return next((str(record[k]).strip() for k in ("message", "error", "detail")
-                     if isinstance(record.get(k), str) and record[k].strip()), "")
-    if not isinstance(body, dict):
-        return "no reason given"
-    results = body.get("results") or []
+def _results(body: Any) -> list[dict[str, Any]]:
+    results = body.get("results") or [] if isinstance(body, dict) else []
     if isinstance(results, dict):
         results = [{"platform": k, **v} for k, v in results.items() if isinstance(v, dict)]
-    results = results if isinstance(results, list) else []
-    each = [f"{r.get('platform') or '?'}: {words(r)}" for r in results if words(r)]
+    return [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
+
+
+_ADDRESS = re.compile(r"(?:https?://|www\.)[^\s)\]>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def platform_words(record: Any) -> str:
+    """A record's own reason (its error_message, message, error or detail) as one plain sentence: its first, with
+    no link or e-mail address (the account's is in the same record), at most 300 characters."""
+    if not isinstance(record, dict):
+        return ""
+    text = next((str(record[k]) for k in ("error_message", "message", "error", "detail")
+                 if isinstance(record.get(k), str) and record[k].strip()), "")
+    text = " ".join(re.sub(r"\s*\(\W*\)|\s+(?=[.,;:])", "", _ADDRESS.sub("", text)).split())
+    end = re.search(r"(?<=[.!?])\s+(?=[A-Z])", text)
+    return (text[:end.start()] if end else text).strip()[:300]
+
+
+def upload_post_said(body: Any) -> str:
+    """Upload-Post's own words for an answer, as plain text (review round 3, R3-3): each failed platform's reason
+    (rc88: its error_message, where YouTube's refusal is said), else its message or error field, else each platform's,
+    else its status. Never a dump of the record."""
+    if not isinstance(body, dict):
+        return "no reason given"
+    results = _results(body)
+    failed = [f"{r.get('platform') or '?'}: {platform_words(r)}" for r in results
+              if r.get("success") is False and platform_words(r)]
+    each = [f"{r.get('platform') or '?'}: {platform_words(r)}" for r in results if platform_words(r)]
     status = body.get("status")
-    said = words(body) or "; ".join(each) or (f"status {status}" if isinstance(status, str) and status.strip()
-                                                else "no reason given")
+    said = "; ".join(failed) or platform_words(body) or "; ".join(each) or (
+        f"status {status}" if isinstance(status, str) and status.strip() else "no reason given")
     return said[:300]
+
+
+DAILY_LIMIT_CODE = "youtube_project_daily_upload"   # Upload-Post's Google Cloud project is out of YouTube uploads
+
+
+def daily_limit_until(body: Any, now: float | None = None) -> float | None:
+    """When a YouTube refusal for the daily upload limit of Upload-Post's project ends (rc88, production 22 Dec: a
+    retry before then fails again): the UTC time its error_message names, else the next midnight Pacific Time, the
+    reset it documents. None for any other answer."""
+    from datetime import time as clock
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    for r in _results(body):
+        if not str(r.get("error_code") or "").startswith(DAILY_LIMIT_CODE):
+            continue
+        named = re.search(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s*UTC", str(r.get("error_message") or ""))
+        if named:
+            return datetime.fromisoformat(f"{named[1]}T{named[2]}+00:00").timestamp()
+        pacific = ZoneInfo("America/Los_Angeles")
+        today = datetime.fromtimestamp(time.time() if now is None else now, pacific).date()
+        return datetime.combine(today + timedelta(days=1), clock(0), tzinfo=pacific).timestamp()
+    return None
+
+
+def short_retry_after(payloads: list[dict[str, Any]], now: float | None = None) -> float | None:
+    """The time before which a retry of the Short fails again (a daily-limit refusal its rows recorded), while it is
+    still ahead; else None."""
+    until = max((float(p.get("retry_after") or 0) for p in payloads if isinstance(p, dict)), default=0.0)
+    return until if until > (time.time() if now is None else now) else None
+
+
+def _refusal(e: Exception) -> dict[str, Any]:
+    """What a Short row keeps of a refusal besides its error: Upload-Post's words and its retry time."""
+    return {k: v for k, v in (("said", getattr(e, "said", None)), ("retry_after", getattr(e, "retry_after", None)))
+            if v}
 
 
 def short_sender() -> dict[str, Any]:
@@ -780,12 +835,8 @@ def short_sending_since(rows: list[dict[str, Any]]) -> tuple[str, bool] | None:
 
 def _status_reason(body: dict[str, Any]) -> str:
     """Upload-Post's own words for a failed upload: each platform's error, else the answer's message."""
-    results = body.get("results") or []
-    if isinstance(results, dict):
-        results = [{"platform": k, **v} for k, v in results.items() if isinstance(v, dict)]
-    said = [f"{r.get('platform', '?')}: {r.get('error') or r.get('message') or r.get('detail')}"
-            for r in results if isinstance(r, dict) and (r.get("error") or r.get("message") or r.get("detail"))]
-    return ("; ".join(said) or str(body.get("error") or body.get("message") or "no reason given"))[:300]
+    said = [f"{r.get('platform', '?')}: {platform_words(r)}" for r in _results(body) if platform_words(r)]
+    return ("; ".join(said) or platform_words(body) or "no reason given")[:300]
 
 
 class InstagramGraphPublisher:
@@ -1515,8 +1566,10 @@ class MetaPublisher:
             log.info("YouTube Short skipped: %s", e)
             return {"status": "skipped", "error": str(e)}
         except PublishFailed as e:
-            self.db.record_publication(tid, run_id, "youtube-shorts", "failed", {"error": str(e), "request_id": key})
-            return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None)}
+            self.db.record_publication(tid, run_id, "youtube-shorts", "failed",
+                                       {"error": str(e), "request_id": key, **_refusal(e)})
+            return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None),
+                    "retry_after": getattr(e, "retry_after", None)}
         except PublishUnknown as e:
             # The key its status is asked by later (recheck_short), its last status and what it said (the ledger's
             # caption once it is confirmed)
@@ -1576,7 +1629,8 @@ class MetaPublisher:
             res = asker.upload_status(request_id)
         except PublishFailed as e:
             self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "failed",
-                                       {"error": str(e), "request_id": request_id, "confirmed_by": RECHECK_BY})
+                                       {"error": str(e), "request_id": request_id, "confirmed_by": RECHECK_BY,
+                                        **_refusal(e)})
             return {"status": "failed", "error": str(e)}
         except PublishUnknown as e:   # a partial answer (one platform: not expected): left for the operator
             return {"status": "unknown", "error": str(e)}
@@ -2039,6 +2093,9 @@ class MetaPublisher:
                 return self._busy(run_id)
             if not self.short_unsettled(run_id):
                 return {"status": "settled"}
+            until = short_retry_after([r["said"] for r in self.short_rows(run_id)])
+            if until:   # rc88: YouTube refused it for the daily limit; a retry before its reset fails again
+                return {"status": "look_again", "how": "limit", "retry_after": until}
             _assert_recovery_unlocked()
             gate = self.voice_gate(run_id, "YouTube Short")
             if gate["blocked"]:
@@ -2105,8 +2162,9 @@ class MetaPublisher:
             res = uploader.poll(new)
         except PublishFailed as e:
             self.db.record_publication(tid, run_id, SHORT_CHANNEL, "failed",
-                                       {"error": str(e), "request_id": new, "retry_of": original})
+                                       {"error": str(e), "request_id": new, "retry_of": original, **_refusal(e)})
             return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None), "how": "retry",
+                    "retry_after": getattr(e, "retry_after", None),
                     "request_id": new}
         except PublishUnknown as e:
             return {"status": "unknown", "error": str(e), "how": "retry", "request_id": new}

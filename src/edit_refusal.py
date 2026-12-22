@@ -26,7 +26,7 @@ WHY_ROOM = 160     # characters of the checker's reason
 REPLY_ROOM = 3500  # the reply's list within Telegram's 4,096 characters, with room for its first line
 
 
-def _clip(text: str, limit: int) -> str:
+def clip(text: str, limit: int) -> str:
     """`text` on one line within `limit` characters, cut between words and marked "…" when cut."""
     text = " ".join(str(text or "").split())
     if len(text) <= limit:
@@ -47,8 +47,8 @@ def claims(findings: Any) -> list[dict[str, str]]:
 def line(claim: dict[str, str]) -> str:
     """One refused claim in plain words: “claim” (where): why."""
     where = f" ({claim['where']})" if claim.get("where") else ""
-    why = f": {_clip(claim['why'], WHY_ROOM)}" if claim.get("why") else ""
-    return f"“{_clip(claim['claim'], CLAIM_ROOM)}”{where}{why}"
+    why = f": {clip(claim['why'], WHY_ROOM)}" if claim.get("why") else ""
+    return f"“{clip(claim['claim'], CLAIM_ROOM)}”{where}{why}"
 
 
 def headline(names: str, count: int) -> str:

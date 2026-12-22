@@ -118,14 +118,27 @@ no `conflicts_with` give no finding, so every existing sheet and booking is unaf
    checker, which already marks a dropped hedge on a DISPUTED fact as "overstated". A hedge word anywhere in the
    sentence ("may") clears it (review D4, backlog). The shared-subject rule (D5) lets a reading pass when its
    subject is said only by a pronoun or another name ("They show war prisoners."); the LLM checkers still read it.
-7. **What counts as claim-free in an edit.** An empty report passes only when each judged sentence asks (a question,
-   not a statement with a tag), opens with an invitation to the viewer ("Imagine", "Picture", "Look", ...) and
-   holds no figure or superlative, or holds no word. A question that presupposes a claim passes on an empty report;
-   the checker sees it, as at generation.
-8. **A refusal that names no claim** (an evidence check rejected or unavailable) is shown in the refusal's display
-   with its reason as the one item, so its first line says "1 claim refused".
-6. **The refusal file.** `edit_refused.json` is written in the run folder. A later successful edit bumps the review
-   revision, so a stale refusal is not shown.
+7. **What counts as claim-free in an edit** (round 2, F1). An empty report from both checkers passes only when each
+   judged sentence holds no word, or says no name past its first word, no number (digits or words) and no clause
+   after a colon, and either asks (it opens like a question, past any heading, and is not "Did you know ...?",
+   "Have you heard ...?" or "Ever wondered ...?") or invites the viewer ("Imagine", "Picture", "Look", ...) with no
+   past-tense clause (a word ending in "-ed" or a common irregular past form, "was", "built", "fell", ...) and no
+   figure or superlative. So "Imagine the view from up here." and "Why did they build it here?" pass, and "Imagine
+   the king buried beneath your feet." does not. A question naming a people or place ("Why did the Zapotecs ...?")
+   now needs the checker to report its claim.
+8. **A fact check that could not run** (an evidence check unavailable or its reply rejected) is said as such: "the
+   fact check could not run, so the new caption could not be fact-checked. Try again later.", with its reason, and
+   nothing is kept as refused (round 2).
+
+## Backlog (no change in this lane)
+
+- **Context across surfaces.** A title edit can re-point a caption that opens with a pronoun ("The Temple of the
+  Danzantes" to "The Palace of Building J" over "It was built by war captives."); only the title is judged. A fix:
+  on a title change, also judge each surface's opening sentence when it opens with a pronoun or demonstrative.
+- **Findings in copy Edit text cannot change.** The review measured 16 of the 34 production-sample runs holding
+  deterministic findings (cover, graphics, narration) in their unchanged copy, against the committed sheets. An edit
+  of such a run is refused for them, as it was before this lane; the release gate's re-check judges that copy too.
+- **D4.** A hedge word anywhere in a sentence clears the reading gate.
 
 ## Fix round 1 (review: MERGE-AFTER-FIXES)
 
@@ -160,3 +173,15 @@ The reviewer's probes, before and after:
 | Readings: Göbekli Tepe run | 1 hit (the story slide) | the same 1 hit; the two questions on that run that ask are not refused |
 | "The city's founding chiefs levelled the mountaintop." / "Its first community chiefs ruled from the plaza." | refused | pass |
 | D4 hedge-word escapes (5 sentences) | pass | pass (backlog) |
+
+## Fix round 2 (re-review: MERGE, recommended items)
+
+| Item | Change | Test that fails on fea75be1 |
+|---|---|---|
+| F1 | `_asking` needs a question's opening (past a heading) and refuses "Did you know / Have you heard / Ever wondered"; `_states_more` (a name, a number, a clause after a colon) and a past-tense clause end the invitation exemption | `test_only_a_question_that_asks_or_a_bare_invitation_passes_an_empty_report` (9 refused rows, 8 run on fea75be1 and failing there; the "Ever wondered" row was added after that run; the 3 passing rows are guards) |
+| F2 | the reading gate uses the same `_asking` | `test_the_reading_gate_takes_a_statement_ending_in_a_question_mark_as_a_statement` (2) |
+| D3 | an evidence check that could not run is said as an outage, and nothing is kept as refused | `test_an_evidence_check_that_could_not_run_is_said_as_an_outage_not_a_refused_claim` |
+
+The reviewer's `probe_fix1.py` with empty reports: on fea75be1, 10 of the 16 sentences passed; now 2 pass ("Imagine the
+view from up here.", "Which feat impresses you most?") and every other one is refused by both checkers, "Why did the
+Zapotecs ...?" included (a name). `probe_readings.py` gives the same output as after round 1.

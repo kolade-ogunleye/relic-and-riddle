@@ -449,34 +449,61 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
 
 _ASKING = re.compile(r"^\W*(?:who|whom|whose|what|which|when|where|why|how|is|are|was|were|do|does|did|can|could|"
                      r"will|would|should|shall|may|might|must|has|have|had|isn't|aren't|wasn't|weren't|don't|"
-                     r"doesn't|didn't|ever)\b", re.IGNORECASE)
+                     r"doesn't|didn't)\b", re.IGNORECASE)
+# A question that introduces a claim rather than asks one: "Did you know the Zapotecs sacrificed their kings here?"
+_TELLING = re.compile(r"^\W*(?:(?:did|do|does) (?:you|we) know|have you (?:ever )?heard|did you hear|"
+                      r"(?:have you )?ever (?:wonder\w*|heard|notice\w*)|guess what)\b", re.IGNORECASE)
+# A heading before a sentence ("RITUAL OR SETTLEMENT", "ANCIENT INGENUITY:"), passed over to read how it opens.
+_HEADING = re.compile(r"^(?:[^a-z]*:\s*|(?:[A-Z][A-Z'’-]+\s+)+)")
 # An invitation addressed to the viewer: it states nothing about the topic ("Imagine the view from up here.").
 _INVITING = re.compile(r"^\W*(?:imagine|picture|think|look|watch|listen|follow|save|share|tag|comment|tell|guess|"
                        r"swipe|join|see|meet|stand|step|take|let's|let|come|visit|discover|explore|wait|try)\b",
                        re.IGNORECASE)
+# A past-tense clause in an invitation states what happened ("Imagine the king buried beneath your feet.").
+_PAST = re.compile(r"\b(?:[a-z]{3,}ed|was|were|had|built|made|laid|lay|stood|held|fought|won|lost|became|began|rose|"
+                   r"fell|took|gave|found|left|brought|sank|wrote|drew|ran|saw|knew|grew|threw|hid|rode|struck|sold|"
+                   r"told|taught|went|came|met|led|bore|wore|slew|dug|spent|sent|kept|chose|forgot)\b", re.IGNORECASE)
+_NOT_PAST = {"need", "speed", "seed", "feed", "bleed", "breed", "weed", "indeed", "hundred", "sacred", "naked",
+             "wicked", "rugged", "beloved", "kindred"}
 
 
 def _asking(text: str) -> bool:
-    """A question that asks (ending in "?", before any closing emoji or quote). A statement with a question tag
-    ("The slabs show war prisoners, right?", "..., didn't you know?") is no question (review of rc87, R2): a short
-    last clause after a comma, behind words that do not open a question ("Do the slabs show prisoners, or chiefs?"
-    asks; a heading before it, "RITUAL OR SETTLEMENT" or "ANCIENT INGENUITY:", is passed over)."""
+    """A question that asks: it ends in "?" (before any closing emoji or quote) and opens like a question, past any
+    heading. A statement ending in "?" or carrying a tag ("The slabs show war prisoners, right?") states its claim,
+    and so does a question that introduces one ("Did you know ...?", "Have you heard ...?", "Ever wondered ...?")
+    (review of rc87, R2 and round 2, F1/F2)."""
     said = re.sub(r"[^\w.!?]+$", "", text or "")
-    if not said.endswith("?"):
-        return False
-    head, comma, tag = said[:-1].rpartition(",")
-    if not comma or len(tag.split()) > 4:
-        return True
-    return bool(_ASKING.match(re.sub(r"^(?:[^a-z]*:\s*|(?:[A-Z][A-Z'’-]+\s+)+)", "", head.strip())))
+    opening = _HEADING.sub("", said.strip())
+    return said.endswith("?") and bool(_ASKING.match(opening)) and not _TELLING.match(opening)
+
+
+def _states_more(text: str) -> bool:
+    """What takes a question or an invitation past saying nothing about the topic: a name past its first word, a
+    number (in digits or words), or a clause after a colon ("Think of it: the Zapotecs invented writing here.")."""
+    from .script_engine import spelled_numbers   # here: script_engine imports this module
+    opening = _HEADING.sub("", (text or "").strip())
+    words = re.findall(r"[A-Za-z][A-Za-z'’-]*", opening)
+    return (any(w[:1].isupper() and w != "I" for w in words[1:]) or bool(re.search(r"\d", opening))
+            or bool(spelled_numbers(opening)) or bool(re.search(r":\s*\S", opening)))
 
 
 def _claim_free(pairs: list[tuple[str, str]], only: list[tuple[str, str]] | None) -> bool:
-    """An edit's sentences that a checker may report no claim in: each asks, invites the viewer with no figure or
-    record word (_empirical_rhetoric), or holds no word. The whole copy always holds a claim (only is None)."""
+    """An edit's sentences that a checker may report no claim in: each holds no word, asks (_asking) or invites the
+    viewer (with no past-tense clause, figure or record word: _empirical_rhetoric), and says no name, number or
+    clause after a colon. The whole copy always holds a claim (only is None)."""
     if only is None:
         return False
-    return all(not re.search(r"[A-Za-z]", t) or _asking(t) or (_INVITING.match(t) and not _empirical_rhetoric(t))
-               for _, t in pairs)
+
+    def free(t: str) -> bool:
+        if not re.search(r"[A-Za-z]", t):
+            return True
+        if _states_more(t):
+            return False
+        if _asking(t):
+            return True
+        past = [m for m in _PAST.findall(t) if m.lower() not in _NOT_PAST]
+        return bool(_INVITING.match(t)) and not past and not _empirical_rhetoric(t)
+    return all(free(t) for _, t in pairs)
 
 
 def _no_claims(summary: str, pairs: list[tuple[str, str]]) -> Findings:

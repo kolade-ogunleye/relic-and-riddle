@@ -2060,10 +2060,12 @@ class PipelineCoordinator:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
             from src import edit_refusal
-            # every refused claim said, and kept with the run for this review (rc87); a refusal that names no claim
-            # (an evidence check rejected or unavailable) is said and kept the same way, its reason as the item
-            found = edit_refusal.claims(e.findings) or [{"claim": str(e), "where": "", "why": ""}]
+            # every refused claim said, and kept with the run for this review (rc87)
+            found = edit_refusal.claims(e.findings)
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
+            if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
+                return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
+                        f"Try again later.\n<i>{html.escape(edit_refusal.clip(str(e), 300))}</i>")
             edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), list(changes), found, str(e))
             return edit_refusal.reply(names, found)
         except ValueError as e:

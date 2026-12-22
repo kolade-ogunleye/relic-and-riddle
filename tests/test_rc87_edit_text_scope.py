@@ -421,3 +421,44 @@ def test_readings_of_the_topic_itself_are_held_where_the_copy_does_not_name_it()
     slide = ("ANCIENT SANCTUARY OLDEST MEGALITHS BUILT BY FORAGERS Hunter-gatherers erected monumental stone "
              "enclosures in south-eastern Anatolia between 9500 and 9000 BCE.")
     assert trace_check.disputed_readings([("story", slide)], sheet)
+
+
+# ------------------------------------------------------------------ review of rc87, round 2 (each fails on fea75be1)
+@pytest.mark.parametrize("said, passes", [
+    ("Did you know the Zapotecs sacrificed their own kings on this hill?", False),   # introduces a claim
+    ("The Zapotecs sacrificed their own kings on this hill?", False),                # a statement ending in "?"
+    ("Think of it: the Zapotecs invented writing here.", False),                     # a clause after a colon
+    ("Stand where the Zapotec kings were crowned.", False),                          # a name, a past clause
+    ("Visit the tomb where the last king was buried.", False),                       # a past clause
+    ("Meet the ruler who conquered forty towns.", False),                            # a number in words
+    ("Imagine the king buried beneath your feet.", False),                           # a past participle
+    ("Have you heard that the slabs were carved by captives?", False),
+    ("Ever wondered why the slabs were carved by captives?", False),
+    ("Imagine the view from up here.", True),
+    ("Why did they build it here?", True),
+    ("Which feat impresses you most?", True),
+])
+def test_only_a_question_that_asks_or_a_bare_invitation_passes_an_empty_report(said, passes, monkeypatch):
+    """F1: "Did you know ...?", a statement ending in "?" and invitations that state what happened passed when both
+    checkers reported no claim."""
+    monkeypatch.setattr(free_llm, "call", _reply([]))
+    passed = trace_check.check({"title": "T", "caption": f"{OPENING} {said}"}, SHEET, only=[("caption", said)])[0]
+    assert passed is passes
+
+
+@pytest.mark.parametrize("sentence", ["Did you know the carved slabs show tortured war prisoners?",
+                                      "The carved slabs show tortured war prisoners?"])
+def test_the_reading_gate_takes_a_statement_ending_in_a_question_mark_as_a_statement(sentence):
+    """F2: the reading gate skipped anything ending in "?" that _asking accepted."""
+    assert trace_check.disputed_readings([("caption", sentence)], _conflicting_sheet())
+
+
+def test_an_evidence_check_that_could_not_run_is_said_as_an_outage_not_a_refused_claim(review, db, monkeypatch):
+    """D3 (cosmetic): an unavailable evidence check was said as "failed the fact check (1 claim refused)"."""
+    _strict_checkers(monkeypatch, [])
+    monkeypatch.setattr(trace_check, "evidence_check",
+                        lambda payload, sheet, **kw: ("unavailable", 0.0, [], "Evidence check unavailable: quota"))
+    reply = review.edit_copy("review", {"caption": f"{OPENING} The slabs line the plaza.\n\n#History"})
+    assert reply.startswith("❌ Not changed: the fact check could not run, so the new caption could not be "
+                            "fact-checked. Try again later."), reply
+    assert "claim refused" not in reply and not (review.run_dir / edit_refusal.EDIT_REFUSED_FILE).exists()

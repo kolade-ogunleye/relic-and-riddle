@@ -29,6 +29,7 @@ What it does:
 import argparse
 import os
 import re
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -233,7 +234,6 @@ def apply(env_path: Path, missing: list[tuple[str, str]], blanks: list[str] = ()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     original = env_path.read_bytes() if env_path.exists() else b""
     backup = env_path.with_name(f".env.reconcile-{stamp}.bak")
-    backup.write_bytes(original)
     text = original.decode("utf-8")
     newline = "\r\n" if "\r\n" in text else "\n"
     entries = template_entries(example_path) if example_path is not None and example_path.is_file() else {}
@@ -257,10 +257,107 @@ def apply(env_path: Path, missing: list[tuple[str, str]], blanks: list[str] = ()
         block += ["# Credentials to fill in (empty is the same as not set):"] + [lines[k] for k in credentials]
     if block:
         text += ("" if not text or text.endswith(("\n", "\r\n")) else newline) + newline.join(block) + newline
-    tmp = env_path.with_name(env_path.name + ".reconcile-tmp")
-    tmp.write_bytes(text.encode("utf-8"))
-    os.replace(tmp, env_path)  # whole or not at all
+    replace_keeping_access(env_path, text.encode("utf-8"), backup)
     return backup
+
+
+def replace_keeping_access(path: Path, data: bytes, backup: Path) -> None:
+    """Writes `data` as `path`, whole or not at all, and keeps the file it replaces as `backup`, both with `path`'s
+    own access rules: on production .env denies the release deployer's account read (play 54), and a replacement
+    made as a new file would have had only the folder's inherited rules, as would a backup written anew (rc87
+    review R1). On Windows the new content goes into a temporary file given .env's DACL before anything is written
+    to it, then kernel32 ReplaceFileW puts it in place, keeping the replaced file's security, and renames the
+    original (its DACL included) to `backup`; elsewhere both take .env's mode bits. Any failure leaves `path` as it
+    was and no temporary file or backup behind, and is raised (PermissionError where access was refused)."""
+    tmp = path.with_name(path.name + ".reconcile-tmp")
+    had_backup = backup.exists()
+    try:
+        if not path.exists():  # nothing to protect yet: a new file, and an empty backup as before
+            tmp.write_bytes(data)
+            backup.write_bytes(b"")
+            os.replace(tmp, path)
+        elif os.name == "nt":
+            _windows_replace(path, tmp, data, backup)
+        else:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            for target, content in ((backup, path.read_bytes()), (tmp, data)):
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(content)
+                os.chmod(target, mode)
+            os.replace(tmp, path)
+    except BaseException:
+        _remove(tmp)
+        if not had_backup and path.exists():
+            _remove(backup)
+        raise
+
+
+def _remove(path: Path) -> None:
+    """Deletes a file this module made, if it is there; one whose copied DACL refuses us is opened up first (the
+    owner may always change the DACL), so a refusal never leaves it behind. Never raises."""
+    if not os.path.lexists(path):
+        return
+    try:
+        os.remove(path)
+        return
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            _windows_open_dacl(path)
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _win32():
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.ReplaceFileW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                      wintypes.LPVOID, wintypes.LPVOID]
+    kernel32.ReplaceFileW.restype = wintypes.BOOL
+    advapi32.GetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                          ctypes.POINTER(wintypes.DWORD)]
+    advapi32.GetFileSecurityW.restype = wintypes.BOOL
+    advapi32.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID]
+    advapi32.SetFileSecurityW.restype = wintypes.BOOL
+    return ctypes, wintypes, kernel32, advapi32
+
+
+DACL_SECURITY_INFORMATION = 0x4
+ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 = 1177   # ReplaceFileW: the original is already renamed to the backup's name
+
+
+def _windows_replace(path: Path, tmp: Path, data: bytes, backup: Path) -> None:
+    ctypes, wintypes, kernel32, advapi32 = _win32()
+    need = wintypes.DWORD(0)
+    advapi32.GetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, None, 0, ctypes.byref(need))
+    sd = ctypes.create_string_buffer(max(need.value, 1))
+    if not advapi32.GetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, sd, need.value, ctypes.byref(need)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    tmp.write_bytes(b"")                                         # empty until it carries .env's own DACL
+    if not advapi32.SetFileSecurityW(str(tmp), DACL_SECURITY_INFORMATION, sd):
+        raise ctypes.WinError(ctypes.get_last_error())
+    with open(tmp, "r+b") as f:                                  # refused here when .env's DACL refuses us writing
+        f.write(data)
+    if not kernel32.ReplaceFileW(str(path), str(tmp), str(backup), 0, None, None):
+        code = ctypes.get_last_error()
+        if code == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 and backup.exists() and not path.exists():
+            os.replace(backup, path)                             # the original back under its name, DACL and all
+        raise ctypes.WinError(code)
+
+
+def _windows_open_dacl(path: Path) -> None:
+    """Gives `path` a NULL DACL, so a file of ours whose copied DACL refuses us can be deleted."""
+    ctypes, wintypes, _, advapi32 = _win32()
+    sd = ctypes.create_string_buffer(64)                         # SECURITY_DESCRIPTOR_MIN_LENGTH is 40 on x64
+    if not (advapi32.InitializeSecurityDescriptor(sd, 1)
+            and advapi32.SetSecurityDescriptorDacl(sd, True, None, False)
+            and advapi32.SetFileSecurityW(str(path), DACL_SECURITY_INFORMATION, sd)):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def main(argv=None) -> int:
@@ -289,7 +386,8 @@ def main(argv=None) -> int:
     named = args.include_changes
     changes = [] if named is None else [(k, v) for k, v, _ in differ if not named or k in named]
     for k in [k for k in named or () if k not in {d[0] for d in differ}]:
-        print(f"{k} is not among the settings whose template value differs: nothing taken for it.")
+        print(f"{k} already matches what runs now: --apply writes it in with the others." if k in dict(missing)
+              else f"{k} is not a missing setting of the template: nothing taken for it.")
     adding = missing + changes
     blanks = blank_credentials(secrets, plan.__defaults__[0]) if args.apply else []  # the plan's own view of what runs now
     if args.apply and (adding or blanks):
@@ -297,7 +395,8 @@ def main(argv=None) -> int:
         print(f"Added {len(adding)} setting(s)" + (f" and {len(blanks)} empty credential line(s) to fill in: "
               + ", ".join(blanks) if blanks else "") + f"; the previous file is kept as {backup.name}. "
               + (f"Restart to apply {', '.join(k for k, _ in changes)}: settings are read when the pipeline starts."
-                 if changes else "Nothing runs differently: the values added are the ones it runs with."))
+                 if changes else "Nothing runs differently: the values added are the ones it runs with.")
+              + "".join(f" {n}" for n in [followed_note([k for k, _ in adding])] if n))
     elif args.apply:
         print("Nothing to add.")
     return 0
@@ -347,7 +446,8 @@ def pick_up_credentials(env_path: Path = None, idle=None) -> list[str]:
 def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
     """At each daemon start (so after every release install): writes in the missing settings that change nothing,
     and returns what the operator should hear (empty when there is nothing new): what was added, by name; what
-    would change behaviour, with both values; which credentials are missing, by name. Never raises."""
+    would change behaviour, with both values; which credentials are missing, by name. Never raises. A message over
+    MESSAGE_LIMIT (the bot cuts a longer one) lists the long groups by name only, then the first names of each."""
     import html
     root = globals()["ROOT"]  # read at the call: tests point it at a sandbox, never the checkout's own .env
     env_path, example_path = env_path or root / ".env", example_path or root / ".env.example"
@@ -355,51 +455,91 @@ def sync_on_start(env_path: Path = None, example_path: Path = None) -> str:
         safe, differ, secrets, _ = plan(env_path, example_path)
     except Exception as e:
         return f"⚙️ Settings check did not run: {html.escape(str(e)[:200])}"
-    # One setting a line, in plain words: the first message ran them together with a raw error and a timestamped
-    # path, which also made it differ at every start and so repeat after every restart (operator, 2026-10-27).
-    def bullets(items):
-        return [f"• <code>{html.escape(x)}</code>" for x in items]
-    sections = []
+    written = None
     if safe:
         try:
             apply(env_path, safe, (), example_path)
-            sections.append([f"<b>Added to .env</b> ({len(safe)}), the values it already ran with:"]
-                            + bullets(f"{k} = {v}" for k, v in safe))
-        except PermissionError:  # production's pipeline account may not write the app folder: said, nothing changed
-            # The outcome first, and that nothing is needed: "Missing from .env" above the list read as "added"
-            # (operator, 2026-10-28)
-            sections.append([f"<b>Not in .env, already in effect</b> ({len(safe)}): the code runs with these values "
-                             "without them, so nothing needs doing:"]
-                            + bullets(f"{k} = {v}" for k, v in safe)
-                            + ["This account cannot write .env, so nothing was changed. Optional, to list them in "
-                               "the file (a backup is kept): <code>python scripts/env_reconcile.py --apply</code>"])
+            written = "added"
+        except PermissionError:  # production's pipeline account may not write .env: said, nothing changed
+            written = "refused"
         except OSError as e:
-            sections.append([f"<b>Missing from .env</b> ({len(safe)}), not written in ({html.escape(type(e).__name__)}):"]
-                            + bullets(f"{k} = {v}" for k, v in safe))
-    if differ:
-        sections.append([f"<b>Yours to decide</b> ({len(differ)}): missing, and the template differs from what runs now:"]
-                        + bullets(f"{k}: template {v} · now {shown(now)}" for k, v, now in differ)
-                        + ["To take the template's, run <code>python scripts/env_reconcile.py --apply --include-changes "
-                           + html.escape(" ".join(k for k, _, _ in differ)) + "</code> (leave out a name to keep what "
-                           "runs now), then restart: settings are read when the pipeline starts (docs/deployment.md, "
-                           "\"Changing a setting\")."])
+            written = type(e).__name__
     try:
         twice = repeated(env_path) if env_path.is_file() else []
     except OSError:
         twice = []
-    if twice:
-        sections.append([f"<b>Written twice in .env</b> ({len(twice)}): delete the extra line so the file says one thing:"]
-                        + bullets(twice))
-    if secrets:
-        live = [k for k in secrets if k in LIVE_CREDENTIALS]
-        when = ([f"Taken in within 2 minutes of being added, no restart: {', '.join(live)}. "
-                 + ("The others take effect at the next restart." if len(live) < len(secrets) else "")]
-                if live else ["They take effect at the next restart."])
-        sections.append([f"<b>Credentials not set</b> ({len(secrets)}), only if this environment uses them. "
-                         "Add the line to .env yourself:"] + bullets(secrets) + [w.strip() for w in when])
-    lines = ["\n".join(section) for section in sections]
-    return ("⚙️ <b>Settings</b>\n\n" + "\n\n".join(lines)) if lines else ""
 
+    # One setting a line, in plain words: the first message ran them together with a raw error and a timestamped
+    # path, which also made it differ at every start and so repeat after every restart (operator, 2026-10-27).
+    def render(level: int) -> str:
+        def bullets(items):
+            return [f"• <code>{html.escape(x)}</code>" for x in items]
+
+        def listing(pairs):   # (name, line) pairs: a line each, or (shorter) the names only, or the first of them
+            if level == 0:
+                return bullets(line for _, line in pairs)
+            names = [k for k, _ in pairs]
+            shown_names = names if level == 1 else names[:LIST_WHEN_SHORT]
+            more = len(names) - len(shown_names)
+            return [", ".join(f"<code>{html.escape(k)}</code>" for k in shown_names)
+                    + (f" and {more} more (<code>python scripts/env_reconcile.py</code> lists them all)" if more else "")]
+        sections = []
+        pairs = [(k, f"{k} = {v}") for k, v in safe]
+        if written == "added":
+            sections.append([f"<b>Added to .env</b> ({len(safe)}), the values it already ran with:"] + listing(pairs)
+                            + [f for f in [followed_note([k for k, _ in safe])] if f])
+        elif written == "refused":
+            # The outcome first, and that nothing is needed: "Missing from .env" above the list read as "added"
+            # (operator, 2026-10-28)
+            sections.append([f"<b>Not in .env, already in effect</b> ({len(safe)}): the code runs with these values "
+                             "without them, so nothing needs doing:"] + listing(pairs)
+                            + ["This account cannot write .env, so nothing was changed. Optional, to list them in "
+                               "the file (a backup is kept): <code>python scripts/env_reconcile.py --apply</code>"])
+        elif written:
+            sections.append([f"<b>Missing from .env</b> ({len(safe)}), not written in ({html.escape(written)}):"]
+                            + listing(pairs))
+        if differ:
+            sections.append([f"<b>Yours to decide</b> ({len(differ)}): missing, and the template differs from what "
+                             "runs now:"]
+                            + bullets(f"{k}: template {v} · now {shown(now)}" for k, v, now in differ)
+                            + ["To take the template's, run <code>python scripts/env_reconcile.py --apply "
+                               "--include-changes " + html.escape(" ".join(k for k, _, _ in differ)) + "</code> "
+                               "(leave out a name to keep what runs now), then restart: settings are read when the "
+                               "pipeline starts (docs/deployment.md, \"Changing a setting\")."])
+        if twice:
+            sections.append([f"<b>Written twice in .env</b> ({len(twice)}): delete the extra line so the file says "
+                             "one thing:"] + bullets(twice))
+        if secrets:
+            live = [k for k in secrets if k in LIVE_CREDENTIALS]
+            when = ([f"Taken in within 2 minutes of being added, no restart: {', '.join(live)}. "
+                     + ("The others take effect at the next restart." if len(live) < len(secrets) else "")]
+                    if live else ["They take effect at the next restart."])
+            sections.append([f"<b>Credentials not set</b> ({len(secrets)}), only if this environment uses them. "
+                             "Add the line to .env yourself:"] + listing([(k, k) for k in secrets])
+                            + [w.strip() for w in when])
+        lines = ["\n".join(section) for section in sections]
+        return ("⚙️ <b>Settings</b>\n\n" + "\n\n".join(lines)) if lines else ""
+    message = render(0)
+    for level in (1, 2):
+        if len(message) <= MESSAGE_LIMIT:
+            break
+        message = render(level)
+    return message
+
+
+# The bot cuts a message at 4,000 characters (telegram_bot.safe_html_truncate); a longer one is shortened here instead
+MESSAGE_LIMIT = 4000
+LIST_WHEN_SHORT = 20
+# A setting whose value, while unset, follows another one: once written into .env it stays as written.
+FOLLOWS = {"FACEBOOK_CAROUSEL_DAYS": "CAROUSEL_DAYS", "YOUTUBE_SHORTS_PRIVACY": "YOUTUBE_PRIVACY"}
+
+
+def followed_note(names: list[str]) -> str:
+    """What changes about the settings just written that used to follow another one (rc87 review A1): nothing runs
+    differently now, but a later change of the one they followed no longer carries them along."""
+    pairs = [(k, FOLLOWS[k]) for k in names if k in FOLLOWS]
+    return " ".join(f"{k} now has a value of its own: it no longer follows {other}, so change it too when you "
+                    f"change {other}." for k, other in pairs)
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from src import env_sync
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -277,5 +279,139 @@ def test_include_changes_takes_only_the_named_settings(tmp_path, monkeypatch, ca
     env_sync.main(["--env", str(env), "--example", str(example), "--apply", "--include-changes", "MODEL", "NOPE"])
     assert env.read_text(encoding="utf-8") == "A=1\nMODEL=big\n"                    # the cap is left as it runs
     out = capsys.readouterr().out
-    assert "NOPE is not among the settings whose template value differs" in out
+    assert "NOPE is not a missing setting of the template: nothing taken for it." in out
     assert "Restart to apply MODEL: settings are read when the pipeline starts." in out
+
+
+# ------------------------------------------------------------------ review R1: .env keeps its own access rules
+
+def _icacls(*args: str) -> str:
+    return subprocess.run(["icacls", *args], capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_deny_entry_on_env_survives_apply_and_the_backup_carries_it(tmp_path):
+    """Production's .env denies the release deployer read (play 54). os.replace of a new file dropped that entry and
+    the backup, a new file, never had it (review R1). Guests stand in for the deployer's account; made-up files."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\r\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    _icacls(str(env), "/deny", "*S-1-5-32-546:(R)")
+    backup = env_sync.apply(env, [("B", "2")], (), example)
+    assert env.read_bytes() == b"A=1\r\nB=2\r\n"
+    assert backup.read_bytes() == b"A=1\r\n"
+    for path in (env, backup):
+        assert "Guests:(DENY)(R)" in _icacls(str(path)), path.name
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([".env", ".env.example", backup.name])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_an_env_this_account_may_not_write_is_left_as_it_was_with_no_file_beside_it(tmp_path):
+    """.env refuses this account writing while the folder lets it create files: the start says nothing was changed,
+    and nothing was (no backup, no temporary file left, at this start or the next)."""
+    import getpass
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    example.write_bytes(TEMPLATE.encode("utf-8"))
+    before = b"SCRIPT_ENGINE=free\r\nCAROUSEL_DAYS=mon,tue,wed,thu,fri,sat,sun\r\n"
+    env.write_bytes(before)
+    user = getpass.getuser()
+    _icacls(str(env), "/deny", f"{user}:(WD,AD,DE)")
+    try:
+        with pytest.raises(PermissionError):
+            env_sync.apply(env, [("FONT_NAME", "Anton")], (), example)
+        assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.example"]
+        for _ in range(2):
+            note = env_sync.sync_on_start(env, example)
+            assert "This account cannot write .env, so nothing was changed" in note
+            assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.example"]
+    finally:
+        subprocess.run(["icacls", str(env), "/remove:d", user], capture_output=True, check=False)
+    assert env.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+def test_env_and_its_backup_keep_the_files_mode(tmp_path):
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\n")
+    example.write_bytes(b"A=1\nB=2\n")
+    os.chmod(env, 0o600)
+    backup = env_sync.apply(env, [("B", "2")], (), example)
+    assert env.read_bytes() == b"A=1\nB=2\n"
+    assert (env.stat().st_mode & 0o777, backup.stat().st_mode & 0o777) == (0o600, 0o600)
+
+
+def test_a_failing_replace_leaves_env_as_it_was_and_no_file_beside_it(tmp_path, monkeypatch):
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_bytes(b"A=1\n")
+    example.write_bytes(b"A=1\nB=2\n")
+
+    def refuse(*_args):
+        raise PermissionError(13, "refused")
+    if os.name == "nt":
+        def half(path, tmp, data, backup):   # the temporary file is written, then the replace is refused
+            tmp.write_bytes(data)
+            refuse()
+        monkeypatch.setattr(env_sync, "_windows_replace", half)
+    else:
+        monkeypatch.setattr(env_sync.os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        env_sync.apply(env, [("B", "2")], (), example)
+    assert env.read_bytes() == b"A=1\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env", ".env.example"]
+
+
+# ------------------------------------------------------------------ review advisories
+
+def test_a_setting_that_followed_another_says_it_no_longer_does_once_written(tmp_path, monkeypatch):
+    """A1: on development FACEBOOK_CAROUSEL_DAYS=tue,wed,thu changes nothing today, but written down it no longer
+    follows CAROUSEL_DAYS: the message says so."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_text("CAROUSEL_DAYS=tue,wed,thu\n", encoding="utf-8")
+    example.write_text("CAROUSEL_DAYS=tue,wed,thu\nFACEBOOK_CAROUSEL_DAYS=tue,wed,thu\n", encoding="utf-8")
+    monkeypatch.setattr(env_sync.plan, "__defaults__", (lambda name: ["tue", "wed", "thu"],))
+    note = env_sync.sync_on_start(env, example)
+    assert ("FACEBOOK_CAROUSEL_DAYS now has a value of its own: it no longer follows CAROUSEL_DAYS, so change it too "
+            "when you change CAROUSEL_DAYS.") in note
+
+
+def test_a_message_over_the_bots_limit_is_shortened_not_cut(tmp_path, monkeypatch):
+    """A4: the bot cuts a message at 4,000 characters; the settings message lists long groups by name, then the
+    first names, so its end (Yours to decide, the commands) is never lost."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_text("A=1\n", encoding="utf-8")
+    example.write_text("A=1\n" + "".join(f"MADE_UP_SETTING_NUMBER_{i}=value-{i}\n" for i in range(300))
+                       + "CAP=10\n", encoding="utf-8")
+    monkeypatch.setattr(env_sync.plan, "__defaults__",
+                        (lambda name: 0.0 if name == "CAP" else f"value-{name.rsplit('_', 1)[-1]}",))
+    note = env_sync.sync_on_start(env, example)
+    assert len(note) <= env_sync.MESSAGE_LIMIT
+    assert "<b>Added to .env</b> (300)" in note and "and 280 more" in note
+    assert note.endswith("(docs/deployment.md, \"Changing a setting\").")
+    assert "MADE_UP_SETTING_NUMBER_299=value-299" in env.read_text(encoding="utf-8")   # all of them written
+
+
+def test_a_named_setting_that_already_matches_is_said_to_be_written(tmp_path, monkeypatch, capsys):
+    """A3: --include-changes NAME for a setting that matches what runs now: --apply writes it in anyway."""
+    env, example = tmp_path / ".env", tmp_path / ".env.example"
+    env.write_text("A=1\n", encoding="utf-8")
+    example.write_text("A=1\nSAME=1\n", encoding="utf-8")
+    monkeypatch.setattr(env_sync.plan, "__defaults__", (lambda name: 1,))
+    env_sync.main(["--env", str(env), "--example", str(example), "--apply", "--include-changes", "SAME"])
+    assert "SAME already matches what runs now: --apply writes it in with the others." in capsys.readouterr().out
+    assert env.read_text(encoding="utf-8") == "A=1\nSAME=1\n"
+
+
+def _heading(line: str) -> bool:
+    """A group's title rather than an explanation: two or more words, each capitalised, no closing punctuation."""
+    words = line.lstrip("# ").split()
+    return (len(words) >= 2 and not re.search(r"[.:;,)]$", line)
+            and all(w[0].isupper() or not w[0].isalpha() for w in words))
+
+
+def test_a_groups_heading_is_never_written_as_part_of_a_settings_comment():
+    """A6: "# Visual Design & Typography" above FONT_NAME was copied as FONT_NAME's comment. The template marks
+    group headings "# --- ... ---", which end a comment block."""
+    found = [(k, c) for k, (_, comments) in env_sync.template_entries(ROOT / ".env.example").items()
+             for c in comments if _heading(c) or env_sync.RULE.match(c)]
+    assert not found, found
+    assert env_sync.template_entries(ROOT / ".env.example")["FONT_NAME"][1] == []

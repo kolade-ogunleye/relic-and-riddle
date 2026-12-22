@@ -715,7 +715,9 @@ listed in `tests/test_settings_inventory.py` `NOT_ACTIVE`, each with its reason,
 the daemon compares `.env` with the template (`src/env_sync.py`): a missing setting whose template value is what
 the environment already runs with is written into `.env` where the template has it, with the template's comment
 above it (after the nearest earlier template setting the file has, or right after a commented-out line of its own
-name), keeping every existing line, the backup `.env.reconcile-<UTC>.bak` and the file's CRLF or LF; nothing runs
+name), keeping every existing line, the file's CRLF or LF and its own access rules (on Windows the new `.env` is put
+in place with `ReplaceFileW`, so production's deny for the deployer's account stays, and the original, with the
+same rules, becomes the backup `.env.reconcile-<UTC>.bak`; a write that fails leaves no file behind); nothing runs
 differently, so no restart is needed. Where production's pipeline account cannot write `.env`, the bot lists them
 as "Not in .env, already in effect" instead. A missing setting whose template value would change what runs is
 never written on its own: the bot lists it under "Yours to decide" with both values and the command that takes

@@ -81,8 +81,9 @@ def test_launcher_set_names_are_read_and_set_by_a_launcher():
 # rc87 (operator, 21 Dec: "add new parameters logically in .env.example ... and mirror it in .env for dev and prod"):
 # the settings check (src/env_sync.py) mirrors only ACTIVE template lines, so a setting the template showed only
 # commented out (FACEBOOK_CAROUSEL_DAYS and 52 other settings before rc87, besides two credentials) was never
-# mirrored nor offered. Every setting the code reads is now an active line of the template, a credential (never
-# filled from the template), or one of these, each with the reason it has no line an environment could take as is.
+# mirrored nor offered. Every setting the code reads is now an active line of the template, a credential (the log
+# masker's list: never filled from the template), or one of these, each with the reason it has no line an
+# environment could take as is.
 NOT_ACTIVE = {
     **{name: "set by a launcher in the process environment, never in .env" for name in LAUNCHER_SET},
     "RELIC_WORKER_ATTEMPT": "set by the run supervisor in its worker's environment, never in .env",
@@ -90,6 +91,8 @@ NOT_ACTIVE = {
     "RELIC_ENVIRONMENT": "production's launcher sets production (src/service_runtime.py) and development runs "
                          "without it: no one line is right for both, and a wrong one changes the signing and "
                          "backup rules",
+    "ONEDRIVE_CLIENT_ID": "the OneDrive app registration's id, set only where the API transport is enrolled "
+                          "(docs/backup.md); it has no default to write",
     "BEAT_IMAGES_ALLOW_SHARE_ALIKE": "the old name of IMAGES_ALLOW_SHARE_ALIKE, read only when that is unset "
                                      "(src/env_sync.ALIASES)",
     **{name: "a path whose default is this machine's own (the app root or the profile), so no one line is the "
@@ -109,10 +112,25 @@ def _template():
     return env_sync, env_sync.names_and_values(ROOT / ".env.example")
 
 
+def _credentials() -> set:
+    """The credentials by their explicit list (the log masker's), not by a name's ending: a setting called *_URL
+    or *_ID that is not a credential must not pass the guard for its name (rc87 review A5)."""
+    from src.ops import SecretMasker
+    return set(SecretMasker.SECRET_NAMES)
+
+
+def _only_commented(reads, active) -> list:
+    return sorted(k for k in reads if k not in active and k not in _credentials() and k not in NOT_ACTIVE)
+
+
+def test_a_setting_named_like_a_credential_is_not_exempt_for_its_name():
+    assert _only_commented({"MADE_UP_STATUS_URL", "MADE_UP_GROUP_ID", "FLICKR_API_KEY"}, {}) == [
+        "MADE_UP_GROUP_ID", "MADE_UP_STATUS_URL"]
+
+
 def test_every_setting_the_code_reads_is_an_active_template_line_a_credential_or_listed_with_its_reason():
-    env_sync, active = _template()
-    only_commented = sorted(k for k in _reads()
-                            if k not in active and not env_sync.is_secret(k) and k not in NOT_ACTIVE)
+    _, active = _template()
+    only_commented = _only_commented(_reads(), active)
     assert not only_commented, (f"Write these as active lines of .env.example, at the code's default (the settings "
                                 f"check then mirrors them), or list them in NOT_ACTIVE with the reason: "
                                 f"{only_commented}")

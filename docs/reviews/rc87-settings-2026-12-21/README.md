@@ -128,3 +128,42 @@ same behaviour, which `tests/test_env_file_not_read.py` (37) covers. Lint: `pyth
 - On production the first start after the install lists the 37 settings once ("Not in .env, already in effect" when
   the pipeline account cannot write `.env`); measured on the made-up files the message is 1,766 characters
   (development) and 2,156 (production), under Telegram's 4,096.
+
+## Fix round 1 (review MERGE-AFTER-FIXES)
+
+- **R1, `.env`'s access rules.** `apply()` wrote the backup as a new file and put the new `.env` in place with
+  `os.replace` of a new temporary file: both had only the folder's inherited entries, so an explicit deny on `.env`
+  (production's deny of read for the release deployer's account, play 54) was dropped, and a full copy of `.env`
+  was left readable beside it. With `.env` write-denied in a writable folder, the backup and the temporary file
+  were left at every start while the bot said nothing was changed. Now (`src/env_sync.replace_keeping_access`):
+  on Windows the temporary file gets `.env`'s DACL before anything is written to it (a write `.env`'s DACL refuses
+  fails there, before any secret is copied), then kernel32 `ReplaceFileW` puts it in place, keeping `.env`'s
+  security, and renames the original, its DACL included, to the backup; elsewhere both take `.env`'s mode bits.
+  Any failure deletes the temporary file and any backup this call made (opening a refused DACL first, as owner),
+  and `.env` is as it was. Measured with the reviewer's scripts on made-up files:
+  - `acl_check.py`: before the fix the deny entry was gone from `.env` and absent from the backup; after,
+    `BUILTIN\Guests:(DENY)(R)` is on both `.env` and `.env.reconcile-<UTC>.bak`.
+  - `ro_check.py` (`.env` read-only): before, `.env.reconcile-<UTC>.bak` and `.env.reconcile-tmp` were left;
+    after, only `.env` and `.env.example`, `.env` unchanged, "This account cannot write .env, so nothing was
+    changed".
+  - `ro_folder_check.py` (folder and `.env` deny this account): files unchanged, as before.
+- **A1.** A setting written in that used to follow another while unset (`FACEBOOK_CAROUSEL_DAYS` follows
+  `CAROUSEL_DAYS`, `YOUTUBE_SHORTS_PRIVACY` follows `YOUTUBE_PRIVACY`: `env_sync.FOLLOWS`) is named in the "Added"
+  message and the command's output: it no longer follows, change it too when you change the other.
+- **A3.** `--include-changes NAME` for a setting that already matches says `--apply` writes it in with the others;
+  a name that is no missing setting says nothing is taken.
+- **A4.** A settings message over 4,000 characters (where the bot cuts) lists the long groups by name only, then the
+  first 20 names and "and N more"; "Yours to decide" and its command are never cut.
+- **A5.** The guard's credential exemption is the log masker's explicit list (`ops.SecretMasker.SECRET_NAMES`),
+  not a name's ending; `ONEDRIVE_CLIENT_ID` (not a secret) is in `NOT_ACTIVE` with its reason.
+- **A6.** The template's seven group headings are written `# --- ... ---`, which end a comment block; a test keeps
+  any title-like line out of every setting's comment block.
+- Fails before, passes after (the round-0 tip with the new tests): 8 failed (R1 deny and write-denied cases, the
+  failing replace, A1, A3 twice, A4, A6).
+
+## Backlog (review A2)
+
+A value written at today's default stays in `.env` when a later release changes that default. It matters most for
+`IMAGE_GEN_COST_USD` (an unverified estimate: a corrected price would not reach either environment's budget
+guard), `IMAGE_GEN_MODEL` and `OPENAI_MODEL`. Follow-up: the settings check flags a `.env` value that equals an
+earlier template default the code has since changed.

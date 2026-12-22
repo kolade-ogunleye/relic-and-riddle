@@ -61,6 +61,10 @@ Builder fixes after the port: 8353bb87, c2bb7beb, 489392ff (and this note).
 - `docs/documentary-rebuild.md`: the adaptive paragraph had split the settings table (moved after it); goal and
   acceptance criterion now 4-12 minutes, 8 preferred, acts 3-8 (Q5); one candidate a night, contact, 429.
 - `.github/ruff_baseline.json` (shared): `src/control.py` E501 156 -> 155 after the conflict resolution.
+- `tests/conftest.py` (shared): an autouse teardown clears the three 429 holds after each test. Without it,
+  `test_rc87_ovconfirm.py`'s real-`_get` 429 (Retry-After 3600) held commons.wikimedia.org for the worker, and
+  `test_image_ranking.py::test_api_calls_follow_wikimedia_etiquette` after it failed (shown with `--noconftest`:
+  1 failed, 1 passed; with it: 2 passed).
 
 Tests that fail before and pass after (run on an export of 8353bb87, the port with only the digest/pyright fix):
 `tests/test_rc88_docadapt.py` 9 of 9 then failed (the 10th, acts from 3, was added with 489392ff and fails on any
@@ -155,6 +159,23 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
   the same relevance and card checks. Multiply by the writer model's current list price; on the free tier it is quota,
   not money. Nothing here enables it.
 
+## Tests
+
+- Local, 123 files (every touched test file, and every test file importing asset_pipeline, archive_film, commons,
+  card_composition, trace_check, fact_sheet, free_evidence, documentary_length, footage, delivery_profiles, the fetch
+  script or prepare_validation, or exercising the nightly pass, produce_deep_dive or the photo screens):
+  3865 passed, 9 skipped, 1 failed. The failure (`test_rc87_ovconfirm_job.py::test_r5_...`) was the 429 hold leaking
+  between tests: the run started before the conftest teardown was committed. With it, those files and their
+  neighbours (`test_rc87_ovconfirm.py`, `test_rc87_ovconfirm_job.py`, `test_image_ranking.py`,
+  `test_rc88_docadapt.py`, `test_doc_adaptive_length.py`): 116 passed.
+- TZ=UTC0, 61 files (touched tests and importers of asset_pipeline, archive_film, commons, documentary_length, the
+  fetch script, the nightly pass): 1755 passed (the session's QF-111 guard then flagged this README, edited during
+  the run, not a test); the three leak files again under TZ=UTC0: 75 passed.
+- Not run: the whole suite (729 files; `src/config` and `main` are imported by nearly all). It was started and
+  stopped at 3% after 25 minutes on a machine at 100% CPU shared with the other rc88 lanes; CI's shards should run it.
+- Lint: `scripts/lint_ratchet.py check` OK (7774 known, the baseline equals the tree); `pyright` on the new-module
+  list: 0 errors.
+
 ## Deviations
 
 - The brief's "7 commits on 498622cf": the 7 commits are 9e94ac4e..d58413f1 on 8f03faaa (498622cf is the 6th).
@@ -177,4 +198,5 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
    search stop at once either way.
 5. The Europeana film search runs with whatever key the environment has; the personal key is non-production only
    (photo-source terms 2026-12-21). Production makes no film search while documentaries are paused.
-6. `src/commons.py`, `scripts/fetch_commons_images.py` and `.github/ruff_baseline.json` are shared with other lanes.
+6. `src/commons.py`, `scripts/fetch_commons_images.py`, `tests/conftest.py` and `.github/ruff_baseline.json` are
+   shared with other lanes.

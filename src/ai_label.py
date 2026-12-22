@@ -407,33 +407,55 @@ def ledger_rights(entry: dict[str, Any], name: str, pictured: bool = True) -> di
             "reason": f"{name}: rights unverified at render time; passed on its licence record ({licence}, {source})"}
 
 
-def _ledger_video(run: Path, manifest: Path, label: dict[str, Any]) -> dict[str, Any]:
-    """`label` (assess_video's, with media that cannot be traced and no AI media) after its untraced scenes are
-    verified against the run's provenance ledger (QF-65d). The ledger records each composited file with its sha256,
-    the pictures it was made from with theirs, and the photo's licence record; the composition manifest's own
-    checksum, recorded there, binds the scenes' checksums to it. A scene the ledger verifies counts as real; one it
-    shows to be AI makes the video AI; any other stays untraceable, with the reason the ledger gives."""
+def scene_verdicts(run: Path, manifest: Path
+                   ) -> tuple[list[tuple[str, str, str, bool]], list[dict[str, str]]] | None:
+    """Each scene the composition manifest lists, in its order, as (scene, verdict, why, rights_held), and the rights
+    decisions made on the way; None when the manifest lists no checksummed scenes (a list records no checksum: nothing
+    binds it to the ledger). `rights_held`: "unknown" only because the ledger, having shown the scene made from a
+    real photo and nothing AI, holds its rights (ledger_rights): not AI-made, so no matter for the on-screen label.
+    The verdict is on_screen's; a scene it cannot decide (its file or record gone: an older run's freed clips) is
+    verified against the run's provenance ledger (QF-65d, _ledger_scene). The ledger records each composited file
+    with its sha256, the pictures it was made from with theirs, and the photo's licence record; the composition
+    manifest's own checksum, recorded there, binds the scenes' checksums to it. A scene the ledger verifies is real;
+    one it shows to be AI is AI; any other stays untraceable, with the reason the ledger gives."""
     try:
         scenes = json.loads(manifest.read_text(encoding="utf-8")).get("scenes")
     except (OSError, ValueError, AttributeError):
         scenes = None
-    if not isinstance(scenes, dict) or not scenes:   # a list records no checksum: nothing binds it to the ledger
-        return label
-    ledger = _ledger(run, manifest)
-    ai: list[str] = []
-    unknown: list[str] = []
+    if not isinstance(scenes, dict) or not scenes:
+        return None
+    ledger: dict[str, Any] | None = None
+    rows: list[tuple[str, str, str, bool]] = []
     for scene, recorded in scenes.items():
-        verdict, why = trace(scene)
+        verdict, why = on_screen(scene)
+        rights_held = False
         if verdict == "unknown":
+            ledger = ledger or _ledger(run, manifest)
+            decided = len(ledger["decisions"])
             found, because = _ledger_scene(run, scene, str(recorded or ""), ledger)
+            rights_held = found == "unknown" and any(d.get("decision") == "held"
+                                                     for d in ledger["decisions"][decided:])
             if found == "ai":
                 verdict, why = found, because
             elif found == "unknown":
                 why = f"{why}, and {LEDGER_NOTE} cannot verify it: {because}"
             else:
-                verdict = found
-        _collect([(verdict, why)], ai, unknown)
-    return {**_result(ai, unknown, False), "rights_decisions": list(ledger["decisions"])}
+                verdict, why = found, ""
+        rows.append((str(scene), verdict, why, rights_held))
+    return rows, list(ledger["decisions"]) if ledger else []
+
+
+def _ledger_video(run: Path, manifest: Path, label: dict[str, Any]) -> dict[str, Any]:
+    """`label` (assess_video's, with media that cannot be traced and no AI media) after its untraced scenes are
+    verified against the run's provenance ledger (scene_verdicts)."""
+    found = scene_verdicts(run, manifest)
+    if found is None:
+        return label
+    rows, decisions = found
+    ai: list[str] = []
+    unknown: list[str] = []
+    _collect(((verdict, why) for _, verdict, why, _held in rows), ai, unknown)
+    return {**_result(ai, unknown, False), "rights_decisions": decisions}
 
 
 def _ledger_ai_note(run: Path) -> str:
@@ -607,7 +629,11 @@ def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) 
             continue   # an intermediate copy (cache/) that is gone; its checksum stays recorded
         if digest(local) != recorded_sum:
             return "unknown", f"{source_name} here is not the recorded photo (checksum mismatch)"
-        if trace(local, credits_needed=False)[0] == "ai":
+        try:
+            own = trace(local, credits_needed=False)[0]
+        except Exception:  # noqa: BLE001 - a record that cannot be followed is never passed (rc87 FU-2)
+            return "unknown", f"the records of {source_name} cannot be followed"
+        if own == "ai":
             return "ai", f"AI media ({source_name}, by its own record)"
         anchored = True
     if pictures and not anchored:

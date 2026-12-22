@@ -709,6 +709,27 @@ the workstation), then:
 Then confirm on the bot's Dashboard that it is the production bot (`@relicandriddle_bot`) and that it shows the
 release it ran before the restart: a restart changes no version.
 
+**A setting a release adds (rc87).** Every setting the code reads is an active line of `.env.example`, at the code's
+own default unless the template says otherwise (credentials, launcher-set names, per-machine paths and the few
+listed in `tests/test_settings_inventory.py` `NOT_ACTIVE`, each with its reason, are the exceptions). At each start
+the daemon compares `.env` with the template (`src/env_sync.py`): a missing setting whose template value is what
+the environment already runs with is written into `.env` where the template has it, with the template's comment
+above it (after the nearest earlier template setting the file has, or right after a commented-out line of its own
+name), keeping every existing line, the file's CRLF or LF and its own access rules (on Windows the new `.env` is put
+in place with `ReplaceFileW`, so production's deny for the deployer's account stays, and the original, with the
+same rules, becomes the backup `.env.reconcile-<UTC>.bak`; the new file must be writable and deletable under
+`.env`'s rules before anything is written to it, and an access rule is never widened. A write that fails leaves
+`.env` as it was; a file it made and could not delete is left empty, with `.env`'s rules, and the bot names it:
+delete it. After a crash part way through the write, `.env.reconcile-tmp` can instead hold the new `.env`'s data,
+under `.env`'s own rules, until the next write (at the next start, or `env_reconcile.py --apply`) empties and
+deletes it, then creates the file anew); nothing runs differently, so no restart is needed. Where production's
+pipeline account cannot write `.env`, the bot lists them as "Not in .env, already in effect" instead; where another program (a virus scanner,
+the indexer) held the file through a few tries, it says so: they are written at the next start, or with
+`python scripts/env_reconcile.py --apply`. A missing setting whose template value would change what runs is
+never written on its own: the bot lists it under "Yours to decide" with both values and the command that takes
+it, `python scripts/env_reconcile.py --apply --include-changes NAME` (name only the ones you want); edit nothing
+else, then restart with the block above, since settings are read at start.
+
 **`FACEBOOK_CAROUSEL_DAYS` (rc86).** Carousels post on `CAROUSEL_DAYS` to Instagram and Facebook; Facebook text
 posts and photo cards keep off every day a carousel goes to Facebook, one non-Reel Facebook feed post a day. With
 `FACEBOOK_CAROUSEL_DAYS` set, a carousel whose slot is on a carousel day outside it goes to Instagram only, and
@@ -716,7 +737,11 @@ the text posts and photo cards keep off the named days alone. Unset means every 
 release changes nothing: production's booked carousels keep their days and both platforms. Production runs
 carousels on all seven days, where the text posts and photo cards have no day left: **set
 `FACEBOOK_CAROUSEL_DAYS=tue,wed,thu` in production's `.env`, and restart with the block above, before switching on
-`FB_TEXT_POSTS` or `FB_PHOTO_CARDS`.** The platforms are read at each carousel's slot, and Posting, Slots, Status
+`FB_TEXT_POSTS` or `FB_PHOTO_CARDS`.** Since rc87 the template carries that line: development (carousels on
+`tue,wed,thu`) has it written in at its next start, changing nothing; production is offered it under "Yours to
+decide" (template `tue,wed,thu`, now every day), and `python scripts/env_reconcile.py --apply --include-changes
+FACEBOOK_CAROUSEL_DAYS`, run as the account that may write production's `.env`, writes it in after
+`CAROUSEL_DAYS`; then restart. The platforms are read at each carousel's slot, and Posting, Slots, Status
 and the booking receipt read the same setting before it: after the restart a carousel already waiting whose slot
 is on Mon, Fri, Sat or Sun reads "Instagram only" and posts so; no booking is made again or moved. Days go
 between commas, each as three letters or its full English name (`tue` or `Tuesday`, any case). A day named there

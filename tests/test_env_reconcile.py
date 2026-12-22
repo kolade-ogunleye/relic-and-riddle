@@ -56,8 +56,11 @@ def test_apply_backs_up_then_adds_only_what_changes_nothing(tmp_path, monkeypatc
     before = env.read_bytes()
     env_reconcile.main(["--env", str(env), "--example", str(example), "--apply"])
     after = env.read_bytes().decode("utf-8")
-    assert after.startswith(before.decode("utf-8"))                                 # every existing line as it was
-    assert "PICTURE_VISION_CHECK=true\r\n" in after and "PICTURE_CHECK_RETRY_SECONDS=15\r\n" in after
+    # written in where the template has them (after YOUTUBE_SHORTS, before the line the template does not know),
+    # every existing line as it was and in its order, the file's CRLF kept (rc87)
+    assert after == ("ANTHROPIC_API_KEY=sk-real-secret\r\nYOUTUBE_SHORTS=true\r\nPICTURE_VISION_CHECK=true\r\n"
+                     "PICTURE_CHECK_RETRY_SECONDS=15\r\nLIGHT_TASK_MODELS=claude-sonnet-5-5,claude-opus-5-5\r\n"
+                     "OLD_FLAG=1\r\n")
     assert "CLAUDE_MONTHLY_BUDGET_USD" not in after                                 # would change the cap: not added
     assert "META_PAGE_ACCESS_TOKEN" not in after and "COMMONS_CONTACT" not in after  # nothing invented
     assert after.count("YOUTUBE_SHORTS=") == 1                                      # an existing value never overridden

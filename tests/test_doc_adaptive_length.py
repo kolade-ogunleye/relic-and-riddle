@@ -246,7 +246,7 @@ def pool(monkeypatch):
     monkeypatch.setattr(image_review, "screen_unchecked", lambda *a, **k: calls.append(("screen",)))
     monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
 
-    def run(usable, fetched_days=None, refresh=True, reviewed=True, adds=6, target=None):
+    def run(usable, fetched_days=None, refresh=True, reviewed=True, adds=6, target=None, documentary=False):
         state.clear()
         state.update({"reviewed": reviewed, "images": [_photo(i) for i in range(usable)]})
         if fetched_days is not None:
@@ -254,14 +254,16 @@ def pool(monkeypatch):
         calls.clear()
         add["n"] = adds
         monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: target, raising=False)
-        ok = ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=refresh)
+        ok = ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=refresh,
+                            documentary=documentary)
         return {"ready": ok, "calls": list(calls), "photos": len(state["images"]),
                 "keys": sorted(k for k in state if k not in ("images",)), "added": state.get("pool_fetch_added")}
     return run, state, calls
 
 
-# The Reel's pool decisions, recorded on the doc-adaptive base (498622cf, before this change) by this harness: a topic
-# that is not a documentary candidate, and any topic at a run start (refresh False), decides exactly these.
+# The Reel's pool decisions, recorded on the doc-adaptive base (498622cf, before this change) by this harness, and the
+# same on v1.0.0-rc87 (40d9081c, the rc88 port's base): a topic that is not the night's documentary search, and any
+# topic at a run start (refresh False), decides exactly these.
 REEL_SCENARIOS = {
     "ready, fetched lately, nightly": dict(usable=12, fetched_days=10),
     "small, never fetched, nightly": dict(usable=10),
@@ -292,12 +294,11 @@ REEL_DECISIONS = {
 @pytest.mark.parametrize("name", sorted(REEL_SCENARIOS))
 @pytest.mark.parametrize("candidate", [None, 61])
 def test_the_reels_pool_decisions_are_unchanged(pool, name, candidate):
-    """A topic that is not a documentary candidate decides as before, nightly or at a run start; a candidate decides
-    as before at a run start (only the nightly refresh looks for documentary photos)."""
+    """A topic that is not a documentary candidate decides as before, nightly or at a run start; so does a candidate
+    that is not the night's documentary search (rc88: one a night, documentary_refresh_pick), and any candidate at a
+    run start (only the nightly refresh looks for documentary photos)."""
     run, _, _ = pool
     scenario = REEL_SCENARIOS[name]
-    if candidate and scenario.get("refresh", True):
-        pytest.skip("a candidate's nightly refresh is the documentary's: see the tests below")
     got = run(**scenario, target=candidate)
     got["calls"] = [list(c) for c in got["calls"]]
     assert got == REEL_DECISIONS[name]
@@ -306,7 +307,7 @@ def test_the_reels_pool_decisions_are_unchanged(pool, name, candidate):
 def test_a_documentary_candidates_nightly_refresh_aims_at_the_target_once_a_period(pool):
     run, state, calls = pool
     # a Reel-ready pool of 12, searched 10 days ago: the Reel's refresh leaves it; the documentary's needs 61
-    got = run(usable=12, fetched_days=10, adds=20, target=61)
+    got = run(usable=12, fetched_days=10, adds=20, target=61, documentary=True)
     fetches = [c for c in got["calls"] if c[0] == "fetch"]
     assert fetches[0] == ("fetch", min(2 * 61, 12 + 2 * 49))      # two candidates per photo it lacks
     assert len(fetches) == 3 and got["photos"] == 72               # up to PHOTO_POOL_FETCH_PASSES passes
@@ -315,13 +316,13 @@ def test_a_documentary_candidates_nightly_refresh_aims_at_the_target_once_a_peri
     state_before = copy.deepcopy(state)
     calls.clear()
     import src.asset_pipeline as ap
-    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True) is True
+    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
     assert calls == [] and state == state_before
 
 
 def test_a_documentary_refresh_stops_at_what_it_needs_and_respects_the_operators_decision(pool):
     run, state, _ = pool
-    got = run(usable=58, fetched_days=10, adds=6, target=61)        # one pass of 6 reaches 61
+    got = run(usable=58, fetched_days=10, adds=6, target=61, documentary=True)   # one pass of 6 reaches 61
     assert [c for c in got["calls"] if c[0] == "fetch"] == [("fetch", 58 + 2 * 3)]   # and no pass for shot quotas
     assert got["ready"] is True
     from src import asset_pipeline as ap
@@ -410,4 +411,7 @@ def test_the_nightly_pass_runs_the_film_intake_and_points_at_the_film_sheet():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     nightly = source[source.index("def _prebuild_fact_sheets():"):source.index("for t in prebuild_candidates(")]
     assert "documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db)" in nightly
+    # rc88: one documentary photo search a night, the picked topic's
+    assert "documentary = documentary_refresh_pick(upcoming)" in nightly
+    assert 'ensure_pool(t, refresh=True, documentary=t["id"] == documentary)' in nightly
     assert 'f"filmlist:{topic_ref(t[\'id\'])}"' in nightly

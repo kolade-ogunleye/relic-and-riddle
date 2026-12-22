@@ -104,6 +104,23 @@ def _log_refusal(url: str, error: dict) -> None:
              error.get("lag", "?"), "; asking once without maxlag" if key[1] == QUERYSERVICE_LAG else "")
 
 
+class RateLimited(requests.HTTPError):
+    """A host answered 429 and its Retry-After was not waited out: nothing more is asked of it until its hold ends."""
+
+
+# rc88: after a 429 that was not waited out, a host is asked nothing more for at least this long (or its Retry-After):
+# the Wikimedia rule is to stop on a 429, never to go round it with the next file of the same search.
+RATE_LIMIT_HOLD = 600
+RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
+_held_until: dict[str, float] = {}   # host -> time.monotonic() its hold ends, for this process
+
+
+def held_hosts() -> list[str]:
+    """The hosts this process asks nothing of now: each answered a 429 that was not waited out."""
+    now = time.monotonic()
+    return sorted(h for h, until in _held_until.items() if until > now)
+
+
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
@@ -111,8 +128,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     maxlag refusals.
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
+    A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
+    nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    if host in held_hosts():
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
     started = time.monotonic()
@@ -147,6 +169,12 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
     if not stream and maxlag_error(resp) is not None:
         raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
+    if resp.status_code == 429:
+        retry_after = resp.headers.get("Retry-After", "")
+        hold = max(RATE_LIMIT_HOLD, int(retry_after) if retry_after.isdigit() else 0)
+        _held_until[host] = time.monotonic() + hold
+        log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp
 

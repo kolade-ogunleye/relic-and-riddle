@@ -65,11 +65,27 @@ DROP_UNDO_MINUTES = 10
 RESERVED_STEMS = {"decisions", "reversals", "pending", "curated_footage", DROPPED}
 
 
+# rc88: after archive.org answers 429, this process asks it nothing more for this long (or its Retry-After): the
+# search stops there, and the next query, film or nightly topic does not go round it.
+RATE_LIMIT_HOLD = 600
+_held_until = 0.0   # time.monotonic() the hold ends
+
+
+def rate_limited() -> bool:
+    """archive.org answered 429 within its hold: no request goes to it from this process now."""
+    return time.monotonic() < _held_until
+
+
 def _get(url: str, params: Optional[dict] = None) -> Optional[dict]:
+    global _held_until
+    if rate_limited():
+        return None
     time.sleep(PAUSE)
     try:
         r = requests.get(url, params=params, headers=UA, timeout=40)
         if r.status_code == 429:
+            after = str(r.headers.get("Retry-After", ""))
+            _held_until = time.monotonic() + max(RATE_LIMIT_HOLD, int(after) if after.isdigit() else 0)
             log.info("archive.org asked us to slow down; stopping this search.")
             return None
         return r.json() if r.status_code == 200 else None
@@ -204,10 +220,12 @@ def find(topic: Dict[str, Any], spec: Dict[str, Any], assets_dir: Path, max_clip
     keywords = spec.get("keywords") or [topic.get("title", "")]
     saved, ask, seen = [], [], set()
     for query in (spec.get("queries") or [topic.get("title", "")])[:4]:
+        if rate_limited():   # rc88: a 429 stops the whole search, not only its query
+            break
         usable, asks = archive_candidates(query, keywords)
         ask += [a for a in asks if a["source_url"] not in {x["source_url"] for x in ask}]
         for cand in usable + europeana_candidates(query, keywords):
-            if len(saved) >= max_clips:
+            if len(saved) >= max_clips or rate_limited():
                 break
             if cand["id"] in seen or cand["id"] in have:
                 continue  # already offered, used or rejected: never fetched twice

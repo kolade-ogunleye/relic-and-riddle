@@ -413,8 +413,11 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
+    from src import commons
     short, busy = [], []
     for t in topics:
+        if commons.held_hosts():   # rc88: after a 429 no further topic is searched in this run
+            break
         spec = specs.get(t["id"])
         if not spec:
             print(f"  {t['id']}: no entry in image_queries.json, skipping")
@@ -435,6 +438,9 @@ def main() -> int:
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
+    if held := commons.held_hosts():   # rc88: a 429 stops the search; the caller asks nothing more for now
+        print(f"Stopped: rate limited by {', '.join(held)} (HTTP 429); nothing more was asked of it.")
+        return commons.RATE_LIMITED_EXIT
     if busy:
         print(f"Not searched, the photo set was busy ({len(busy)}): {', '.join(busy)}")
         return POOL_BUSY_EXIT

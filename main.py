@@ -11061,9 +11061,12 @@ def main(argv=None) -> int:
 
         def _prebuild_fact_sheets():
             from src import fact_sheet
-            from src.asset_pipeline import ensure_pool
+            from src.asset_pipeline import documentary_refresh_pick, ensure_pool
             try:  # photo pools for the next topics too, so a run never waits on review; ready sets are topped up here
-                not_ready = [t for t in coordinator.db.ranked_topics()[:3] if not ensure_pool(t, refresh=True)]
+                upcoming = coordinator.db.ranked_topics()[:3]
+                documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
+                not_ready = [t for t in upcoming
+                             if not ensure_pool(t, refresh=True, documentary=t["id"] == documentary)]
                 if not_ready:  # skipped topics should never go unnoticed
                     from src.asset_pipeline import not_ready_reason  # the live reason, by the video's own count
                     lines = [f"• {html.escape(t['title'])}: {html.escape(not_ready_reason(t['id']))}" for t in not_ready]

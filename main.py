@@ -3655,10 +3655,7 @@ class PipelineCoordinator:
             self.progress_msg_id = None
             feedback = self._feedback()
             if feedback.get("reason"):  # the progress card says this is a regeneration, and why
-                from src.improve import REASONS
-                self.db.set_setting("regenerating:" + run_id,
-                                    REASONS.get(feedback["reason"], feedback["reason"])
-                                    + (f": {clip_words(feedback['text'], 160)}" if feedback.get("text") else ""))  # at a word, with "…"
+                self.db.set_setting("regenerating:" + run_id, regeneration_note(feedback))
             try:
                 self.progress_msg_id = self.telegram_bot.send_progress_card(run_id, topic["title"])
             except Exception:
@@ -8057,6 +8054,14 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
         return line + ("; carousel not drawn: it is drawn at its posting slot, and this run reached none"
                        + (f" (status: {res['status']})" if res.get("status") else ""))
     return line + ", carousel slides: 0"
+
+
+def regeneration_note(feedback: Dict[str, Any]) -> str:
+    """A regeneration's reason and the operator's whole note, as its cards show it: each card shortens it only past
+    its own limit (rc88: a 160-character cap cut it at 'inhabited' with 2,366 characters to spare)."""
+    from src.improve import REASONS
+    text = " ".join(str(feedback.get("text") or "").split())
+    return REASONS.get(feedback["reason"], feedback["reason"]) + (f": {text}" if text else "")
 
 
 _FINDINGS = re.compile(r"(\d+) (?:untraceable|blocking) claim\(s\)")

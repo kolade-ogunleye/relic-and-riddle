@@ -145,6 +145,20 @@ upscaling failed. See [the acceptance record](runtime-acceptance.md). The
 Derinkuyu image pool, actual configured-provider generation, Telegram defects and
 human acceptance are separate gates. See the reconciliation register for status.
 
+## Dependency audit exceptions
+
+CI's dependency audit (`pip_audit --strict`, shard 1) fails on any advisory. An advisory with no fixed release that
+this code cannot reach may be excepted in `.github/audit_exceptions.json`: one advisory id, one package at one exact
+version, a reason and an end date. `scripts/audit_exceptions.py` applies it only while the lock pins that version and
+the date has not passed; otherwise the audit step fails until the exception is reviewed or removed, and
+`tests/test_rc87_audit_exceptions.py` fails once the lock moves past the excepted version.
+
+- `GHSA-rr9w-vmjp-9cg9` (CVE-2026-137940), Pillow 13.0.0, until 2027-01-31, approved by the operator on 2026-12-22:
+  an integer divide in Pillow's image-math module can crash a process on a crafted image. No Pillow release had the
+  fix; nothing in this repository or its installed packages calls that module, and the test above fails if any code
+  here names it. Remove the exception when a fixed Pillow is locked. Production's weekly maintenance audit may list
+  the advisory until then.
+
 ## Windows CI (production's conditions)
 
 The `windows` job of `.github/workflows/tests.yml` runs the full test collection

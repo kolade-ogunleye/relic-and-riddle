@@ -1,0 +1,12 @@
+{
+  "exceptions": [
+    {
+      "id": "GHSA-rr9w-vmjp-9cg9",
+      "aliases": ["CVE-2026-137940"],
+      "package": "pillow",
+      "version": "13.0.0",
+      "until": "2027-01-31",
+      "reason": "ImageMath integer divide/modulo of INT32_MIN by -1 raises SIGFPE. No Pillow release carries the fix (PR 10641). Nothing here or in the installed packages calls ImageMath, and tests/test_rc87_audit_exceptions.py fails if anything in this repository names it. Production already ran Pillow 13.0.0 before the advisory. Operator approved 2026-12-22."
+    }
+  ]
+}

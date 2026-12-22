@@ -183,9 +183,13 @@ jobs:
       - name: THIRD_PARTY_NOTICES.md matches pip-licenses on the installed lock
         if: matrix.shard == 1
         run: python scripts/third_party_notices.py --check
+      # Fails on any advisory except one excepted narrowly in .github/audit_exceptions.json (one id, one package at
+      # one exact version, until a date); a lapsed exception fails here (scripts/audit_exceptions.py).
       - name: Dependency advisories (fails on any advisory)
         if: matrix.shard == 1
-        run: python -m pip_audit --strict --require-hashes --disable-pip --progress-spinner off -r "$RUNNER_TEMP/locked.txt"
+        run: |
+          ignores=$(python scripts/audit_exceptions.py "$RUNNER_TEMP/locked.txt")
+          python -m pip_audit --strict --require-hashes --disable-pip --progress-spinner off $ignores -r "$RUNNER_TEMP/locked.txt"
       - name: Topic bank editorial lint (QF-73)
         if: matrix.shard == 1
         run: python scripts/lint_topic_bank.py

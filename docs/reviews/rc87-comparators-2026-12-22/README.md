@@ -120,6 +120,9 @@ The renders carry no narration or evidence, so the derived ratio is withheld on 
   (third_party False). It is the same legal basis as the accepted `commons-pd-usgov`. The lander should confirm it.
 - The evidence folder is dated 2026-12-22, as the brief says; the gates file says -21.
 - Fix 6 needed no code change. Its defects are the Rushmore band's, and #1 removes that band.
+- Two `tests/test_r4c_scale_landmark.py` pins that rc85 had rewritten for a selectable Rushmore head return to
+  rc86's form (no height selects it; the failed-redraw case uses a 103 ft subject that only Liberty fits). Both are
+  marked as changed pins.
 
 ## Open risks
 

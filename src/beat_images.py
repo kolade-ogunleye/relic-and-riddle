@@ -926,9 +926,7 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
     source (src/lineage.py), so its credit and rights evidence resolve to the original. `operation` names the cut
     in that record (EDGE_OBJECT_CROP for a foreign object along the edge, `why` saying what it is)."""
     from . import commons
-    from .credits import sha256_file
-    from .lineage import record_derived, source_chain
-    import hashlib
+    from .lineage import cached_copy, legacy_key, record_derived, source_key
     path = Path(path)
     from .image_presentation import full_image
     if full_image(path):
@@ -949,16 +947,16 @@ def crop_text_band(path: Path, edge: str, box: List[int], operation: str = "text
         settings = {"edge": edge, "fraction": round(cut, 4), "text_box": list(box), "pixels": list(area)}
         if operation != "text_crop":
             settings.update(object=why, object_box=settings.pop("text_box"))
-        # A text crop keeps the key it always had (copies made before stay valid); another cut is its own copy.
-        key = hashlib.sha256((f"{sha256_file(path)}|{edge}|{k}" + ("" if operation == "text_crop" else f"|{operation}")
-                              ).encode()).hexdigest()[:16]
-        out = TEXT_CROP_DIR / key / path.with_suffix(".png").name
-        if out.is_file():
-            try:
-                if source_chain(out):
-                    return out
-            except (ValueError, KeyError, OSError):
-                pass
+        # Keyed by the source's own identity (lineage.source_key: its path and bytes) and the cut, and reused only
+        # when its record names this very file (rc87): a byte-identical photo elsewhere gets its own copy. A copy
+        # made before rc87 from this very file is reused where it is (lineage.legacy_key, the key it had then: delete
+        # this fallback once retention has aged out those folders).
+        name = path.with_suffix(".png").name
+        out = TEXT_CROP_DIR / source_key(path, edge, str(k), operation) / name
+        legacy = legacy_key(path, edge, str(k), *(() if operation == "text_crop" else (operation,)))
+        hit = cached_copy(path, out, TEXT_CROP_DIR / legacy / name)
+        if hit is not None:
+            return hit
         out.parent.mkdir(parents=True, exist_ok=True)
         cropped = im.crop(area)
         extra = {k2: im.info[k2] for k2 in ("exif", "icc_profile") if im.info.get(k2)}  # same orientation, colours

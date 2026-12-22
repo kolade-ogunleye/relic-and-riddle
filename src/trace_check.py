@@ -10,7 +10,9 @@ Two layers:
    figure and cover line must say no more than the sheet (headline_gate: no disputed figure as one number,
    no limiting word dropped, no size without what it measures).
 2. Claude, without web search (cheap and repeatable): each claim is matched to a fact id;
-   untraced claims, contradictions and claims that drop a disputed fact's hedge fail.
+   untraced claims, contradictions and claims that drop a disputed fact's hedge fail. A figure that is an exact
+   conversion of a fact's figure (src/unit_trace.py: decided in code) is shown to it as that fact's figure, so a
+   model never judges the arithmetic of a conversion (rc88).
 The same claim gets the same verdict every time, because it is judged against the same evidence.
 The independent web-searching second check (fact_checker.second_opinion) still runs afterwards.
 """
@@ -22,7 +24,7 @@ from typing import Any, Dict, List, Literal, Tuple
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import free_llm, prompt_fence
+from . import free_llm, prompt_fence, unit_trace
 from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
@@ -195,6 +197,12 @@ def _is_empirical_claim(claim: Any) -> bool:
         # Guard against uncited empirical claims disguised as rhetorical framing
         return _empirical_rhetoric(text)
     return _empirical_rhetoric(str(claim))
+
+
+def _as_published(report, converted: list) -> None:
+    """Each claim the checker reported in the published copy's words (unit_trace.as_published)."""
+    for claim in report.claims if converted else []:
+        claim.claim = unit_trace.as_published(claim.claim, claim.where, converted)
 
 
 def _validate_trace(report, sheet):
@@ -398,7 +406,8 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
     headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
     readings = disputed_readings(surfaces(payload), sheet)
-    package = _package(pairs)
+    shown, converted = unit_trace.in_fact_units(pairs, sheet)   # a faithful conversion read as its fact's figure
+    package = _package(shown)
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
     if only is not None:
@@ -423,6 +432,7 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
                   f"{trace_hint}")
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
         report = _validate_trace(report, sheet)
+        _as_published(report, converted)
     else:   # nothing to judge (main._verify_final_copy asks no checker then)
         report = TraceReport(claims=[])
     if not report.claims and not _claim_free(pairs, only):
@@ -516,12 +526,14 @@ def _no_claims(summary: str, pairs: list[tuple[str, str]]) -> Findings:
 @llm_task("trace_check_act")
 def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bool, List[str]]:
     """Checks a single narrative act's narration against the fact sheet."""
+    [(_, shown)], converted = unit_trace.in_fact_units([("narration", act_text)], sheet)
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
-        f"<act_{act_number}_narration>\n{act_text}\n</act_{act_number}_narration>"
+        f"<act_{act_number}_narration>\n{shown}\n</act_{act_number}_narration>"
     )
     report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000)
     report = _validate_trace(report, sheet)
+    _as_published(report, converted)
     if not report.claims:
         return False, [f"Act {act_number}: no claims were reviewed."]
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
@@ -644,7 +656,8 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
                 quotes.append(e)
     listing = "\n".join(f"Q{i}: [{e['url'].split('/')[2] if '//' in e['url'] else e['url']}] {e['quote']}"
                         for i, e in enumerate(quotes, 1))
-    package = _package(judged)
+    shown, converted = unit_trace.in_fact_units(judged, sheet)   # a faithful conversion read as its fact's figure
+    package = _package(shown)
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
@@ -689,6 +702,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
         prompt_fence.check_reply(report, mark)
     except prompt_fence.FenceEchoed as e:
         return "fail", 0.0, [], f"Evidence check rejected: {e}"
+    _as_published(report, converted)
     for claim in report.claims:
         if not _is_empirical_claim(claim):
             continue

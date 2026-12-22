@@ -44,6 +44,8 @@ _RUN_FILES: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     # A beat's moving shot (parallax.render_scenes' scene_NN.mp4, one per beat): by its beat, as the checks name it,
     # never "photo N" (a scene's number is not its photo's /photos number; real Photo rights finding, r5 review F4)
     (re.compile(r"scene_0*(\d+)\.mp4", re.I), lambda m: f"beat {m[1]}'s moving shot"),
+    # An AI motion clip (src/motion.py's motion/motion_NN.mp4): its own number, which is not its beat's (rc87 F2)
+    (re.compile(r"motion_0*(\d+)\.mp4", re.I), lambda m: f"AI motion clip {m[1]}"),
     (re.compile(r"[a-z0-9_]+_master\.mp4", re.I), lambda m: "the video"),
 ]
 _SEP = r"(?:[\w.-]+[\\/])*"   # a relative folder before the file (carousel/carousel_slide_03.jpg)

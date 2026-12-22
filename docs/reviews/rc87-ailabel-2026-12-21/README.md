@@ -75,8 +75,23 @@ AI-label rule calls AI-made. The look, tokens and corners are unchanged. The 16:
   `record_graphic` lineage (our own drawing over the photos it shows; then-and-now with both photos' credits). The
   clips now trace "real" over real photos and "ai" over an AI picture, instead of "unknown" (a hold).
 
+- **Follow-up F1, F2 (after the re-review).** A pre-rc87 scene whose file or record is gone is verified from the
+  run's `provenance.json` (`ai_label.scene_verdicts`, the QF-65d rule the Story and carousel checks use; it now
+  serves both) and held only when neither proves it. The hold names an AI motion clip as "AI motion clip N, beat B"
+  (`asset_names` maps `motion_NN.mp4`), no longer repeats the file inside nested brackets, and says the advice once,
+  first. Real text, pre-rc87 Nazca dev run (motion_02 at beat 1), booked post:
+  - before: "On-screen AI label: motion_02.mp4: AI-made (AI motion clip (motion_02.mp4, kling-3.0)) and shown without
+    the AI-GENERATED label; composed before the on-screen AI label covered it; a new render labels it (a new version
+    is one).; beat 6's moving shot: not shown to be AI-made or real (beat 2's picture is missing); composed before
+    ... (repeated per scene)"
+  - after: "On-screen AI label: composed before the on-screen AI label covered it; a new render labels it (a new
+    version is one); AI motion clip 2, beat 1: AI-made and shown without the AI-GENERATED label"
+  - review card, after: "...; a new render labels it: Regenerate makes one; AI motion clip 2, beat 1: ..."
+  - dev copy, 24 pre-rc87 manifests: 15 pass / 9 held before; 20 pass / 4 held after, the 4 being exactly the runs
+    with an unlabelled AI motion clip (the 5 held only on freed files now verify from their ledgers).
+
 **Release notes line (R2):** after rc87 is installed, a pending or booked video composed before rc87 that shows an AI
-motion clip, or a scene that cannot be traced, is held at post time ("On-screen AI label: ... a new render labels it")
+motion clip, or a scene that cannot be traced, is held at post time ("On-screen AI label: composed before the on-screen AI label covered it; ...")
 until it is re-rendered. Videos with no AI-made scene, or only labelled illustrations, are not affected.
 
 ### How "unknown" is handled (brief, defect 2)

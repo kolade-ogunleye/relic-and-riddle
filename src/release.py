@@ -339,33 +339,54 @@ def _badged_before_rc87(scene: object) -> bool:
         return False
 
 
+def _untraced_why(scene: str, why: str) -> str:
+    """Why a scene cannot be traced, without naming the scene again ("the record of scene_02.mp4 cannot be read",
+    after the scene's own name, is "its record cannot be read")."""
+    name = Path(scene).name
+    return (str(why or "no reason").replace(f"the record of {name}", "its record")
+            .replace(f"the records of {name}", "its records").replace(f"{name} is missing", "its file is missing"))
+
+
 def _pre_rc87_label(master: Path, composition: dict) -> list[str]:
     """For a master composed before rc87 (its manifest has no "ai_label_untraced"): each scene that went out without
-    the on-screen label it needs now, decided from the manifest's own scene list (ai_label.on_screen): one that
-    cannot be traced, an AI-made one that composer did not label (an AI motion clip: it badged illustrations only),
-    or an illustration whose captions file draws no badge. [] when every scene is real or a labelled illustration."""
-    from .ai_label import on_screen
-    advice = hold_advice.AI_LABEL_RERENDER
-    scenes = composition.get("scenes")
-    scenes = list(scenes) if isinstance(scenes, (dict, list)) else []
-    if not scenes:
-        return [f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked; {advice}"]
+    the on-screen label it needs now, after the advice, said once and first (the card shows a check's first three
+    findings); [] when every scene is real or a labelled illustration.
+    Decided from the manifest's own scene list (ai_label.scene_verdicts: on_screen, and for a scene whose file or
+    record is gone, the run's provenance ledger, QF-65d; rc87 F1): one that neither proves, an AI-made one that
+    composer did not label (an AI motion clip: it badged illustrations only), or an illustration whose captions file
+    draws no badge. A scene is named by its beat (its place in the video, as asset_names names scene_NN.mp4)."""
+    from .ai_label import on_screen, scene_verdicts
+    manifest = Path(master).with_suffix(".composition.json")
+    found = scene_verdicts(Path(master).parent, manifest)
+    if found is not None:
+        rows = found[0]
+    else:   # a list of scenes records no checksum, so no ledger can vouch for one
+        scenes = composition.get("scenes")
+        rows = [(str(s), *on_screen(s)) for s in (scenes if isinstance(scenes, list) else [])]
+    if not rows:
+        return [hold_advice.AI_LABEL_RERENDER,
+                f"{Path(master).name}: its manifest lists no scenes, so its AI label cannot be checked"]
     try:
         captions = (Path(master).parent / (Path(master).stem + "_captions.ass")).read_text(encoding="utf-8")
     except OSError:
         captions = ""
     badge_drawn = any(ln.startswith("Dialogue:") and ",ReconBadge," in ln for ln in captions.splitlines())
     lines: list[str] = []
-    for scene in dict.fromkeys(str(s) for s in scenes):
-        verdict, why = on_screen(scene)
-        name = Path(scene).name
+    seen: set[str] = set()
+    for beat, (scene, verdict, why) in enumerate(rows, start=1):
+        if scene in seen:
+            continue
+        seen.add(scene)
+        name = Path(scene).name   # asset_names says it as the operator knows it (scene_NN, motion_NN, graphic_x)
         if verdict == "unknown":
-            lines.append(f"{name}: not shown to be AI-made or real ({why}); {advice}")
+            lines.append(f"{name}: not shown to be AI-made or real ({_untraced_why(scene, why)})")
         elif verdict == "ai" and not _badged_before_rc87(scene):
-            lines.append(f"{name}: AI-made ({why}) and shown without the AI-GENERATED label; {advice}")
+            lines.append(f"{name}, beat {beat}: AI-made and shown without the AI-GENERATED label"
+                         if not Path(scene).stem.startswith("scene_") else
+                         f"{name}: AI-made and shown without the AI-GENERATED label")
         elif verdict == "ai" and not badge_drawn:
-            lines.append(f"{name}: an AI illustration, but its captions file draws no AI label; {advice}")
-    return lines
+            lines.append(f"beat {beat}'s AI illustration: its captions draw no AI label")
+    return [hold_advice.AI_LABEL_RERENDER, *lines] if lines else []
 
 
 def ai_label_on_screen_check(master: Path) -> dict | None:
@@ -394,8 +415,9 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
         return {"name": "ai_label_on_screen", "status": "pass",
                 "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}
     return {"name": "ai_label_on_screen", "status": "needs_review",
-            "detail": [f"{u.get('scene') if isinstance(u, dict) else u}: not shown to be AI-made or real, so it is "
-                       f"shown without the AI-GENERATED label ({u.get('why') if isinstance(u, dict) else 'no reason'})"
+            "detail": [f"{u.get('scene')}: not shown to be AI-made or real, so it is shown without the AI-GENERATED "
+                       f"label ({_untraced_why(str(u.get('scene')), str(u.get('why')))})" if isinstance(u, dict) else
+                       f"{u}: not shown to be AI-made or real, so it is shown without the AI-GENERATED label"
                        for u in untraced]}
 
 

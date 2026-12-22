@@ -57,7 +57,23 @@ those words (or the reading's single one), has no hedge wording, and is not a qu
   - B: the reply holds one claim (the 500-character cut).
   - C: a definite reading passes.
   On the tip, A and B pass. C passes only with a sheet whose conflict is marked; see deviations.
-- New tests: 18 passed (the counts for local and TZ=UTC0 are in the hand-back).
+- New tests: 18 passed.
+- Touched and importing tests: 276 files, 7,831 tests (every test file touched, plus every file that imports
+  `main`, `trace_check`, `fact_sheet`, `models`, `script_engine`, `review_panel` or `edit_refusal`), run with 16
+  workers.
+  - Local time zone: 7,698 passed, 13 skipped and 6 failed in the main run. The 116 tests it did not reach before
+    its time limit (6 files, run whole) gave 1,144 passed and 3 skipped. Of the 6 failures:
+    - `test_empirical_claims::test_open_historical_debate_untraced_passes_check` was caused by the first commit. The
+      second commit fixes it, and the file then passes 8 of 8.
+    - 3 in `test_qf179_standalone_review` were load timing: the file passes 7 of 7 when run again on the tip.
+    - `test_carousel_window_2026_11_03::…[02Nov-Mon09]` passes alone on both base and tip.
+    - `test_tg_g5_intake::test_f4_a_wait_on_an_undelivered_review_ends_without_reminder_or_timeout` also fails
+      alone on 0c5bb150 in the local zone, so it was failing before this change. It passes under TZ=UTC0.
+  - TZ=UTC0: 7,797 passed, 14 skipped, 5 failed and 1 error, with 17 tests not reached before the time limit.
+    Those 6 tests and the 5 files that held the unreached tests were run again (9 files, 274 tests): 273 passed,
+    and every one of the 6 passed. The 1 failure was a different test in a file run again,
+    `test_tg_g1_fix_2026_12_05::test_s1_2_…`, which waits 10 s on a review-video thread under load. Run alone under
+    TZ=UTC0, that file passes 33 of 33.
 - Lint: `scripts/lint_ratchet.py check` OK. `scripts/lint_ratchet.py pyright` gives 0 errors on the 20 new modules,
   including `src/edit_refusal.py`.
 

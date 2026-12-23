@@ -6,17 +6,20 @@ three repair passes (about 40 minutes) re-rendered the same span and the run end
 
 Once the next plan is made, each flagged span is compared with what that plan puts there (same source file, same
 bytes); where none changed and nothing else is being repaired, the loop stops and the review card says which finding
-the repair could not change. A finding on one of our graphics goes to the re-plan like a photo's.
+the repair could not change. A finding on one of our graphics goes to the re-plan like a photo's. A flagged span is
+the video check's or the deterministic audit's (video_qa.audit_scene_findings): one rule for both (rc89, Las Medulas:
+an audit finding kept apart switched this rule off, and the same map was rendered three times).
 
 D-16b (lander ruling, 2026-12-08): an optional graphic never blocks a release on its own. When that stop would keep a
 major finding about one of our graphics (about_graphic: the finding names the graphic, its kind or what it draws), the
 graphic is withdrawn from the run (withdrawable, without) and the same pass is planned again, so the beat shows its
 own photo or footage; that plan is the pass's render, never an extra pass. The plan is taken only when a real picture
 covers the span (replaced) and the Reel's photo coverage gate passes on it (passes_gate); else nothing is withdrawn
-and the loop stops as before. The withdrawal is the run folder's record (WITHDRAWALS_FILE), by the clip's bytes: a
-resume keeps it (without_withdrawn), the card says it (withdrawal_note), and the run's other surfaces and checks leave
-that drawing out (shown: the carousel's diagram slide, the colour-blind, text-contrast and figure checks). A drawing
-made again with other bytes is offered again; a Regenerate is a new run with its own folder, so it starts afresh.
+and the loop stops as before; beside a finding the next plan does answer, the graphic goes in the same pass (rc89).
+The withdrawal is the run folder's record (WITHDRAWALS_FILE), by the clip's bytes: a resume keeps it
+(without_withdrawn), the card says it (withdrawal_note), and the run's other surfaces and checks leave that drawing
+out (shown: the carousel's diagram slide, the colour-blind, text-contrast and figure checks). A drawing made again
+with other bytes is offered again; a Regenerate is a new run with its own folder, so it starts afresh.
 """
 from __future__ import annotations
 

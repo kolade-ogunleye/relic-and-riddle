@@ -1442,28 +1442,38 @@ _PART_KINDS = (frozenset({"room", "chamber", "hall"}), frozenset({"temple", "shr
                frozenset({"stair", "staircase", "stairway"}), frozenset({"cave", "grotto"}),
                frozenset({"column", "pillar", "colonnade"}), frozenset({"fresco", "mural"}),
                frozenset({"relief", "frieze"}), frozenset({"bath", "pool", "basin", "cistern"}))
-# A definite name that is no part of a site even as "X of Y": an event, a body of water or land, a realm, an
-# institution or a person's title ("the Battle of Actium", "the Bay of Naples", "the Ministry of Culture")
-_NOT_A_PART_HEAD = frozenset({
-    "battle", "war", "siege", "sack", "fall", "treaty", "council", "revolution", "age", "era", "dynasty", "bay",
-    "gulf", "sea", "ocean", "lake", "river", "strait", "cape", "isle", "island", "valley", "mount", "kingdom",
-    "empire", "republic", "province", "state", "city", "county", "duchy", "order", "ministry", "museum",
-    "university", "institute", "department", "society", "academy", "king", "queen", "emperor", "duke", "prince",
-    "princess", "pope", "bishop", "saint", "people", "army", "navy"})
-# A part named by name: "the Holy of Holies", "the Hall of Mirrors", or a name in quotation marks
+# A definite name ("the Hall of Mirrors", "the Court of the Myrtles", "the Battle of Actium"), and a name in
+# quotation marks
 _DEFINITE_NAME = re.compile(r"\b[Tt]he\s+((?:[A-Z][\w'’-]*)"
-                            r"(?:\s+(?:of|the|de|di|del|du|des|la|le|el|al)?\s*[A-Z][\w'’-]*)*)")
+                            r"(?:\s+(?:of(?:\s+the)?|the|de|di|del|du|des|la|le|el|al)?\s*[A-Z][\w'’-]*)*)")
 _QUOTED_NAME = re.compile(r"[“\"]([^”\"]{2,60})[”\"]")
+
+
+def _plain(word: str) -> str:
+    """A name's word lower-cased and lightly singular, as written ("Holies" -> "holy", "Mirrors" -> "mirror")."""
+    return re.sub(r"(?<!s)s$", "", re.sub(r"ies$", "y", word.lower()))
+
+
+def _part_by_name(name: str) -> bool:
+    """Whether an "X of Y" name names a part (rc88 re-review): its head is a part word ("the Hall of Mirrors", "the
+    Court of the Myrtles") or the name repeats its head ("the Holy of Holies"). An event, an institution, a title or
+    a building elsewhere is none ("the Conquest of Mexico", "the Church of England", "the Sultan of Delhi", "the
+    Catherine Palace of Tsarskoye Selo")."""
+    before, sep, after = re.sub(r"['’]s\b", "", name).partition(" of ")
+    if not sep or not before.split():
+        return False
+    head = _plain(before.split()[-1])
+    return head in _PART_WORDS or head in {_plain(w) for w in after.split()}
 
 
 def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     """Whether a line names a part of the site or object beyond the topic's own name (rc88 review R5, keeping the
     2026-12-18 ruling): a part word (_PART_WORDS: "its innermost shrine", "the upper gallery"), or a part by name: a
-    quoted name, or "the <Name>" that holds a part word ("the Hall of Mirrors") or is an "X of Y" name ("the Holy of
-    Holies"; never one headed by an event, a sea, a realm or an institution: _NOT_A_PART_HEAD). Never the topic's own
-    title words, nor the part words of its own kind (_PART_KINDS: "the chamber" of the Amber Room), nor its places
-    (`places`: city, region, country). "the Second World War", "the Red Army", "the British Museum" name no part; a line
-    about the topic as a whole ("Yet the room remains lost.") names none."""
+    quoted name, or an "X of Y" name headed by a part word or repeating its head (_part_by_name: "the Hall of
+    Mirrors", "the Holy of Holies"). Never the topic's own title words, nor the part words of its own kind
+    (_PART_KINDS: "the chamber" of the Amber Room), nor its places (`places`: city, region, country). "the Second
+    World War", "the Red Army", "the Church of England" name no part; a line about the topic as a whole ("Yet the
+    room remains lost.") names none."""
     own = _words(subject) | _words(places)
     kin = set().union(*(group for group in _PART_KINDS if any(_same_word(x, o) for x in group for o in own)))
 
@@ -1474,15 +1484,8 @@ def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     for m in _QUOTED_NAME.finditer(line or ""):
         if any(not mine(w) for w in _words(m.group(1))):
             return True
-    for m in _DEFINITE_NAME.finditer(line or ""):
-        name = m.group(1)
-        words = [w for w in _words(name) if not mine(w)]
-        if not words:
-            continue
-        head = re.sub(r"(?:['’]s|s)$", "", name.split()[0].lower())
-        if any(w in _PART_WORDS for w in words) or (" of " in name and head not in _NOT_A_PART_HEAD):
-            return True
-    return False
+    return any(_part_by_name(m.group(1)) and any(not mine(w) for w in _words(m.group(1)))
+               for m in _DEFINITE_NAME.finditer(line or ""))
 
 
 def _set_names_line(line: str, subject: str, photos: list[Path]) -> bool:

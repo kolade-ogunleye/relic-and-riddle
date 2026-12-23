@@ -216,10 +216,29 @@ def test_what_names_a_part_of_the_site(line, subject, names):
     assert scene_planner._line_names_a_part(line, subject) is names
 
 
+# Fix round 3 (the reviewer's lines, scr/partwords.py): an "X of Y" name is a part only when its head is a part word
+# or the name repeats its head; an event, an institution, a title or a building elsewhere is none
+@pytest.mark.parametrize("name", [
+    "the Eruption of Mount Vesuvius", "the Burning of Konigsberg", "the Destruction of Konigsberg",
+    "the Conquest of Mexico", "the Reign of Terror", "the Church of England", "the Knights of Malta",
+    "the House of Wisdom", "the Royal Collection of Art", "the Sultan of Delhi", "the Pharaoh of Egypt",
+    "the Marquis of Brandenburg", "the Catherine Palace of Tsarskoye Selo", "the Book of the Dead",
+    "the Spanish Conquest of the Inca"])
+@pytest.mark.parametrize("subject", [AMBER, SUBJECT])
+def test_an_x_of_y_name_not_headed_by_a_part_names_none(name, subject):
+    assert not scene_planner._line_names_a_part(f"It is told of {name}.", subject)
+
+
+@pytest.mark.parametrize("name", ["the Holy of Holies", "the Hall of Mirrors", "the Court of the Myrtles",
+                                  "the Great Hall of Columns"])
+@pytest.mark.parametrize("subject", [AMBER, SUBJECT])
+def test_an_x_of_y_name_headed_by_a_part_or_repeating_its_head_names_one(name, subject):
+    assert scene_planner._line_names_a_part(f"It is told of {name}.", subject)
+
+
 def test_the_topics_places_are_no_part_of_it():
-    assert not scene_planner._line_names_a_part("It lay in the Catherine Palace of Tsarskoye Selo.", AMBER,
-                                                "Pushkin Tsarskoye Selo Catherine Palace Russia")
-    assert scene_planner._line_names_a_part("It lay in the Catherine Palace of Tsarskoye Selo.", AMBER)
+    assert not scene_planner._line_names_a_part("It stood on the Temple Mount.", SUBJECT, "Jerusalem Temple Mount")
+    assert scene_planner._line_names_a_part("It stood on the Temple Mount.", SUBJECT)
 
 
 @pytest.mark.parametrize("line", ["Its fate after the Second World War is unknown.",

@@ -219,6 +219,12 @@ in the rule. It changes nothing in the sample: Richat's set has no inside view, 
 line holds on base as on the lane, and the refusal says why (9 have no view on their records, 2 are details, 1 could
 be taken for what the line names).
 
+## Fix round 3 (re-review of 9f7781d4: MERGE-AFTER-FIXES, one fix)
+
+| change (file: what) | evidence |
+|---|---|
+| `src/scene_planner.py` `_part_by_name`: an "X of Y" name ("the <Name> of <Name>", now also "of the") names a part only when its head (the last word before "of") is a part word ("the Hall of Mirrors", "the Court of the Myrtles") or the name repeats its head ("the Holy of Holies"). The deny list of heads (`_NOT_A_PART_HEAD`) is removed, and so is the definite-name part-word clause, which only repeated the line's own part-word check | the reviewer's lines, events ("the Eruption of Mount Vesuvius", "the Burning/Destruction of Konigsberg", "the Conquest of Mexico", "the Reign of Terror"), institutions ("the Church of England", "the Knights of Malta", "the House of Wisdom", "the Royal Collection of Art"), titles ("the Sultan of Delhi", "the Pharaoh of Egypt", "the Marquis of Brandenburg") and "the Catherine Palace of Tsarskoye Selo", name no part with the Amber and the Hal Saflieni subjects (26 of them named one on 9f7781d4); "the Book of the Dead" and "the Spanish Conquest of the Inca" name none by the rule, no longer by the regex stopping at "of the". "the Holy of Holies", "the Hall of Mirrors", "the Court of the Myrtles" name one. The 198 tries: 0 newly held, 0 newly stand in against round 2 and round 0, 0 newly held against base; no `_line_names_a_part` result and no refusal tally changed. The sample's 99 lines: 14 name a part, as in round 2 (`scr/partwords.py`) |
+
 ## Tests run (lane tip)
 
 Fix round 1, at 8dd1f020: the 93 test files that name a module the round changed (unit_trace, trace_check,

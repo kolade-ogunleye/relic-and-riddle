@@ -140,6 +140,21 @@ What remains:
 - A feature name with a head in `_NOT_A_FEATURE_HEAD` ("the Lower Church" is not one; "the Great Lake" would be) is
   not read by R2.
 
+## Fix round 2 (re-review of fafaae77: MERGE-AFTER-FIXES)
+
+| fix | change (src/scene_planner.py `_feature_names`) | test |
+|---|---|---|
+| 1 | a possessive name ("the Treasury's dark", straight or curly) is a name whatever word follows; the next-word noun test applies only to a name with no possessive ending | the Treasury, carried only by a context shot's title, bars for both apostrophes (dropped on fafaae77) |
+| 2 | `narrative_payoff.nouns` is called once per line, guarded as `script_engine` guards it (ImportError, OSError, ValueError, KeyError, RuntimeError): one warning, and every definite name is kept, so the line stays barred; no exception reaches the picture-line check | a raising `nouns` gives True and logs the warning (raised on fafaae77) |
+
+Not done: an all-caps name ("THE TREASURY") is not read. `_DEFINITE_NAME` takes "The"/"the" before a capitalised
+word, and the record match is case-sensitive ("Treasury" in a record); reading all caps would need a case-folded
+match, which also reads a lowercase "treasury" in any record. More than a one-line change.
+
+Follow-up (F4, from the re-review, not this lane): the topic's own exteriors are refused as stand-ins when their
+archive title names only the topic's builder ("mausoleum of Mohammed Adil Shah": `_names_a_feature` (b) reads the
+builder's name as another feature).
+
 ## Deviations and open risks
 
 - The plan of the production run is rebuilt, not read: production keeps no storyboard for a failed run. The own

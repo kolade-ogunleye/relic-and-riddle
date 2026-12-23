@@ -1536,18 +1536,29 @@ def _feature_names(line: str, own: set[str]) -> list[str]:
     Sleeping Lady"): no "X of Y" name (_part_by_name reads those), none of the topic's own title words or places
     alone (`own`), none headed by an event, force, water, institution or realm (_NOT_A_FEATURE_HEAD), and none that
     is a word for a kind or a people before a noun ("the German soldiers", "the Rococo summer residence": the
-    tagger's nouns, narrative_payoff.nouns, read the name's last word as a noun and the word after it as none)."""
-    from .narrative_payoff import nouns
+    tagger's nouns, narrative_payoff.nouns, read the name's last word as a noun and the word after it as none; a
+    possessive name is a name whatever follows: "the Treasury's dark"). Without the tagger (its model cannot load)
+    every such name is kept: the line stays barred, as the 2026-12-18 ruling wants."""
+    tagged: frozenset[str] | None
+    try:
+        from .narrative_payoff import nouns
+        tagged = nouns(line or "")
+    except (ImportError, OSError, ValueError, KeyError, RuntimeError) as e:
+        log.warning("The offline noun model is unavailable (%s); every definite name of the line is read as a "
+                    "feature's name.", e)
+        tagged = None
     out = []
     for m in _DEFINITE_NAME.finditer(line or ""):
+        possessive = bool(re.search(r"['’]s?$", m.group(1)))
         name = re.sub(r"['’]s?$", "", m.group(1))
         if " of " in f" {name} " or not any(not any(_same_word(w, o) for o in own) for w in _words(name)):
             continue
         head = name.split()[-1].casefold()
-        after = re.match(r"\s+([a-z][\w-]*)", (line or "")[m.end():])
-        tagged = nouns(line)
-        if _plain(head) in _NOT_A_FEATURE_HEAD or not {head, _plain(head)} & tagged or (
-                after and {after.group(1), _plain(after.group(1))} & tagged):
+        if _plain(head) in _NOT_A_FEATURE_HEAD:
+            continue
+        after = None if possessive else re.match(r"\s+([a-z][\w-]*)", (line or "")[m.end():])
+        if tagged is not None and (not {head, _plain(head)} & tagged or (
+                after and {after.group(1), _plain(after.group(1))} & tagged)):
             continue
         out.append(name)
     return out

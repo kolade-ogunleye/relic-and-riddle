@@ -218,3 +218,23 @@ def test_a_people_an_event_an_army_or_the_topics_own_name_does_not(tmp_path, lin
 def test_only_a_feature_word_of_an_own_photos_review_bars(tmp_path, seen, line, bars):
     pool = own_record(tmp_path, "Reconstructed Amber Room 02.jpg", seen)
     assert scene_planner._set_names_line(line, AMBER, pool, PLACES) is bars
+
+
+# Fix round 2: a possessive name is a name whatever follows it; without the noun model every such name is kept
+@pytest.mark.parametrize("line", ["Offerings lay in the Treasury's dark.", "Offerings lay in the Treasury’s dark."])
+def test_a_possessive_name_carried_by_a_context_shots_title_bars(tmp_path, line):
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM[:4]])
+    context = make_set(tmp_path / "ctx", [("The Treasury at dusk.jpg", "An old print.", "partly", True)])
+    assert scene_planner._set_names_line(line, AMBER, pool + context, PLACES)
+
+
+def test_a_name_is_kept_when_the_noun_model_cannot_load(tmp_path, monkeypatch, caplog):
+    from src import narrative_payoff
+
+    def broken(sentence):
+        raise OSError("model missing")
+    monkeypatch.setattr(narrative_payoff, "nouns", broken)
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM[:4]])
+    context = make_set(tmp_path / "ctx", [("The Treasury at dusk.jpg", "An old print.", "partly", True)])
+    assert scene_planner._set_names_line("The Treasury lies deeper still.", AMBER, pool + context, PLACES)
+    assert "noun model is unavailable" in caplog.text

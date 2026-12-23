@@ -1458,6 +1458,19 @@ def short_limit_time(until: float) -> str:
     return show(until, "%H:%M %Z on %d %b")
 
 
+_RESET_WORDS = re.compile(r"\bresets?\b|\bUTC\b|\bPacific Time\b", re.IGNORECASE)
+
+
+def without_reset(words: str) -> str:
+    """Upload-Post's words without its sentences on when the limit resets (in UTC): the card says the reset once, in
+    the operator's zone (short_limit_line). Its words as they are when nothing else would be left."""
+    from .telegram_pages import SENTENCE_END
+    cuts = [0] + [m.end() for m in SENTENCE_END.finditer(words + " ")]
+    parts = [words[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(words)], strict=True) if words[a:b].strip()]
+    kept = [part for part in parts if not _RESET_WORDS.search(part)]
+    return " ".join(kept) if kept else words
+
+
 def short_last_words(db, run_id: str) -> tuple[str, float | None]:
     """Upload-Post's own words on the Short's newest failed attempt ("" when none were kept) and, while it is still
     ahead, the time before which a retry fails again."""
@@ -1647,8 +1660,8 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
     lines.append("Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
     lines += _attempt_lines(db, run_id)
     words, until = short_last_words(db, run_id)
-    if words:   # rc88: its own reason, never only "failed"
-        lines += [f"Upload-Post's last word: {e(words.rstrip('.'))}."]
+    if words:   # rc88: its own reason, never only "failed"; its reset said once, below, in the operator's zone
+        lines += [f"Upload-Post's last word: {e((without_reset(words) if until else words).rstrip('.'))}."]
     if until:
         lines += [f"<b>{e(short_limit_line(until))}.</b>"]
     if not until and any(a.startswith("retry") or a.startswith("new upload") for a in short_attempts(db, run_id)):

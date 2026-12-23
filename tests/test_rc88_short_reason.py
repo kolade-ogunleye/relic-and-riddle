@@ -66,7 +66,8 @@ def test_a_failed_retry_says_upload_posts_reason_and_when_to_retry(db, monkeypat
     said = html.unescape(said)
     when = show(reset, "%H:%M %Z on %d %b")
     assert "Upload-Post says its retry failed (youtube: YouTube's daily upload limit for Upload-Post's Google Cloud " \
-           "project has been reached. It resets at midnight Pacific Time (" in said, said
+           "project has been reached.)." in said, said
+    assert "UTC" not in said and said.count("resets at") == 1   # round 2 (N4): the reset once, in operator time
     assert f"it resets at {when}, and a retry before then fails again." in said
     assert "status completed" not in said and EMAIL not in said and "http" not in said
     assert "not YouTube refusing it" not in said   # YouTube's own limit: the ruling's advice would mislead
@@ -78,6 +79,7 @@ def test_a_failed_retry_says_upload_posts_reason_and_when_to_retry(db, monkeypat
     text = html.unescape(text)
     assert "Upload-Post's last word: youtube: YouTube's daily upload limit for Upload-Post's Google Cloud project " \
            "has been reached." in text, text
+    assert "UTC" not in text and text.count("resets at") == 1   # round 2 (N4): the reset once, in operator time
     assert f"it resets at {when}" in text and f"Not there, post it is not offered: before {when} it fails" in text
     labels = [b["text"] for b in _buttons(rows)]
     assert "📤 Not there, post it" not in labels and "🔎 Check again" in labels
@@ -137,6 +139,7 @@ def test_the_status_re_check_keeps_the_reason_and_the_reset(db, monkeypatch, tmp
     said = html.unescape(next(text for text, _ in notes if "YouTube Short failed" in text))
     assert "Upload-Post says it failed: youtube: YouTube's daily upload limit" in said, said
     assert f"it resets at {when}" in said and "completed" not in said
+    assert "UTC" not in said and said.count("resets at") == 1   # round 2 (N4)
     text, rows = _handler(db, coord)("shfind", db.run_key(RUN))
     labels = [b["text"] for b in _buttons(rows)]
     assert "📤 Not there, post it" not in labels and f"it resets at {when}" in html.unescape(text)
@@ -160,3 +163,4 @@ def test_a_reason_keeps_its_cause_and_no_link_leftovers():
         == "Media upload failed. The aspect ratio is not supported."
     assert publisher.platform_words({"error": "Refused (see https://x.y/z). Ask again tomorrow."}) \
         == "Refused. Ask again tomorrow."
+    assert publisher.platform_words({"error": "Visit www.x.com/help. Retry."}) == "Retry."   # round 2 (N3)

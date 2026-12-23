@@ -729,6 +729,8 @@ def platform_words(record: Any) -> str:
     text = next((str(record[k]) for k in ("error_message", "message", "error", "detail")
                  if isinstance(record.get(k), str) and record[k].strip()), "")
     text = " ".join(_LEFT_OVER.sub("", _ADDRESS.sub("", text)).split())
+    # a sentence that was only its link ("Visit www.x.com/help.") leaves its point behind: dropped (round 2)
+    text = re.sub(r"(^|[.!?])(?:\s*[.!?,;:])+", r"\1", text).strip()
     ends = [m.end() for m in SENTENCE_END.finditer(text + " ")]
     return (text[:ends[1]] if len(ends) > 2 else text).strip()[:300]
 

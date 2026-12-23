@@ -123,7 +123,7 @@ def _bot_mode(monkeypatch, daemon_env, scheduling):
     coordinator.telegram_bot.poll_once = stop
     monkeypatch.setattr(main, "make_command_handler", handler)
     monkeypatch.setattr(main, "PipelineDatabase", lambda: SimpleNamespace())
-    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot: tickers.append(coord))
+    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot, stop=None: tickers.append(coord))
     assert main.main(["bot"]) == 0
     return captured["trigger"], tickers
 
@@ -137,6 +137,37 @@ def test_bot_run_books_slots_when_scheduling_is_on(daemon_env, monkeypatch, sche
     trigger()
     assert ("--schedule-posts" in launched[0]) is scheduling
     assert len(tickers) == (1 if scheduling else 0)  # bot mode posts what it books
+
+
+def test_the_bot_loop_s_background_loops_end_with_it_and_never_turn_on_a_sleep_that_returns_at_once(
+        daemon_env, monkeypatch):
+    """rc88: bot mode's scheduled posting and review sweep slept on time.sleep in loops with no end, and its account
+    rechecks waited on a stop nobody set, so all three outlived the bot loop that started them. A later test's stand-in
+    for time.sleep (one that returns at once, as tests stub the planner's retry wait) then made a stranded sweep turn
+    without a pause: one pytest-xdist worker sat on a carousel test for over 15 minutes and grew past 12 GB. The three
+    now wait on one event that is set when the bot loop ends, however it ends."""
+    import threading
+    import time as time_module
+
+    turns = []
+
+    def returns_at_once(seconds):   # the stand-in: a background loop calling it would turn without a pause
+        if threading.current_thread() is not threading.main_thread():
+            turns.append(threading.current_thread().name)
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(time_module, "sleep", returns_at_once)
+    coordinator = main.PipelineCoordinator()
+    coordinator.telegram_bot.is_configured = lambda: True
+    coordinator.telegram_bot.poll_once = lambda handler: (_ for _ in ()).throw(KeyboardInterrupt)
+    monkeypatch.setattr(main, "PipelineDatabase", lambda: SimpleNamespace())
+    started, start = [], threading.Thread.start
+    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self) or start(self))
+    assert main.main(["bot"]) == 0                                   # the real ticker, sweep and rechecks
+    assert {"post-due", "review-sweep", "account-rechecks"} <= {t.name for t in started}
+    for t in started:
+        t.join(5)
+    assert [t.name for t in started if t.is_alive()] == []           # each ended with the loop
+    assert turns == [] and daemon_env == []                          # none turned on the stand-in
 
 
 def test_run_command_schedules_only_when_asked(monkeypatch):

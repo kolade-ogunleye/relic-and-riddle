@@ -235,7 +235,7 @@ def _bot(monkeypatch, settings):
     monkeypatch.setattr(main, "is_paused", lambda db: False)
     monkeypatch.setattr(main, "make_command_handler", handler)
     monkeypatch.setattr(main, "PipelineDatabase", lambda: db)
-    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot: None)
+    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot, stop=None: None)
     monkeypatch.setattr(main.subprocess, "Popen", lambda cmd, **k: launched.append(cmd) or SimpleNamespace(
         pid=4242, poll=lambda: None, communicate=lambda **kw: ("", ""), returncode=0))
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))

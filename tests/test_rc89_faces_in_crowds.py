@@ -1,6 +1,8 @@
 """rc89: every face of a crowd is proposed, small and dim ones too, and a closer look decides which are faces
 (docs/reviews/rc89-privacy-2026-12-23). The YuNet model is not in the repository and no real person's face is either,
 so stand-ins play the model: they find a coloured disc where the model finds a face, with the limits measured on it."""
+import json
+
 import cv2
 import numpy as np
 import pytest
@@ -160,7 +162,7 @@ def _further(monkeypatch, *found):
     monkeypatch.setattr(privacy, "_crowd_pass", lambda img, faces: [])
     monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [like[b] for b in boxes])
     monkeypatch.setattr(privacy, "_found_again", lambda img, box: 1.0)
-    faces, ran = privacy._further_faces(np.full((2000, 2000, 3), 90, np.uint8), [], [])
+    faces, ran = privacy._further_faces(np.full((2000, 2000, 3), 90, np.uint8), [], [], False)
     assert ran
     return faces
 
@@ -183,7 +185,7 @@ def test_a_doubtful_box_is_a_face_only_beside_a_sure_one(monkeypatch, local):
 
 def test_a_face_the_first_pass_gave_is_not_given_twice(monkeypatch, local):
     _further(monkeypatch, (SURE, 0.6, 0.9))
-    assert privacy._further_faces(np.full((2000, 2000, 3), 90, np.uint8), [(498, 499, 22, 27)], []) == ([], True)
+    assert privacy._further_faces(np.full((2000, 2000, 3), 90, np.uint8), [(498, 499, 22, 27)], [], False) == ([], True)
 
 
 def test_a_further_pass_that_fails_leaves_the_answer_incomplete(monkeypatch, local):
@@ -220,3 +222,102 @@ def test_a_head_the_colour_of_the_stone_around_it_is_less_like_a_face():
     box = (185, 185, 30, 30)
     assert privacy._colour_apart(carved, box) < 2.0
     assert privacy._colour_apart(visitor, box) > privacy.LIKENESS_MAX_AB
+
+
+def test_a_wide_face_whose_second_look_cannot_run_is_kept_and_the_answer_is_incomplete(monkeypatch, local):
+    # It was dropped, and the photo recorded as having no face for good.
+    wide = (500, 500, 90, 108)
+    monkeypatch.setattr(privacy, "_further_passes", lambda img: [(wide, 0.9)])
+    monkeypatch.setattr(privacy, "_whole_pass", lambda img: [])
+    monkeypatch.setattr(privacy, "_crowd_pass", lambda img, faces: [])
+    monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [1.0] * len(boxes))
+    monkeypatch.setattr(privacy, "_found_again", lambda img, box: None)
+    img = np.full((2000, 2000, 3), 90, np.uint8)
+    assert privacy._further_faces(img, [], [], False) == ([wide], False)
+
+
+# --- Statues, reliefs and paintings (fix round 1): the further passes gave the terracotta army 194 boxes for rc88's 56.
+
+CARVED = tuple(int(c * 1.4) for c in STONE)   # lighter than the stone around it, the same hue
+
+
+def _gallery(*heads):
+    """A coloured photo with a head of each colour at each place; and the heads' boxes."""
+    img = np.full((2000, 2000, 3), STONE, np.uint8)
+    img[1500:] = (60, 120, 60)   # a lawn: the photo has colour
+    for x, y, colour in heads:
+        cv2.circle(img, (x, y), 15, colour, -1)
+    return img, [(x - 15, y - 15, 30, 30) for x, y, _ in heads]
+
+
+ROW = [(200 + 90 * k, 400, CARVED) for k in range(6)]        # a row of warriors
+VISITORS = [(200 + 90 * k, 1300, SKIN) for k in range(4)]    # people behind the barrier
+
+
+def _likes(monkeypatch, value):
+    monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [value] * len(boxes))
+
+
+def test_a_row_of_carved_heads_gets_no_further_box_and_the_visitors_near_it_do(monkeypatch):
+    _likes(monkeypatch, 0.95)
+    img, boxes = _gallery(*ROW, *VISITORS)
+    assert privacy._living_among_art(img, [], boxes) == boxes[len(ROW):]
+    # One head painted red among the warriors is judged with them; the first pass's boxes count as neighbours.
+    img, boxes = _gallery(*ROW[:-1], (*ROW[-1][:2], SKIN))
+    assert privacy._living_among_art(img, boxes[:-1], boxes[-1:]) == []
+
+
+def test_a_lone_visitor_beside_a_statue_is_blurred_and_a_lone_carved_head_is_not(monkeypatch):
+    _likes(monkeypatch, privacy.LIKENESS_SURE)
+    img, boxes = _gallery((400, 400, CARVED), (1300, 1300, SKIN))
+    assert privacy._living_among_art(img, [], boxes) == boxes[1:]
+
+
+def test_in_a_monochrome_photo_colour_cannot_tell_and_every_face_is_kept(monkeypatch):
+    _likes(monkeypatch, 0.6)
+    img, boxes = _gallery(*ROW)
+    grey = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    assert privacy._living_among_art(grey, [], boxes) == boxes
+
+
+def test_only_a_photo_whose_record_names_art_is_judged_so(monkeypatch, local):
+    img, boxes = _gallery(*ROW)
+    monkeypatch.setattr(privacy, "_further_passes", lambda im: [(b, 0.9) for b in boxes])
+    monkeypatch.setattr(privacy, "_whole_pass", lambda im: [])
+    monkeypatch.setattr(privacy, "_crowd_pass", lambda im, faces: [])
+    _likes(monkeypatch, 1.0)
+    assert privacy._further_faces(img, [], [], False) == (boxes, True)
+    assert privacy._further_faces(img, [], [], True) == ([], True)
+
+
+def _recorded(tmp_path, **record):
+    folder = tmp_path / "topic"
+    folder.mkdir(exist_ok=True)
+    (folder / "credits.json").write_text(json.dumps({"images": [{"file": "01_commons.jpg", **record}]}),
+                                         encoding="utf-8")
+    return folder / "01_commons.jpg"
+
+
+def test_the_record_words_that_name_statues(tmp_path):
+    for title in ("Terracotta Army, View of Pit 1", "Terracotta warriors", "Bas-relief of a ship", "A Roman coin"):
+        assert privacy.looks_like_art(_recorded(tmp_path, title=title)), title
+    assert not privacy.looks_like_art(_recorded(tmp_path, title="Harbour at dawn", categories=["Harbours"]))
+
+
+def test_a_photo_that_mentions_an_artwork_is_checked_and_an_artwork_is_not(tmp_path):
+    def artwork(**record):
+        return privacy.is_artwork(_recorded(tmp_path, **record))
+    # The production photo: a man with some manuscripts, 1965, his face 74 px wide, went out unblurred.
+    assert not artwork(title="Photo A man with some manuscripts at the entrance of a mosque", year=1965,
+                       categories=["Mosques", "Black and white photographs of Mauritania"])
+    assert not artwork(title="A view of the gallery", description="Under the great dome, illuminated", year=2011,
+                       categories=["Taken with Sony DSC-W320", "Illuminated buildings"])
+    assert artwork(title="A page from the manuscript", categories=["PD-Art (PD-old-auto-expired)"])
+    assert artwork(title="Photo of a manuscript page", year=2007, categories=["PD-Art (PD-old-100)"])
+    assert artwork(title="Archimedes directing the defences, photo", description="oil painting", year=1895,
+                   categories=["1895 paintings"])
+    assert artwork(title="Photo of the open book, a miniature", year=2015,
+                   categories=["15th-century illuminated manuscripts"])
+    assert artwork(title="File:Mosaic in the Amber Room.jpg", year=2012, categories=["Photos from Panoramio"])
+    assert artwork(title="A mosaic", year=1500, categories=["Taken with a camera"])
+    assert artwork(title="The Pantheon", description="1553, Engraving, Drawings and Prints")   # no date, no photo

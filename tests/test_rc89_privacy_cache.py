@@ -107,3 +107,36 @@ def test_a_booked_carousel_keeps_the_copy_it_was_approved_with(one_face, monkeyp
     assert approved.read_bytes() == before
     assert carousel_lazy._checked_stills(run_dir, payload) == [approved]   # the booking draws what was approved
     assert json.loads((run_dir / carousel_lazy.PLAN).read_text(encoding="utf-8"))["stills"][0]["path"] == str(approved)
+
+
+def test_a_mark_that_cannot_be_written_does_not_stop_the_run(one_face, monkeypatch, tmp_path):
+    photo = _photo(tmp_path, grey=220)
+
+    def refused(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(privacy.Path, "touch", refused)
+    assert privacy.blur_human_faces(photo) == photo and privacy.blur_human_faces(photo) == photo
+    assert one_face == [220, 220]   # not recorded: looked at again
+
+
+def _held(monkeypatch, before=lambda target: None):
+    def replace(_source, target):
+        before(target)
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(privacy.os, "replace", replace)
+
+
+def test_a_finished_copy_another_process_holds_open_is_used(one_face, monkeypatch, tmp_path):
+    # Two processes blur the same photo; the other's copy is in place and open when this one is done.
+    photo = _photo(tmp_path)
+    _held(monkeypatch, before=lambda target: target.write_bytes(b"the other process's whole copy"))
+    out = privacy.blur_human_faces(photo)
+    assert out == privacy._cache_path(photo) and out.read_bytes().startswith(b"the other")
+    assert [p.name for p in privacy.CACHE_DIR.iterdir()] == [out.name]   # nothing unfinished is left
+
+
+def test_a_copy_that_cannot_be_put_in_place_serves_this_run(one_face, monkeypatch, tmp_path):
+    photo = _photo(tmp_path)
+    _held(monkeypatch)
+    out = privacy.blur_human_faces(photo)
+    assert out != photo and cv2.imread(str(out)) is not None and not privacy._cache_path(photo).exists()

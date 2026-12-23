@@ -1073,7 +1073,7 @@ def test_anonymize_all_propagates_run_id_across_worker_pool(db, tmp_path, monkey
     )
     monkeypatch.setattr(privacy, "_face_geometry", lambda box, w, h: box)
     monkeypatch.setattr(privacy, "_local_verdict", lambda img, box, score: True)
-    monkeypatch.setattr(privacy, "_further_faces", lambda img, known, first: ([], True))
+    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-billed", raising=False)
     monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-3.8-flash", raising=False)
 

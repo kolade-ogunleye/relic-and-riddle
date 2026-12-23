@@ -1,10 +1,11 @@
 """rc89 privacy: count the faces and the false boxes a version of src/privacy.py blurs on real photos.
 
-  python measure.py detect <repo root> <photos root> <out.jsonl> [light ...]
-      The real detect_human_faces of <repo root> (its tools/yunet.onnx, local verification only) on every photo of
-      photos.json, at full light, and on the photos with people at each `light` (0.35 = a copy at 35 % brightness).
-      <photos root> is the read-only production sample; a photo counts only with its recorded SHA-256 prefix.
-  python measure.py compare <before.jsonl> <after.jsonl>
+  python measure.py detect <set> <repo root> <photos root> <out.jsonl> [light ...]
+      The real check of <repo root> (its tools/yunet.onnx, local verification only; a photo its is_artwork skips gets
+      no box) on every photo of <set>.json, at full light, and on the photos with people at each `light` (0.35 = a
+      copy at 35 % brightness). The set `photos` is the read-only production sample; `holdout` is the independent
+      review's 465 development photos, labelled by the reviewer. A photo with another SHA-256 prefix is left out.
+  python measure.py compare <set> <before.jsonl> <after.jsonl>
       The counts in README.md.
 
 photos.json holds numbers and file names only: each photo's size, the boxes of the people's faces in it (labelled by
@@ -38,11 +39,13 @@ def _detect(job: tuple[str, str, str, float]) -> dict:
     path = Path(root) / name
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()[:16] != sha16:
         return {"photo": name, "light": light, "missing": True}
+    if privacy.is_artwork(path):
+        return {"photo": name, "light": light, "seconds": 0.0, "boxes": []}
     img = cv2.imread(str(path))
     if light != 1.0:
         img = cv2.convertScaleAbs(img, alpha=light)
     start = time.perf_counter()
-    boxes = privacy.detect_human_faces(img)
+    boxes = privacy.detect_human_faces(img, art_like=privacy.looks_like_art(path))
     return {"photo": name, "light": light, "seconds": round(time.perf_counter() - start, 2),
             "boxes": [[int(v) for v in b] for b in boxes]}
 
@@ -97,13 +100,14 @@ def compare(photos: list[dict], before: dict, after: dict) -> dict:
 
 
 def main() -> None:
-    photos = json.loads((HERE / "photos.json").read_text(encoding="utf-8"))
-    if sys.argv[1] == "compare":
-        print(json.dumps(compare(photos, _read(sys.argv[2]), _read(sys.argv[3])), indent=1))
+    mode, name = sys.argv[1:3]
+    photos = json.loads((HERE / f"{name}.json").read_text(encoding="utf-8"))
+    if mode == "compare":
+        print(json.dumps(compare(photos, _read(sys.argv[3]), _read(sys.argv[4])), indent=1))
         return
-    repo, root, out = sys.argv[2:5]
+    repo, root, out = sys.argv[3:6]
     jobs = [(root, p["photo"], p["sha256_16"], 1.0) for p in photos]
-    jobs += [(root, p["photo"], p["sha256_16"], float(light)) for light in sys.argv[5:] for p in photos if p["faces"]]
+    jobs += [(root, p["photo"], p["sha256_16"], float(light)) for light in sys.argv[6:] for p in photos if p["faces"]]
     with Pool(6, initializer=_init, initargs=(repo,)) as pool, Path(out).open("w", encoding="utf-8") as fh:
         for r in pool.imap_unordered(_detect, jobs):
             fh.write(json.dumps(r) + "\n")

@@ -20,7 +20,9 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 ## Faces in photos
 
 Photos from Wikimedia Commons and museum collections can show living visitors. Before any render, every
-photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`:
+photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`, and so does the photo of a Facebook
+photo card (`src/fb_photo_card.py`). A dated photograph whose record only mentions an artwork ("a man with some
+manuscripts") is not artwork and is checked:
 
 - **Default, `FACE_VERIFY_CLOUD=false`:** everything runs on this machine. A photo that is not bright is also looked
   at with its brightest parts brought to white (YuNet's score falls with the light). YuNet (OpenCV) proposes faces, face geometry trims each
@@ -33,7 +35,10 @@ photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`:
   50 surest boxes before it merges those on one face, so the photo is looked at again: at half size, 640 px
   long, with the light evened, and at twice the size around the sure faces. A box found there is blurred when its likeness is at
   least 0.90 (0.70 when YuNet scored it 0.80), or, beside such a sure face and alike in size, 0.55 (0.50 when
-  YuNet scored it 0.55). Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
+  YuNet scored it 0.55). In a photo whose record names statues,
+  reliefs, coins or paintings (`privacy.looks_like_art`), a box of those further passes is kept only when its
+  colour, or that of the boxes around it, stands out from what surrounds them: rows of carved heads do not, visitors
+  do; in a monochrome photo colour cannot tell and every box is kept. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
   photos are still blurred. The cascade detector stands in only when YuNet cannot run. What the check still misses
   (measured in `docs/reviews/rc89-privacy-2026-12-23`): faces turned well away, hidden by a camera or a hat, or
   too blurred to be told from the background; an operator who sees one in a review card rejects the picture. The

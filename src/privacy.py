@@ -20,8 +20,10 @@ Uses a 2-stage verification architecture:
 """
 
 import concurrent.futures
+import contextlib
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -568,6 +570,13 @@ LIKENESS_NEAR = 0.55       # beside a sure face (within NEAR_WIDTHS of its own w
 LIKENESS_NEAR_SCORED = 0.50   # way) less is enough, and less again when YuNet scored it LOCAL_MIN_SCORE: people
 NEAR_WIDTHS = 20           # stand together, and the textures YuNet takes for faces have no sure face beside them
 NEAR_SIZE = 2.5
+# In a photo whose record names statues, reliefs or paintings (looks_like_art), a crowd of carved heads passes every
+# test above: the terracotta army got 194 boxes where rc88 made 56. Carved heads have the colour of what is around them
+# (the median distance is 3.8 there, 11 for people), and stand together, so a further box is judged with its neighbours.
+ART_COMPANY = 3            # with this many boxes near it (itself one), their median distance must reach ...
+ART_COMPANY_AB = 6.0
+ART_ALONE_AB = 5.0         # ... alone, its own must reach this, and its likeness LIKENESS_SURE
+COLOURLESS_AB = 2.5        # a photo whose a*b* varies less is monochrome or toned: colour cannot tell, all are kept
 
 
 def _full_range(img: np.ndarray) -> np.ndarray:
@@ -660,13 +669,14 @@ def _near(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
 
 
 def _further_faces(img: np.ndarray, known: list[tuple[int, int, int, int]],
-                   first: list[Proposal]) -> tuple[list[tuple[int, int, int, int]], bool]:
+                   first: list[Proposal], art_like: bool) -> tuple[list[tuple[int, int, int, int]], bool]:
     """The faces the first pass over the photo did not give (`known`): its boxes on the brightened photo (`first`),
     judged alike; every box of the further passes that is sure to be a face close up; and the less sure small ones
-    beside a sure one. And whether every pass ran."""
+    beside a sure one. In an `art_like` photo only those _living_among_art keeps. And whether every look ran."""
     faces: list[tuple[int, int, int, int]] = []
     sure: list[tuple[int, int, int, int]] = []
     unsure: list[tuple[int, int, int, int]] = []
+    ran = True
 
     def add(box: tuple[int, int, int, int]) -> None:
         if not any(_same_face(box, f) for f in [*known, *faces]):
@@ -691,7 +701,9 @@ def _further_faces(img: np.ndarray, known: list[tuple[int, int, int, int]],
         for (box, score), like in zip(candidates, likeness, strict=True):
             large = box[2] >= REFIND_MIN_WIDTH
             if like >= (LIKENESS_SURE_SCORED if score >= SURE_SCORE else LIKENESS_SURE):
-                if not large or (_found_again(img, box) or 0.0) >= REFIND_MIN_SCORE:
+                again = _found_again(img, box) if large else 1.0
+                ran = ran and again is not None   # the second look could not run: the box is kept
+                if again is None or again >= REFIND_MIN_SCORE:
                     sure.append(box)
                     add(box)
             elif not large and like >= (LIKENESS_NEAR_SCORED if score >= LOCAL_MIN_SCORE else LIKENESS_NEAR):
@@ -699,7 +711,29 @@ def _further_faces(img: np.ndarray, known: list[tuple[int, int, int, int]],
     for box in unsure:
         if any(_near(s, box) for s in sure):
             add(box)
-    return faces, True
+    return _living_among_art(img, known, faces) if art_like else faces, ran
+
+
+def _living_among_art(img: np.ndarray, known: list[tuple[int, int, int, int]],
+                      faces: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """Those of `faces` (the further passes') that may be living people in a photo of statues or paintings: by the
+    colour of the box and its neighbours against what surrounds them (ART_*). `known`, the first pass's faces, only
+    count as neighbours."""
+    lab = cv2.cvtColor(img[::8, ::8].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    if float(np.hypot(lab[:, :, 1].std(), lab[:, :, 2].std())) < COLOURLESS_AB:
+        return faces
+    apart = {box: _colour_apart(img, box) for box in [*known, *faces]}
+    likeness = _likeness(img, faces)
+    kept = []
+    for i, box in enumerate(faces):
+        company = [apart[b] for b in apart if _near(b, box)]
+        if len(company) >= ART_COMPANY:
+            living = float(np.median(company)) >= ART_COMPANY_AB
+        else:
+            living = apart[box] >= ART_ALONE_AB and (likeness is None or likeness[i] >= LIKENESS_SURE)
+        if living:
+            kept.append(box)
+    return kept
 
 
 def _same_face(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
@@ -795,6 +829,7 @@ def detect_human_faces(
        In an `art_like` photo (looks_like_art) the faces the local check keeps cannot be told from carved or
        painted ones: with FACE_VERIFY_CLOUD_AMBIGUOUS on, Gemini's paid tier is asked about each crop; off, or
        unanswered, they are blurred.
+       The further passes keep fewer boxes in such a photo (_living_among_art).
     `status`, when given, gets "complete": False if a detector failed (the answer is then not cached), and
     "cloud_calls" / "cloud_cost_usd" for the ambiguous crops sent.
     """
@@ -879,7 +914,7 @@ def detect_human_faces(
         if verdict is not False:
             verified_faces.append(b)
     if yunet_ran and not cloud:
-        further, ran = _further_faces(bright, verified_faces, bright_candidates)
+        further, ran = _further_faces(bright, verified_faces, bright_candidates, art_like)
         status["complete"] = status["complete"] and ran   # YuNet failed after the first pass: blurred, not cached
         if ask_ambiguous:
             answers = [_ambiguous_cloud_verdict(img, b, status) for b in further]
@@ -998,18 +1033,22 @@ ARTWORK_WORDS = ("manuscript", "illuminat", "painting", "painted", "fresco", "mo
 # development photos, adding temple, church, museum and the like sent 117 visitors' crops to clear 32 carvings,
 # against 33 visitors for 21 carvings with this list (docs/reviews/quality-fixes-2026-11/QF-50).
 ART_LIKE_WORDS = ("relief", "carving", "carved", "sculpt", "statue", "figurine", "bust", "idol", "deity", "frieze",
-                  "stained glass", "stained-glass", "gilded", "gilt", "ornament", "mask", "mannequin")
+                  "stained glass", "stained-glass", "gilded", "gilt", "ornament", "mask", "mannequin", "terracotta",
+                  "terracota", "warrior", "coin")
 
 
 def looks_like_art(image_path: Path) -> bool:
-    """True when the photo's source record names figurative art in it (ART_LIKE_WORDS): a face the local check
-    keeps there may be carved or painted. Not artwork itself (is_artwork): its living visitors are still blurred."""
-    record = _source_record(Path(image_path))
-    if record is None:
-        return False
-    text = " ".join(str(record.get(k) or "") for k in ("title", "description")).lower()
-    text += " " + " ".join(record.get("categories") or []).lower()
-    return any(word in text for word in ART_LIKE_WORDS)
+    """True when the photo's source record names figurative art in it (ART_LIKE_WORDS, ARTWORK_WORDS): a face the
+    local check keeps there may be carved or painted. Not artwork itself (is_artwork): its living visitors are still
+    blurred."""
+    text = _record_text(_source_record(Path(image_path)) or {})
+    return any(word in text for word in (*ART_LIKE_WORDS, *ARTWORK_WORDS))
+
+
+def _record_text(record: dict) -> str:
+    """The record's title, description and categories, in lower case."""
+    return " ".join([*(str(record.get(k) or "") for k in ("title", "description")),
+                     *(record.get("categories") or [])]).lower()
 
 
 def _source_record(image_path: Path) -> dict | None:
@@ -1036,16 +1075,34 @@ def _source_record(image_path: Path) -> dict | None:
 def is_artwork(image_path: Path) -> bool:
     """True when the image's own source record says it is artwork, or dates it before photography
     could show living people (before 1880). Its figures are not real people to protect, and blurring
-    them damages the historical image (12th-century Madrid Skylitzes faces were blurred)."""
+    them damages the historical image (12th-century Madrid Skylitzes faces were blurred). A dated photograph whose
+    record only mentions an artwork is not one (_photograph): the 1965 photo of "a man with some manuscripts" went out
+    with his face."""
     record = _source_record(Path(image_path))
     if record is None:
         return False
     year = record.get("year")
     if isinstance(year, int) and year < 1880:
         return True
-    text = " ".join(str(record.get(k) or "") for k in ("title", "description")).lower()
-    text += " " + " ".join(record.get("categories") or []).lower()
-    return any(word in text for word in ARTWORK_WORDS)
+    text = _record_text(record)
+    return any(word in text for word in ARTWORK_WORDS) and not _photograph(record, text)
+
+
+# A category of artworks ("1895 paintings", "Engravings of Rome"), not of what stands in a photo ("... Manuscript
+# Library", "Illuminated buildings").
+_ARTWORKS = re.compile(r"\b(manuscripts|paintings|frescoe?s|mosaics|engravings|etchings|woodcuts|lithographs|drawings|"
+                       r"illustrations|miniatures|tapestries|icons|codices|sketches|watercolou?rs|prints)\b")
+
+
+def _photograph(record: dict, text: str) -> bool:
+    """True when the record dates the picture to the age of photography and names it a photo or the camera it was taken
+    with, and is not about an artwork: its title and description do not open with one ("Mosaic in the Amber Room"),
+    and no category files it among artworks or as a reproduction of one (PD-Art)."""
+    categories = " ; ".join(record.get("categories") or []).lower()
+    return (isinstance(record.get("year"), int) and ("photo" in text or "taken with" in text)
+            and "pd-art" not in categories and not _ARTWORKS.search(categories)
+            and not any(word in " ".join(re.findall(r"\w+", str(record.get(k) or "").lower().removeprefix("file:"))[:4])
+                        for k in ("title", "description") for word in ARTWORK_WORDS))
 
 
 def blur_human_faces(
@@ -1085,8 +1142,11 @@ def blur_human_faces(
                  status["cloud_calls"], status["cloud_cost_usd"])
     if not faces:
         if status["complete"] and output_path is None:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            _no_faces_mark(cache_file).touch()
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                _no_faces_mark(cache_file).touch()
+            except OSError as e:   # only a saving: the photo is looked at again next time
+                log.warning("Face privacy: the check of %s could not be recorded (%s).", image_path.name, e)
         return image_path
 
     log.info("Detected and blurred %d human face(s) in %s", len(faces), image_path.name)
@@ -1103,9 +1163,19 @@ def blur_human_faces(
     try:
         if not cv2.imwrite(str(unfinished), blurred):
             raise OSError("Could not save the lossless privacy derivative")
-        os.replace(unfinished, cache_file)
-    finally:
+    except OSError:
         unfinished.unlink(missing_ok=True)
+        raise
+    try:
+        os.replace(unfinished, cache_file)
+    except OSError as e:   # another process holds the finished copy open, or a scanner this one
+        kept = cache_file if status["complete"] and cache_file.exists() else unfinished
+        log.warning("Face privacy: the copy of %s could not be put in place (%s); using %s.", image_path.name, e,
+                    kept.name)
+        if kept is cache_file:
+            with contextlib.suppress(OSError):
+                unfinished.unlink(missing_ok=True)
+        return kept
     return cache_file
 
 

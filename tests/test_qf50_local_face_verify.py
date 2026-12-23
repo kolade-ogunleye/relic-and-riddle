@@ -24,7 +24,7 @@ def _second_look_finds_it(monkeypatch):
     monkeypatch.setattr(privacy, "_found_again", lambda img, box: 1.0)
     # So do the closer look and the further passes (rc89: tests/test_rc89_faces_in_crowds.py).
     monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [1.0] * len(boxes))
-    monkeypatch.setattr(privacy, "_further_faces", lambda img, known, first: ([], True))
+    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
 STORES = ("audit_log", "audience_", "cache/privacy", "assets/")
 FACE = (160, 145, 80, 110)
 

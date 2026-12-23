@@ -754,6 +754,22 @@ def animatable(photo: Path) -> bool:
         return False
 
 
+def _same_picture(scene: Path, photo: Path) -> bool:
+    """Whether a clip made of `photo` moves `scene`: the same file, or a copy with the same bytes made from the same
+    source (rc89: a new detector writes a photo's blurred copy under a new name, and a clip paid for was bought again
+    although no pixel had changed). A copy made from another file is not the same: its credit would not be."""
+    if scene.resolve() == photo.resolve():
+        return True
+    from .credits import sha256_file
+    from .lineage import made_from, sidecar
+    try:
+        sources = json.loads(sidecar(photo).read_text(encoding="utf-8"))["sources"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return (len(sources) == 1 and bool(digest := sha256_file(photo)) and digest == sha256_file(scene)
+            and made_from(scene, sources[0]["path"]))
+
+
 def _reuse(scenes: List[Path], memo: dict, ok: Optional[List[bool]] = None) -> Tuple[List[Path], List[str]]:
     """Clips in `memo` placed where their own photo still appears, on a beat `ok` allows. A clip whose photo is
     not animatable (a context shot: an earlier run's clip of it) is never placed. A clip for a later beat is
@@ -767,7 +783,7 @@ def _reuse(scenes: List[Path], memo: dict, ok: Optional[List[bool]] = None) -> T
             for i in range(len(scenes)):
                 if ok is not None and not ok[i]:
                     continue
-                if str(scenes[i]) == photo or Path(scenes[i]).resolve() == Path(photo).resolve():
+                if _same_picture(Path(scenes[i]), Path(photo)):
                     scenes[i] = existing_clip
                     placed.append((i, provider))
                     break

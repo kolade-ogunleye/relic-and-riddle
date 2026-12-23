@@ -3,6 +3,10 @@
 Defect (known since rc85's review): `src/privacy.py`'s first detection pass never proposes some faces of a crowd,
 and loses a face when the photo or the face is dark. Both were published unblurred.
 
+**Corrected in fix round 1** (last section but one): the first version of this note said false boxes fell. They fell on
+the builder's photos (187 to 175) and rose on photos the builder had not used (469 to 825, independent review), most of
+it on crowds of statues and on painted miniatures. The tables below give both sets, for the code as it is now.
+
 ## Ground truth
 
 Every photo of the read-only production sample (333: 251 pool photos, 82 beat images; 36 are artwork by their own
@@ -74,19 +78,29 @@ and size, which fits this sample's amber room: skin under a coloured lamp is sat
 `docs/privacy.md`: the face rules, the cache's key and content. Tests: `tests/test_rc89_faces_in_crowds.py` (18) and
 `tests/test_rc89_privacy_cache.py` (6), stand-ins for the model, no real face; 21 of the 24 fail on rc88.
 
-## Result (`measure.py`, both versions run by it on the same photos; `rc88.jsonl`, `rc89.jsonl`)
+## Result
 
-| 297 production-sample photos | rc88 | rc89 |
-|---|---|---|
-| faces blurred, of 386 | 217 | 346 |
-| of the 361 at least 11 px wide | 209 | 328 |
-| faces rc88 blurs that rc89 does not | | 0 |
-| false boxes (statues, carvings, drawings, textures, hands and clothes) | 187 | 175 |
-| heads turned away, printed photos | 33 | 86 |
-| kept in a copy at 80 % brightness, of those found at full | 206 of 217 | 340 of 346 |
-| kept in a copy at 65 % brightness, of those found at full | 197 of 217 | 342 of 346 |
-| kept in a copy at 50 % brightness, of those found at full | 182 of 217 | 341 of 346 |
-| kept in a copy at 35 % brightness, of those found at full | 156 of 217 | 340 of 346 |
+Two sets, both run with each version's own record rules. **Builder's set:** the production sample above. The two photos
+that rc88 skipped as artwork and rc89 checks are in it now (two visitors in the Gol Gumbaz gallery, both blurred), so it
+has 299 photos and 389 faces (one, 8 px wide in front of the library, is missed). **Holdout:** 465 development photos the independent reviewer chose and labelled (344
+faces), and the 1965 photo below. `holdout.json` holds the reviewer's labels.
+
+| | builder's set: rc88 | reviewed tip | now | holdout: rc88 | reviewed tip | now |
+|---|---|---|---|---|---|---|
+| faces blurred | 217 of 389 | 346 | **348** | 172 of 345 | 327 | **325** |
+| rc88 faces lost | | 0 | **0** | | 0 | **0** |
+| false boxes, all photos | 187 | 175 | **170** | 469 | 825 | **679** |
+| false boxes, records naming art (29 and 36 photos) | 29 | 28 | **23** | 96 | 243 | **97** |
+| false boxes, all other photos | 158 | 147 | **147** | 373 | 582 | **582** |
+| boxes on heads turned away, printed photos | 33 | 86 | **86** | 44 | 257 | **256** |
+| faces in the photos naming art | 21 of 50 | 39 | **41** | 26 of 46 | 44 | **42** |
+
+The 209 false boxes more on the holdout's other photos are the open point: 154 of them are on painted miniatures of two
+topics (Gorgan, Greek fire) that have **no source record**, so nothing names them as paintings; the rest are hands,
+clothes and heads in crowds, a map and gilded figures.
+
+In copies of the builder's set at 80, 65, 50 and 35 % brightness, rc89 now keeps 341, 343, 341 and 340 of its 348; rc88 keeps 206, 197, 182 and
+156 of 217.
 
 ### Faces of 11 px or more still missed (33)
 
@@ -149,24 +163,23 @@ and size, which fits this sample's amber room: skin under a coloured lamp is sat
 
 ### Dimmed copies
 
-The table's last four rows. rc89 loses 4 to 6 of its 346 faces in each dimmed copy, ten different faces in all; rc88
-loses 11 to 61 of its 217. Nine of the ten rc88 never found at any brightness, and one is a second label on a man
+On the builder's set. rc89 loses 5 to 8 of its 348 faces in each dimmed copy, 12 different faces in all; rc88
+loses 11 to 61 of its 217. 11 of the 12 rc88 does not blur either, and one is a second label on a man
 whose face has its own box. They sit at a threshold (a score of 0.25, a likeness of 0.55 or 0.90), and rounding to 8
 bits moves them, mostly by about 0.02. So "a dimmed copy loses none" is met for all but these, not in full.
 
 ## Time
 
-CPU time a photo, 24 photos drawn at random from the sample (13.6 MP on average), six OpenCV threads, on a shared
-machine at full load: rc88 8.1 s, rc89 29.4 s (3.6 times). The passes: rc88's own a quarter, the light evened a third,
-the closer looks a quarter to a third, crowds the rest.
+A photo, 24 drawn at random from the sample (13.6 MP on average), six OpenCV threads, other work running on the machine:
+rc88 2.0 s wall and 7.4 s of CPU time, rc89 10.3 s and 31.7 s. The rule for statues adds one more closer look in a photo
+that names art; it does not show in the average.
 
-A production run prepares 23 photos in the middle case and 41 at most (34 runs of the sample; its `image_prep` stage
-takes 101 s in the middle case, 315 s at most). With six logical processors that is an estimated 1.5 to 3 minutes
-more for the middle case and 3 to 5 for the largest, on a run of 30 to 50 minutes, the first time each photo is seen;
-a slower processor stretches it. It was **not** measured on the production host. After that nothing is looked at
-again: rc88 checked every photo without faces on every run, about two thirds of them, and now the `.nofaces` mark
-answers for them (0.2 s for two photos, against 35 s the first time). Memory stays bounded: the new passes work on
-half-size, 640 px and tile-sized pictures.
+The independent review pinned both versions to six logical processors, as many as production has: 23 photos (the
+middle production run; 272 MP) took 50 s at rc88 and 231 s at rc89, so **about 3 minutes more** on a run of 30 to 50
+minutes, and by the same rate about 5.5 minutes for the largest run of the sample (41 photos), the first time each
+photo is seen. It was **not** measured on the production host. A second pass over the same photos takes 0.5 s against
+38 s at rc88: rc88 checked every photo without faces again on every run, and the `.nofaces` mark now answers for them.
+Peak memory on a 108 MP photo is 7.7 GB in both versions.
 
 ## Cached results and booked posts
 
@@ -177,15 +190,46 @@ half-size, 640 px and tile-sized pictures.
   (`test_a_booked_carousel_keeps_the_copy_it_was_approved_with`: the plan's photo check passes after the new detector
   ran). The other side of this: a booked post in which rc88 missed a face still goes out as approved. Only a new
   render blurs it.
-- A Regenerate or a re-render whose opening photo has blurred faces gets a new copy, so an AI motion clip bought for
-  the old copy is not reused (it is matched by the picture's path) and one new clip may be bought. That is right when
-  a face was missed; it also happens when the faces are the same.
+- A Regenerate or a re-render whose opening photo has blurred faces gets a new copy. A paid motion clip made of the old
+  copy is placed on the new one when both have the same bytes and the same source (`motion._same_picture`); when a face
+  was added, the clip shows it unblurred and is bought again, as it should be. Of the 113 sample photos blurred at rc88,
+  the review counted 51 whose boxes are the same.
+
+## Fix round 1 (independent review: merge after fixes)
+
+1. A wide face whose second look could not run was dropped and the photo recorded as having none. It is kept, and the
+   answer is incomplete, so nothing is recorded.
+2. Statues, reliefs and paintings. In a photo whose record (title, description, categories) names one
+   (`ART_LIKE_WORDS`, now with terracotta, warrior and coin, or `ARTWORK_WORDS`), a box of the further passes is
+   judged with its neighbours (`_living_among_art`): with three or more within 20 of its widths, their median colour
+   distance must reach 6; alone, its own must reach 5 and its likeness 0.90. rc88's first pass is not touched, and in a
+   monochrome photo every box is kept, because colour cannot tell. The three worst terracotta photos went from 106, 43
+   and 30 false boxes to 15, 11 and 19; rc88 had 17, 11 and 20. **Visitors beside statues:** 96 labelled faces in the 65 photos that
+   name art; rc88 blurs 47, the reviewed tip 83, now 83: three found in photos it skipped, three lost. Those were never found by rc88 (Colossi of Memnon,
+   likeness 0.66 to 0.96, their colour that of the sand behind them). Four photos still get more false boxes than
+   rc88: in three (Colossi, two terracotta) the added boxes lie on real people, on the back or side of a head, a hand or
+   a shirt; in the Wieliczka hall two are on objects among the visitors, a lit figure and a lamp.
+3. A `.nofaces` mark that cannot be written is logged. A finished copy another process holds open is used; when there
+   is none, the copy just made serves the run under its unfinished name.
+4. A dated photograph whose record only mentions an artwork is checked: the record names it a photo or a camera, its
+   title and description do not open with an artwork, and no category files it among artworks or as PD-Art. Of the 58
+   different pictures skipped before in both photo sets, five are checked now: the 1965 man with some manuscripts
+   (blurred), the Gol Gumbaz gallery (two visitors blurred), a library, a rock-cut chamber and a satellite view (no
+   box). Every manuscript page, engraving and painting is still skipped. A photograph without a year in its record is
+   still skipped.
+5. `src/fb_photo_card.py` draws its card from the blurred copy; the credit and the ledger still name the photo.
+6. Archival portraits stay blurred: the operator decides about an exemption.
+7. Paid motion clips: see above.
+
+Twelve new tests, all failing on b7b50cef.
 
 ## Deviations and open points
 
-- The labels were made by the builder, and the thresholds were chosen on the same photos. The development
-  checkout's photos (QF-50's labels, and the three development photos of `scripts/check_real_small_faces.py`) were
-  not read from this worktree; its three production photos pass. They are the natural holdout for the reviewer.
+- The thresholds of the first version were chosen on the builder's photos; the holdout above tested them. The rule for
+  statues was chosen on both sets, so it has no holdout of its own.
+- **Paintings without a source record** get more boxes than at rc88 (Gorgan 41 to 130, Greek fire 75 to 140). The line
+  and the topic a photo was fetched for are not in its record and were not used.
+- One bronze head in a monochrome photo without a record (`claw_of_archimedes/17`) still gets a box.
 - Not every clear face is found: the two at the bottom edge of the Pantheon photo and the man in the white cap
   (table above). Looking the whole photo over at twice the size finds the first two, at four times the detection time
   and three times the false boxes.
@@ -193,11 +237,6 @@ half-size, 640 px and tile-sized pictures.
   found for a narration line) had no blur at rc88, because their faces were too large for the detector. They are
   blurred now, as the standing rule says (archival photos are blurred like any other), so a picture meant to show who
   someone was shows a blurred face. If named historical people should stay visible, that is a new rule to decide.
-- `is_artwork` skips the whole check when a photo's record contains a word such as "manuscript" or "miniature". Two
-  of the 36 photos it skips here are photographs of buildings (a Gol Gumbaz beat image and the Beinecke Library), and
-  the library one shows a person 8 px wide. A larger visitor in such a photo would not be blurred. Not changed here.
-- `src/fb_photo_card.py` (off by default) draws the original photo and never calls `src/privacy.py`: its visitors
-  would be posted unblurred. To fix before `FB_PHOTO_CARDS` is turned on. Not changed here (another lane's file).
 - Statues, mannequins and posters that look like faces are still blurred (rc85's open point).
 - With `FACE_VERIFY_CLOUD=true` nothing changes but the cache key: the further passes run only on this machine's own
   check. With `FACE_VERIFY_CLOUD_AMBIGUOUS=true` the faces they add in an art-like photo are asked about too, so a

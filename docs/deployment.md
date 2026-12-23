@@ -390,6 +390,13 @@ it can use), which the deployer retries later instead of refusing the tag. In or
 | imports | every module under `src/` and `main.py` | a missing native library (FriBiDi: `src.video_composer` did not import), a setting that stops an import (`FONT_NAME`: named by the code line that refuses it) |
 | tests | the pinned tests of `scripts/release_check_tests.txt` in one serial pytest process, its temporary folder removed afterwards, without the variables the launcher sets for the daemon (`RELIC_ENVIRONMENT`, `RELIC_APP_ROOT`, the deploy and receipt paths), as the suite runs on CI: settings isolation, the real-state guard (junctions, the real database and folders), Windows locks, ACLs and DXGI, the backup, the runtime contract, the release gate | settings, file-system and identity differences |
 
+**pins.** Before the steps the check prints how the installed packages compare with the release's
+`requirements.txt` (`scripts/check_installed.py`, offline, each pin's platform marker respected). It reports and
+never fails: what is installed is the host's state, and a release that changes no requirement installs none, so a
+package that already trailed would refuse every tag, the one that repairs it included. A difference that breaks
+something fails the native, imports or tests step by name. By hand, `python scripts/check_installed.py` exits 1 on a
+difference and names the command: run it in a development environment before relying on a local test result.
+
 **git.** The pinned tests call `git` by name (the tracked-tree guard, `tests/tracked_writes.py`), and neither
 `LAB\rr-deploy$` nor `LAB\rr-pipeline$` has one on PATH: the deployer calls its own by full path, and v1.0.0-rc84
 was refused for it (20 Dec 2026: 2 failed). The check finds git itself, in this order: `git` on PATH; the

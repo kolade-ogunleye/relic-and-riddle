@@ -1433,22 +1433,54 @@ _PART_WORDS = frozenset({
     "pillar", "platform", "pool", "portal", "porch", "relief", "room", "sanctuary", "sanctum", "sarcophagus", "shaft",
     "shrine", "spire", "stair", "staircase", "stairway", "statue", "storey", "stupa", "temple", "terrace", "throne",
     "tomb", "tower", "tunnel", "vault", "wall", "well", "window", "wing"})
+# Part words that name one kind of space or piece: a topic whose own title says one ("the Amber Room") says them all
+# of itself ("the chamber" there is the room)
+_PART_KINDS = (frozenset({"room", "chamber", "hall"}), frozenset({"temple", "shrine", "sanctuary", "sanctum"}),
+               frozenset({"tomb", "crypt", "sarcophagus"}), frozenset({"tunnel", "passage", "passageway", "corridor"}),
+               frozenset({"tower", "spire", "minaret"}), frozenset({"gate", "gateway", "portal", "door", "doorway",
+                                                                   "entrance"}),
+               frozenset({"stair", "staircase", "stairway"}), frozenset({"cave", "grotto"}),
+               frozenset({"column", "pillar", "colonnade"}), frozenset({"fresco", "mural"}),
+               frozenset({"relief", "frieze"}), frozenset({"bath", "pool", "basin", "cistern"}))
+# A definite name that is no part of a site even as "X of Y": an event, a body of water or land, a realm, an
+# institution or a person's title ("the Battle of Actium", "the Bay of Naples", "the Ministry of Culture")
+_NOT_A_PART_HEAD = frozenset({
+    "battle", "war", "siege", "sack", "fall", "treaty", "council", "revolution", "age", "era", "dynasty", "bay",
+    "gulf", "sea", "ocean", "lake", "river", "strait", "cape", "isle", "island", "valley", "mount", "kingdom",
+    "empire", "republic", "province", "state", "city", "county", "duchy", "order", "ministry", "museum",
+    "university", "institute", "department", "society", "academy", "king", "queen", "emperor", "duke", "prince",
+    "princess", "pope", "bishop", "saint", "people", "army", "navy"})
 # A part named by name: "the Holy of Holies", "the Hall of Mirrors", or a name in quotation marks
 _DEFINITE_NAME = re.compile(r"\b[Tt]he\s+((?:[A-Z][\w'’-]*)"
                             r"(?:\s+(?:of|the|de|di|del|du|des|la|le|el|al)?\s*[A-Z][\w'’-]*)*)")
 _QUOTED_NAME = re.compile(r"[“\"]([^”\"]{2,60})[”\"]")
 
 
-def _line_names_a_part(line: str, subject: str) -> bool:
+def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     """Whether a line names a part of the site or object beyond the topic's own name (rc88 review R5, keeping the
-    2026-12-18 ruling): a part word (_PART_WORDS: "its innermost shrine", "the upper gallery") or a part by name ("the
-    Holy of Holies", a quoted name). A line about the topic as a whole ("Yet the room remains lost." for the Amber
-    Room, whose own name says the room) names none."""
-    own = _words(subject)
-    if any(w in _PART_WORDS and not any(_same_word(w, o) for o in own) for w in _words(line)):
+    2026-12-18 ruling): a part word (_PART_WORDS: "its innermost shrine", "the upper gallery"), or a part by name: a
+    quoted name, or "the <Name>" that holds a part word ("the Hall of Mirrors") or is an "X of Y" name ("the Holy of
+    Holies"; never one headed by an event, a sea, a realm or an institution: _NOT_A_PART_HEAD). Never the topic's own
+    title words, nor the part words of its own kind (_PART_KINDS: "the chamber" of the Amber Room), nor its places
+    (`places`: city, region, country). "the Second World War", "the Red Army", "the British Museum" name no part; a line
+    about the topic as a whole ("Yet the room remains lost.") names none."""
+    own = _words(subject) | _words(places)
+    kin = set().union(*(group for group in _PART_KINDS if any(_same_word(x, o) for x in group for o in own)))
+
+    def mine(w: str) -> bool:
+        return w in kin or any(_same_word(w, o) for o in own)
+    if any(w in _PART_WORDS and not mine(w) for w in _words(line)):
         return True
-    for m in [*_DEFINITE_NAME.finditer(line or ""), *_QUOTED_NAME.finditer(line or "")]:
-        if any(not any(_same_word(w, o) for o in own) for w in _words(m.group(1))):
+    for m in _QUOTED_NAME.finditer(line or ""):
+        if any(not mine(w) for w in _words(m.group(1))):
+            return True
+    for m in _DEFINITE_NAME.finditer(line or ""):
+        name = m.group(1)
+        words = [w for w in _words(name) if not mine(w)]
+        if not words:
+            continue
+        head = re.sub(r"(?:['’]s|s)$", "", name.split()[0].lower())
+        if any(w in _PART_WORDS for w in words) or (" of " in name and head not in _NOT_A_PART_HEAD):
             return True
     return False
 
@@ -1539,7 +1571,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
     allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
-    if not kind and not _line_names_a_part(line, subject) and not _set_names_line(
+    if not kind and not _line_names_a_part(line, subject, places) and not _set_names_line(
             line, subject, [*out, *pool, *(reserve or [])]):
         allowed.add("interior")
     words = subject_words(line)
@@ -1570,7 +1602,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             refused(entry, "text")
             continue
         if view not in allowed:
-            refused(entry, "inside" if view == "interior" and _line_names_a_part(line, subject) else
+            refused(entry, "inside" if view == "interior" and _line_names_a_part(line, subject, places) else
                     "names" if view == "interior" else view if view in STAND_IN_REFUSALS else "unknown")
             continue
         if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \

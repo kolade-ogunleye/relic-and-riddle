@@ -201,9 +201,45 @@ def test_a_line_about_the_topic_as_a_whole_may_take_the_inside_view(tmp_path, mo
     ("Pilgrims called it “the Womb”.", SUBJECT, True), ("Its upper gallery collapsed.", SUBJECT, True),
     ("Yet the room remains lost.", AMBER, False), ("The Amber Room was looted.", AMBER, False),
     (SOLDIERS, AMBER, False), (BOMBING, AMBER, False),
+    # re-review fix 3: a definite name is a part only with a part word, as "X of Y", or quoted
+    ("Its fate after the Second World War is unknown.", AMBER, False),
+    ("The Red Army reached Konigsberg in April 1945.", AMBER, False),
+    ("It was shipped across the Black Sea.", AMBER, False), ("A panel went to the British Museum.", SUBJECT, True),
+    ("It went to the British Museum.", SUBJECT, False), ("It sat near the Bay of Naples.", SUBJECT, False),
+    ("The Battle of Actium ended it.", SUBJECT, False), ("Visitors walked the Hall of Mirrors.", SUBJECT, True),
+    ("The Upper Gallery collapsed.", SUBJECT, True),
+    # the topic's own kind: the Amber Room's "chamber" is the room
+    ("By one estimate, soldiers dismantled the chamber within 36 hours under expert supervision.", AMBER, False),
+    ("By one estimate, soldiers dismantled the chamber within 36 hours under expert supervision.", SUBJECT, True),
 ])
 def test_what_names_a_part_of_the_site(line, subject, names):
     assert scene_planner._line_names_a_part(line, subject) is names
+
+
+def test_the_topics_places_are_no_part_of_it():
+    assert not scene_planner._line_names_a_part("It lay in the Catherine Palace of Tsarskoye Selo.", AMBER,
+                                                "Pushkin Tsarskoye Selo Catherine Palace Russia")
+    assert scene_planner._line_names_a_part("It lay in the Catherine Palace of Tsarskoye Selo.", AMBER)
+
+
+@pytest.mark.parametrize("line", ["Its fate after the Second World War is unknown.",
+                                  "The Red Army reached Konigsberg in April 1945."])
+def test_an_event_or_an_army_named_by_the_line_leaves_the_room_its_stand_in(tmp_path, monkeypatch, line):
+    """Re-review fix 3: with the Amber set (only inside views and details left), these lines name no part of the
+    site, so an unused inside view of the room stands in and the gate passes."""
+    from src import beat_images
+
+    def look(path, query, size=512, ask=None):
+        ok = line not in str(query) and BOMBING not in str(query)
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM])
+    beats = amber_beats(NAMED_SUBJECT)
+    beats[SOLDIERS_AT] = {**beats[SOLDIERS_AT], "text": line}
+    scenes = list(pool[:8]) + [tmp_path / "run" / "graphic_numbers.mp4"]
+    out, fit = scene_planner.fit_to_lines(beats, scenes, pool, AMBER, durations=SECONDS, work_dir=tmp_path / "run")
+    assert [r["beat"] for r in fit["stand_in"]] == [4, 7] and out[SOLDIERS_AT] in pool[8:]
+    assert scene_planner.reel_photo_coverage(out, SECONDS)["ok"]
 
 
 def test_an_exterior_view_still_comes_before_an_inside_one(tmp_path):

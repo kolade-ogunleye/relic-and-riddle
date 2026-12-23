@@ -1,16 +1,18 @@
 """rc88 B: a held shot the Reel gate refuses where unused photos of the topic were left (production, Amber Room
-re-render 2026-12-22; Hal Saflieni 2026-12-18 and Borobudur 2026-12-20 the same class).
+re-render 2026-12-22; Hal Saflieni and Borobudur the same class).
 
 The Amber Room set: 18 on-topic photos, every one an inside view or a detail of the room. Beats 4 and 7 said lines
 no photo shows ("soldiers ... dismantled the entire", "Royal Air Force bombing in August 1944 struck."); a declared
 stand-in for a named subject was an exterior view or a plan only, so none existed: the previous shot was held (10.2 s
 and 9.0 s, two repeats) and the plan gate stopped the run. Now an inside view of the topic's own stands in after
-every exterior view and plan when no record of the set names what the line names; a line that names a feature the
-records name (the Holy of Holies) keeps the 2026-12-18 rule. Where the hold stays, the run's failure says why: the
-set is too thin, or none of the photos left may stand in.
+every exterior view and plan when the line names no part of the site (no part word, no part by name) and no record
+of the set names what the line names; a line that names one (the Holy of Holies) keeps the 2026-12-18 rule. Where the
+hold stays, the run's failure says why: the set is too thin, or what each photo left is (a detail, an inside view for
+a line naming a part, ...).
 
 Records are shaped from production's (archive title, the photo review's reason; no shot class)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -138,8 +140,70 @@ def test_a_line_naming_a_feature_the_set_records_keeps_the_ruling_and_says_why(t
     assert row["hold_refused"] == "no_stand_in"
     gate = scene_planner.reel_photo_coverage(out, [4.5] * 9)
     assert not gate["ok"]
-    assert "Unused photos of the topic are left, but none may stand in for “Sunlight during" in \
+    assert ("Unused photos of the topic are left, but none may stand in for “Sunlight during the winter solstice "
+            "illuminated the facade…”: 2 show text, 1 is a detail or close-up, 1 could be taken for what the line "
+            "names, 1 is an inside view, and the line names a part of the site. Add distinct") in \
         scene_planner.coverage_refusal(gate, fit, {"short": False})
+    assert sum(row["stand_in_refusals"].values()) == row["unused_own"] == 5
+
+
+def test_the_message_says_only_details_were_left_when_that_is_why(tmp_path, monkeypatch):
+    """Review R4: the plan shows every inside view of the room; the ten photos left are details, never a stand-in.
+    The message says so, not that they could be taken for what the line names."""
+    unmatched(monkeypatch)
+    pool, out, seconds, fit, held = plan(tmp_path, ROOM, lambda pool: [pool[i] for i in (0, 8, 9, 1, 10, 2, 3, 4)],
+                                         NAMED_SUBJECT)
+    gate = scene_planner.reel_photo_coverage(out, seconds)
+    assert not gate["ok"] and not fit.get("stand_in")
+    rows = [u for u in fit["unshown"] if u.get("hold_refused")]
+    assert [u["hold_refused"] for u in rows] == ["no_stand_in", "no_stand_in"]
+    assert all(set(u["stand_in_refusals"]) == {"detail"} for u in rows)
+    message = scene_planner.coverage_refusal(gate, fit, held)
+    assert re.search(r"none may stand in for “By one estimate, soldiers[^”]*”: (\d+) are details or close-ups; nor "
+                     r"for “Royal Air Force bombing in August 1944 struck\.”: (\d+) are details or close-ups\. Add",
+                     message)
+    assert [u["stand_in_refusals"]["detail"] for u in rows] == [u["unused_own"] for u in rows]
+    assert "could be taken" not in message
+
+
+HAL_NO_RECORDS = [(t.replace("The Holy of Holies", "Lower Hall"), r.replace("Holy of Holies", "lower hall"), *rest)
+                  for t, r, *rest in HYPOGEUM[:9]] + [
+    ("Hal Saflieni Hypogeum interior.jpg", "Interior view of the rock-cut halls of the hypogeum.", "yes", True)]
+SHRINE = "Archaeologists named its innermost shrine the Holy of Holies."
+
+
+@pytest.mark.parametrize("line", [SHRINE, "Pilgrims called its innermost part “the Womb”.",
+                                  "The Holy of Holies lies deeper still."])
+def test_a_line_naming_a_part_never_gets_an_inside_view_even_if_no_record_names_it(tmp_path, monkeypatch, line):
+    """Review R5 (the reviewer's probe): no record of the set names the Holy of Holies, one generic inside view is
+    left, no exterior or plan. The line names a part of the site, so no inside view stands in (2026-12-18 ruling)."""
+    pool = make_set(tmp_path / "topic", HAL_NO_RECORDS)
+    looks(monkeypatch, line, set())
+    out, fit = scene_planner.fit_to_lines(beats_for(line, NAMED_SUBJECT), list(pool[:9]), pool, SUBJECT,
+                                          work_dir=tmp_path / "run")
+    assert not fit.get("stand_in") and out[6] != pool[9]
+    [row] = [u for u in fit["unshown"] if u.get("hold_refused")]
+    assert row["stand_in_refusals"].get("inside") == 1
+
+
+def test_a_line_about_the_topic_as_a_whole_may_take_the_inside_view(tmp_path, monkeypatch):
+    """The lander's ruling: a line about the whole ("Yet the room remains lost.") may take an inside view."""
+    line = "Its builders left no written record."
+    pool = make_set(tmp_path / "topic", HAL_NO_RECORDS)
+    looks(monkeypatch, line, set())
+    out, fit = scene_planner.fit_to_lines(beats_for(line, NAMED_SUBJECT), list(pool[:9]), pool, SUBJECT,
+                                          work_dir=tmp_path / "run")
+    assert [r["to"] for r in fit["stand_in"]] == [pool[9].name] and out[6] == pool[9]
+
+
+@pytest.mark.parametrize("line, subject, names", [
+    (SHRINE, SUBJECT, True), ("The Holy of Holies lies deeper still.", SUBJECT, True),
+    ("Pilgrims called it “the Womb”.", SUBJECT, True), ("Its upper gallery collapsed.", SUBJECT, True),
+    ("Yet the room remains lost.", AMBER, False), ("The Amber Room was looted.", AMBER, False),
+    (SOLDIERS, AMBER, False), (BOMBING, AMBER, False),
+])
+def test_what_names_a_part_of_the_site(line, subject, names):
+    assert scene_planner._line_names_a_part(line, subject) is names
 
 
 def test_an_exterior_view_still_comes_before_an_inside_one(tmp_path):

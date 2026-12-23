@@ -189,3 +189,34 @@ shorten, so the one narrow edit is better aimed (its success needs a model run t
   real answer was not in any data this lane may read.
 - Integration (reviewer): trace_check conflicts with the docadapt and planner lanes; copy_check_note reads the raw
   published surfaces and needs no move into docadapt's trace_act (check_act no longer reads the copy checks).
+
+## Review round 2 (polish)
+
+Four small items from the round-1 re-review (MERGE, findings N1 to N4):
+
+1. The copy-check note quotes the first three findings and counts the rest ("; and N more"). Test: 13 unsupported
+   findings give a note quoting 3 with "and 10 more"; the legacy review card keeps its narration whole (no
+   "[shortened:") and stays within 4,400 displayed units, which the reviewer measured an uncapped 12-finding note at.
+2. A disagreement names each fact by its own first words (cut at a word end with "…", or "the fact sheet" when a fact
+   has no text), never by an id the operator does not see ("fact F2").
+3. Link stripping: "Visit www.x.com/help. Retry." becomes "Retry." (a sentence that was only its link leaves no stray
+   point); "Media failed. See https://a.b/c. Try later." becomes "Media failed. Try later.".
+4. Where the bot says the daily limit's reset in operator time, Upload-Post's own reset/UTC sentence is left out of
+   its quoted words (check card, post/repost/recheck replies and notices, approval notice, review stamp), so the reset
+   is said once. The stored upload_post_said keeps Upload-Post's words whole.
+
+Tests: the rc88 files plus every test file that uses the touched functions, 55 files, `-n 4 --dist loadfile`: 1850
+passed, 0 failed locally and 1850 passed, 0 failed with TZ=UTC0 (one known DeprecationWarning, '\e', as in round 1).
+Lint ratchet OK.
+
+Test-run note: under the default xdist distribution the run stalled on
+test_qf81_lazy_carousels.py::test_a_carousel_drawn_at_its_slot_by_the_real_renderer_never_shows_an_ai_made_photo
+(its worker grew to about 12 GB). The test passes alone in about 100 s, and after test_covers, test_qf126 and
+test_qf152 in one process on this lane (95 passed). The same sequence on the clean base gives 1 failed, 94 passed: an
+order problem that predates this lane, not caused by it. With `--dist loadfile` the run completes.
+
+Open risks (round 2):
+
+- without_reset drops any sentence of Upload-Post's words that says "reset(s)", "UTC" or "Pacific Time", only when
+  the bot shows its own reset line; if every sentence matches, the words are kept whole.
+- A fact is named by its first 48 characters at a word end, so a long fact reads shortened with "…".

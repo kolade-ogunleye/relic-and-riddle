@@ -3446,7 +3446,9 @@ class PipelineCoordinator:
                     self._short_confirmed(run_id, out)
                 elif out["status"] == "failed":
                     _notice(self, f"❌ <b>YouTube Short failed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                                  f"{html.escape(_plain_reason(out.get('error')))}. The Reel is unaffected.",
+                                  f"Upload-Post says it failed: "
+                                  f"{html.escape(_plain_reason(out.get('reason') or out.get('error')).rstrip('.'))}."
+                                  f"{html.escape(_short_limit(out))} The Reel is unaffected.",
                             section="needs", run=run_id, key=f"short:{run_id}", replace=True,
                             actions=self._short_actions(run_id))
             except Exception as e:  # noqa: BLE001 - one run's fault never stops the others' check

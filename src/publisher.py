@@ -569,8 +569,11 @@ class UploadPostPublisher:
             return None
         try:
             return self._summarize(body.get("results") or [], body)
-        except PublishFailed as e:
-            raise PublishFailed(f"Upload-Post reports the upload {body.get('status')}: {_status_reason(body)}") from e
+        except PublishFailed as e:   # its words and a daily limit's reset kept (review round 1, R1)
+            again = PublishFailed(f"Upload-Post says the upload failed: {_status_reason(body)}")
+            again.said = getattr(e, "said", None) or _status_reason(body)  # type: ignore[attr-defined]
+            again.retry_after = getattr(e, "retry_after", None) or daily_limit_until(body)  # type: ignore[attr-defined]
+            raise again from e
         except (KeyError, TypeError, AttributeError, ValueError) as e:   # a malformed answer is no answer
             log.warning("Upload-Post status re-check of %s: its answer could not be read (%r)", request_id, e)
             return None
@@ -710,19 +713,24 @@ def _results(body: Any) -> list[dict[str, Any]]:
     return [r for r in results if isinstance(r, dict)] if isinstance(results, list) else []
 
 
-_ADDRESS = re.compile(r"(?:https?://|www\.)[^\s)\]>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_ADDRESS = re.compile(r"(?:https?://|www\.)[^\s)\]>]*[^\s)\]>.,;:!?]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# What a removed link or address leaves: "(see )", "; see .", "()"
+_LEFT_OVER = re.compile(r"\s*\((?:\s*(?:see|at|visit|via|from|to)\b)?\W*\)|[;,]?\s*\b(?:see|visit|via)\s*(?=[.;,)]|$)|"
+                        r"\s+(?=[.,;:])", re.IGNORECASE)
 
 
 def platform_words(record: Any) -> str:
-    """A record's own reason (its error_message, message, error or detail) as one plain sentence: its first, with
-    no link or e-mail address (the account's is in the same record), at most 300 characters."""
+    """A record's own reason (its error_message, message, error or detail) in plain words: its first two sentences
+    (the cause is often the second: "Media upload failed. The aspect ratio is not supported."), with no link or
+    e-mail address (the account's is in the same record), at most 300 characters."""
+    from .telegram_pages import SENTENCE_END
     if not isinstance(record, dict):
         return ""
     text = next((str(record[k]) for k in ("error_message", "message", "error", "detail")
                  if isinstance(record.get(k), str) and record[k].strip()), "")
-    text = " ".join(re.sub(r"\s*\(\W*\)|\s+(?=[.,;:])", "", _ADDRESS.sub("", text)).split())
-    end = re.search(r"(?<=[.!?])\s+(?=[A-Z])", text)
-    return (text[:end.start()] if end else text).strip()[:300]
+    text = " ".join(_LEFT_OVER.sub("", _ADDRESS.sub("", text)).split())
+    ends = [m.end() for m in SENTENCE_END.finditer(text + " ")]
+    return (text[:ends[1]] if len(ends) > 2 else text).strip()[:300]
 
 
 def upload_post_said(body: Any) -> str:
@@ -746,8 +754,9 @@ DAILY_LIMIT_CODE = "youtube_project_daily_upload"   # Upload-Post's Google Cloud
 
 def daily_limit_until(body: Any, now: float | None = None) -> float | None:
     """When a YouTube refusal for the daily upload limit of Upload-Post's project ends (rc88, production 22 Dec: a
-    retry before then fails again): the UTC time its error_message names, else the next midnight Pacific Time, the
-    reset it documents. None for any other answer."""
+    retry before then fails again): the UTC time its error_message names, else the first midnight Pacific Time after
+    the refusal (its upload_timestamp when the answer carries one, else `now`), the reset it documents. None for any
+    other answer."""
     from datetime import time as clock
     from datetime import timedelta
     from zoneinfo import ZoneInfo
@@ -758,9 +767,21 @@ def daily_limit_until(body: Any, now: float | None = None) -> float | None:
         if named:
             return datetime.fromisoformat(f"{named[1]}T{named[2]}+00:00").timestamp()
         pacific = ZoneInfo("America/Los_Angeles")
-        today = datetime.fromtimestamp(time.time() if now is None else now, pacific).date()
+        refused = _when(r.get("upload_timestamp") or (body.get("upload_timestamp") if isinstance(body, dict) else None))
+        today = datetime.fromtimestamp(refused or (time.time() if now is None else now), pacific).date()
         return datetime.combine(today + timedelta(days=1), clock(0), tzinfo=pacific).timestamp()
     return None
+
+
+def _when(value: Any) -> float | None:
+    """Epoch seconds of a stored time (epoch seconds, or ISO text; naive is UTC), or None when it cannot be read."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) / (1000 if value > 1e12 else 1)
+    try:
+        at = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 
 
 def short_retry_after(payloads: list[dict[str, Any]], now: float | None = None) -> float | None:
@@ -1631,7 +1652,8 @@ class MetaPublisher:
             self.db.record_publication(row["topic_id"], run_id, SHORT_CHANNEL, "failed",
                                        {"error": str(e), "request_id": request_id, "confirmed_by": RECHECK_BY,
                                         **_refusal(e)})
-            return {"status": "failed", "error": str(e)}
+            return {"status": "failed", "error": str(e), "reason": getattr(e, "said", None),
+                    "retry_after": getattr(e, "retry_after", None)}
         except PublishUnknown as e:   # a partial answer (one platform: not expected): left for the operator
             return {"status": "unknown", "error": str(e)}
         if res is None:

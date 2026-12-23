@@ -884,3 +884,48 @@ def test_an_unreadable_hold_database_is_no_hold_said_once(ap, monkeypatch, caplo
     with caplog.at_level("WARNING", logger="src.asset_pipeline"):
         assert [ap._stored_hold() for _ in range(5)] == [None] * 5
     assert len([r for r in caplog.records if "could not be read" in r.getMessage()]) == 1
+
+
+# ---------------------------------------------------------------------------------------------- fix round 4
+
+
+def _held_fetch(ap, monkeypatch, state, add):
+    """The fetch subprocess meets Wikimedia's hold (exit 76, a 10-minute hold line), adding `add` photos first."""
+    runs = []
+    until = (datetime.now(UTC) + timedelta(seconds=600)).isoformat()
+
+    def run(cmd, **k):
+        runs.append(cmd)
+        state["images"] = state["images"] + [_photo(100 + i) for i in range(add)]
+        return SimpleNamespace(returncode=ap_commons().RATE_LIMITED_EXIT,
+                               stdout=f"{ap_commons().HOLD_UNTIL_LINE}{until}\n", stderr="")
+    monkeypatch.setattr(ap.subprocess, "run", run)
+    return runs
+
+
+@pytest.mark.parametrize("documentary", [False, True])
+def test_a_fetch_cut_by_a_hold_that_added_nothing_is_not_an_empty_search(documentary, ap, monkeypatch):
+    """Fix round 4 (R3-1): a 10-minute hold met at 03:00 must not make the 07:00 run skip the pool for 21 h. The last
+    record stands as it was, and the call does not ask again under the hold."""
+    before = (datetime.now(UTC) - timedelta(days=10)).isoformat()
+    state = {"reviewed": True, "images": [_photo(i) for i in range(3)], "pool_fetched_at": before,
+             "pool_fetch_added": 4}
+    _doc_pool(ap, monkeypatch, state)
+    runs = _held_fetch(ap, monkeypatch, state, 0)
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=documentary)
+    assert len(runs) == 1
+    assert state["pool_fetched_at"] == before and state["pool_fetch_added"] == 4
+    assert not ap.searched_empty_recently(state) and "pool_doc_fetched_at" not in state
+    assert ap.rate_limit_hold() is not None
+
+
+@pytest.mark.parametrize("documentary", [False, True])
+def test_a_fetch_cut_by_a_hold_that_added_photos_stays_recorded(documentary, ap, monkeypatch):
+    state = {"reviewed": True, "images": [_photo(i) for i in range(3)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    _doc_pool(ap, monkeypatch, state)
+    runs = _held_fetch(ap, monkeypatch, state, 2)
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=documentary)
+    assert len(runs) == 1 and state["pool_fetch_added"] == 2
+    assert datetime.now(UTC) - datetime.fromisoformat(state["pool_fetched_at"]) < timedelta(minutes=5)
+    assert "pool_doc_fetched_at" not in state   # cut by the hold: the documentary's period is not recorded

@@ -174,6 +174,7 @@ def _reported_hold(out: str) -> datetime | None:
 
 
 _downloads_made = 0   # the pictures the last _fetch's search downloaded (its commons.DOWNLOADS_LINE), for the cap
+_fetch_rate_limited = False   # the last _fetch ended with RATE_LIMITED_EXIT
 
 
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary: bool = False,
@@ -182,9 +183,9 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     host stopped an earlier search with HTTP 429 (rate_limit_hold); a completed short search, a held topic, a failed
     request and a timeout count as made. `documentary`: the documentary's nightly intake (the fetch script's
     --documentary: no Europeana without a project key); `max_downloads` caps the pictures it downloads."""
-    global _held_until, _downloads_made
+    global _held_until, _downloads_made, _fetch_rate_limited
     from .commons import DOWNLOADS_LINE, RATE_LIMIT_HOLD, RATE_LIMITED_EXIT
-    _downloads_made = 0
+    _downloads_made, _fetch_rate_limited = 0, False
     if held := rate_limit_hold():
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
                  held.strftime("%H:%M"))
@@ -222,6 +223,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
         log.warning("Fetching photos for %s ended with exit %s%s. Its last output:\n%s%s", tid, done.returncode,
                     meaning, tail or "(none)", f"\nstderr: {err[-300:]}" if err else "")
     if done.returncode == RATE_LIMITED_EXIT:
+        _fetch_rate_limited = True   # cut by a hold: a search that added nothing is not an empty search (round 4)
         _store_hold(_reported_hold(out) or datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD))
     return done.returncode != POOL_BUSY_EXIT
 
@@ -569,16 +571,22 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
                 doc_left -= _downloads_made
-                doc_made = doc_made or fetched
-            if fetched:   # only a search that was not made (the pool was busy) is left unrecorded
+            recorded = False
+            if fetched:   # a search not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
                     credits = _load_pool(folder)
                     added = {image.get("source_sha256") or image.get("file") for image in credits.get("images", [])} - before
-                    credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
-                    credits["pool_fetch_added"] = len(added)
-                    save_credits(folder, credits)
+                    # cut by a Wikimedia hold with nothing added: not an empty search (searched_empty_recently would
+                    # hold the pool for PHOTO_POOL_RETRY_HOURS after a 10-minute hold); the last record stands
+                    if added or not _fetch_rate_limited:
+                        credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
+                        credits["pool_fetch_added"] = len(added)
+                        save_credits(folder, credits)
+                        recorded = True
             else:
                 credits = _load_pool(folder)
+            if doc_gap:
+                doc_made = doc_made or recorded
         # Only photos without a verdict are sent (image_review.review_pool): a pass that added none asks no model.
         summary = review_pool(topic, folder)
         log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],

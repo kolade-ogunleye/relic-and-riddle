@@ -162,6 +162,12 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
   the same relevance and card checks. Multiply by the writer model's current list price; on the free tier it is quota,
   not money. Nothing here enables it.
 
+## Review fix round 4 (round 3 check of a8813a13: MERGE-AFTER-FIXES; R3-1)
+
+| Item | Change | Test |
+|---|---|---|
+| R3-1 a fetch cut by a hold is not an empty search | `_fetch` notes an exit 76 (`_fetch_rate_limited`). `_ensure_pool` then records the search (`pool_fetched_at`, `pool_fetch_added`) only if it added photos. A 76 that added nothing leaves the last record as it was, so `searched_empty_recently` does not hold the pool for `PHOTO_POOL_RETRY_HOURS` after a 10-minute hold, and it does not count as the documentary's made search. The stored hold then ends the call's passes (`rate_limit_hold`), so the held host is not asked again in that call. Reel and documentary alike; the Reel's command line is unchanged. | `test_a_fetch_cut_by_a_hold_that_added_nothing_is_not_an_empty_search[False/True]` (one run, the earlier `pool_fetched_at` and `pool_fetch_added` 4 unchanged, not empty-recently, not stamped, the hold kept): fails on a8813a13; `test_a_fetch_cut_by_a_hold_that_added_photos_stays_recorded[False/True]` (2 added: recorded now, not stamped): passes on both, as it should |
+
 ## Review fix round 3 (re-review of 257f29d1: MERGE-AFTER-FIXES; R2-1 and the lander's items 2-5)
 
 Each row: the change, and its test in `tests/test_rc88_docadapt.py`. On 257f29d1 these fail: 9 failed (the existing
@@ -171,7 +177,7 @@ full-disk test only by the derived floor's figure, 7.7 GB not 8 GB), 35 passed. 
 | Item | Change | Test |
 |---|---|---|
 | 1 (R2-1) stamp only after a made search | `_ensure_pool` keeps `doc_made`, set when a documentary `_fetch` returns a made search. `pool_doc_fetched_at` is written only with it, both where the target is met and where the passes end on their own: a busy pool (`POOL_BUSY_EXIT`) or a pass skipped by `searched_empty_recently` is no search. | The reviewer's two probes: `test_a_busy_pool_is_not_recorded_as_a_documentary_search`, `test_a_pass_that_makes_no_search_is_not_recorded_as_a_documentary_search`; the guard above |
-| 2 a hold from another process stops the fetch script as rate limited | `commons.wikimedia_held()` (this process's held Wikimedia hosts, plus the shared hold another process met) and `commons.wikimedia_hold_ends()` (the later end of both). The fetch script's topic stop and its exit-76 check use them. A `RateLimited` raised under that hold is "stopped", not "Commons request failed", and the topic is not counted as short. The script prints the rate-limit wording and `HOLD_UNTIL_LINE`, and exits 76, so `_fetch` records no search: no empty Reel search, and no documentary stamp. | `test_a_shared_hold_stops_the_fetch_script_as_rate_limited[Reel/documentary]` (the hold already in force: no topic searched); `test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed[Reel/documentary]` (the reviewer's race: the hold lands during topic a; before, exit 2 and "Commons request failed" for a and b) |
+| 2 a hold from another process stops the fetch script as rate limited | `commons.wikimedia_held()` (this process's held Wikimedia hosts, plus the shared hold another process met) and `commons.wikimedia_hold_ends()` (the later end of both). The fetch script's topic stop and its exit-76 check use them. A `RateLimited` raised under that hold is "stopped", not "Commons request failed", and the topic is not counted as short. The script prints the rate-limit wording and `HOLD_UNTIL_LINE`, and exits 76. The hold is kept and the documentary is not stamped; in round 3, `_fetch` still counted a 76 as a made search, so a 76 that added nothing was recorded as an empty search (R3-1, fixed in round 4). | `test_a_shared_hold_stops_the_fetch_script_as_rate_limited[Reel/documentary]` (the hold already in force: no topic searched); `test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed[Reel/documentary]` (the reviewer's race: the hold lands during topic a; before, exit 2 and "Commons request failed" for a and b) |
 | 3 headroom from the caps | `documentary_space_headroom_gb()` = (`DOC_DOWNLOADS_PER_NIGHT` x `COMMONS_DOWNLOAD_MAX_MB` + `FILM_PENDING_MAX_MB` + `ARCHIVE_FILM_MAX_MB`) / 1024. That is 2.69 GiB at the defaults (40 x 50 + 500 + 250 MB), so the floor is 7.7 GB. `DOC_SPACE_HEADROOM_GB` is gone. | `test_the_disk_headroom_follows_the_caps` (defaults; then 20 x 100 MB and a 1000 MB film: 3.42 GiB, so 8.0 GB free is short); `..._full_disk_skips_the_documentary_intake` (7.6 short, 7.8 not) |
 | 4 hold read | `_stored_hold` reads the setting over a read-only sqlite connection (`mode=ro`), with `HOLD_READ_TIMEOUT` 1 s, not the 30 s busy timeout. A missing database is no hold. An unreadable or locked one is no hold, warned once per process. Writes still go through `PipelineDatabase`. | `test_an_unreadable_hold_database_is_no_hold_said_once` (5 reads, 1 warning); the round-2 hold tests (a stored hold is still read by a fresh process) |
 | 5 wording | `docs/documentary-rebuild.md` names the processes that share the hold: those started through `main.py` (the daemon, its Telegram Fetch, every run) and the photo fetch script. It also names the operator's one-off scripts that keep only their own in-process hold. The test wording on `EUROPEANA_KEY_KIND` is corrected. | - |
@@ -231,6 +237,9 @@ B and F (documented, no code):
   `src/script_engine.py` (cherry-picked fixes).
 
 ## Tests
+
+Fix round 4 (-n 3, local, no time limit): the lane's tests and every test file importing asset_pipeline, 20 files:
+775 passed. Lint check OK (7774 known); pyright 0 errors.
 
 Fix round 3 (-n 4; the machine shared with other lanes' runs):
 

@@ -10100,12 +10100,13 @@ def _print_health(res: Dict[str, Any]):
 
 
 def main(argv=None) -> int:
-    from src.asset_pipeline import register_holds
+    from src.asset_pipeline import clean_stored_hold, register_holds
     register_holds()   # rc88: a Wikimedia 429 met in this process is held by every process (the daemon, a run)
     if (config.BASE_DIR / ".restore-isolated").exists():
         print("This is an isolated recovery copy. Runtime commands are disabled until recovery review is complete.")
         return 2
     setup_logging()
+    clean_stored_hold()   # rc89: one stored over the cap by an earlier release
     parser = argparse.ArgumentParser(description="Relic & Riddle: Reels research, production & publishing pipeline")
     sub = parser.add_subparsers(dest="command")
 

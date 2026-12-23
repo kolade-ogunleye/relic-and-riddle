@@ -24,8 +24,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
-import requests
-
 from . import commons, config, url_guard
 from .encoding import BT709_FLAGS, X264_THREADS, to_bt709
 
@@ -89,7 +87,8 @@ def download(url: str, provider: str, dest: Path, extra_headers: Optional[dict] 
         raise ValueError(f"refusing to download from {parsed.scheme}://{parsed.hostname}")
     headers = commons.headers_for(url)   # the contact only for a Wikimedia host
     headers = {**headers, **(extra_headers or {})}
-    with requests.get(url, stream=True, timeout=(15, 120), headers=headers, allow_redirects=False) as resp:
+    # a Wikimedia host only through the shared 429 hold (rc89: commons.get)
+    with commons.get(url, stream=True, timeout=(15, 120), headers=headers, allow_redirects=False) as resp:
         if resp.is_redirect:
             location = urljoin(url, resp.headers.get("Location", ""))
             if not url_allowed(location, provider):

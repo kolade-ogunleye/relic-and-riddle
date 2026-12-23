@@ -103,9 +103,52 @@ HOLD_READ_TIMEOUT = 1.0   # s: a locked database never stalls a Wikimedia reques
 _hold_read_warned = False
 
 
+def _capped_hold(value: object, written: object, now: datetime) -> datetime | None:
+    """A stored hold's end, at most commons.RATE_LIMIT_HOLD_MAX after it was written (rc89: rc88 stored whatever a
+    Retry-After said); counted from its writing, so reading it never moves it. None for no hold: an unreadable value,
+    or one too long whose writing time cannot be read or is still to come (the next 429 holds again)."""
+    from .commons import RATE_LIMIT_HOLD_MAX
+    cap = timedelta(seconds=RATE_LIMIT_HOLD_MAX)
+    try:
+        at = datetime.fromisoformat(str(value or ""))
+    except (TypeError, ValueError):
+        return None
+    if at.tzinfo is None:
+        return None
+    try:
+        since = datetime.fromisoformat(str(written or ""))
+        since = since if since.tzinfo else since.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        since = None
+    if since is None or since > now:
+        return at if at <= now + cap else None
+    return min(at, since + cap)
+
+
+def clean_stored_hold() -> None:
+    """At a start (main.main): a stored hold over the cap is rewritten to its capped end, and said once. The readers
+    cap it anyway; this leaves no such value behind. Only the value read is replaced, never a newer hold."""
+    from . import db
+    if not Path(db.DB_PATH).is_file():
+        return
+    try:
+        with _hold_database()._conn() as conn:
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (RATE_LIMIT_SETTING,)).fetchone()
+            ends = _capped_hold(row[0], row[1], datetime.now(UTC)) if row and row[0] else None
+            kept = ends.isoformat() if ends else ""
+            if row and row[0] and kept != row[0]:
+                conn.execute("UPDATE settings SET value = ? WHERE key = ? AND value = ?",
+                             (kept, RATE_LIMIT_SETTING, row[0]))
+                log.warning("The stored Wikimedia hold (until %s) was longer than any kept: it ends %s.", row[0],
+                            kept or "now")
+    except Exception as e:  # noqa: BLE001 - the readers cap it
+        log.warning("The stored rate limit hold could not be checked: %s", e)
+
+
 def _stored_hold() -> datetime | None:
-    """The shared hold's end: read-only, with a short timeout (commons asks at each Wikimedia request). A database
-    that cannot be read holds nothing more than this process's own hold; that is said once per process."""
+    """The shared hold's end (capped: _capped_hold): read-only, with a short timeout (commons asks at each Wikimedia
+    request). A database that cannot be read holds nothing more than this process's own hold; that is said once per
+    process."""
     global _hold_read_warned
     import sqlite3
 
@@ -116,7 +159,8 @@ def _stored_hold() -> datetime | None:
     try:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=HOLD_READ_TIMEOUT)
         try:
-            row = conn.execute("SELECT value FROM settings WHERE key = ?", (RATE_LIMIT_SETTING,)).fetchone()
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?",
+                               (RATE_LIMIT_SETTING,)).fetchone()
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -124,16 +168,15 @@ def _stored_hold() -> datetime | None:
             _hold_read_warned = True
             log.warning("The shared rate limit hold could not be read (%s); only this process's own holds apply.", e)
         return None
-    try:
-        at = datetime.fromisoformat(str(row[0] if row else "") or "")
-    except (TypeError, ValueError):
-        return None
-    return at if at.tzinfo is not None else None
+    return _capped_hold(row[0], row[1], datetime.now(UTC)) if row else None
 
 
 def _store_hold(until: datetime) -> None:
-    """Keeps a Wikimedia hold's end for every process (RATE_LIMIT_SETTING; the later end wins) and in this one."""
+    """Keeps a Wikimedia hold's end for every process (RATE_LIMIT_SETTING; the later end wins) and in this one, at
+    most commons.RATE_LIMIT_HOLD_MAX from now (a fetch script's line is read as it stands)."""
     global _held_until
+    from .commons import RATE_LIMIT_HOLD_MAX
+    until = min(until, datetime.now(UTC) + timedelta(seconds=RATE_LIMIT_HOLD_MAX))
     until = max([until] + [t for t in (_stored_hold(), _held_until) if t is not None])
     _held_until = until
     try:

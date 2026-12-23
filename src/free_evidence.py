@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from . import url_guard
+from . import commons, url_guard
 from .commons import PLAIN_HEADERS
 
 log = logging.getLogger(__name__)
@@ -47,7 +47,6 @@ SKIP_HOSTS = ("wikipedia.org", "wikimedia.org", "archive.org", "worldcat.org",
 def _get(url: str, params: Optional[dict] = None, timeout: float = 20) -> requests.Response:
     """A Wikipedia API call through the shared Wikimedia client (src/commons._get): the contact User-Agent, maxlag,
     Retry-After and the query-service-lag re-ask, one request at a time."""
-    from . import commons
     return commons._get(url, params=params, timeout=timeout, max_wait=30)
 
 
@@ -77,12 +76,16 @@ def page_text(url: str) -> Optional[str]:
     The URL comes from an article's external links, i.e. from whoever edited it (QF-44): redirects are followed by
     hand and every hop must be HTTPS to a public host (src/url_guard: no private, loopback or link-local address, no
     local name). A HEAD first turns away what says it is not a page before its body is asked for."""
-    headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
+    headers = dict(PLAIN_HEADERS)   # a cited page: no contact
+
+    def head_of(link: str, **kw):   # a Wikimedia host only through the shared 429 hold (rc89): a GET, left unread
+        return commons.get(link, stream=True, **kw) if commons.is_wikimedia(
+            urlparse(link).hostname or "") else requests.head(link, **kw)
     try:
-        head = url_guard.follow(url, requests.head, headers=headers, timeout=20)
+        head = url_guard.follow(url, head_of, headers=headers, timeout=20)
         if head.status_code == 200 and head.headers.get("Content-Type") and not _html(head.headers["Content-Type"]):
             return None
-        with url_guard.follow(url, requests.get, headers=headers, timeout=20, stream=True) as r:
+        with url_guard.follow(url, commons.get, headers=headers, timeout=20, stream=True) as r:
             if r.status_code != 200 or not _html(r.headers.get("Content-Type", "")):
                 return None
             body = b""

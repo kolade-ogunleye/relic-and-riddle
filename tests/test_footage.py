@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import requests
 from PIL import Image
 
 from src import footage
@@ -22,7 +23,7 @@ class FakeResp:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise footage.requests.HTTPError(str(self.status_code))
+            raise requests.HTTPError(str(self.status_code))
 
     def iter_content(self, n):
         return iter(self._chunks)
@@ -36,14 +37,14 @@ def test_download_refuses_other_hosts_and_plain_http(url, tmp_path):
 
 
 def test_download_refuses_redirect_off_host_and_oversize(tmp_path, monkeypatch):
-    monkeypatch.setattr(footage.requests, "get", lambda *a, **k: FakeResp(302, location="https://evil.example.com/x"))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(302, location="https://evil.example.com/x"))
     with pytest.raises(ValueError, match="redirect"):
         footage.download("https://upload.wikimedia.org/a.webm", "commons", tmp_path / "f")
     monkeypatch.setattr(footage, "MAX_BYTES", 15)
-    monkeypatch.setattr(footage.requests, "get", lambda *a, **k: FakeResp(chunks=(b"x" * 10, b"x" * 10)))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(chunks=(b"x" * 10, b"x" * 10)))
     with pytest.raises(ValueError, match="size cap"):
         footage.download("https://upload.wikimedia.org/a.webm", "commons", tmp_path / "f")
-    monkeypatch.setattr(footage.requests, "get", lambda *a, **k: FakeResp(ctype="text/html"))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(ctype="text/html"))
     with pytest.raises(ValueError, match="content type"):
         footage.download("https://upload.wikimedia.org/a.webm", "commons", tmp_path / "f")
 

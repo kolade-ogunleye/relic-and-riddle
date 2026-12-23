@@ -33,6 +33,7 @@ import requests
 
 from . import config
 from .atomic_files import write_json
+from .commons import hold_seconds
 from .credits import KEPT_UNDO_HOURS, license_allowed, normalize, sha256_file
 from .museum_sources import europeana_search, open_licence
 from .publication_lock import publication_lock
@@ -65,9 +66,9 @@ DROP_UNDO_MINUTES = 10
 RESERVED_STEMS = {"decisions", "reversals", "pending", "curated_footage", DROPPED}
 
 
-# rc88: after archive.org answers 429, this process asks it nothing more for this long (or its Retry-After): the
-# search stops there, and the next query, film or nightly topic does not go round it.
-RATE_LIMIT_HOLD = 600
+# rc88: after archive.org answers 429, this process asks it nothing more for a while (commons.hold_seconds: at least
+# RATE_LIMIT_HOLD, or its Retry-After, capped): the search stops there, and the next query, film or nightly topic does
+# not go round it.
 _held_until = 0.0   # time.monotonic() the hold ends
 
 
@@ -84,8 +85,7 @@ def _get(url: str, params: Optional[dict] = None) -> Optional[dict]:
     try:
         r = requests.get(url, params=params, headers=UA, timeout=40)
         if r.status_code == 429:
-            after = str(r.headers.get("Retry-After", ""))
-            _held_until = time.monotonic() + max(RATE_LIMIT_HOLD, int(after) if after.isdigit() else 0)
+            _held_until = time.monotonic() + hold_seconds(r.headers.get("Retry-After", ""), "archive.org")
             log.info("archive.org asked us to slow down; stopping this search.")
             return None
         return r.json() if r.status_code == 200 else None

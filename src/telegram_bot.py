@@ -268,9 +268,9 @@ class V2CardUnavailable(ValueError):
 
 
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
-V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "subject_note", "hook_signal_note",
-                "payoff_note", "picture_lines_note", "voice_note", "models_note", "music_note", "motion_note",
-                "graphics_note", "reconstruction_note", "footage_note", "beat_image_note", "source_note")
+V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "copy_check_note", "subject_note",
+                "hook_signal_note", "payoff_note", "picture_lines_note", "voice_note", "models_note", "music_note",
+                "motion_note", "graphics_note", "reconstruction_note", "footage_note", "beat_image_note", "source_note")
 V2_SCRIPT_ROOM = 1500   # characters of narration the V2 card shows; the rest is named (Edit text has it whole)
 
 
@@ -2963,6 +2963,25 @@ class TelegramApprovalBot:
         return card
 
     @staticmethod
+    def _card_with_note(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None,
+                        regen: str | None) -> str:
+        """The review card with a regeneration's note: whole, unless the whole note would cost the narration its
+        place (format_card_text's "[shortened:"); then the longest note, cut at a sentence or a word end with "…",
+        that keeps it (rc88: the note is stored whole, no longer capped at 160 characters)."""
+        def card(note: str) -> str:
+            return TelegramApprovalBot.format_card_text({**script_payload, "_regeneration_note": note} if note
+                                                        else script_payload, run_id, release=release)
+        whole = card(regen or "")
+        if not regen or "[shortened:" not in whole or "[shortened:" in card(""):
+            return whole
+        from .telegram_pages import _units, shorten_plain
+        lo, hi = 0, _units(regen)
+        while lo < hi:   # the most room the note can have with the narration whole
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if "[shortened:" not in card(shorten_plain(regen, mid)) else (lo, mid - 1)
+        return card(shorten_plain(regen, max(lo, 1)))
+
+    @staticmethod
     def _ai_layout(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None,
                    reserve: int) -> tuple[str, int]:
         """(the card, the room its narration, captions and findings were fitted in). With the AI-label record
@@ -3180,6 +3199,8 @@ class TelegramApprovalBot:
             text += "\n" + _format_note(script_payload["topic_origin_note"])
         if script_payload.get("fact_sheet_note"):
             text += "\n" + _format_note(script_payload["fact_sheet_note"])
+        if script_payload.get("copy_check_note"):  # rc88: advisory copy checks, each sentence quoted
+            text += "\n" + _format_note(script_payload["copy_check_note"])
         if script_payload.get("subject_note"):  # the script tells the topic's place, not its subject (L2): judge it
             text += "\n" + _format_note(script_payload["subject_note"])
         if script_payload.get("hook_signal_note"):  # an opening shipped without an early signal (QF-14): judge it
@@ -4218,8 +4239,7 @@ class TelegramApprovalBot:
             "_publish_copy": posted,
             **({"_run_cost_line": cost_line} if cost_line else {}),
         }
-        card_text = self.format_card_text({**script_payload, "_regeneration_note": regen} if regen else script_payload,
-                                          run_id, release=evidence.report)
+        card_text = self._card_with_note(script_payload, run_id, evidence.report, regen)
         markup = _legacy_keyboard(key, revision, evidence, script_payload, posted)
         # One message, never paged: a paged card moved into a panel whose buttons failed (2026-10-25);
         # format_card_text keeps it inside the limit by shortening its folded lists.
@@ -5540,15 +5560,29 @@ class TelegramApprovalBot:
         self._process_update(update, command_handler)
 
     # ------------------------------------------------------------ live render progress
-    def progress_mode(self, run_id):
+    def progress_mode(self, run_id, over: int = 0):
+        """The card's run-mode line, with the operator's whole note on a regeneration. `over`: the displayed units
+        the card is past its page (telegram_pages.PAGE_ABOVE); only then is the note shortened, at a sentence or a
+        word end with "…" (rc88: a 160-character cap cut it at 'inhabited' with 2,366 characters to spare)."""
         mode = self.db.get_setting("run_mode:" + run_id)
         regen = self.db.get_setting("regenerating:" + run_id)  # set when the run is a regeneration
+        if regen and over > 0:
+            from .telegram_pages import _units, shorten_plain
+            regen = shorten_plain(regen, max(1, _units(regen) - over))
         note = f"\n🔄 Regeneration · your feedback: <b>{html.escape(regen)}</b>" if regen else ""
         if mode == "dry_run":
             return "🧪 Dry run · publishing/scheduling skipped · configured generation may incur API costs" + note
         if mode == "live":
             return "🔴 Live production · publication requires approval and release checks" + note
         return "⚠️ Run mode not recorded · inspect before publication" + note
+
+    def _with_mode(self, run_id: str, compose: Callable[[str], str]) -> str:
+        """The progress card `compose` builds around the mode line: whole, or with the note shortened by what the
+        card is past its page, and only then."""
+        from .telegram_pages import PAGE_ABOVE, shown_len
+        text = compose(self.progress_mode(run_id))
+        over = shown_len(text) - PAGE_ABOVE
+        return compose(self.progress_mode(run_id, over)) if over > 0 else text
 
     PROGRESS_TICK_SECONDS = 60
 
@@ -5596,7 +5630,7 @@ class TelegramApprovalBot:
             + ("" if clean_chat() else f"Progress: <code>[{bar}] {pct}%</code>\n")   # the clean chat: no bar (§6.4)
             + f"⏱ <b>Elapsed:</b> 00:00 · <b>Time left:</b> {eta}"
         )
-        text = self.progress_mode(run_id) + "\n\n" + text
+        text = self._with_mode(run_id, lambda mode: mode + "\n\n" + text)
         buttons = self._progress_buttons(run_id)
         markup = {"inline_keyboard": format_responsive_keyboard(buttons)}
         try:
@@ -5738,8 +5772,7 @@ class TelegramApprovalBot:
             lines.append(f"\nProgress: <code>[{bar}] {pct}%</code>")
         lines.append(f"⏱ <b>Elapsed:</b> {elapsed_sec // 60:02d}:{elapsed_sec % 60:02d} · <b>Time left:</b> {eta}")
 
-        lines.insert(1, self.progress_mode(run_id))
-        text = "\n".join(lines)
+        text = self._with_mode(run_id, lambda mode: "\n".join(lines[:1] + [mode] + lines[1:]))
         self._last_progress_edit[message_id] = now
         self._last_progress_step[message_id] = step
 

@@ -256,7 +256,8 @@ the sentence, or replace the sentence with a verified fact, wherever they appear
 A CAPTION finding names a sentence whose on-screen captions must break right after a word that cannot end a caption
 line ("of", "in", "the", "whether", "upon") because the words around it leave no natural break. Rephrase only that
 clause of that sentence ("find" = the whole sentence) so the word stays beside what it introduces, for example by
-reordering the clause or splitting a long run of names and phrases with a comma; keep every fact, figure, name, date
+reordering the clause or splitting a long run of names and phrases with a comma; where the finding names a phrase too
+wide for a caption, use shorter common words in that phrase (never a shorter name); keep every fact, figure, name, date
 and hedge, and exactly the same number of words. Never add or remove a sentence or a word. If the sentence is the
 first, the penultimate or the last, apply the same edit to hook_sentence, payoff_sentence or closing_sentence.
 An OPENING finding is about how the narration starts: place the site (its region or country) in one of the first
@@ -2333,8 +2334,61 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
         sid += bool(TERMINAL_PUNCT.search(w["word"]))
     with planning_as_writer():   # lander ruling 4: the captions' own closed words are the layout's, never an edit
         phrases = caption_phrases(words, emphasis)
-        return _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end,
-                               reel_caption_lines, reel_line_defect)
+        found = _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end,
+                                reel_caption_lines, reel_line_defect)
+        if any(f["kind"] == "burst" for f in found):
+            _name_unset_phrases(words, emphasis, phrases, sentence_at, found)
+        return found
+
+
+def _name_unset_phrases(words: list[dict[str, Any]], emphasis: list[str] | None, phrases, sentence_at: list[int],
+                        found: list[dict[str, Any]]) -> None:
+    """rc88 (script.caption_break, 5 times in 4 production runs): the breaker's search is exhaustive (one dynamic
+    programme over every burst of the sentence, caption_construct), so a burst kept ending on a closed word means no
+    construction ends it on a phrase boundary. The two that would: the burst cut at the phrase boundary before the
+    closed word (the closed word then opens the next caption), or carried on to the boundary after it. Each finding
+    gets "unset": the phrases of those two that set at no caption size (one line, or two rows of two words or more
+    with no row ending on a closed word), each {"phrase", "letters_over"} (how many letters too wide it is for one line
+    at the smallest size, 0 where only the word caps stop it), so the edit is told which words to shorten."""
+    from . import caption_construct as cc
+    from . import video_composer as vc
+    classes = cc.boundary_classes(words, emphasis)
+    smallest = min(vc.CAPTION_LADDER)
+    run = cc._Run(words, classes, smallest)
+    raw = [w["word"] for w in words]
+    start_of, at = {}, 0
+    for p in phrases:
+        start_of[at + len(p) - 1] = at
+        at += len(p)
+
+    def free(k: int) -> bool:   # a phrase boundary after word k
+        return classes[k][0] == cc.FREE
+
+    def unset(i: int, j: int) -> dict[str, Any] | None:
+        if i >= j or run.form_at(i, j, smallest) is not None:
+            return None
+        shown = vc._phrase_words(raw[i:j])
+        width, budget = vc._caption_ink_width(shown, smallest), vc._ink_budget()
+        per_letter = width / max(1, len(" ".join(shown)))
+        over = max(0, int(-(-(width - budget) // per_letter))) if width > budget else 0
+        return {"phrase": " ".join(raw[i:j]), "letters_over": over}
+
+    for f in found:
+        end = f["at"]
+        if f["kind"] != "burst" or end not in start_of:
+            continue
+        sid = sentence_at[end]
+        lo = sentence_at.index(sid)
+        hi = len(sentence_at) - sentence_at[::-1].index(sid)
+        first = start_of[end]
+        before = next((k for k in range(end - 1, first - 1, -1) if free(k)), None)
+        after = next((k + 1 for k in range(end, hi - 1) if free(k)), hi)
+        out: list[dict[str, Any]] = []
+        if before is not None:   # the closed word opening the next caption
+            out += [u for u in (unset(first, before + 1), unset(before + 1, after)) if u]
+        else:   # no phrase boundary before it in the caption: it stays with what it introduces
+            out += [u for u in (unset(max(lo, first), after),) if u]
+        f["unset"] = out
 
 
 def _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end, reel_caption_lines,
@@ -2367,14 +2421,35 @@ def caption_break_problems(narration: str, emphasis: Optional[List[str]] = None)
         log.warning("Caption break lint could not plan the narration (%s).", e)
         return []
     by_sentence: Dict[str, List[str]] = {}
+    unset: dict[str, list[dict[str, Any]]] = {}
     for f in found:
         by_sentence.setdefault(f["sentence"], []).append(f["shown"])
+        for u in f.get("unset") or []:
+            if u not in unset.setdefault(f["sentence"], []):
+                unset[f["sentence"]].append(u)
     return [f"{CAPTION_BREAK_PROBLEM}the captions of “{sentence}” must break at "
             + "; ".join(f"“{s}”" for s in dict.fromkeys(shown))
-            + ", ending on a word that cannot end a caption, because no natural break exists there. Rephrase that "
+            + ", ending on a word that cannot end a caption, because no natural break exists there"
+            + _unset_reason(unset.get(sentence) or []) + ". Rephrase that "
             "clause so a natural break exists (the word kept beside what it introduces, or the clause reordered), "
             "keeping every fact, figure, name and hedge, and exactly the sentence's number of words"
             for sentence, shown in by_sentence.items()]
+
+
+def _unset_reason(unset: list[dict[str, Any]]) -> str:
+    """rc88: what keeps the natural break from being made, measured (caption_break_findings' "unset"), and the edit
+    that removes it: shorter words in that phrase, where a few letters decide it (two of the five production
+    sentences were 2-3 px over the line at the smallest caption size)."""
+    if not unset:
+        return ""
+    said = "; ".join(f"“{u['phrase']}”" + (f" (about {u['letters_over']} letter{'s' * (u['letters_over'] != 1)} "
+                                           "too wide)" if u["letters_over"] else " (too many words)")
+                     for u in unset)
+    one = len(unset) == 1
+    return (f": {said} {'is a phrase' if one else 'are phrases'} the captions must show whole, and "
+            f"{'it fits' if one else 'they fit'} neither one caption line nor two rows at the smallest size. Use "
+            f"shorter common words in {'that phrase' if one else 'those phrases'}, or move part of "
+            f"{'it' if one else 'them'} to another clause")
 
 
 CAPTION_EDIT_LENGTH_FAULT = "the narration's word count changed"
@@ -4300,6 +4375,7 @@ class ScriptEngine:
 
         if sheet is not None:  # written from verified facts: trace every claim to them (same evidence each time)
             passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
+            script_payload["copy_check_note"] = trace_check.copy_check_note(script_payload, sheet)   # advisory
             disputed = sum(f["disputed"] for f in sheet["facts"])
             script_payload["fact_sheet_note"] = (f"🧾 Written from a verified fact sheet: {len(sheet['facts'])} facts with quoted "
                                                  f"evidence ({disputed} disputed, used only with their hedges)"

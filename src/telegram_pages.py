@@ -114,6 +114,35 @@ def truncate(text, room):
     return "".join(out) + "…" + _close(stack)
 
 
+# A sentence's end: not an abbreviation's point ("e.g.", "Mr.", "St.", an initial "J."; review round 1)
+SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bvs)(?<!\bNo)"
+                          r"(?<!\b[A-Z])[.!?][)\"'’”]*(?=\s)")
+
+
+def shorten_plain(text, room):
+    """Plain `text` in at most `room` displayed units: whole when it fits, else cut at its last sentence end that
+    keeps at least half the room, else at its last word end, with "…" where it was cut (rc88: the progress card cut
+    the operator's note at 160 characters with 2,366 to spare; a card shortens only past its limit)."""
+    text = " ".join(str(text or "").split())
+    if _units(text) <= room:
+        return text
+    if room < 2:
+        return "…" if room == 1 else ""
+    head, used = [], 0
+    for char in text:   # the longest start that leaves a unit for the marker
+        used += _units(char)
+        if used > room - 2:
+            break
+        head.append(char)
+    head = "".join(head)
+    ends = [m.end() for m in SENTENCE_END.finditer(head + " ")]
+    if ends and ends[-1] * 2 >= len(head):
+        return head[:ends[-1]] + " …"
+    whole_word = text[len(head):len(head) + 1] == " "
+    cut = head if whole_word or " " not in head else head.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:·(—-") + "…"
+
+
 PAGE_ABOVE = 4000  # displayed UTF-16 units; Telegram's 4,096 counts the text after its tags are parsed
 PAGE_ROOM = 3100   # displayed units a page holds under its "Page n of m" line
 

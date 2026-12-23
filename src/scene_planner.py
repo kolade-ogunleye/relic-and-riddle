@@ -348,7 +348,7 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
                 # A chapter's authored start cannot move. The locator may use
                 # another actual naming beat, never overwrite the heading.
                 candidates = [(graphic_match.score(g, b.get("text", "")), i)
-                              for i, b in enumerate(beats) if i > 0 and i not in locked]
+                              for i, b in enumerate(beats) if i > at and i not in locked]   # never before its words
                 candidates.sort(key=lambda item: (-item[0], item[1]))
                 at = (candidates[0][1] if candidates and candidates[0][0] >= graphic_match.THRESHOLD else None)
             if at is not None:
@@ -359,10 +359,16 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
                     for gi, g in enumerate(graphics) if Path(g).stem.startswith("graphic_") and gi not in placed
                     for idx, b in enumerate(beats) if idx > 0
                     and (not card_composition.is_card(g) or card_composition.matches(g, b))), reverse=True)
+    # rc88 (video.text_mismatch): a graphic shows its words no earlier than the beat that says them most (the earliest
+    # of equals). With that beat taken, it may follow on a later beat that also says them, never lead on an earlier
+    # one that shares only a name or a word with it.
+    said_at: dict[int, int] = {}
+    for _, idx, gi in sorted(pairs, key=lambda p: (-p[0], p[1])):
+        said_at.setdefault(gi, idx)
     for s, idx, gi in pairs:
         if s < graphic_match.THRESHOLD:
             break
-        if idx not in locked and gi not in placed:
+        if idx not in locked and gi not in placed and idx >= said_at[gi]:
             locked[idx] = graphics[gi]
             placed.add(gi)
     # A graphic that only the hook names (Richat's script opened with its location, so the map had

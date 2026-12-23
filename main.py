@@ -3214,7 +3214,9 @@ class PipelineCoordinator:
         if short.get("status") == "blocked_unlicensed":   # the master's voice: nothing was uploaded
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
-        why = html.escape(_plain_reason(short.get("reason") or short.get("error"))[:300])   # R6-2: never a dump
+        why = html.escape(_short_words(short)[:300])   # R6-2: never a dump
+        if short.get("status") == "failed" and _short_limit(short):   # rc88: YouTube's limit, said as its own
+            return f"▶️ Upload-Post says the YouTube Short failed ({why}).{html.escape(_short_limit(short))}"
         if short.get("status") == "failed":   # Upload-Post's word, not YouTube's (operator ruling 2026-12-19)
             return (f"▶️ Upload-Post says the YouTube Short failed ({why}). That is not YouTube refusing it (on 17 Dec "
                     "a Short it called failed was live): look in YouTube Studio, then tap 🔎 Check YouTube Short.")
@@ -3353,6 +3355,9 @@ class PipelineCoordinator:
             line = short_sending_line(out["sending"], out.get("sending_timed", True))
             return (f"▶️ Nothing was sent: {html.escape(line)}. Tap 🔎 Check YouTube "
                     "Short later; it is never uploaded again while one is being sent.")
+        if out.get("status") == "look_again" and out.get("how") == "limit":   # rc88: refused until its reset
+            return (f"▶️ Nothing was sent.{html.escape(_short_limit(out))} Tap 🔎 Check YouTube Short after then."
+                    if _short_limit(out) else "▶️ Nothing was sent: tap 🔎 Check YouTube Short again.")
         if out.get("status") == "look_again":   # H1: Upload-Post's record stands; nothing was sent
             note = html.escape(str(out.get("note") or "Upload-Post's record says it may be up"))
             return (f"▶️ Nothing was sent: {note}. Look in YouTube Studio again, then tap 🔎 Check YouTube Short; "
@@ -3373,12 +3378,14 @@ class PipelineCoordinator:
             return (f"▶️ YouTube Short {html.escape(str(out.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
         # R3-3: Upload-Post's own words (its message or error field, else its status), never its record dumped
-        reason = html.escape(_plain_reason(out.get("reason") or out.get("error"))[:300])
+        reason = html.escape(_short_words(out)[:300])
         if out.get("status") == "failed" and out.get("refused"):   # the retry request itself: nothing was re-sent
             return f"▶️ Nothing was sent: Upload-Post refused the retry ({reason})."
         if out.get("status") == "failed":
             # Review round 2 (N4), the ruling's words: Upload-Post's "failed" is not YouTube refusing it (17 Dec)
             said = "its retry" if out.get("how") == "retry" else "the new upload"
+            if _short_limit(out):   # rc88: YouTube's daily limit, with when a retry can work
+                return f"▶️ Upload-Post says {said} failed ({reason}).{html.escape(_short_limit(out))}"
             return (f"▶️ Upload-Post says {said} failed ({reason}). That is not YouTube refusing it (on 17 Dec a "
                     "Short it called failed was live): look in YouTube Studio before you answer, then tap 🔎 Check "
                     "YouTube Short.")
@@ -3439,7 +3446,9 @@ class PipelineCoordinator:
                     self._short_confirmed(run_id, out)
                 elif out["status"] == "failed":
                     _notice(self, f"❌ <b>YouTube Short failed</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                                  f"{html.escape(_plain_reason(out.get('error')))}. The Reel is unaffected.",
+                                  f"Upload-Post says it failed: "
+                                  f"{html.escape(_short_words(out).rstrip('.'))}."
+                                  f"{html.escape(_short_limit(out))} The Reel is unaffected.",
                             section="needs", run=run_id, key=f"short:{run_id}", replace=True,
                             actions=self._short_actions(run_id))
             except Exception as e:  # noqa: BLE001 - one run's fault never stops the others' check
@@ -3655,10 +3664,7 @@ class PipelineCoordinator:
             self.progress_msg_id = None
             feedback = self._feedback()
             if feedback.get("reason"):  # the progress card says this is a regeneration, and why
-                from src.improve import REASONS
-                self.db.set_setting("regenerating:" + run_id,
-                                    REASONS.get(feedback["reason"], feedback["reason"])
-                                    + (f": {clip_words(feedback['text'], 160)}" if feedback.get("text") else ""))  # at a word, with "…"
+                self.db.set_setting("regenerating:" + run_id, regeneration_note(feedback))
             try:
                 self.progress_msg_id = self.telegram_bot.send_progress_card(run_id, topic["title"])
             except Exception:
@@ -4359,6 +4365,7 @@ class PipelineCoordinator:
                 passed, audits, notes = True, [], "Edit: no sentence changed or added."
             else:
                 passed, _, audits, notes = trace_check.check(payload, sheet, **scope)
+        payload["copy_check_note"] = trace_check.copy_check_note(payload, sheet)   # rc88: advisory, on the card
         payload["guardrail_passed"] = passed
         payload["final_fact_audits"] = audits
         if not passed:
@@ -7932,9 +7939,9 @@ class PipelineCoordinator:
             elif short["status"] in ("failed", "unknown", "blocked_unlicensed"):
                 # R6-2: Upload-Post's own words, never its answer dumped; its "failed" is not YouTube refusing the
                 # Short (operator ruling 2026-12-19), so it is unconfirmed until looked up, never "not posted"
-                said = _plain_reason(short.get("reason") or short.get("error"))
+                said = _short_words(short)
                 if short["status"] == "failed":
-                    said = f"Upload-Post says it failed: {said}"
+                    said = f"Upload-Post says it failed: {said}" + _short_limit(short)
                 if receipt:
                     receipt.update_platform("youtube", "failed" if short["status"] == "blocked_unlicensed"
                                             else "unknown", error=said)
@@ -7943,7 +7950,7 @@ class PipelineCoordinator:
                     head = "not posted" if short["status"] == "blocked_unlicensed" else "unconfirmed"
                     _notice(self, f"⚠️ <b>YouTube Short {head}</b>\n"
                                 f"<b>{html.escape(payload.get('title', tid))}</b>: the Reel is unaffected.\n"
-                                f"{html.escape(said[:300])}", section="needs", run=run_id,
+                                f"{html.escape(said[:500])}", section="needs", run=run_id,
                                 key=f"short:{run_id}", replace=True,   # UI-01g: one item per run's Short
                                  actions=self._short_actions(run_id))
         if receipt and status == "published":
@@ -8010,9 +8017,11 @@ class PipelineCoordinator:
                     problems["youtube short"] = str(short.get("error") or "")
                 # An unknown Short is unconfirmed, never a ❌ (QF-198: the stamp, receipt and Runs say the same); a
                 # failed one is Upload-Post's word, not YouTube's (ruling 2026-12-19, R6-2)
-                why = html.escape(_plain_reason(short.get("reason") or short.get("error")))   # never a dump
+                why = html.escape(_short_words(short))   # never a dump
                 unsure = (f"\n⚠️ YouTube Short: unconfirmed ({why}); check YouTube before retrying"
                           if short.get("status") == "unknown" else
+                          f"\n⚠️ YouTube Short: Upload-Post says it failed ({why}).{html.escape(_short_limit(short))}"
+                          if short.get("status") == "failed" and _short_limit(short) else
                           f"\n⚠️ YouTube Short: Upload-Post says it failed ({why}), which is not YouTube refusing it: "
                           "look in YouTube Studio before retrying" if short.get("status") == "failed" else "")
                 # The outcome as it is: a platform that failed is named, never folded into "posted" (UI-02)
@@ -8057,6 +8066,14 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
         return line + ("; carousel not drawn: it is drawn at its posting slot, and this run reached none"
                        + (f" (status: {res['status']})" if res.get("status") else ""))
     return line + ", carousel slides: 0"
+
+
+def regeneration_note(feedback: dict[str, Any]) -> str:
+    """A regeneration's reason and the operator's whole note, as its cards show it: each card shortens it only past
+    its own limit (rc88: a 160-character cap cut it at 'inhabited' with 2,366 characters to spare)."""
+    from src.improve import REASONS
+    text = " ".join(str(feedback.get("text") or "").split())
+    return REASONS.get(feedback["reason"], feedback["reason"]) + (f": {text}" if text else "")
 
 
 _FINDINGS = re.compile(r"(\d+) (?:untraceable|blocking) claim\(s\)")
@@ -8178,6 +8195,23 @@ def _missing_reasons(pub: dict[str, Any]) -> dict[str, str]:
     or the merged error for a result recorded before it)."""
     reasons = pub.get("platform_errors") or {}
     return {p: str(reasons.get(p) or pub.get("error") or "no reason was returned") for p in pub.get("missing_platforms") or []}
+
+
+def _short_limit(out: dict[str, Any]) -> str:
+    """" <when YouTube's daily upload limit resets>." for a Short refused for it, while that is still ahead (rc88:
+    a retry before then fails again), else ""."""
+    from src.posting_view import short_limit_line
+    from src.publisher import short_retry_after
+    until = short_retry_after([{"retry_after": out.get("retry_after")}])
+    return f" {short_limit_line(until)}." if until else ""
+
+
+def _short_words(out: dict[str, Any]) -> str:
+    """A Short outcome's reason in plain words; with the daily limit's reset said in operator time (_short_limit),
+    without Upload-Post's own UTC repeat of it (rc88 round 2)."""
+    from src.posting_view import without_reset
+    reason = str(out.get("reason") or out.get("error") or "")
+    return _plain_reason(without_reset(reason) if _short_limit(out) else reason)
 
 
 def _plain_reason(reason: Any) -> str:

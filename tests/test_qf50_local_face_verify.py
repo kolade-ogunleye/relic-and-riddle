@@ -22,6 +22,9 @@ def _second_look_finds_it(monkeypatch):
     # cases stand in a stub YuNet for the first pass, so the second one finds what it proposed. The second look is
     # covered by tests/test_rc85_face_found_again.py.
     monkeypatch.setattr(privacy, "_found_again", lambda img, box: 1.0)
+    # So do the closer look and the further passes (rc89: tests/test_rc89_faces_in_crowds.py).
+    monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [1.0] * len(boxes))
+    monkeypatch.setattr(privacy, "_further_faces", lambda img, known, first: ([], True))
 STORES = ("audit_log", "audience_", "cache/privacy", "assets/")
 FACE = (160, 145, 80, 110)
 

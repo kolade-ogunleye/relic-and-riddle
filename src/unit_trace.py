@@ -269,8 +269,10 @@ def _converts(copy: Measure, fact: Measure) -> bool:
 
 def _too_fine(copy: Measure, fact: Measure) -> bool:
     """Some end has more than one significant digit more than its fact's end (an integer's trailing zeros read in
-    the copy's favour: not digits in the copy, digits in the fact)."""
-    return any(_significant(said, zeros=False) > _significant(stated, zeros=True) + 1
+    the copy's favour: not digits in the copy, digits in the fact). A limit may take a third digit to stay true ("over
+    19.6 feet" for over 6 metres: "over 20" is not)."""
+    return any(_significant(said, zeros=False) > max(_significant(stated, zeros=True) + 1,
+                                                     3 if copy.bound in ("floor", "ceiling") else 0)
                for said, stated in zip(copy.ends, fact.ends, strict=True))
 
 

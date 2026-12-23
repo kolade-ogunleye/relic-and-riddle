@@ -58,11 +58,12 @@ def test_no_wrong_rounding_of_rc88_comes_back(bound, said, fact):
     ("approximately 85 metres", "approximately 280 feet"), ("85 metres", "about 280 feet"), ("42 m", "138 feet"),
     ("between roughly 41.75 metres and 42 metres", "roughly 137 to 138 feet"),
     ("more than 2,150 square kilometres", "more than 830 square miles"), ("up to 80 kilometres", "up to 50 miles"),
-    ("over two kilometres", "over 6,500 feet"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
+    ("over two kilometres", "over 1.24 miles"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
     ("50 square kilometers and 450 square kilometers", "about 19 to 174 square miles"),
     ("50 to 60 metres", "164 to 197 feet"), ("13 centimetres", "5.1 inches"), ("3 tonnes", "6,600 pounds"),
     ("nearly 1,090 tonnes", "nearly 1,210 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
     ("more than 10 metres", "more than 32.8 feet"), ("almost 50 kilometres", "almost 31.1 miles"),
+    ("over 6 metres", "over 19.6 feet"), ("up to 5 km", "up to 3.11 miles"),   # a third digit keeps the limit true
     ("0.5 km", "about 1,600 feet"), ("5 m", "about 16 feet"),   # 2.4 % off: never handed over flat (review R4)
     ("138 feet", ""), ("25 miles", ""),           # US units already
 ])

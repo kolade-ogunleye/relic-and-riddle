@@ -57,6 +57,9 @@ class LengthPlan:
     photos: int | None      # None: pictures not counted (a script written outside a run: facts and the cap only)
     graphics: int
     footage: tuple[float, ...] = ()   # each approved archive clip's usable seconds (footage.approved_seconds)
+    # False: no deep sheet was built, as the pictures cannot reach the floor (rc88 ruling C: pictures first, so the
+    # deep sheet's model calls are not spent on a topic its pictures keep Reel-only). Facts then set nothing.
+    facts_known: bool = True
 
     @property
     def footage_seconds(self) -> float:
@@ -78,7 +81,9 @@ class LengthPlan:
     @property
     def supplies(self) -> dict[str, float]:
         """Minutes each supply allows, and the cap."""
-        out = {"cap": max_minutes(), "facts": self.facts / FACTS_PER_MINUTE}
+        out = {"cap": max_minutes()}
+        if self.facts_known:
+            out["facts"] = self.facts / FACTS_PER_MINUTE
         if self.picture_seconds is not None:
             out["pictures"] = self.picture_seconds / 60
         return out
@@ -115,7 +120,9 @@ class LengthPlan:
         return [base + (1 if i < extra else 0) for i in range(self.acts)]
 
     def facts_short(self, minutes: float) -> int:
-        """Verified facts the deep sheet lacks for `minutes`."""
+        """Verified facts the deep sheet lacks for `minutes` (0 when no sheet was built: not yet known)."""
+        if not self.facts_known:
+            return 0
         return max(0, math.ceil(minutes * FACTS_PER_MINUTE - 1e-9) - self.facts)
 
     def photos_short(self, minutes: float) -> int:
@@ -146,7 +153,8 @@ class LengthPlan:
             pictures = f"{_plural(self.photos, 'photo')} + {_plural(self.graphics, 'graphic')}"
             if self.footage_seconds:
                 pictures += f" + {_plural(len(self.footage), 'film clip')}"
-        return f"{_plural(self.facts, 'fact')}, {pictures}"
+        facts = _plural(self.facts, 'fact') if self.facts_known else "no deep sheet built"
+        return f"{facts}, {pictures}"
 
     def summary(self) -> str:
         """One line for the writer and logs: '12:00 (cap) from 58 facts, 12 photos + 3 graphics'."""
@@ -181,9 +189,16 @@ class LengthPlan:
                 + ". No documentary is made.")
 
 
-def plan(facts: int, photos: int | None, graphics: int = 0, footage=()) -> LengthPlan:
-    return LengthPlan(max(0, int(facts)), None if photos is None else max(0, int(photos)), max(0, int(graphics)),
-                      tuple(max(0.0, float(s)) for s in footage or ()))
+def plan(facts: int | None, photos: int | None, graphics: int = 0, footage=()) -> LengthPlan:
+    """The plan from the supply; `facts` None: no deep sheet was built (facts_known False)."""
+    return LengthPlan(max(0, int(facts or 0)), None if photos is None else max(0, int(photos)), max(0, int(graphics)),
+                      tuple(max(0.0, float(s)) for s in footage or ()), facts is not None)
+
+
+def pictures_reach_floor(photos: int | None, graphics: int = 0, footage=()) -> bool:
+    """Whether the pictures alone could make a documentary of DOC_FLOOR_MINUTES (True when they are not counted)."""
+    seconds = plan(None, photos, graphics, footage).picture_seconds
+    return seconds is None or seconds / 60 >= floor_minutes() - 1e-9
 
 
 def clock(minutes: float) -> str:

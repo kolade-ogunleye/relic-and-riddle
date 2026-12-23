@@ -21,6 +21,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +29,23 @@ from src import config
 from src import documentary_length as dl
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _tonight(monkeypatch, module):
+    """Tonight's pass at 03:30, inside the documentary's window before a 07:00 run (rc88 ruling D), with the disk room
+    its intake keeps (R2). Returns the time."""
+    from src import local_time
+    at = datetime.now(local_time.zone()).replace(hour=3, minute=30, second=0, microsecond=0).astimezone(UTC)
+    monkeypatch.setattr(config, "DAILY_RUN_TIME", "07:00")
+    monkeypatch.setattr(module, "_now", lambda: at)
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda path: SimpleNamespace(free=100 * 2 ** 30))
+    return at
+
+
+@pytest.fixture
+def night(monkeypatch):
+    from src import asset_pipeline
+    return _tonight(monkeypatch, asset_pipeline)
 
 
 # ---------------------------------------------------------------------------------------------- 1. settings, length
@@ -229,14 +247,15 @@ def pool(monkeypatch):
 
     from src import asset_pipeline, credits, image_review
     ap = importlib.reload(asset_pipeline)   # the conftest stubs ensure_pool
+    _tonight(monkeypatch, ap)
     state, calls, add = {}, [], {"n": 6}
     monkeypatch.setattr(ap, "_load_pool", lambda folder: copy.deepcopy(state))
     monkeypatch.setattr(ap, "save_credits", lambda folder, cr: (state.clear(), state.update(copy.deepcopy(cr))))
     monkeypatch.setattr(ap, "pool_lock", lambda *a, **k: contextlib.nullcontext())
     monkeypatch.setattr(ap, "not_ready_reason", lambda *a, **k: "")
 
-    def fetch(tid, assets_dir, target=None):
-        calls.append(("fetch", target))
+    def fetch(tid, assets_dir, target=None, documentary=False):
+        calls.append(("fetch", target) + (("documentary",) if documentary else ()))
         n = len(state["images"])
         state["images"] = state["images"] + [_photo(n + i) for i in range(add["n"])]
         return True
@@ -309,8 +328,9 @@ def test_a_documentary_candidates_nightly_refresh_aims_at_the_target_once_a_peri
     # a Reel-ready pool of 12, searched 10 days ago: the Reel's refresh leaves it; the documentary's needs 61
     got = run(usable=12, fetched_days=10, adds=20, target=61, documentary=True)
     fetches = [c for c in got["calls"] if c[0] == "fetch"]
-    assert fetches[0] == ("fetch", min(2 * 61, 12 + 2 * 49))      # two candidates per photo it lacks
+    assert fetches[0] == ("fetch", min(2 * 61, 12 + 2 * 49), "documentary")   # two candidates per photo it lacks
     assert len(fetches) == 3 and got["photos"] == 72               # up to PHOTO_POOL_FETCH_PASSES passes
+    assert all(c[-1] == "documentary" for c in fetches)            # rc88: renditions, no Europeana (no project key)
     assert got["ready"] is True and "pool_doc_fetched_at" in got["keys"]
     # the next night: searched for the documentary within the period, so it is settled as the Reel's pool is
     state_before = copy.deepcopy(state)
@@ -323,7 +343,7 @@ def test_a_documentary_candidates_nightly_refresh_aims_at_the_target_once_a_peri
 def test_a_documentary_refresh_stops_at_what_it_needs_and_respects_the_operators_decision(pool):
     run, state, _ = pool
     got = run(usable=58, fetched_days=10, adds=6, target=61, documentary=True)   # one pass of 6 reaches 61
-    assert [c for c in got["calls"] if c[0] == "fetch"] == [("fetch", 58 + 2 * 3)]   # and no pass for shot quotas
+    assert [c for c in got["calls"] if c[0] == "fetch"] == [("fetch", 58 + 2 * 3, "documentary")]   # no quota pass
     assert got["ready"] is True
     from src import asset_pipeline as ap
     images = [_photo(i) for i in range(12)]
@@ -378,13 +398,14 @@ def test_the_photo_screens_show_a_candidates_documentary_photos(tmp_path, monkey
 
 # ---------------------------------------------------------------------------------------------- 4. archive film intake
 
-def test_the_nightly_intake_searches_archive_film_for_documentary_candidates_once_a_period(db, tmp_path, monkeypatch):
+def test_the_nightly_intake_searches_archive_film_for_documentary_candidates_once_a_period(db, tmp_path, monkeypatch,
+                                                                                         night):
     from src import archive_film, asset_pipeline, topic_store
     monkeypatch.setattr(dl, "photo_target", lambda tid: 61 if tid == "01_topic" else None)
     monkeypatch.setattr(topic_store, "read_queries", lambda path: {"01_topic": {"queries": ["q"], "keywords": ["k"]}})
     searched = []
 
-    def find(topic, spec, assets_dir, max_clips=4):
+    def find(topic, spec, assets_dir, max_clips=4, **kwargs):
         searched.append((topic["id"], spec, assets_dir))
         return {"saved": [{"id": "film"}], "ask": []}
     monkeypatch.setattr(archive_film, "find", find)
@@ -393,11 +414,11 @@ def test_the_nightly_intake_searches_archive_film_for_documentary_candidates_onc
     assert [t["id"] for t, _ in made] == ["01_topic"] and made[0][1]["saved"] == [{"id": "film"}]
     assert searched == [("01_topic", {"queries": ["q"], "keywords": ["k"]}, tmp_path)]
     assert asset_pipeline.documentary_film_intake(topics, db, tmp_path) == []          # not again this period
-    later = datetime.now(UTC) + timedelta(days=config.PHOTO_POOL_REFRESH_DAYS + 1)
+    later = night + timedelta(days=config.PHOTO_POOL_REFRESH_DAYS + 1)
     assert len(asset_pipeline.documentary_film_intake(topics, db, tmp_path, now=later)) == 1
 
 
-def test_a_failed_film_search_is_recorded_and_never_stops_the_pass(db, tmp_path, monkeypatch):
+def test_a_failed_film_search_is_recorded_and_never_stops_the_pass(db, tmp_path, monkeypatch, night):
     from src import archive_film, asset_pipeline, topic_store
     monkeypatch.setattr(dl, "photo_target", lambda tid: 61)
     monkeypatch.setattr(topic_store, "read_queries", lambda path: {})

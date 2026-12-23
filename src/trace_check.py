@@ -65,22 +65,35 @@ Questions, invitations, debate prompts, and framing that assert no facts about t
 
 
 # doc-S1: the navigation a line of a description or caption may open with, never a figure: an optional bullet, then
-# any run of timestamps ("0:00", "2:15", "1:02:03"), act/chapter/part labels ("Act 1:", "Chapter 2 -") and list
-# ordinals ("3.", "4)"), at least one. A figure in the words after it is still read (untraced_numbers).
+# any run of timestamps ("0:00", "2:15", "1:02:03"), act/chapter/part labels ("Act 1:", "Chapter 2 -") and the
+# ordinals of a numbered list ("3.", "4)"), at least one. A figure in the words after it is still read
+# (untraced_numbers).
 _BULLET = re.compile(r"[ \t]*(?:[-*\u2022][ \t]*)?")
 _NAV_PART = re.compile(r"(?:\d{1,2}:\d{2}(?::\d{2})?[ \t]*(?:[-\u2013\u2014][ \t]*)?"
-                       r"|(?:act|chapter|part)[ \t]+\d{1,2}[ \t]*[:.\-\u2013\u2014][ \t]*"
-                       r"|\d{1,2}[.)][ \t]+)", re.IGNORECASE)
+                       r"|(?:act|chapter|part)[ \t]+\d{1,2}[ \t]*[:.\-\u2013\u2014][ \t]*)", re.IGNORECASE)
+_ORDINAL = re.compile(r"(\d{1,2})[.)][ \t]+")
 
 
 def _public_prose(text):
-    """Keep chapter wording while removing navigation counters and timestamps (each line's navigation prefix)."""
+    """Keep chapter wording while removing navigation counters and timestamps (each line's navigation prefix).
+    A line's opening "3." or "4)" is a list number only in a numbered list (a line of the text opens with the number
+    before or after it) or before a timestamp or act label: a caption that opens "18. That's how many..." keeps its
+    figure for the number check (rc88 review G)."""
+    lines = text.split("\n")
+    listed = {int(m.group(1)) for ln in lines if (m := _ORDINAL.match(ln, _BULLET.match(ln).end()))}
+
     def line(ln: str) -> str:
         at = start = _BULLET.match(ln).end()
-        while m := _NAV_PART.match(ln, at):
-            at = m.end()
+        while True:
+            if m := _NAV_PART.match(ln, at):
+                at = m.end()
+            elif (m := _ORDINAL.match(ln, at)) and ({int(m.group(1)) - 1, int(m.group(1)) + 1} & listed
+                                                     or _NAV_PART.match(ln, m.end())):
+                at = m.end()
+            else:
+                break
         return ln[at:] if at > start else ln
-    return "\n".join(line(ln) for ln in text.split("\n"))
+    return "\n".join(line(ln) for ln in lines)
 
 
 def _is_credit_or_tag(line: str) -> bool:

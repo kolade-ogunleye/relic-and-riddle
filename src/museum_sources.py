@@ -687,6 +687,16 @@ SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_se
 BASE_SOURCES = ("met", "nasa", "smithsonian", "europeana")   # the topic pool's sources before 2026-11-02
 
 
+def pool_sources(documentary: bool = False) -> tuple | None:
+    """The museum sources a pool fetch asks (search_all's `sources`): None, every one as before, for the Reel's and the
+    operator's fetches; for the documentary's nightly intake (rc88, lander ruling R1) Europeana only with
+    EUROPEANA_PROJECT_KEY, so a personal key's terms are never stretched by an automated search."""
+    if not documentary:
+        return None
+    return tuple(name for name in BASE_SOURCES + extra_sources()
+                 if name != "europeana" or config.EUROPEANA_PROJECT_KEY)
+
+
 def extra_sources() -> tuple:
     """The further sources the operator has enabled (config MUSEUM_*_ENABLED), in order."""
     return tuple(name for name, flag in (("openverse", "MUSEUM_OPENVERSE_ENABLED"), ("loc", "MUSEUM_LOC_ENABLED"),

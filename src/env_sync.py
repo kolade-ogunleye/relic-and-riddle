@@ -100,8 +100,13 @@ def repeated(path: Path) -> list[str]:
     return notes
 
 
+# A plain switch whose name ends as a credential's does (rc88: EUROPEANA_PROJECT_KEY=true says the Europeana key is a
+# project key; the key itself is EUROPEANA_API_KEY): compared with what runs, as any other setting.
+NOT_SECRET = frozenset({"EUROPEANA_PROJECT_KEY"})
+
+
 def is_secret(name: str) -> bool:
-    return bool(SECRET.search(name))
+    return name not in NOT_SECRET and bool(SECRET.search(name))
 
 
 def _same(running, template: str) -> bool:

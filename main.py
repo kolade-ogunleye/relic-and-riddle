@@ -11062,7 +11062,11 @@ def main(argv=None) -> int:
 
         def _prebuild_fact_sheets():
             from src import fact_sheet
-            from src.asset_pipeline import documentary_refresh_pick, ensure_pool
+            from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
+            try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
+                documentary_space_notice(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
+                log.warning("Nightly disk room check failed: %s", e)
             try:  # photo pools for the next topics too, so a run never waits on review; ready sets are topped up here
                 upcoming = coordinator.db.ranked_topics()[:3]
                 documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
@@ -11107,7 +11111,9 @@ def main(argv=None) -> int:
                     bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: {html.escape(str(e)[:200])}", group="needs",
                                key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])
 
-        scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=3, minute=0, timezone=TIMEZONE),
+        # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)
+        from src.asset_pipeline import NIGHTLY_HOUR
+        scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=NIGHTLY_HOUR, minute=0, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
         # Nightly (QF-73): research proposes ideas for your Add while the queue is short, at most
         # TOPIC_RESEARCH_RUNS_PER_WEEK times a week (1: the weekly run it replaces, so spend does not rise).

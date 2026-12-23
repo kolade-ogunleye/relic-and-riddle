@@ -10,10 +10,23 @@ Wikimedia rule.
    fetch script exits RATE_LIMITED_EXIT; asset_pipeline makes no further photo search in the process, ends the passes,
    and does not record the documentary search as made.
 3. Archive film: at most one search a night; archive.org's 429 stops the whole search and is not recorded as made.
+
+Review fix round 1 (lander rulings R1-R3, A, C, D, E, G):
+R1. The nightly intake (photo refresh and film search) asks no Europeana without EUROPEANA_PROJECT_KEY=true.
+R2. A disk under the pre-flight minimum plus one night's intake skips it, said once; pending film is capped per topic.
+R3. One 429 hold for the process tree: the fetch script reports the hold it applied (Retry-After whole), kept in the
+    database (a run and a restarted daemon hold it too) with this process's own commons hold.
+A.  The documentary's photo searches take Commons' rendition, never the original; the Reel's are unchanged.
+C.  Pictures first: when they cannot reach the floor, no deep sheet is built (no model call).
+D.  Documentary work starts by 05:00 before a 07:00 run, and each step only if it ends before the run.
+E.  A Reel-only host's nightly intake asks nothing and writes nothing (the reviewer's harness).
+G.  A caption that opens with a bare figure ("18. That's...") keeps it for the number check.
 """
 import contextlib
 import copy
+import hashlib
 import importlib
+import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -24,17 +37,34 @@ import pytest
 
 from src import config
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def _photo(i):
     return {"file": f"p{i:03d}.jpg", "source_sha256": f"sha{i:03d}", "title": f"P{i}", "license": "CC0",
             "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "quality": 4}}
 
 
+def _local(hour, minute, days=0):
+    """Today's `hour:minute` in the operator's zone (DEFAULT_TIMEZONE), as UTC."""
+    from src import local_time
+    at = datetime.now(local_time.zone()).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (at + timedelta(days=days)).astimezone(UTC)
+
+
+def _free(monkeypatch, module, gb):
+    monkeypatch.setattr(module.shutil, "disk_usage", lambda path: SimpleNamespace(free=gb * 2 ** 30))
+
+
 @pytest.fixture
 def ap(monkeypatch):
+    """asset_pipeline afresh, in tonight's pass at 03:30 before a 07:00 run, with ample disk room."""
     from src import asset_pipeline
     mod = importlib.reload(asset_pipeline)   # the conftest stubs ensure_pool; a fresh module has no hold
     monkeypatch.setattr(config, "COMMONS_CONTACT", "operator contact")
+    monkeypatch.setattr(config, "DAILY_RUN_TIME", "07:00")
+    monkeypatch.setattr(mod, "_now", lambda: _local(3, 30))
+    _free(monkeypatch, mod, 100)
     return mod
 
 
@@ -127,9 +157,9 @@ def test_the_fetch_script_stops_and_says_so_after_a_429(monkeypatch, capsys):
     monkeypatch.setattr(commons, "_held_until", {})
     searched = []
 
-    def fetch_topic(topic, spec, allow_sa, target_images=8, assets_dir=None):
-        searched.append(topic["id"])
-        commons._held_until["upload.wikimedia.org"] = commons.time.monotonic() + 600   # its 429
+    def fetch_topic(topic, spec, allow_sa, target_images=8, assets_dir=None, **mode):
+        searched.append((topic["id"], mode))
+        commons._held_until["upload.wikimedia.org"] = commons.time.monotonic() + 900   # its 429, Retry-After 900
         return 3
     topics = [{"id": "a"}, {"id": "b"}]
     monkeypatch.setattr(fetch, "fetch_topic", fetch_topic)
@@ -138,8 +168,18 @@ def test_the_fetch_script_stops_and_says_so_after_a_429(monkeypatch, capsys):
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"a": {"queries": ["q"]}, "b": {"queries": ["q"]}})
     monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py"])
     assert fetch.main() == commons.RATE_LIMITED_EXIT
-    assert searched == ["a"]                                          # no further topic in this run
-    assert "rate limited by upload.wikimedia.org" in capsys.readouterr().out
+    assert searched == [("a", {})]                                    # no further topic; the Reel's call as before
+    out = capsys.readouterr().out
+    assert "rate limited by upload.wikimedia.org" in out
+    # R3: the hold it applied, Retry-After whole, for the daemon to keep
+    line = next(ln for ln in out.splitlines() if ln.startswith(commons.HOLD_UNTIL_LINE))
+    left = (datetime.fromisoformat(line[len(commons.HOLD_UNTIL_LINE):]) - datetime.now(UTC)).total_seconds()
+    assert 880 < left <= 900
+    commons._held_until.clear()
+    searched.clear()
+    monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py", "--documentary"])
+    fetch.main()
+    assert searched == [("a", {"documentary": True})]                 # A, R1: the documentary's mode
 
 
 def test_after_a_429_no_photo_search_is_made_and_the_documentary_search_is_not_recorded(ap, monkeypatch):
@@ -184,7 +224,7 @@ def test_one_archive_film_search_a_night(ap, db, tmp_path, monkeypatch):
     monkeypatch.setattr(topic_store, "read_queries", lambda path: {})
     monkeypatch.setattr(archive_film, "_held_until", 0.0)
     searched = []
-    monkeypatch.setattr(archive_film, "find", lambda topic, spec, assets_dir, max_clips=4:
+    monkeypatch.setattr(archive_film, "find", lambda topic, spec, assets_dir, max_clips=4, **k:
                         searched.append(topic["id"]) or {"saved": [], "ask": []})
     topics = [{"id": "01_topic", "title": "Topic 1"}, {"id": "02_topic", "title": "Topic 2"}]
     assert [t["id"] for t, _ in ap.documentary_film_intake(topics, db, tmp_path)] == ["01_topic"]
@@ -221,3 +261,357 @@ def test_acts_scale_with_the_length_from_three():
     assert dl.MIN_ACTS == 3
     assert [dl.plan(facts, None).acts for facts in (18, 23, 25, 36, 54)] == [3, 3, 4, 5, 8]   # 4:00 ... 12:00
     assert all(w >= dl.WORDS_PER_ACT * 0.8 for w in dl.plan(18, None).act_words())
+
+
+# ---------------------------------------------------------------------------------------------- R3. one hold
+
+
+def test_a_429_this_process_met_holds_the_nightly_search_too(ap, monkeypatch):
+    """The reviewer's scenario (a): the daemon met a 429 itself (a Telegram Fetch, a run's beat images). Before the
+    fix the nightly pick still chose the topic and _fetch still started the fetch script."""
+    from src import commons
+    soon = commons.time.monotonic() + 3600
+    monkeypatch.setattr(commons, "_held_until", {"commons.wikimedia.org": soon, "upload.wikimedia.org": soon})
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
+    runs = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
+        returncode=0, stdout="", stderr=""))
+    assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
+    assert ap._fetch("due", Path("assets"), 61) is False and runs == []
+    left = (ap.rate_limit_hold() - datetime.now(UTC)).total_seconds()
+    assert 3500 < left <= 3600
+
+
+def test_the_hold_the_fetch_script_applied_is_kept_whole_and_survives_a_restart(ap, monkeypatch):
+    """The reviewer's scenario (b): the fetch script met Retry-After: 3600. Before the fix the daemon held 600 s."""
+    from src import commons
+    until = datetime.now(UTC) + timedelta(seconds=3600)
+    out = f"Stopped: rate limited by upload.wikimedia.org\n{commons.HOLD_UNTIL_LINE}{until.isoformat()}\n"
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: SimpleNamespace(
+        returncode=commons.RATE_LIMITED_EXIT, stdout=out, stderr=""))
+    ap._fetch("t", Path("assets"))
+    assert ap.rate_limit_hold() == until
+    assert ap.rate_limit_hold(datetime.now(UTC) + timedelta(seconds=commons.RATE_LIMIT_HOLD + 5)) == until
+    restarted = importlib.reload(ap)      # a restarted daemon, or a run it starts: the database keeps the hold
+    assert restarted._held_until is None and restarted.rate_limit_hold() == until
+    assert restarted.rate_limit_hold(until + timedelta(seconds=1)) is None
+
+
+def test_the_operators_fetch_waits_out_a_hold_another_process_met(ap, db, tmp_path, monkeypatch):
+    from src import telegram_images
+    from src.db import PipelineDatabase
+    PipelineDatabase().set_setting(ap.RATE_LIMIT_SETTING, (datetime.now(UTC) + timedelta(hours=1)).isoformat())
+
+    @contextlib.contextmanager
+    def exclusive(*a, **k):
+        yield True
+    monkeypatch.setattr(telegram_images, "exclusive", exclusive)
+    monkeypatch.setattr(telegram_images, "topic_for", lambda db, ref: {"id": "t", "title": "T"})
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"t": {"queries": ["q"]}})
+    monkeypatch.setattr("scripts.fetch_commons_images.fetch_topic", lambda *a, **k: pytest.fail("no search"))
+    monkeypatch.setattr("scripts.fetch_commons_images.reconfirm_held", lambda *a, **k: pytest.fail("nothing asked"))
+    with pytest.raises(ValueError, match="slow down"):
+        telegram_images.fetch_images(db, tmp_path, "t")
+
+
+# ---------------------------------------------------------------------------------------------- R1. Europeana
+
+
+def _record_requests(monkeypatch):
+    import requests
+
+    from src import archive_film, museum_sources
+    asked = []
+
+    def get(url, *a, **k):
+        asked.append(url)
+        return _Resp(status_code=500, headers={}, text="", json=lambda: {})
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "request", lambda self, method, url, *a, **k: get(url))
+    monkeypatch.setattr(archive_film.time, "sleep", lambda s: None)
+    monkeypatch.setattr(museum_sources.time, "sleep", lambda s: None)
+    monkeypatch.setattr(archive_film, "_held_until", 0.0)
+    return asked
+
+
+def _hosts(urls):
+    return sorted({u.split("/")[2] for u in urls})
+
+
+@pytest.mark.parametrize("project_key", [False, True])
+def test_the_nightly_film_search_asks_europeana_only_with_a_project_key(project_key, ap, db, tmp_path, monkeypatch):
+    """The reviewer's harness: documentaries on, a personal Europeana key, the setting absent (False) -> no
+    api.europeana.eu request; EUROPEANA_PROJECT_KEY=true -> Europeana is asked."""
+    from src import documentary_length
+    monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
+    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
+    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", project_key)
+    monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
+    asked = _record_requests(monkeypatch)
+    made = ap.documentary_film_intake([{"id": "t1", "title": "Stone ring"}], db, tmp_path)
+    assert len(made) == 1 and "archive.org" in _hosts(asked)
+    assert ("api.europeana.eu" in _hosts(asked)) is project_key
+
+
+def test_the_documentary_photo_search_asks_europeana_only_with_a_project_key(monkeypatch):
+    from src import museum_sources
+    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", False)
+    assert museum_sources.pool_sources(False) is None                   # the Reel's and operator's: every source
+    assert "europeana" not in museum_sources.pool_sources(True)
+    asked = []
+    monkeypatch.setattr(museum_sources, "_ask", lambda name, query: asked.append(name) or ([], False))
+    museum_sources.search_all("stone ring", [], museum_sources.pool_sources(True))
+    assert asked and "europeana" not in asked
+    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", True)
+    assert "europeana" in museum_sources.pool_sources(True)
+    # the fetch script passes them to every museum search of its pass
+    source = (ROOT / "scripts" / "fetch_commons_images.py").read_text(encoding="utf-8")
+    assert "sources = pool_sources(documentary)" in source
+    assert "search_all(q, museum_keywords, sources)" in source and "search_all(q, museum_keywords)" not in source
+
+
+def test_the_project_key_switch_is_a_setting_that_changes_nothing(tmp_path):
+    from src import env_sync
+    assert config.EUROPEANA_PROJECT_KEY is False
+    assert not env_sync.is_secret("EUROPEANA_PROJECT_KEY") and env_sync.is_secret("EUROPEANA_API_KEY")
+    template = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "\nEUROPEANA_API_KEY=\n" in template and "\nEUROPEANA_PROJECT_KEY=false\n" in template
+    environment = tmp_path / "environment"
+    environment.write_text("EUROPEANA_API_KEY=x\n", encoding="utf-8")
+    example = tmp_path / "example"
+    example.write_text("EUROPEANA_API_KEY=\nEUROPEANA_PROJECT_KEY=false\n", encoding="utf-8")
+    safe, differ, secrets, _ = env_sync.plan(environment, example)
+    assert safe == [("EUROPEANA_PROJECT_KEY", "false")] and differ == [] and secrets == []
+
+
+# ---------------------------------------------------------------------------------------------- A. renditions
+
+
+def _page(width, height, size, thumb):
+    info = {"width": width, "height": height, "mime": "image/jpeg", "size": size,
+            "url": "https://upload.wikimedia.org/original.jpg",
+            "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}, "Artist": {"value": "Example Photographer"}}}
+    if thumb:
+        info.update(thumburl="https://upload.wikimedia.org/rendition.jpg", thumbwidth=thumb[0], thumbheight=thumb[1])
+    return {"title": "File:Temple ring.jpg", "imageinfo": [info]}
+
+
+def test_the_documentary_takes_commons_rendition_the_reel_the_original():
+    from src import commons
+    page = _page(6000, 4000, 20_000_000, (4320, 2880))
+    reel = next(commons.candidates([page], ["temple"]))
+    assert reel["download_url"].endswith("original.jpg") and (reel["width"], reel["height"]) == (6000, 4000)
+    doc = next(commons.candidates([page], ["temple"], rendition=True))
+    assert doc["download_url"].endswith("rendition.jpg") and (doc["width"], doc["height"]) == (4320, 2880)
+    small = _page(1800, 2400, 2_000_000, (1800, 2400))                  # no taller than the rendition: as it is
+    assert next(commons.candidates([small], ["temple"], rendition=True))["download_url"].endswith("original.jpg")
+    assert commons.RENDITION_HEIGHT == 2880
+
+
+def test_only_the_documentarys_fetch_asks_for_the_documentary_mode(ap, monkeypatch):
+    runs = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
+        returncode=0, stdout="", stderr=""))
+    ap._fetch("t", Path("assets"), 30)
+    ap._fetch("t", Path("assets"), 30, documentary=True)
+    assert "--documentary" not in runs[0] and runs[1] == runs[0] + ["--documentary"]
+
+
+# ---------------------------------------------------------------------------------------------- R2. disk room
+
+
+def test_a_full_disk_skips_the_documentary_intake(ap, db, tmp_path, monkeypatch):
+    from src import archive_film
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
+    _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
+    monkeypatch.setattr(archive_film, "find", lambda *a, **k: pytest.fail("no film search on a full disk"))
+    _free(monkeypatch, ap, 7.9)                                         # under 5 GB (pre-flight) + 3 GB
+    assert "under the 8 GB it keeps" in ap.documentary_space_short(tmp_path)
+    assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
+    assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
+    _free(monkeypatch, ap, 8.1)
+    assert ap.documentary_space_short(tmp_path) is None
+    assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) == "due"
+
+
+def test_a_full_disk_is_said_once_until_it_has_room(ap, db, monkeypatch, caplog):
+    from src import notifications
+    sent, resolved = [], []
+    monkeypatch.setattr(notifications, "resolve", lambda db, *keys: resolved.extend(keys) or len(keys))
+    monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel"])
+    _free(monkeypatch, ap, 1)
+    assert ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k))) is None   # Reels only: nothing
+    monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
+    with caplog.at_level("WARNING", logger="src.asset_pipeline"):
+        for _ in range(3):   # three nights
+            assert ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k)))
+    assert len(sent) == 1 and sent[0][1] == {"group": "needs", "key": ap.DOC_SPACE_NOTICE}
+    assert "Disk nearly full" in sent[0][0] and "Reels are not affected" in sent[0][0]
+    assert len([r for r in caplog.records if "No documentary photo search" in r.getMessage()]) == 3   # one a night
+    _free(monkeypatch, ap, 100)
+    assert ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k))) is None
+    assert resolved == [ap.DOC_SPACE_NOTICE] and not db.get_setting(ap.DOC_SPACE_NOTICE)
+    _free(monkeypatch, ap, 1)
+    ap.documentary_space_notice(db, lambda text, **k: sent.append((text, k)))
+    assert len(sent) == 2                                               # full again: said again, once
+
+
+def test_pending_film_is_capped_per_topic(ap, db, tmp_path, monkeypatch):
+    from src import archive_film
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
+    waiting = {"full": 2, "one": 1, "big": 0}
+    monkeypatch.setattr(archive_film, "pending_list", lambda assets, tid: [(None, {})] * waiting[tid])
+    monkeypatch.setattr(archive_film, "pending_mb", lambda assets, tid: 600.0 if tid == "big" else 10.0)
+    asked = []
+    monkeypatch.setattr(archive_film, "find", lambda topic, spec, assets, **k: asked.append((topic["id"], k)) or
+                        {"saved": [], "ask": []})
+    topics = [{"id": t, "title": t} for t in ("full", "big", "one")]
+    made = ap.documentary_film_intake(topics, db, tmp_path)
+    assert [t["id"] for t, _ in made] == ["one"]                       # at the cap: passed over, not recorded
+    assert asked == [("one", {"max_clips": 1, "europeana": False, "max_pending_mb": ap.FILM_PENDING_MAX_MB})]
+    assert not db.get_setting(ap.FILM_SEARCH_SETTING + "full")
+
+
+def test_a_film_search_stops_at_the_pending_cap(tmp_path, monkeypatch):
+    from src import archive_film
+    cands = [{"id": f"c{i}", "source_url": f"https://archive.org/details/c{i}"} for i in range(4)]
+    monkeypatch.setattr(archive_film, "archive_candidates", lambda q, k: (cands, []))
+    monkeypatch.setattr(archive_film, "europeana_candidates", lambda q, k: pytest.fail("no Europeana"))
+    offered = []
+    monkeypatch.setattr(archive_film, "_offer", lambda folder, cand: offered.append(cand["id"]) or {"id": cand["id"]})
+    monkeypatch.setattr(archive_film, "pending_mb", lambda assets, tid: 300.0 * len(offered))
+    found = archive_film.find({"id": "t", "title": "T"}, {"queries": ["q1", "q2"]}, tmp_path, max_clips=4,
+                              europeana=False, max_pending_mb=500)
+    assert offered == ["c0", "c1"] and len(found["saved"]) == 2         # 600 MB after two: no third film
+    offered.clear()
+    assert len(archive_film.find({"id": "t2", "title": "T"}, {"queries": ["q"]}, tmp_path,
+                                 europeana=False)["saved"]) == 4        # the operator's Find film: as before
+
+
+# ---------------------------------------------------------------------------------------------- C. pictures first
+
+
+def test_no_deep_sheet_is_built_when_the_pictures_cannot_reach_the_floor(monkeypatch):
+    from src import documentary_length as dl
+    from src.script_engine import ScriptEngine
+    engine = ScriptEngine()
+    built = []
+    monkeypatch.setattr(engine, "deep_sheet", lambda topic: built.append(topic["id"]) or {"facts": [{}] * 60})
+    monkeypatch.setattr(dl, "deep_facts", lambda tid: None)
+    plan = engine.documentary_length({"id": "t"}, photos=12, graphics=3)
+    assert built == [] and not plan.documentary and not plan.facts_known
+    note = plan.reel_only_note()
+    assert "no deep sheet built" in note and "too few pictures" in note and "17 more photos" in note
+    assert "verified fact" not in note
+    monkeypatch.setattr(dl, "deep_facts", lambda tid: 25)              # a sheet on disk still says its facts
+    assert engine.documentary_length({"id": "t"}, photos=12, graphics=3).facts == 25 and built == []
+    plan = engine.documentary_length({"id": "t"}, photos=40, graphics=3)   # 5:27 of pictures: the sheet is built
+    assert built == ["t"] and plan.documentary and plan.facts == 60
+
+
+# ---------------------------------------------------------------------------------------------- D. the night window
+
+
+def test_documentary_work_starts_by_0500_and_ends_before_the_0700_run(ap, monkeypatch):
+    run = _local(7, 0)
+    assert ap.documentary_window(_local(3, 0)) == run and ap.documentary_window(_local(5, 0)) == run
+    for late in (_local(5, 1), _local(8, 0), _local(2, 30), _local(23, 0)):   # 08:00: a misfire grace start
+        assert ap.documentary_window(late) is None
+    assert ap.documentary_step_fits(1800, _local(6, 30)) and not ap.documentary_step_fits(1800, _local(6, 31))
+    assert not ap.documentary_step_fits(60, _local(7, 30))
+
+
+def test_no_documentary_work_after_the_window(ap, db, tmp_path, monkeypatch):
+    from src import archive_film
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
+    _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
+    monkeypatch.setattr(archive_film, "find", lambda *a, **k: pytest.fail("no film search after 05:00"))
+    monkeypatch.setattr(ap, "_now", lambda: _local(5, 30))
+    assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
+    assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
+
+
+def test_a_documentary_refresh_stops_before_the_run(ap, monkeypatch):
+    from src import credits, image_review
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    monkeypatch.setattr(ap, "_load_pool", lambda folder: copy.deepcopy(state))
+    monkeypatch.setattr(ap, "save_credits", lambda folder, cr: (state.clear(), state.update(copy.deepcopy(cr))))
+    monkeypatch.setattr(ap, "pool_lock", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(ap, "not_ready_reason", lambda *a, **k: "")
+    monkeypatch.setattr(image_review, "review_pool", lambda topic, folder: {"status": "approved", "kept": 0})
+    monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
+    fetches = []
+
+    def fetch(tid, assets_dir, target=None, documentary=False):
+        fetches.append(documentary)
+        state["images"] = state["images"] + [_photo(100 + len(state["images"]) + i) for i in range(6)]
+        return True
+    monkeypatch.setattr(ap, "_fetch", fetch)
+    clock = [_local(6, 0), _local(6, 40)]                              # a second pass would end after 07:00
+    monkeypatch.setattr(ap, "_now", lambda: clock.pop(0) if len(clock) > 1 else clock[0])
+    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert fetches == [True]
+    fetches.clear()
+    state.pop("pool_doc_fetched_at")
+    monkeypatch.setattr(ap, "_now", lambda: _local(6, 45))             # too near the run for a first pass
+    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert fetches == []                                                # the Reel's pool is settled: nothing
+
+
+# ---------------------------------------------------------------------------------------------- E. Reel-only inert
+
+
+def _snapshot(root: Path):
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("formats", [["reel"], ["reel", "documentary"]])
+def test_a_reel_only_hosts_nightly_intake_asks_nothing_and_writes_nothing(formats, ap, db, tmp_path, monkeypatch):
+    """The reviewer's harness (review record, finding E): worst case, a deep sheet exists and a personal Europeana
+    key is set. With documentaries off nothing is asked, run or written; the control (on) does reach the intake."""
+    from src import documentary_length
+    monkeypatch.setattr(config, "VIDEO_FORMATS", formats)
+    monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
+    monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
+    asked, runs = _record_requests(monkeypatch), []
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
+        returncode=0, stdout="", stderr=""))
+    for tid in ("t1", "t2", "t3"):
+        (tmp_path / tid).mkdir()
+        (tmp_path / tid / "credits.json").write_text(json.dumps({"reviewed": True, "images": [
+            _photo(i) for i in range(12)]}), encoding="utf-8")
+    topics = [{"id": t, "title": t} for t in ("t1", "t2", "t3")]
+    before = _snapshot(tmp_path)
+    pick = ap.documentary_refresh_pick(topics, tmp_path)
+    film = ap.documentary_film_intake(topics, db, tmp_path)
+    if formats == ["reel"]:
+        assert pick is None and film == [] and asked == [] and runs == []
+        assert _snapshot(tmp_path) == before
+        assert all(not db.get_setting(ap.FILM_SEARCH_SETTING + t["id"]) for t in topics)
+        from src.control import documentary_photos
+        assert documentary_photos("t1", [_photo(i) for i in range(12)]) == ""
+    else:
+        assert pick == "t1" and len(film) == 1 and _hosts(asked) == ["archive.org"]   # R1: no Europeana
+
+
+# ---------------------------------------------------------------------------------------------- G. a bare figure
+
+
+def test_a_caption_that_opens_with_a_bare_figure_keeps_it_for_the_number_check():
+    from src import trace_check
+
+    def caption(text):
+        return dict(trace_check.surfaces({"title": "The ring", "caption": text}))["caption"]
+    assert caption("18. That's how many levels the city had.") == "18. That's how many levels the city had."
+    assert caption("1. The stone ring\n2. The walls\n3. The well") == "The stone ring\nThe walls\nThe well"
+    assert caption("1. 0:00 Intro") == "Intro"                            # a numbered timestamp is navigation
+    assert caption("18. That's it.\n\n3. The ring\n4. Its walls") == "18. That's it.\n\nThe ring\nIts walls"

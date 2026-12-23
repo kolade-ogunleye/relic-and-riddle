@@ -4421,11 +4421,15 @@ class ScriptEngine:
         pictures it has (`footage`: each approved archive clip's usable seconds, footage.approved_seconds). Kept for
         generate_deep_dive; a plan under the floor (config.DOC_FLOOR_MINUTES) means the topic stays Reel-only. A run
         starts here, so nothing an earlier run of the topic left in this engine (its sheet, package, verdicts) carries
-        over: the sheet is read again from disk."""
+        over: the sheet is read again from disk. Pictures first (rc88 ruling C): when they cannot reach the floor, no
+        deep sheet is built (its research and checks are model calls) and the plan says so."""
         from . import documentary_length
         self.__dict__.setdefault("_deep", {})[topic["id"]] = {}
-        sheet = self.deep_sheet(topic)
-        plan = documentary_length.plan(len((sheet or {}).get("facts") or []), photos, graphics, footage)
+        if documentary_length.pictures_reach_floor(photos, graphics, footage):
+            sheet = self.deep_sheet(topic)
+            plan = documentary_length.plan(len((sheet or {}).get("facts") or []), photos, graphics, footage)
+        else:   # a sheet already on disk still says what the facts allow; none is built for it
+            plan = documentary_length.plan(documentary_length.deep_facts(topic["id"]), photos, graphics, footage)
         self._deep_state(topic["id"])["plan"] = plan
         log.info("Documentary length for %s: %s", topic["id"], plan.status())
         return plan

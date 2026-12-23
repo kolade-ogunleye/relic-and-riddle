@@ -45,6 +45,7 @@ def headers_for(url: str) -> dict:
 # API etiquette for non-interactive tasks: pause while the database servers lag (seconds).
 MAXLAG = 5
 MIN_PIXELS = 1_500_000
+RENDITION_HEIGHT = 2880   # the rendition every search asks for (iiurlheight): kept 9:16 crop 1620 px
 MIN_HEIGHT = 1000
 MIN_VERTICAL_CROP = 1080
 NATIVE_VERTICAL_CROP = 1350
@@ -112,6 +113,7 @@ class RateLimited(requests.HTTPError):
 # the Wikimedia rule is to stop on a 429, never to go round it with the next file of the same search.
 RATE_LIMIT_HOLD = 600
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
+HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
 _held_until: dict[str, float] = {}   # host -> time.monotonic() its hold ends, for this process
 
 
@@ -119,6 +121,14 @@ def held_hosts() -> list[str]:
     """The hosts this process asks nothing of now: each answered a 429 that was not waited out."""
     now = time.monotonic()
     return sorted(h for h, until in _held_until.items() if until > now)
+
+
+def hold_ends():
+    """When the last of this process's host holds ends, as a UTC datetime (Retry-After included), or None."""
+    from datetime import UTC, datetime, timedelta
+    now = time.monotonic()
+    left = max((until - now for until in _held_until.values() if until > now), default=0.0)
+    return datetime.now(UTC) + timedelta(seconds=left) if left > 0 else None
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
@@ -344,7 +354,8 @@ def search(query: str, limit: int = 50, max_wait: int = 60) -> list:
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit,
-        "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata", "iiurlheight": 2880,
+        "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata",
+        "iiurlheight": RENDITION_HEIGHT,
         "tllimit": "max", "tltemplates": "Template:PD-old-70|Template:PD-old-80|Template:PD-old-90|Template:PD-old-100|"
             "Template:PD-old-70-expired|Template:PD-old-100-expired|Template:PD-US-expired|Template:PD-Art|Template:PD-old-auto-expired",
         "clcategories": "|".join(GRADE_CATEGORIES), "cllimit": "max",
@@ -710,9 +721,12 @@ def photo_year(raw: str) -> Optional[int]:
 
 def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pixels: int = MIN_PIXELS,
                min_height: int = MIN_HEIGHT, essential_titles: dict | None = None,
-               min_crop_width: int = MIN_VERTICAL_CROP) -> Iterator[dict]:
+               min_crop_width: int = MIN_VERTICAL_CROP, rendition: bool = False) -> Iterator[dict]:
     """Relevant (title contains a keyword), openly licensed, high-enough-resolution images.
-    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview.
+    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview. `rendition` (rc88,
+    the documentary's nightly intake: Wikimedia's rule for bulk downloads) takes Commons' 2880-px-tall rendition
+    (RENDITION_HEIGHT, the search's iiurlheight) of any file taller than it instead of the original, judged on the
+    rendition's own size; the Reel's searches pass nothing and keep the original.
     `min_crop_width` is the 9:16 crop floor of a search; a caller reading the rights of a photo a set already holds
     (museum_sources.reconfirm_openverse) passes 0 for the three size floors: its size was judged when it was fetched."""
     keywords = [normalize(k) for k in keywords]
@@ -747,15 +761,19 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
         if not essential and (w * h < min_pixels or (h < min_height and w < min_height)
                               or vertical_crop_width(w, h) < min_crop_width):
             continue
+        size = (w, h)
 
         # The original file: Wikimedia's cached 2880-px rendition measured 32-37 dB PSNR against it at
         # final frame size (its re-compression and sharpening change fine texture). Downloads stay one
         # at a time with a pause between; only files over 35 MB use the rendition.
         orig_url = info.get("url")
         target_url = orig_url if orig_url and 0 < info.get("size", 0) <= 35_000_000 else (info.get("thumburl") or orig_url)
+        if rendition and info.get("thumburl") and 0 < int(info.get("thumbheight") or 0) < h:
+            th = int(info["thumbheight"])
+            target_url, w, h = info["thumburl"], int(info.get("thumbwidth") or round(w * th / h)), th
         # A width-limited rendition can discard the height a portrait crop needs.
         # Prefer the original when it improves crop headroom and fits the byte cap.
-        if target_url != orig_url:
+        elif target_url != orig_url:
             th = info.get("thumbheight") or min(h, 2880)  # search requests iiurlheight=2880
             tw = info.get("thumbwidth") or int(w * th / h)
             if (vertical_crop_width(tw, th) < NATIVE_VERTICAL_CROP
@@ -763,7 +781,8 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
                 target_url = orig_url
             else:
                 w, h = tw, th
-        if not essential and vertical_crop_width(w, h) < min_crop_width:
+        if not essential and (vertical_crop_width(w, h) < min_crop_width
+                              or (rendition and (w, h) != size and w * h < min_pixels)):
             continue
 
         # A CC BY file nobody can be credited for is refused here, with the reason, rather than fetched,

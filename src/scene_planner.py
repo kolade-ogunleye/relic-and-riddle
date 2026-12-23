@@ -1037,14 +1037,16 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             else:
                 target = out[0] if still(out[0]) else None
             refused = target is not None and _hold_refused(out, durations, k, Path(target), pool, reserve)
+            why: dict[str, int] = {}   # why no unused photo stood in (_stand_in), for the gate's message
             if refused and line_beat.get(Path(pick)) == k + 1 and _distinct_pick(out, k):
                 entry["fallback"] = "kept"
                 report.setdefault("kept", []).append({"beat": k + 1, "picture": pick.name,
                                                       "instead_of": Path(target).name})
                 log.info("Beat %d: no picture shows its line; %s stays (holding %s would be refused by the Reel gate).",
                          k + 1, pick.name, Path(target).name)
-            elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache,
-                                                             subject, places)) is not None:
+            elif refused and (stand_in := _stand_in(k, line, out, pool, reserve, visual_of[k], cache, subject,
+                                                    places, kept_for={Path(p) for p, b in line_beat.items()
+                                                                      if b != k + 1}, why=why)) is not None:
                 # A hold the Reel gate would refuse stops the run after the voice (production 2026-12-18: 9.0 s,
                 # a repeat). In its place, a general view of the topic's own site or object, declared as one:
                 # never a detail, a repeat, another object of its kind, or (for a named subject) an inside view that
@@ -1089,6 +1091,16 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 report["held"].append({"beat": k + 1, "from": pick.name, "to": out[0].name, "quarantine_anchor": True})
                 log.info("Beat %d: asset quarantine: planned %s contradicts line %r; holding hero anchor (%s) to prevent QA gate block.",
                          k + 1, pick.name, clip(line), out[0].name)
+            if refused and entry["fallback"] == "held":
+                # a hold the Reel gate will refuse: why no photo took the beat, for the gate's message
+                # (coverage_refusal)
+                left = _unused_own(out, pool, reserve)
+                entry["hold_refused"] = "no_stand_in" if left else "thin"
+                if left:
+                    entry["unused_own"], entry["stand_in_refusals"] = left, dict(why)
+                log.info("Beat %d: %s", k + 1, f"{left} unused photo(s) of the topic are left, but none may stand in "
+                         f"for its line ({why})" if left else "no unused photo of the topic is left (the photo set "
+                         "is too thin)")
             entry["macro_drift"] = True
             report.setdefault("macro_drifts", []).append(k)
             report["unshown"].append(entry)
@@ -1417,8 +1429,140 @@ def _names_a_feature(entry: dict[str, Any], line: str, subject: str) -> bool:
     return bool(_title_names(entry, subject))
 
 
+# Parts of a site or object a line can name (rc88 review R5), lightly singular as subject_words reads them: an inside
+# view could pass for any of them. Closed and topic-agnostic.
+_PART_WORDS = frozenset({
+    "aisle", "altar", "apse", "arch", "balcony", "basin", "bath", "cave", "ceiling", "cell", "chamber", "chapel",
+    "cistern", "cloister", "colonnade", "column", "corridor", "court", "courtyard", "crypt", "dome", "door", "doorway",
+    "entrance", "facade", "floor", "fountain", "fresco", "frieze", "gallery", "garden", "gate", "gateway", "grotto",
+    "hall", "inscription", "level", "minaret", "mosaic", "mural", "nave", "niche", "panel", "passage", "passageway",
+    "pillar", "platform", "pool", "portal", "porch", "relief", "room", "sanctuary", "sanctum", "sarcophagus", "shaft",
+    "shrine", "spire", "stair", "staircase", "stairway", "statue", "storey", "stupa", "temple", "terrace", "throne",
+    "tomb", "tower", "tunnel", "vault", "wall", "well", "window", "wing"})
+# Part words that name one kind of space or piece: a topic whose own title says one ("the Amber Room") says them all
+# of itself ("the chamber" there is the room)
+_PART_KINDS = (frozenset({"room", "chamber", "hall"}), frozenset({"temple", "shrine", "sanctuary", "sanctum"}),
+               frozenset({"tomb", "crypt", "sarcophagus"}), frozenset({"tunnel", "passage", "passageway", "corridor"}),
+               frozenset({"tower", "spire", "minaret"}), frozenset({"gate", "gateway", "portal", "door", "doorway",
+                                                                   "entrance"}),
+               frozenset({"stair", "staircase", "stairway"}), frozenset({"cave", "grotto"}),
+               frozenset({"column", "pillar", "colonnade"}), frozenset({"fresco", "mural"}),
+               frozenset({"relief", "frieze"}), frozenset({"bath", "pool", "basin", "cistern"}))
+# A definite name ("the Hall of Mirrors", "the Court of the Myrtles", "the Battle of Actium"), and a name in
+# quotation marks
+_DEFINITE_NAME = re.compile(r"\b[Tt]he\s+((?:[A-Z][\w'’-]*)"
+                            r"(?:\s+(?:of(?:\s+the)?|the|de|di|del|du|des|la|le|el|al)?\s*[A-Z][\w'’-]*)*)")
+_QUOTED_NAME = re.compile(r"[“\"]([^”\"]{2,60})[”\"]")
+
+
+def _plain(word: str) -> str:
+    """A name's word lower-cased and lightly singular, as written ("Holies" -> "holy", "Mirrors" -> "mirror")."""
+    return re.sub(r"(?<!s)s$", "", re.sub(r"ies$", "y", word.lower()))
+
+
+def _part_word(word: str) -> str:
+    """The part word (_PART_WORDS) a written word is a form of, or "" (rc88 re-review): possessive with either
+    apostrophe ("the Shrine's", "the halls’"), plural in -s, -es after ch/sh/x/s or -ies ("arches", "porches",
+    "galleries", "sanctuaries"). Only a form that ends on a part word is read, so other words keep theirs ("glass",
+    "series", "Moses"); a part word subject_words leaves out as naming nothing ("as well") stays left out."""
+    w = re.sub(r"['’]s?$", "", word.lower())
+    forms = [w, w[:-1] if w.endswith("s") else "", w[:-2] if re.search(r"(?:ch|sh|x|s)es$", w) else "",
+             w[:-3] + "y" if w.endswith("ies") else ""]
+    return next((f for f in forms if f in _PART_WORDS and f in _words(f)), "")
+
+
+def _part_words(text: str) -> set[str]:
+    """The part words a text names, in whatever form it writes them (_part_word); hyphenated words split."""
+    return {p for w in re.findall(r"[^\W\d_][\w'’]*", str(text or "").replace("-", " ")) if (p := _part_word(w))}
+
+
+def _part_by_name(name: str) -> bool:
+    """Whether an "X of Y" name names a part (rc88 re-review): its head is a part word ("the Hall of Mirrors", "the
+    Court of the Myrtles") or the name repeats its head ("the Holy of Holies"). An event, an institution, a title or
+    a building elsewhere is none ("the Conquest of Mexico", "the Church of England", "the Sultan of Delhi", "the
+    Catherine Palace of Tsarskoye Selo")."""
+    before, sep, after = re.sub(r"['’]s\b", "", name).partition(" of ")
+    if not sep or not before.split():
+        return False
+    head = _plain(before.split()[-1])
+    return head in _PART_WORDS or bool(_part_word(before.split()[-1])) or head in {_plain(w) for w in after.split()}
+
+
+def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
+    """Whether a line names a part of the site or object beyond the topic's own name (rc88 review R5, keeping the
+    2026-12-18 ruling): a part word (_PART_WORDS: "its innermost shrine", "the upper gallery"), or a part by name: a
+    quoted name, or an "X of Y" name headed by a part word or repeating its head (_part_by_name: "the Hall of
+    Mirrors", "the Holy of Holies"). Never the topic's own title words, nor the part words of its own kind
+    (_PART_KINDS: "the chamber" of the Amber Room), nor its places (`places`: city, region, country). "the Second
+    World War", "the Red Army", "the Church of England" name no part; a line about the topic as a whole ("Yet the
+    room remains lost.") names none."""
+    own = _words(subject) | _words(places) | _part_words(subject) | _part_words(places)
+    kin = set().union(*(group for group in _PART_KINDS if any(_same_word(x, o) for x in group for o in own)))
+
+    def mine(w: str) -> bool:
+        return w in kin or any(_same_word(w, o) for o in own)
+    if any(not mine(p) for p in _part_words(line)):
+        return True
+    for m in _QUOTED_NAME.finditer(line or ""):
+        if any(not mine(w) for w in _words(m.group(1))):
+            return True
+    return any(_part_by_name(m.group(1)) and any(not mine(w) for w in _words(m.group(1)))
+               for m in _DEFINITE_NAME.finditer(line or ""))
+
+
+def _set_names_line(line: str, subject: str, photos: list[Path]) -> bool:
+    """Whether a record of the topic's photo set (its title, what the photo review and a look saw, its description)
+    names something the line names beyond the topic's own name (line_names): the line names a feature of the site
+    the photos show ("the Holy of Holies"), so any inside view of it could be taken for that feature."""
+    named = line_names(line, subject)
+    if not named:
+        return False
+    seen: set[str] = set()
+    for p in photos:
+        source = picture_id(Path(p))
+        if source in seen or _shot_kind(Path(p)) is None:
+            continue
+        seen.add(source)
+        entry = _photo_entry(Path(p))
+        if entry and any(_same_word(w, r) for w in named for r in _words(
+                _record_text(entry) + " " + str(entry.get("description") or ""))):
+            return True
+    return False
+
+
+def _unused_own(out: list[Path], pool: list[Path], reserve: list[Path] | None) -> int:
+    """How many rights-clean photos of the topic's own (image review tier topic or kept) no beat of `out` shows."""
+    from .credits import rights_gap
+    from .image_review import tier
+    shown = {picture_id(Path(p)) for p in out}
+    left = set()
+    for cand in (Path(p) for p in [*pool, *(reserve or [])]):
+        source = picture_id(cand)
+        if source in shown or source in left or _shot_kind(cand) != "photo" or not cand.is_file():
+            continue
+        entry = _photo_entry(cand)
+        if entry and not rights_gap(entry) and tier(entry) in STAND_IN_TIERS:
+            left.add(source)
+    return len(left)
+
+
+# Why a photo of the topic's own left unused could not stand in (rc88 review R4), in the gate's words:
+# (one, more than one)
+STAND_IN_REFUSALS = {
+    "detail": ("is a detail or close-up", "are details or close-ups"),
+    "unknown": ("has no view on its record", "have no view on their records"),
+    "text": ("shows text", "show text"),
+    "plan": ("is a plan or model, not a view", "are plans or models, not views"),
+    "inside": ("is an inside view, and the line names a part of the site",
+               "are inside views, and the line names a part of the site"),
+    "names": ("could be taken for what the line names", "could be taken for what the line names"),
+    "kept": ("was found for another beat's line", "were found for another beat's line"),
+}
+
+
 def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: list[Path] | None,
-              visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "") -> Path | None:
+              visual: str | None, cache: dict[str, Any] | None, subject: str = "", places: str = "",
+              kept_for: set[Path] | frozenset = frozenset(), why: dict[str, int] | None = None) -> Path | None:
     """A general view of the topic's own site or object for beat k (0-based), whose line no photo shows, where a
     held shot would be refused by the Reel gate (2026-12-18). Only a rights-clean photo (no rights gap: what
     usable_photos offers), never a detail crop, never one another beat shows (beat k's own pick may stay as one).
@@ -1436,14 +1580,33 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     stand-in gets no look), is never one. Chosen with no call: one no look judged wrong for this
     line first; then, for a kind-of-thing line, the one whose recorded descriptions name the most of what the line
     names, for a named subject a plan or model before a view, then the widest by its record (scale_score); then the
-    planner's order (beat k's pick, the pool, the reserve)."""
+    planner's order (beat k's pick, the pool, the reserve).
+
+    rc88 (production, Amber Room 2026-12-22: 18 on-topic photos, every one an inside view or a detail of a room, so no
+    stand-in for "soldiers of Army Group North dismantled the entire" or "Royal Air Force bombing struck"; the shot was
+    held and the gate refused the repeats): for a named subject or a line of unknown class an inside view of the
+    topic's own may stand in too, after every exterior view and plan, when the line names no part of the site
+    (_line_names_a_part: no part word, no part by name) and no record of the set names anything the line names
+    (_set_names_line): an inside view could then pass for no feature of the site. A line naming one (the Holy of
+    Holies) keeps the 2026-12-18 rule: never an inside view. A photo fetched for another beat's line (`kept_for`,
+    fit_to_lines' line_beat) is never taken: that line may still show it. `why`, when given, counts why each unused
+    rights-clean photo of the topic's own was not taken (STAND_IN_REFUSALS), for the gate's message."""
     from .credits import rights_gap
     from .image_review import tier
     from .picture_coverage import ABSTRACT, KIND_OF_THING
     kind = visual in (KIND_OF_THING, ABSTRACT)
     allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
+    if not kind and not _line_names_a_part(line, subject, places) and not _set_names_line(
+            line, subject, [*out, *pool, *(reserve or [])]):
+        allowed.add("interior")
     words = subject_words(line)
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}
+    kept = {picture_id(Path(p)) for p in kept_for} - shown
+    tally = why if why is not None else {}
+
+    def refused(entry: dict[str, Any], reason: str) -> None:
+        if tier(entry) in STAND_IN_TIERS:   # a photo of the topic's own (_unused_own counts these)
+            tally[reason] = tally.get(reason, 0) + 1
     best: tuple | None = None
     for order, cand in enumerate([Path(out[k]), *(Path(p) for p in list(pool) + list(reserve or []))]):
         source = picture_id(cand)
@@ -1455,17 +1618,28 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
             continue
         view = _stand_in_view(entry)
         own = tier(entry) in STAND_IN_TIERS or (view == "plan" and tier(entry) == "context")
-        if view not in allowed or not own or _TEXT_IN_PICTURE.search(
-                _record_text(entry) + " " + str(entry.get("description") or "")):
+        if source in kept:
+            refused(entry, "kept")
+            continue
+        if not own:
+            continue
+        if _TEXT_IN_PICTURE.search(_record_text(entry) + " " + str(entry.get("description") or "")):
+            refused(entry, "text")
+            continue
+        if view not in allowed:
+            refused(entry, "inside" if view == "interior" and _line_names_a_part(line, subject, places) else
+                    "names" if view == "interior" else view if view in STAND_IN_REFUSALS else "unknown")
             continue
         if (_names_another(entry, line, subject, places) or _other_front(entry, line, subject)) if kind \
                 else _names_a_feature(entry, line, subject):
+            refused(entry, "names")
             continue
         if kind:
             closest: tuple = (-len(words & graphic_match.tokens(_known_text(cand, cache))),)
         else:
             closest = (view != "plan", -(scale_score(entry) or 0.0))
-        rank = (_judged_wrong(cand, line, cache), *closest, order)
+        # an inside view for a named subject only after every exterior view and plan (rc88)
+        rank = (not kind and view == "interior", _judged_wrong(cand, line, cache), *closest, order)
         if best is None or rank < best[0]:
             best = (rank, cand)
     return best[1] if best else None
@@ -2654,7 +2828,7 @@ def hold_for_short_pool(beats: List[Dict[str, Any]], scenes: List[Path], duratio
         first_at.setdefault(here, k)
     report = {"merged": [k + 1 for k, g in enumerate(groups) if len(g) > 1], "shown": sorted(set(shown)),
               "repeats": repeats, "distinct": distinct, "still_beats": still_beats, "short": short,
-              "storyboard": not merge}
+              "available": available if available is not None else distinct, "storyboard": not merge}
     if report["merged"] or repeats:
         log.info("Pictures: %d distinct for %d photo beats; %d beat(s) now hold one picture over two or more lines, "
                  "%d repeat(s) left.", distinct, still_beats, len(report["merged"]), len(repeats))
@@ -2771,6 +2945,44 @@ def storyboard_opening_note(notes: str, scenes: List[Path]) -> str:
 
 
 HOLD_NOTE_LABEL = "🔁 Pictures"
+
+
+def _refusals(row: dict[str, Any]) -> str:
+    """Why no unused photo stood in for a held line (fit_to_lines' "stand_in_refusals"), in plain words: "10 are
+    details or close-ups, 2 are inside views, and the line names a part of the site"."""
+    counts = {r: n for r, n in (row.get("stand_in_refusals") or {}).items() if r in STAND_IN_REFUSALS and n}
+    if not counts:
+        n = row.get("unused_own")
+        return f"none of the {n} unused photos is a general view of the topic" if isinstance(n, int) and n > 1 \
+            else "no unused photo is a general view of the topic"
+    return ", ".join(f"{n} {STAND_IN_REFUSALS[r][n != 1]}" for r, n in sorted(counts.items(), key=lambda x: -x[1]))
+
+
+def coverage_refusal(gate: dict[str, Any], fit: dict[str, Any] | None = None,
+                     held: dict[str, Any] | None = None) -> str:
+    """The run's failure when the Reel photo coverage gate (reel_photo_coverage) refuses the plan: its problems, and
+    why no photo took a held line's beat (rc88): the set too thin (fewer distinct photos than photo beats, `held`
+    from hold_for_short_pool, or no unused photo of the topic left for a line, fit_to_lines' "hold_refused"), else
+    unused photos left that none may stand in for the line, with why (STAND_IN_REFUSALS: details, inside views
+    for a line that names a part of the site ...)."""
+    rows = [u for u in (fit or {}).get("unshown") or [] if isinstance(u, dict) and u.get("hold_refused")]
+    held = held or {}
+
+    def lines(which) -> str:
+        said = [f"“{clip(str(u.get('line') or ''), 60)}”" for u in which if str(u.get("line") or "").strip()]
+        return ", ".join(said) or "its lines"
+    note = ""
+    thin = [u for u in rows if u["hold_refused"] == "thin"]
+    if held.get("short") or thin:
+        counts = (f" ({held['available']} distinct photos for {held.get('still_beats', '?')} photo beats)"
+                  if held.get("short") and isinstance(held.get("available"), int) else "")
+        note = f" The photo set is too thin{counts}" + (f": no unused photo of the topic was left for {lines(thin)}"
+                                                         if thin else "") + "."
+    elif rows:
+        note = " Unused photos of the topic are left, but none may stand in " + "; nor ".join(
+            f"for {lines([u])}: {_refusals(u)}" for u in rows) + "."
+    return ("Reel photo coverage: " + "; ".join(gate.get("problems") or []) + "." + note
+            + " Add distinct photos or revise the storyboard before rendering.")
 
 
 def hold_note(report: Dict[str, Any], reserve_used: Optional[List[str]] = None,

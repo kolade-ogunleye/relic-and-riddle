@@ -10,7 +10,9 @@ Two layers:
    figure and cover line must say no more than the sheet (headline_gate: no disputed figure as one number,
    no limiting word dropped, no size without what it measures).
 2. Claude, without web search (cheap and repeatable): each claim is matched to a fact id;
-   untraced claims, contradictions and claims that drop a disputed fact's hedge fail.
+   untraced claims, contradictions and claims that drop a disputed fact's hedge fail. A figure that is an exact
+   conversion of a fact's figure (src/unit_trace.py: decided in code) is shown to it as that fact's figure, so a
+   model never judges the arithmetic of a conversion (rc88).
 The same claim gets the same verdict every time, because it is judged against the same evidence.
 The independent web-searching second check (fact_checker.second_opinion) still runs afterwards.
 """
@@ -22,7 +24,7 @@ from typing import Any, Dict, List, Literal, Tuple
 from pydantic import BaseModel
 
 from . import fact_sheet
-from . import free_llm, prompt_fence
+from . import free_llm, prompt_fence, unit_trace
 from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
@@ -123,14 +125,21 @@ def checker_models() -> dict[str, str]:
 def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
                      pairs: list[tuple[str, str]] | None = None) -> list[str]:
     """Deterministic layer: numbers that appear in published text (`pairs`, else every surface) but nowhere in the
-    sheet."""
+    sheet. A figure in another unit than its fact is decided by unit_trace's one rule (rc88): a faithful conversion is
+    in the sheet in every kind it reads (area, volume, mass, temperature, speed as well as length), and one stated
+    more finely than its fact ("137.8 feet" for "42 metres") is not, whatever the +-3 % below would say."""
     supported = fact_sheet.all_numbers(sheet)
     problems = []
     for where, text in surfaces(payload) if pairs is None else pairs:
+        traced, finer = unit_trace.number_verdicts(text, sheet)
         for n in fact_sheet.numbers_in(text):
             if n <= 10 and where in ("slide", "story"):
                 continue  # slide/step counters ("02") aren't claims
-            if not fact_sheet._number_supported(n, supported):
+            if n in supported or n in traced:
+                continue
+            if n in finer:
+                problems.append(f"{where}: {n:g} is stated more finely than the fact sheet states it")
+            elif not fact_sheet._number_supported(n, supported):
                 problems.append(f"{where}: {n:g} is not in the fact sheet")
     return sorted(set(problems))
 
@@ -195,6 +204,12 @@ def _is_empirical_claim(claim: Any) -> bool:
         # Guard against uncited empirical claims disguised as rhetorical framing
         return _empirical_rhetoric(text)
     return _empirical_rhetoric(str(claim))
+
+
+def _as_published(report, converted: list) -> None:
+    """Each claim the checker reported in the published copy's words (unit_trace.as_published)."""
+    for claim in report.claims if converted else []:
+        claim.claim = unit_trace.as_published(claim.claim, claim.where, converted)
 
 
 def _validate_trace(report, sheet):
@@ -297,10 +312,13 @@ EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator chan
              "list none of its claims.")
 
 
-def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]]) -> str:
+def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]], sheet: dict[str, Any] | None = None) -> str:
+    """The copy an edit left as it was, as context, its faithful conversions in the fact's units like the package's
+    (unit_trace.in_fact_units: the model never reads the conversion it may not judge)."""
     changed = {(w, _norm(s)) for w, s in only}
     rest = [(w, " ".join(u for u in _units(w, t) if (w, _norm(u)) not in changed)) for w, t in surfaces(payload)]
-    return _package([(w, t) for w, t in rest if t.strip()])
+    shown, _ = unit_trace.in_fact_units([(w, t) for w, t in rest if t.strip()], sheet)
+    return _package(shown)
 
 
 # ---------------------------------------------------------------- conflicting readings (rc87)
@@ -575,15 +593,18 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
     headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
     readings = disputed_readings(surfaces(payload), sheet)   # rc88's copy checks are advisory: copy_check_note
-    package = _package(pairs)
+    shown, converted = unit_trace.in_fact_units(pairs, sheet)   # a faithful conversion read as its fact's figure
+    package = _package(shown)
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
     if only is not None:
-        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs)}\n</checked_copy>\n\n{EDIT_NOTE}"
+        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n{EDIT_NOTE}"
     if traces:
         trace_lines = []
         for t in traces:
             s_text = t.get("sentence") if isinstance(t, dict) else getattr(t, "sentence", str(t))
+            # the writer's sentence as the package shows it (rc88 review: the trace still said the feet)
+            [(_, s_text)], _ = unit_trace.in_fact_units([("narration", str(s_text or ""))], sheet)
             f_ids = t.get("fact_ids") if isinstance(t, dict) else getattr(t, "fact_ids", [])
             t_type = t.get("trace_type") if isinstance(t, dict) else getattr(t, "trace_type", "")
             trace_lines.append(f"- \"{s_text}\" -> declared facts: {f_ids} ({t_type})")
@@ -600,6 +621,7 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
                   f"{trace_hint}")
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
         report = _validate_trace(report, sheet)
+        _as_published(report, converted)
     else:   # nothing to judge (main._verify_final_copy asks no checker then)
         report = TraceReport(claims=[])
     if not report.claims and not _claim_free(pairs, only):
@@ -693,12 +715,14 @@ def _no_claims(summary: str, pairs: list[tuple[str, str]]) -> Findings:
 @llm_task("trace_check_act")
 def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bool, List[str]]:
     """Checks a single narrative act's narration against the fact sheet."""
+    [(_, shown)], converted = unit_trace.in_fact_units([("narration", act_text)], sheet)
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
-        f"<act_{act_number}_narration>\n{act_text}\n</act_{act_number}_narration>"
+        f"<act_{act_number}_narration>\n{shown}\n</act_{act_number}_narration>"
     )
     report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=4000)
     report = _validate_trace(report, sheet)
+    _as_published(report, converted)
     if not report.claims:
         return False, [f"Act {act_number}: no claims were reviewed."]
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
@@ -821,12 +845,13 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
                 quotes.append(e)
     listing = "\n".join(f"Q{i}: [{e['url'].split('/')[2] if '//' in e['url'] else e['url']}] {e['quote']}"
                         for i, e in enumerate(quotes, 1))
-    package = _package(judged)
+    shown, converted = unit_trace.in_fact_units(judged, sheet)   # a faithful conversion read as its fact's figure
+    package = _package(shown)
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
     if only is not None:
-        context = prompt_fence.fence("checked_copy", _edit_context(payload, judged), mark)
+        context = prompt_fence.fence("checked_copy", _edit_context(payload, judged, sheet), mark)
         prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
@@ -866,6 +891,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
         prompt_fence.check_reply(report, mark)
     except prompt_fence.FenceEchoed as e:
         return "fail", 0.0, [], f"Evidence check rejected: {e}"
+    _as_published(report, converted)
     for claim in report.claims:
         if not _is_empirical_claim(claim):
             continue

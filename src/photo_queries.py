@@ -554,7 +554,8 @@ def _named_spec(spec: dict, page: str, found: dict, places: tuple, city: str) ->
     queries: dict[str, str] = {}
     for q in [*names, *parts[:PARTS_SEARCHED], *spec.get("queries", [])]:
         q = " ".join(str(q or "").split())
-        if q and not truncation(q, names):   # never searched bare (a page's own name is never one)
+        # never searched bare; a page's own name is never one (Ur, whose native name is "Urim")
+        if q and (q.casefold() == str(page or "").casefold() or not truncation(q, names)):
             queries.setdefault(q.casefold(), q)
     # Without a page, the subject's bare name (the first search) names it for its keywords, never a display title
     named = [*names, *parts] or list(queries.values())[:1]

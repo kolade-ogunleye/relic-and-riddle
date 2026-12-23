@@ -103,3 +103,14 @@ def test_no_name_of_the_23_approved_sets_is_a_truncation():
                 names, _parts, _langs = pq._page_names(topic["wikipedia_title"], found, tuple(topic["places"]))
                 every = [n for n in [label, topic["wikipedia_title"], *[t for t, _ in found["native"]]] if n]
                 assert names == list(dict.fromkeys(every))[:pq.NAMES_MAX], slug
+
+
+@pytest.mark.parametrize("page, native, first, also", [("Ur", "Urim", "Ur", "Urim"),
+                                                        ("Troy", "Troya", "Troy", "Troya")])
+def test_the_pages_own_name_is_always_searched_first(wikidata, page, native, first, also):
+    """Review R6: a page whose other name extends it (Ur, "Urim"; Troy, "Troya") keeps its own name as the first
+    search; the truncation rule never drops the page."""
+    wikidata[page] = _item("Q9000101", page, [(native, "und")])
+    spec = pq.new_topic_spec({"queries": [f"{page} ruins"], "keywords": [page.lower()]}, wikipedia_title=page,
+                             places=("", "", ""), city="")
+    assert spec["queries"][:2] == [first, also] and spec["subject_derived"]["names"][0] == page

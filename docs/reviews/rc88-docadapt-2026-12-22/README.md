@@ -141,18 +141,18 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
     3, plus up to 3 identity searches and the curated shot queries), at most 2 category calls, then one download per
     candidate until the pool reaches its target (two candidates per photo the documentary lacks, at most
     2 x photo_target: 122 for 61), diversity rejects included. Paced one at a time with a 1 s pause. Upper bound from
-    a 12-photo pool: about 40 API calls + up to ~110 downloads in the first pass; in practice bounded by what the
-    searches return (the dev hand-back's best pool held 19 usable). Vision review: 12 photos a call, so up to ~10
-    calls a pass on the configured review model (free tier on development).
+    a 12-photo pool: about 40 API calls a pass; downloads at most 40 originals a night in all (round 2, ruling 5).
+    Vision review: 12 photos a call, so at most 4 calls a night on the configured review model (free tier on
+    development).
   - Archive film for one candidate: up to 4 queries x (1 search + up to 6 item records + 1 ask search) on
-    archive.org with a 1 s pause, no Europeana without `EUROPEANA_PROJECT_KEY=true` (fix round 1, R1), at most 2 films
+    archive.org with a 1 s pause, no Europeana without `EUROPEANA_KEY_KIND=project` (fix rounds 1-2), at most 2 films
     waiting per topic (fix round 1, R2; each download at most `ARCHIVE_FILM_MAX_MB`) into `footage/pending/`. Each
     candidate once per `PHOTO_POOL_REFRESH_DAYS` (90).
 - When: the nightly job runs at 03:00 in `DEFAULT_TIMEZONE` (ABT on production) under its busy lease. Worst case
   added by the documentary: 3 x `FETCH_TIMEOUT` (30 min) = 90 min of photo search plus about 25 min of film search
   (4 queries x 8 requests x 41 s timeouts). Fix round 1 (D) bounds it by construction: documentary work starts only
-  until 2 h before the daily run (`SCHEDULE_DAILY_RUN_TIME`; 05:00 for 07:00), and each photo pass (30 min budget) or
-  film search (30 min) only if it ends before the run; a pass the scheduler's 6 h misfire grace starts late does the
+  until 2 h before the daily run (`SCHEDULE_DAILY_RUN_TIME`; 05:00 for 07:00), and each photo pass (fetch and review:
+  30 min + 10 s a downloaded photo, round 2) or film search (30 min) only if it ends before the run; a pass the scheduler's 6 h misfire grace starts late does the
   Reel's refresh only. No posting slot falls between 03:00 and 07:00 in the shipped defaults (`REEL_POST_TIMES`
   12:00,19:00, `FB_TEXT_POST_TIME` 09:00).
 - Deep fact sheet in prebuild (Q4, priced, not enabled): one deep sheet is one writer call of about 49,000 characters
@@ -162,7 +162,30 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
   the same relevance and card checks. Multiply by the writer model's current list price; on the free tier it is quota,
   not money. Nothing here enables it.
 
-## Review fix round 1 (review record: MERGE-AFTER-FIXES; lander rulings R1-R3, A-G)
+## Review fix round 2 (re-review of 2272e53c: MERGE-AFTER-FIXES; lander rulings 1-7)
+
+Each row: the change, and its test in `tests/test_rc88_docadapt.py`. On 2272e53c these fail: 12 failed (the two
+Europeana harness cases and the env_sync test only by the setting's new name), 23 passed.
+
+| Ruling | Change | Test |
+|---|---|---|
+| 1 one shared hold | `commons.share_holds(store, reader)`, registered by `asset_pipeline.register_holds` (at import, and called by `main.main` and the fetch script's `main`): a Wikimedia 429 set by `commons._get` in any process (the daemon's Telegram Fetch, a run's beat images, Wikipedia/Wikidata reads, the fetch script) is written to `wikimedia-rate-limit-until` (later end wins), and `_get` asks no Wikimedia host while it lasts. The database is opened once per path for it. | The reviewer's probe: `test_a_429_met_in_process_is_held_by_every_process` (in-process 429, Retry-After 3600; a process without that memory and a reloaded module hold it; commons, upload and Wikipedia are not asked) |
+| 2 Wikimedia only | `commons.is_wikimedia`; `hold_ends`, `held_hosts(wikimedia=True)`, the shared store and read and the fetch script's exit 76 and its topic stop cover Wikimedia hosts only (`WIKIMEDIA_HOSTS`: wikimedia, wikipedia, wikidata, wikisource, wikivoyage). A museum host's 429 holds only that host in its process; "Wikimedia asked us to slow down" appears only for a Wikimedia hold. | `test_a_museum_hosts_429_holds_only_that_host` (Library of Congress 429: that host held, Wikimedia asked, nothing stored, the fetch script searches every topic and does not exit 76) |
+| 3 window and budget | `_ensure_pool` checks `documentary_window()` before the first documentary pass and `documentary_step_fits(documentary_pass_seconds(...))` before each: `FETCH_TIMEOUT` (30 min) + the night's remaining downloads x `REVIEW_SECONDS_PER_PHOTO`. The review time per photo is not separable in the logs (they record a fetch and its review together: 5-7 min for a 16-20 photo pool, dev 2026-12-07..19), so a conservative 10 s a photo is used (a 12-photo call at 2 min); at 40 downloads a pass is budgeted 36 min 40 s. | The reviewer's 06:20 probe: `test_no_documentary_pass_starts_after_the_window` (picked at 03:00, its turn at 06:20: no fetch, no review); `..._refresh_stops_before_the_run` (05:00 pass made, 06:30 pass not) |
+| 4 the 90-day stamp | `pool_doc_fetched_at` is written only when the documentary passes end on their own (its target met, a pass that adds nothing, or its passes used), never when cut by the window, the nightly download cap or a 429 (the pick already skips on a full disk). | `..._refresh_stops_before_the_run`, `..._downloads_at_most_40_a_night`, `test_after_a_429_...` (not stamped); `test_doc_adaptive_length.py` (stamped after its passes) |
+| 5 originals, 40 a night | The rendition path is removed (`commons.candidates` and the search request are as in rc87). The documentary's fetch passes `--max-downloads` (what is left of `DOC_DOWNLOADS_PER_NIGHT` = 40); the fetch script counts every picture it tries to download across its passes, stops there and prints `commons.DOWNLOADS_LINE`, which `_fetch` reads. The Reel's fetches pass neither. | `..._downloads_originals_as_every_fetch_does`, `test_the_fetch_script_downloads_at_most_its_cap` (3 of 10; the Reel's call 10), `..._downloads_at_most_40_a_night` (passes allowed 40 then 10, no third), `..._only_the_documentarys_fetch_asks_for_the_documentary_mode` |
+| 6 parked until Q4 | Documented (below and `docs/documentary-rebuild.md`): no code. | - |
+| 7 key kind | `EUROPEANA_KEY_KIND`, personal or project (default personal; any other value is personal; `config.europeana_project_key()`); `EUROPEANA_PROJECT_KEY` and `env_sync.NOT_SECRET` are gone (`env_sync.py` is as at 189ff29a). | `test_the_key_kind_is_a_setting_that_changes_nothing` (missing line: already in effect; `project`: a change), the Europeana harness cases |
+
+Ruling 6, plainly: **with C, the nightly photo and film intake cannot start on any host, production or development,
+until Q4.** A topic is a candidate only with a deep sheet; a run builds a deep sheet only once the pictures reach the
+floor (29 usable photos at 3 graphics), and the Reel's own intake stops a pool at `MAX_PHOTOS` 24, so no pool grows
+to the floor without the documentary intake, which needs the deep sheet first. Only a deep sheet already on disk (60
+days) or the operator's own uploads get a topic in. Building deep sheets in the nightly prebuild (Q4) is to be priced
+to the operator (estimate in "Cost and timing" above); candidacy is not reworked here.
+
+## Review fix round 1 (review record: MERGE-AFTER-FIXES; lander rulings R1-R3, A-G; A and the setting's name
+superseded by round 2)
 
 Each row: the change, and its test in `tests/test_rc88_docadapt.py` (every one fails on 189ff29a: 22 failed there,
 the Reel-only inert case passing as it should; run from an export with the clock shims made optional).
@@ -223,26 +246,26 @@ Round 0 (the first hand-back):
 ## Deviations
 
 - The brief's "7 commits on 498622cf": the 7 commits are 9e94ac4e..d58413f1 on 8f03faaa (498622cf is the 6th).
-- Renditions (fix round 1, A): the documentary's searches take Commons' 2880 px-tall rendition, not a rendition
-  "<= 2560 px wide": 2880 tall is what every search already requests (`iiurlheight`, no new size asked of Wikimedia's
-  thumbnailer) and keeps a 1620 px 9:16 crop, which the shared pool's Reels need (a 2560-wide 3:2 rendition is 1707 px
-  tall, under the Reel's 1920). The Reel's fetches still take the original (the 32-37 dB PSNR note in
-  `src/commons.candidates`), so a photo the documentary added is a rendition in the shared pool.
+- Renditions: round 1 took a 2880 px-tall rendition; round 2 (ruling 5) reverted it. A height-bound rendition's width
+  varies per file, so it is not one of Wikimedia's listed thumbnail steps the 2026-12-19 fetcher brief requires, and
+  that cannot be checked offline here. The documentary downloads originals, as every fetch does, at most 40 a night;
+  renditions for every fetch stay the fetcher row's.
 - Q1 kept: footage counting stays off (`FOOTAGE_IN_DOCUMENTARY = False`); approved clips are listed as not counted.
   Film intake still runs (one a night) and only fills `pending/` for the operator.
 
 ## Open risks
 
-1. Facts are the wall (B): no topic has a deep sheet, and the Reel sheets hold 11-16 facts (under the 18 the floor
-   needs). Until Q4, photo_target is None everywhere and the nightly documentary intake does nothing.
-2. A documentary-added photo is a 2880 px rendition in the shared pool; a Reel that uses it gets the rendition (about
-   32-37 dB PSNR against the original at frame size), not the original. Whether 2880 is one of Wikimedia's preferred
-   thumbnail steps was not checked here (no network to Wikimedia from the worktree).
-3. The disk floor is measured where the assets are kept, once a night; one night's intake is bounded at 3 GB by
-   estimate (122 x 20 MB), not by a byte counter during the fetch.
-4. A documentary search stopped by the window after one pass is recorded as made for its 90-day period (one pass of
-   photos, not three).
-5. The stored 429 hold is the latest one reported; a hold met by the in-process Telegram Fetch is held in that process
-   (commons) and not written to the database, so a run started while it lasts does not see it.
-6. Shared files: `src/commons.py`, `scripts/fetch_commons_images.py`, `src/museum_sources.py`, `src/env_sync.py`,
-   `src/telegram_images.py`, `tests/conftest.py`, `.github/ruff_baseline.json`.
+1. Parked until Q4 (ruling 6): no topic has a deep sheet and none can become a candidate on any host, so the nightly
+   documentary intake does nothing until deep sheets are built in prebuild (priced to the operator first).
+2. Originals, not renditions: up to 40 original downloads a night for the one picked topic (each up to 35 MB, or
+   `COMMONS_DOWNLOAD_MAX_MB`), against Wikimedia's preference for listed thumbnail steps; the fetcher row decides
+   renditions for every fetch.
+3. The review budget per photo (10 s) is a conservative figure, not a measurement: the logs do not time a review apart
+   from its fetch.
+4. The disk floor is measured where the assets are kept, once a night; one night's intake is bounded at 3 GB by
+   estimate (40 x 20 MB photos and up to ~750 MB of pending film), not by a byte counter during the fetch.
+5. The shared hold is read from the database at each Wikimedia request (one small query, beside the 1 s pause each
+   request already takes); a process that never imports `asset_pipeline` would not share its holds (every entry
+   point that reads Wikimedia does: `main.main`, the fetch script, the Telegram Fetch).
+6. Shared files: `src/commons.py`, `scripts/fetch_commons_images.py`, `src/museum_sources.py`, `src/telegram_images.py`,
+   `src/config.py`, `.env.example`, `main.py`, `tests/conftest.py` (round 0), `.github/ruff_baseline.json` (round 0).

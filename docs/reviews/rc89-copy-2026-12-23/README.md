@@ -33,7 +33,9 @@ What changed
     second span ("between 178 and 186 miles, or 287 and 300 kilometers").
   - `in_fact_units`: "about 280 feet, or 85 meters," is shown to the checker as the fact's figure once.
   - `with_us`, `in_brackets`: the draw-time evidence (figure_gate, visual_engine) holds each fact in its US figure too,
-    and reads a pair said aloud as the bracketed pair it already knew (also typography.spoken_units).
+    and reads a pair said aloud as the bracketed pair it already knew (also typography.spoken_units). The hedge a cover
+    borrows from the evidence still comes from what the run states first; the converted fact only when nothing else does
+    (the first build broke this: "OVER 830 SQUARE MILES" was withheld, caught by tests/test_figure_hedge_gate.py).
   - A figure that needs "about" is asked for in the body only: the hedge rule (QF-16) flags it in the first sentence, the
     payoff and the loop, and its repair would have cut the "about" and left a figure the checks refuse.
   - `metric_only`: the advisory check, shown by trace_check.copy_check_note on the review card.
@@ -68,7 +70,8 @@ Measurements
 
 Existing approvals, stamps and bookings. For all 73 payloads, base against this branch: surfaces, public_fingerprint,
 review_rules_fingerprint, card text, platform captions, Reel and Short fields, card copy, fact-review problem and drift,
-number findings, slide and Story figure findings, drawn units and parsed figures are identical. Three differences, none
+number findings, slide and Story figure findings, the draw-time gate's result for cover, title, number cards and slides
+(withheld and hedged figures included), drawn units and parsed figures are identical. Three differences, none
 stored or signed: the copy-check note (advisory), the text the checker is shown for "roughly 280 feet" (2 runs, now 85
 metres), and the reason given for the headline "280 FT" on 3 Derinkuyu runs (it was refused as unsigned, it is still
 refused, now for its missing hedge). No signing key is available here, so signed stamps themselves were not verified.
@@ -108,7 +111,17 @@ from the trace as from the narration, and the caption edits' two copies of the s
 
 ## Tests
 
-TESTS_LINE
+tests/test_rc89_copy.py: 117 tests; on the base 54 of them fail (every behaviour above) and 63 pass (cases that must not
+change). pytest 9.2.0, -n 3, --dist loadfile, on the committed code (de050548):
+
+| Set | Local | TZ=UTC0 |
+|---|---|---|
+| 55 files: every touched test file, and the importers about scripts, facts, units, figures, copy, length, documentary, with test_qf91_docs and test_ui01f_repost | 1677 passed | 1677 passed |
+| 38 more importers that reach the changed evidence, figure or unit functions (covers, cards, carousels, maps) | 1247 passed, 4 skipped | not run |
+
+331 test files import a changed module (figures, typography and script_engine are imported nearly everywhere). The other
+238 were not run to the end: about four hours on this machine beside the other lanes. Full CI covers them. Lint ratchet
+OK (one B905 fewer); pyright 0 errors.
 
 ## Deviations
 

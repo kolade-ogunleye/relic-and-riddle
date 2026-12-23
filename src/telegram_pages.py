@@ -114,7 +114,9 @@ def truncate(text, room):
     return "".join(out) + "…" + _close(stack)
 
 
-_SENTENCE_END = re.compile(r"[.!?][)\"'’”]*(?=\s)")
+# A sentence's end: not an abbreviation's point ("e.g.", "Mr.", "St.", an initial "J."; review round 1)
+SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bvs)(?<!\bNo)"
+                          r"(?<!\b[A-Z])[.!?][)\"'’”]*(?=\s)")
 
 
 def shorten_plain(text, room):
@@ -133,7 +135,7 @@ def shorten_plain(text, room):
             break
         head.append(char)
     head = "".join(head)
-    ends = [m.end() for m in _SENTENCE_END.finditer(head + " ")]
+    ends = [m.end() for m in SENTENCE_END.finditer(head + " ")]
     if ends and ends[-1] * 2 >= len(head):
         return head[:ends[-1]] + " …"
     whole_word = text[len(head):len(head) + 1] == " "

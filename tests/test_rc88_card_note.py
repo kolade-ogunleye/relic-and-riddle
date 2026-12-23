@@ -75,3 +75,9 @@ def test_the_review_card_keeps_a_long_note_whole_while_the_narration_fits():
     huge = "Facts or wording: " + " ".join([MONTE_ALBAN] * 20)
     card = TelegramApprovalBot._card_with_note(payload, "r", None, huge)
     assert "[shortened:" not in card and "Olmecs. …" in card   # the narration first, the note in what is left
+
+
+def test_an_abbreviation_is_not_a_sentence_end():
+    """Review round 1: "e.g." and "Mr." inside a note are not where it is cut."""
+    note = "Fix the map. Use e.g. the river names and Mr. Smith labels everywhere, please, every one of them"
+    assert shorten_plain(note, 60) == "Fix the map. Use e.g. the river names and Mr. Smith labels…"

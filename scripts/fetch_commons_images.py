@@ -283,7 +283,9 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
             # Museums get the hand-written searches, not the Wikidata identity searches.
             if spec.get("museums", True) and museum_keywords and (q in missing_essential or q in curated):
-                ranked_lists.append(best_first(search_all(q, museum_keywords, sources), keywords, place))
+                found = (search_all(q, museum_keywords) if sources is None   # the Reel's call as before
+                         else search_all(q, museum_keywords, sources))
+                ranked_lists.append(best_first(found, keywords, place))
     ordered = interleave(ranked_lists)
     ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
     for cand in ordered:

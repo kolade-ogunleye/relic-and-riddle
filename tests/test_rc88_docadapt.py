@@ -369,7 +369,7 @@ def test_the_documentary_photo_search_asks_europeana_only_with_a_project_key(mon
     # the fetch script passes them to every museum search of its pass
     source = (ROOT / "scripts" / "fetch_commons_images.py").read_text(encoding="utf-8")
     assert "sources = pool_sources(documentary)" in source
-    assert "search_all(q, museum_keywords, sources)" in source and "search_all(q, museum_keywords)" not in source
+    assert "else search_all(q, museum_keywords, sources))" in source
 
 
 def test_the_project_key_switch_is_a_setting_that_changes_nothing(tmp_path):

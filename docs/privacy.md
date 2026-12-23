@@ -20,21 +20,32 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 ## Faces in photos
 
 Photos from Wikimedia Commons and museum collections can show living visitors. Before any render, every
-photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`:
+photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`, and so does the photo of a Facebook
+photo card (`src/fb_photo_card.py`). A dated photograph whose record only mentions an artwork ("a man with some
+manuscripts") is not artwork and is checked:
 
-- **Default, `FACE_VERIFY_CLOUD=false`:** everything runs on this machine. YuNet (OpenCV) proposes faces,
-  face geometry trims each box to a head, and a box is blurred when YuNet's score is at least 0.55, the face
-  is at least 0.3 % of the photo's shorter side (smaller, it is at most 9 px across in any frame: not
-  identifiable), a box over a tenth of the shorter side scores at least 0.70, it is not a printed letter
-  on a light page, and YuNet finds it again when the box and its surroundings are looked at once more at two
-  sizes, each also mirrored (best score at least 0.20: foliage and other textures are not found again). A box
-  narrower than 64 px is not looked at again: the look would upsample it, and small real faces in crowds and dim
-  interiors were not found again, so it is blurred on the first pass's verdict. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
-  photos are still blurred. The cascade detector stands in only when YuNet cannot run. The check cannot tell
-  a carved, painted or stained-glass face from a living one: those are blurred too unless the photo's source
-  record marks it as artwork. The face check itself sends no photo or face crop off the machine unless one of the
-  next two settings is on. That holds for the face check only: other checks send photos to AI models on every
-  run, on Google's unpaid tier first (see "What leaves the machine besides the face check").
+- **Default, `FACE_VERIFY_CLOUD=false`:** everything runs on this machine. A photo that is not bright is also looked
+  at with its brightest parts brought to white (YuNet's score falls with the light). YuNet (OpenCV) proposes faces, face geometry trims each
+  box to a head, and a box is blurred when YuNet's score is at least 0.55, the face is at least 0.3 % of the
+  photo's shorter side (smaller, it is at most 9 px across in any frame: not identifiable), a box over a tenth of
+  the shorter side scores at least 0.70, it is not a printed letter on a light page, a box 64 px wide or more is
+  found again when it is looked at once more at two sizes, each also mirrored (foliage and other textures are
+  not), and its likeness is at least 0.25 (a wide box found again at 0.50 or more needs none). The likeness (`privacy._likeness`) is YuNet's mean score over eight
+  small close-ups of the box plus how far the box's colour is from its surroundings'. That first pass keeps the
+  50 surest boxes before it merges those on one face, so the photo is looked at again: at half size, 640 px
+  long, with the light evened, and at twice the size around the sure faces. A box found there is blurred when its likeness is at
+  least 0.90 (0.70 when YuNet scored it 0.80), or, beside such a sure face and alike in size, 0.55 (0.50 when
+  YuNet scored it 0.55). In a photo whose record names statues,
+  reliefs, coins or paintings (`privacy.looks_like_art`), a box of those further passes is kept only when its
+  colour, or that of the boxes around it, stands out from what surrounds them: rows of carved heads do not, visitors
+  do; in a monochrome photo colour cannot tell and every box is kept. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
+  photos are still blurred. The cascade detector stands in only when YuNet cannot run. What the check still misses
+  (measured in `docs/reviews/rc89-privacy-2026-12-23`): faces turned well away, hidden by a camera or a hat, or
+  too blurred to be told from the background; an operator who sees one in a review card rejects the picture. The
+  check cannot tell a carved, painted or stained-glass face from a living one: those are blurred too unless the
+  photo's source record marks it as artwork. The face check itself sends no photo or face crop off the machine
+  unless one of the next two settings is on. That holds for the face check only: other checks send photos to AI
+  models on every run, on Google's unpaid tier first (see "What leaves the machine besides the face check").
 - **`FACE_VERIFY_CLOUD_AMBIGUOUS=true` (with `FACE_VERIFY_CLOUD=false`; off by default):** in an art-like
   photo (its source record names a relief, carving, statue, stained glass, gilding and the like:
   `privacy.looks_like_art`), each face the local check keeps is one it cannot tell from a carved or painted
@@ -127,7 +138,7 @@ itself) and the visual critic (`src/visual_critic.py`).
 |---|---|---|
 | `audit_log` (SQLite) | Telegram user id and username of the operator or anyone who wrote to the bot, the command or button pressed (approvals included), allowed/denied, time | Security: who approved, rejected or tried a command; investigating a denied or disputed action |
 | `audience_*` (SQLite: `audience_metrics`, `audience_media_ids`, `audience_sources`) | None about individual viewers: per-post platform totals (views, reach, watch time, shares), the platform's id of our own post, each source's outcome with API messages (credentials redacted) | Measuring how our own videos did; the weekly digest, `/analytics` and the audit findings |
-| `cache/privacy` (files) | Blurred copies of photos (faces already de-identified); with `FACE_VERIFY_CLOUD=true`, a face crop exists for seconds while Claude is asked, then is deleted; an ambiguous crop sent with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` is never written to disk | Not re-checking an unchanged photo on every run |
+| `cache/privacy` (files) | Blurred copies of photos (faces already de-identified), and an empty `.nofaces` file for each photo in which no face was found; with `FACE_VERIFY_CLOUD=true`, a face crop exists for seconds while Claude is asked, then is deleted; an ambiguous crop sent with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` is never written to disk | Not re-checking an unchanged photo on every run |
 | `assets/**` (files) | Third-party photos that may show identifiable people before blurring; `credits.json` with photographers' names, licences and source pages | The topic's picture pool and the attribution every licence requires |
 
 ## 2. Retention
@@ -136,7 +147,7 @@ itself) and the visual critic (`src/visual_critic.py`).
 |---|---|---|
 | `audit_log` | 90 days | `PipelineDatabase.prune_history()` (the nightly improvement cycle in `main.py`) |
 | `audience_*` | `audience_metrics` and `audience_media_ids` 730 days; `audience_sources` 90 days. A post older than 730 days is not measured again | `PipelineDatabase.prune_history()`; `audience.due_snapshots()` |
-| `cache/privacy` | Until the photo, the detector version or the verifier changes (then a new copy is made); stale copies until the cache is cleared. Ambiguous face crops sent to Gemini: held in memory only for the request here; at Google, if the project of `GEMINI_API_KEY` is on the paid tier (the code does not check it), "logged for a limited period of time" for abuse monitoring only and not used to improve Google's products (Gemini API Additional Terms, Paid Services, read 2026-11-05; no number of days is stated); on an unpaid project the unpaid-tier terms quoted above apply instead | Cache key in `privacy._cache_path`; Google's terms for the crops |
+| `cache/privacy` | Until the photo's content or path, the detector version or the verifier changes (then the photo is checked again and a new copy is made beside the old one, which an already booked post keeps using); stale copies until the cache is cleared. Ambiguous face crops sent to Gemini: held in memory only for the request here; at Google, if the project of `GEMINI_API_KEY` is on the paid tier (the code does not check it), "logged for a limited period of time" for abuse monitoring only and not used to improve Google's products (Gemini API Additional Terms, Paid Services, read 2026-11-05; no number of days is stated); on an unpaid project the unpaid-tier terms quoted above apply instead | Cache key in `privacy._cache_path`; Google's terms for the crops |
 | `assets/**` | As long as the topic is in the library | Operator |
 
 Encrypted backup snapshots (`docs/backup.md`) contain the database and `assets/`; a pruned or deleted row
@@ -148,8 +159,8 @@ stays in older snapshots until those snapshots are removed.
 |---|---|---|---|
 | `audit_log` | Telegram | Always (the bot is how the operator works) | The messages and button presses themselves, before they are logged here |
 | `audience_*` | Meta (Instagram/Facebook Graph), Upload-Post, YouTube | When audience collection is configured | Our own post ids and access tokens; they return totals, nothing about viewers |
-| `cache/privacy` | Google Gemini (`GEMINI_API_KEY`; the code checks only that the key is set, not its tier: `src/privacy.py:163-164,250-251`) and Anthropic Claude | Only with `FACE_VERIFY_CLOUD=true` | Whole photos and face crops for face detection and verification |
-| `cache/privacy` | Google (Gemini API, `GEMINI_API_KEY`; the paid tier only if the operator has confirmed billing on its project, the code does not check: `src/privacy.py:391-392`) | Only with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` and `FACE_VERIFY_CLOUD=false` | The face crops the local check cannot tell from art, in art-like photos; never the whole photo |
+| `cache/privacy` | Google Gemini (`GEMINI_API_KEY`; the code checks only that the key is set, not its tier: `privacy._detect_faces_cognitive_gemini`, `privacy._is_living_human_candidate`) and Anthropic Claude | Only with `FACE_VERIFY_CLOUD=true` | Whole photos and face crops for face detection and verification |
+| `cache/privacy` | Google (Gemini API, `GEMINI_API_KEY`; the paid tier only if the operator has confirmed billing on its project, the code does not check: `privacy._ambiguous_cloud_verdict`) | Only with `FACE_VERIFY_CLOUD_AMBIGUOUS=true` and `FACE_VERIFY_CLOUD=false` | The face crops the local check cannot tell from art, in art-like photos; never the whole photo |
 | `cache/privacy` | None | Default (`FACE_VERIFY_CLOUD=false`) | Nothing from the face check: its detection, verification and blur run locally. The blurred copies are what the scene plan sends (next rows) |
 | `assets/**` | Wikimedia Commons and museum APIs (sources), the publishing platforms (blurred frames in the published video) | When a topic is fetched or a video is published | Search queries; the published video |
 | `assets/**` | Google (Gemini API, unpaid tier, `GEMINI_FREE_API_KEY`) | Every topic fetch and every run: the pool review always, the other picture checks by their settings | Whole photos before the blur (pool review, picture check), crops, blurred stills and rendered frames, with archive captions; see "What leaves the machine besides the face check" |

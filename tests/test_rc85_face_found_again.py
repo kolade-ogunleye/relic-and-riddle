@@ -31,6 +31,9 @@ class _Looks:
 def local(monkeypatch):
     monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD", False)
     monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD_AMBIGUOUS", False)
+    # The closer look and the further passes have their own tests (rc89: tests/test_rc89_faces_in_crowds.py).
+    monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [1.0] * len(boxes))
+    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
 
 
 def _texture():

@@ -58,8 +58,8 @@ Measurements
 - Committed sheets: 61 metric measures, 57 with a US figure and 4 with a reason (a side of "3 by 2.8 metres" and of
   "23.5 by 16.2 by 5 centimeters", "70 nanometers", a bare "720 tons").
 - 2,632 generated facts (14 units, 47 values, 4 ways of saying them): every ready figure is accepted by `faithful`; the
-  largest error is 2.9 % ("1.5 square miles" for 4 km², within rc88's own exact rule). 21 have no faithful figure (3
-  cubic metres, 4 litres, 3 grams, 2 km/h, and their hedged forms) and say so.
+  largest error is 2.9 % ("about 1.5 square miles" for 4 km²; a flat figure is within 1 %). 8 have no faithful figure
+  (3 cubic metres, 4 litres, 3 grams, 2 km/h, flat or "about") and say so.
 - rc88's six wrong roundings stay refused in every wording tried ("", about, roughly, over, up to, nearly).
 - The rule applied by code to all 34 runs' copy: 6 narrations change, by 3 to 6 words. At each run's own pace that
   is 45.2 to 51.9 s (42 s minimum, 52 s ceiling); none falls short, and the shortest margin is a 114-word draft that was
@@ -142,3 +142,43 @@ OK (one B905 fewer); pyright 0 errors.
 - Facebook text posts (src/fb_text_post.py) have their own writer and figure rules and are not changed.
 - Attribution in other forms ("this Olmec city", "ruled by the Olmec") is still not read as a claim to check.
 - "The walls date from the Byzantine period of construction" no longer supports "the Byzantines built the walls": noted.
+
+## Review round 1 (2026-12-23)
+
+Where a number above differs, this section is the later one.
+
+- R1. "nearly" and "almost" are now ceilings (`_BOUNDS`), and the 0.1 % slack on limits is gone: said with a limit word,
+  a coarser rounding must be on the word's side of the fact. "nearly 10,000 feet" for 3,060 m, "almost 5 miles" for 8.1
+  km, "nearly 200 feet" for 61 m and "almost 101 feet" for 30.8 m are refused, and the checker reads them as written;
+  "over", "more than", "at least", "up to" and "just under" are held the same way. A conversion as fine as its fact stays
+  within the fact's own rounding, as on rc88. `us_figure` offers a limit word only where it is strictly true. To keep a
+  limit true it may use a third digit ("over 19.6 feet" for over 6 metres).
+- R2. Root cause as the review found it: a Story's kicker and lines run into its body, and an adjective or a group before
+  the verb was read as a people. `_CAPITALS_RUN` drops a run of capitals before the sentence, clauses after a colon are
+  read alone, and `_people` drops all-caps words, adjectives and group words from a name. On 202 payload files (68
+  production, 134 development, each against every sheet of its topic): 0 notes. The same scan on 0598a8d6 finds the
+  review's 3 runs (6 files). 208 of 208 influence cases are still noted.
+- R3. `_same_claim`: a shared figure counts only as a measure (in either unit) or as two numbers, and only beside a shared
+  real word; else half of the new sentence's words, and no other figure in place of the old one. In doubt, no row.
+- R4. A flat ready figure is within 1 %; otherwise it is said with "about" ("about 1,600 feet" for 0.5 km: 1,640 would be
+  finer than the fact allows).
+- One unit style: a fact's own "25 mi" or "2.6-inch" is given as "25 miles", "2.6 inches".
+
+Ready figures that changed on the committed sheets (none was a flat figure more than 1 % off):
+
+| Fact says | Was | Is | Why |
+|---|---|---|---|
+| more than 10 meters | more than 33 feet | more than 32.8 feet | R1 |
+| slightly over 33 centimeters | slightly over 13 inches | slightly over 12.9 inches | R1 |
+| almost 50 kilometres | almost 31 miles | almost 31.1 miles | R1 |
+| nearly 1,090 tonnes | nearly 1,200 short tons | nearly 1,210 short tons | R1 |
+| nearly 1,090 tonnes to 1,168 tonnes | nearly 1,200 to 1,300 short tons | nearly 1,210 to 1,290 short tons | R1 |
+| over two kilometres | over 6,500 feet | over 1.24 miles | R1, a third digit |
+| 40 kilometres (25 mi) | 25 mi | 25 miles | style |
+| 6.5-centimeter (2.6-inch) | 2.6-inch | 2.6 inches | style |
+
+The 73-payload comparison with the base is unchanged: fingerprints and every published or drawn field identical, the same
+three differences. 
+
+Tests on 9b769fcc (-n 2, --dist loadfile): the 55 core files, 1706 passed locally and 1706 with TZ=UTC0. The 38 further
+importers above were not run again after these fixes, and 238 are still left to CI. Lint ratchet OK, pyright 0 errors.

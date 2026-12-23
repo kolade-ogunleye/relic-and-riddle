@@ -206,6 +206,19 @@ Notes (no code):
   documentary run resumed or re-rendered from before the release rewrites its script once: one deep-dive writer call
   plus the act checks (up to 3 drafts) on production's providers, and a new script for the operator to review.
 
+## Fix round 2 (re-review of 0a617df2: MERGE-AFTER-FIXES; R3 and R7 deviations accepted)
+
+| fix | change (file: what) | evidence |
+|---|---|---|
+| 1 | `src/unit_trace.py` `_fact_measures`: a fact's hedge is read like its statement (a disputed fact's signed form; `figure_gate.evidence_texts` reads both) | the committed Obelisk sheet: fact-3 is disputed, "around 41.75 metres" in its statement, the span in its hedge. The reviewer's `obelisk_e2e.py` (committed sheet, production's narration, slide and graphic, a sentence trace, a checker refusing feet): 0 conversions and production's two refusals on 0a617df2; now 3 conversions, no feet anywhere in the prompt, `check()` passes, number check empty. Test on that sheet and on a disputed fact with the span in its hedge |
+| 2 | `src/unit_trace.py` `faithful`: each end also within the number check's tolerance (`TOLERANCE`, the +-3 % of `fact_sheet._number_supported`; `over_precise` reads the same) | the reviewer's five wrong roundings ("2 km" for 1 mile, "2,000 pounds" for 1 tonne, "2 acres" for 1 hectare, "3 feet" for 1 metre, "7 feet" for 2 metres) no longer trace and the number check refuses each ("... is not in the fact sheet"), as on base. The 17 faithful matches of the 34 sample runs (`defin.py`, statements and hedges) all still trace |
+| 3 | `src/scene_planner.py` `_line_names_a_part(line, subject, places)`: "the <Name>" names a part only when it holds a part word ("the Hall of Mirrors") or is an "X of Y" name not headed by an event, a body of water or land, a realm, an institution or a title (`_NOT_A_PART_HEAD`: "the Battle of Actium", "the Bay of Naples"); a quoted name as before. Never the topic's own title words or its places; part words of the topic's own kind are its own (`_PART_KINDS`: room/chamber/hall, temple/shrine/sanctuary, ...) | "the Second World War", "the Red Army", "the Black Sea", "the British Museum" name no part; with the Amber set such a line takes an unused inside view and the gate passes (tests). Narration lines of the sample naming a part (`partwords.py`): 29 of 99 -> 18 of 99. The 198 tries (`standin_sets.py` shape, with the refusal reasons): newly held 0 against base and 0 against round 0; 8 newly take an inside stand-in against base (Amber), as in round 0 before R5. Every lane hold's reasons add up to the unused photos of the topic (182 holds, 36 with none left, 0 mismatches), and "an inside view, and the line names a part of the site" is given only for the 6 lines that name one (amber panels, a mosaic, a tomb, a dome, chapels and statues) |
+
+Left as is: "dome" is not tied to a topic titled "Structure" (Richat): that needs a topic's name or a geology vocabulary
+in the rule. It changes nothing in the sample: Richat's set has no inside view, so "dome" never refuses one; its dome
+line holds on base as on the lane, and the refusal says why (9 have no view on their records, 2 are details, 1 could
+be taken for what the line names).
+
 ## Tests run (lane tip)
 
 Fix round 1, at 8dd1f020: the 93 test files that name a module the round changed (unit_trace, trace_check,

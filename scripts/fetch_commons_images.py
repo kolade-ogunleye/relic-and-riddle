@@ -105,7 +105,8 @@ def reconfirm_held(topic: dict, assets_dir: Path | None = None) -> dict | None:
 
 
 def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, documentary: bool = False) -> int:
+                assets_dir: Optional[Path] = None, documentary: bool = False,
+                max_downloads: int | None = None) -> int:
     """Openly licensed images first (public domain, CC0, CC BY). CC BY-SA, when allowed, only fills what is
     still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
     videos should not need one. Returns the topic's image count.
@@ -113,26 +114,33 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
     in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
     per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log).
-    `documentary` (rc88: the documentary's nightly intake, --documentary): Commons' rendition instead of the original
-    (commons.candidates rendition) and the museum sources museum_sources.pool_sources allows it (no Europeana
-    without EUROPEANA_PROJECT_KEY)."""
+    `documentary` (rc88: the documentary's nightly intake, --documentary): the museum sources
+    museum_sources.pool_sources allows it (no Europeana without EUROPEANA_KEY_KIND=project); `max_downloads`
+    (--max-downloads): at most that many pictures downloaded in all, said on commons.DOWNLOADS_LINE."""
     from src import commons
     from src.museum_sources import fetch_session
     commons.begin_run()
-    with fetch_session(topic["id"]) as museums:
-        count = _fetch_pass(topic, spec, False, target_images, assets_dir, documentary)
-        if allow_sa and count < target_images:
-            try:
-                count = _fetch_pass(topic, spec, True, target_images, assets_dir, documentary)
-            except PoolBusy:   # the first pass searched: a made search, never reported as one the busy pool stopped
-                print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
-    if museums.counts:
-        print(f"  {museums.summary()}")
+    mode = {"documentary": True} if documentary else {}
+    if max_downloads is not None:
+        mode["downloads"] = {"left": max_downloads, "made": 0}
+    try:
+        with fetch_session(topic["id"]) as museums:
+            count = _fetch_pass(topic, spec, False, target_images, assets_dir, **mode)
+            if allow_sa and count < target_images:
+                try:
+                    count = _fetch_pass(topic, spec, True, target_images, assets_dir, **mode)
+                except PoolBusy:   # the first pass searched: a made search, never one the busy pool stopped
+                    print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+        if museums.counts:
+            print(f"  {museums.summary()}")
+    finally:
+        if "downloads" in mode:
+            print(f"{commons.DOWNLOADS_LINE}{mode['downloads']['made']}")
     return count
 
 
 def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TARGET_IMAGES,
-                assets_dir: Optional[Path] = None, documentary: bool = False) -> int:
+                assets_dir: Optional[Path] = None, documentary: bool = False, downloads: dict | None = None) -> int:
     from src.operator_jobs import checkpoint
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
@@ -141,11 +149,11 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
     # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
     with pool_lock(topic_dir, wait=120):
-        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, documentary)
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint, documentary, downloads)
 
 
 def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
-                       checkpoint, documentary: bool = False) -> int:
+                       checkpoint, documentary: bool = False, downloads: dict | None = None) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}
@@ -213,10 +221,13 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
     have |= {c.get("title") for c in credits.get("diversity_reserve", [])}
     added = 0
     candidate_options = {"essential_titles": essential_titles} if essential_titles else {}
-    if documentary:   # rc88: the documentary's bulk intake takes Commons' rendition, never the original
-        candidate_options["rendition"] = True
+
+    def capped() -> bool:   # rc88: the documentary's nightly download cap is used
+        return downloads is not None and downloads["made"] >= downloads["left"]
 
     def fetch_picture(cand, dest):
+        if downloads is not None:
+            downloads["made"] += 1
         # An undersized legacy/unknown record consumes the quota until refreshed.
         # Admit one sub-1350 crop only after nine native crops; every prefix of a
         # new pool therefore stays at <=10%, even if a later query fails.
@@ -290,6 +301,8 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
     ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
     for cand in ordered:
         checkpoint()
+        if capped():
+            break
         if cand["relevance"] <= 0 or namesake(cand):
             continue  # metadata says off-subject, nowhere near the site, or a namesake
         if len(images) >= target_images and cand["title"] not in missing_essential:
@@ -315,7 +328,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
         added += 1
 
     # 2. Category fallback shares the beat search's namesake and place guards.
-    if len(images) < target_images:
+    if len(images) < target_images and not capped():
         from src.commons import topic_anchor
         anchor = topic_anchor(topic, photos=images, aliases=spec["queries"], subject_anchor=subject_anchor,
                               category_search=find_categories)
@@ -326,7 +339,7 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
             cat_q = f"incategory:{quoted(cat_clean)}"
             for cand in best_first(list(candidates(search(cat_q), keywords, allow_sa, **candidate_options)), keywords, place):
                 checkpoint()
-                if len(images) >= target_images:
+                if len(images) >= target_images or capped():
                     break
                 if cand["relevance"] <= 0 or namesake(cand):
                     continue
@@ -352,12 +365,12 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 break
 
     # 3. Museum Fallback: Openverse (Commercial CC Only, with Strict Dimension Gating)
-    if len(images) < target_images:
+    if len(images) < target_images and not capped():
         for query in spec["queries"]:
             checkpoint()
             for cand in search_openverse(query, limit=15):
                 checkpoint()
-                if len(images) >= target_images:
+                if len(images) >= target_images or capped():
                     break
                 # Same subject rules as Commons: a topic word in the title, and no namesake.
                 if cand["title"] in have or not any(k in normalize(cand["title"]) for k in keywords) or namesake(cand):
@@ -405,12 +418,16 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
 
 
 def main() -> int:
+    from src.asset_pipeline import register_holds
+    register_holds()   # rc88: a Wikimedia 429 met here is kept for every process (commons.share_holds)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--topic-id")
     parser.add_argument("--target-images", type=int, default=TARGET_IMAGES, help="Target image count (default: 8)")
     parser.add_argument("--allow-share-alike", action="store_true", help="Also accept CC BY-SA images")
     parser.add_argument("--documentary", action="store_true",
-                        help="The documentary's nightly intake: renditions, no Europeana without a project key")
+                        help="The documentary's nightly intake: no Europeana without a project key")
+    parser.add_argument("--max-downloads", type=int, default=None,
+                        help="At most this many pictures downloaded (the documentary's nightly cap)")
     parser.add_argument("--out-dir", type=Path, default=None,
                         help="Write here instead of assets/ (e.g. a fresh set to compare before swapping in)")
     args = parser.parse_args()
@@ -426,7 +443,7 @@ def main() -> int:
     from src import commons
     short, busy = [], []
     for t in topics:
-        if commons.held_hosts():   # rc88: after a 429 no further topic is searched in this run
+        if commons.held_hosts(wikimedia=True):   # rc88: after Wikimedia's 429 no further topic is searched
             break
         spec = specs.get(t["id"])
         if not spec:
@@ -435,6 +452,8 @@ def main() -> int:
         try:
             reconfirm_held(t, args.out_dir)
             mode = {"documentary": True} if args.documentary else {}   # the Reel's call exactly as before
+            if args.max_downloads is not None:
+                mode["max_downloads"] = args.max_downloads
             if fetch_topic(t, spec, args.allow_share_alike, target_images=args.target_images,
                            assets_dir=args.out_dir, **mode) < MIN_SCENE_IMAGES:
                 short.append(t["id"])
@@ -449,7 +468,7 @@ def main() -> int:
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
-    if held := commons.held_hosts():   # rc88: a 429 stops the search; the caller asks nothing more for now
+    if held := commons.held_hosts(wikimedia=True):   # rc88: Wikimedia's 429 stops the search; nothing more is asked
         print(f"Stopped: rate limited by {', '.join(held)} (HTTP 429); nothing more was asked of it.")
         ends = commons.hold_ends()
         if ends is not None:   # the hold this process applied, Retry-After included: the daemon keeps it (R3)

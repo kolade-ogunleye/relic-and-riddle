@@ -304,10 +304,15 @@ SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()  # api.da
 # Europeana (European museums, libraries and archives; free key from pro.europeana.eu). Unset: the source is off
 # (the public demo key is for trying the API, not for a pipeline). Masked in logs.
 EUROPEANA_API_KEY = (os.getenv("EUROPEANA_API_KEY") or "").strip()
-# rc88 (lander ruling R1): the Europeana key is a project key, whose terms allow production use. Off by default: the
-# automated nightly intake (the documentary's photo refresh and film search) then never asks Europeana; the operator's
-# own Fetch and Find film, and a run's line search, use the key as before.
-EUROPEANA_PROJECT_KEY = (os.getenv("EUROPEANA_PROJECT_KEY") or "false").strip().lower() in ("1", "true", "yes", "on")
+# rc88 (lander ruling R1, named in fix round 2): what kind of key EUROPEANA_API_KEY is. "project" (its terms allow
+# production use) lets the automated nightly intake (the documentary's photo refresh and film search) ask Europeana;
+# "personal" (the default, and any other value) keeps it to archive.org and the other sources. The operator's own
+# Fetch and Find film, and a run's line search, use the key as before.
+EUROPEANA_KEY_KIND = (os.getenv("EUROPEANA_KEY_KIND") or "personal").strip().lower()
+
+
+def europeana_project_key() -> bool:
+    return EUROPEANA_KEY_KIND == "project"
 # Archive film is often a whole reel (Prelinger's "Father Nile (Egypt)", 1931: 86 MB); only a 6 s segment is kept
 ARCHIVE_FILM_MAX_MB = max(20, int(os.getenv("ARCHIVE_FILM_MAX_MB") or 250))
 # Wikimedia's User-Agent policy: a contact (URL or email) for the bot, or requests may be throttled/blocked.

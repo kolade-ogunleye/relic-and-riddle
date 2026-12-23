@@ -254,7 +254,7 @@ def pool(monkeypatch):
     monkeypatch.setattr(ap, "pool_lock", lambda *a, **k: contextlib.nullcontext())
     monkeypatch.setattr(ap, "not_ready_reason", lambda *a, **k: "")
 
-    def fetch(tid, assets_dir, target=None, documentary=False):
+    def fetch(tid, assets_dir, target=None, documentary=False, max_downloads=None):
         calls.append(("fetch", target) + (("documentary",) if documentary else ()))
         n = len(state["images"])
         state["images"] = state["images"] + [_photo(n + i) for i in range(add["n"])]

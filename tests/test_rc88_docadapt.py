@@ -315,6 +315,74 @@ def test_the_operators_fetch_waits_out_a_hold_another_process_met(ap, db, tmp_pa
         telegram_images.fetch_images(db, tmp_path, "t")
 
 
+def test_a_429_met_in_process_is_held_by_every_process(ap, monkeypatch):
+    """Fix round 2 (ruling 1), the reviewer's probe: a 429 the daemon meets itself (a Telegram Fetch, a run's beat
+    images, a Wikipedia read) is written to the shared hold; a process without that memory (a run, a restarted
+    daemon) holds it, and asks Wikimedia nothing. Before the fix the stored setting stayed empty."""
+    import requests
+
+    from src import commons
+    monkeypatch.setattr(commons, "_held_until", {})
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        return _Resp(status_code=429, headers={"Retry-After": "3600"})
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(commons.RateLimited):
+        commons._get("https://upload.wikimedia.org/a.jpg")
+    commons._held_until.clear()                                         # another process: no memory of it
+    monkeypatch.setattr(ap, "_held_until", None)
+    held = ap.rate_limit_hold()
+    assert held is not None and 3500 < (held - datetime.now(UTC)).total_seconds() <= 3600
+    with pytest.raises(commons.RateLimited):
+        commons._get("https://commons.wikimedia.org/w/api.php", {"action": "query"})
+    with pytest.raises(commons.RateLimited):
+        commons._get("https://en.wikipedia.org/wiki/Stone")
+    assert asked == ["https://upload.wikimedia.org/a.jpg"]              # nothing more asked of Wikimedia
+    restarted = importlib.reload(ap)
+    assert restarted.rate_limit_hold() is not None
+
+
+def test_a_museum_hosts_429_holds_only_that_host(ap, monkeypatch, capsys):
+    """Fix round 2 (ruling 2): a museum's 429 never pauses Wikimedia's searches, is not shared, and the fetch script
+    does not exit as rate limited for it."""
+    import requests
+
+    from src import commons
+    from src.db import PipelineDatabase
+    monkeypatch.setattr(commons, "_held_until", {})
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        if "loc.gov" in url:
+            return _Resp(status_code=429, headers={"Retry-After": "3600"})
+        return _Resp(status_code=200, headers={"Content-Type": "image/jpeg"})
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(commons.RateLimited):
+        commons._get("https://tile.loc.gov/a.jpg")
+    with pytest.raises(commons.RateLimited):
+        commons._get("https://tile.loc.gov/b.jpg")                      # that host: held, in this process
+    assert commons._get("https://upload.wikimedia.org/c.jpg").status_code == 200
+    assert ap.rate_limit_hold() is None and commons.hold_ends() is None
+    assert not PipelineDatabase().get_setting(ap.RATE_LIMIT_SETTING)
+    assert commons.held_hosts() == ["tile.loc.gov"] and commons.held_hosts(wikimedia=True) == []
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import fetch_commons_images as fetch
+    topics = [{"id": "a"}, {"id": "b"}]
+    searched = []
+    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, *a, **k: searched.append(topic["id"]) or 9)
+    monkeypatch.setattr(fetch, "reconfirm_held", lambda *a: None)
+    monkeypatch.setattr(fetch, "PipelineDatabase", lambda: SimpleNamespace(list_all_topics=lambda: topics))
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"a": {"queries": ["q"]}, "b": {"queries": ["q"]}})
+    monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py"])
+    assert fetch.main() != commons.RATE_LIMITED_EXIT and searched == ["a", "b"]
+    assert "rate limited" not in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------------------------------------- R1. Europeana
 
 
@@ -346,7 +414,7 @@ def test_the_nightly_film_search_asks_europeana_only_with_a_project_key(project_
     from src import documentary_length
     monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
     monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
-    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", project_key)
+    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "project" if project_key else "personal")
     monkeypatch.setattr(documentary_length, "deep_facts", lambda tid: 60)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
     asked = _record_requests(monkeypatch)
@@ -357,14 +425,14 @@ def test_the_nightly_film_search_asks_europeana_only_with_a_project_key(project_
 
 def test_the_documentary_photo_search_asks_europeana_only_with_a_project_key(monkeypatch):
     from src import museum_sources
-    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", False)
+    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "personal")
     assert museum_sources.pool_sources(False) is None                   # the Reel's and operator's: every source
     assert "europeana" not in museum_sources.pool_sources(True)
     asked = []
     monkeypatch.setattr(museum_sources, "_ask", lambda name, query: asked.append(name) or ([], False))
     museum_sources.search_all("stone ring", [], museum_sources.pool_sources(True))
     assert asked and "europeana" not in asked
-    monkeypatch.setattr(config, "EUROPEANA_PROJECT_KEY", True)
+    monkeypatch.setattr(config, "EUROPEANA_KEY_KIND", "project")
     assert "europeana" in museum_sources.pool_sources(True)
     # the fetch script passes them to every museum search of its pass
     source = (ROOT / "scripts" / "fetch_commons_images.py").read_text(encoding="utf-8")
@@ -372,42 +440,99 @@ def test_the_documentary_photo_search_asks_europeana_only_with_a_project_key(mon
     assert "else search_all(q, museum_keywords, sources))" in source
 
 
-def test_the_project_key_switch_is_a_setting_that_changes_nothing(tmp_path):
+def test_the_key_kind_is_a_setting_that_changes_nothing(tmp_path):
+    """Fix round 2 (ruling 7): EUROPEANA_KEY_KIND=personal|project, never mistaken for a credential; missing means
+    personal, what runs now."""
     from src import env_sync
-    assert config.EUROPEANA_PROJECT_KEY is False
-    assert not env_sync.is_secret("EUROPEANA_PROJECT_KEY") and env_sync.is_secret("EUROPEANA_API_KEY")
+    assert config.EUROPEANA_KEY_KIND == "personal" and config.europeana_project_key() is False
+    assert not env_sync.is_secret("EUROPEANA_KEY_KIND") and env_sync.is_secret("EUROPEANA_API_KEY")
+    assert not hasattr(env_sync, "NOT_SECRET") and not hasattr(config, "EUROPEANA_PROJECT_KEY")
     template = (ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "\nEUROPEANA_API_KEY=\n" in template and "\nEUROPEANA_PROJECT_KEY=false\n" in template
+    assert "\nEUROPEANA_API_KEY=\nEUROPEANA_KEY_KIND=personal\n" not in template   # its comment stands between
+    assert "\nEUROPEANA_API_KEY=\n" in template and "\nEUROPEANA_KEY_KIND=personal\n" in template
     environment = tmp_path / "environment"
     environment.write_text("EUROPEANA_API_KEY=x\n", encoding="utf-8")
     example = tmp_path / "example"
-    example.write_text("EUROPEANA_API_KEY=\nEUROPEANA_PROJECT_KEY=false\n", encoding="utf-8")
+    example.write_text("EUROPEANA_API_KEY=\nEUROPEANA_KEY_KIND=personal\n", encoding="utf-8")
     safe, differ, secrets, _ = env_sync.plan(environment, example)
-    assert safe == [("EUROPEANA_PROJECT_KEY", "false")] and differ == [] and secrets == []
+    assert safe == [("EUROPEANA_KEY_KIND", "personal")] and differ == [] and secrets == []
+    example.write_text("EUROPEANA_KEY_KIND=project\n", encoding="utf-8")
+    assert env_sync.plan(environment, example)[1] == [("EUROPEANA_KEY_KIND", "project", "personal")]   # a change
 
 
-# ---------------------------------------------------------------------------------------------- A. renditions
+# ---------------------------------------------------------------------------------------------- A. originals, capped
 
 
-def _page(width, height, size, thumb):
-    info = {"width": width, "height": height, "mime": "image/jpeg", "size": size,
-            "url": "https://upload.wikimedia.org/original.jpg",
-            "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"}, "Artist": {"value": "Example Photographer"}}}
-    if thumb:
-        info.update(thumburl="https://upload.wikimedia.org/rendition.jpg", thumbwidth=thumb[0], thumbheight=thumb[1])
-    return {"title": "File:Temple ring.jpg", "imageinfo": [info]}
+def test_the_documentary_downloads_originals_as_every_fetch_does():
+    """Fix round 2 (ruling 5): no rendition path; candidates() takes the same branches for every caller."""
+    import inspect
 
-
-def test_the_documentary_takes_commons_rendition_the_reel_the_original():
     from src import commons
-    page = _page(6000, 4000, 20_000_000, (4320, 2880))
-    reel = next(commons.candidates([page], ["temple"]))
-    assert reel["download_url"].endswith("original.jpg") and (reel["width"], reel["height"]) == (6000, 4000)
-    doc = next(commons.candidates([page], ["temple"], rendition=True))
-    assert doc["download_url"].endswith("rendition.jpg") and (doc["width"], doc["height"]) == (4320, 2880)
-    small = _page(1800, 2400, 2_000_000, (1800, 2400))                  # no taller than the rendition: as it is
-    assert next(commons.candidates([small], ["temple"], rendition=True))["download_url"].endswith("original.jpg")
-    assert commons.RENDITION_HEIGHT == 2880
+    assert "rendition" not in inspect.signature(commons.candidates).parameters
+    assert not hasattr(commons, "RENDITION_HEIGHT")
+    source = (ROOT / "scripts" / "fetch_commons_images.py").read_text(encoding="utf-8")
+    assert "rendition" not in source
+
+
+def test_the_fetch_script_downloads_at_most_its_cap(monkeypatch, tmp_path, capsys):
+    from scripts import fetch_commons_images as fetch
+    from src import commons
+    pages = [{"title": f"File:Temple {i}.jpg"} for i in range(10)]
+    cands = [{"title": p["title"], "relevance": 1, "description": "", "categories": [], "license": "CC0",
+              "download_url": f"https://upload.wikimedia.org/{i}.jpg", "width": 4000, "height": 3000}
+             for i, p in enumerate(pages)]
+    monkeypatch.setattr(commons, "_get", lambda *a, **k: pytest.fail("no request"))
+    monkeypatch.setattr("src.photo_queries.recorded_anchor", lambda spec: None)
+    monkeypatch.setattr(fetch, "search", lambda q, **k: pages)
+    monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
+    monkeypatch.setattr(fetch, "find_categories", lambda *a, **k: [])
+    monkeypatch.setattr(fetch, "search_openverse", lambda *a, **k: [])
+    monkeypatch.setattr(fetch, "candidates", lambda found, *a, **k: iter(cands))
+    monkeypatch.setattr(fetch, "best_first", lambda found, *a, **k: list(found))
+    monkeypatch.setattr("src.museum_sources.search_all", lambda q, kws: [])
+    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
+    downloads = []
+    monkeypatch.setattr(fetch, "download_jpeg", lambda url, dest, **k: downloads.append(url) or (_ for _ in ()).throw(
+        OSError("not a picture")))
+    spec = {"queries": ["Temple"], "keywords": ["temple"], "exclude": ["Temple Bar"]}
+    fetch.fetch_topic({"id": "capped", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path,
+                      documentary=True, max_downloads=3)
+    assert len(downloads) == 3 and f"{commons.DOWNLOADS_LINE}3" in capsys.readouterr().out
+    downloads.clear()
+    fetch.fetch_topic({"id": "reel", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path)
+    assert len(downloads) == 10 and commons.DOWNLOADS_LINE not in capsys.readouterr().out   # the Reel's: no cap
+
+
+def test_the_documentary_downloads_at_most_40_a_night(ap, monkeypatch):
+    from src import credits, image_review
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    monkeypatch.setattr(ap, "_load_pool", lambda folder: copy.deepcopy(state))
+    monkeypatch.setattr(ap, "save_credits", lambda folder, cr: (state.clear(), state.update(copy.deepcopy(cr))))
+    monkeypatch.setattr(ap, "pool_lock", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(ap, "not_ready_reason", lambda *a, **k: "")
+    monkeypatch.setattr(image_review, "review_pool", lambda topic, folder: {"status": "approved", "kept": 0})
+    monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
+    allowed = []
+    runs = []
+
+    def run(cmd, **k):   # the fetch script: downloads 30 (or what it is allowed), keeps 6
+        cap = int(cmd[cmd.index("--max-downloads") + 1])
+        allowed.append(cap)
+        runs.append(cmd)
+        state["images"] = state["images"] + [_photo(200 + len(state["images"]) + i) for i in range(6)]
+        return SimpleNamespace(returncode=0, stdout=f"{ap_commons().DOWNLOADS_LINE}{min(30, cap)}\n", stderr="")
+    monkeypatch.setattr(ap.subprocess, "run", run)
+    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert allowed == [40, 10]                                          # 30 + 10, then no third pass
+    assert all("--documentary" in c for c in runs)
+    assert "pool_doc_fetched_at" not in state                           # cut by the cap: searched again tomorrow
+
+
+def ap_commons():
+    from src import commons
+    return commons
 
 
 def test_only_the_documentarys_fetch_asks_for_the_documentary_mode(ap, monkeypatch):
@@ -415,8 +540,9 @@ def test_only_the_documentarys_fetch_asks_for_the_documentary_mode(ap, monkeypat
     monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
         returncode=0, stdout="", stderr=""))
     ap._fetch("t", Path("assets"), 30)
-    ap._fetch("t", Path("assets"), 30, documentary=True)
-    assert "--documentary" not in runs[0] and runs[1] == runs[0] + ["--documentary"]
+    ap._fetch("t", Path("assets"), 30, documentary=True, max_downloads=12)
+    assert "--documentary" not in runs[0] and "--max-downloads" not in runs[0]
+    assert runs[1] == runs[0] + ["--documentary", "--max-downloads", "12"]
 
 
 # ---------------------------------------------------------------------------------------------- R2. disk room
@@ -536,6 +662,23 @@ def test_no_documentary_work_after_the_window(ap, db, tmp_path, monkeypatch):
     assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
 
 
+def test_no_documentary_pass_starts_after_the_window(ap, monkeypatch):
+    """Fix round 2 (ruling 3), the reviewer's 06:20 probe: the topic was picked at 03:00, its turn came at 06:20.
+    Before the fix a pass whose fetch alone fitted before 07:00 still started."""
+    from src import credits, image_review
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    monkeypatch.setattr(ap, "_load_pool", lambda folder: copy.deepcopy(state))
+    monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
+    monkeypatch.setattr(ap, "_fetch", lambda *a, **k: pytest.fail("no documentary pass after 05:00"))
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: pytest.fail("no review"))
+    monkeypatch.setattr(ap, "_now", lambda: _local(6, 20))
+    assert ap.documentary_window() is None and ap.documentary_step_fits(ap.FETCH_TIMEOUT)
+    assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert ap.documentary_pass_seconds(40) == ap.FETCH_TIMEOUT + 40 * ap.REVIEW_SECONDS_PER_PHOTO
+
+
 def test_a_documentary_refresh_stops_before_the_run(ap, monkeypatch):
     from src import credits, image_review
     monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
@@ -549,17 +692,18 @@ def test_a_documentary_refresh_stops_before_the_run(ap, monkeypatch):
     monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
     fetches = []
 
-    def fetch(tid, assets_dir, target=None, documentary=False):
+    def fetch(tid, assets_dir, target=None, documentary=False, **k):
         fetches.append(documentary)
         state["images"] = state["images"] + [_photo(100 + len(state["images"]) + i) for i in range(6)]
         return True
     monkeypatch.setattr(ap, "_fetch", fetch)
-    clock = [_local(6, 0), _local(6, 40)]                              # a second pass would end after 07:00
+    # the first pass in the window; a second at 06:30 would end its fetch and review (30 min + 40 x 10 s) after 07:00
+    clock = [_local(5, 0), _local(5, 0), _local(6, 30)]
     monkeypatch.setattr(ap, "_now", lambda: clock.pop(0) if len(clock) > 1 else clock[0])
     assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
     assert fetches == [True]
+    assert "pool_doc_fetched_at" not in state                           # ruling 4: cut by the window, not recorded
     fetches.clear()
-    state.pop("pool_doc_fetched_at")
     monkeypatch.setattr(ap, "_now", lambda: _local(6, 45))             # too near the run for a first pass
     assert ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
     assert fetches == []                                                # the Reel's pool is settled: nothing

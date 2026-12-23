@@ -690,11 +690,11 @@ BASE_SOURCES = ("met", "nasa", "smithsonian", "europeana")   # the topic pool's 
 def pool_sources(documentary: bool = False) -> tuple | None:
     """The museum sources a pool fetch asks (search_all's `sources`): None, every one as before, for the Reel's and the
     operator's fetches; for the documentary's nightly intake (rc88, lander ruling R1) Europeana only with
-    EUROPEANA_PROJECT_KEY, so a personal key's terms are never stretched by an automated search."""
+    EUROPEANA_KEY_KIND=project, so a personal key's terms are never stretched by an automated search."""
     if not documentary:
         return None
     return tuple(name for name in BASE_SOURCES + extra_sources()
-                 if name != "europeana" or config.EUROPEANA_PROJECT_KEY)
+                 if name != "europeana" or config.europeana_project_key())
 
 
 def extra_sources() -> tuple:

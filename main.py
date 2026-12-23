@@ -10064,6 +10064,8 @@ def _print_health(res: Dict[str, Any]):
 
 
 def main(argv=None) -> int:
+    from src.asset_pipeline import register_holds
+    register_holds()   # rc88: a Wikimedia 429 met in this process is held by every process (the daemon, a run)
     if (config.BASE_DIR / ".restore-isolated").exists():
         print("This is an isolated recovery copy. Runtime commands are disabled until recovery review is complete.")
         return 2

@@ -40,12 +40,10 @@ WIKIMEDIA_HOSTS = ("wikimedia.org", "wikipedia.org", "wikidata.org", "wikisource
 def headers_for(url: str) -> dict:
     """The User-Agent for a request to `url`: HEADERS (with the contact) for a Wikimedia host, else PLAIN_HEADERS."""
     host = (urlparse(str(url or "")).hostname or "").lower()
-    wikimedia = any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
-    return dict(HEADERS if wikimedia else PLAIN_HEADERS)
+    return dict(HEADERS if is_wikimedia(host) else PLAIN_HEADERS)
 # API etiquette for non-interactive tasks: pause while the database servers lag (seconds).
 MAXLAG = 5
 MIN_PIXELS = 1_500_000
-RENDITION_HEIGHT = 2880   # the rendition every search asks for (iiurlheight): kept 9:16 crop 1620 px
 MIN_HEIGHT = 1000
 MIN_VERTICAL_CROP = 1080
 NATIVE_VERTICAL_CROP = 1350
@@ -114,21 +112,53 @@ class RateLimited(requests.HTTPError):
 RATE_LIMIT_HOLD = 600
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
 HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
+DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
 _held_until: dict[str, float] = {}   # host -> time.monotonic() its hold ends, for this process
 
 
-def held_hosts() -> list[str]:
-    """The hosts this process asks nothing of now: each answered a 429 that was not waited out."""
+# rc88 fix round 2 (ruling 1): one hold for every process of the host. asset_pipeline registers a store and a reader
+# (share_holds): a Wikimedia host's hold set here is written where every process reads it (the later end wins), and a
+# Wikimedia host is asked nothing while that shared hold lasts. A museum host's 429 holds only that host, here.
+_hold_store = None    # callable(datetime): keep a Wikimedia hold's end for every process
+_hold_reader = None   # callable() -> datetime | None: the shared Wikimedia hold's end
+
+
+def share_holds(store, reader) -> None:
+    global _hold_store, _hold_reader
+    _hold_store, _hold_reader = store, reader
+
+
+def is_wikimedia(host: str) -> bool:
+    host = (host or "").lower()
+    return any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
+
+
+def held_hosts(wikimedia: bool = False) -> list[str]:
+    """The hosts this process asks nothing of now: each answered a 429 that was not waited out (`wikimedia`: only
+    Wikimedia's)."""
     now = time.monotonic()
-    return sorted(h for h, until in _held_until.items() if until > now)
+    return sorted(h for h, until in _held_until.items() if until > now and (not wikimedia or is_wikimedia(h)))
 
 
 def hold_ends():
-    """When the last of this process's host holds ends, as a UTC datetime (Retry-After included), or None."""
+    """When the last of this process's Wikimedia host holds ends, as a UTC datetime (Retry-After included), or None."""
     from datetime import UTC, datetime, timedelta
     now = time.monotonic()
-    left = max((until - now for until in _held_until.values() if until > now), default=0.0)
+    left = max((until - now for h, until in _held_until.items() if until > now and is_wikimedia(h)), default=0.0)
     return datetime.now(UTC) + timedelta(seconds=left) if left > 0 else None
+
+
+def _shared_hold_ends():
+    """The shared Wikimedia hold's end (share_holds), or None; a reader that fails holds nothing more."""
+    from datetime import UTC, datetime
+    if _hold_reader is None:
+        return None
+    try:
+        ends = _hold_reader()
+    except Exception as e:  # noqa: BLE001 - this process's own holds still apply
+        log.warning("The shared rate limit hold could not be read: %s", e)
+        return None
+    return ends if ends is not None and ends > datetime.now(UTC) else None
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
@@ -143,7 +173,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     host = (urlparse(str(url or "")).hostname or "").lower()
-    if host in held_hosts():
+    if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
         raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
@@ -184,6 +214,12 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         hold = max(RATE_LIMIT_HOLD, int(retry_after) if retry_after.isdigit() else 0)
         _held_until[host] = time.monotonic() + hold
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
+        if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
+            from datetime import UTC, datetime, timedelta
+            try:
+                _hold_store(datetime.now(UTC) + timedelta(seconds=hold))
+            except Exception as e:  # noqa: BLE001 - this process still holds it
+                log.warning("The rate limit hold could not be shared: %s", e)
         raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp
@@ -354,8 +390,7 @@ def search(query: str, limit: int = 50, max_wait: int = 60) -> list:
     params = {
         "action": "query", "format": "json", "generator": "search",
         "gsrsearch": f"{query} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": limit,
-        "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata",
-        "iiurlheight": RENDITION_HEIGHT,
+        "prop": "imageinfo|categories|templates", "iiprop": "url|size|mime|extmetadata", "iiurlheight": 2880,
         "tllimit": "max", "tltemplates": "Template:PD-old-70|Template:PD-old-80|Template:PD-old-90|Template:PD-old-100|"
             "Template:PD-old-70-expired|Template:PD-old-100-expired|Template:PD-US-expired|Template:PD-Art|Template:PD-old-auto-expired",
         "clcategories": "|".join(GRADE_CATEGORIES), "cllimit": "max",
@@ -721,12 +756,9 @@ def photo_year(raw: str) -> Optional[int]:
 
 def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pixels: int = MIN_PIXELS,
                min_height: int = MIN_HEIGHT, essential_titles: dict | None = None,
-               min_crop_width: int = MIN_VERTICAL_CROP, rendition: bool = False) -> Iterator[dict]:
+               min_crop_width: int = MIN_VERTICAL_CROP) -> Iterator[dict]:
     """Relevant (title contains a keyword), openly licensed, high-enough-resolution images.
-    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview. `rendition` (rc88,
-    the documentary's nightly intake: Wikimedia's rule for bulk downloads) takes Commons' 2880-px-tall rendition
-    (RENDITION_HEIGHT, the search's iiurlheight) of any file taller than it instead of the original, judged on the
-    rendition's own size; the Reel's searches pass nothing and keep the original.
+    Prioritizes the original full-resolution master file up to 35MB, falling back to 4K preview.
     `min_crop_width` is the 9:16 crop floor of a search; a caller reading the rights of a photo a set already holds
     (museum_sources.reconfirm_openverse) passes 0 for the three size floors: its size was judged when it was fetched."""
     keywords = [normalize(k) for k in keywords]
@@ -761,19 +793,15 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
         if not essential and (w * h < min_pixels or (h < min_height and w < min_height)
                               or vertical_crop_width(w, h) < min_crop_width):
             continue
-        size = (w, h)
 
         # The original file: Wikimedia's cached 2880-px rendition measured 32-37 dB PSNR against it at
         # final frame size (its re-compression and sharpening change fine texture). Downloads stay one
         # at a time with a pause between; only files over 35 MB use the rendition.
         orig_url = info.get("url")
         target_url = orig_url if orig_url and 0 < info.get("size", 0) <= 35_000_000 else (info.get("thumburl") or orig_url)
-        if rendition and info.get("thumburl") and 0 < int(info.get("thumbheight") or 0) < h:
-            th = int(info["thumbheight"])
-            target_url, w, h = info["thumburl"], int(info.get("thumbwidth") or round(w * th / h)), th
         # A width-limited rendition can discard the height a portrait crop needs.
         # Prefer the original when it improves crop headroom and fits the byte cap.
-        elif target_url != orig_url:
+        if target_url != orig_url:
             th = info.get("thumbheight") or min(h, 2880)  # search requests iiurlheight=2880
             tw = info.get("thumbwidth") or int(w * th / h)
             if (vertical_crop_width(tw, th) < NATIVE_VERTICAL_CROP
@@ -781,8 +809,7 @@ def candidates(pages: list, keywords: List[str], allow_sa: bool = False, min_pix
                 target_url = orig_url
             else:
                 w, h = tw, th
-        if not essential and (vertical_crop_width(w, h) < min_crop_width
-                              or (rendition and (w, h) != size and w * h < min_pixels)):
+        if not essential and vertical_crop_width(w, h) < min_crop_width:
             continue
 
         # A CC BY file nobody can be credited for is refused here, with the reason, rather than fetched,

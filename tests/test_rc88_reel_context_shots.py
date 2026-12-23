@@ -236,6 +236,27 @@ def test_an_x_of_y_name_headed_by_a_part_or_repeating_its_head_names_one(name, s
     assert scene_planner._line_names_a_part(f"It is told of {name}.", subject)
 
 
+# Fix round 4: possessive and irregular plural forms of part words are read as the part word
+@pytest.mark.parametrize("line", [
+    "They stripped the Shrine's gold.", "They stripped the shrine’s gold.", "The Hall's mirrors shone.",
+    "The halls’ mirrors shone.", "The Upper Galleries collapsed.", "Its balconies collapsed.",
+    "Its sanctuaries were sealed.", "Its arches fell.", "Its porches fell.", "Its niches held lamps."])
+def test_a_possessive_or_plural_part_word_names_a_part(line):
+    assert scene_planner._line_names_a_part(line, SUBJECT)
+
+
+@pytest.mark.parametrize("word", ["glass", "series", "Moses", "crosses", "boxes", "well"])
+def test_other_words_keep_their_form(word):
+    assert scene_planner._part_word(word) == ""
+    assert not scene_planner._line_names_a_part(f"It held the {word} as well.", SUBJECT)
+
+
+@pytest.mark.parametrize("line", ["The room's amber glowed.", "The room’s amber glowed.", "The rooms' amber glowed.",
+                                  "Its chambers were emptied."])
+def test_the_topics_own_kind_stays_its_own_in_any_form(line):
+    assert not scene_planner._line_names_a_part(line, AMBER)
+
+
 def test_the_topics_places_are_no_part_of_it():
     assert not scene_planner._line_names_a_part("It stood on the Temple Mount.", SUBJECT, "Jerusalem Temple Mount")
     assert scene_planner._line_names_a_part("It stood on the Temple Mount.", SUBJECT)

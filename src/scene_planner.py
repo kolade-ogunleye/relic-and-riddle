@@ -1454,6 +1454,22 @@ def _plain(word: str) -> str:
     return re.sub(r"(?<!s)s$", "", re.sub(r"ies$", "y", word.lower()))
 
 
+def _part_word(word: str) -> str:
+    """The part word (_PART_WORDS) a written word is a form of, or "" (rc88 re-review): possessive with either
+    apostrophe ("the Shrine's", "the halls’"), plural in -s, -es after ch/sh/x/s or -ies ("arches", "porches",
+    "galleries", "sanctuaries"). Only a form that ends on a part word is read, so other words keep theirs ("glass",
+    "series", "Moses"); a part word subject_words leaves out as naming nothing ("as well") stays left out."""
+    w = re.sub(r"['’]s?$", "", word.lower())
+    forms = [w, w[:-1] if w.endswith("s") else "", w[:-2] if re.search(r"(?:ch|sh|x|s)es$", w) else "",
+             w[:-3] + "y" if w.endswith("ies") else ""]
+    return next((f for f in forms if f in _PART_WORDS and f in _words(f)), "")
+
+
+def _part_words(text: str) -> set[str]:
+    """The part words a text names, in whatever form it writes them (_part_word); hyphenated words split."""
+    return {p for w in re.findall(r"[^\W\d_][\w'’]*", str(text or "").replace("-", " ")) if (p := _part_word(w))}
+
+
 def _part_by_name(name: str) -> bool:
     """Whether an "X of Y" name names a part (rc88 re-review): its head is a part word ("the Hall of Mirrors", "the
     Court of the Myrtles") or the name repeats its head ("the Holy of Holies"). An event, an institution, a title or
@@ -1463,7 +1479,7 @@ def _part_by_name(name: str) -> bool:
     if not sep or not before.split():
         return False
     head = _plain(before.split()[-1])
-    return head in _PART_WORDS or head in {_plain(w) for w in after.split()}
+    return head in _PART_WORDS or bool(_part_word(before.split()[-1])) or head in {_plain(w) for w in after.split()}
 
 
 def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
@@ -1474,12 +1490,12 @@ def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
     (_PART_KINDS: "the chamber" of the Amber Room), nor its places (`places`: city, region, country). "the Second
     World War", "the Red Army", "the Church of England" name no part; a line about the topic as a whole ("Yet the
     room remains lost.") names none."""
-    own = _words(subject) | _words(places)
+    own = _words(subject) | _words(places) | _part_words(subject) | _part_words(places)
     kin = set().union(*(group for group in _PART_KINDS if any(_same_word(x, o) for x in group for o in own)))
 
     def mine(w: str) -> bool:
         return w in kin or any(_same_word(w, o) for o in own)
-    if any(w in _PART_WORDS and not mine(w) for w in _words(line)):
+    if any(not mine(p) for p in _part_words(line)):
         return True
     for m in _QUOTED_NAME.finditer(line or ""):
         if any(not mine(w) for w in _words(m.group(1))):

@@ -9,6 +9,7 @@ waiting carousel will actually take (one posts in a carousel slot: the one whose
 import html
 import json
 import re
+import time as clock
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -670,7 +671,12 @@ def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
                       "🗓 Slots shows the week."]
     for n, (run_id, posts) in enumerate(shown, page * LIST_PAGE + 1):
         lines += ["", f"{n}. <b>{html.escape(db.run_label(run_id))}</b>"]
-        lines += ["   " + _post_line(db, p, plan, outlook) for p in posts]
+        rows = [_post_line(db, p, plan, outlook) for p in posts]
+        reel = next((p for p in posts if p["kind"] == "reel"), None)
+        short = short_state(db, run_id, reel)
+        if short:   # rc89: its own line, after its Reel's: an episode read as fully posted while its Short had failed
+            rows.insert(1 if reel else 0, f"▶️ YouTube Short {short[0]} {html.escape(short[1])}")
+        lines += ["   " + row for row in rows]
         why = wont_post(db, run_id, outlook) if any(p["status"] in ("pending", "waiting") for p in posts) else None
         if why:
             lines.append(f"   ⚠️ <i>Won't post: {html.escape(why)}</i>")
@@ -714,11 +720,11 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
             row.append({"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"})
     states = {x.get("status") for x in shorts}
     if "unknown" in states and not states & {"published", "simulated"}:
-        lines.append(SHORT_UNCONFIRMED)
+        lines.append(html.escape(_short_open_line(db, run_id, shorts)))
         if short_unsettled(shorts):   # found or settled by you, never re-sent blindly (ruling 2026-12-19)
             row.append(short_check_button(key))
     elif shorts and not states & {"published", "simulated"} and config.YOUTUBE_SHORTS:
-        lines.append(SHORT_SAID_FAILED)
+        lines.append(html.escape(_short_open_line(db, run_id, shorts)))
         row.append(short_check_button(key))   # Upload-Post's "failed" is not YouTube's word: it is looked up first
     if row:
         buttons.append(row)
@@ -797,6 +803,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 note = ""   # its status already says why it expired
             if note:  # only while it matters: a published post no longer shows its earlier error
                 lines.append(f"  <i>{e(note)}</i>")
+        if p["kind"] == "reel" and p["status"] != "published":   # rc89: its Short, as Posting's list says it
+            short = short_state(db, run_id, p)
+            if short:
+                lines.append(f"  YouTube Short: {e(short[1])}")
         if p["kind"] == "reel" and p["status"] == "blocked":
             reasons = detail.get("reasons") or [detail.get("reason") or "no reason was recorded"]
             # a held booking's words (UI-01h; a reason stored before them is said in them too)
@@ -840,16 +850,19 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             shorts = [x for x in pubs if x.get("channel") == "youtube-shorts"]
             if not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts):
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
-                lines.append("  " + (SHORT_SAID_FAILED if shorts else "YouTube Short: not posted"))
+                lines.append("  " + (e(_short_open_line(db, run_id, shorts)) if shorts else
+                                     "YouTube Short: not posted"))
                 # one that was sent and failed is looked up and settled by you first (ruling 2026-12-19); one never
                 # sent is posted from here, and it asks (QF-159)
                 row.append(short_check_button(key) if short_unsettled(shorts) else
                            {"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
             elif not any(x.get("status") in ("published", "simulated") for x in shorts):
-                lines.append("  " + SHORT_UNCONFIRMED)   # the receipt and Runs say the same (QF-198)
+                lines.append("  " + e(_short_open_line(db, run_id, shorts)))   # as the receipt and Runs (QF-198)
                 if short_unsettled(shorts):
                     row.append(short_check_button(key))
             elif any(x.get("status") == "published" for x in shorts):
+                if not _short_link(shorts):   # its link is with the Reel's above; one posted without says so
+                    lines.append("  YouTube Short: posted (no link was kept)")
                 thumb = _short_thumbnail(pubs, shorts)
                 # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
                 # that only the YouTube app can change (operator, 2026-10-28: "set" while the Shorts tab showed frames)
@@ -1405,8 +1418,6 @@ SHORT_SENT_BEFORE = ("A YouTube Short was sent before: tap 🔎 Check YouTube Sh
                      "up twice.")
 SHORT_REPOST_CONSENT = "short-repost-consent"   # one "Not there, post it", used once (control.take_consent)
 SHORT_REPOST_SECONDS = 15 * 60                  # time to look in YouTube Studio before the answer
-# Upload-Post's "failed" for a Short is its word, not YouTube's (operator ruling 2026-12-19; review round 6, R6-2)
-SHORT_SAID_FAILED = "YouTube Short: Upload-Post says it failed; look in YouTube Studio, then 🔎 Check YouTube Short"
 SHORT_REPLY_MARK = "[Short {key}]"              # a reply to the check screen carries the Short's link (telegram_bot)
 SHORT_UNDO_PREFIX = "short-live-undo:"          # "It's on YouTube" undoable for notifications.UNDO_SECONDS (main)
 
@@ -1474,21 +1485,122 @@ def without_reset(words: str) -> str:
 def short_last_words(db, run_id: str) -> tuple[str, float | None]:
     """Upload-Post's own words on the Short's newest failed attempt ("" when none were kept) and, while it is still
     ahead, the time before which a retry fails again."""
-    import json
     from .publisher import short_retry_after
-    payloads = []
-    for row in db.list_publications(run_id):
-        if row.get("channel") != "youtube-shorts":
-            continue
-        try:
-            said = json.loads(row.get("response_payload_json") or "{}")
-        except ValueError:
-            continue
-        if isinstance(said, dict):
-            payloads.append(dict(said, row_status=row.get("status")))
+    payloads = [dict(_short_said(row), row_status=row.get("status")) for row in db.list_publications(run_id)
+                if row.get("channel") == "youtube-shorts"]
     words = next((str(p["said"]) for p in reversed(payloads) if p.get("row_status") == "failed"
                   and isinstance(p.get("said"), str) and p["said"].strip()), "")
     return words, short_retry_after(payloads)
+
+
+def _short_said(row: dict[str, Any]) -> dict[str, Any]:
+    """A Short row's payload; {} when it cannot be read."""
+    try:
+        said = json.loads(row.get("response_payload_json") or "{}")
+    except ValueError:
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _short_link(shorts: list) -> bool:
+    """Whether a published Short row kept a link."""
+    return any(url for x in shorts if x.get("status") == "published"
+               for url in (_short_said(x).get("post_urls") or {}).values())
+
+
+SHORT_REASON_CLIP = 80   # characters of Upload-Post's reason on Posting; 🔎 Check YouTube Short has it whole
+
+
+def short_failure_words(shorts: list) -> str:
+    """Why the newest failed Short failed, in a few words, with when a retry can work (rc89, Posting's list and the
+    episode's card). YouTube's daily limit is said as its own; anything else is Upload-Post's word (operator ruling
+    2026-12-19: its "failed" is not YouTube refusing it). A row from before rc88 has no "said" or "retry_after" and
+    keeps Upload-Post's whole answer in "error", the account's e-mail address included: only the limit's code is
+    read from such an answer, and nothing of it is shown."""
+    from .publisher import DAILY_LIMIT_CODE, platform_words, short_retry_after
+    said = _short_said(shorts[-1])
+    error = str(said.get("error") or "")
+    until = short_retry_after([_short_said(x) for x in shorts])
+    if until:
+        return f"failed: YouTube's daily upload limit; retry after {short_limit_time(until)}"
+    if said.get("retry_after"):
+        return "failed: YouTube's daily upload limit, which has reset since"
+    if DAILY_LIMIT_CODE in error:
+        return "failed: YouTube's daily upload limit"
+    words = str(said.get("said") or "") or ("" if "{" in error else platform_words({"error": error}))
+    words = re.sub(r"^youtube:\s*", "", words.strip(), flags=re.IGNORECASE).rstrip(".")
+    if re.fullmatch(r"(status \w+|no reason given)?", words):
+        return "Upload-Post says it failed, with no reason given"
+    return f"Upload-Post says it failed: {clip_words(words, SHORT_REASON_CLIP)}"
+
+
+def _short_in_flight(db, run_id: str, shorts: list) -> bool:
+    """Whether the Short is being sent now: a row written before a POST that may still be going, or Upload-Post's
+    retry being waited for by an action that still renews its lease (publisher._short_wait: up to 15 minutes)."""
+    from .publisher import (SHORT_LEASE_PREFIX, SHORT_LEASE_RENEW_SECONDS, SHORT_LEASE_SECONDS, short_sending_since)
+    rows = [dict(x, said=_short_said(x)) for x in shorts]
+    if short_sending_since(rows):
+        return True
+    if not rows or rows[-1].get("status") != "unknown" or rows[-1]["said"].get("last_status") != "retry scheduled":
+        return False
+    try:
+        lease = json.loads(db.get_setting(SHORT_LEASE_PREFIX + run_id) or "{}")
+        renewed = float(lease["until"]) - SHORT_LEASE_SECONDS
+    except (ValueError, TypeError, KeyError):
+        return False
+    return clock.time() - renewed < 3 * SHORT_LEASE_RENEW_SECONDS
+
+
+def short_state(db, run_id: str, reel: dict[str, Any] | None = None) -> tuple[str, str] | None:
+    """(icon, words) for the episode's YouTube Short beside its Reel, Stories and carousel, or None when there is
+    none to speak of (Shorts off, a documentary, a cancelled Reel). `reel`: its Reel's booking. The Short has no
+    booking of its own, so it is never counted in "still to post": it goes with the Reel that is."""
+    from .publisher import attempted_platforms
+    shorts = [x for x in db.list_publications(run_id) if x.get("channel") == "youtube-shorts"]
+    states = {x.get("status") for x in shorts}
+    if "published" in states:
+        return POST_ICON["published"], "posted"
+    if "simulated" in states:
+        return "🧪", "not posted (dry run)"
+    if shorts:
+        if _short_in_flight(db, run_id, shorts):
+            return POST_ICON["posting"], "sending now"
+        if shorts[-1].get("status") == "failed":
+            return POST_ICON["failed"], short_failure_words(shorts)
+        return POST_ICON["unknown"], "not found yet: check YouTube"
+    run = db.get_run(run_id) or {}
+    if _is_documentary(run) or "youtube-short" not in attempted_platforms():
+        return None
+    booked = (reel or {}).get("status")
+    if run.get("status") == "published":
+        # the Reel's booking is settled only once its Short's upload has ended (main._post_one_due)
+        return (POST_ICON["posting"], "sending now") if booked == "pending" else ("⚠️", "not posted")
+    if booked in ("pending", "blocked", "posting"):
+        return POST_ICON["pending"], "goes with the Reel"
+    if booked in ("failed", "unknown"):
+        return "•", "not sent: it goes with the Reel"
+    return None
+
+
+def _short_open_line(db, run_id: str, shorts: list) -> str:
+    """The episode card's line for a Short sent and not confirmed: being sent, failed (why, and when a retry can
+    work), or of unknown outcome. Plain text."""
+    if _short_in_flight(db, run_id, shorts):
+        return "YouTube Short: sending now; nothing more is sent meanwhile"
+    if shorts[-1].get("status") != "failed":
+        return SHORT_UNCONFIRMED
+    words = short_failure_words(shorts)
+    if words.startswith("failed: "):   # YouTube's own limit: looking in Studio first would change nothing
+        return f"YouTube Short: {words}; use 🔎 Check YouTube Short"
+    return f"YouTube Short: {words}; look in YouTube Studio, then 🔎 Check YouTube Short"
+
+
+def short_sending_screen(db, ref: str) -> str:
+    """What the card shows at once after 📤 Not there, post it or ✅ Yes, post the Short, until the answer (rc89: the
+    question stood there for 10 s and more with its button, so a second tap could follow). HTML, with no button."""
+    label = html.escape(db.run_label(db.resolve_run(ref.partition(":")[0])))
+    return (f"📤 <b>Sending the YouTube Short</b>\n{label}\n\nYour answer is checked, then it is sent to Upload-Post. "
+            "This can take up to 15 minutes; the result shows here. Nothing more to tap.")
 
 
 def short_unsettled(shorts: list) -> bool:

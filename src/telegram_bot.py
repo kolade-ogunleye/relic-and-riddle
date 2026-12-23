@@ -110,6 +110,9 @@ DELETE_FIRST = {"tskip"}
 ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
             "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot", "shundo"}
+# Of those, the ones that upload the YouTube Short once their confirmation (<run>:<token>) is taken: Post Short now and
+# "Not there, post it" (the operator ruling of 2026-12-19).
+SENDS_SHORT = {"ytshort", "shnot"}
 # Replies that only acknowledge (the card or panel itself shows the result): a nudge that leaves on its own,
 # not a message that stays (operator, 2026-10-25: "Sending ... for review again" and "Thanks, noted" stayed).
 NUDGE_REPLIES = {"resend", "whytext", "requeue"}
@@ -7783,6 +7786,19 @@ class TelegramApprovalBot:
                     # item's action runs as a tap on it (_dispatch_in_dashboard), and a reply that is only a toast
                     # (Resend for review) left home with its text and no buttons (dev, 2026-12-07)
                     self._strip_buttons(msg_id)
+                if msg_id and action in SENDS_SHORT and ":" in target:
+                    # rc89: said at once, with the button gone; the send and its answer can take minutes
+                    from .posting_view import short_sending_screen
+                    from .telegram_ui import nav
+                    try:
+                        said = self.show_navigation_panel(msg_id, short_sending_screen(self.db, target),
+                                                          is_media=is_media,
+                                                          buttons=nav(self.back_for(msg_id, f"{action}:{target}")))
+                    except Exception as e:  # noqa: BLE001 - the tap's own action still runs, once
+                        log.warning("The Short's sending card could not be shown: %s", _MASKER.mask(str(e)))
+                        said = False
+                    if not said:
+                        self._strip_buttons(msg_id)
                 try:
                     self.send_chat_action("typing")  # the native "typing…" while the screen is built
                     panel = [self, msg_id, is_media, False]

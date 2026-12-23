@@ -9989,12 +9989,14 @@ def say_posting_error(db, bot, error: Exception | None) -> None:
                    actions=[{"text": "🗓️ Posting", "callback_data": "cposts:"}])
 
 
-def start_post_ticker(coordinator: "PipelineCoordinator", bot) -> threading.Thread:
+def start_post_ticker(coordinator: "PipelineCoordinator", bot, stop: threading.Event | None = None) -> threading.Thread:
     """Bot mode's scheduled posting: every minute, publish what is due (held while paused),
-    as the daemon's post_due job does."""
+    as the daemon's post_due job does. `stop`: set when the bot loop that started it ends, and the ticker ends with
+    it (rc88: it slept on time.sleep in a loop with no end, so it outlived its loop)."""
+    stop = stop or threading.Event()
+
     def tick():
-        while True:
-            time.sleep(60)
+        while not stop.wait(60):
             if is_paused(coordinator.db):
                 continue
             try:
@@ -10551,51 +10553,59 @@ def main(argv=None) -> int:
                          "carexpire": getattr(coordinator, "expire_spaced_carousel", None)},
             produce_batch=produce_batch,
         )
-        if POST_SCHEDULING:  # what this mode books, it also posts when due
-            coordinator.only_promoted = bool(config.BOT_RUNS_DRY)  # bot-started runs are dry: only promoted ones post
-            record_posting_mode(coordinator)
-            start_post_ticker(coordinator, bot)
-        bot.background_polling = True  # set before any review wait starts (see below)
-        drain_queue()   # U-26: runs queued before a restart start now, before a resumed decision queues behind them
-        resume_reviews(coordinator, follow_review, review_waits)
-        handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
-
-        def sweep_reviews():
-            """Every 2 minutes: decided reviews nothing is acting on (a command-line decision, say)."""
-            while True:
-                time.sleep(120)
-                try:
-                    if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
-                        resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
-                    drain_queue()   # a queue held by a pause or an install starts once that ends
-                except Exception as e:
-                    log.debug("Review sweep failed: %s", e)
-        threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
-        start_account_rechecks(db)   # P-04: an old account check is checked again, never an alarm of its own
-        from src.control import startup_dashboard_card, when_pools_counted
-        # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card is
-        # built again by this builder (its started line kept) once they are
-        bot.startup_card = lambda: startup_dashboard_card(db, mode="bot", assets_dir=config.ASSETS_DIR)
-        when_pools_counted(getattr(bot, "pools_counted", None))
-        card_text, card_buttons = bot.startup_card()
-        bot.warm_up()
-        bot.show_dashboard(card_text, card_buttons)
-        # This loop owns getUpdates. A review wait this process runs itself (Resend) must read decisions
-        # from the database: polling as well made Telegram cut one poller off with 409 Conflict every few
-        # seconds, which can drop taps (dev, 2026-10-23). The daemon sets the same.
-        bot.background_polling = True
-        log.info("Studio Control Center: listening for Telegram commands. Ctrl+C to stop.")
+        # rc88: the loops this mode starts in the background (scheduled posting, the review sweep, the account
+        # rechecks) wait on this event, which is set when the bot loop ends, however it ends: none outlives its loop
+        # (the sweep and the ticker slept on time.sleep with no end and outlived it; with a sleep that returns at
+        # once, a test's stand-in, the sweep turned without a pause and grew without bound)
+        services = threading.Event()
         try:
-            poll_loop(bot, handler)
-        except KeyboardInterrupt:
-            if config.TELEGRAM_CLEAN_CHAT:
-                # UI-01f (design §7.3): the dashboard's footer and the service-state item; the panel is drawn once
-                # more and the renderer lease given up (service_stopped), so the next start renders at once
-                bot.service_stopped()
-            else:
-                bot.notify("🔴 <b>Studio Control Center Offline</b> • Service stopped.", record_alert=False,
-                           group="info", key="service-state")
-        return 0
+            if POST_SCHEDULING:  # what this mode books, it also posts when due
+                # bot-started runs are dry: only promoted ones post
+                coordinator.only_promoted = bool(config.BOT_RUNS_DRY)
+                record_posting_mode(coordinator)
+                start_post_ticker(coordinator, bot, stop=services)
+            bot.background_polling = True  # set before any review wait starts (see below)
+            drain_queue()   # U-26: runs queued before a restart start now, before a resumed decision queues behind them
+            resume_reviews(coordinator, follow_review, review_waits)
+            handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
+
+            def sweep_reviews():
+                """Every 2 minutes: decided reviews nothing is acting on (a command-line decision, say)."""
+                while not services.wait(120):
+                    try:
+                        if not (worker_proc is not None and worker_proc.poll() is None):  # a worker may be the waiter
+                            resume_reviews(coordinator, follow_review, review_waits, decided_only=True)
+                        drain_queue()   # a queue held by a pause or an install starts once that ends
+                    except Exception as e:
+                        log.debug("Review sweep failed: %s", e)
+            threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
+            start_account_rechecks(db, services)   # P-04: an old account check is redone, never an alarm of its own
+            from src.control import startup_dashboard_card, when_pools_counted
+            # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card
+            # is built again by this builder (its started line kept) once they are
+            bot.startup_card = lambda: startup_dashboard_card(db, mode="bot", assets_dir=config.ASSETS_DIR)
+            when_pools_counted(getattr(bot, "pools_counted", None))
+            card_text, card_buttons = bot.startup_card()
+            bot.warm_up()
+            bot.show_dashboard(card_text, card_buttons)
+            # This loop owns getUpdates. A review wait this process runs itself (Resend) must read decisions
+            # from the database: polling as well made Telegram cut one poller off with 409 Conflict every few
+            # seconds, which can drop taps (dev, 2026-10-23). The daemon sets the same.
+            bot.background_polling = True
+            log.info("Studio Control Center: listening for Telegram commands. Ctrl+C to stop.")
+            try:
+                poll_loop(bot, handler)
+            except KeyboardInterrupt:
+                if config.TELEGRAM_CLEAN_CHAT:
+                    # UI-01f (design §7.3): the dashboard's footer and the service-state item; the panel is drawn once
+                    # more and the renderer lease given up (service_stopped), so the next start renders at once
+                    bot.service_stopped()
+                else:
+                    bot.notify("🔴 <b>Studio Control Center Offline</b> • Service stopped.", record_alert=False,
+                               group="info", key="service-state")
+            return 0
+        finally:
+            services.set()
 
     if args.command == "daemon":
         from apscheduler.schedulers.blocking import BlockingScheduler

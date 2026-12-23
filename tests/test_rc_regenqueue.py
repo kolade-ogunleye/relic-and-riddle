@@ -79,7 +79,7 @@ def _bot(db, monkeypatch, decision):
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "PipelineDatabase", lambda: db)
     monkeypatch.setattr(main, "make_command_handler", handler)
-    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot: None)
+    monkeypatch.setattr(main, "start_post_ticker", lambda coord, bot, stop=None: None)
     monkeypatch.setattr(main, "resume_reviews", lambda coord, follow, waits, **k: captured.setdefault("follow", follow))
     monkeypatch.setattr(main.subprocess, "Popen", popen)
     monkeypatch.setattr(main.worker_deadline, "supervise", lambda proc, *a: ("", "", False))

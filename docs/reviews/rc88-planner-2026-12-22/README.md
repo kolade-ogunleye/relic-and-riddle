@@ -208,8 +208,13 @@ Notes (no code):
 
 ## Tests run (lane tip)
 
-Every touched test file and every test file that names a changed module (photo_queries, scene_planner, trace_check,
-unit_trace) or imports `main`: 242 files.
+Fix round 1, at 8dd1f020: the 93 test files that name a module the round changed (unit_trace, trace_check,
+scene_planner, photo_queries; the three rc88 files among them), -n 4: local time zone 2573 passed, 4 skipped, 0
+failed; TZ=UTC0 2573 passed, 4 skipped, 0 failed. main.py is unchanged in the round. The new tests on 9f7f9667 (the
+round's base): 50 fail, 66 pass (the passing ones are the earlier acceptance tests and the whole-topic line).
+
+Before the round: every touched test file and every test file that names a changed module (photo_queries,
+scene_planner, trace_check, unit_trace) or imports `main`: 242 files.
 
 - TZ=UTC0, all 242 files at the lane tip 16bfe9b5: 7352 passed, 4 skipped, 0 failed (2 h 11 min, -n 8).
 - Local time zone, the 55 files that name scene_planner (with defect B in the tree): 1219 passed, 4 skipped.

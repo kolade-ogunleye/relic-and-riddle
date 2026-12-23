@@ -206,4 +206,12 @@ checker.
 Deviation: the ruling's "about 1.2 miles" for over 2 km is 3.4 % off (1.243 miles), past the 2 % for "about" and past
 the 3 % number check, so a script saying it would be refused. "over 6,500 feet" is a true two-digit limit.
 
-ROUND2_TESTS
+One limit word may cover both figures ("more than 6.6 short tons, or 6 tonnes").
+
+Measured again: the 73 payloads as before (both fingerprints and every published or drawn field identical; the same three
+differences); 0 who-lived-there notes on 202 payload files; 2,632 generated facts, 0 bad figures, 16 with none (3 cubic
+metres, 4 litres, 3 grams, 2 km/h, each said four ways). The rule applied by code to the 34 runs brings no new finding;
+the Obelisk narration now gains 7 words (6 before), an estimated 49.3 s.
+
+Tests on 93b5b7f2 (-n 2, --dist loadfile): the 55 core files, 1714 passed locally and 1714 with TZ=UTC0. The 38 further
+importers were last run on the first build. Lint ratchet OK, pyright 0 errors.

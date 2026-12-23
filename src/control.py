@@ -3020,10 +3020,11 @@ RESEARCH_WAIT = "research-wait"   # rc89: the item of a run, or a batch, a Wikim
 
 
 def version_wait(db: PipelineDatabase, run_id: str) -> bool:
-    """Whether the item that a new version (or the Re-render) of `run_id` waits for Wikimedia is open: it has the button
-    that asks for it again, so the panel says it once, and Queue says the same (main._waits_for_research)."""
+    """Whether the item that a new version (or the Re-render) of `run_id` waits for Wikimedia is open, its topic as it
+    was then (notifications.version_waits): it has the button that asks for it again, so the panel says it once, and
+    Queue says the same (main._waits_for_research)."""
     from . import notifications
-    return bool(run_id) and notifications.has_open(db, f"{RESEARCH_WAIT}:{run_id}")
+    return bool(run_id) and run_id in notifications.version_waits(db)
 
 
 def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:

@@ -284,6 +284,86 @@ def test_the_queue_s_next_pick_leaves_a_waiting_version_to_its_button(held, db, 
     assert f"{main.RESEARCH_WAIT}:{sent_back}" in held.items()
 
 
+def _hold_ends(held, db):
+    held.ap._held_until, held.limited = None, False
+    from src.db import PipelineDatabase
+    PipelineDatabase().set_setting(held.ap.RATE_LIMIT_SETTING, "")
+
+
+@pytest.mark.parametrize("ended_first", [False, True])
+def test_a_topic_requeued_while_its_version_waits_is_picked_again_and_the_item_closes(held, db, sent_back, ended_first):
+    """R8: it stayed out of every pick while the item was open, and the run said no topic had photos."""
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    if ended_first:
+        _hold_ends(held, db)
+    assert db.requeue_topic(A, stale=True)
+    assert held.items() == {} and not control.version_wait(db, sent_back)
+    held.saved = {A}                                   # its facts are saved meanwhile
+    db.record_topic_status(B, "published")
+    assert held.coord.run_cycle(None, dry_run=True)["topic_id"] == A
+
+
+def test_a_topic_dropped_after_its_requeue_leaves_no_item_and_is_not_picked(held, db, sent_back):
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    assert db.requeue_topic(A, stale=True) and db.drop_topic(A)
+    assert _status(db, A) == "archived" and held.items() == {} and notifications.version_waits(db) == {}
+    assert held.coord.run_cycle(None, dry_run=True)["topic_id"] == B
+
+
+def test_a_status_changed_behind_the_records_back_is_closed_by_the_panels_scan(held, db, sent_back):
+    from src import notice_conditions
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET status = 'archived' WHERE id = ?", (A,))
+    assert not control.version_wait(db, sent_back)     # no reader waits for the scan
+    notice_conditions.sync(db)
+    assert f"{main.RESEARCH_WAIT}:{sent_back}" not in held.items()
+
+
+def test_a_manual_render_of_that_topic_is_made_and_closes_the_item(held, db, sent_back):
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    held.coord._operator_feedback = None
+    # during the hold: it waits too, and the version's item with its button stays
+    assert held.coord.run_cycle(A, dry_run=True, named=True)["status"] == control.WAITED
+    assert set(held.items()) == {main.RESEARCH_WAIT, f"{main.RESEARCH_WAIT}:{sent_back}"}
+    _hold_ends(held, db)
+    assert held.coord.run_cycle(A, dry_run=True, named=True)["topic_id"] == A
+    assert held.items() == {} and held.made == [A]
+
+
+def test_with_only_a_waiting_version_left_the_run_says_so(held, db, sent_back):
+    from src.db import QueueEmpty
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    held.coord.db.ranked_topics = lambda *a, **k: [db.get_topic_by_id(A)]
+    with pytest.raises(QueueEmpty, match="waits for its new version"):
+        held.coord.run_cycle(None, dry_run=True)
+
+
+def test_a_resumed_run_is_never_marked_waiting_even_when_stopped_half_way(held, db, tmp_path, monkeypatch):
+    """Note 1: its real status came back only after the card and the findings; a kill in between hid its Re-render."""
+    db.create_run("run_old", A)
+    db.update_run("run_old", "timed_out", error="Stopped at its deadline")
+    (tmp_path / "run_old").mkdir()
+    held.hold(24)
+    seen = []
+    update = db.update_run
+    monkeypatch.setattr(db, "update_run", lambda run_id, status=None, **k: (seen.append(status),
+                                                                            update(run_id, status, **k))[1])
+
+    def killed(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(held.coord, "_collect_findings", killed)
+    with pytest.raises(KeyboardInterrupt):
+        held.coord.resume_run("run_old", dry_run=True)
+    run = db.get_run("run_old")
+    assert (run["status"], run["error"]) == ("timed_out", "Stopped at its deadline") and control.WAITED not in seen
+
+
 def test_make_a_new_version_of_a_blocked_booking_changes_nothing_during_a_hold(held, db, tmp_path):
     db.create_run("run_b", A)
     db.update_run("run_b", "scheduled", master_video_path=tmp_path / "m.mp4")

@@ -490,7 +490,7 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 # P-03: event items whose cause can be read from the state, closed as resolved once it is gone (the senders close
 # the others at their own resolving event, through notifications.resolve)
 _EVENT_PATTERNS = ("not-ready:%", "gate:%", "autoapprove-illustration:%", "autoapprove-flash:%", "unlicensed:%",
-                   "missed:%")
+                   "missed:%", notes.VERSION_WAIT + "%")
 _DECIDED_OUT = (None, "", "pending", "timeout")   # an approval still waiting: a timed-out review waits too (QF-70)
 _IN_REVIEW = ("producing", "pending_approval", "timeout")   # a run on its way to, or in, its review
 _EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
@@ -543,6 +543,8 @@ def resolve_events(db) -> int:
             # being counted) is not known yet, and keeps the item
             counted = ready_pools(db, ranked, wait=0) if ranked else 0
             done = counted is not None and counted >= 1
+        elif key.startswith(notes.VERSION_WAIT):   # rc89: its topic was requeued, dropped or made otherwise since
+            done = ref not in notes.version_waits(db)
         elif kind == "gate":
             run = db.get_run(ref)
             done = bool(run) and run.get("status") not in STOPPED

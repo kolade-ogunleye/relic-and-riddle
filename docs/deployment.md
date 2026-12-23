@@ -120,6 +120,8 @@ Reinstall the previous artifact through lab automation if code rollback is neede
 A code rollback does not require restoring an old database: doing that can erase
 paid usage and replay publication. Reconcile uncertain uploads before any state
 restoration. Keep only one production bot poller active.
+After a rollback from rc89 to rc88, dismiss any open item that says a run or a new version waits for Wikimedia, and
+requeue the topics Queue shows as "its last run is over": rc88 does not know a run that waited.
 
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API

@@ -219,6 +219,18 @@ Tests (`-n 2`), 67 files (run status readers, regeneration, batch, retention, th
 final code 1,428 passed, 1 skipped, 0 failed. Local zone 1,427 passed, 1 skipped, 1 failed: a stand-in coordinator without
 the new method, which became a plain function; the 15 files that use what changed then passed in the local zone (451).
 
+## Fix round 4 (after the check of 3c0c4ea1)
+
+- **R8.** The item of a waiting version holds only while its topic is as it was when the item was posted
+  (`notifications.version_waits`, the one rule every reader asks). A requeue, a drop or any other change of the topic's
+  status closes it, at once where the change goes through `db`, else at the panel's next scan. The queue's pick leaves
+  out only a topic still in production for that version; when it is the only one left, the run says so.
+- **Note 1.** A resumed run is never marked as waiting: its own status, error, outage record and place in its chain are
+  written back before the progress card and the findings.
+- **Note 2.** `docs/deployment.md` says what to do after going back to rc88.
+
+ROUND4
+
 ## Deviations
 
 - `SHORT_SAID_FAILED` is gone (superseded); `test_posting_panel.py` checks the new words.

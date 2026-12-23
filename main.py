@@ -617,8 +617,11 @@ class PipelineCoordinator:
             held_out: list = []   # topics a hold or the sensitive spacing kept out: named when nothing else is ready
             ranked = self.db.ranked_topics(held_out=held_out)
             # rc89: a topic whose new version waits for Wikimedia is made by its item's button, with the reason given
-            asked = version_wait_topics(self.db)
-            ranked = [t for t in ranked if t["id"] not in asked]
+            asked = set(notifications.version_waits(self.db).values())
+            waiting = [t for t in ranked if t["id"] in asked and t.get("status") == "in_production"]
+            ranked = [t for t in ranked if t not in waiting]
+            if waiting and not ranked:
+                raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             order = {t["id"]: i for i, t in enumerate(ranked)}
             try:
                 from src.topic_engine import demote_thin
@@ -798,13 +801,17 @@ class PipelineCoordinator:
         return result
 
     def _stop_for_research(self, run_id: str, run_dir: Path, tid: str, title: str, held: Exception,
-                           card: Any = None, topic_status: str | None = "queued") -> dict[str, Any]:
+                           card: Any = None, topic_status: str | None = "queued",
+                           leave: tuple[str, str, str] | None = None) -> dict[str, Any]:
         """A run whose research a Wikimedia hold stopped (fact_sheet.ResearchHeld, rc89) ends here, as WAITED: no
         failure, in no count of failures or findings, and no new version used up. Its topic takes `topic_status` (None:
         left as it is, a documentary beside its Reel), never set aside, and its progress card one line. Nothing is
-        notified here: the caller moves on to another topic, or says what waits."""
-        self.db.update_run(run_id, WAITED, error=f"Waits: {held}")
-        self.db.set_setting(REGENERATIONS_PREFIX + run_id, "")
+        notified here: the caller moves on to another topic, or says what waits. `leave`: a resumed run's own (status,
+        error, place in its chain), given back first and never WAITED, so a stop at any point leaves it able to
+        be re-rendered."""
+        status, error, chain = leave or (WAITED, f"Waits: {held}", "")
+        self.db.update_run(run_id, status, error=error)
+        self.db.set_setting(REGENERATIONS_PREFIX + run_id, chain)
         if topic_status is not None:
             self.topic_engine.record_status(tid, topic_status, run_id=run_id)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
@@ -860,8 +867,12 @@ class PipelineCoordinator:
                     "kept, and this try does not count as a new version.") if again else
                     "It is not tried again by itself: ask for it again then.")
         try:
+            if again:   # the item holds while its topic is as it is now (notifications.version_waits)
+                now = self.topic_engine.get_topic_by_id((topic or {}).get("id") or "") or {}
+                self.db.set_setting(notifications.VERSION_WAIT_TOPIC + again, str(now.get("status") or ""))
             _notice(self, f"⏳ <b>{head}</b>\n\n{what}\n{then}", section="needs", replace=True,
-                    key=f"{RESEARCH_WAIT}:{again}" if again else RESEARCH_WAIT, **({"run": again} if again else {}),
+                    key=notifications.VERSION_WAIT + again if again else RESEARCH_WAIT,
+                    **({"run": again} if again else {}),
                     actions=([{"text": "🔁 Re-render" if resumed else "🔁 Make the new version",
                                "callback_data": f"rerender:{self.db.run_key(again)}"}] if again else [])
                     + [{"text": "📋 Queue", "callback_data": "qrefresh:"}])
@@ -2616,14 +2627,12 @@ class PipelineCoordinator:
             self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}", outcome="held")
             return held
         except ResearchHeld as e:   # rc89: a run stopped before its script, resumed while Wikimedia holds us
-            waiting = self._stop_for_research(run_id, run_dir, topic["id"], topic["title"], e,
-                                              topic_status=str(topic.get("status")))
             # nothing was made: the run, its reason and its outage are as they were, so Re-render works as before
-            self.db.update_run(run_id, "timed_out" if run["status"] == "timed_out" else "failed",
-                               error=run.get("error") or "")
-            self.db.set_setting(REGENERATIONS_PREFIX + run_id, chain)
             if outage:
                 notifications.note_outage(self.db, run_id, outage)
+            waiting = self._stop_for_research(
+                run_id, run_dir, topic["id"], topic["title"], e, topic_status=str(topic.get("status")),
+                leave=("timed_out" if run["status"] == "timed_out" else "failed", run.get("error") or "", chain))
             self._waits_for_research(e.until, topic, again=run_id, resumed=True)
             return waiting
         except Exception as e:
@@ -10145,15 +10154,8 @@ def research_wait_words(db, run: dict[str, Any]) -> str | None:
 def version_wait_items(db, topic_id: str) -> list[str]:
     """The keys of the open items that a new version or a Re-render of this topic waits for Wikimedia (rc89)."""
     keys = [str(i.get("dedupe_key") or "") for i in notifications.open_items(db)]
-    return [k for k in keys if k.startswith(RESEARCH_WAIT + ":")
+    return [k for k in keys if k.startswith(notifications.VERSION_WAIT)
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
-
-
-def version_wait_topics(db) -> set[str]:
-    """The topics such an item is open for: made by its button, never by the queue's next pick meanwhile."""
-    keys = [str(i.get("dedupe_key") or "") for i in notifications.open_items(db)]
-    runs = [db.get_run(k.partition(":")[2]) for k in keys if k.startswith(RESEARCH_WAIT + ":")]
-    return {r["topic_id"] for r in runs if r}
 
 
 def prebuild_sheets(db: PipelineDatabase, bot) -> None:

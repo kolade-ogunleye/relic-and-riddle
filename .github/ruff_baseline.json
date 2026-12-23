@@ -757,7 +757,7 @@
   },
   "src/script_engine.py": {
    "B007": 2,
-   "B905": 6,
+   "B905": 5,
    "E402": 1,
    "E501": 150,
    "E731": 3,
@@ -1676,7 +1676,7 @@
    "F401": 1
   },
   "tests/test_picture_side_and_graphic_edits_2026_10_29.py": {
-   "E501": 4,
+   "E501": 3,
    "F401": 1
   },
   "tests/test_pictures_every_line_2026_10_29.py": {

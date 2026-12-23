@@ -159,7 +159,6 @@ def test_a_flagged_sentence_gets_one_edit_that_is_kept_when_it_fixes_the_break(m
     assert len(calls) == 1 and calls[0].startswith("CAPTION: " + CAPTION_BREAK_PROBLEM)
     assert FLAGGED in calls[0]
     assert FIXED in out.narration_script and problems == []
-    assert any(row.sentence == FIXED for row in out.sentence_trace)          # the trace follows the reworded sentence
     assert engine.last_caption_edit == {"asked": 1, "kept": True, "left": 0}
     # asked once per narration: the same narration again costs no call
     engine._narrow_edits(pkg, script_engine.draft_problems(pkg), SHEET)

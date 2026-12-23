@@ -334,22 +334,41 @@ def test_the_graphics_planner_is_told_the_hedges_and_that_emphasis_words_are_nar
     assert "Each must be words the narration above says" in prompt and "Emphasis words are only words" in system
 
 
-def test_both_graphics_planning_calls_carry_the_hedges(monkeypatch, curated_payload):
-    """The writer's own graphics (_generate_with_claude) and the re-plan after a length edit
-    (_fit_length_by_editing, where the flat "8 to 18" card was planned) are both told the hedges."""
-    import inspect
-    for fn in (script_engine.ScriptEngine._generate_with_claude, script_engine.ScriptEngine._fit_length_by_editing):
-        src = inspect.getsource(fn)
-        assert "self._with_graphics(" in src and "mandatory_hedges_note(sheet) + feedback" in src
-    calls = []
+@pytest.mark.parametrize("free", [True, False], ids=["free writer", "Claude"])
+@pytest.mark.parametrize("path", ["written", "length edit"])
+def test_both_graphics_planning_calls_carry_the_hedges(monkeypatch, curated_payload, free, path):
+    """The writer's own graphics (_generate_with_claude) and the re-plan after a length edit (_fit_length_by_editing,
+    where the flat "8 to 18" card was planned) are both told the hedges and the revision's feedback: read from the
+    prompt that reaches the graphics planner, on either writer."""
+    planner = []
+    _, graphics_schema = script_engine._graphics_request()
+
+    def answer(system, prompt, schema, **kw):
+        if schema is graphics_schema:
+            planner.append((system, prompt))
+            return schema()
+        if schema is script_engine.Edits:
+            return script_engine.Edits(edits=[])
+        return schema.model_validate({k: v for k, v in curated_payload.items() if k in schema.model_fields})
+
+    def never(*a, **k):
+        raise AssertionError("the other writer was asked")
+    monkeypatch.setattr(script_engine.free_llm, "enabled", lambda: free)
+    monkeypatch.setattr(script_engine.free_llm, "call", answer if free else never)
+    monkeypatch.setattr(script_engine, "structured_call", never if free else answer)
+    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])
+    monkeypatch.setattr(script_engine, "draft_problems", lambda pkg: [])
     engine = script_engine.ScriptEngine()
     monkeypatch.setattr(engine, "_sheet", lambda topic: SHEET)
-    monkeypatch.setattr(script_engine, "_structured", lambda system, prompt, schema, **kw: schema.model_validate(
-        {k: v for k, v in curated_payload.items() if k in schema.model_fields}))
-    monkeypatch.setattr(script_engine, "spoken_length_problems", lambda pkg: [])
-    monkeypatch.setattr(engine, "_with_graphics", lambda core, notes, retrieved, feedback: calls.append(feedback) or core)
-    engine._generate_with_claude({"id": "t1", "title": "T"}, "")
-    assert calls and "MANDATORY HEDGES" in calls[0] and "GRAPHICS too" in calls[0]
+    if path == "written":
+        engine._generate_with_claude({"id": "t1", "title": "T"}, "\nTHE FEEDBACK")
+    else:
+        pkg = script_engine.ScriptPackage.model_validate(curated_payload)
+        assert engine._fit_length_by_editing(pkg, ["too long when spoken"], {"id": "t1"}, "\nTHE FEEDBACK") is not None
+    [(system, prompt)] = planner
+    assert system == script_engine.GRAPHICS_SYSTEM
+    hedges = script_engine.mandatory_hedges_note(SHEET)
+    assert "GRAPHICS too" in hedges and hedges in prompt and "THE FEEDBACK" in prompt
 
 
 def test_the_reviser_is_told_graphics_by_field_and_emphasis_words_follow_the_narration():

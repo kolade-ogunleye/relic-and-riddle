@@ -45,7 +45,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from . import figures
+from . import figures, unit_trace
 
 # Elements whose numbers are derived from signed values, from a photo's own record (then-and-now capture years:
 # then_now's honesty rule) or structural (named and counted, never a claim):
@@ -140,7 +140,8 @@ def signed_texts(payload: Mapping[str, Any]) -> list[str]:
     sheet = payload.get("fact_sheet") or {}
     for fact in (sheet.get("facts") or []) if isinstance(sheet, Mapping) else []:
         if isinstance(fact, Mapping):
-            out += [str(fact.get("statement") or ""), str(fact.get("hedge") or "")]
+            for field in ("statement", "hedge"):   # in the US figure code gives the writer for it too (rc89)
+                out += unit_trace.with_us(str(fact.get(field) or ""))
     fact = payload.get("scale_fact")
     if isinstance(fact, Mapping) and fact.get("value"):
         hedge = "about " if fact.get("approximate", True) else ""
@@ -159,7 +160,7 @@ def signed_texts(payload: Mapping[str, Any]) -> list[str]:
             out.append(f"{ev.get('year', '')} {ev.get('label') or ''} {ev.get('end_year') or ''}")
     for stop in payload.get("route") or []:
         out += list(_strings(stop))
-    return [t for t in out if t and t.strip()]
+    return [unit_trace.in_brackets(t) for t in out if t and t.strip()]
 
 
 # Freeze cycle 3 (SYS batch 3, lander rulings on "THE 1,200-TON"): headline truth is ONE rule everywhere (this gate,
@@ -212,8 +213,8 @@ def evidence_texts(payload: Mapping[str, Any]) -> list[str]:
     for fact in (sheet.get("facts") or []) if isinstance(sheet, Mapping) else []:
         if isinstance(fact, Mapping):
             hedged = bool(fact.get("disputed")) and str(fact.get("hedge") or "").strip()
-            out += [str(fact.get("hedge") or "")] if hedged else [str(fact.get("statement") or ""),
-                                                                   str(fact.get("hedge") or "")]
+            for field in ("hedge",) if hedged else ("statement", "hedge"):
+                out += unit_trace.with_us(str(fact.get(field) or ""))
     audits = [a for key in _AUDIT_KEYS for a in (payload.get(key) or [])]
     second = payload.get("second_check")
     if isinstance(second, Mapping):
@@ -292,12 +293,15 @@ def headline_figure_faults(drawn: str, evidence: list[figures.Figure],
 def headline_faults(payload: Mapping[str, Any]) -> list[str]:
     """One line per headline figure that is not a signed statement (see above); [] when every one is."""
     system = run_unit_system(payload)
-    evidence = figures.signed_figures([_tons_in(t, system) for t in evidence_texts(payload)])
+    stated = evidence_texts(payload)
+    evidence = figures.signed_figures([_tons_in(t, system) for t in stated])
     disputed = disputed_groups(payload, system)
     out = []
     for key in HEADLINE_KEYS:
         for text in _strings(payload.get(key)):
             read = _tons_in(text, system)
+            out += [f"headline {key} {text!r}: {x.said!r} is not true of the signed {x.fact} (rule: headline figure == "
+                    "signed statement)" for x in unit_trace.false_limits(text, stated)]
             for f in figures.parse(read):
                 if not (f.unit or f.scale):
                     continue          # a bare number (a year, "7 wonders") is not a stated quantity here

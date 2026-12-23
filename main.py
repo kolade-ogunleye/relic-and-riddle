@@ -1382,7 +1382,8 @@ class PipelineCoordinator:
                 script_inputs = {"topic": topic_inputs(topic), "length": length.words,
                                  "research_and_rules": file_inputs([
                                      fact_sheet_path(tid), sheet_path(tid, deep=True), Path("src/script_engine.py"),
-                                     Path("src/trace_check.py"), Path("src/documentary_length.py")])}
+                                     Path("src/trace_check.py"), Path("src/unit_trace.py"),
+                                     Path("src/documentary_length.py")])}
                 package_path = run_dir / "verified_deep_dive.json"
                 if checkpoints.reusable("deep_script", script_inputs):
                     deep_dive_pkg = DeepDivePackage.model_validate_json(package_path.read_text(encoding="utf-8"))

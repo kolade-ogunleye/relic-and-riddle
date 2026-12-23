@@ -82,7 +82,7 @@ def test_the_card_shows_them_as_reel_graphic_notes_in_plain_words(tmp_path, monk
     them."""
     payload = {"title": "T", "narration_script": "word " * 20, "self_healing": _audit(tmp_path, monkeypatch)}
     card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "Reel graphic timing: 2 note(s)" in card
+    assert "Reel graphics: 2 note(s)" in card
     assert "Beat 2: the scale comparison appears without the words it shows nearby" in card
     assert "Beat 4: the number card is on screen 2.5 s after the narration names it" in card
     assert "_desync" not in card and ".mp4" not in card and "missing narration keywords" not in card
@@ -97,7 +97,7 @@ def test_a_still_note_keeps_its_own_heading_beside_them(tmp_path, monkeypatch):
                                                  "self_healing": audit}, "run_x")
     stills = card.index("Look at the stills and cover: 1 note(s)")
     assert "crosses the blade" in card[stills:] and "number card" not in card[stills:]
-    assert card.index("Reel graphic timing: 2 note(s)") < stills
+    assert card.index("Reel graphics: 2 note(s)") < stills
 
 
 def test_an_info_note_does_not_keep_a_repaired_beat_live_in_the_ledger(db, tmp_path):

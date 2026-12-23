@@ -80,12 +80,15 @@ def _draw(kind, low):
     return im.convert("RGB"), plates, marks
 
 
-def _audit(tmp_path, monkeypatch, frames, clip):
-    """The real audit on one graphic cut whose sampled frames are `frames` (four: three building, one at rest)."""
+def _report(tmp_path, monkeypatch, frames, clip, events="", unreadable=False):
+    """The real audit's issues on one graphic cut whose sampled frames are `frames` (four: three building, one at
+    rest); `events`: further lines of the caption file; `unreadable`: those four cannot be read."""
     monkeypatch.setattr(video_qa, "measure_program_loudness", lambda path: {
         "integrated_lufs": config.TARGET_LUFS, "true_peak_dbtp": config.TARGET_TRUE_PEAK - 1})
 
     def grab(video, times, out_dir, width=540):
+        if unreadable and len(times) == 4:
+            raise ValueError("No frame could be extracted at 3.00s")
         out_dir.mkdir(parents=True, exist_ok=True)
         use = frames if len(times) == 4 else [frames[-1]] * len(times)
         out = []
@@ -97,14 +100,20 @@ def _audit(tmp_path, monkeypatch, frames, clip):
     master = tmp_path / "master.mp4"
     master.write_bytes(b"master")
     ass = tmp_path / "master_captions.ass"
-    ass.write_text("[Events]\nDialogue: 0,0:00:00.00,0:00:09.00,Cap,,0,0,0,,{\\pos(480,1154)}the largest gold mine\n",
+    ass.write_text("[Events]\nDialogue: 0,0:00:00.00,0:00:09.00,CapBox,,0,0,0,,{\\pos(480,1154)}the largest gold mine\n"
+                   + events,
                    encoding="utf-8")
     timeline = [{"asset": str(tmp_path / "hook.jpg"), "start": 0.0, "end": 3.0, "text": "a"},
                 {"asset": str(clip), "start": 3.0, "end": 8.0, "text": "b"}]
-    report = QualityAuditor().audit_rendered_timeline(master, timeline, [], out_dir=tmp_path / "audit",
-                                                      caption_path=ass)
-    assert not [i for i in report["issues"] if i["type"] == "visual_check_failed"], report["issues"]
-    return [i for i in report["issues"] if i["type"] == "caption_collision"]
+    return QualityAuditor().audit_rendered_timeline(master, timeline, [], out_dir=tmp_path / "audit",
+                                                      caption_path=ass)["issues"]
+
+
+def _audit(tmp_path, monkeypatch, frames, clip, events=""):
+    """_report's collisions; every frame must have been read."""
+    issues = _report(tmp_path, monkeypatch, frames, clip, events)
+    assert not [i for i in issues if i["type"] == "visual_check_failed"], issues
+    return [i for i in issues if i["type"] == "caption_collision"]
 
 
 def _clip(tmp_path, im, plates, marks, kind="map"):
@@ -171,6 +180,38 @@ def test_a_line_that_crosses_the_band_only_while_it_animates_is_found_and_the_de
     assert _audit(tmp_path, monkeypatch, [rising, rest, rest, rest], clip) == []
 
 
+@pytest.mark.parametrize("style", ("ReconPlate", "ReconBadge", "SomeLaterMark"))
+def test_only_captions_say_where_the_captions_are(tmp_path, monkeypatch, style):
+    """Review 1: the AI badge of the cut before (y 300) runs into this cut through the crossfade; read as a caption, it
+    left no band to look at and the frames were skipped with no word."""
+    im, plates, marks = _draw("label", FLOOR + 40)
+    _rest, listed, _m = _draw("label", 900)
+    badge = f"Dialogue: 2,0:00:00.00,0:00:03.20,{style},,0,0,0,,{{\\pos(132,300)}}AI-MADE\n"
+    found = _audit(tmp_path, monkeypatch, [im] * 4, _clip(tmp_path, im, listed, marks), badge)   # not in its record
+    assert found and {e["source"] for e in found[0]["elements"]} == {"frame"}
+
+
+def test_a_frame_that_cannot_be_read_keeps_what_the_record_shows(tmp_path, monkeypatch):
+    im, plates, marks = _draw("label", FLOOR + 40)
+    issues = _report(tmp_path, monkeypatch, [im] * 4, _clip(tmp_path, im, plates, marks), unreadable=True)
+    assert [(i["type"], i["scene_index"]) for i in issues] == [("visual_check_failed", -1), ("caption_collision", 1)]
+
+
+@pytest.mark.parametrize("kind", ("labels", "thennow", "labels.x1.82"))
+def test_on_a_whole_photograph_the_frame_alone_is_a_note_and_the_record_still_blocks(tmp_path, monkeypatch, kind):
+    """Review 3: a railing or a balustrade can read as a line of text; a false block is what this lane removes."""
+    im, plates, marks = _draw("label", FLOOR + 40)
+    _rest, listed, _m = _draw("label", 900)
+    note, = _report(tmp_path, monkeypatch, [im] * 4, _clip(tmp_path, im, listed, marks, kind))
+    assert (note["type"], note["severity"], note["card"]) == ("caption_band_note", "info", video_qa.REEL_GRAPHIC)
+    assert audit_scene_findings({"issues": [note]}) == []              # no re-render, no withdrawal
+    found, = _report(tmp_path, monkeypatch, [im] * 4, _clip(tmp_path, im, plates, marks, kind))
+    assert (found["type"], found["severity"]) == ("caption_collision", "major")
+    assert {e["source"] for e in found["elements"]} == {"record"}
+    other, = _report(tmp_path, monkeypatch, [im] * 4, _clip(tmp_path, im, listed, marks, "numbers"))
+    assert other["severity"] == "major"                                # every other graphic: as before
+
+
 # ---------------------------------------------------------------- the repair loop on an audit finding
 
 LINES = tuple(f"Line {n} says what the picture of its own beat shows here." for n in range(1, 11))
@@ -225,7 +266,8 @@ def test_a_map_the_audit_flags_is_withdrawn_and_its_beat_shows_a_photo(db, monke
     row, = json.loads((tmp_path / "run" / graphic_repair.WITHDRAWALS_FILE).read_text(encoding="utf-8"))
     assert (row["clip"], row["beat"], row["severity"]) == ("graphic_map", 2, "major")
     note = payload["scene_plan_note"]
-    assert "Map withdrawn at beat 2" in note and "runs into the captions" in note
+    assert "Map withdrawn at beat 2" in note and "runs into the space above the captions" in note
+    assert "the automatic checks found" in note and "video check" not in note   # the audit found it, not the look
 
 
 def test_with_no_photo_for_its_beat_the_repair_stops_after_one_render(db, monkeypatch, tmp_path, curated_payload):
@@ -234,7 +276,7 @@ def test_with_no_photo_for_its_beat_the_repair_stops_after_one_render(db, monkey
     payload = dict(curated_payload, caption="Story.")
     renders = _run(db, monkeypatch, tmp_path, payload, spare=False)
     assert len(renders) == 1 and renders[0][1] == "graphic_map.mp4"
-    assert "Repair stopped: beat 2 (graphic_map.mp4)" in payload["scene_plan_note"]
+    assert "Repair stopped: beat 2 (graphic_map.mp4) was flagged by the automatic checks" in payload["scene_plan_note"]
     assert not (tmp_path / "run" / graphic_repair.WITHDRAWALS_FILE).exists()
 
 

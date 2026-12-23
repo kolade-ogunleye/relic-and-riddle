@@ -23,6 +23,8 @@ from typing import Any
 
 from PIL import Image
 
+CAPTION_STYLES = ("CapBox", "CapText")   # the caption file's caption events; any other (the AI badge) is no caption
+PHOTO_KINDS = ("labels", "thennow")      # graphics that show a whole photograph where the band is
 TOLERANCE = 4         # px at 1920 (1080 on 16:9): antialiasing and a round bowl's overshoot
 ENTRY_RISE = 14       # px: how far under its place a graphic's line starts as it fades in (graphics' entries)
 PANEL_AIR = 18        # px: a held label plate's margin round its ink (plate.label_pad: 0.35 em of a 48 px label)
@@ -45,6 +47,11 @@ class Intrusion:
         if self.source == "frame" or not self.name:
             return f"a line of its {self.kind}" if self.kind == "text" else f"a {self.kind}"
         return f'"{self.name}"' if self.kind == "text" else f"the {self.kind} \"{self.name}\""
+
+
+def shows_photo(clip: Path) -> bool:
+    """Whether the graphic shows a whole photograph in the band (PHOTO_KINDS), whatever its draw speed."""
+    return Path(clip).stem.split(".")[0].removeprefix("graphic_") in PHOTO_KINDS
 
 
 def moments(start: float, end: float) -> list[float]:

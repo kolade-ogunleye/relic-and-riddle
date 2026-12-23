@@ -45,11 +45,14 @@ def graphic_name(path: Path | str) -> str | None:
     return {s: name for name, s in GRAPHIC_STEMS.items()}.get(stem)
 
 
+VIDEO_CHECK = "the video check"   # who found a flagged span when the finding does not say
+
+
 @dataclass
 class Flag:
     """A video-check finding on one beat of the rendered video: the beat (1-based), what it showed (the plan's
     source file), the finding, for one of our graphics its make_all name, its span on the video's clock, its
-    bytes' digest and the finding's severity."""
+    bytes' digest, the finding's severity and who found it."""
     beat: int
     source: Path
     finding: str
@@ -58,6 +61,7 @@ class Flag:
     end: float = 0.0
     digest: str = ""
     severity: str = ""
+    by: str = VIDEO_CHECK   # who found it, as the card says it
 
 
 def digest(path: Path | str) -> str:
@@ -87,7 +91,8 @@ def flags(findings: Iterable[Any], scenes: Sequence[Path], durations: Sequence[f
         end = start + (float(durations[beat - 1]) if beat - 1 < len(durations) else 0.0)
         text = str(getattr(f, "issue", "") or "")
         out.append(Flag(beat, src, text, graphic_name(src) if is_own_graphic(src) else None, start, end,
-                        digest(src), str(getattr(f, "severity", "") or "").lower()))
+                        digest(src), str(getattr(f, "severity", "") or "").lower(),
+                        str(getattr(f, "by", "") or VIDEO_CHECK)))
     return out
 
 
@@ -114,7 +119,7 @@ def _same_source(p: Path, fl: Flag) -> bool:
 def stop_note(same: Sequence[Flag]) -> str:
     """The review card's line for a repair stopped before an identical render."""
     return "\n".join(
-        f"⚠️ Repair stopped: beat {fl.beat} ({fl.source.name}) was flagged by the video check: "
+        f"⚠️ Repair stopped: beat {fl.beat} ({fl.source.name}) was flagged by {fl.by}: "
         f"“{fl.finding.strip()}”. The repair could not change it (the next plan showed the same "
         f"{'graphic' if fl.graphic else 'picture'}), so the video was not rendered again." for fl in same)
 
@@ -248,7 +253,7 @@ def withdrawn(run_dir: Path | str) -> list[dict[str, Any]]:
 def withdrawal_rows(gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float],
                     attempt: int) -> list[dict[str, Any]]:
     """The record's rows for the withdrawn graphics on the plan that replaced them:
-    {clip, digest, beat, span, finding, severity, attempt, shown: "photo" | "footage"}."""
+    {clip, digest, beat, span, finding, severity, by, attempt, shown: "photo" | "footage"}."""
     starts = [sum(durations[:i]) for i in range(len(durations))]
     rows = []
     for fl in gone:
@@ -256,7 +261,7 @@ def withdrawal_rows(gone: Sequence[Flag], scenes: Sequence[Path], durations: Seq
                      and s < fl.end - 1e-6 and s + float(durations[i]) > fl.start + 1e-6), None)
         rows.append({"clip": _key(fl.source), "digest": fl.digest, "beat": fl.beat,
                      "span": [round(fl.start, 2), round(fl.end, 2)], "finding": fl.finding.strip(),
-                     "severity": fl.severity, "attempt": attempt,
+                     "severity": fl.severity, "by": fl.by, "attempt": attempt,
                      "shown": "footage" if over is not None and over.stem.startswith("footage_") else "photo"})
     return rows
 
@@ -321,9 +326,10 @@ def withdrawal_note(run_dir: Path | str) -> str:
         if digest(Path(run_dir) / "graphics" / f"{r['clip']}.mp4") != r["digest"]:
             continue
         name, mark = _label(r["clip"])
-        lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: the video check "
-                     f"found {_quoted(r.get('finding') or '')} The beat shows its {r.get('shown') or 'photo'} "
-                     f"instead; a Regenerate offers the {name.lower()} again.")
+        lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: "
+                     f"{r.get('by') or VIDEO_CHECK} found {_quoted(r.get('finding') or '')} "
+                     f"The beat shows its {r.get('shown') or 'photo'} instead; "
+                     f"a Regenerate offers the {name.lower()} again.")
     return "\n".join(lines)
 
 

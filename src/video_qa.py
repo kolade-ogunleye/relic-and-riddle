@@ -901,7 +901,7 @@ def graphic_words(asset: Path) -> str:
 SCENE_FIXES = {
     "motion_loop": "the graphic loops instead of holding its final frame through this beat",
     "blank_frame": "the picture renders blank",
-    "caption_collision": "the graphic runs into the captions",
+    "caption_collision": "the graphic runs into the space above the captions",
 }
 
 
@@ -913,6 +913,7 @@ class SceneFinding:
     issue: str
     severity: str
     asset: str = ""
+    by: str = "the automatic checks"   # who found it, on the review card (graphic_repair.Flag.by)
 
 
 def audit_scene_findings(audit: dict[str, Any] | None) -> list[SceneFinding]:
@@ -1197,6 +1198,7 @@ class QualityAuditor:
         # Layer 1: Analytical ASS Bounding-Box & SMPTE ST 2046-1 / Meta Keep-Out Evaluation
         # Layer 2: the graphic's own text, marks and panels past its floor (src/caption_band.py)
         if video_path.exists() and timeline:
+            from . import caption_band, safe_zones
             ass_events: List[Dict[str, Any]] = []
             c_file = caption_path or video_path.parent / f"{video_path.stem}_captions.ass"
             if words and not c_file.is_file():
@@ -1213,6 +1215,8 @@ class QualityAuditor:
                                 raw_text = parts[9].strip()
                                 pos_m = re.search(r"\\pos\((\d+),(\d+)\)", raw_text)
                                 pos_y = int(pos_m.group(2)) if pos_m else None
+                                if parts[3].strip() not in caption_band.CAPTION_STYLES:   # the AI badge, not a caption
+                                    continue
                                 ass_events.append({"start": t_s, "end": t_e, "pos_y": pos_y, "raw": raw_text})
                 except Exception as e:
                     issues.append({"type": "caption_check_failed", "severity": "major",
@@ -1221,7 +1225,6 @@ class QualityAuditor:
             is_widescreen = width > height
             # 16:9: SMPTE ST 2046-1 title-safe (90%) above the caption line. 9:16: the graphics' text stops at
             # the top of the caption band; both from safe_zones, the Reel box every platform leaves free.
-            from . import caption_band, safe_zones
             from .graphics import get_text_bounds
             safe_ceiling = get_text_bounds(width, height)[1]
             caption_zone_top = 905 if is_widescreen else safe_zones.caption_band_top(width, height)
@@ -1254,32 +1257,42 @@ class QualityAuditor:
                     # Layer 2: the graphic's own text, marks and panels past its floor (src/caption_band.py): where its
                     # record places them, and the text read on the rendered cut, entering and at rest
                     unit = min(width, height) / 1080
-                    try:
-                        found = caption_band.recorded(asset_p, safe_ceiling, unit)
-                        if active_min_y > safe_ceiling + 10:
+                    placed = caption_band.recorded(asset_p, safe_ceiling, unit)
+                    read = []
+                    if active_min_y > safe_ceiling + 10:
+                        try:
                             times = caption_band.moments(c_start, c_end)
                             frames = extract_frames(video_path, times, (out_dir or video_path.parent) / "qa_collision",
                                                     width=width)
                             for k, frame in enumerate(frames):
                                 with Image.open(frame) as im:
-                                    found += caption_band.seen(im, safe_ceiling, active_min_y, unit,
-                                                               resting=k == len(frames) - 1)
-                        if found:
-                            low = max(found, key=lambda e: e.bottom)
-                            issues.append({
-                                "type": "caption_collision",
-                                "severity": "major",
-                                "issue": f"Beat {i + 1}: {graphic_words(asset_p)} runs into the space above the captions: "
-                                         f"{low.words()} reaches y={low.bottom} px, {low.bottom - safe_ceiling} px past its "
-                                         f"limit (y={safe_ceiling})",
-                                "scene_index": i,
-                                "asset": str(asset_p),
-                                "safe_limit": safe_ceiling,
-                                "elements": [dataclasses.asdict(e) for e in found],
-                            })
-                            score -= 15
-                    except Exception as e:
-                        issues.append({"type": "visual_check_failed", "severity": "major", "issue": str(e), "scene_index": -1})
+                                    read += caption_band.seen(im, safe_ceiling, active_min_y, unit,
+                                                              resting=k == len(frames) - 1)
+                        except Exception as e:   # what the record places there is still reported (below)
+                            issues.append({"type": "visual_check_failed", "severity": "major", "issue": str(e),
+                                           "scene_index": -1})
+                    # A photograph's own texture can read as a line of text (a railing, a balustrade): on a graphic that
+                    # shows one there, the frame alone is a note on the card, never a block, a re-render or a withdrawal
+                    photo = caption_band.shows_photo(asset_p)
+                    note = photo and not placed
+                    found = (placed or read) if photo else placed + read
+                    if found:
+                        low = max(found, key=lambda e: e.bottom)
+                        issues.append({
+                            "type": "caption_band_note" if note else "caption_collision",
+                            "severity": "info" if note else "major",
+                            **({"card": REEL_GRAPHIC} if note else {}),
+                            "issue": f"Beat {i + 1}: " + (
+                                f"{graphic_words(asset_p)} may have a line of text just above the captions (y={low.bottom} "
+                                "px); its photograph can look like one" if note else
+                                f"{graphic_words(asset_p)} runs into the space above the captions: {low.words()} reaches "
+                                f"y={low.bottom} px, {low.bottom - safe_ceiling} px past its limit (y={safe_ceiling})"),
+                            "scene_index": i,
+                            "asset": str(asset_p),
+                            "safe_limit": safe_ceiling,
+                            "elements": [dataclasses.asdict(e) for e in found],
+                        })
+                        score -= 0 if note else 15
 
         final_score = max(0, min(100, score))
         certified = (final_score == 100 and len([iss for iss in issues if iss.get("severity") in ("critical", "major")]) == 0)

@@ -88,9 +88,26 @@ Repair loop, in this run's shape (10 beats: 7 photos, a detail crop, the map on 
 - Reason Other keeps script, voiceover and music and never rewords a line, so it is the safer choice when no line needs
   another picture; write a note that does not mention the words or the voice.
 
-Proposed, not built: let Recheck release gate judge a stored `caption_collision` again when the master's hash is the
-audited one. The cut's times are in the composition record, the clip and its record are in the run folder; it reads four
-frames (seconds), changes no other finding, and keeps the finding whenever anything is missing.
+The Recheck proposal of the first hand-back (judge a stored `caption_collision` again on Recheck) is **dropped**, on the
+review's reason: it would not help this episode and is not safe as worded. An rc88 record holds no mark or panel boxes (34
+of 34 production records in the sample have none), so "keep the finding whenever anything is missing" keeps it, and clearing
+it anyway would clear it without looking at the marks.
+
+Regenerate can also cost more than said above: if the kept script fails today's checks a new one is written and paid for,
+and the voice is made again when the earlier take is by another provider than the one wanted or its file or record is missing.
+
+## Fix round 1 (after the independent review of 405a7ca4)
+
+| Review item | What it became |
+|---|---|
+| 1 (required) The AI badge switched the frame reading off | Only the caption styles (`CapBox`, `CapText`: the only two in every caption file of both data sets) say where the captions are. Any other event is ignored. |
+| 2 An unreadable frame dropped what the record showed | Both are reported: the failed read and the collision. |
+| 3 Photo texture can read as text | On photo labels and then-and-now, a line seen on the frame alone is a note on the card ("Reel graphics: n note(s)", renamed from "Reel graphic timing"): no block, no re-render, no withdrawal. The record's boxes stay major there. |
+| 4, 5 Wording | A repair stop or a withdrawal says "the automatic checks" for a finding of the audit and "the video check" for the look's. "Runs into the captions" is now "runs into the space above the captions". |
+| 6, 7 | Left as they are (risks, below). |
+
+"62 at most" in the measurements holds for those 178 clips, not for photographs: the review read 14 of 659 development pool
+photos and 1 of 264 production ones as text at 9:16.
 
 ## Tests
 
@@ -111,4 +128,7 @@ frames (seconds), changes no other finding, and keeps the finding whenever anyth
 - Figures taller than 90 px are not read on the frame; the record holds them.
 - Not changed: a major video-check finding whose words are not about the picture ("the pin is in the sea", with none of
   `beat_images.PICTURE_WORDS`) still never reaches the repair, so such a finding on a graphic can block a release.
+- Two flagged graphics where only one can be replaced: neither is withdrawn (all or nothing, as in rc88; review item 6).
+- After a refused withdrawal, the improvement ledger's picture-fit findings are those of the discarded plan; the render, the
+  payload and the card are right (review item 7).
 - A finding that first appears on the third pass is not repaired (three passes is the cap).

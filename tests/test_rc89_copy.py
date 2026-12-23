@@ -58,12 +58,13 @@ def test_no_wrong_rounding_of_rc88_comes_back(bound, said, fact):
     ("approximately 85 metres", "approximately 280 feet"), ("85 metres", "about 280 feet"), ("42 m", "138 feet"),
     ("between roughly 41.75 metres and 42 metres", "roughly 137 to 138 feet"),
     ("more than 2,150 square kilometres", "more than 830 square miles"), ("up to 80 kilometres", "up to 50 miles"),
-    ("over two kilometres", "over 1.24 miles"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
+    ("over two kilometres", "over 6,500 feet"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
     ("50 square kilometers and 450 square kilometers", "about 19 to 174 square miles"),
     ("50 to 60 metres", "164 to 197 feet"), ("13 centimetres", "5.1 inches"), ("3 tonnes", "6,600 pounds"),
-    ("nearly 1,090 tonnes", "nearly 1,210 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
-    ("more than 10 metres", "more than 32.8 feet"), ("almost 50 kilometres", "almost 31.1 miles"),
-    ("over 6 metres", "over 19.6 feet"), ("up to 5 km", "up to 3.11 miles"),   # a third digit keeps the limit true
+    ("nearly 1,090 tonnes", "about 1,200 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
+    # a limit no two-digit figure is true of is said with "about" (round 2: "over 19.6 feet" is not said aloud)
+    ("over 6 metres", "about 20 feet"), ("more than 10 metres", "about 33 feet"),
+    ("slightly over 33 cm", "about 13 inches"), ("almost 50 kilometres", "about 31 miles"),
     ("0.5 km", "about 1,600 feet"), ("5 m", "about 16 feet"),   # 2.4 % off: never handed over flat (review R4)
     ("138 feet", ""), ("25 miles", ""),           # US units already
 ])
@@ -94,6 +95,29 @@ def test_a_limit_word_is_true_of_the_fact_or_the_checker_reads_the_copy_as_writt
     assert (ut.in_fact_units(copy, sheet)[0] == copy) is not ok
 
 
+OVER_6 = _sheet("The wall is over 6 metres high.")
+
+
+@pytest.mark.parametrize("copy, shown", [
+    ("It is about 20 feet high.", "It is over 6 metres high."),
+    ("It is about 20 feet, or just over 6 meters, high.", "It is over 6 metres high."),
+    ("It is just over 6 meters, or about 20 feet, high.", "It is over 6 metres high."),
+    ("It is over 20 feet high.", "It is over 20 feet high."),                    # 19.7: false, so read as written
+    ("It is about 20 feet, or 6 meters, high.", "It is over 6 metres, or 6 meters, high.")])   # the flat 6 is judged
+def test_about_stands_for_a_limit_and_a_false_limit_never_does(copy, shown):
+    [(_, got)], made = ut.in_fact_units([("narration", copy)], OVER_6)
+    assert got == shown and ut.as_published(got, "narration", made) == copy
+
+
+def test_a_slide_never_draws_a_limit_that_is_false_of_the_fact():
+    payload = {"narration_script": "A wall.", "fact_sheet": OVER_6}
+    assert visual_engine.evidence_faults("ABOUT 20 FEET HIGH", payload) == []
+    [fault] = visual_engine.evidence_faults("OVER 20 FEET HIGH", payload)
+    assert fault == "'OVER 20 FEET': not true of 6 metres, the signed figure"
+    said = dict(payload, narration_script="The wall is over 20 feet high.")      # the run's own signed words stand
+    assert visual_engine.evidence_faults("OVER 20 FEET HIGH", said) == []
+
+
 def test_a_flat_ready_figure_is_within_one_percent_and_a_limit_is_true():
     for unit in ("cm", "m", "km", "m2", "km2", "ha", "kg", "tonnes"):
         for value in (*range(1, 60), 75, 85, 99, 134, 327, 1090, 2150, 3060):
@@ -105,8 +129,8 @@ def test_a_flat_ready_figure_is_within_one_percent_and_a_limit_is_true():
                     exact = ut._convert(value, fact.unit, said.unit)
                     figure = float(said.ends[0].replace(",", ""))
                     assert said.bound or abs(figure - exact) <= 0.01 * exact, (fact, us)
-                    assert bound != "over " or figure <= exact * (1 + 1e-9), (fact, us)
-                    assert bound not in ("nearly ", "up to ") or figure >= exact * (1 - 1e-9), (fact, us)
+                    assert said.bound != "floor" or figure <= exact * (1 + 1e-9), (fact, us)
+                    assert said.bound != "ceiling" or figure >= exact * (1 - 1e-9), (fact, us)
 
 
 def test_every_measure_of_the_committed_sheets_has_a_us_figure_or_a_reason():

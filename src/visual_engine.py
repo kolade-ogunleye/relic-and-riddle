@@ -1087,7 +1087,14 @@ def evidence_faults(text: str, script_payload: Dict[str, Any], signed: list | No
     """figure_gate.figure_faults of `text` against the run's evidence (evidence_texts): [] when every figure in it is
     an evidence figure, whole, its hedge kept. `signed`: evidence_figures(script_payload), when the caller holds it."""
     from . import figure_gate
-    return figure_gate.figure_faults(text, signed if signed is not None else evidence_figures(script_payload))
+    faults = figure_gate.figure_faults(text, signed if signed is not None else evidence_figures(script_payload))
+    if faults:
+        return faults
+    # rc89: "about 20 feet" is signed for a fact of over 6 metres; "over 20 feet" (19.7) is not
+    limits = [m for m in unit_trace.measures(text) if m.bound in ("floor", "ceiling")]
+    stated = [t for t, _ in _evidence_sources(script_payload)] if limits else []
+    return [f"{m.bound_words + ' ' + text[m.start:m.end]!r}: not true of {said}, the signed figure"
+            for m in limits if (said := unit_trace.false_limit(m, stated))]
 
 
 def headline_generic_vocabulary() -> frozenset:

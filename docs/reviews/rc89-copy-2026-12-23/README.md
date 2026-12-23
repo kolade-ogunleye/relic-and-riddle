@@ -182,3 +182,28 @@ three differences.
 
 Tests on 9b769fcc (-n 2, --dist loadfile): the 55 core files, 1706 passed locally and 1706 with TZ=UTC0. The 38 further
 importers above were not run again after these fixes, and 238 are still left to CI. Lint ratchet OK, pyright 0 errors.
+
+## Round 2 (2026-12-23): figures that are said aloud
+
+Ruling: "over 19.6 feet" is true but nobody says it. The third-digit exception of round 1 is removed. For a fact with a
+limit word `us_figure` offers, in order: a two-digit figure strictly true of the word ("more than 830 square miles"); the
+two-digit figure with "about" ("about 20 feet" for over 6 metres); only then more digits ("nearly 174 square miles").
+The metric half keeps the fact's words: "about 20 feet, or just over 6 meters". The checker is shown the fact's own limit
+for such an "about" figure; "over 20 feet" (19.7) is shown as written, and the draw-time gate withholds it
+(`false_limit`), as its evidence now signs "about 20 feet". A metric half said flat ("or 6 meters") is left for the
+checker.
+
+| Fact says | Round 1 | Round 2 |
+|---|---|---|
+| more than 10 meters | more than 32.8 feet | about 33 feet |
+| slightly over 33 centimeters | slightly over 12.9 inches | about 13 inches |
+| almost 50 kilometres | almost 31.1 miles | about 31 miles |
+| nearly 1,090 tonnes | nearly 1,210 short tons | about 1,200 short tons |
+| nearly 1,090 tonnes to 1,168 tonnes | nearly 1,210 to 1,290 short tons | about 1,200 to 1,300 short tons |
+| at least 30 kilometres | at least 18.6 miles | about 19 miles |
+| over two kilometres | over 1.24 miles | over 6,500 feet |
+
+Deviation: the ruling's "about 1.2 miles" for over 2 km is 3.4 % off (1.243 miles), past the 2 % for "about" and past
+the 3 % number check, so a script saying it would be refused. "over 6,500 feet" is a true two-digit limit.
+
+ROUND2_TESTS

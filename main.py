@@ -212,7 +212,7 @@ def compute_act_chapters(acts: List[Any], words: List[Dict[str, Any]], total_dur
 
     lines = ["CHAPTERS:"]
     for ch in chapters:
-        lines.append(f"{ch['timestamp']} Act {ch['act_number']} - {ch['title']}")
+        lines.append(f"{ch['timestamp']} {ch['title']}")   # doc-S1: no "Act N" label, so no act number to check
     formatted_text = "\n".join(lines)
 
     return chapters, formatted_text, cue_timestamps
@@ -982,17 +982,19 @@ class PipelineCoordinator:
         except Exception as e:  # noqa: BLE001 - said on the digest and History either way
             log.warning("Could not raise the unsafe approval of %s: %s", run_id, e)
 
-    # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against.
-    DOC_MIN_SECONDS, DOC_MAX_STILL_SECONDS = 8 * 60, 12.0
+    # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against. Its length
+    # target is config.DOC_TARGET_MINUTES (doc-adaptive: a documentary may be shorter, down to the floor, when its
+    # supply is; it is noted, never failed).
+    DOC_MAX_STILL_SECONDS = 12.0
 
     @classmethod
     def _audit_documentary(cls, seconds: float, acts: int, scenes: List[Path], durations: List[float]) -> None:
         """Notes where a documentary falls short of its targets, for the audit ledger (never fails the run)."""
         from src import improve
         from src.typography import is_video
-        if seconds < cls.DOC_MIN_SECONDS:
-            improve.note("documentary.length", f"{seconds / 60:.1f} min; the target is 8-15 min "
-                         "(mid-roll ads need 8+)", source="documentary")
+        if seconds < config.DOC_TARGET_MINUTES * 60:
+            improve.note("documentary.length", f"{seconds / 60:.1f} min; the target is "
+                         f"{config.DOC_TARGET_MINUTES:g} min (mid-roll ads need 8+)", source="documentary")
         graphics = {Path(s).name for s in scenes if Path(s).stem.startswith("graphic_")}
         if len(graphics) < acts:
             improve.note("documentary.graphics", f"{len(graphics)} original graphic(s) for {acts} acts; "
@@ -1283,8 +1285,13 @@ class PipelineCoordinator:
         run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Produces a 3:30 - 5:00 min 16:9 widescreen broadcast documentary according to the 5 pillars:
-        - Act-by-act chunked fact verification (5 acts)
+        Produces a 16:9 widescreen broadcast documentary (4:00-12:00 by default) according to the 5 pillars:
+        - Its length set by its supply (doc-S2, doc-adaptive: src/documentary_length.py): the deep fact sheet's facts
+          and the approved pictures (and approved archive film, once the 16:9 cut shows it); under the floor
+          (DOC_FLOOR_MINUTES) the topic stays Reel-only, and under the target (DOC_TARGET_MINUTES) the progress card
+          says what would reach it
+        - Act-by-act chunked fact verification (3-8 acts by length, outlined first, each act checked and rewritten on
+          its own)
         - Sidechain audio ducking with multi-movement score
         - 16:9 aspect-aware compositing (blurred backdrops for vertical/square photos)
         - The production encoder on every machine (libx264, QF-134)
@@ -1353,11 +1360,29 @@ class PipelineCoordinator:
                 hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
                 log.info("Deep-Dive scene media: %d items.", len(scene_media))
 
+                # doc-S2: the length the topic's supply sets (its deep fact sheet's facts, its approved pictures and the
+                # graphics the planner places), before a word is written; under the floor the topic stays Reel-only
+                from src.scene_planner import MAX_GRAPHICS
+                from src.fact_sheet import current_path as sheet_path
+                length = self.script_engine.documentary_length(topic, photos=len(scene_media), graphics=MAX_GRAPHICS,
+                                                               footage=footage.approved_seconds(tid))
+                if not length.documentary:
+                    note = length.reel_only_note()
+                    log.info("Documentary for '%s' not made: %s", tid, note)
+                    step(1, note)
+                    self.db.update_run(run_id, "failed", error=note)
+                    finish(False, note, outcome="reel_only")
+                    return {"run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid, "status": "reel_only",
+                            "reason": note}
+                step(1, f"Writing the documentary: {length.status()}")
+
                 from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
                 from src.models import DeepDivePackage
                 checkpoints = Checkpoints(run_dir)
-                script_inputs = {"topic": topic_inputs(topic), "research_and_rules": file_inputs([
-                    fact_sheet_path(tid), Path("src/script_engine.py"), Path("src/trace_check.py")])}
+                script_inputs = {"topic": topic_inputs(topic), "length": length.words,
+                                 "research_and_rules": file_inputs([
+                                     fact_sheet_path(tid), sheet_path(tid, deep=True), Path("src/script_engine.py"),
+                                     Path("src/trace_check.py"), Path("src/documentary_length.py")])}
                 package_path = run_dir / "verified_deep_dive.json"
                 if checkpoints.reusable("deep_script", script_inputs):
                     deep_dive_pkg = DeepDivePackage.model_validate_json(package_path.read_text(encoding="utf-8"))
@@ -1397,7 +1422,7 @@ class PipelineCoordinator:
                             # longer sent back
                             fit_ctx["thumbnail"], yt_problems = signed_youtube_headline(
                                 getattr(deep_dive_pkg, "youtube_headline", None), fit_ctx["thumbnail"],
-                                fit_ctx, hero_img, getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                                fit_ctx, hero_img, getattr(self.script_engine, "deep_sheet", lambda _t: None)(topic))
                             # lane B cycle 3: the Reel cover on the title's lines, the YouTube thumbnail on its
                             # ranked headline chain (any signed line that sets), so only a chain that fails whole
                             # costs a retry
@@ -1461,7 +1486,7 @@ class PipelineCoordinator:
                 thumbnail_copy = documentary_cover(deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
                 thumbnail_copy, yt_problems = signed_youtube_headline(
                     getattr(deep_dive_pkg, "youtube_headline", None), thumbnail_copy, fit_ctx, hero_img,
-                    getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                    getattr(self.script_engine, "deep_sheet", lambda _t: None)(topic))
                 if yt_problems:
                     log.warning("Deep dive: the YouTube headline is left out (the title's lines set the thumbnail): %s",
                                 "; ".join(yt_problems))
@@ -1493,12 +1518,11 @@ class PipelineCoordinator:
                 self.db.update_run(run_id, "producing", script_payload=payload)
 
                 # Each authored chapter title receives its own signed fact gate before voice spending, against the
-                # sheet the acts were verified on (fact_sheet.path_for, where script_engine._sheet keeps it). No acts,
-                # or no sheet: no chapter cards, as before QF-25.
+                # sheet the acts were verified on (doc-S2: the deep sheet, fact_sheet.path_for(deep=True), where
+                # script_engine.deep_sheet keeps it). No acts, or no sheet: no chapter cards, as before QF-25.
                 from src import card_composition
-                from src.fact_sheet import current_path
                 chapter_sheet = card_composition.check_chapter_fields(
-                    payload, current_path(tid), run_dir / "card-fact-sheet.json")
+                    payload, sheet_path(tid, deep=True), run_dir / "card-fact-sheet.json")
                 if chapter_sheet is not None:
                     payload["design_card_sheet"] = str(chapter_sheet)
 
@@ -1542,10 +1566,13 @@ class PipelineCoordinator:
 
                 step(2, f"Voiceover mastered ({vo_dur:.0f}s)")
                 # Compute precise chapter timestamps for description, metadata, and cinematic act-transition cues
-                chapters, chapter_text, cue_timestamps = compute_act_chapters(deep_dive_pkg.acts, words, vo_dur)
+                chapters, chapter_text, cue_timestamps = compute_act_chapters(
+                    card_composition.chapter_acts(deep_dive_pkg.acts, chapter_sheet), words, vo_dur)
                 payload["chapters"] = chapters
-                payload["description"] = f"{deep_dive_pkg.description}\n\n{chapter_text}"
-                payload["caption"] = f"{deep_dive_pkg.title}\n\n{deep_dive_pkg.description}\n\n{chapter_text}"
+                description = card_composition.public_description(deep_dive_pkg.description, deep_dive_pkg.acts,
+                                                                  chapter_sheet)
+                payload["description"] = f"{description}\n\n{chapter_text}"
+                payload["caption"] = f"{deep_dive_pkg.title}\n\n{description}\n\n{chapter_text}"
                 (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 self.db.update_run(run_id, "producing", script_payload=payload)
 
@@ -1556,7 +1583,7 @@ class PipelineCoordinator:
                 library_tracks = load_library()
                 from src.audio_provenance import audio_source_inputs
                 # The same complete chapter intervals drive picture cuts and their sound cues.
-                card_chapters = chapters if chapter_sheet is not None else []
+                card_chapters = card_composition.gated_chapters(chapters, chapter_sheet)
                 cuts = card_composition.chapter_cuts(documentary_cuts(words, vo_dur), card_chapters, words, vo_dur)
                 doc_scene_cuts = caption_cut_times([c["end"] - c["start"] for c in cuts])
                 bed_inputs = {"voice_and_rules": file_inputs([vo_path, words_path, Path("src/audio_engine.py"),
@@ -10071,6 +10098,8 @@ def _print_health(res: Dict[str, Any]):
 
 
 def main(argv=None) -> int:
+    from src.asset_pipeline import register_holds
+    register_holds()   # rc88: a Wikimedia 429 met in this process is held by every process (the daemon, a run)
     if (config.BASE_DIR / ".restore-isolated").exists():
         print("This is an isolated recovery copy. Runtime commands are disabled until recovery review is complete.")
         return 2
@@ -11069,9 +11098,16 @@ def main(argv=None) -> int:
 
         def _prebuild_fact_sheets():
             from src import fact_sheet
-            from src.asset_pipeline import ensure_pool
+            from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
+            try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
+                documentary_space_notice(coordinator.db, bot.notify)
+            except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
+                log.warning("Nightly disk room check failed: %s", e)
             try:  # photo pools for the next topics too, so a run never waits on review; ready sets are topped up here
-                not_ready = [t for t in coordinator.db.ranked_topics()[:3] if not ensure_pool(t, refresh=True)]
+                upcoming = coordinator.db.ranked_topics()[:3]
+                documentary = documentary_refresh_pick(upcoming)   # rc88: one documentary photo search a night
+                not_ready = [t for t in upcoming
+                             if not ensure_pool(t, refresh=True, documentary=t["id"] == documentary)]
                 if not_ready:  # skipped topics should never go unnoticed
                     from src.asset_pipeline import not_ready_reason  # the live reason, by the video's own count
                     lines = [f"• {html.escape(t['title'])}: {html.escape(not_ready_reason(t['id']))}" for t in not_ready]
@@ -11084,6 +11120,18 @@ def main(argv=None) -> int:
                     notifications.resolve(coordinator.db, "photos-not-ready")   # P-03: every upcoming set is ready now
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
+            try:  # doc-adaptive: archive film for the documentary candidates among them, held for your choice
+                from src.asset_pipeline import documentary_film_intake
+                from src.control import topic_ref
+                for t, found in documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db):
+                    if found.get("saved"):
+                        sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(t['id'])}"}
+                        bot.notify(f"🎞 <b>Archive film found</b> · {html.escape(t['title'])}\n\n"
+                                   f"{len(found['saved'])} openly licensed film(s) for its documentary wait for your "
+                                   "choice. None is used until you choose it.", group="info",
+                                   key=f"film-found:{t['id']}", actions=[sheet])
+            except Exception as e:
+                log.warning("Nightly archive film search failed: %s", e)
             for t in prebuild_candidates(coordinator.db, 3):
                 try:
                     cached = fact_sheet.load(t["id"])
@@ -11099,7 +11147,9 @@ def main(argv=None) -> int:
                     bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: {html.escape(str(e)[:200])}", group="needs",
                                key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])
 
-        scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=3, minute=0, timezone=TIMEZONE),
+        # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)
+        from src.asset_pipeline import NIGHTLY_HOUR
+        scheduler.add_job(prebuild_fact_sheets, CronTrigger(hour=NIGHTLY_HOUR, minute=0, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
         # Nightly (QF-73): research proposes ideas for your Add while the queue is short, at most
         # TOPIC_RESEARCH_RUNS_PER_WEEK times a week (1: the weekly run it replaces, so spend does not rise).

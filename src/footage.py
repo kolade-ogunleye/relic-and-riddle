@@ -61,6 +61,7 @@ ALLOWED_HOSTS = {
 # may come from any of their fixed hosts, never from a wildcard one.
 IMAGE_PROVIDERS = ("commons", "openverse", "loc", "artic", "met", "nasa", "smithsonian", "europeana")
 CREDIT_PREFIX = "🎥 Footage:"
+VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 
 
 def _host_allowed(host: str, provider: str) -> bool:
@@ -312,7 +313,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
     curated_dir = config.ASSETS_DIR / topic_id / "footage"
     if not curated_dir.exists():
         return [], []
-    video_files = sorted(p for p in curated_dir.iterdir() if p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm"))
+    video_files = sorted(p for p in curated_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
     if not video_files:
         return [], []
 
@@ -394,6 +395,39 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         (work_dir / "credits.json").write_text(json.dumps(credits, indent=1, ensure_ascii=False), encoding="utf-8")
         log.info("Curated Footage: %d clip(s) loaded from assets/%s/footage/.", len(clips), topic_id)
     return clips, credits
+
+
+def approved_seconds(topic_id: str) -> list[float]:
+    """The seconds each approved clip of the topic can give a video, for a documentary's length plan (doc-adaptive):
+    the one SEGMENT_SECONDS segment get_curated_footage cuts from each source. Only clips it would take are counted:
+    files in assets/<topic>/footage/ (never pending/: not approved), whose rights record is for their bytes and gives a
+    public-domain film its worldwide basis, readable and at least a segment long. Its ingest picture check (black,
+    freeze, flashing) runs on the cut segment, so a clip it later refuses is counted here. Footage off: none."""
+    if not config.FOOTAGE_ENABLED or not topic_id:
+        return []
+    folder = config.ASSETS_DIR / topic_id / "footage"
+    if not folder.is_dir():
+        return []
+    from .credits import sha256_file
+    from .image_rights import rights_held
+    out = []
+    for p in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES):
+        rights = p.with_suffix(".json")
+        try:
+            record = json.loads(rights.read_text(encoding="utf-8")) if rights.exists() else {}
+        except (OSError, ValueError):
+            record = {}
+        record = record if isinstance(record, dict) else {}
+        try:
+            if (record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record):
+                continue
+            duration = probe(p)["duration"]
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            log.info("Footage %s not counted: %s", p.name, e)
+            continue
+        if duration >= SEGMENT_SECONDS:
+            out.append(SEGMENT_SECONDS)
+    return out
 
 
 def source(beats: List[Dict[str, Any]], topic: Dict[str, Any], work_dir: Path, plan=None) -> Tuple[List[Path], List[Dict[str, Any]]]:

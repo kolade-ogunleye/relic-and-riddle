@@ -155,6 +155,19 @@ def marine_cache_per_test(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def rate_limit_holds_per_test():
+    """rc88: a 429 a test serves holds its host for the rest of the process (commons._get, archive_film._get,
+    asset_pipeline._fetch), so no test leaves a hold behind for a later test in the same worker."""
+    yield
+    if (commons := sys.modules.get("src.commons")) is not None:
+        commons._held_until.clear()
+    if (film := sys.modules.get("src.archive_film")) is not None:
+        film._held_until = 0.0
+    if (pool := sys.modules.get("src.asset_pipeline")) is not None:
+        pool._held_until = None
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default licence policy (no CC BY-SA), whatever the developer's .env says."""
     from src import config

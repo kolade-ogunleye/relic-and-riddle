@@ -66,10 +66,36 @@ On-screen covers, thumbnail lines (eyebrow, line1, line2, tagline), and titles a
 Questions, invitations, debate prompts, and framing that assert no facts about the topic are not claims. Be strict on domain facts, but do not block legitimate rhetorical contrast hooks or honest statements of historical absence."""
 
 
+# doc-S1: the navigation a line of a description or caption may open with, never a figure: an optional bullet, then
+# any run of timestamps ("0:00", "2:15", "1:02:03"), act/chapter/part labels ("Act 1:", "Chapter 2 -") and the
+# ordinals of a numbered list ("3.", "4)"), at least one. A figure in the words after it is still read
+# (untraced_numbers).
+_BULLET = re.compile(r"[ \t]*(?:[-*\u2022][ \t]*)?")
+_NAV_PART = re.compile(r"(?:\d{1,2}:\d{2}(?::\d{2})?[ \t]*(?:[-\u2013\u2014][ \t]*)?"
+                       r"|(?:act|chapter|part)[ \t]+\d{1,2}[ \t]*[:.\-\u2013\u2014][ \t]*)", re.IGNORECASE)
+_ORDINAL = re.compile(r"(\d{1,2})[.)][ \t]+")
+
+
 def _public_prose(text):
-    """Keep chapter wording while removing navigation counters and timestamps."""
-    text = re.sub(r"(?m)^\s*\d{1,2}:\d{2}(?::\d{2})?\s*[-–]?\s*", "", text)
-    return re.sub(r"(?im)^\s*(?:Act|Chapter)\s+\d{1,2}\s*[:–-]\s*", "", text)
+    """Keep chapter wording while removing navigation counters and timestamps (each line's navigation prefix).
+    A line's opening "3." or "4)" is a list number only in a numbered list (a line of the text opens with the number
+    before or after it) or before a timestamp or act label: a caption that opens "18. That's how many..." keeps its
+    figure for the number check (rc88 review G)."""
+    lines = text.split("\n")
+    listed = {int(m.group(1)) for ln in lines if (m := _ORDINAL.match(ln, _BULLET.match(ln).end()))}
+
+    def line(ln: str) -> str:
+        at = start = _BULLET.match(ln).end()
+        while True:
+            if m := _NAV_PART.match(ln, at):
+                at = m.end()
+            elif (m := _ORDINAL.match(ln, at)) and ({int(m.group(1)) - 1, int(m.group(1)) + 1} & listed
+                                                     or _NAV_PART.match(ln, m.end())):
+                at = m.end()
+            else:
+                break
+        return ln[at:] if at > start else ln
+    return "\n".join(line(ln) for ln in lines)
 
 
 def _is_credit_or_tag(line: str) -> bool:
@@ -111,6 +137,25 @@ def surfaces(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
     # published payload carries the key, so its fingerprint is unchanged.
     out += [("graphic", str(t)) for t in payload.get("card_copy") or []]
     return [(w, t) for w, t in out if t.strip()]
+
+
+HEADING_CONTEXT_NOTE = (
+    "The package is one chapter heading of a documentary. The heading context below is the act the heading "
+    "introduces (the facts that act cites and its checked narration), given only so you can read what the heading "
+    "says: do not list or judge the context's own sentences. A heading names what its act is about, so it states "
+    "at least one claim about the subject when read in that context (a feature, period, event or quality it says "
+    "the subject has); list that claim, tagged [title], and judge it as the instructions say.")
+
+
+def heading_context(payload: dict[str, Any]) -> str:
+    """doc-S1: a chapter heading's act (its cited facts and narration), as a block of the checkers' prompt, or "".
+    It is never a published surface (surfaces() leaves it out), so it never enters the copy's fingerprint."""
+    ctx = payload.get("heading_context") or {}
+    if not isinstance(ctx, dict) or not (ctx.get("facts") or ctx.get("narration")):
+        return ""
+    facts = "\n".join(f"{f.get('id', '')}: {f.get('statement', '')}" for f in ctx.get("facts") or [])
+    return (f"Act {ctx.get('act_number', '')} cited facts:\n{facts}\n\n"
+            f"Act {ctx.get('act_number', '')} narration:\n{ctx.get('narration', '')}")
 
 
 def checker_models() -> dict[str, str]:
@@ -619,6 +664,8 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     if pairs or only is None:
         prompt = (f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>"
                   f"{trace_hint}")
+        if context := heading_context(payload):
+            prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)
         report = _validate_trace(report, sheet)
         _as_published(report, converted)
@@ -715,6 +762,14 @@ def _no_claims(summary: str, pairs: list[tuple[str, str]]) -> Findings:
 @llm_task("trace_check_act")
 def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bool, List[str]]:
     """Checks a single narrative act's narration against the fact sheet."""
+    passed, findings, _ = trace_act(act_text, sheet, act_number)
+    return passed, findings
+
+
+@llm_task("trace_check_act")
+def trace_act(act_text: str, sheet: dict[str, Any], act_number: int) -> tuple[bool, list[str], list[str]]:
+    """check_act, with the ids of the facts the act's traced claims rest on, in order of first use (doc-S2: an act
+    may restate at most a few facts an earlier act told)."""
     [(_, shown)], converted = unit_trace.in_fact_units([("narration", act_text)], sheet)
     prompt = (
         f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n"
@@ -724,12 +779,13 @@ def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bo
     report = _validate_trace(report, sheet)
     _as_published(report, converted)
     if not report.claims:
-        return False, [f"Act {act_number}: no claims were reviewed."]
+        return False, [f"Act {act_number}: no claims were reviewed."], []
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
     findings = [f"'{c.claim}' (Act {act_number}; {c.verdict}: {c.note})" for c in bad]
     findings += [f"'{r['claim']}' (Act {act_number}; {r['why']})"   # rc87: as the whole package's check
                  for r in disputed_readings([("narration", act_text)], sheet)]
-    return not findings, findings
+    traced = list(dict.fromkeys(i for c in report.claims if c.verdict == "traced" for i in c.fact_ids))
+    return not findings, findings, traced
 
 
 
@@ -853,6 +909,8 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
     if only is not None:
         context = prompt_fence.fence("checked_copy", _edit_context(payload, judged, sheet), mark)
         prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
+    if heading := heading_context(payload):
+        prompt += "\n\n" + HEADING_CONTEXT_NOTE + "\n\n" + prompt_fence.fence("heading_context", heading, mark)
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:

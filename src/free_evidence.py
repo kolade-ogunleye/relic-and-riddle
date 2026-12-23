@@ -33,6 +33,11 @@ FETCH_OPENALEX = "openalex"
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 MAX_PAGE_BYTES = 2_000_000
 MAX_REFERENCES = 6
+# doc-S2: the documentary's deep sheet reads further: more cited pages, more sentences of each (fact_sheet.build,
+# deep=True). The Reel's research keeps the limits above.
+DEEP_MAX_REFERENCES = 12
+DEEP_PER_ARTICLE = 120
+DEEP_PER_PAGE = 12
 SKIP_HOSTS = ("wikipedia.org", "wikimedia.org", "archive.org", "worldcat.org",
               "google.com", "books.google", "youtube.com", "facebook.com", "twitter.com", "x.com",
               "toolforge.org", "bnf.fr", "idref.fr", "viaf.org", "loc.gov/authorities", "d-nb.info", "openstreetmap.org",
@@ -158,13 +163,15 @@ def _subject_articles(topic: dict) -> list[str]:
     return [hit] if hit and topic_subject.is_subject_title(hit, topic) else []
 
 
-def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90) -> tuple[list[dict], list[dict]]:
+def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90, max_references: int = MAX_REFERENCES,
+               per_article: int = 45, per_page: int = 8) -> tuple[list[dict], list[dict]]:
     """([{"url", "title", "quote"}], [{"title", "url"}]): evidence sentences and the sources they came from.
 
     Subject first (batch 2026-12-09 L2): the subject's articles (_subject_articles) give every sentence with a number
     or a subject word (`terms`: topic_subject.subject_terms), and the pages they cite are fetched. The place's article
     (the location's name) is read only for where the subject is: a sentence of it is quoted only when it says a
-    subject word, and its links are never followed."""
+    subject word, and its links are never followed. At most `per_article` sentences of each article, `per_page` of
+    each of `max_references` cited pages (the deep sheet passes the DEEP_* limits)."""
     loc = topic.get("location", {})
     titles = _subject_articles(topic)
     subject_count = len(titles)
@@ -209,7 +216,7 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90) -> tuple[lis
             if says_subject(s, place_page=not subject) or (subject and re.search(r"\d", s)):
                 picked.append({"url": url, "title": f"Wikipedia: {title}", "quote": s, "fetch": FETCH_WIKIPEDIA})
                 n += 1
-                if n >= 45:
+                if n >= per_article:
                     break
         if n or subject:
             sources.append({"title": f"Wikipedia: {title}", "url": url})
@@ -218,12 +225,12 @@ def quotes_for(topic: dict, terms: list[str], max_quotes: int = 90) -> tuple[lis
     fetched = 0
     for link in links:
         host = (urlparse(link).hostname or "").lower()
-        if fetched >= MAX_REFERENCES or any(h in host for h in SKIP_HOSTS):
+        if fetched >= max_references or any(h in host for h in SKIP_HOSTS):
             continue
         body = page_text(link)
         if not body:
             continue
-        if take(link, host, body, 8):
+        if take(link, host, body, per_page):
             sources.append({"title": host, "url": link})
             fetched += 1
     log.info("Free evidence for %s: %d quotes (including %d scholarly) from Wikipedia + %d cited pages.",

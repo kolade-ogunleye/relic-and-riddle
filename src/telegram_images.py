@@ -203,6 +203,10 @@ def fetch_images(db, assets_dir, ref):
         spec = _image_queries().get(topic["id"])
         if not spec:
             raise ValueError(FETCH_HOLD)
+        from .asset_pipeline import rate_limit_hold
+        from .local_time import show_labelled
+        if held := rate_limit_hold():   # rc88 R3: a 429 another process met holds this Fetch too
+            raise ValueError(f"Wikimedia asked us to slow down (HTTP 429). Fetch again after {show_labelled(held)}.")
         licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
         count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
         try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)

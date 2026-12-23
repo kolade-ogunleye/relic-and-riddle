@@ -9,7 +9,10 @@ safe zones, packaging assets, and platform compliance.
 from typing import Dict, List, Literal
 from pydantic import BaseModel
 
-from .config import RELEASE_DURATION_MAX, TARGET_DURATION_MIN
+from .config import DOC_FLOOR_MINUTES, DOC_MAX_MINUTES, RELEASE_DURATION_MAX, TARGET_DURATION_MIN
+
+# The documentary master past its narration: its chapter cards and end tail (12:00 of narration made a 15:00 bound).
+DOC_MASTER_ROOM_SECONDS = 180.0
 
 
 class DeliveryProfile(BaseModel):
@@ -36,8 +39,11 @@ PROFILES: Dict[str, DeliveryProfile] = {
         aspect_ratio="16:9",
         width=1920,
         height=1080,
-        duration_min=180.0,
-        duration_max=360.0,
+        # doc-adaptive: the documentary's length plan (src/documentary_length.py: DOC_FLOOR_MINUTES-DOC_MAX_MINUTES of
+        # narration, 4:00-12:00 by default) with room for its chapter cards and end tail; the release gate measures the
+        # master against these bounds
+        duration_min=DOC_FLOOR_MINUTES * 60,
+        duration_max=DOC_MAX_MINUTES * 60 + DOC_MASTER_ROOM_SECONDS,
         target_lufs=-14.0,
         target_true_peak=-1.5,
         audio_channels=2,

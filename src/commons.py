@@ -40,8 +40,7 @@ WIKIMEDIA_HOSTS = ("wikimedia.org", "wikipedia.org", "wikidata.org", "wikisource
 def headers_for(url: str) -> dict:
     """The User-Agent for a request to `url`: HEADERS (with the contact) for a Wikimedia host, else PLAIN_HEADERS."""
     host = (urlparse(str(url or "")).hostname or "").lower()
-    wikimedia = any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
-    return dict(HEADERS if wikimedia else PLAIN_HEADERS)
+    return dict(HEADERS if is_wikimedia(host) else PLAIN_HEADERS)
 # API etiquette for non-interactive tasks: pause while the database servers lag (seconds).
 MAXLAG = 5
 MIN_PIXELS = 1_500_000
@@ -104,6 +103,75 @@ def _log_refusal(url: str, error: dict) -> None:
              error.get("lag", "?"), "; asking once without maxlag" if key[1] == QUERYSERVICE_LAG else "")
 
 
+class RateLimited(requests.HTTPError):
+    """A host answered 429 and its Retry-After was not waited out: nothing more is asked of it until its hold ends."""
+
+
+# rc88: after a 429 that was not waited out, a host is asked nothing more for at least this long (or its Retry-After):
+# the Wikimedia rule is to stop on a 429, never to go round it with the next file of the same search.
+RATE_LIMIT_HOLD = 600
+RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
+HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
+DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
+_held_until: dict[str, float] = {}   # host -> time.monotonic() its hold ends, for this process
+
+
+# rc88 fix round 2 (ruling 1): one hold for every process of the host. asset_pipeline registers a store and a reader
+# (share_holds): a Wikimedia host's hold set here is written where every process reads it (the later end wins), and a
+# Wikimedia host is asked nothing while that shared hold lasts. A museum host's 429 holds only that host, here.
+_hold_store = None    # callable(datetime): keep a Wikimedia hold's end for every process
+_hold_reader = None   # callable() -> datetime | None: the shared Wikimedia hold's end
+
+
+def share_holds(store, reader) -> None:
+    global _hold_store, _hold_reader
+    _hold_store, _hold_reader = store, reader
+
+
+def is_wikimedia(host: str) -> bool:
+    host = (host or "").lower()
+    return any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
+
+
+def held_hosts(wikimedia: bool = False) -> list[str]:
+    """The hosts this process asks nothing of now: each answered a 429 that was not waited out (`wikimedia`: only
+    Wikimedia's)."""
+    now = time.monotonic()
+    return sorted(h for h, until in _held_until.items() if until > now and (not wikimedia or is_wikimedia(h)))
+
+
+def hold_ends():
+    """When the last of this process's Wikimedia host holds ends, as a UTC datetime (Retry-After included), or None."""
+    from datetime import UTC, datetime, timedelta
+    now = time.monotonic()
+    left = max((until - now for h, until in _held_until.items() if until > now and is_wikimedia(h)), default=0.0)
+    return datetime.now(UTC) + timedelta(seconds=left) if left > 0 else None
+
+
+def wikimedia_held() -> list[str]:
+    """What holds Wikimedia for this process: its own held Wikimedia hosts, and the shared hold another process met."""
+    return held_hosts(wikimedia=True) + (["Wikimedia (a hold another process met)"] if _shared_hold_ends() else [])
+
+
+def wikimedia_hold_ends():
+    """The later end of this process's Wikimedia holds and the shared one, or None."""
+    ends = [t for t in (hold_ends(), _shared_hold_ends()) if t is not None]
+    return max(ends) if ends else None
+
+
+def _shared_hold_ends():
+    """The shared Wikimedia hold's end (share_holds), or None; a reader that fails holds nothing more."""
+    from datetime import UTC, datetime
+    if _hold_reader is None:
+        return None
+    try:
+        ends = _hold_reader()
+    except Exception as e:  # noqa: BLE001 - this process's own holds still apply
+        log.warning("The shared rate limit hold could not be read: %s", e)
+        return None
+    return ends if ends is not None and ends > datetime.now(UTC) else None
+
+
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
@@ -111,8 +179,13 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     maxlag refusals.
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
+    A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
+    nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    if host in held_hosts() or (is_wikimedia(host) and _shared_hold_ends() is not None):
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429); nothing more is asked of it for now")
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
     started = time.monotonic()
@@ -147,6 +220,18 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
     if not stream and maxlag_error(resp) is not None:
         raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
+    if resp.status_code == 429:
+        retry_after = resp.headers.get("Retry-After", "")
+        hold = max(RATE_LIMIT_HOLD, int(retry_after) if retry_after.isdigit() else 0)
+        _held_until[host] = time.monotonic() + hold
+        log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
+        if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
+            from datetime import UTC, datetime, timedelta
+            try:
+                _hold_store(datetime.now(UTC) + timedelta(seconds=hold))
+            except Exception as e:  # noqa: BLE001 - this process still holds it
+                log.warning("The rate limit hold could not be shared: %s", e)
+        raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp
 

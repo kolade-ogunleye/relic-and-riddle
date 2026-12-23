@@ -22,6 +22,10 @@ Rules (journalism practice):
 - Disagreeing sources make a fact "disputed" and it carries the hedge wording to use.
 - Web pages are untrusted input: quotes are stored and used as data only, never as instructions.
 Sheets are cached in data/fact_sheets/<topic_id>.json and rebuilt when older than FACT_SHEET_MAX_AGE_DAYS.
+
+doc-S2: the 16:9 documentary has its own, deeper sheet (build(deep=True)): <topic_id>.deep.json, 35-60 facts researched
+from more evidence (DEEP_MAX_QUOTES quotes, free_evidence.DEEP_MAX_REFERENCES cited pages) under the same rules
+(_apply_rules, the relevance gate, the card checks). The Reel's sheet, its research and its prompt are unchanged.
 """
 
 import json
@@ -44,6 +48,10 @@ SHEETS_DIR = DATA_DIR / "fact_sheets"
 FACT_SHEET_MAX_AGE_DAYS = 60
 MAX_QUOTES = 80
 MIN_VERIFIED_FACTS = 6
+# doc-S2: the documentary's deep sheet (build(deep=True)): its own file, more evidence, a longer reply.
+DEEP = "deep"
+DEEP_MAX_QUOTES = 200
+DEEP_MAX_TOKENS = 32000
 # Bump when the evidence rules change: sheets built under older rules are rebuilt on next use.
 # 2: venue-based tiers (a DOI alone is not tier 1), dates need a reference work or two sites,
 #    source-neutral hedges, UNESCO evidence only from the topic's own site.
@@ -119,11 +127,22 @@ QUANTITIES (counts, measures on each fact): the only numbers an illustration may
 DESCRIPTION (description on each fact): only for a fact whose statement states a number, one sentence that states NO number of any kind (no digit, number word, ordinal, "both", "pair", "dozen", roman numeral or era) and says what the thing looks like: its form, material or setting, in words its cited quotes use. No source names, no quotation marks. Leave it "" when the quotes describe nothing."""
 
 
-def system_prompt() -> str:
+# The one line a deep sheet's brief changes (doc-S2): how many facts, and for what.
+REEL_FACTS = ("Write 10-18 facts that a 45-second script could use: the key numbers, dates, names and events, plus the "
+              "genuine debates.")
+DEEP_FACTS = ("Write 35-60 facts that a ten-minute documentary could use, each a distinct fact (never the same fact "
+              "twice in other words): the key numbers, dates, names and events; how it was made or how it happened; "
+              "how it worked or was used; who made, used, found or studied it; what was found, and when; how it "
+              "changed over time; plus the genuine debates. Write fewer when the quotes support fewer: never split one "
+              "quoted statement into several facts to reach a count.")
+
+
+def system_prompt(deep: bool = False) -> str:
     """SYSTEM with the myth's length filled in from the myth card itself (card_fields.myth_max: what every format's
-    card takes; lane F cycle 2), read when called, never pinned here."""
+    card takes; lane F cycle 2), read when called, never pinned here. `deep`: the documentary's brief (DEEP_FACTS)."""
     from . import card_fields
-    return SYSTEM.replace("<MYTH_CHARS>", str(card_fields.myth_max()))
+    text = SYSTEM.replace(REEL_FACTS, DEEP_FACTS) if deep else SYSTEM
+    return text.replace("<MYTH_CHARS>", str(card_fields.myth_max()))
 
 
 def tier(url: str) -> int:
@@ -266,14 +285,19 @@ def _host(url: str) -> str:
 
 
 @llm_task("fact_sheet")
-def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
-    """Research the topic, extract evidence-cited facts, apply the deterministic rules, save and return."""
+def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False) -> Dict[str, Any]:
+    """Research the topic, extract evidence-cited facts, apply the deterministic rules, save and return. `deep`: the
+    documentary's sheet (doc-S2), from more evidence, saved to its own file (path_for(deep=True))."""
     loc = topic.get("location", {})
+    max_quotes = DEEP_MAX_QUOTES if deep else MAX_QUOTES
     if free_llm.enabled():
         # Zero cost: Wikipedia (the subject's articles first; the place's only for where the subject is) plus the pages
         # the subject's articles cite, quoted sentence by sentence (batch 2026-12-09 L2: subject first).
         from . import free_evidence
-        quotes, src = free_evidence.quotes_for(topic, topic_subject.subject_terms(topic))
+        further = (dict(max_quotes=DEEP_MAX_QUOTES, max_references=free_evidence.DEEP_MAX_REFERENCES,
+                        per_article=free_evidence.DEEP_PER_ARTICLE, per_page=free_evidence.DEEP_PER_PAGE)
+                   if deep else {})
+        quotes, src = free_evidence.quotes_for(topic, topic_subject.subject_terms(topic), **further)
         notes = ""
         sources = [Source(title=x["title"], url=x["url"]) for x in src]
     else:
@@ -298,7 +322,7 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
     except Exception as e:  # optional evidence: research can proceed without it
         log.warning("Fact sheet: UNESCO lookup failed: %s", e)
 
-    quotes = quotes[:MAX_QUOTES]
+    quotes = quotes[:max_quotes]
     if not quotes:
         raise ValueError("Research returned no quotable evidence; cannot build a fact sheet.")
     place = ", ".join(dict.fromkeys(x for x in (loc.get("name"), loc.get("region"), loc.get("country")) if x and x != "Global"))
@@ -309,11 +333,11 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
     listing = "\n".join(f"Q{i}: [{_host(q['url'])}, tier {quote_tier(q)}] {q['quote'][:600]}" for i, q in enumerate(quotes, 1))
     # Quoted web text is fenced with a mark made for this call, its tags escaped (QF-41).
     mark = prompt_fence.new_token()
-    draft = free_llm.call(system_prompt(), prompt_fence.fence_note(mark) + "\n\n"
+    draft = free_llm.call((system_prompt(True) if deep else system_prompt()), prompt_fence.fence_note(mark) + "\n\n"
                           + "\n\n".join((prompt_fence.fence("topic_focus", topic_focus, mark),
                                       prompt_fence.fence("research_notes", notes, mark),
                                       prompt_fence.fence("evidence_quotes", listing, mark))),
-                          FactSheetDraft, effort="high", max_tokens=12000)
+                          FactSheetDraft, effort="high", max_tokens=DEEP_MAX_TOKENS if deep else 12000)
     prompt_fence.check_reply(draft, mark)
     facts, dropped = _apply_rules(draft.facts, quotes, auto_hedge=True)
     draft_cards = draft.cards
@@ -326,11 +350,11 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
             "Verify each of these with strong sources (quote them):\n" + "\n".join(f"- {f.statement}" for f in weak),
             web_search_uses=4, effort="medium")
         more = [{"fetch": FETCH_WEB_SEARCH, **q} for q in more]
-        quotes = (quotes + [q for q in more if q not in quotes])[: MAX_QUOTES + 40]
+        quotes = (quotes + [q for q in more if q not in quotes])[: max_quotes + 40]
         listing = "\n".join(f"Q{i}: [{_host(q['url'])}, tier {quote_tier(q)}] {q['quote'][:600]}" for i, q in enumerate(quotes, 1))
         mark = prompt_fence.new_token()
         retry = structured_call(
-            system_prompt(),
+            (system_prompt(True) if deep else system_prompt()),
             prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("research_notes", more_notes, mark) + "\n\n"
             + prompt_fence.fence("evidence_quotes", listing, mark) + "\n\n"
             "Only restate these facts, citing the best quotes:\n" + "\n".join(f"{f.id}: {f.statement}" for f in weak),
@@ -362,14 +386,16 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10) -> Dict[str, Any]:
     facts = mark_conflicts(facts, {f.id: f.conflicts_with for f in draft.facts})
     sheet = {"topic_id": topic["id"], "built_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
              "dropped": [{"id": i, "reason": r} for i, r in dropped], "sources": sources}
+    if deep:
+        sheet["depth"] = DEEP
     # Card fields: the writer's proposals on the kept facts, each text then checked by the same fact checker as the
     # narration and the cover copy (card_fields.check_cards); only a "supported" verdict is ever drawn.
     from . import card_fields
     sheet["cards"] = card_fields.from_draft(draft_cards, facts, quotes)
     card_fields.check_cards(sheet)
     save(sheet)
-    log.info("Fact sheet for %s: %d facts (%d disputed), %d dropped.", topic["id"], len(facts),
-             sum(f["disputed"] for f in facts), len(dropped))
+    log.info("%s for %s: %d facts (%d disputed), %d dropped.", "Deep fact sheet" if deep else "Fact sheet",
+             topic["id"], len(facts), sum(f["disputed"] for f in facts), len(dropped))
     return sheet
 
 
@@ -485,10 +511,15 @@ def _named_sources(text: str) -> set:
     return out
 
 
-def path_for(topic_id: str) -> Path:
-    """The sheet's place in the checkout (data/fact_sheets/<topic>.json): the shipped research. Read the sheet this
-    host uses with current_path."""
-    return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}.json"
+def path_for(topic_id: str, deep: bool = False) -> Path:
+    """The sheet's place in the checkout (data/fact_sheets/<topic>.json, the documentary's deep sheet
+    <topic>.deep.json): the shipped research. Read the sheet this host uses with current_path."""
+    return SHEETS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '_', topic_id)}{'.' + DEEP if deep else ''}.json"
+
+
+def _path(topic_id: str, deep: bool) -> Path:
+    """path_for, called for the Reel's sheet exactly as before doc-S2 (no `deep` passed)."""
+    return path_for(topic_id, True) if deep else path_for(topic_id)
 
 
 def _usable_since(path: Path, max_age_days: int) -> datetime | None:
@@ -526,9 +557,9 @@ def chosen(path, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> Path:
     return copy if copy.exists() else path
 
 
-def current_path(topic_id: str) -> Path:
+def current_path(topic_id: str, deep: bool = False) -> Path:
     """The sheet this host uses (chosen): fact-check stamps record this path, and checkpoints hash this file."""
-    return chosen(path_for(topic_id))
+    return chosen(_path(topic_id, deep))
 
 
 def save(sheet: Dict[str, Any]) -> None:
@@ -537,13 +568,17 @@ def save(sheet: Dict[str, Any]) -> None:
     from . import host_state
     sheet["rules_version"] = RULES_VERSION
     sheet["fact_schema"] = FACT_SCHEMA_VERSION
-    host_state.write_json(path_for(sheet["topic_id"]), sheet, indent=1)
+    host_state.write_json(_path(sheet["topic_id"], sheet.get("depth") == DEEP), sheet, indent=1)
 
 
-def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> Optional[Dict[str, Any]]:
+def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS, deep: bool = False) -> Optional[Dict[str, Any]]:
+    """The topic's sheet as today's rules read it, or None (missing, older rules, expired). `deep`: the documentary's
+    deep sheet, which the script library never seeds (it ships the Reel's research only)."""
     from . import host_state
-    p = chosen(path_for(topic_id), max_age_days)
+    p = chosen(_path(topic_id, deep), max_age_days)
     if not p.exists():
+        if deep:
+            return None
         from .script_library import seed_fact_sheet
         # research done elsewhere (development) and shipped with a release: copied to this host's copy
         p = host_state.host_copy(path_for(topic_id))
@@ -587,23 +622,26 @@ def load(topic_id: str, max_age_days: int = FACT_SHEET_MAX_AGE_DAYS) -> Optional
     return sheet
 
 
-def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None) -> dict[str, Any]:
+def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, deep: bool = False) -> dict[str, Any]:
     """The cached sheet if fresh, fact-dense and about the topic's subject (topic_subject.off_subject), else a new one
     built subject first (always, for a run started afresh from its research: --fresh-from facts). A sheet built under
     older evidence rules is never loaded (load), so it is built again too, by "fresh script" and Regenerate as by any
     run. A new sheet still not about its subject stops the run (build: OffSubjectSheetError): one rebuild, never a
-    loop. `report` tells the run's progress card that the research is being done again."""
+    loop. `report` tells the run's progress card that the research is being done again. `deep`: the documentary's
+    deep sheet (doc-S2), kept and rebuilt the same way in its own file."""
     from .script_library import reuses
-    cached = load(topic["id"]) if reuses("facts") else None
+    # the Reel's calls are made as they always were (deep=False is never passed on)
+    cached = (load(topic["id"], deep=True) if deep else load(topic["id"])) if reuses("facts") else None
     if cached and len(cached.get("facts", [])) >= MIN_VERIFIED_FACTS:
         kept = on_subject(cached, topic)
         if kept is not None:
-            return on_subject(_rechecked_cards(topic["id"]) or cached, topic) or kept
+            rechecked = _rechecked_cards(topic["id"], True) if deep else _rechecked_cards(topic["id"])
+            return on_subject(rechecked or cached, topic) or kept
         log.warning("Fact sheet %s is not about its subject (%s); researching it again, subject first.",
                     topic["id"], topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS))
         if report:
             report("Researching the facts again, subject first (the saved sheet is about something else)")
-    return build(topic)
+    return build(topic, deep=True) if deep else build(topic)
 
 
 def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] | None:
@@ -706,12 +744,12 @@ def rebuild_refused_recently(topic_id: str, max_age_days: int = FACT_SHEET_MAX_A
     return mark.get("rules_version") == RULES_VERSION and datetime.now(UTC) - at <= timedelta(days=max_age_days)
 
 
-def _rechecked_cards(topic_id: str) -> Optional[Dict[str, Any]]:
+def _rechecked_cards(topic_id: str, deep: bool = False) -> Optional[Dict[str, Any]]:
     """The cached sheet loaded again after its untrusted card fields were checked again and saved (an old unsigned
     record, or one signed under an earlier FACT_RECORD_KEY: decision A); None when none needed it. The file's own
     content is re-checked (the facts as built), never the load-filtered copy."""
     from . import card_fields
-    p = current_path(topic_id)
+    p = current_path(topic_id, True) if deep else current_path(topic_id)
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
         n = card_fields.recheck_untrusted(raw)
@@ -722,7 +760,7 @@ def _rechecked_cards(topic_id: str) -> Optional[Dict[str, Any]]:
         return None
     save(raw)
     log.info("Fact sheet %s: %d card field(s) checked again (untrusted records).", topic_id, n)
-    return load(topic_id)
+    return load(topic_id, deep=True) if deep else load(topic_id)
 
 
 def as_prompt(sheet: Dict[str, Any]) -> str:

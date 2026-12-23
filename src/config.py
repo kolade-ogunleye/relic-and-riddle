@@ -304,6 +304,15 @@ SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()  # api.da
 # Europeana (European museums, libraries and archives; free key from pro.europeana.eu). Unset: the source is off
 # (the public demo key is for trying the API, not for a pipeline). Masked in logs.
 EUROPEANA_API_KEY = (os.getenv("EUROPEANA_API_KEY") or "").strip()
+# rc88 (lander ruling R1, named in fix round 2): what kind of key EUROPEANA_API_KEY is. "project" (its terms allow
+# production use) lets the automated nightly intake (the documentary's photo refresh and film search) ask Europeana;
+# "personal" (the default, and any other value) keeps it to archive.org and the other sources. The operator's own
+# Fetch and Find film, and a run's line search, use the key as before.
+EUROPEANA_KEY_KIND = (os.getenv("EUROPEANA_KEY_KIND") or "personal").strip().lower()
+
+
+def europeana_project_key() -> bool:
+    return EUROPEANA_KEY_KIND == "project"
 # Archive film is often a whole reel (Prelinger's "Father Nile (Egypt)", 1931: 86 MB); only a 6 s segment is kept
 ARCHIVE_FILM_MAX_MB = max(20, int(os.getenv("ARCHIVE_FILM_MAX_MB") or 250))
 # Wikimedia's User-Agent policy: a contact (URL or email) for the bot, or requests may be throttled/blocked.
@@ -832,6 +841,15 @@ PHOTO_POOL_FETCH_PASSES = 3
 # An automatic search that added no photo is not made again sooner (asset_pipeline): once a day, 24 h less 3 h, as
 # the record is stamped when a fetch ends and the nightly pass reaches a topic at a different time each night.
 PHOTO_POOL_RETRY_HOURS = 21
+# The 16:9 documentary's length (operator ruling 2026-12-20: adaptive and configurable; src/documentary_length.py).
+# A documentary is as long as the least of DOC_MAX_MINUTES, what its deep fact sheet's facts support and what its
+# pictures can show, and is never padded. DOC_TARGET_MINUTES is the length preferred whenever the supply allows it
+# (8:00: YouTube's mid-roll length): a documentary under it says why and what would reach it, and a documentary
+# candidate's nightly photo refresh aims at it. Under DOC_FLOOR_MINUTES the topic stays Reel-only. The floor is at most
+# the cap and the target lies between them.
+DOC_MAX_MINUTES = max(1.0, float(os.getenv("DOC_MAX_MINUTES") or 12.0))
+DOC_FLOOR_MINUTES = min(DOC_MAX_MINUTES, max(1.0, float(os.getenv("DOC_FLOOR_MINUTES") or 4.0)))
+DOC_TARGET_MINUTES = min(DOC_MAX_MINUTES, max(DOC_FLOOR_MINUTES, float(os.getenv("DOC_TARGET_MINUTES") or 8.0)))
 REEL_PHOTO_HOLD_MAX = 6.0
 # Local AI upscaler for low-resolution stills (https://github.com/xinntao/Real-ESRGAN, portable Vulkan build).
 REALESRGAN_BIN = os.getenv("REALESRGAN_BIN", str(BASE_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe"))

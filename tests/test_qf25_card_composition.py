@@ -154,8 +154,12 @@ def test_real_act_headings_get_checked_before_becoming_card_fields(tmp_path, mon
     assert all(frame.size == (1920, 1080) for frame in frames)
     card_composition.require_chapters(paths, payload["chapters"])
     payload["acts"][0]["act_title"] = "Aliens built the ring"
-    with pytest.raises(ValueError, match="heading failed"):
-        card_composition.check_chapter_fields(payload, source, target, trace=checked, evidence=evidence)
+    # doc-S1: a heading that fails is retitled once, and dropped when that fails too, never fatal and never shown
+    card_composition.check_chapter_fields(payload, source, target, trace=checked, evidence=evidence,
+                                          retitle=lambda *_a: ("", []))
+    edited = json.loads(target.read_text(encoding="utf-8"))
+    assert [g["number"] for g in edited["chapter_gates"]] == [2, 3, 4, 5]
+    assert "Aliens built the ring" not in json.dumps(edited["chapter_gates"])
     # A modified authored title cannot borrow a successful heading's gate.
     payload["chapters"][0]["title"] = "Aliens built the ring"
     assert len(graphics.make_all(payload, {}, tmp_path / "edited", width=1920, height=1080)) == 4

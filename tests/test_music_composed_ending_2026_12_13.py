@@ -250,7 +250,9 @@ def test_a_documentary_records_the_dropped_ending(db, tmp_path, monkeypatch):
     coord = object.__new__(main.PipelineCoordinator)
     coord.db, coord.telegram_bot = db, None
     coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None)
-    coord.script_engine = SimpleNamespace(generate_deep_dive=lambda t, feedback="": pkg,
+    from src.documentary_length import plan as length_plan   # doc-S2: a topic that supplies a documentary
+    coord.script_engine = SimpleNamespace(documentary_length=lambda t, **k: length_plan(54, None),
+                                          generate_deep_dive=lambda t, feedback="": pkg,
                                           verify_deep_dive_act_by_act=lambda p, t: (True, []))
     engine = coord.audio_engine = AudioEngine()
     engine.generate_narration, engine.get_duration, engine.voice_quota = voice, lambda p: 20.0, lambda: None

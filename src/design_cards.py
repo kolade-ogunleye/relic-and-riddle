@@ -1897,13 +1897,18 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
 CHAPTER_FIT_PROBLEM = "Chapter fit: "
 
 
-def chapter_fit_problems(titles: Sequence[str]) -> list[str]:
+CHAPTER_FORMATS = ((1920, 1080),)   # doc-S1: the canvases chapter cards are drawn on (the 16:9 documentary only)
+
+
+def chapter_fit_problems(titles: Sequence[str], formats: Sequence[tuple[int, int]] = CHAPTER_FORMATS) -> list[str]:
     """FX-TYPE S7 (Fable pre-read 2026-12-04: ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS): each authored chapter
     title set by the chapter card's own rule (_chapter_fit, on each format's canvas, with the video's numeral column) at
     authoring time. A title whose only form is the recorded last resort (a row ending on a conjunction: every legal
     form of the declared ladder, both columns, two and three rows, is exhausted first) or that no rule sets is named,
     so the deep dive's draft retry asks for a retitle (main.py), as the cover's fit does (cover_fit); past the last
-    draft the card draws its recorded last resort as before. One problem per title, CHAPTER_FIT_PROBLEM first."""
+    draft the card draws its recorded last resort as before. One problem per title, CHAPTER_FIT_PROBLEM first.
+    doc-S1: only on the canvases the video draws its chapter cards on (`formats`, width x height): the documentary is
+    16:9 only, so a title that sets on 1920x1080 is never sent back for a 1080x1920 card nobody draws."""
     clean = [" ".join(str(t or "").split()) for t in titles]
     total = len(clean)
     if not 1 <= total <= 12:
@@ -1916,7 +1921,7 @@ def chapter_fit_problems(titles: Sequence[str]) -> list[str]:
         if not title:
             continue
         why = []
-        for width, height in ((1080, 1920), (1920, 1080)):
+        for width, height in formats:
             geo = _Geo(width, height)
             try:
                 (_px, lines), _left, last_resort = _chapter_fit(title.upper(), geo, col_tall, title_x)

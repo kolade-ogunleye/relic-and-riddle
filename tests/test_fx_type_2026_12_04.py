@@ -78,19 +78,27 @@ def test_s2_line_record_reports_a_display_blocks_lone_last_row():
 RICHAT_ACTS = ["Introduction: A Desert Landmark from Space", "Documented Physical Architecture",
                "Origin Debates and Rock Dating", "Archaeological Evidence and Refuted Claims",
                "International Heritage Recognition"]
+# doc-S1: chapter cards are drawn on the 16:9 documentary only, so the fit check reads 1920x1080 by default; the
+# last resort below is the 1080x1920 card's, checked on that canvas when asked (formats=PORTRAIT)
+PORTRAIT = ((1080, 1920),)
+# a chapter title the 16:9 card cannot set at all (two lines at its type floor), sent back by the default check
+UNSET_ACTS = RICHAT_ACTS[:3] + ["Archaeological Excavations and Unsubstantiated Speculations", RICHAT_ACTS[4]]
 
 
 def test_s7_chapter_title_set_only_by_its_last_resort_goes_back_at_authoring():
     from src import design_cards as dc
-    got = dc.chapter_fit_problems(RICHAT_ACTS)
+    got = dc.chapter_fit_problems(RICHAT_ACTS, formats=PORTRAIT)
     assert len(got) == 1 and got[0].startswith(dc.CHAPTER_FIT_PROBLEM + "chapter 4 ")
     assert "EVIDENCE AND /" in got[0] and "AND" in got[0]
 
 
 def test_s7_titles_with_a_legal_form_pass():
     from src import design_cards as dc
-    assert dc.chapter_fit_problems([t for t in RICHAT_ACTS if "Refuted" not in t]) == []
-    assert dc.chapter_fit_problems(RICHAT_ACTS[:3] + ["Archaeological Evidence", RICHAT_ACTS[4]]) == []
+    assert dc.chapter_fit_problems([t for t in RICHAT_ACTS if "Refuted" not in t], formats=PORTRAIT) == []
+    assert dc.chapter_fit_problems(RICHAT_ACTS[:3] + ["Archaeological Evidence", RICHAT_ACTS[4]],
+                                   formats=PORTRAIT) == []
+    assert dc.chapter_fit_problems(RICHAT_ACTS) == []   # the 16:9 card sets the Richat titles
+    assert len(dc.chapter_fit_problems(UNSET_ACTS)) == 1
 
 
 class _Stop(Exception):
@@ -123,6 +131,10 @@ def _deep_dive(db, tmp_path, monkeypatch, drafts):
             return None
 
     class Writer:
+        def documentary_length(self, topic, photos, graphics=0, footage=()):   # doc-S2: a topic with a documentary
+            from src.documentary_length import plan
+            return plan(54, None)
+
         def generate_deep_dive(self, topic, feedback=""):
             feedbacks.append(feedback)
             ok, titles = next(it)
@@ -162,23 +174,23 @@ def _deep_dive(db, tmp_path, monkeypatch, drafts):
 
 
 def test_s7_a_last_resort_chapter_is_retitled_and_the_clean_draft_kept(db, tmp_path, monkeypatch):
-    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS), (True, GOOD_ACTS)])
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, UNSET_ACTS), (True, GOOD_ACTS)])
     assert len(fb) == 2 and fb[0] == "" and "Chapter fit: chapter 4" in fb[1]
     assert result == "STOP" and kept == GOOD_ACTS
 
 
 def test_s7_the_retitle_is_bounded_at_three_drafts(db, tmp_path, monkeypatch):
-    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS)] * 3 + [(True, GOOD_ACTS)])
-    assert len(fb) == 3 and result == "STOP" and kept == RICHAT_ACTS   # the third draws its recorded last resort
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, UNSET_ACTS)] * 3 + [(True, GOOD_ACTS)])
+    assert len(fb) == 3 and result == "STOP" and kept == UNSET_ACTS   # the third goes on (its card is refused)
 
 
 def test_s7_a_verified_draft_is_never_lost_to_a_chapter_retitle(db, tmp_path, monkeypatch):
     # draft 1 passes with only a chapter last resort; the retitled drafts 2 and 3 fail the fact check: the run goes
     # on with draft 1 (on d48ff78d it failed "Deep-dive fact verification failed")
-    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS), (False, GOOD_ACTS),
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, UNSET_ACTS), (False, GOOD_ACTS),
                                                               (False, GOOD_ACTS)])
     assert len(fb) == 3
-    assert result == "STOP" and kept == RICHAT_ACTS
+    assert result == "STOP" and kept == UNSET_ACTS
 
 
 # review round 2: the real Odessa Story (run 1792970549, verified_script.json story_slides), hook frame

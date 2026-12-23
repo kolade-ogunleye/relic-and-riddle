@@ -26,6 +26,7 @@ from .font_engine import (
     shape,
 )
 from .refusal import LayoutError
+from .unit_trace import in_brackets
 
 FONT_FILES = {"Anton": "Anton-Regular.ttf", "Montserrat": "Montserrat-Variable.ttf", "Cinzel": "Cinzel-Variable.ttf",
               "IBM Plex Mono": "IBMPlexMono-SemiBold.ttf"}
@@ -736,6 +737,7 @@ def _spoken_units(text: str, narration: str, lead: str | None = None) -> str:
     connective and hedge (freeze SYS-D-2)."""
     if not text or not (narration or lead) or not _FIGURE.search(text):
         return text or ""
+    narration = in_brackets(narration or "")              # a pair said aloud ("280 feet, or 85 meters,") is a pair
     spoken: Dict[str, str] = {}                           # dimension -> the system the narration speaks first
     for m in _FIGURE.finditer(narration or ""):
         info = _unit(m.group("unit"))

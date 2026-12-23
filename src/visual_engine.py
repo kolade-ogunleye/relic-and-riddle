@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 # Brand tokens (src/brand.py, visual overhaul 2026-10-29): the one gold and the bone text every surface shares.
 from . import brand as _brand
-from . import host_state
+from . import host_state, unit_trace
 GOLD = _brand.rgba(_brand.GOLD)
 WHITE = _brand.rgba(_brand.BONE)
 # The styles a Reel cover can go out in (cover_selector.fitting; selection is fixed to one since QF-82). lower_third
@@ -1056,19 +1056,7 @@ def evidence_texts(script_payload: Dict[str, Any]) -> List[str]:
     sheet's path (fact_review.sheet_path), so the sheet was never read and a signed figure ("between 94 and 104
     million years ago", Richat's sheet) failed as unsigned. A disputed fact with a hedge is evidence through its hedge
     only, as figure_gate.evidence_texts reads it (its flat statement is no evidence for an unhedged figure)."""
-    from . import figure_gate
-    fields = {k: script_payload[k] for k in EVIDENCE_KEYS if k in script_payload}
-    sheet = fields.get("fact_sheet")
-    if not isinstance(sheet, dict):
-        sheet = _loaded_sheet(script_payload)
-    fields.pop("fact_sheet", None)
-    out = figure_gate.signed_texts(fields)
-    for fact in (sheet.get("facts") or []) if isinstance(sheet, dict) else []:
-        if isinstance(fact, dict):
-            hedged = bool(fact.get("disputed")) and str(fact.get("hedge") or "").strip()
-            out += ([str(fact.get("hedge") or "")] if hedged
-                    else [str(fact.get("statement") or ""), str(fact.get("hedge") or "")])
-    return [t for t in out if t and t.strip()]
+    return [t for t, _ in _evidence_sources(script_payload)]
 
 
 _SHEETS: Dict[tuple, Any] = {}
@@ -1469,8 +1457,8 @@ def _evidence_sources(script_payload: Dict[str, Any]) -> list:
     for fact in (sheet.get("facts") or []) if isinstance(sheet, dict) else []:
         if isinstance(fact, dict):
             disputed = bool(fact.get("disputed")) and str(fact.get("hedge") or "").strip()
-            out += ([(str(fact.get("hedge") or ""), True)] if disputed
-                    else [(str(fact.get("statement") or ""), False), (str(fact.get("hedge") or ""), False)])
+            for field in ("hedge",) if disputed else ("statement", "hedge"):   # with its ready US figure (rc89)
+                out += [(t, bool(disputed)) for t in unit_trace.with_us(str(fact.get(field) or ""))]
     return [(t, d) for t, d in out if t and t.strip()]
 
 

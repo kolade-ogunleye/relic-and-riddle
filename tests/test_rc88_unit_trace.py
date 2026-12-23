@@ -61,7 +61,8 @@ def test_a_wrong_or_over_rounded_conversion_is_not(said, why):
     ("136.98 feet", "41.75 metres", True),
     ("2,192 °F", "1,200 °C", True), ("2,190 °F", "1,200 °C", False),
     ("-22 °F", "-30 °C", True), ("-22 °F", "−30 °C", True), ("22 °F", "-30 °C", False),
-    ("about 2.501 km²", "618 acres", True), ("about 2.5 km²", "618 acres", False),
+    ("about 2.501 km²", "618 acres", True), ("2.5 km²", "618 acres", False),
+    ("about 2.5 km²", "618 acres", True),     # rc89: a figure said as rounded
     ("10,764 square feet", "1,000 square metres", True),
     ("1,320.9 gallons", "5,000 litres", True), ("1,321 gallons", "5,000 litres", False),
     ("1,300 gallons", "5 m³", True), ("1,321 gallons", "5 m³", False),     # 3 tonnes' kind of case: too fine

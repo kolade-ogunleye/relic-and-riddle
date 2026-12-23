@@ -1170,9 +1170,11 @@ _INSIDE_WORDS = (r"(?:interior|inside|indoors?|chambers?|corridors?|ceilings?|cr
 _INSIDE_VIEW = re.compile(rf"\b{_INSIDE_WORDS}\b", re.IGNORECASE)
 # What the photo review saw is a view of a space, whatever things it names in it (rc89: "Wide shot of the corner of
 # the reconstructed Amber Room with mosaic panels and clock" is the room, not a detail); never a view of a thing
-# that is in a space ("view of the statue in the hall")
+# that is in a space ("view of the statue in the hall") or named through its space ("view of the room's frieze",
+# "view of the vault mosaics", "view of the chamber wall reliefs")
 _SPACE_VIEW = re.compile(rf"\b(?:view|shot)\s+(?:of|into|across)\s+(?:(?!(?:{_THING_WORDS})\b)[\w'-]+\s+){{0,6}}?"
-                         rf"{_INSIDE_WORDS}\b", re.IGNORECASE)
+                         rf"{_INSIDE_WORDS}\b(?!['’]s?\s|\s+(?!(?:with|and|showing|of|in|at|from|where|lined|lit|"
+                         rf"filled)\b)(?:[\w-]+\s+)?(?:{_THING_WORDS})\b)", re.IGNORECASE)
 # "a stone disc in an underground chamber", "the oracle hole inside the Oracle Chamber": the place a thing is in, which
 # is not a view of that place unless what is in it is a view or a space itself ("a passage inside", "view into the
 # hall"); and "interior" as an adjective of a thing ("the interior hollowing" of a cup).
@@ -1520,22 +1522,59 @@ def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
                for m in _DEFINITE_NAME.finditer(line or ""))
 
 
+# A definite name that names no feature of a site: an event, a force, a body of water, an institution, a realm or a
+# group ("the Second World War", "the Red Army", "the Black Sea", "the British Museum", "the Soviet Union")
+_NOT_A_FEATURE_HEAD = frozenset({
+    "war", "army", "navy", "force", "sea", "ocean", "gulf", "bay", "river", "lake", "museum", "university", "college",
+    "academy", "institute", "society", "ministry", "government", "council", "parliament", "party", "empire",
+    "kingdom", "union", "republic", "reich", "state", "revolution", "dynasty", "league", "crusade", "front", "group",
+    "company", "guard", "legion", "police", "office", "agency", "foundation", "commission", "committee", "alliance"})
+
+
+def _feature_names(line: str, own: set[str]) -> list[str]:
+    """The line's single definite capitalised names that could name a feature of the site ("the Treasury", "the
+    Sleeping Lady"): no "X of Y" name (_part_by_name reads those), none of the topic's own title words or places
+    alone (`own`), none headed by an event, force, water, institution or realm (_NOT_A_FEATURE_HEAD), and none that
+    is a word for a kind or a people before a noun ("the German soldiers", "the Rococo summer residence": the
+    tagger's nouns, narrative_payoff.nouns, read the name's last word as a noun and the word after it as none)."""
+    from .narrative_payoff import nouns
+    out = []
+    for m in _DEFINITE_NAME.finditer(line or ""):
+        name = re.sub(r"['’]s?$", "", m.group(1))
+        if " of " in f" {name} " or not any(not any(_same_word(w, o) for o in own) for w in _words(name)):
+            continue
+        head = name.split()[-1].casefold()
+        after = re.match(r"\s+([a-z][\w-]*)", (line or "")[m.end():])
+        tagged = nouns(line)
+        if _plain(head) in _NOT_A_FEATURE_HEAD or not {head, _plain(head)} & tagged or (
+                after and {after.group(1), _plain(after.group(1))} & tagged):
+            continue
+        out.append(name)
+    return out
+
+
 def _set_names_line(line: str, subject: str, photos: list[Path], places: str = "") -> bool:
-    """Whether a record of the topic's own photos (image review tier topic or kept) names a feature of the site that
-    the line names ("the Holy of Holies"), so any inside view of it could be taken for that feature (2026-12-18).
-    What a record says the photo shows counts: its archive title, less where it was taken and the words of how it was
-    taken (_title_names), and what the photo review saw. Never a photo fetched for another line or a context shot,
-    an archive's description (what the object is or what befell it), a look's verdict (it may repeat the line it
-    refused: "rather than German soldiers of Army Group North dismantling it"), nor a word of the topic's own name,
-    its places, a month or a word of how a view was taken (rc89: production's Amber Room, 2026-12-23: "Nazi
-    Germany's" barred every inside view through a palace facade fetched for another line, described as "German")."""
+    """Whether the topic's photo set names a feature of the site that the line names, so any inside view of it could
+    be taken for that feature (2026-12-18 ruling). Two ways (rc89: production's Amber Room, 2026-12-23: "Nazi
+    Germany's" barred every inside view through a palace facade fetched for another line, described as "German"):
+    - a single definite capitalised name of the line (_feature_names: "the Treasury", "the Sleeping Lady") that any
+      record of the set carries as written: an archive title, description or what the photo review saw, of any photo
+      (one fetched for a line and a context shot too). A look's verdict never counts: it may repeat the line it
+      refused ("rather than German soldiers of Army Group North dismantling it").
+    - a word of the line that a record of the topic's own photos (image review tier topic or kept) names as a
+      feature: its archive title, less where and how it was taken (_title_names), or a part word or capitalised name
+      in what the photo review saw (_part_words, _proper_names: "Clear photograph of the Holy of Holies"); not an
+      ordinary word of the review ("carved", "rock", "massive"). Never a word of the topic's own name, its places, a
+      month or a word of how a view was taken."""
     from .image_review import tier
     from .line_policy import MONTHS
     gone = _words(places)
+    names = _feature_names(line, _words(subject) | gone)
     named = [w for w in line_names(line, subject) if w not in MONTHS and w not in _VIEW_TITLE_WORDS
              and not any(_same_word(w, g) for g in gone)]
-    if not named:
+    if not named and not names:
         return False
+    carries = [re.compile(rf"(?<![\w'’-]){re.escape(n)}(?![\w-])") for n in names]
     seen: set[str] = set()
     for p in photos:
         source = picture_id(Path(p))
@@ -1543,10 +1582,16 @@ def _set_names_line(line: str, subject: str, photos: list[Path], places: str = "
             continue
         seen.add(source)
         entry = _photo_entry(Path(p))
-        if not entry or tier(entry) not in STAND_IN_TIERS:
+        if not entry:
             continue
         v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
-        shows = set(_title_names(entry, subject)) | _words(str(v.get("reason") or ""))
+        review = str(v.get("reason") or "")
+        record = " ".join((str(entry.get("title") or ""), str(entry.get("description") or ""), review))
+        if any(c.search(record) for c in carries):
+            return True
+        if tier(entry) not in STAND_IN_TIERS:
+            continue
+        shows = set(_title_names(entry, subject)) | set(_proper_names(review)) | _part_words(review)
         if any(_same_word(w, r) for w in named for r in shows):
             return True
     return False

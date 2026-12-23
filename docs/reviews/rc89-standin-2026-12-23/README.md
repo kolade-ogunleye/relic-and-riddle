@@ -112,6 +112,34 @@ Across all 239 photos of the sample's 16 sets, only 04 and 17 change class.
   test_ui01f_repost.py), at 1baa3e0b: local 1420 passed, 4 skipped, 1 failed; TZ=UTC0 the same. The one failure is the
   test above, changed in the next commit; the two touched rc88/rc89 files re-run after it: see the hand-back.
 
+## Fix round 1 (review of 94da8acd: MERGE-AFTER-FIXES; lander rulings R1-R3)
+
+| ruling | change (file: what) | evidence |
+|---|---|---|
+| R1 | `src/scene_planner.py` `_SPACE_VIEW` ends with the reviewer's tested pattern: a space word followed by a possessive or by a thing word ("the room's frieze", "the vault mosaics", "the chamber wall reliefs") is a view of the thing, not of the space | the six cases are details again (they were inside views on 94da8acd); Amber 04 and 17, "View into the chamber with carved panels", "View of the room with a display case" stay inside views. Over the sample's 239 photos only Amber 04 and 17 differ from rc88, as before |
+| R2 | `_feature_names`, `_NOT_A_FEATURE_HEAD`, `_set_names_line`: a single definite capitalised name of the line ("the Treasury", "the Sleeping Lady") that any record of the set carries as written (archive title, description or photo review of any photo: own, context, fetched for a line) bars an inside view, as on rc88. Not an "X of Y" name (the part rule reads those), not the topic's title words or places, not one headed by an event, force, body of water, institution or realm ("the Second World War", "the Red Army", "the Black Sea", "the British Museum"), and not a word for a kind or a people before a noun ("the German soldiers", "the Rococo summer residence": the committed tagger, `narrative_payoff.nouns`, reads the name's last word as a noun and the next word as none). A look's verdict never counts | the Treasury and the Sleeping Lady, named only by an own photo's description, a context shot or a fetched photo: barred (all six took an inside view on 94da8acd). "German", "Nazi Germany's", the Red Army, the Second World War, the Rococo residence and the Catherine Palace in the same records: not barred |
+| R3 | `_set_names_line`: from an own photo's photo review only a part word or a capitalised name counts (`_part_words`, `_proper_names`); its archive title counts as before | sample lines barred by the set rule: 60 of 99 on 94da8acd, 25 now; 0 newly barred. 35 freed, 33 of them name no part. With every photo of its set unused, 31 of the 33 still get no stand-in (no exterior, plan or inside view of the topic's own allowed). Two newly get one, both Gol Gumbaz, both 14_commons ("Direct view of the whispering gallery running around the base of the great dome", viewed: the gallery inside the dome, with the pendentives below): "the central dome reached an external diameter of one hundred forty-four feet ..." and "Central Asian architectural traditions likely inspired the pendentive support system holding up the dome." The dome is the topic's own title word; the view shows the dome's inside and its pendentives. Not misleading. Before, both were barred through "central" in an own review |
+
+Measurements at the round's tip:
+
+- The 198 tries: against rc88 (2e1bebbd) holds 182 -> 180, 0 newly held, 2 new stand-ins, 8 changed (the Amber
+  ones above); against 94da8acd 0 newly held, 0 new stand-ins, 0 changed.
+- The Amber rebuild: unchanged. Beat 4 17_commons, beat 7 04_commons (or 01 if the plan showed 18); gate passes, 0
+  repeats, 0 long holds, 9 distinct.
+- Tests: `tests/test_rc89_standin.py` 42 (23 new). On 94da8acd 15 fail: the six R1 details, the six R2 bars, the two
+  R3 ordinary-word cases and "The German soldiers took the panels." (barred there through "paneling" in an own
+  review, an ordinary-word match).
+
+What remains:
+
+- A lowercase feature name ("the oracle hole") now bars only through an own photo's archive title, a part word, or a
+  capitalised name in an own review; an own review naming it only in lowercase no longer bars. R2 covers capitalised
+  names only, as ruled.
+- A one-word plural people as a definite name ("the Germans", "the Romans") counts as a feature name; it bars only
+  where a record carries the same word as written ("built by the Romans"). None in the sample.
+- A feature name with a head in `_NOT_A_FEATURE_HEAD` ("the Lower Church" is not one; "the Great Lake" would be) is
+  not read by R2.
+
 ## Deviations and open risks
 
 - The plan of the production run is rebuilt, not read: production keeps no storyboard for a failed run. The own

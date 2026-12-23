@@ -146,6 +146,7 @@ def entry(seen: str, title: str = "File:Reconstructed Amber Room.jpg", descripti
 @pytest.mark.parametrize("seen", [
     "Wide shot of the corner of the reconstructed Amber Room with mosaic panels and clock.",
     "Clear view of the reconstructed Amber Room corner and wall panels.",
+    "View into the chamber with carved panels.", "View of the room with a display case.",
 ])
 def test_a_view_of_a_space_is_no_detail_for_the_things_it_names(seen):
     assert scene_planner._stand_in_view(entry(seen)) == "interior"
@@ -159,6 +160,61 @@ def test_a_view_of_a_space_is_no_detail_for_the_things_it_names(seen):
     ("View of the statue in the great hall.", ""),
     ("Wide view of the carved reliefs in the hall.", ""),
     ("View of the reconstructed Amber Room.", "Detail of the north wall."),
+    # review fix 1: a thing named through its space
+    ("Shot of the room's frieze.", ""), ("View of the chapel's niches.", ""), ("View of the vault mosaics.", ""),
+    ("View of the chamber wall reliefs.", ""), ("View of the hall statues.", ""), ("View of the rooms' panels.", ""),
 ])
 def test_a_close_up_or_a_thing_in_a_space_stays_a_detail(seen, description):
     assert scene_planner._stand_in_view(entry(seen, description=description)) == "detail"
+
+
+# Fix round 1, R2: a single definite capitalised name of the line ("the Treasury", "the Sleeping Lady") that any record
+# of the set carries as written bars an inside view, whichever photo it is and whatever field (as on rc88)
+def carried_by(tmp_path: Path, where: str, text: str) -> list[Path]:
+    pool = make_set(tmp_path / "topic", [(t, r, "yes", True) for t, r in ROOM[:6]])
+    if where == "own description":
+        pool = make_set(tmp_path / "topic", [(t, r, "yes", True, text if i == 5 else Path(t).stem)
+                                             for i, (t, r) in enumerate(ROOM[:6])])
+        return pool
+    if where == "context shot":
+        return pool + make_set(tmp_path / "ctx", [("Old print.jpg", "An old print.", "partly", True, text)])
+    fetched = dict(FACADE, description=text)
+    folder = tmp_path / "topic" / "beat_images"
+    folder.mkdir()
+    (folder / fetched["file"]).write_bytes(pool[0].read_bytes())
+    (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": [fetched]}), encoding="utf-8")
+    scene_planner._folder_credits.cache_clear()
+    return pool + [folder / fetched["file"]]
+
+
+@pytest.mark.parametrize("where", ["own description", "context shot", "beat image"])
+@pytest.mark.parametrize("line, text", [
+    ("The Treasury lies deeper still.", "A view towards the Treasury, carved into the rock."),
+    ("Pilgrims prayed before the Sleeping Lady.", "The Sleeping Lady was found on the lower level."),
+])
+def test_a_feature_named_only_by_a_description_or_another_photo_still_bars(tmp_path, where, line, text):
+    assert scene_planner._set_names_line(line, AMBER, carried_by(tmp_path, where, text), PLACES)
+
+
+@pytest.mark.parametrize("line", [
+    "The German soldiers took the panels.", SOLDIERS, "German troops occupied the Rococo summer residence.",
+    "Its fate after the Second World War is unknown.", "The Red Army reached Konigsberg.",
+    "At the Catherine Palace stood an imperial amber chamber.",
+])
+def test_a_people_an_event_an_army_or_the_topics_own_name_does_not(tmp_path, line):
+    text = ("German troops of the Red Army and the Second World War took the Rococo summer residence, the Catherine "
+            "Palace.")
+    for where in ("own description", "context shot", "beat image"):
+        assert not scene_planner._set_names_line(line, AMBER, carried_by(tmp_path / where, where, text), PLACES)
+
+
+# Fix round 1, R3: an ordinary word an own photo's review shares with the line does not bar; a capitalised name or a
+# part word in it does, and an own photo's archive title still does
+@pytest.mark.parametrize("seen, line, bars", [
+    ("Massive carved rock walls of the central hall.", "Builders carved the massive rock in early times.", False),
+    ("Partisan graffiti on the tunnel walls.", "Partisan detachments went underground.", False),
+    ("Clear photograph of the Sleeping Lady figure.", "Pilgrims revered a sleeping lady figure.", True),
+])
+def test_only_a_feature_word_of_an_own_photos_review_bars(tmp_path, seen, line, bars):
+    pool = own_record(tmp_path, "Reconstructed Amber Room 02.jpg", seen)
+    assert scene_planner._set_names_line(line, AMBER, pool, PLACES) is bars

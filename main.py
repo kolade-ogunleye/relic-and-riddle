@@ -55,7 +55,7 @@ from src.upscale import ensure_all, ensure_resolution
 from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
-from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
+from src.video_qa import QualityAuditor, audit_scene_feedback, audit_scene_findings, qa_summary_html, review_render
 from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 # A /produce batch's age limit, its start and its end are control's (the Queue screen reads them too: rc84 item 7)
 from src.control import BATCH_MAX_HOURS as BATCH_MAX_HOURS
@@ -5250,14 +5250,14 @@ class PipelineCoordinator:
         # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
         # change any flagged span stops before rendering it again, and the review shows the last render)
         repair_spans: list[Any] = []
-        repair_others = ""
         shown_scenes: list[Path] = []
         self._check_cancel(run_id)
         for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
             # D-16b (lander ruling 2026-12-08): an optional graphic never blocks a release on its own. When the next
-            # plan leaves a span the video check found a major fault in exactly as it was, and that span is one of our
-            # graphics, the graphic is withdrawn for this run and the beat is planned again with its own picture; that
-            # plan is this pass's render (never an extra pass). No real picture there: the stop below, as before.
+            # plan leaves a span the video check or the audit found a major fault in exactly as it was, and that span
+            # is one of our graphics, the graphic is withdrawn for this run and the beat is planned again with its own
+            # picture; that plan is this pass's render (never an extra pass). No real picture there: the plan before
+            # it stands, and the stop below when it changes no flagged span (rc89: also beside a finding it answers).
             withdrawn: list[Any] = []
             pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render
             while True:
@@ -5285,12 +5285,13 @@ class PipelineCoordinator:
                     run_id, topic, beats, scenes, durations, fit_report, available,
                     storyboard=plan_notes == STORYBOARD_NOTES)
                 same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
-                if withdrawn or not (repair_spans and len(same) == len(repair_spans) and not repair_others):
+                if withdrawn or not same:
                     break
                 withdrawn = graphic_repair.withdrawable(same, candidates)
                 if not withdrawn:
                     break
-                stuck, kept = same, (candidates, own_graphics)
+                kept = (candidates, own_graphics, feedback, available, beats, scenes, durations, plan_notes, plan_trace,
+                        fit_report, held, where, same)
                 candidates = graphic_repair.without(candidates, withdrawn)
                 own_graphics = graphic_repair.without(own_graphics, withdrawn)
                 feedback = "\n".join(f for f in (feedback, graphic_repair.replan_note(withdrawn)) if f)
@@ -5300,13 +5301,14 @@ class PipelineCoordinator:
                     if withdrawn and graphic_repair.replaced(withdrawn, scenes, durations) else None)
             if withdrawn and not (gate or {}).get("ok"):
                 # no real picture took the span, or the plan without it fails the Reel's photo coverage gate (it
-                # would fail the run, not leave it for review): nothing is withdrawn, and the repair stops as before
+                # would fail the run, not leave it for review): nothing is withdrawn, and the plan with it stands
                 log.info("Not withdrawing: %s.",
                          "; ".join((gate or {}).get("problems") or ["no real picture took its span"]))
-                (candidates, own_graphics), same = kept, stuck
+                (candidates, own_graphics, feedback, available, beats, scenes, durations, plan_notes, plan_trace,
+                 fit_report, held, where, same) = kept
             elif withdrawn:
                 pending = graphic_repair.withdrawal_rows(withdrawn, scenes, durations, attempt)
-            if repair_spans and len(same) == len(repair_spans) and not repair_others:
+            if repair_spans and len(same) == len(repair_spans):
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
                 # identical span. The review shows the last render, the card says what the repair could not change
                 scenes = shown_scenes
@@ -5366,7 +5368,7 @@ class PipelineCoordinator:
                          and isinstance(c.get("beat"), int) and 0 < c["beat"] <= len(where)})
                     if credit:   # the picture taken brought a credit (never after the overflow re-plan)
                         used, caption = credit
-                if holds_repaired and repair_spans and not repair_others:
+                if holds_repaired and repair_spans:
                     # D-16 again, on the plan the render would show: a flagged added shot is not rendered unchanged
                     same = graphic_repair.unchanged(repair_spans, scenes, durations)
                     if len(same) == len(repair_spans):
@@ -5647,7 +5649,11 @@ class PipelineCoordinator:
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
             # one of our graphics goes to the re-plan like a photo's; the planner locks a graphic to the beat that names
             # it, so the re-plan may leave that span as it was (then D-16b withdraws a graphic with a major finding).
-            repair_spans = graphic_repair.flags(beat_images.picture_findings(fix_qa), planned, durations)
+            # rc89 (Las Medulas): the audit's scene defects are flagged spans too. Kept apart from them, one alone
+            # switched the stop and the withdrawal off, and the same map was rendered three times.
+            scene_findings = audit_scene_findings(payload.get("self_healing"))
+            repair_spans = graphic_repair.flags([*beat_images.picture_findings(fix_qa), *scene_findings], planned,
+                                                durations)
             # r4 fixes C: a landmark the check found misdrawn or mislabelled on the scale graphic is not drawn again
             # for this run; the graphic is drawn in place against the next that fits (its bytes change, so the span
             # does). The payload's scale_fact records the exclusion; every reader of its reference honours it.
@@ -5659,7 +5665,6 @@ class PipelineCoordinator:
                 log.info("Scale graphic landmark: %s.", "; ".join(
                     f"{r['excluded']} excluded, " + (f"drawn against {r['drawn']}" if r.get("drawn") else
                                                      f"kept ({r['kept']})") for r in relandmarked))
-            repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence, relevance and privacy steps as the first search).
@@ -5695,7 +5700,8 @@ class PipelineCoordinator:
                 feedback += "\nThe picture(s) flagged above are no longer offered; choose among the others."
                 payload["self_healing_actions"][-1]["withdrawn"] = sorted({Path(f).name for f in flagged})
             # Hard-pin verified beats that fit their line, were not flagged by QA, and are not gap beats
-            wrong_beats = set(beat_images.wrong_subject_beats(fix_qa)) | set(gaps or [])
+            wrong_beats = (set(beat_images.wrong_subject_beats(fix_qa)) | set(gaps or [])
+                           | {f.beat for f in scene_findings})
             fit_mismatches = set(fit_report.get("mismatches", [])) if hasattr(fit_report, "get") else set()
             disqualified_beats = wrong_beats | fit_mismatches
             if planned:

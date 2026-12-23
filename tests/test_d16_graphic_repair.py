@@ -83,7 +83,7 @@ def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, 
     monkeypatch.setattr(main, "segment_beats", lambda w, d: beats)
 
     def plan(beats_, media, feedback="", **k):
-        return plan_of([Path(m) for m in media], feedback), [3.0] * 4, "n"
+        return plan_of([Path(m) for m in media], feedback), [3.0] * len(beats_), "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
     monkeypatch.setattr(main, "render_parallax", lambda *a, **k: None)
     reports = iter(list(reports) + [QAReport(summary="", issues=[])] * 6)

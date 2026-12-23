@@ -888,7 +888,8 @@ def _repository_record_problem(path: Path, expected: str, data: dict[str, Any], 
 # The graphic keyword check's notes (info since 2026-12-08) on the review card: their own label, and each graphic
 # named as the operator sees it in the Reel, never by file name (review of rc-decom1, F1).
 REEL_GRAPHIC = "Reel graphic"
-_GRAPHIC_WORDS = {"numbers": "number card", "scale": "scale comparison", "route": "route map"}
+_GRAPHIC_WORDS = {"numbers": "number card", "scale": "scale comparison", "route": "route map",
+                  "thennow": "then-and-now picture", "labels": "photo-label graphic"}
 
 
 def graphic_words(asset: Path) -> str:

@@ -314,3 +314,12 @@ def test_every_repairable_audit_defect_is_a_flagged_span_about_its_graphic(tmp_p
     assert graphic_repair.unchanged(flags, [photo, clip], [3.0, 3.0]) == flags
     assert graphic_repair.withdrawable(flags, [photo, clip]) == flags
     assert audit_scene_feedback(audit).startswith("Beat 2: the graphic ")
+
+
+def test_the_card_names_the_two_photo_graphics_in_words():
+    """rc89 re-review: the note read "the thennow may have ..."."""
+    from pathlib import Path
+
+    from src import video_qa
+    assert video_qa.graphic_words(Path("graphic_thennow.mp4")) == "the then-and-now picture"
+    assert video_qa.graphic_words(Path("graphic_labels.mp4")) == "the photo-label graphic"

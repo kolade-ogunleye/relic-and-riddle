@@ -37,9 +37,10 @@ take the conversion away from the model: a conversion is decided in code.
   report claims as published (`_as_published`). The checkers' instructions are unchanged, so
   `fact_evidence.review_rules_fingerprint` is unchanged and no review stamp is invalidated.
 
-Rule (`faithful`): same kind, another unit, as many ends as the fact (a span for a span); each end equals the fact's
-end converted, rounded to the decimals the copy writes; and the copy's step (its last written digit, its coarsest
-end) is no coarser than the fact's step converted (a span is stated to its coarsest end).
+Rule (`faithful`, as amended in fix round 1): same kind, another unit, as many ends as the fact (a span for a span);
+each end equals the fact's end converted, rounded to the copy's step (an integer's trailing zeros read as possibly
+no digits: "140" may be to the ten); the copy's step (its coarsest end) is no coarser than the fact's step converted
+(a span is stated to its coarsest end); and no end has more than one significant digit more than its fact's end.
 
 | copy | fact | traced | why |
 |---|---|---|---|
@@ -52,6 +53,8 @@ end) is no coarser than the fact's step converted (a span is stated to its coars
 | 137 feet | 41.75 m alone | no | stated to the centimetre; 136.98 feet traces |
 | 2,192 °F | 1,200 °C | yes | |
 | 280 feet | 85 m | no | 278.9 ft (the paired form "280 feet (85 m)" is left as written: the fact's figure is there) |
+| 137.8 feet / 137.795 feet | 42 m | no | finer than the fact (fix round 1, R2); 138 feet traces |
+| 328.08 feet / 1.6093 km | about 100 m / 1 mile | no | finer than the fact; 328 feet / 1.6 km trace |
 
 ### Tests
 
@@ -92,8 +95,10 @@ struck": two holds, two repeats, the run failed. Neither line names anything the
 
 Messages: unchanged when no hold was refused. Thin set: "Reel photo coverage: ... The photo set is too thin (5
 distinct photos for 8 photo beats): no unused photo of the topic was left for “...”. Add distinct photos or revise
-the storyboard before rendering." Otherwise: "Unused photos of the topic are left, but none may stand in for “...”:
-each could be taken for something its line names."
+the storyboard before rendering." Otherwise (fix round 1, R4) what the photos left are: "Unused photos of the topic
+are left, but none may stand in for “Sunlight during the winter solstice illuminated the facade…”: 2 show text, 1 is
+a detail or close-up, 1 could be taken for what the line names, 1 is an inside view, and the line names a part of
+the site."
 
 16:9: no plan gate (`_hold_refused` is False), so no stand-in is asked for and the previous shot is held as before;
 a short pool's repeats are joined by `hold_for_short_pool`. Unchanged (`test_a_landscape_video_is_unchanged`).
@@ -162,6 +167,45 @@ no longer admitted by keyword (open risk below).
 
 `tests/test_rc88_photo_aliases.py` (12; 11 fail on the base, the 23-set guard passes on both).
 
+## Fix round 1 (independent review: MERGE-AFTER-FIXES; the lander's rulings R1-R7)
+
+| ruling | change (file: what) | evidence |
+|---|---|---|
+| R1 | `src/trace_check.py`: `check` shows the writer's sentence trace, and `_edit_context` (the `<checked_copy>` of an edit check and of `evidence_check`) the unchanged copy, in the fact's units (`unit_trace.in_fact_units`) | the reviewer's probe (`st_probe.py`): the sentence trace said "137 feet and 138 feet" -> now "41.75 metres and 42 metres"; tests with a sentence trace and an edit check whose fake checker refuses feet anywhere in the prompt: fail on 9f7f9667, pass |
+| R2 | `src/unit_trace.py` `faithful`: no end with more than one significant digit more than its fact's end; `over_precise` names such a figure | "137.8 ft", "137.795 ft" (42 m), "328.08 feet" (about 100 m), "1.6093 km", "1.609 km" (1 mile), "6,614 pounds" (3 tonnes) no longer trace; 138 ft, 328 ft, 1.6 km, 6,600 lb do |
+| R3 | `src/trace_check.py` `untraced_numbers` reads `unit_trace.number_verdicts`: a faithful conversion is in the sheet in every kind; a figure finer than its fact is refused ("... is stated more finely than the fact sheet states it") | reviewer's cases end to end (`check`): 10,764 sq ft for 1,000 m² passes; 6,614 lb for 3 tonnes is refused as finer than the fact (R2; 6,600 lb passes); 2,192 °F, 26.4 gal, 40.2 km/h pass; 137.8 ft refused. Real data: the number check's findings on the 34 sample runs (committed sheets plus reference facts) are identical before and after (6 findings) |
+| R4 | `src/scene_planner.py`: `_stand_in(why=...)` counts why each unused rights-clean photo of the topic's own was refused (`STAND_IN_REFUSALS`: a detail or close-up, no view on record, text in it, a plan, an inside view while the line names a part of the site, could be taken for what the line names, found for another beat's line); `coverage_refusal` says them (`_refusals`) | the reviewer's case (plan shows every inside view, only details left): "...: 11 are details or close-ups; nor for “Royal Air Force bombing ...”: 12 are details or close-ups."; counts equal `_unused_own` |
+| R5 | `src/scene_planner.py` `_line_names_a_part`: an inside view stands in only when the line itself names no part of the site: no part word (`_PART_WORDS`, closed: chamber, shrine, hall, gallery, room, ...; a word of the topic's own name excepted) and no part by name ("the Holy of Holies", a quoted name), as well as no set record echoing what it names | the reviewer's Hal probe (no record names the Holy of Holies, one generic inside view left, no exterior or plan): held, the refusal says "an inside view, and the line names a part of the site"; fails on 9f7f9667. "Its builders left no written record." still takes the inside view. Sample re-run (16 sets, 198 tries, the reviewer's `standin_sets.py`): 6 change against base, all Amber (8 before R5: "soldiers dismantled the chamber" now holds), all "Reconstructed Amber Room IMG 6182 15" |
+| R6 | `src/photo_queries.py` `_named_spec`: the page's own name is always searched (`q == page or not truncation(q, names)`) | Ur (native "Urim"): queries ['Ur', 'Urim', 'Ur ruins'] as on base (9f7f9667: ['Urim', 'Ur ruins']); Troy/Troya the same |
+| R7 | `src/unit_trace.py` `measures`: a sign is read ("-30 °C", "−30 °C"; a span's dash is not one); a figure in two units ("7 ft 2 in", "5 feet, 9 inches"), a fraction ("1/3 feet", "1½ feet"), a dimension pair ("33 x 66 ft", "10 by 20 m") or a rate ("10 m per second", "5 km/day") is no measure, so it goes to the checker as written. Numbers are read by `figures._value` | the reviewer's garbled cases ("2 m 2 in", "1/1 m", "30 °C" for −30 °C) are no longer shown; "-22 °F" traces to "−30 °C" with its sign |
+
+Deviations, said plainly:
+
+- R3, "exactly": for the kinds the old +-3 % check already covered (ft/m, kg/lb, km/mi), a coarser rounding that is
+  not faithful ("about 140 ft" for 42 m, a comparator's "93 M" for 92.99 m) still passes the number check and goes to
+  the model as before; only a finer figure is refused. Measured: removing the +-3 % for every unit-bearing number
+  would newly refuse 8 figure ends in 6 of the 34 sample runs (3 topics), among them code-drawn comparator lines
+  (`reference_facts.measurement_text`, drawn at `figures.CONVERT_TOL`, 2 %: Derinkuyu "Statue of Liberty ... ABOUT
+  305 FT (93 M)", Wieliczka "Great Pyramid ... ABOUT 481 FT (146 M)") and the writer's paired form "138 feet (42
+  m)". Those runs would fail in code where the model passes them today. For the other kinds (area, volume, tonnes,
+  temperature, speed) the number check now accepts exactly what `faithful` traces.
+- R7: `faithful` is not built on `figures.parse`. figures' unit vocabulary is `typography._UNITS`, the rendering
+  table that decides the gold scope on every figure surface; it has no volume, temperature or speed units, no
+  hectares or acres, and reads "tons" as a count. Moving unit_trace onto it means widening that table, a render
+  change outside this lane. Shared now: the number reader (`figures._value`). Left: one unit table for figures and
+  unit_trace, in a row that can judge the render side.
+
+Notes (no code):
+
+- C, recall: with keywords ['baiae'] only, Italian-titled Commons files that say "... di Baia" without "Baiae" are no
+  longer admitted by keyword, though the qualified search "Parco archeologico sommerso di Baia" still runs
+  (`commons.candidates` admits by title substring). A qualified Italian keyword ("sommerso di baia") would keep them;
+  the operator may want to see this.
+- Release note: `main.py:1359-1361` keys the deep-dive script checkpoint on the raw hash of `src/trace_check.py`
+  (and script_engine.py, the fact sheet). Every rc88 lane changes trace_check.py, so after installation a
+  documentary run resumed or re-rendered from before the release rewrites its script once: one deep-dive writer call
+  plus the act checks (up to 3 drafts) on production's providers, and a new script for the operator to review.
+
 ## Tests run (lane tip)
 
 Every touched test file and every test file that names a changed module (photo_queries, scene_planner, trace_check,
@@ -184,11 +228,19 @@ unit_trace) or imports `main`: 242 files.
 
 - A: a conversion is rescued only when exact at the copy's precision; a writer's natural rounding of a single precise
   figure ("about 280 feet" for 85 m, "137 feet" for 41.75 m alone) is still the model's to judge, as before. The
-  number check (`untraced_numbers`, +-3%) still passes "140 ft" for 42 m; the model judges it as written.
-- A: a run resumed mid deep-dive re-writes its script once (its checkpoint keys on `src/trace_check.py`).
-- B: an inside view now stands in where the strict stand-in found none; the video check still judges it, and a
-  finding that it could be taken for what the line names still blocks. A line naming only common words that a record
-  happens to share (e.g. "panels") keeps the stricter rule (held).
+  number check still passes "140 ft" for 42 m (+-3 %, R3 deviation); the model judges it as written.
+- A: an integer's trailing zeros are read as possibly no digits, so "40 km/h" for 25 mph or "100 °C" for 212 °F does
+  not trace (the model judges them); an exact definitional conversion of a one-digit fact ("5,280 feet" for "1
+  mile") is finer than the fact and the number check refuses it unless the sheet states 5,280.
+- A: a run resumed mid deep-dive re-writes its script once (its checkpoint keys on `src/trace_check.py`; release note
+  above).
+- B: an inside view now stands in where the strict stand-in found none, only for a line that names no part of the
+  site; the video check still judges it, and a finding that it could be taken for what the line names still blocks.
+  The part vocabulary is closed and strict: a line with "panel", "level", "wall" or any "the <Name>" ("the Red
+  Army") keeps the hold, and may fail the gate where an inside view would have been harmless (said in the failure).
+- B: the reviewer's note stands: under "Yet the room remains lost." or "the amber ... beginning to crumble" an intact
+  reconstruction is shown as a declared stand-in (the lander accepted this for lines about the topic as a whole).
+  Whether production's Amber plan leaves an unused clean inside view is not in the sample.
 - B: Borobudur's and Hal Saflieni's production records were not re-run here; Hal's line keeps the 2026-12-18 rule by
   design and will still fail, now saying why. Whether an inside view may stand in for a line naming a site feature
   is the operator's ruling to change, not this lane's.

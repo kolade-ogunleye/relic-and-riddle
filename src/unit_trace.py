@@ -115,10 +115,11 @@ _BETWEEN = re.compile(r"\bbetween\s+(?:\w+\s+){0,2}$", re.IGNORECASE)
 _PAIRED = re.compile(r"\s*\(")   # "137 feet (41.75 m)": the copy gives the fact's own figure beside it
 # How a figure is said as an approximation or a limit, just before it ("about 280 feet", "between roughly 137 and ...")
 _BOUNDS = {
-    "about": r"about|around|roughly|approximately|approx\.?|some|nearly|almost|close to|"
-             r"(?:an?\s+)?estimated|circa|~|≈",
+    "about": r"about|around|roughly|approximately|approx\.?|some|close to|(?:an?\s+)?estimated|circa|~|≈",
     "floor": r"(?:just |slightly |well )?over|more than|greater than|at least|exceeding|upwards of|no less than",
-    "ceiling": r"up to|as (?:far|much|deep|long|high|wide|tall|thick|large|heavy|hot|cold|fast) as|at most|"
+    # "nearly 10,000 feet" says it is less: never for 3,060 m, 10,039 ft (review of rc89, R1)
+    "ceiling": r"nearly|almost|up to|at most|"
+               r"as (?:far|much|deep|long|high|wide|tall|thick|large|heavy|hot|cold|fast) as|"
                r"no more than|less than|(?:just |slightly |well )?under",
 }
 _BOUND = re.compile(r"(?<!\w)(?:" + "|".join(f"(?P<{k}>{v})" for k, v in _BOUNDS.items())
@@ -304,8 +305,8 @@ ROUNDED_OPEN = 0.02   # ... when the fact's own rounding leaves that much open (
 
 def _rounded(copy: Measure, fact: Measure) -> bool:
     """Said as an approximation or a limit (_BOUNDS): each end is the fact's rounded to the copy's own last digit, at
-    most ROUNDED off (ROUNDED_OPEN inside half a step of the fact's finest end); a floor is no higher and a ceiling no
-    lower than the fact (a tenth of a percent aside); a span keeps two ends."""
+    most ROUNDED off (ROUNDED_OPEN inside half a step of the fact's finest end) and on its limit's side (_true_side); a
+    span keeps two ends."""
     if not copy.bound or len(set(copy.ends)) < len(set(fact.ends)):
         return False
     open_to = min(_step_max(e) for e in fact.ends) / 2 * _scale(fact.unit, copy.unit)
@@ -316,10 +317,15 @@ def _rounded(copy: Measure, fact: Measure) -> bool:
             return False
         if off > ROUNDED * size and (off > ROUNDED_OPEN * size or off > open_to):
             return False
-        if (copy.bound == "floor" and value > converted + size / 1000) or (
-                copy.bound == "ceiling" and value < converted - size / 1000):
-            return False
-    return True
+    return _true_side(copy, fact)
+
+
+def _true_side(copy: Measure, fact: Measure) -> bool:
+    """Whether a floor ("over") is no higher, and a ceiling ("up to", "nearly", "under") no lower, than the fact."""
+    ends = [(_value(said), _convert(_value(stated), fact.unit, copy.unit))
+            for said, stated in zip(copy.ends, fact.ends, strict=True)]
+    return not (copy.bound == "floor" and any(v > c + 1e-9 * abs(c) for v, c in ends)
+                or copy.bound == "ceiling" and any(v < c - 1e-9 * abs(c) for v, c in ends))
 
 
 def over_precise(copy: Measure, fact: Measure) -> bool:
@@ -478,8 +484,9 @@ def _rounded_to(value: float, places: int, bound: str) -> list[str]:
 
 def us_figure(m: Measure) -> str:
     """The US figure for a fact's metric measure, as copy says it: the roundest one `faithful` accepts (a span's ends to
-    one step), said as the fact says it ("more than 830 square miles"), or with "about" where a flat fact's rounding
-    needs it. "" when no US unit is in use for it, or none is faithful."""
+    one step), said as the fact says it, where that is true of it ("more than 830 square miles"), or with "about" where
+    a flat fact's rounding needs it or leaves it more than ROUNDED off (review R4). "" when no US unit
+    is in use for it, or none is faithful."""
     ways = [(m.bound, m.bound_words)] if m.bound else [("", ""), ("about", "about")]
     for unit in _us_units(m) if m.unit in _METRIC else ():
         values = [_convert(_value(e), m.unit, unit) for e in m.ends]
@@ -487,18 +494,25 @@ def us_figure(m: Measure) -> str:
         for places in range(first, first + _FINEST):
             for figures in product(*(_rounded_to(v, places, m.bound) for v in values)):
                 for bound, words in ways:
-                    if faithful(Measure(figures, unit, 0, 0, bound), m):
+                    said = Measure(figures, unit, 0, 0, bound)
+                    close = bound or all(abs(_value(x) - v) <= ROUNDED * abs(v)
+                                         for x, v in zip(figures, values, strict=True))
+                    if close and faithful(said, m) and _true_side(said, m):
                         name = _US_NAMES[unit][0 if figures == ("1",) else 1]
                         return " ".join(x for x in (words.lower(), " to ".join(figures), name) if x)
     return ""
 
 
 def _stated_us(text: str, m: Measure, found: list[Measure]) -> str:
-    """The US figure the fact itself gives for `m` ("44 meters (144 feet)"), as it says it, or ""."""
+    """The US figure the fact itself gives for `m` ("44 meters (144 feet)"), its unit spelled as us_figure's, or ""."""
     own = [u for u in found if u.unit not in _METRIC and _converts(u, m)
            and all(_within(a, b, m, u.unit) for a, b in zip(u.ends, m.ends, strict=True))]
     near = min(own, key=lambda u: abs(u.start - m.start), default=None)
-    return " ".join(x for x in (m.bound_words or near.bound_words, text[near.start:near.end]) if x) if near else ""
+    if near is None:
+        return ""
+    name = _US_NAMES.get(near.unit, (near.unit, near.unit))
+    return " ".join(x for x in (m.bound_words or near.bound_words, " to ".join(near.ends),
+                                name[0 if near.ends == ("1",) else 1]) if x)
 
 
 @lru_cache(maxsize=1024)   # the draw-time gates read a sheet's facts for every figure

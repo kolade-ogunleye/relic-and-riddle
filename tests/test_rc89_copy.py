@@ -61,7 +61,9 @@ def test_no_wrong_rounding_of_rc88_comes_back(bound, said, fact):
     ("over two kilometres", "over 6,500 feet"), ("8 to 9 kilometres", "about 5 to 5.6 miles"),
     ("50 square kilometers and 450 square kilometers", "about 19 to 174 square miles"),
     ("50 to 60 metres", "164 to 197 feet"), ("13 centimetres", "5.1 inches"), ("3 tonnes", "6,600 pounds"),
-    ("nearly 1,090 tonnes", "nearly 1,200 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
+    ("nearly 1,090 tonnes", "nearly 1,210 short tons"), ("1,200 °C", "about 2,200 degrees Fahrenheit"),
+    ("more than 10 metres", "more than 32.8 feet"), ("almost 50 kilometres", "almost 31.1 miles"),
+    ("0.5 km", "about 1,600 feet"), ("5 m", "about 16 feet"),   # 2.4 % off: never handed over flat (review R4)
     ("138 feet", ""), ("25 miles", ""),           # US units already
 ])
 def test_code_gives_each_metric_measure_its_us_figure(fact, us):
@@ -78,6 +80,34 @@ def test_every_ready_figure_is_one_the_checks_accept():
                 assert not us or ut.faithful(_one(us), fact), (fact, us)
 
 
+@pytest.mark.parametrize("said, fact, ok", [
+    ("nearly 10,000 feet", "3,060 m", False), ("almost 5 miles", "8.1 km", False),     # 10,039 ft, 5.03 mi
+    ("nearly 200 feet", "61 m", False), ("almost 101 feet", "30.8 m", False),          # 200.1 ft, 101.05 ft
+    ("nearly 280 feet", "85 m", True), ("almost 5 miles", "8 km", True),               # 278.9 ft, 4.97 mi
+    ("up to 200 feet", "61 m", False), ("just under 200 feet", "61 m", False), ("over 200 feet", "61 m", True),
+    ("at least 280 feet", "85 m", False), ("more than 200 feet", "61 m", True)])
+def test_a_limit_word_is_true_of_the_fact_or_the_checker_reads_the_copy_as_written(said, fact, ok):
+    """Review R1: "nearly" and "almost" say the figure is less; they were read as "about"."""
+    assert ut.faithful(_one(said), _one(fact)) is ok
+    sheet, copy = _sheet(f"The shaft drops {fact}."), [("narration", f"The shaft drops {said}.")]
+    assert (ut.in_fact_units(copy, sheet)[0] == copy) is not ok
+
+
+def test_a_flat_ready_figure_is_within_one_percent_and_a_limit_is_true():
+    for unit in ("cm", "m", "km", "m2", "km2", "ha", "kg", "tonnes"):
+        for value in (*range(1, 60), 75, 85, 99, 134, 327, 1090, 2150, 3060):
+            for bound in ("", "nearly ", "over ", "up to "):
+                fact = _one(f"{bound}{value:,} {unit}")
+                us = ut.us_figure(fact)
+                if us:
+                    said = _one(us)
+                    exact = ut._convert(value, fact.unit, said.unit)
+                    figure = float(said.ends[0].replace(",", ""))
+                    assert said.bound or abs(figure - exact) <= 0.01 * exact, (fact, us)
+                    assert bound != "over " or figure <= exact * (1 + 1e-9), (fact, us)
+                    assert bound not in ("nearly ", "up to ") or figure >= exact * (1 - 1e-9), (fact, us)
+
+
 def test_every_measure_of_the_committed_sheets_has_a_us_figure_or_a_reason():
     rows = [r for p in sorted((ROOT / "data" / "fact_sheets").glob("*.json"))
             for r in ut.us_figures(json.loads(p.read_text(encoding="utf-8")))]
@@ -92,6 +122,9 @@ def test_a_facts_own_us_figure_is_used_and_a_year_or_ratio_is_none():
         "The dome is 44 meters (144 feet) across.", "Built in 1626 at a ratio of 1:200.",
         "The shaft is 3 by 2.8 metres.", "Particles are 70 nanometers wide.", "It weighs 720 tons."))
     assert [(r.said, r.us) for r in rows if r.us] == [("44 meters", "144 feet")]
+    # one unit style: spelled, whatever the fact wrote
+    assert [r.us for r in ut.us_figures(_sheet("It spans 40 km (25 mi).", "A 6.5-centimeter (2.6-inch) layer."))] == [
+        "25 miles", "2.6 inches"]
     assert [r.said for r in rows if r.why] == ["2.8 metres", "70 nanometers", "720 tons"]
 
 
@@ -229,6 +262,25 @@ def test_a_people_that_lived_in_ruled_or_built_it_passes(sentence, fact):
     assert trace_check.unsupported_attributions([("narration", sentence)], _sheet(fact)) == []
 
 
+@pytest.mark.parametrize("where, text, facts", [
+    ("story", "ANCIENT ENGINEERING A TEMPLE CARVED FROM A MOUNTAIN Builders carved this massive monument downward "
+              "from the cliff.", ["The temple was carved from the top down."]),
+    ("story", "DESERT RIDDLE GIANT FIGURES ETCHED IN PERU Ancient artisans carved vast desert figures without "
+              "airplanes.", ["In Peru, Ancient Nazca artisans etched figures into the desert."]),
+    ("slide", "Carved in stone: Builders carved the hall by hand.", ["The hall was cut by hand."]),
+    ("narration", "Prehistoric builders carved the hall.", ["The hall dates from Prehistoric times."])])
+def test_a_heading_word_or_an_adjective_is_no_people(where, text, facts):
+    """Review R2: three notes on real Stories named "the MOUNTAIN Builders" and "the Ancient"."""
+    assert trace_check.unsupported_attributions([(where, text)], _sheet(*facts)) == []
+
+
+def test_a_people_after_a_heading_or_an_adjective_is_still_read():
+    for text in ("LOST CITY IN THE CLOUDS Olmec settlers once inhabited the hilltop.",
+                 "Ancient Olmec builders raised the walls.", "A lost city: The Olmec built its walls."):
+        assert trace_check.unsupported_attributions([("story", text)], _sheet(
+            "The Zapotec city shows Olmec influence.")), text
+
+
 def test_no_fact_of_the_committed_sheets_is_noted_as_its_own_copy():
     """Every fact, said as copy, is supported by its own sheet."""
     for path in sorted((ROOT / "data" / "fact_sheets").glob("*.json")):
@@ -270,6 +322,19 @@ def test_a_sentence_replaced_by_another_fact_does_not_keep_the_old_facts_id(monk
     fixed = script_engine.ScriptEngine()._revise_surgically(previous, "x", {"facts": []})
     assert other in fixed.narration_script
     assert [r.sentence for r in fixed.sentence_trace] == [HOOK, MID, END]
+
+
+@pytest.mark.parametrize("old, new, same", [
+    ("Builders started work around 780.", "In 780, raiders burned the upper town.", False),        # a shared year
+    ("Builders started work around 780.", "In 780, raiders killed the builders.", False),
+    ("The shaft is 55 metres deep.", "A wall 55 metres long guards the gate.", False),             # another thing
+    ("The shaft is 55 metres deep.", "The shaft drops about 180 feet.", True),                     # in the other unit
+    ("The shaft is 55 metres deep.", "The shaft is 90 metres deep.", False),                       # another figure
+    ("It could shelter thousands of people.", "Thousands of people could shelter inside.", True)])
+def test_a_shared_number_alone_carries_no_fact_id(old, new, same):
+    """Review R3: an empty row is honest, a wrong one is not."""
+    got = script_engine.trace_following(_rows((HOOK, []), (old, ["f2"])), f"{HOOK} {old}", f"{HOOK} {new}")
+    assert [(r.sentence, r.fact_ids) for r in got] == [(HOOK, [])] + ([(new, ["f2"])] if same else [])
 
 
 def test_the_trace_follows_a_removed_a_joined_and_an_added_sentence():

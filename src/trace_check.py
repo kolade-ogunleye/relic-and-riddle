@@ -19,6 +19,7 @@ The independent web-searching second check (fact_checker.second_opinion) still r
 
 import logging
 import re
+from itertools import product
 from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
@@ -485,7 +486,12 @@ _CONTACT = (r"influen\w*|inspir\w*|styl\w*|trad(?:e|ed|es|ing|ers?)|contacts?|ex
 _TOOK_AS_HOME = r"(?:had|made|kept|set|moved)\s+(?:\w+\s+){1,3}(?:capital|home|seat|base|residence)"
 # a word that opens a fact and is no people, however it is followed ("Today traders ...", "Later settlers ...")
 _OPENERS = {"today", "later", "early", "earlier", "modern", "ancient", "local", "former", "skilled", "foreign", "many",
-            "some", "most", "other", "several", "few", "new", "old", "first", "all", "both", "no"}
+            "some", "most", "other", "several", "few", "new", "old", "first", "all", "both", "no", "prehistoric",
+            "medieval", "neolithic", "paleolithic", "indigenous", "native", "nomadic", "enslaved", "royal", "imperial",
+            "northern", "southern", "eastern", "western", "expert", "master", "thousands", "hundreds", "generations"}
+# A heading run into its body ("CARVED FROM A MOUNTAIN Builders carved ...": a Story's kicker and lines), every word in
+# capitals: read apart from the sentence after it (review of rc89, R2).
+_CAPITALS_RUN = re.compile(r"^(?=\W*(?:\S+\s+)*?\S*[A-Z][A-Z])(?:[^a-z\s]+\s+)+(?=\S*[a-z])")
 
 
 def _says(text: str, stem: str, relation: str) -> bool:
@@ -567,7 +573,16 @@ def _agents(sentence: str, verbs: str, lived: bool) -> list[str]:
         if not _PLACE_BEFORE.search(sentence[:m.start()])]
     if lived:
         found += [m.group(1) for m in re.finditer(rf"\bhome\s+to\s+(?:the\s+)?({_NAME})", sentence)]
-    return found
+    return [name for name in map(_people, found) if name]
+
+
+def _people(name: str) -> str:
+    """`name` without the words that name no people: one in capitals (a heading's), and, before what is left, an
+    adjective or a group ("Ancient", "Builders": review of rc89, R2); "" when none is left."""
+    words = [w for w in name.split() if len(w) == 1 or not w.isupper()]
+    while words and (words[0].lower() in _OPENERS | _LEADING or re.fullmatch(_GROUPS, words[0], re.IGNORECASE)):
+        words = words[1:]
+    return " ".join(words)
 
 
 def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> list[dict[str, str]]:
@@ -583,10 +598,11 @@ def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]
         for sentence in sentences(text):
             if _asking(sentence) or _READING_HEDGE.search(sentence) or _TIMELINE.search(sentence):
                 continue
-            plain = _fold(_HEADING.sub("", sentence.strip()))   # past a heading ("CARVED IN TUFF: ...")
             missing = ""
-            for relation, verbs in _RELATIONS.items():
-                for name in _agents(plain, verbs, relation == "lived there"):
+            # past a heading ("CARVED IN TUFF: ...", "CARVED FROM TUFF Builders ..."), each clause after a colon alone
+            clauses = [_CAPITALS_RUN.sub("", c) for c in re.split(r":\s+", _fold(_HEADING.sub("", sentence.strip())))]
+            for plain, relation in product(clauses, _RELATIONS):
+                for name in _agents(plain, _RELATIONS[relation], relation == "lived there"):
                     stems = _name_stems(name)
                     known = bool(stems) and _named(facts, stems[0])
                     if not stems or (not known and re.match(rf"\W*(?:the\s+)?{re.escape(name)}", plain, re.I)):

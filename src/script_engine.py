@@ -898,12 +898,26 @@ def _split_sentences(text: str) -> List[str]:
     return [x for x in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if x.strip()]
 
 
+# words that go with a figure, and so are shared by any two sentences that give one
+_FIGURE_WORDS = {"between", "roughly", "around", "nearly", "almost", "approximately", "least", "during", "year",
+                 "century", "centurie", "metre", "meter", "feet", "foot", "mile", "kilometre", "kilometer"}
+
+
 def _same_claim(old: str, new: str) -> bool:
-    """Whether an edited sentence still says what `old` said: a figure of it, or half of its own longer words."""
-    if set(fact_sheet.numbers_in(old)) & set(fact_sheet.numbers_in(new)):
+    """Whether an edited sentence still says what `old` said: half of its own longer words, or some of them with a
+    figure they share, a measure in either unit or two numbers (a span). One shared number, a year above all, says
+    nothing (review of rc89, R3), nor do shared words beside another figure: in doubt the sentence has no row."""
+    def told(text: str) -> tuple[set[str], set[float]]:
+        words = {w[:5] for w in trace_check._content_words(text) if w not in _FIGURE_WORDS}
+        return words, set(fact_sheet.numbers_in(text))
+    (was, old_numbers), (now, new_numbers) = told(old), told(new)
+    shared = was & now
+    measured = any(a.unit == b.unit and a.ends == b.ends or unit_trace.faithful(a, b) or unit_trace.faithful(b, a)
+                   for a in unit_trace.measures(new) for b in unit_trace.measures(old))
+    if shared and (measured or len(old_numbers & new_numbers) > 1):
         return True
-    words = trace_check._content_words(new)
-    return bool(words) and 2 * len(words & trace_check._content_words(old)) >= len(words)
+    return len(shared) > 1 and 2 * len(shared) >= len(now) and (
+        not (old_numbers and new_numbers) or bool(old_numbers & new_numbers))
 
 
 def trace_following(rows: list[Any] | None, before: str, after: str) -> list[SentenceTrace] | None:

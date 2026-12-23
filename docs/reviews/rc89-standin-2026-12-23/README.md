@@ -103,8 +103,14 @@ Across all 239 photos of the sample's 16 sets, only 04 and 17 change class.
     them too;
   - the two space views are no detail (fail before); seven close-ups and things in a space stay details (pass
     before).
-- Counts: see the hand-back (62 files: the new file, every test file that names scene_planner, test_qf91_docs.py and
-  test_ui01f_repost.py; -n 2, --dist loadfile; local time zone and TZ=UTC0).
+- Changed test: `tests/test_rc88_reel_context_shots.py::test_the_message_says_only_details_were_left_when_that_is_why`.
+  Its fixture is production's set, with the wide shot of the room's corner (17) and the view of its corner (04) as
+  details. They are now inside views, so the plan it builds left one unused and beat 4's own pick was one: a stand-in
+  was taken where the test wants only details left. The plan now shows both, away from beats 4 and 7
+  (indices 0, 8, 9, 2, 10, 1, 3, 13); the test's claim (ten details left, the message says so) is unchanged.
+- Counts, -n 2 --dist loadfile, 62 files (the new file, every test file that names scene_planner, test_qf91_docs.py,
+  test_ui01f_repost.py), at 1baa3e0b: local 1420 passed, 4 skipped, 1 failed; TZ=UTC0 the same. The one failure is the
+  test above, changed in the next commit; the two touched rc88/rc89 files re-run after it: see the hand-back.
 
 ## Deviations and open risks
 

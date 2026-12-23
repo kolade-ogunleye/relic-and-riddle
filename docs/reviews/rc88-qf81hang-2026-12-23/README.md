@@ -17,7 +17,7 @@ Two halves, both needed for the runaway:
    scheduled-posting ticker (`start_post_ticker`: `while True: time.sleep(60)`) and the review sweep
    (`sweep_reviews`: `while True: time.sleep(120)`) had no end, and the account rechecks
    (`start_account_rechecks(db)`) waited on a stop event nobody set. When `main()` returned, all three kept running.
-   In production the process exits with the loop, so they died with it; in the test suite every test that runs
+   Production never starts these loops (it runs `main.py daemon`; `main.py bot` is the development bot), and there the process exits with the loop, so they died with it; in the test suite every test that runs
    `main(["bot"])` (test_daemon_wiring, test_b1209_l3_batch_slot, test_rc_regenqueue, test_tg_g6_2026_12_05) could leave one
    sweep and one rechecks thread in its worker for the rest of the session.
 2. **A test's stand-in for `time.sleep` replaced the process's one `time.sleep` (tests).** The carousel test's
@@ -120,7 +120,8 @@ Tests (this branch):
   (about 82% of the collection) when all four workers of this run and of the UTC run below went down at the same
   moment (`node down: Not properly terminated`, then `OSError: [Errno 22]` as xdist tried to restart them). An earlier
   pair of the same runs went down the same way, both at once, at about 46%. Both times the machine was at 100% CPU
-  with other lanes; the first time, a one-process run of mine beside them survived. Cause outside these runs, not established.
+  with other lanes; the first time, a one-process run of mine beside them survived. Most likely cause: the time limit of the script
+  that ran them (review: the same limit on a two-worker dummy suite gives the same output); the logs hold no exit line.
 - The same under `TZ=UTC0`: not completed. 4,968 passed and 0 failed (about 81%) when its workers went down with the
   local run's. The earlier UTC attempt showed one `F` at 46%, 24 tests before its first worker went down; the session
   ended before its summary, so the test is not named (see open risks).

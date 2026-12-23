@@ -1,0 +1,141 @@
+# rc89 ops lane: the Short on Posting, Wikimedia hold gaps, a false CI failure, the pins, a notice that came back
+
+Builder's evidence, 2026-12-23. Not a review: an independent review follows. Base `v1.0.0-rc88` (2e1bebbd). No
+network, no paid call, no bot or production action. The production sample holds no publication payloads, settings or
+notifications, so items 1, 4 and 7 are proved on rows shaped as the code of rc87/rc88 writes them, not on
+production's own rows.
+
+## 1. The YouTube Short on Posting
+
+**Root cause.** Posting lists `scheduled_posts` rows. A Short has none: it is uploaded inside its Reel's
+`publish_run` and leaves only `publications` rows (channel `youtube-shorts`), which the list never read. The card read
+them, but for a failure it said a fixed sentence, without the reason or the retry time rc88 stores.
+
+**Change** (`src/posting_view.py`). `short_state` gives one answer for the list and for the card of a Reel not yet
+posted; `_short_open_line` words a sent, unsettled Short on the card.
+
+| Rows | List |
+| --- | --- |
+| published | ✅ posted (its link is with the Reel's on the card; one without says no link was kept) |
+| a row before a POST whose sender lives; a retry whose action renews its lease; a posted Reel whose booking is still open | 📤 sending now |
+| failed, `retry_after` ahead | ❌ failed: YouTube's daily upload limit; retry after 15:00 ABT on 23 Dec |
+| failed, `retry_after` passed | ❌ failed: YouTube's daily upload limit, which has reset since |
+| failed, another reason | ❌ Upload-Post says it failed: (its reason, 80 characters at most, cut at a word) |
+| unknown | ❓ not found yet: check YouTube |
+| none, Reel booked | 🗓 goes with the Reel |
+| none, Reel failed or unknown | • not sent: it goes with the Reel |
+| none, Reel posted | ⚠️ not posted |
+| none, Reel cancelled, Shorts off or a documentary | no line |
+
+Rows from before rc88 have no `said` or `retry_after`, and their `error` holds Upload-Post's whole answer, the
+account's e-mail address included. Only the daily limit's code is read from such an answer; none of it is shown.
+
+The Short is **not** counted in "still to post". That line counts bookings, and the Short goes with a Reel that is
+counted already.
+
+Before and after, the same database (an episode whose Short failed twice for the daily limit):
+
+    4. Episode A                               4. Episode A
+       🎬 Reel ✅ posted                           🎬 Reel ✅ posted
+       📱 Stories ✅ posted                        ▶️ YouTube Short ❌ failed: YouTube's daily upload limit; retry
+       🖼 Carousel ✅ posted                          after 15:00 ABT on 23 Dec
+                                                   📱 Stories ✅ posted
+                                                   🖼 Carousel ✅ posted
+
+A page of five episodes with the longest reasons stays under Telegram's 4,096 characters (test).
+
+## 2. A sending card at the tap
+
+**Root cause.** The bot drew nothing until the handler returned, and the handler checks the confirmation, asks
+Upload-Post (up to 30 s), sends and waits for the outcome (up to 15 min).
+
+**Change** (`src/telegram_bot.py`). For the two actions that upload a Short with a confirmation (`shnot`, and
+`ytshort`, the same class) the card is replaced first: "Sending the YouTube Short", with ← and 🏠 only. If it cannot
+be drawn, the buttons are stripped and the action still runs, once. The one-use confirmation, the lease and the
+re-post rule are untouched: a second tap already on its way answers "Nothing was sent".
+
+## 3. Wikimedia requests that went past the hold
+
+**Root cause.** The shared hold lives in `commons._get`. Three callers used `requests` directly:
+
+- `image_gen._download_reference` (named in the brief);
+- `footage.download` (named in the brief);
+- `free_evidence.page_text`, found in the inventory. Its skip list leaves out Wikipedia and Wikimedia links, but not
+  Wikisource, Wikidata or Wikivoyage, nor a redirect into any of them.
+
+**Change.** `commons.get`: a Wikimedia host goes through `_get`, any other host through `requests.get` as before.
+It decides per redirect hop. A museum's 429 is left to its caller and holds nothing of Wikimedia's.
+
+## 4. The longest hold
+
+**Cap: 3,600 s** (`commons.RATE_LIMIT_HOLD_MAX`), from 600 s up. Wikimedia's own waits are minutes to an hour, so an
+honest header is still obeyed whole. A host that is still limiting answers 429 again and is held again, so an over-long
+wait costs it at most one request an hour. A hold met in the night's search ends before the 07:00 run. A longer
+header is logged.
+
+- The cap applies in the process, in the shared setting, and to the line the fetch script prints.
+- archive.org's in-process hold took any header too and uses the same function.
+- An over-long value already stored ends one hour after it was **written** (the setting's `updated_at`). Counted
+  from the reading, it would move at every read and never end. `main.main` rewrites it at a start; readers cap it
+  regardless.
+
+## 5. The false CI failure
+
+**Root cause.** The child wrote the status file in place; the parent polled for its existence, and read an empty file
+as exit 1. **Change** (`.github/windows-ci/as_basic_user.py`): written as `status.part`, then `os.replace`; an empty
+or unreadable file is "not yet", bounded by the existing timeout.
+
+Measured, one writer beside one reader for 20 s: in place 1,010 empty of 7,301 reads; atomic 0 of 3,311.
+
+## 6. Installed packages against the pins
+
+`scripts/check_installed.py`, offline, environment markers respected. By hand it exits 1 on a difference and names the
+command. In `scripts/release_check.py` it **reports and never fails**, on production too: what is installed is the
+host's state, and a release that changes no requirement installs none, so failing would refuse every tag, the one
+that repairs it included. A difference that breaks something fails the native, imports or tests step by name.
+
+## 7. The dismissed notice that came back
+
+**Root cause.** `main.warn_shipped_changes` posted under the key `shipped-changed` whenever the files differed, and
+`notifications.post` opens a new item when the key's last one is closed. Nothing recorded what was dismissed.
+
+**Where it runs.** At the start of every run (`run_cycle`: daily, manual, batch, regeneration), in the run's process.
+Not at an install, nor at the daemon's start.
+
+**Change** (`src/host_state.py`, `main.py`). The setting `shipped-changes-said` keeps each file the notice named with
+the digest of the version shipped then, and what a Dismiss of it dismissed. The next notice names only files not
+dismissed at the version shipped now. Undo or Restore takes the dismissal back. A notice that resolved itself is no
+dismissal.
+
+- A file that leaves the set and returns unchanged stays dismissed.
+- A notice dismissed before this release has no record, so it is said **once more** after the install.
+
+## Which process each change affects
+
+`main.py daemon` (production) and `main.py bot` (development) both draw 1 and 2. Items 3, 4 and 7 act in the daemon, the
+runs and the fetch script. Item 5 is CI only. Item 6 is the release check and by hand.
+
+## Tests
+
+New: `tests/test_rc89_short_on_posting.py`, `test_rc89_wikimedia_hold.py`, `test_rc89_ci_status_and_pins.py`,
+`test_rc89_shipped_dismissal.py`: 73 tests. On a clean copy of 2e1bebbd, 67 of them
+fail and 6 pass; some of the 67 fail because the function they call does not exist there.
+
+| Run (`-n 3` or fewer, finished) | Files | Result |
+| --- | --- | --- |
+| Touched files and closest importers, local zone | 60 | 2,020 passed, 0 failed |
+| The same, TZ=UTC0 | 60 | 2,015 passed, 3 failed, 2 errors; all pass on a re-run (below) |
+| Further importers, local zone | 73 | 3,053 passed, 2 skipped, 0 failed |
+
+The UTC0 failures: two test stand-ins that differed from the live objects, corrected
+(`test_contact_only_where_required.py`, `test_tg_g11_status_receipts.py`: 64 passed under UTC0), and one test of
+`test_ui01f_repost.py` whose thread outlived its 10 s join on the loaded machine, with the two errors it caused in the next tests (the file alone: 50 passed under UTC0).
+
+**Not run:** 232 of the 358 test files that import a changed module, nearly all through `main` or `telegram_bot`
+only; and the 73 further files under UTC0. The machine was shared and the time box ended. CI's full suite covers them.
+
+## Deviations
+
+- `SHORT_SAID_FAILED` is gone (superseded); `test_posting_panel.py` checks the new words.
+- `footage` no longer imports `requests`; `test_footage.py` patches `requests` itself.
+- `ytshort`, `free_evidence.page_text` and archive.org's hold were not named in the brief: the same classes.

@@ -14,7 +14,7 @@ import pytest
 from tests.test_rc_llmfail_2026_12_07 import _coordinator
 
 import main
-from src import asset_pipeline, commons, config, fact_sheet, free_llm, notifications, topic_engine
+from src import asset_pipeline, commons, config, control, fact_sheet, free_llm, notifications, topic_engine
 from src.local_time import until_words
 
 A, B = "01_topic", "02_topic"
@@ -90,7 +90,7 @@ def test_a_429_met_by_the_research_keeps_the_topic_and_moves_on(held, db):
     assert held.asked == [A] and held.made == [B] and result["topic_id"] == B
     assert _status(db, A) == "queued" and held.items() == {}
     run = next(r for r in db.list_recent_runs(limit=9) if r["topic_id"] == A)
-    assert run["status"] == "failed" and run["error"].startswith("Waits: its facts must be researched")
+    assert run["status"] == control.WAITED and run["error"].startswith("Waits: its facts must be researched")
 
 
 @pytest.mark.parametrize("running", [True, False])   # the hold runs already, or the first topic's research meets it
@@ -127,25 +127,172 @@ def test_a_hold_that_ends_while_the_run_is_made_changes_nothing_for_it_and_the_n
     assert held.coord.run_cycle(None, dry_run=True)["topic_id"] == A and held.asked == [A]
 
 
-@pytest.mark.parametrize("words, extra", [("This topic waits", {"named": True}),
-                                          ("The new version waits", {"_regenerations": 1})])
 @pytest.mark.parametrize("running", [True, False])
-def test_a_topic_someone_named_waits_in_its_own_words_and_no_other_is_made(held, db, words, extra, running):
+def test_a_topic_someone_named_waits_in_its_own_words_and_no_other_is_made(held, db, running):
     if running:
         held.hold(24)
-    result = held.coord.run_cycle(A, dry_run=True, **extra)
+    result = held.coord.run_cycle(A, dry_run=True, named=True)
     assert result["status"] == "waiting_research" and held.made == [] and _status(db, A) == "queued"
     ((_, said),) = held.items().items()
-    assert said.startswith(words) and f"until {until_words(held.until)}" in said
+    assert said.startswith("This topic waits") and f"until {until_words(held.until)}" in said
 
 
-def test_a_resumed_run_waits_too(held, db, tmp_path):
+def _item(db, key):
+    return next(i for i in notifications.open_items(db) if i["dedupe_key"] == key)
+
+
+def test_a_resumed_run_waits_with_its_re_render_and_is_left_as_it_was(held, db, tmp_path):
     db.create_run("run_old", A)
-    db.update_run("run_old", "failed")
+    db.update_run("run_old", "failed", error="RuntimeError: the voice stopped")
+    notifications.note_outage(db, "run_old", "Gemini was unavailable")
+    db.record_topic_status(A, "failed")
     (tmp_path / "run_old").mkdir()
     held.hold(24)
     assert held.coord.resume_run("run_old", dry_run=True)["status"] == "waiting_research"
-    assert _status(db, A) == "queued" and list(held.items()) == [main.RESEARCH_WAIT]
+    run = db.get_run("run_old")
+    assert (run["status"], run["error"], _status(db, A)) == ("failed", "RuntimeError: the voice stopped", "failed")
+    assert notifications.outage_of(db, "run_old") == "Gemini was unavailable"
+    item = _item(db, main.RESEARCH_WAIT + ":run_old")
+    assert item["title"].startswith("The Re-render waits")
+    assert item["actions"][0] == {"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key('run_old')}"}
+
+
+# --- R6: a run that waited is no failure, on every reader of runs.status ----------------------------------------------
+
+@pytest.fixture
+def waited(held, db):
+    """A's research met the 429 and nothing else could be made: one run row, made by the real path with the real
+    findings collector."""
+    held.saved.clear()
+    held.coord._collect_findings = main.PipelineCoordinator._collect_findings.__get__(held.coord)
+    held.coord.run_cycle(None, dry_run=True)
+    return next(r for r in db.list_recent_runs(limit=5) if r["topic_id"] == A)
+
+
+def test_health_counts_it_as_waited(waited, db):
+    line = control.health_line(db)
+    assert "1 run(s) · 0 reached review · 0 failed · 1 waited for Wikimedia" in line and "not recorded" not in line
+
+
+def test_the_ledger_files_no_finding_and_the_digest_says_it_waited(waited, db):
+    from src import improve
+    improve.ensure_schema(db)
+    with db._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0] == 0
+        assert [r[0] for r in conn.execute("SELECT outcome FROM audit_runs")] == [control.WAITED]
+    digest = improve.digest_text(db)
+    assert "1 run waited for Wikimedia: no fault" in digest and "Runs stopped" not in digest
+
+
+def test_the_dashboard_status_and_history_say_it_waited(waited, db):
+    dashboard = control.dashboard_text_and_buttons(db)[0]
+    assert "Last run failed" not in dashboard and "Re-render" not in dashboard
+    status = control.make_command_handler(db, lambda: None, lambda: "")("cstat", "")
+    status = status[0] if isinstance(status, tuple) else status
+    assert "⏳ Waited for Wikimedia, not made" in status
+    text, _ = control.history_details(db, db.run_key(waited["run_id"]))
+    assert "It waited, it did not fail" in text and "Why it was blocked" not in text and "How it did" not in text
+
+
+def test_it_stands_in_for_no_other_run_of_its_topic(held, db, tmp_path):
+    from src import retention
+    db.create_run("run_first", A)
+    db.update_run("run_first", "regenerate", master_video_path=tmp_path / "m.mp4")
+    db.create_run("run_waited", A)
+    db.update_run("run_waited", control.WAITED)
+    assert db.newer_run("run_first") is None
+    assert [r["run_id"] for r in control.rerenderable_runs(db)] == ["run_first"]
+    assert list(retention.remake_reuses(db, tmp_path)) == ["run_first"]
+    assert "run_waited" not in retention.protected_runs(db)
+    db.record_topic_status(A, "in_production")
+    assert control.stale_topics(db) == {A: "regenerate"}
+    assert db.topic_in_play(B) and not [t for t in db.list_all_topics() if t["status"] == "failed"]
+
+
+# --- R7: a new version that waits keeps its reason, its count and its way back ----------------------------------------
+
+@pytest.fixture
+def sent_back(held, db, tmp_path, monkeypatch):
+    """A's run, sent back with Regenerate hours ago for a reason with a note; its topic marked in production."""
+    db.create_run("run_v1", A)
+    (tmp_path / "run_v1").mkdir()
+    db.update_run("run_v1", "regenerate", master_video_path=tmp_path / "run_v1" / "m.mp4",
+                  script_payload={"title": "First"})
+    db.record_topic_status(A, "in_production")
+    db.set_setting("decision_reason:run_v1", json.dumps({"reason": "facts", "text": "the date is wrong",
+                                                         "decision": "regenerate"}))
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'run_v1'",
+                     ((datetime.now(UTC) - timedelta(hours=3)).isoformat(),))
+    monkeypatch.setattr(held.coord.telegram_bot, "is_configured", lambda: False)
+    return "run_v1"
+
+
+@pytest.mark.parametrize("running", [True, False])   # refused at once, or stopped by its own research
+def test_a_new_version_waits_with_the_button_that_asks_for_it_again(held, db, sent_back, running):
+    from src import notice_conditions
+    if running:
+        held.hold(24)
+    assert held.coord.regenerate_from(sent_back, dry_run=True)["status"] == control.WAITED
+    key = f"{main.RESEARCH_WAIT}:{sent_back}"
+    item = _item(db, key)
+    assert item["title"] == "The new version waits for Wikimedia" and item["run_id"] == sent_back
+    assert item["actions"][0] == {"text": "🔁 Make the new version",
+                                  "callback_data": f"rerender:{db.run_key(sent_back)}"}
+    assert "reason and note you gave are kept" in item["body"]
+    # no version is used up, by the run sent back or by the try
+    assert all(control.regenerations_of(db, r["run_id"]) == 0 for r in db.list_recent_runs(limit=9))
+    # the item, Queue and the reconcile agree: it waits, and nothing else takes its topic
+    assert _status(db, A) == "in_production"
+    assert "its new version waits for Wikimedia" in control.stale_words(db, A, control.stale_topics(db)[A])
+    notice_conditions.sync(db)
+    assert [k for k in held.items() if sent_back in k] == [key]
+    assert main.release_unstarted_regenerations(db) == []
+    # tapped while the hold runs: refused, nothing changed
+    refusal = held.coord.rerender_refusal(sent_back)
+    assert refusal.startswith("It waits for Wikimedia until") and "Nothing was changed" in refusal
+
+
+def test_asked_again_after_the_hold_it_is_made_with_the_same_reason(held, db, sent_back):
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    held.ap._held_until, held.limited = None, False
+    from src.db import PipelineDatabase
+    PipelineDatabase().set_setting(held.ap.RATE_LIMIT_SETTING, "")
+    assert held.coord.rerender_refusal(sent_back) is None
+    assert held.coord.remake_args(sent_back) == ["--regenerate-from", sent_back, "--topic-id", A]
+    seen = []
+    produce = held.coord._produce_and_publish
+
+    def made(topic, run_id, *a, **k):
+        seen.append((dict(held.coord._operator_feedback), control.regenerations_of(db, run_id)))
+        return produce(topic, run_id, *a, **k)
+    held.coord._produce_and_publish = made
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    ((feedback, count),) = seen
+    assert (feedback["reason"], feedback["text"], feedback["from_run"], count) == (
+        "facts", "the date is wrong", sent_back, 1)
+    assert not [k for k in held.items() if k.startswith(main.RESEARCH_WAIT)]
+
+
+def test_the_queue_s_next_pick_leaves_a_waiting_version_to_its_button(held, db, sent_back, monkeypatch):
+    held.hold(24)
+    held.coord.regenerate_from(sent_back, dry_run=True)
+    monkeypatch.setattr(db, "ranked_topics", lambda *a, **k: [db.get_topic_by_id(A), db.get_topic_by_id(B)])
+    held.saved.add(A)
+    assert held.coord.run_cycle(None, dry_run=True)["topic_id"] == B
+    assert f"{main.RESEARCH_WAIT}:{sent_back}" in held.items()
+
+
+def test_make_a_new_version_of_a_blocked_booking_changes_nothing_during_a_hold(held, db, tmp_path):
+    db.create_run("run_b", A)
+    db.update_run("run_b", "scheduled", master_video_path=tmp_path / "m.mp4")
+    post = db.add_scheduled_post("run_b", "reel", datetime.now(UTC).isoformat(), [])
+    db.update_scheduled_post(post, "blocked", detail={"reasons": ["x"]})
+    held.hold(24)
+    assert held.coord.prepare_new_version("run_b").startswith("It waits for Wikimedia until")
+    assert db.get_run("run_b")["status"] == "scheduled"
+    assert [p["status"] for p in db.list_scheduled_posts(("blocked", "cancelled"), run_id="run_b")] == ["blocked"]
 
 
 def test_after_a_fact_starved_topic_the_next_is_one_that_needs_no_research(held, db, monkeypatch):
@@ -248,15 +395,24 @@ def test_a_beat_s_museums_are_asked_while_commons_is_held(tmp_path, monkeypatch)
 
 # --- R4: a Short's send is never tapped again on the restart notice's word --------------------------------------------
 
-@pytest.mark.parametrize("taps, owed, words, count", [
-    (["shnot"], 1, None, 0), (["ytshort", "rerender"], 1, "Re-render", 1),
-    (["shnot"], 0, "use 🔎 Check YouTube Short first", 1), (["rerender"], 0, "tap again if it did not happen", 1)])
-def test_the_restart_notice_never_says_to_tap_a_short_again(held, db, monkeypatch, taps, owed, words, count):
+@pytest.mark.parametrize("taps, begun, words, count", [
+    (["shnot"], ["0"], None, 0), (["ytshort", "rerender"], ["0"], "Re-render", 1),
+    (["shnot"], [], "use 🔎 Check YouTube Short first", 1), (["rerender"], [], "tap again if it did not happen", 1),
+    # one send had begun (it has its own item), another Short's tap was cut off before its send began: that is said
+    (["shnot", "shnot"], ["0"], "use 🔎 Check YouTube Short first", 1),
+    (["shnot"], ["77"], "use 🔎 Check YouTube Short first", 1)])   # owed by a tap of another run, settled elsewhere
+def test_the_restart_notice_never_says_to_tap_a_short_again(held, db, monkeypatch, taps, begun, words, count):
     from src import posting_view, telegram_state
-    for n in range(owed):
-        posting_view.short_owed(db, "run_x", str(n), True)
-    monkeypatch.setattr(telegram_state, "interrupted", lambda *a: list(taps))
-    held.coord.telegram_bot._say_interrupted_taps()
+    bot = held.coord.telegram_bot
+    telegram_state.initialize(db)
+    bot_id = bot.bot_token.split(":")[0]
+    for n, tap in enumerate(taps):   # admitted by a process that is gone
+        assert telegram_state.admit(db, bot_id, n, tap)
+    with db._conn() as conn:
+        conn.execute("UPDATE telegram_transport SET value = json_set(value, '$.pid', 999999) WHERE namespace = 'inbox'")
+    for send in begun:
+        posting_view.short_owed(db, "run_x", send, True)
+    bot._say_interrupted_taps()
     said = held.items().get("taps-interrupted")
     if words is None:
         assert said is None

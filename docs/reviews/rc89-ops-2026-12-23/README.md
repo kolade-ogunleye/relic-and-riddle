@@ -193,6 +193,30 @@ the file passes. Left for CI: 12 render-heavy files that import `fact_sheet` or 
 `run_cycle` (design cards, card fields, picture checks and coverage, captions, geo data), and the other importers of
 `main`. Not run: a real hold on a host, or a real daemon run.
 
+## Fix round 3 (after the re-review of 4a6b6c20)
+
+- **R6, a run that waited is no failure.** Its row's status is `waiting_research` (`control.WAITED`), outside `STOPPED`, and its
+  findings are collected without an error. Every reader of `runs.status` was read; those that changed:
+  - Health line and weekly digest count it apart ("waited for Wikimedia"); the ledger files nothing for it.
+  - Status shows ⏳ and the words; the dashboard no "Last run failed"; a run's page says it waited and did not fail.
+  - `newer_run`, `rerenderable_runs`, `stale_topics` and `retention.remake_reuses` pass over it: it made nothing, so it never
+    stands in for an earlier run of its topic (whose Re-render was refused, and its clips freed, otherwise).
+  - Review history lists no run that stopped before a video, so it lists none of these either.
+  - **Rollback:** rc88's own code was run on a database with such rows (health, dashboard, Status, Queue, History, a run's
+    page, digest, retention, the panel's conditions, putting the topic back): nothing breaks and the topic is not blocked. Its
+    screens show the raw word, and it keeps such a run's folder.
+- **R7, a new version that waits.** The item is the sent-back run's own and carries 🔁 Make the new version, the same
+  Make again as everywhere: the reason and note stay recorded for that run, and are read again when it starts.
+  - The try counts no new version. The topic keeps its place as that version's: Queue says it waits for Wikimedia, the
+    10-minute reconcile does not release it, the panel does not also say "Regenerate did not start", and the queue's next
+    pick does not make it without the reason.
+  - Tapped while the hold runs, it answers with the time and changes nothing. So does Make a new version of a blocked
+    booking, before its bookings are touched.
+  - A Re-render that waits has its own button, and leaves its run, its topic and its outage record as they were.
+- **R4 nit** The restart notice leaves out only the very tap whose send had begun, matched by its Telegram update.
+
+ROUND3
+
 ## Deviations
 
 - `SHORT_SAID_FAILED` is gone (superseded); `test_posting_panel.py` checks the new words.

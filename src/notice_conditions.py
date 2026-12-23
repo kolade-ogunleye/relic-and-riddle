@@ -233,6 +233,8 @@ def _late(db) -> list[dict[str, Any]]:
     for late in control.rerenderable_runs(db) if not active else []:
         if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
             continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
+        if control.version_wait(db, late["run_id"]):
+            continue   # rc89: the item that it waits for Wikimedia has the same button
         if control.regeneration_starting(db, late):
             continue   # rc84 item 6: its new version is still starting, so nothing "did not start" yet
         what = {"rejected": "Rejected, can be made again", "regenerate": "Regenerate did not start",

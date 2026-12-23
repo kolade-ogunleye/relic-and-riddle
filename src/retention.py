@@ -45,7 +45,8 @@ log = logging.getLogger(__name__)
 # Ended (production 2026-12-18: only the first three were freed, and 33 runs ended unposted kept 2.8 GB of
 # intermediates on a drive with 7 GB free). A timed-out review can still be sent again and approved: it keeps its
 # scene clips (POSTABLE_KEEPS).
-FREEABLE_STATUSES = ("published", "rejected", "archived", "regenerate", "timeout", "failed", "timed_out", "cancelled")
+FREEABLE_STATUSES = ("published", "rejected", "archived", "regenerate", "timeout", "failed", "timed_out", "cancelled",
+                     "waiting_research")
 # What making a run again reuses from its folder, kept until a later run of its topic has ended (after that a Make
 # again of the older run is still allowed and buys its clips again: an accepted cost): a failed run's
 # Re-render resumes in place from its checkpoints and clips (once its script passed the fact check:
@@ -53,7 +54,8 @@ FREEABLE_STATUSES = ("published", "rejected", "archived", "regenerate", "timeout
 # (main.PipelineCoordinator._previous_motion_dirs; voice, bed and script are kept files).
 REMAKE_REUSES = {"failed": ("motion", "parallax", "stage_cache"), "timed_out": ("motion", "parallax", "stage_cache"),
                  "rejected": ("motion",), "regenerate": ("motion",)}
-BEING_MADE = ("producing", "pending", "started")   # a later run still being made has not replaced this one yet
+# a later run still being made has not replaced this one yet, and one that waited for Wikimedia made nothing (rc89)
+BEING_MADE = ("producing", "pending", "started", "waiting_research")
 # The scene clips (and their .lineage.json records, kept beside them) the AI label traces through the master's
 # .composition.json (ai_label.assess_video): a missing clip is "unknown", which turns the AI label on. Kept for a run
 # that can still be approved or posted: a timed-out review (Resend reopens it; `review approve` accepts it) and a Reel

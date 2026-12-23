@@ -628,11 +628,13 @@ class PipelineDatabase:
 
     def newer_run(self, run_id: str) -> str | None:
         """The newest run of the same topic started after `run_id`, or None (RC-LLMFAIL M3: an older run of a topic
-        made again since is never resumed, so the topic is never made twice)."""
+        made again since is never resumed, so the topic is never made twice). A run that waited for Wikimedia made
+        nothing, so it does not count (rc89)."""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.rowid > o.rowid "
-                "WHERE o.run_id = ? ORDER BY n.rowid DESC LIMIT 1", (run_id,)).fetchone()
+                "AND n.status <> 'waiting_research' WHERE o.run_id = ? ORDER BY n.rowid DESC LIMIT 1",
+                (run_id,)).fetchone()
         return row["run_id"] if row else None
 
     def bump_topic(self, topic_id: str) -> bool:

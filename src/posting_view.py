@@ -1620,10 +1620,11 @@ def short_owed(db, run_id: str, send: str, owed: bool) -> None:
         conn.execute("DELETE FROM settings WHERE key = ?", (f"{SHORT_CARD_PREFIX}{run_id}|{send}",))
 
 
-def short_sends_owed(db) -> int:
-    """How many sends of a Short the bot owes the answer of (short_owed)."""
+def short_sends_owed(db) -> set[str]:
+    """The sends of a Short whose answer the bot owes (short_owed's `send`)."""
     with db._conn() as conn:
-        return conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE ?", (SHORT_CARD_PREFIX + "%",)).fetchone()[0]
+        return {key.rpartition("|")[2] for (key,) in conn.execute(
+            "SELECT key FROM settings WHERE key LIKE ?", (SHORT_CARD_PREFIX + "%",)).fetchall()}
 
 
 def short_cut_off(db) -> list[str]:

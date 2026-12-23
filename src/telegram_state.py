@@ -129,11 +129,12 @@ def settle(db, bot_id, update_id, state):
                          (json.dumps({**record, "state": state}), key))
 
 
-def interrupted(db, bot_id) -> list[str]:
+def interrupted(db, bot_id, answered=()) -> list[str]:
     """Updates an earlier process admitted and never settled: each is marked "interrupted" (never replayed) and its
     button's name returned, so the restart can say so once. Decided by whether the process that took it is still
     running (its pid and creation identity), so a restart seconds after a crash reports that crash's taps, never a
-    later restart's (QF-178 review F1); a process still running (a standalone waiter) keeps its taps."""
+    later restart's (QF-178 review F1); a process still running (a standalone waiter) keeps its taps.
+    `answered`: updates that have an item of their own; they are settled here and not returned."""
     from .process_state import identity
     found = []
     with db._conn() as conn:
@@ -157,7 +158,8 @@ def interrupted(db, bot_id) -> list[str]:
             if ended:
                 conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
                              (json.dumps({**record, "state": "interrupted"}), key))
-                found.append(str(record.get("label") or ""))
+                if key.partition(":")[2] not in answered:
+                    found.append(str(record.get("label") or ""))
     return found
 
 

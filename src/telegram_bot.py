@@ -7145,9 +7145,10 @@ class TelegramApprovalBot:
         """Taps an earlier process admitted and never finished (it stopped or crashed meanwhile): never replayed
         (admission is at most once), recorded as interrupted, and said once as a Needs-you item, so a restart
         leaves no admitted tap silently pending (QF-178)."""
+        from .posting_view import short_sends_owed
         from .telegram_state import interrupted
-        try:
-            taps = interrupted(self.db, self.bot_token.split(":")[0])
+        try:   # rc89: a Short's send that had begun has its own item (_say_cut_off_shorts): that tap, no other
+            taps = interrupted(self.db, self.bot_token.split(":")[0], short_sends_owed(self.db))
         except Exception as e:  # noqa: BLE001 - the next process start looks again
             log.warning("Could not check for taps left unfinished: %s", _MASKER.mask(str(e)))
             return
@@ -7155,13 +7156,11 @@ class TelegramApprovalBot:
             return
         from . import notifications as notes
         from .control import AUDIT_NAMES
-        from .posting_view import SHORT_CHECK, short_sends_owed
-        # rc89: a Short's send is never tapped again on this notice's word (the re-post rule of 2026-12-19): one that
-        # had begun has its own item (_say_cut_off_shorts); one with no record of it is looked up first
-        shorts = max(0, sum(t in SENDS_SHORT for t in taps) - short_sends_owed(self.db))
+        from .posting_view import SHORT_CHECK
+        # rc89: a Short's send is never tapped again on this notice's word (the re-post rule of 2026-12-19): one cut
+        # off before its send began is looked up first
+        shorts = sum(t in SENDS_SHORT for t in taps)
         others = [t for t in taps if t not in SENDS_SHORT]
-        if not others and not shorts:
-            return
         names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in others} - {""}))
         notes.say(self.notify, f"⚠️ <b>{len(others) + shorts} tap(s) cut off by the restart</b>\n\n"
                   + (f"Their buttons: {html.escape(names)}. " if names else "")
@@ -7171,18 +7170,20 @@ class TelegramApprovalBot:
                      f"episode on Posting and use {SHORT_CHECK} first where it is offered." if shorts else ""),
                   group="needs", key="taps-interrupted", replace=True)
 
-    def _short_sending(self, cq: dict[str, Any], target: str, msg_id: int, is_media: bool) -> dict[str, Any]:
+    def _short_sending(self, cq: dict[str, Any], target: str, msg_id: int, is_media: bool,
+                       update_id: int | None) -> dict[str, Any]:
         """A Short's send begins (rc89): the panel its sending card is drawn in and that panel's revision, so its answer
         is drawn there only while nothing else was opened in it, and a record that the answer is owed."""
         from .posting_view import short_owed
         run_id = self.db.resolve_run(target.partition(":")[0])
         stored = self.db.get_setting("telegram_dashboard_id") if config.TELEGRAM_CLEAN_CHAT else None
         panel = self._current_panel(int(stored) if stored and stored.isdigit() else msg_id)
+        send = str(update_id if update_id is not None else cq.get("id"))   # its update: _say_interrupted_taps
         try:
-            short_owed(self.db, run_id, str(cq.get("id")), True)
+            short_owed(self.db, run_id, send, True)
         except Exception as e:  # noqa: BLE001 - only a restart's word of it is lost
             log.warning("The Short's send of %s was not noted: %s", run_id, e)
-        return {"run": run_id, "send": str(cq.get("id")), "panel": (panel, self._is_media(panel, is_media),
+        return {"run": run_id, "send": send, "panel": (panel, self._is_media(panel, is_media),
                           cq.get("_revision", self._panel_revisions.get(panel, 0)))}
 
     def _short_answered(self, sending: dict[str, Any], text: str, buttons: list) -> None:
@@ -7867,7 +7868,7 @@ class TelegramApprovalBot:
                     # rc89: said at once, with the button gone; the send and its answer can take minutes
                     from .posting_view import short_sending_screen
                     from .telegram_ui import nav
-                    sending = self._short_sending(cq, target, msg_id, is_media)
+                    sending = self._short_sending(cq, target, msg_id, is_media, update.get("update_id"))
                     try:
                         said = self.show_navigation_panel(msg_id, short_sending_screen(self.db, target),
                                                           is_media=is_media,

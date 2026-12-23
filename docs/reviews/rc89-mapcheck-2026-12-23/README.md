@@ -92,8 +92,18 @@ Proposed, not built: let Recheck release gate judge a stored `caption_collision`
 audited one. The cut's times are in the composition record, the clip and its record are in the run folder; it reads four
 frames (seconds), changes no other finding, and keeps the finding whenever anything is missing.
 
+## Tests
+
+- Finished: 23 files (every test file of the audit, the repair loop, the release gate, the orchestrator and the docs index,
+  with this lane's 50 tests): 389 passed, 1 skipped, in local time and again under TZ=UTC0.
+- **Not finished: the rest.** 370 test files import a changed module (`main`, `graphics`, `video_qa`, `graphic_repair`).
+  With four lanes on the machine they did not fit the time box. Three partial runs were stopped with no failure shown
+  (about 255 of 260, 221 of 227, and 55 tests of the graphics' record functions); they do not count as passed. The full
+  suite must run before integration.
+
 ## Deviations and open risks
 
+- The gate "every test file that imports a changed module" is not met (above).
 - Marks and panels are judged from the record only; a pin is not recognised from pixels. Clips drawn before this branch
   have no mark or panel boxes. The audit runs on clips just drawn, so this matters only for old clips reused by a resume.
 - Photo labels (callouts) record no box for their dots: `callouts.clear_of_captions` already keeps them out of the caption

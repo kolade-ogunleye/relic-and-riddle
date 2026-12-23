@@ -237,7 +237,7 @@ def test_verified_hook_reaches_the_native_master_with_all_voice_and_caption_word
     source.write_text(json.dumps(sheet), encoding="utf-8")
     photo = _photo(tmp_path / "generated-photo.jpg", "dark")
     words = [{"word": word, "start": i * .65, "dur": .6}
-             for i, word in enumerate(["It", "spans", "40", "km", "across."])]  # rc88: the opening says the hook claim
+             for i, word in enumerate(["We", "approach", "the", "ring", "quietly."])]
     original = copy.deepcopy(words)
     encoder = lambda: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]
     monkeypatch.setattr(encoding, "delivery_video_encoder", encoder)

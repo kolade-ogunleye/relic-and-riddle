@@ -237,26 +237,6 @@ def require_chapters(scenes, chapters) -> None:
         raise ValueError(f"Documentary chapter cards incomplete: {shown}; expected {expected}")
 
 
-def opening_says(claim: str, words: list[dict]) -> bool:
-    """Whether the narration's opening sentence (its timed words up to the first sentence end) says `claim`: every
-    distinctive word and every figure of it, as whole words (graphic_match's tokens). The hook frame shows its claim
-    before the voice begins, so only a claim the first sentence then says may lead it (rc88, video.text_mismatch: a
-    Reel opened on a 'the complex aligns' claim over its 'Rising across ...' line; the alignment was said 3 beats
-    later)."""
-    from . import graphic_match as gm
-    from .video_composer import TERMINAL_PUNCT
-    opening: list[str] = []
-    for w in words:
-        opening.append(str(w.get("word", "")))
-        if TERMINAL_PUNCT.search(opening[-1]):
-            break
-    def root(t: str) -> str:   # "aligns", "aligned", "aligning" -> "align"
-        return re.sub(r"(?:ing|ed|es|s)$", "", t) if not t[0].isdigit() and len(t) > 5 else t
-    said = {root(t) for t in gm.tokens(" ".join(opening))}
-    needed = {root(t) for t in gm.tokens(claim) if t[0].isdigit() or (len(t) > 3 and t not in gm.STOPWORDS)}
-    return bool(needed) and needed <= said
-
-
 def opening_card(work_dir: Path) -> Path | None:
     """Only this generation's successful hook is eligible, never an old file."""
     try:
@@ -465,10 +445,6 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
         for field in fields.get("statements", []):
             text = field.get("text", "")
             if len(text) <= 30 and len(text.split()) <= 6:
-                if not opening_says(text, words):
-                    refused.append({"kind": "hook", "field_id": field.get("id"),
-                                    "reason": "the opening sentence does not say this claim"})
-                    continue
                 spec = dc.HookFrame(text, (field["fact_id"],), photo, first,
                                     claim_src=dc.CardRef("statements", field["id"]),
                                     run_myths=tuple(f.get("myth", "") for f in fields.get("myths", [])))

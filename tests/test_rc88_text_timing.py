@@ -1,32 +1,14 @@
 """rc88 (video.text_mismatch, 3 times in 2 production runs): on-screen text shown ahead of the narration that says it.
 
 Production, 20 Dec: a card stated the complex's east-west alignment over the opening line ("Rising across ...") while
-the alignment was said three beats later. Two paths put a fact on screen before its words:
-- the hook frame (card_composition.make_all) took the first short card statement whatever the opening said, and shows
-  it before the voice begins; it now takes only a statement the opening sentence says (opening_says);
-- a graphic whose best beat another graphic held went to any other beat sharing two points with it, an earlier one
-  included (scene_planner.lock_narrative_graphics); it now never goes before the beat that says it most.
-Myth cards are timed to their words already (card_composition._myth_timing), chapter cards are headings."""
-from src import card_composition, scene_planner as sp
+the alignment was said three beats later. "THE COMPLEX ALIGNS STRAIGHT EAST TO WEST" is over both of the hook frame's
+limits (30 characters, 6 words), so it was most plausibly a beat graphic (the render is not available): one whose
+best beat another graphic held went to any other beat sharing two points with it, an earlier one included
+(scene_planner.lock_narrative_graphics); it now never goes before the beat that says it most. Myth cards are timed
+to their words already (card_composition._myth_timing), chapter cards are headings; the hook frame is a designed
+pre-roll (QF-25) and is left as it is (review round 1)."""
+from src import scene_planner as sp
 from tests.test_graphic_match import make_graphic
-
-
-def timed(text, start=0.0, step=0.35):
-    return [{"word": w, "start": round(start + k * step, 2), "dur": 0.3} for k, w in enumerate(text.split())]
-
-
-OPENING = "Rising across Central Java, Indonesia, the temple crowns a hill. The complex aligns straight east to west."
-
-
-def test_the_hook_claim_must_be_said_by_the_opening_sentence():
-    words = timed(OPENING)
-    assert not card_composition.opening_says("Aligns east to west", words)       # said in the second sentence
-    assert not card_composition.opening_says("The complex aligns east-west", words)
-    assert card_composition.opening_says("Crowns a hill in Central Java", words)
-    assert card_composition.opening_says("Temple crowned a hill", words)          # the same words, inflected
-    assert not card_composition.opening_says("Built in 900", timed("Built around 800, the temple rose."))  # a figure
-    assert card_composition.opening_says("Built around 800", timed("Built around 800, the temple rose."))
-    assert not card_composition.opening_says("", words)                           # nothing to say: no claim
 
 
 def test_a_graphic_never_leads_the_beat_that_says_it(tmp_path):

@@ -68,7 +68,7 @@ def test_the_hook_opens_the_master_and_no_caption_starts_before_caption_clear_un
     source.write_text(json.dumps(sheet), encoding="utf-8")
     photo = _photo(tmp_path / "generated-photo.jpg", "dark")
     words = [{"word": word, "start": i * .65, "dur": .6}
-             for i, word in enumerate(["It", "spans", "40", "km", "across."])]  # rc88: the opening says the hook claim
+             for i, word in enumerate(["We", "approach", "the", "ring", "quietly."])]
     encoder = lambda: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]
     monkeypatch.setattr(encoding, "delivery_video_encoder", encoder)
     monkeypatch.setattr(vc, "_get_video_encoder", encoder)
@@ -146,7 +146,7 @@ def test_the_hook_hands_over_to_its_own_photo_without_a_jump(tmp_path, monkeypat
     source.write_text(json.dumps(sheet), encoding="utf-8")
     photo = _scene_photo(tmp_path / "hero.jpg")
     words = [{"word": word, "start": i * .65, "dur": .6}
-             for i, word in enumerate(["It", "spans", "40", "km", "across."])]  # rc88: the opening says the hook claim
+             for i, word in enumerate(["We", "approach", "the", "ring", "quietly."])]
     encoder = lambda: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]
     monkeypatch.setattr(encoding, "delivery_video_encoder", encoder)
     monkeypatch.setattr(vc, "_get_video_encoder", encoder)

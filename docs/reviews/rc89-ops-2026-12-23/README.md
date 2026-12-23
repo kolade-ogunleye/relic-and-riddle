@@ -215,7 +215,9 @@ the file passes. Left for CI: 12 render-heavy files that import `fact_sheet` or 
   - A Re-render that waits has its own button, and leaves its run, its topic and its outage record as they were.
 - **R4 nit** The restart notice leaves out only the very tap whose send had begun, matched by its Telegram update.
 
-ROUND3
+Tests (`-n 2`), 67 files (run status readers, regeneration, batch, retention, the ledger and this lane's): TZ=UTC0 on the
+final code 1,428 passed, 1 skipped, 0 failed. Local zone 1,427 passed, 1 skipped, 1 failed: a stand-in coordinator without
+the new method, which became a plain function; the 15 files that use what changed then passed in the local zone (451).
 
 ## Deviations
 

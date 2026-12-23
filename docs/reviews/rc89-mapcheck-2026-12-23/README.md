@@ -111,12 +111,18 @@ photos and 1 of 264 production ones as text at 9:16.
 
 ## Tests
 
-- Finished: 23 files (every test file of the audit, the repair loop, the release gate, the orchestrator and the docs index,
-  with this lane's 50 tests): 389 passed, 1 skipped, in local time and again under TZ=UTC0.
-- **Not finished: the rest.** 370 test files import a changed module (`main`, `graphics`, `video_qa`, `graphic_repair`).
-  With four lanes on the machine they did not fit the time box. Three partial runs were stopped with no failure shown
-  (about 255 of 260, 221 of 227, and 55 tests of the graphics' record functions); they do not count as passed. The full
-  suite must run before integration.
+First hand-back (405a7ca4): 23 files, 389 passed, 1 skipped, local and TZ=UTC0.
+
+Fix round 1 (b4c6f318), each file its own run, finished runs only, 60 files chosen (this lane's, graphics, contrast, map,
+timeline, number card, photo label, then-and-now):
+
+- Local time: 39 files, 615 passed, 0 failed. TZ=UTC0: 18 files, 266 passed, 0 failed.
+- On 405a7ca4, 9 of this lane's 57 tests fail (the 7 new ones and the 2 whose wording changed); here all 57 pass.
+- **Not finished, for the full suite on CI** (local, 21 files): `test_r4_graphics`, `test_graphics_16x9`, `test_callouts_v3`,
+  `_v4`, `_thennow_endcard`, `test_r3_callouts`, `test_r4_callouts`, `test_r3_captions`, `test_r4_captions`,
+  `test_carousel_waits_for_graphics`, `test_freeze_c7_maps`, `test_freeze_c8_maps16`, `test_freeze_thennow_2026_11_04`,
+  `test_fx_mapphoto`, `test_fx_maps2`, `test_maps16_round6a`, `6b`, `6b2`, `7a`, `test_timeline_hierarchy`,
+  `test_vignette_sar`. Under UTC0 the drawing files are open too. `test_r4_graphics` was stopped after about 40 minutes.
 
 ## Deviations and open risks
 

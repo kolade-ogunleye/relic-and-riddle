@@ -510,6 +510,8 @@ def surface_disagreements(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -
         return []
     # Review round 1: two facts about two parts of one set ("a hummingbird" and "a monkey" among the Nazca Lines) are
     # not two readings; only a fact the sheet marks as a reading (disputed, "read as", "thought to") makes one.
+    # each fact by its own first words, never its id (the operator reads them on the review card)
+    said = {fid: f"“{_clip_words(t, 48)}”" if t.strip() else "the fact sheet" for fid, t, _ in facts}
     marked = {str(f.get("id", "")) for f in (sheet or {}).get("facts") or []
               if isinstance(f, dict) and (f.get("disputed") or _MARKED_READING.search(str(f.get("statement") or "")))}
 
@@ -531,12 +533,13 @@ def surface_disagreements(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -
                           and (f in marked or fid in marked)), None)
             if other:
                 out.append(_finding(sentence, where, (
-                    f"another reading than the narration's (its words rest on fact {fid}, the narration's on "
-                    f"fact {other})")))
+                    f"another reading than the narration's (its words rest on {said[fid]}, the narration's on "
+                    f"{said[other]})")))
     return out
 
 
 COPY_CHECK = "🔍 Copy check"
+COPY_CHECK_SHOWN = 3   # findings the note quotes; the rest are counted
 
 
 def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> str:
@@ -547,8 +550,11 @@ def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> st
         return ""
     pairs = surfaces(payload)
     found = unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
-    return (f"{COPY_CHECK}: " + "; ".join(f"“{f['claim']}” ({f['where']}): {f['why']}" for f in found)
-            + ". Check these before you approve") if found else ""
+    if not found:
+        return ""
+    shown = "; ".join(f"“{f['claim']}” ({f['where']}): {f['why']}" for f in found[:COPY_CHECK_SHOWN])
+    more = len(found) - COPY_CHECK_SHOWN   # round 2: a long list never crowds the card; Edit text has the copy
+    return f"{COPY_CHECK}: {shown}" + (f"; and {more} more" if more > 0 else "") + ". Check these before you approve"
 
 
 def _clip_words(text: str, limit: int) -> str:

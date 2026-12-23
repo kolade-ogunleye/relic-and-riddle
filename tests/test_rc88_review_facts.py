@@ -41,7 +41,10 @@ def test_the_first_monte_alban_pair_is_caught():
     told = tc.surface_disagreements(pairs, SHEET)
     assert [(f["where"], f["claim"]) for f in told] == [
         ("caption", "On a levelled mountaintop in Oaxaca, the Danzantes show dancers frozen mid-step.")]
-    assert "rest on fact F4, the narration's on fact F3" in told[0]["why"]
+    # the facts by their own words, never by an id the operator does not see (round 2)
+    assert "rest on “The carved figures were first named Danzantes,…”, the narration's on “The Danzantes slabs " \
+           "depict naked, contorted…”" in told[0]["why"], told[0]["why"]
+    assert "F3" not in told[0]["why"] and "F4" not in told[0]["why"]
 
 
 def test_the_operators_corrected_copy_passes():
@@ -127,3 +130,18 @@ def test_two_true_facts_about_one_set_are_not_two_readings():
     pairs = [("narration", "The Nazca Lines depict a hummingbird 93 metres long."),
              ("caption", "The Nazca Lines show a monkey and a spider.")]
     assert tc.surface_disagreements(pairs, sheet) == []
+
+
+def test_a_long_list_of_findings_never_crowds_the_card():
+    """Round 2 (N1): the note quotes the first three findings and counts the rest, so the legacy review card keeps
+    its narration whole within the 4,400 displayed units the reviewer measured an uncapped 12-finding note at."""
+    from src.telegram_pages import shown_len
+    peoples = ["Martians", "Venusians", "Atlanteans", "Lemurians", "Hyperboreans", "Selenites", "Jovians",
+               "Saturnians", "Plutonians", "Arcturians", "Vegans", "Sirians"]
+    narration = " ".join(f"Its {n.lower()[:-1]} wall was built by the {n} long ago, stone by stone." for n in peoples)
+    payload = {"title": "Monte Albán", "narration_script": NARRATION + " " + narration, "caption": CORRECTED_CAPTION}
+    assert len(tc.unsupported_attributions(tc.surfaces(payload), SHEET)) == 13
+    note = tc.copy_check_note(payload, SHEET)
+    assert note.count("no verified fact says") == 3 and "; and 10 more. Check these before you approve" in note
+    card = TelegramApprovalBot._card_with_note(dict(payload, copy_check_note=note), "r", None, "")
+    assert "[shortened:" not in card and shown_len(card) <= 4400, shown_len(card)

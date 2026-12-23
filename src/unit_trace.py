@@ -413,8 +413,10 @@ def _spoken_pair(text: str, m: Measure, fact: Measure, near: list[Measure]) -> t
     """The characters of `m`, with the fact's own figure said beside it ("about 280 feet, or 85 meters,": either
     first)."""
     for other in near:
-        limit = fact.bound if fact.bound in ("floor", "ceiling") else other.bound   # said flat it is left to be judged
-        if (other is m or other.unit != fact.unit or other.bound != limit
+        # a limit's own figure said flat is left to be judged, unless one word covers both ("more than 6.6 short tons,
+        # or 6 tonnes")
+        flat = fact.bound in ("floor", "ceiling") and fact.bound not in (other.bound, m.bound)
+        if (other is m or other.unit != fact.unit or flat
                 or [_value(e) for e in other.ends] != [_value(e) for e in fact.ends]):
             continue
         first, second = sorted((m, other), key=lambda x: x.start)

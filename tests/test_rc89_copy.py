@@ -103,10 +103,17 @@ OVER_6 = _sheet("The wall is over 6 metres high.")
     ("It is about 20 feet, or just over 6 meters, high.", "It is over 6 metres high."),
     ("It is just over 6 meters, or about 20 feet, high.", "It is over 6 metres high."),
     ("It is over 20 feet high.", "It is over 20 feet high."),                    # 19.7: false, so read as written
+    ("It is more than 19 feet, or 6 meters, high.", "It is more than 19 feet, or 6 meters, high."),   # 3.5 % off
     ("It is about 20 feet, or 6 meters, high.", "It is over 6 metres, or 6 meters, high.")])   # the flat 6 is judged
 def test_about_stands_for_a_limit_and_a_false_limit_never_does(copy, shown):
     [(_, got)], made = ut.in_fact_units([("narration", copy)], OVER_6)
     assert got == shown and ut.as_published(got, "narration", made) == copy
+
+
+def test_one_limit_word_covers_both_figures():
+    sheet = _sheet("It held over 6 tonnes of amber.")
+    [(_, got)], _ = ut.in_fact_units([("narration", "It held more than 6.6 short tons, or 6 tonnes, of amber.")], sheet)
+    assert got == "It held more than 6 tonnes of amber."
 
 
 def test_a_slide_never_draws_a_limit_that_is_false_of_the_fact():

@@ -617,17 +617,25 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
             # finds almost nothing is tried shorter, within the topic's (or the beat's place's) Commons category or
             # coordinates (commons.search_widened, dev Nazca 2026-10-28): more candidates only, through the same
             # filters and looks below.
-            results, tried = commons.search_widened(
-                item.query, lambda: commons.topic_anchor(topic, elsewhere, photos=_pool_records(topic),
-                                                         aliases=_other_names(topic)),
-                list(item.keywords), limit=30, max_wait=60)
+            try:
+                results, tried = commons.search_widened(
+                    item.query, lambda: commons.topic_anchor(topic, elsewhere, photos=_pool_records(topic),
+                                                             aliases=_other_names(topic)),
+                    list(item.keywords), limit=30, max_wait=60)
+            except commons.RateLimited as e:   # rc89: held; the museums below are still asked
+                log.info("Beat %d: Commons not searched (%s).", item.beat, e)
+                results, tried = [], []
             broad = (getattr(item, "broad", None) or "").strip()
             if getattr(item, "outside_topic", False) and broad and len(results) < commons.WIDEN_BELOW:
                 # A line about something outside the topic: its subject is not in the topic's category, so every
                 # wider form finds nothing it can use (production Roman concrete, 30 Oct: 0 candidates). Its own
                 # general search, unrestricted; the keyword filter and the looks below still judge every file.
                 have = {r.get("pageid") or r.get("title") for r in results if isinstance(r, dict)}
-                extra = [r for r in commons.search(broad, limit=30, max_wait=60)
+                try:
+                    broader = commons.search(broad, limit=30, max_wait=60)
+                except commons.RateLimited:   # held, as above
+                    broader = []
+                extra = [r for r in broader
                          if not isinstance(r, dict) or (r.get("pageid") or r.get("title")) not in have]
                 results = list(results) + extra
                 tried = list(tried) + [(broad, len(extra))]
@@ -674,6 +682,9 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                         hosts = {"provider": cand["provider"]} if cand.get("provider") else {}  # its provider's hosts
                         commons.download_jpeg(cand["download_url"], dest, max_wait=wait, **hosts)
                         dest = commons.stored(dest)   # the kept source JPEG, or the decoded PNG (QF-13)
+                    except commons.RateLimited as e:   # rc89: its host is held: the next source, if any, is asked
+                        log.info("Beat %d: %s not downloaded (%s).", item.beat, cand["title"][:80], e)
+                        break
                     # Not on its provider's hosts, or a hop inside (url_guard.RefusedURL, QF-44); or a file over the
                     # download cap or not a readable picture (commons raises a plain ValueError): that one is skipped.
                     except ValueError as e:

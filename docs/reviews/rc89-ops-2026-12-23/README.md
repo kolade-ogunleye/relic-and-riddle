@@ -160,6 +160,35 @@ again; CI's full suite covers them.
 A hold stops every Wikimedia read, not only photo searches: Wikipedia and Wikidata reads wait too, now for up to a day.
 The notice says so.
 
+## Fix round 2 (after the re-review of 2f08bf90)
+
+- **R2, a hold never fails a run or sets a topic aside.** Root cause: the free engine's research asks Wikipedia first,
+  and `commons.RateLimited` is no outage, so `run_cycle`'s last `except` read it as a content failure.
+  - `fact_sheet.ensure` raises `ResearchHeld` (with when the hold ends) for research a hold keeps from being made.
+  - The pick puts topics that need no research first while a hold runs (`needs_research`: a saved sheet that is
+    fresh, dense enough and on its subject), each order kept.
+  - A 429 the research meets itself: the topic goes back to `queued`, the progress card ends in one line, and the run
+    moves on to the next topic that needs no research.
+  - None can be made: one Needs-you item, "This run waits for Wikimedia", with the time. **The code has no retry of a
+    scheduled run** (only the daily trigger and its one-hour misfire grace), so none was added: the notice says the
+    next daily run makes it.
+  - A named topic, a new version, a Re-render, a batch and the documentary follow the same rule in their own words. No
+    other topic is made in place of one someone named. A batch stops, with one item. Jobs lists a run that never started.
+  - The nightly pass leaves out the sheets that need research, with one log line.
+  - Another engine's research is not Wikipedia's, so it is not held.
+- **R3** The stand-in of `test_qf40_tier_gated_corroboration.py` has a `close()`, as every response does.
+- **R4** The general restart notice leaves out the two Short-send buttons. One cut off before its send began has no item
+  of its own, so the notice sends the operator to 🔎 Check YouTube Short, never to a second tap.
+- **R5** A beat's museums are asked while Commons is held.
+
+`main.py` hunks (claude/rc89-mapcheck changes 5248-5700 and an import; none overlap): the imports and `RESEARCH_WAIT`;
+`RUN_COMPLETED_STATUSES`; `run_cycle` (signature, the choice of a topic, the documentary branch, the fact-starved
+advance, `except ResearchHeld`, the dual documentary); three new methods before `_inherit_graphics_data`; one `except`
+each in `produce_deep_dive` and `resume_run`; `reserve_batch`, `BATCH_STOPS` and `batch_step`; `prebuild_sheets` (moved
+out of the daemon's nightly pass); the `run` and `facts` commands; the daemon's outcome branch.
+
+ROUND2
+
 ## Deviations
 
 - `SHORT_SAID_FAILED` is gone (superseded); `test_posting_panel.py` checks the new words.

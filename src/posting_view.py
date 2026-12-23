@@ -1620,6 +1620,12 @@ def short_owed(db, run_id: str, send: str, owed: bool) -> None:
         conn.execute("DELETE FROM settings WHERE key = ?", (f"{SHORT_CARD_PREFIX}{run_id}|{send}",))
 
 
+def short_sends_owed(db) -> int:
+    """How many sends of a Short the bot owes the answer of (short_owed)."""
+    with db._conn() as conn:
+        return conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE ?", (SHORT_CARD_PREFIX + "%",)).fetchone()[0]
+
+
 def short_cut_off(db) -> list[str]:
     """The runs whose Short's send was cut off: its process is gone (or cannot be told, as after a move to another
     host). Each is returned once."""

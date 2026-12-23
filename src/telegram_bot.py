@@ -5843,6 +5843,25 @@ class TelegramApprovalBot:
             except Exception as e:  # a redraw never breaks a run's ending
                 log.debug("Dashboard not redrawn after %s: %s", run_id, e)
 
+    def pause_progress_card(self, message_id: int, title: str, run_id: str, why: str) -> None:
+        """Ends the progress card of a run that stopped because it must wait (rc89: a Wikimedia hold), in one line and
+        with no item of its own: the run did not fail, and its caller says what waits, once."""
+        with self._progress_lock:
+            self._finished_runs.add(run_id)
+        message_id = self._live_progress_card(run_id) or message_id
+        if hasattr(self.db, "clear_active_progress"):
+            self.db.clear_active_progress(run_id)
+        if not self.is_configured() or not message_id:
+            return
+        line = f"⏳ {html.escape(title)} waits: {html.escape(why)}"
+        if clean_chat():
+            self._show_outcome(message_id, run_id, line)
+            self.layout.kick()
+        else:
+            self.edit_message_text(message_id, line, buttons=[[DONE_BUTTON]])
+        if self.db.get_setting("telegram_dashboard_id"):
+            self.show_dashboard()
+
     def _finish_progress_card(self, message_id: int, topic_title: str, run_id: str, success: bool = True, error: str = "") -> bool:
         # The live card, not the one the run started with: Refresh Progress moves the card to the bottom (a
         # new message each time), and the run's own id then points at a deleted one. Read before clearing.
@@ -7136,10 +7155,20 @@ class TelegramApprovalBot:
             return
         from . import notifications as notes
         from .control import AUDIT_NAMES
-        names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in taps} - {""}))
-        notes.say(self.notify, f"⚠️ <b>{len(taps)} tap(s) cut off by the restart</b>\n\n"
+        from .posting_view import SHORT_CHECK, short_sends_owed
+        # rc89: a Short's send is never tapped again on this notice's word (the re-post rule of 2026-12-19): one that
+        # had begun has its own item (_say_cut_off_shorts); one with no record of it is looked up first
+        shorts = max(0, sum(t in SENDS_SHORT for t in taps) - short_sends_owed(self.db))
+        others = [t for t in taps if t not in SENDS_SHORT]
+        if not others and not shorts:
+            return
+        names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in others} - {""}))
+        notes.say(self.notify, f"⚠️ <b>{len(others) + shorts} tap(s) cut off by the restart</b>\n\n"
                   + (f"Their buttons: {html.escape(names)}. " if names else "")
-                  + "They were not run again. Check the screen they were on, and tap again if it did not happen.",
+                  + ("They were not run again. Check the screen they were on, and tap again if it did not happen."
+                     if others else "")
+                  + (f"{' ' if others else ''}A YouTube Short's button was cut off before its send began: open its "
+                     f"episode on Posting and use {SHORT_CHECK} first where it is offered." if shorts else ""),
                   group="needs", key="taps-interrupted", replace=True)
 
     def _short_sending(self, cq: dict[str, Any], target: str, msg_id: int, is_media: bool) -> dict[str, Any]:

@@ -63,7 +63,8 @@ from src.control import MAX_REGENERATIONS as MAX_REGENERATIONS   # one limit, re
 from src.control import REGENERATIONS_PREFIX, regeneration_limit_reached, regenerations_of
 from src.control import BATCH_STARTED_KEY, batch_expired, batch_remaining, end_expired_batch
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
-from src.fact_sheet import FactStarvedTopicError
+from src.fact_sheet import FactStarvedTopicError, ResearchHeld
+from src.local_time import until_words
 from src.stage_timer import StageTimer
 from src.improve import REASONS, SCRIPT_REASONS
 from src.operator_jobs import JobCancelled
@@ -99,6 +100,7 @@ class ResumeRefused(ValueError):
     LayoutError was listed as "did not start" and said as "Re-render not started")."""
 
 
+RESEARCH_WAIT = "research-wait"   # rc89: the one item of a run, or a batch, a Wikimedia hold keeps from being made
 PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
 
 
@@ -125,7 +127,7 @@ EDIT_WAITS_FOR_RUN = ("✏️ Not checked yet: a run is being made and is using 
                       "time. Nothing was changed; send the edit again once that run has finished (its review stays "
                       "open).")
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
-                          "cancelled", "publish_unknown", "not_ready")
+                          "cancelled", "publish_unknown", "not_ready", "waiting_research")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
                       "to make one; see docs/documentary-rebuild.md).")
 MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking, before failing closed
@@ -547,6 +549,7 @@ class PipelineCoordinator:
         _regenerations: int = 0,
         run_id: Optional[str] = None,
         named: bool = False,
+        advancing: bool = False,   # the topic is the next one after a topic that could not be made, nobody's choice
     ) -> Dict[str, Any]:
         # freeze cycle 7 round 4 (re-review note): each run starts with no other run's name numbers (figures.names_from)
         from src.figures import names_from
@@ -589,6 +592,9 @@ class PipelineCoordinator:
         preflight_passed(self.db, require_live, dry_run)   # P-03: answers a failure of this strength or weaker
         self.lifecycle_manager.purge_intermediate_assets()
 
+        # rc89: while Wikimedia holds us, a topic whose facts must be researched is never started, nor set aside for it
+        from src.fact_sheet import needs_research, research_hold
+        hold, deep_only = research_hold(), content_format == "deep-dive"
         if topic_id:
             topic = self.topic_engine.get_topic_by_id(topic_id)
             if not topic:
@@ -599,6 +605,8 @@ class PipelineCoordinator:
                 not_ready = self._named_topic_not_ready(topic)
                 if not_ready:
                     return not_ready
+            if hold and needs_research(topic, deep=deep_only):
+                return self._waits_for_research(hold, topic, version=bool(_regenerations), documentary=deep_only)
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
@@ -615,6 +623,12 @@ class PipelineCoordinator:
             except (OSError, ValueError, TypeError, KeyError) as e:
                 log.warning("Topic image gate could not run (%s); production order unchanged.", e)
                 thin = []
+            waits: set = set()
+            if hold:   # those that can be made without research first, each order kept
+                waits = {t["id"] for t in ranked if needs_research(t, deep=deep_only)}
+                ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
+                log.info("Wikimedia holds us until %s UTC: %d of %d topics need research and go last.",
+                         hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
             topic = first_ready(ranked, skipped=skipped)
             passed_over = [(t, why) for t, why in thin if topic is not None and t["id"] != topic["id"]
                            and order.get(t["id"], 0) < order.get(topic["id"], 0)]
@@ -633,19 +647,27 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
-                raise QueueEmpty(held_ready_reason(held_out, ranked=ranked, skipped=skipped) or
-                                 "No queued topic has an approved photo pool; see `python main.py assets review`.")
+                raise QueueEmpty((held_ready_reason(held_out, ranked=ranked, skipped=skipped) or
+                                  "No queued topic has an approved photo pool; see `python main.py assets review`.")
+                                 + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else ""))
+            if topic["id"] in waits:   # every topic with photos ready needs research
+                return self._waits_for_research(hold)
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
-        notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped")
+        notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
+                              RESEARCH_WAIT)
         # Where the topic goes after a simulated publish: back to the queue unless it has really been
         # published (as resume_run already did). Inheriting the pre-run status sent an approved regeneration's
         # topic back to "rejected" (2026-10-24).
         previous_status = "published" if topic.get("times_published") else "queued"
 
         if content_format == "deep-dive":
-            return self._review_documentary(self.produce_deep_dive(topic, parent_run_id=None, auto_approve=auto_approve,
-                                                                   dry_run=dry_run, run_id=run_id), dry_run)
+            made = self.produce_deep_dive(topic, parent_run_id=None, auto_approve=auto_approve, dry_run=dry_run,
+                                          run_id=run_id)
+            if made.get("status") == "waiting_research":   # the 429 its research met itself
+                return self._after_research_hold(made, topic, topic_id is None or advancing, auto_approve, dry_run,
+                                                 require_live, content_format)
+            return self._review_documentary(made, dry_run)
 
         run_id = run_id or (f"run_{tid}_{int(time.time())}" + ("_short" if content_format == "dual" else ""))
         run_dir = OUTPUT_DIR / run_id
@@ -695,7 +717,9 @@ class PipelineCoordinator:
                 next_t = self.topic_engine.get_next_topic()
             except QueueEmpty:
                 next_t = None
-            then = (f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
+            held = research_hold()   # rc89: then the next is one that needs no research, chosen when it starts
+            then = ("The next topic that can be made without research starts now." if held and next_t else
+                    f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
                     if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
             _notice(self, f"⚠️ <b>{html.escape(e.headline)}</b> · "
                           f"{html.escape(short_title(topic.get('title') or tid))}\n\n"
@@ -704,8 +728,13 @@ class PipelineCoordinator:
                     key=f"fact-starved:{run_id}", run=run_id)   # QF-185: one record per topic's run
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
-                return self.run_cycle(next_t["id"], auto_approve, dry_run, require_live, content_format)
+                return self.run_cycle(None if held else next_t["id"], auto_approve, dry_run, require_live,
+                                      content_format, advancing=True)
             return {"status": "skipped", "reason": "fact_starved", "topic_id": tid}
+        except ResearchHeld as e:   # rc89: the 429 this topic's research met itself
+            waiting = self._stop_for_research(run_id, run_dir, tid, topic.get("title") or tid, e)
+            return self._after_research_hold(waiting, topic, topic_id is None or advancing, auto_approve, dry_run,
+                                             require_live, content_format, version=bool(_regenerations))
         except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
             held = self._hold_for_voice(run_id, tid, topic["title"], e, card=card)
@@ -753,6 +782,8 @@ class PipelineCoordinator:
             try:
                 deep_res = self._review_documentary(
                     self.produce_deep_dive(topic, parent_run_id=run_id, auto_approve=auto_approve, dry_run=dry_run), dry_run)
+                if deep_res.get("status") == "waiting_research":
+                    self._waits_for_research(datetime.fromisoformat(deep_res["until"]), topic, documentary=True)
                 result["deep_dive_run"] = deep_res
                 result["dual_format"] = True
             except Exception as e:
@@ -760,6 +791,65 @@ class PipelineCoordinator:
                 result["deep_dive_run"] = {"status": "failed", "error": str(e)}
 
         return result
+
+    def _stop_for_research(self, run_id: str, run_dir: Path, tid: str, title: str, held: Exception,
+                           card: Any = None, keep_topic: bool = False) -> dict[str, Any]:
+        """A run whose research a Wikimedia hold stopped (fact_sheet.ResearchHeld, rc89) ends here: its topic back in
+        the queue (`keep_topic`: left as it is, a documentary beside its Reel), never set aside, and its progress
+        card one line. Nothing is notified here: the caller moves on to another topic, or says what waits."""
+        self.db.update_run(run_id, "failed", error=f"Waits: {held}")
+        if not keep_topic:
+            self.topic_engine.record_status(tid, "queued", run_id=run_id)
+            card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
+        log.warning("Run %s stopped before its script: %s. Topic %s stays in the queue.", run_id, held, tid)
+        if card:
+            try:
+                self.telegram_bot.pause_progress_card(card, title, run_id, str(held))
+            except Exception as e:  # noqa: BLE001 - the card is a courtesy
+                log.debug("Could not end the progress card of %s: %s", run_id, e)
+        self._collect_findings(run_id, run_dir, tid, error=f"Waits: {held}", outcome="held")
+        return {"status": "waiting_research", "run_id": run_id, "topic_id": tid, "reason": str(held),
+                "until": held.until.isoformat()}
+
+    def _after_research_hold(self, waiting: dict[str, Any], topic: dict[str, Any], next_one: bool, auto_approve: bool,
+                             dry_run: bool, require_live: bool, content_format: str,
+                             version: bool = False) -> dict[str, Any]:
+        """After a run a Wikimedia hold stopped: when the queue chose its topic (`next_one`), the next topic that can
+        be made without research (run_cycle, whose choice keeps those that need it last while the hold runs, so it
+        never comes back here for the same hold); a topic someone named waits, and it is said."""
+        if next_one:
+            log.info("Moving on to the next topic that can be made without research.")
+            return self.run_cycle(None, auto_approve, dry_run, require_live, content_format)
+        self._waits_for_research(datetime.fromisoformat(waiting["until"]), topic, version=version,
+                                 documentary=content_format == "deep-dive")
+        return waiting
+
+    def _waits_for_research(self, until: datetime, topic: dict[str, Any] | None = None, version: bool = False,
+                            documentary: bool = False) -> dict[str, Any]:
+        """One Needs-you notice for a run a Wikimedia hold keeps from being made (rc89), in the words of what was
+        asked for: the queue's next (no `topic`), a named topic, a new version of a run, or a documentary."""
+        when = until_words(until)
+        if topic is None:
+            head = "This run waits for Wikimedia"
+            what = (f"It waits until <b>{when}</b>. Every queued topic with its photos ready still "
+                    "needs its facts researched on Wikipedia, which "
+                    "asked us to slow down (HTTP 429). Nothing was made or spent, and every topic keeps its place.")
+            then = ("It is not tried again by itself today: the next daily run after that time makes it, or start one "
+                    "from Queue then.")
+        else:
+            head = ("The documentary" if documentary else "The new version" if version else "This topic") \
+                + " waits for Wikimedia"
+            name = html.escape(short_title(topic.get("title") or topic["id"]))
+            what = (f"It waits until <b>{when}</b>. <b>{name}</b> needs its facts researched "
+                    "on Wikipedia, which asked us to slow down (HTTP 429). Nothing was set aside.")
+            then = "It is not tried again by itself: ask for it again then."
+        try:
+            _notice(self, f"⏳ <b>{head}</b>\n\n{what}\n{then}", section="needs", key=RESEARCH_WAIT, replace=True,
+                    actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+        except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
+            log.warning("Could not say that the run waits for Wikimedia: %s", e)
+        return {"status": "waiting_research", "topic_id": (topic or {}).get("id"), "until": until.isoformat(),
+                "reason": f"waits for Wikimedia until {when}: its facts need research. Nothing was made or spent"}
 
     def _inherit_graphics_data(self, tid: str, parent_run_id: Optional[str], payload: Dict[str, Any]) -> None:
         """The verified graphics data a documentary inherits into `payload` (fields it lacks): the parent Reel's, else
@@ -1761,6 +1851,9 @@ class PipelineCoordinator:
                 held = self._hold_for_voice(run_id, tid, card_title, e, card=card, set_topic_aside=False)
                 self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}", outcome="held")
                 return {**held, "parent_run_id": parent_run_id}
+            except ResearchHeld as e:   # rc89: its deep sheet's research; the caller says it, or moves on
+                return {**self._stop_for_research(run_id, run_dir, tid, card_title, e, card=card, keep_topic=True),
+                        "parent_run_id": parent_run_id}
             except Exception as e:
                 log.error("Deep-dive production failed for run %s: %s", run_id, e, exc_info=True)
                 self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
@@ -2500,6 +2593,10 @@ class PipelineCoordinator:
             held = self._hold_for_voice(run_id, topic["id"], topic["title"], e, card=card)
             self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}", outcome="held")
             return held
+        except ResearchHeld as e:   # rc89: a run stopped before its script, resumed while Wikimedia holds us
+            waiting = self._stop_for_research(run_id, run_dir, topic["id"], topic["title"], e)
+            self._waits_for_research(e.until, topic)
+            return waiting
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
             outage = self._topic_after_failure(run_id, topic["id"], e)   # L-3: an outage keeps its topic queued
@@ -8712,7 +8809,8 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
                     db.set_setting(key, value if value is not None else "")
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
-    notifications.resolve(db, "batch-stopped")   # P-03: a new batch is under way: the stopped one's item is answered
+    # P-03: a new batch is under way: the stopped one's item is answered
+    notifications.resolve(db, "batch-stopped", RESEARCH_WAIT)
     if replaced:
         log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
     return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
@@ -8729,6 +8827,7 @@ BATCH_DECIDED = ("published", "simulated", "rejected", "scheduled", "approved", 
 BATCH_STOPS = {   # outcomes no next topic would get past: the batch stops and says why
     "crashed": "its episode's worker process crashed",
     "queue_empty": "no queued topic is ready to make",
+    "waiting_research": "every topic it could make needs research, and Wikimedia asked us to slow down",
     "preflight_failed": "the pre-flight refused the run (its item says why)",
     "held": "no licensed voice is available (its item says why)",
     "paused": "the Reel is not in VIDEO_FORMATS",
@@ -8915,6 +9014,7 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     queued (item 1, 2026-12-09: one short voiceover ended the whole batch); the batch stops on an outcome no topic gets
     past (BATCH_STOPS) and on the same failure BATCH_SAME_FAILURE_LIMIT times in a row. Each outcome counts once.
     Returns True when the next episode was queued."""
+    from src.asset_pipeline import rate_limit_hold
     if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
         return False
     remaining = _batch_remaining(db)
@@ -8933,8 +9033,12 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
 
     def stop(why: str) -> bool:
         db.set_setting("produce_remaining", "0")
-        notify(f"⚠️ <b>Batch production stopped</b>: {why}. {remaining} episode(s) were not started.",
-               group="needs", key="batch-stopped", buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        hold = rate_limit_hold() if status == "waiting_research" else None
+        after = f" Start it again after {html.escape(until_words(hold))}." if hold else ""
+        # a batch a Wikimedia hold stops is one item with the episode's own (rc89: replaced, never beside it)
+        item = {"key": RESEARCH_WAIT, "replace": True} if status == "waiting_research" else {"key": "batch-stopped"}
+        notify(f"⚠️ <b>Batch production stopped</b>: {why}. {remaining} episode(s) were not started.{after}",
+               group="needs", **item, buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
         return False
     if status in BATCH_STOPS:
         return stop(BATCH_STOPS[status])
@@ -9993,6 +10097,40 @@ def prebuild_candidates(db: PipelineDatabase, n: int) -> list:
     return out
 
 
+def prebuild_sheets(db: PipelineDatabase, bot) -> None:
+    """The nightly pass's fact sheets for the next three topics production would pick. rc89: while Wikimedia holds us
+    those that need research are left for another night, with one log line and no item (the photo searches' own item
+    says the hold); a hold met on the way does the same."""
+    from src import fact_sheet
+    from src.commons import RateLimited
+    said = False
+    for t in prebuild_candidates(db, 3):
+        if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
+            if not said:
+                log.info("Fact sheet pre-build skipped: Wikimedia asked us to slow down until %s UTC.",
+                         held.strftime("%d %b %H:%M"))
+            said = True
+            continue
+        try:
+            cached = fact_sheet.load(t["id"])
+            if cached and not fact_sheet.on_subject(cached, t) and fact_sheet.rebuild_refused_recently(t["id"]):
+                continue   # L2: researched again lately and still off its subject: the operator's call now
+            if not cached or not fact_sheet.on_subject(cached, t):
+                fact_sheet.build(t)   # missing, stale, or about something else (L2)
+            notifications.resolve(db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
+        except Exception as e:
+            if isinstance(e, RateLimited) and fact_sheet.research_hold():
+                log.info("Fact sheet pre-build stopped at %s: %s", t["id"], e)
+                said = True
+                continue
+            if isinstance(e, fact_sheet.OffSubjectSheetError):   # recorded: not paid for again each night
+                fact_sheet.note_rebuild_refused(t["id"], str(e))
+            log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
+            bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: "
+                       f"{html.escape(str(e)[:200])}", group="needs",
+                       key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])
+
+
 def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=lambda: False) -> str:
     """♻️ Make a new version of an episode whose booking was blocked (QF-110): its bookings are cancelled and it is
     remade from this run (Re-render), then it comes to review like any new version. Every refusal comes first: while
@@ -10277,6 +10415,8 @@ def main(argv=None) -> int:
                         f"its photo set is not ready ({res.get('reason')}). Nothing was made or spent.")
         elif res.get("status") == "paused":   # VIDEO_FORMATS leaves this format out (review L2)
             not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")), str(res.get("reason") or ""))
+        elif res.get("status") == "waiting_research" and not res.get("run_id"):   # rc89: no run row was made
+            not_started(coordinator, lambda db: _run_title(db, res.get("topic_id")), f"{res.get('reason')}.")
         _write_result(getattr(args, "result_file", None), {k: res.get(k) for k in WORKER_RESULT_KEYS if k in res})
         summary_keys = ["status", "run_id", "master_video", "dual_format"]
         out_dict = {k: res.get(k) for k in summary_keys if k in res}
@@ -10352,6 +10492,9 @@ def main(argv=None) -> int:
             cached = fact_sheet.load(t["id"])
             if cached and not args.force and fact_sheet.on_subject(cached, t):   # L2: else built again, subject first
                 print(f"{t['id']}: fresh fact sheet exists"); continue
+            if held := fact_sheet.research_hold():   # rc89: the same wait as a run's
+                print(f"{t['id']}: {fact_sheet.ResearchHeld(held)}")
+                return 1
             try:
                 sheet = fact_sheet.build(t)
             except fact_sheet.OffSubjectSheetError as e:
@@ -10807,6 +10950,8 @@ def main(argv=None) -> int:
                                           group="runs", run=result["run_id"])
                 elif status in ("published", "simulated", "rejected", "scheduled"):
                     ping_healthcheck()
+                elif status == "waiting_research":
+                    ping_healthcheck()  # rc89: healthy, waiting for Wikimedia; the worker's own item says until when
                 elif status == "queue_empty":
                     ping_healthcheck()  # the system is healthy; it just has nothing new to make
                     say_queue_empty(bot, result)
@@ -11117,7 +11262,6 @@ def main(argv=None) -> int:
                 _prebuild_fact_sheets()
 
         def _prebuild_fact_sheets():
-            from src import fact_sheet
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
@@ -11152,20 +11296,7 @@ def main(argv=None) -> int:
                                    key=f"film-found:{t['id']}", actions=[sheet])
             except Exception as e:
                 log.warning("Nightly archive film search failed: %s", e)
-            for t in prebuild_candidates(coordinator.db, 3):
-                try:
-                    cached = fact_sheet.load(t["id"])
-                    if cached and not fact_sheet.on_subject(cached, t) and fact_sheet.rebuild_refused_recently(t["id"]):
-                        continue   # L2: researched again lately and still off its subject: the operator's call now
-                    if not cached or not fact_sheet.on_subject(cached, t):
-                        fact_sheet.build(t)   # missing, stale, or about something else (L2)
-                    notifications.resolve(coordinator.db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
-                except Exception as e:
-                    if isinstance(e, fact_sheet.OffSubjectSheetError):   # recorded: not paid for again each night
-                        fact_sheet.note_rebuild_refused(t["id"], str(e))
-                    log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
-                    bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: {html.escape(str(e)[:200])}", group="needs",
-                               key=f"fact-sheet:{t['id']}", actions=[{"text": "Details", "callback_data": "cstat:"}])
+            prebuild_sheets(coordinator.db, bot)
 
         # rc88 ruling D: a pass the misfire grace starts late does no documentary work (documentary_window)
         from src.asset_pipeline import NIGHTLY_HOUR

@@ -178,7 +178,7 @@ Ready figures that changed on the committed sheets (none was a flat figure more 
 | 6.5-centimeter (2.6-inch) | 2.6-inch | 2.6 inches | style |
 
 The 73-payload comparison with the base is unchanged: fingerprints and every published or drawn field identical, the same
-three differences. 
+three differences.
 
 Tests on 9b769fcc (-n 2, --dist loadfile): the 55 core files, 1706 passed locally and 1706 with TZ=UTC0. The 38 further
 importers above were not run again after these fixes, and 238 are still left to CI. Lint ratchet OK, pyright 0 errors.

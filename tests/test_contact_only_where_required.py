@@ -114,10 +114,14 @@ def test_a_redirect_off_wikimedia_drops_the_contact_on_that_hop(commons, monkeyp
         def close(self):
             pass
 
+        def raise_for_status(self):   # commons._get asks every answer (rc89: the Wikimedia hop goes through it)
+            pass
+
     def fake(u, **kw):
         sent.append((u, kw["headers"]["User-Agent"]))
         return Hop() if "wikimedia" in u else _Stop()
     monkeypatch.setattr(image_gen.requests, "get", fake)
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
     image_gen._download_reference({"download_url": "https://upload.wikimedia.org/a.jpg", "provider": "openverse"},
                                   tmp_path)
     assert [u.split("/")[2] for u, _ in sent] == ["upload.wikimedia.org", "live.staticflickr.com"]

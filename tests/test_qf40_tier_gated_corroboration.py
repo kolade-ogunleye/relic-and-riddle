@@ -58,7 +58,8 @@ def _network(monkeypatch, extlinks):
         return _Page()
     monkeypatch.setattr(requests, "get", get)
     # QF-44: page_text asks HEAD first and resolves the cited host; both answer from the fixture.
-    monkeypatch.setattr(requests, "head", lambda url, **k: SimpleNamespace(status_code=405, headers={}, is_redirect=False))
+    monkeypatch.setattr(requests, "head", lambda url, **k: SimpleNamespace(
+        status_code=405, headers={}, is_redirect=False, close=lambda: None))
     monkeypatch.setattr(url_guard, "_addresses", lambda host: ["93.184.216.34"])
     return seen
 

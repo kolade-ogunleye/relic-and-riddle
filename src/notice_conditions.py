@@ -60,7 +60,8 @@ def current(db) -> list[dict[str, Any]]:
     read keeps its last known item (a "failed" keep marker) and never takes the others with it."""
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
-                       (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
+                       (_accounts, ("accounts",)), (_providers, ("providers",)),
+                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "photos")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
@@ -175,6 +176,23 @@ def _providers(db) -> list[dict[str, Any]]:
     return out
 
 
+def _photo_hold(db) -> list[dict[str, Any]]:
+    """rc89: Wikimedia asked for a wait of more than an hour (asset_pipeline.long_hold): one item for that hold, which
+    rings once and resolves itself when the hold ends."""
+    from .asset_pipeline import long_hold, rate_limit_hold
+    from .local_time import show_labelled
+    ends = long_hold(db)
+    if ends is None and notes.has_open(db, PREFIX + "photo-hold"):
+        ends = rate_limit_hold()   # still running, kept again by another process since: said until it ends
+    if ends is None:
+        return []
+    return [{"key": PREFIX + "photo-hold", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo searches are paused",
+             "subject": "", "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}],
+             "body": f"Wikimedia asked us to slow down (HTTP 429). It is asked nothing until "
+                     f"{show_labelled(ends, '%a %d %b %H:%M')}; searches start again by themselves then. Reads of "
+                     "Wikipedia and Wikidata wait too. You can upload your own photos meanwhile."}]
+
+
 def _queue(db) -> list[dict[str, Any]]:
     from . import control
     e = html.escape
@@ -215,6 +233,8 @@ def _late(db) -> list[dict[str, Any]]:
     for late in control.rerenderable_runs(db) if not active else []:
         if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
             continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
+        if control.version_wait(db, late["run_id"]):
+            continue   # rc89: the item that it waits for Wikimedia has the same button
         if control.regeneration_starting(db, late):
             continue   # rc84 item 6: its new version is still starting, so nothing "did not start" yet
         what = {"rejected": "Rejected, can be made again", "regenerate": "Regenerate did not start",

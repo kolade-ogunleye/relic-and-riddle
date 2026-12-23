@@ -11,6 +11,12 @@ before the operator signs. On production this check runs in its place, in a few 
   (c) file-system and identity differences (junctions, ACLs, the rr-pipeline$ account);
   (d) disk exhaustion.
 
+Before the steps, one report that never fails the check: "pins:", the installed packages against requirements.txt
+(scripts/check_installed.py, no network). What is installed is the host's state, not the release's: a release that
+changes no requirement installs none, so refusing it for a package that already trailed would refuse every tag until
+someone repaired the host, and a release that brings the repair as well. A difference that breaks something fails the
+native, imports or tests step by its own name; the report above it then says why.
+
 Steps, in order; each must pass, and the first failure ends the check:
 
   disk      free space on the application's volume and on the temporary folder's, before anything else runs
@@ -177,6 +183,24 @@ def disk_problems(paths: list[Path], min_free_gb: float) -> tuple[list[str], lis
         line = f"{free:.1f} GB free on the volume of {path} (needs {min_free_gb:g} GB)"
         (problems if free < min_free_gb else notes).append(line)
     return problems, notes
+
+
+# --- the installed packages: said, never a failure (the module's docstring) ----------------------------------------
+
+def pins_report(code_root: Path) -> list[str]:
+    """The lines that say how the installed packages compare with the release's requirements.txt. Never raises: a
+    report that cannot be made says so."""
+    try:
+        if str(CODE_ROOT) not in sys.path:
+            sys.path.insert(0, str(CODE_ROOT))
+        from scripts.check_installed import differences
+        found, checked = differences(code_root / "requirements.txt")
+    except Exception as e:  # noqa: BLE001 - no packaging, no requirements.txt, metadata that cannot be read
+        return [f"pins: could not be compared ({type(e).__name__}); not a failure"]
+    if not found:
+        return [f"pins: {checked} packages installed as requirements.txt pins them"]
+    return [f"pins: {len(found)} of {checked} differ from requirements.txt (reported, not a failure):",
+            *(f"  {line}" for line in found)]
 
 
 # --- settings (b) -------------------------------------------------------------------------------------------------
@@ -694,6 +718,8 @@ def main(argv: list[str] | None = None) -> int:
         for p in problems:
             print(f"FAIL disk: {p}", flush=True)
         return finish(False, "refused to start: too little free disk", finished=False)
+    for line in pins_report(code_root):
+        print(line, flush=True)
 
     entries = pinned_tests(code_root / "scripts" / "release_check_tests.txt")
     problems = pinned_problems(code_root, entries)

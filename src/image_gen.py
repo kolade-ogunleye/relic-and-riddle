@@ -781,8 +781,7 @@ def _download_reference(cand: dict[str, Any], work_dir: Path) -> Path | None:
     """The candidate's file in work_dir/REFERENCE_DIR (https only, at most REFERENCE_MAX_BYTES, readable, at least
     REFERENCE_MIN_SIDE px), or None. Never raises. The URL and every redirect hop must be on the candidate's provider
     hosts (footage.ALLOWED_HOSTS; any still-image provider's fixed hosts when it records none) and public (QF-44)."""
-    from . import url_guard
-    from .commons import headers_for
+    from . import commons, url_guard
     from .footage import url_allowed
     url = str(cand.get("download_url") or "")
     provider = str(cand.get("provider") or "") or None
@@ -796,9 +795,10 @@ def _download_reference(cand: dict[str, Any], work_dir: Path) -> Path | None:
     if out.is_file() and _readable_image(out):
         return out
     try:
-        # the User-Agent is chosen for each hop's own host: a Wikimedia URL redirected elsewhere carries no contact
-        with url_guard.follow(url, lambda u, **kw: requests.get(u, headers=headers_for(u), **kw),
-                              allowed=lambda u: url_allowed(u, provider), timeout=30, stream=True) as r:
+        # the User-Agent is chosen for each hop's own host: a Wikimedia URL redirected elsewhere carries no contact;
+        # a Wikimedia hop goes through the shared 429 hold (rc89: commons.get)
+        with url_guard.follow(url, commons.get, allowed=lambda u: url_allowed(u, provider), timeout=30,
+                              stream=True) as r:
             if r.status_code != 200:
                 return None
             size, chunks = 0, []

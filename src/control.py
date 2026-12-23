@@ -229,7 +229,7 @@ STATUS_WORDS = {
     "producing": "being made", "pending_approval": "waiting for you", "approved": "approved",
     "published": "published", "simulated": "test run (not posted)", "rejected": "rejected",
     "regenerate": "regenerated", "timeout": "review timed out", "failed": "failed",
-    "timed_out": "stopped at its deadline",
+    "timed_out": "stopped at its deadline", "waiting_research": "waited for Wikimedia, not made",
     "cancelled": "cancelled by operator", "publish_unknown": "not sure it posted", "scheduled": "scheduled to post",
 }
 
@@ -808,6 +808,9 @@ def spend_summary(db: PipelineDatabase) -> str:
 REACHED_REVIEW = {"pending_approval", "approved", "rejected", "regenerate", "timeout", "simulated", "published",
                   "scheduled", "publish_unknown", "publishing"}
 STOPPED = ("failed", "timed_out")  # a run that ended unfinished: timed_out stopped at its deadline (QF-74)
+# rc89: a run a Wikimedia hold ended before its script. It is no failure and made nothing: it is not in STOPPED, it
+# stands in for no other run of its topic, and it counts no new version.
+WAITED = "waiting_research"
 RERENDER_HOURS = 48  # a late failure older than this is not offered on the dashboard (Render it afresh)
 
 
@@ -830,6 +833,8 @@ def rerenderable_runs(db: PipelineDatabase) -> list[dict[str, Any]]:
     for r in db.list_recent_runs(limit=10):
         if (r.get("updated_at") or r.get("created_at") or "") < since:
             break
+        if r.get("status") == WAITED:
+            continue
         if r.get("topic_id") not in made_since and r.get("run_id") not in queued and (
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)
@@ -1120,6 +1125,7 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
     runs = [r for r in db.list_recent_runs(limit=80) if (r.get("created_at") or "") >= since]
     reached = sum(1 for r in runs if r.get("status") in REACHED_REVIEW)
     failed = sum(1 for r in runs if r.get("status") in STOPPED)
+    waited = sum(1 for r in runs if r.get("status") == WAITED)
     lengths = []
     unreadable = 0
     for r in runs:
@@ -1134,14 +1140,16 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         unreadable += damaged
         if seconds is not None:
             lengths.append(seconds / 60)
-    text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed"
+    text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed" + (
+        f" · {waited} waited for Wikimedia" if waited else "")
     if lengths:
         text += f" · median {statistics.median(lengths):.0f} min"
     if unreadable:
         text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
     # a run waiting for review has not ended: its checks are recorded once the review is decided (the Reel's
     # _produce_and_publish includes the wait), so it was counted "not recorded" while it waited (batch 2026-12-09)
-    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued", "pending_approval")]
+    ended = [r["run_id"] for r in runs if r.get("status") not in (
+        "producing", "queued", "pending_approval", WAITED)]
     return text + " · " + card_checks_line(improve.audit_totals(db, ended, since), lambda r: f"#{db.run_key(r)}")
 
 
@@ -1495,7 +1503,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
 
     icons = {"failed": "❌", "simulated": "🧪", "published": "✅", "pending_approval": "🎬", "producing": "⏳",
              "rejected": "✖", "approved": "👍", "scheduled": "🗓", "cancelled": "⏹", "regenerate": "🔄",
-             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱"}  # every status an icon (Regenerated had a bare bullet)
+             "timeout": "⌛", "publish_unknown": "⚠️", "timed_out": "⏱", WAITED: "⏳"}  # every status an icon (Regenerated had a bare bullet)
     recent = db.list_recent_runs(5)
     lines += ["", "<b>Recent runs</b>"]
     for r in recent:
@@ -2333,6 +2341,10 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
             return "\n".join(lines), [[{"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key(run_id)}"}],
                                       [HOME]]
         lines += ["", "It can't be made again from here: render the topic again from the queue."]
+    elif r.get("status") == WAITED:
+        lines += ["<b>It waited, it did not fail</b>",
+                  f"• {e(clip_words(str(r.get('error') or 'Wikimedia asked us to slow down'), 240))}",
+                  "• Nothing was made, and its topic was not set aside."]
     elif r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
@@ -2825,6 +2837,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     recent = db.list_recent_runs(limit=1)
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     late = rerenderable(db) if not active else None
+    late = None if late and version_wait(db, late["run_id"]) else late   # its own item asks for it again
     if late and not (recent and late["run_id"] == recent[0]["run_id"]):
         # A run that failed after its video was made is waiting for a decision too, even when a later run
         # (a cancelled scheduled one) is the latest: the panel said "Nothing needs you" above a Re-render
@@ -2992,8 +3005,8 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
     queued = set(queued_run_ids(db))   # U-26: a topic whose new version waits for the run slot is held by it
     with db._conn() as conn:
         for t in marked:
-            row = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? ORDER BY rowid DESC LIMIT 1",
-                               (t["id"],)).fetchone()
+            row = conn.execute("SELECT run_id, status FROM runs WHERE topic_id = ? AND status <> ? ORDER BY rowid "
+                               "DESC LIMIT 1", (t["id"], WAITED)).fetchone()
             if row and row["status"] not in LIVE_RUN_STATUSES and row["run_id"] not in queued:
                 out[t["id"]] = row["status"]
     return out
@@ -3001,6 +3014,27 @@ def stale_topics(db: PipelineDatabase) -> Dict[str, str]:
 
 STALE_WORDS = {"regenerate": "sent back to Regenerate; its new version never started", "rejected": "its last run was rejected",
                "failed": "its last run failed", "cancelled": "its last run was cancelled", "timeout": "its review timed out"}
+
+
+RESEARCH_WAIT = "research-wait"   # rc89: the item of a run, or a batch, a Wikimedia hold keeps from being made
+
+
+def version_wait(db: PipelineDatabase, run_id: str) -> bool:
+    """Whether the item that a new version (or the Re-render) of `run_id` waits for Wikimedia is open: it has the button
+    that asks for it again, so the panel says it once, and Queue says the same (main._waits_for_research)."""
+    from . import notifications
+    return bool(run_id) and notifications.has_open(db, f"{RESEARCH_WAIT}:{run_id}")
+
+
+def stale_words(db: PipelineDatabase, topic_id: str, status: str) -> str:
+    """Why a topic still marked in production is over, for Queue (`status`: stale_topics')."""
+    if status == "regenerate":
+        with db._conn() as conn:
+            row = conn.execute("SELECT run_id FROM runs WHERE topic_id = ? AND status <> ? ORDER BY rowid DESC LIMIT 1",
+                               (topic_id, WAITED)).fetchone()
+        if row and version_wait(db, row["run_id"]):
+            return "sent back to Regenerate; its new version waits for Wikimedia (ask again from Notifications)"
+    return STALE_WORDS.get(status, "its last run is over")
 
 
 def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
@@ -3550,7 +3584,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             for t in (requeueable if show_all else requeueable[:5]):
                 s = topic_serial.get(t['id'], '')
                 st = t.get("status", "")
-                said = STALE_WORDS.get(stale[t["id"]], "its last run is over") if t["id"] in stale else STATUS_WORDS.get(st, st)
+                said = stale_words(db, t["id"], stale[t["id"]]) if t["id"] in stale else STATUS_WORDS.get(st, st)
                 lines.append(f"  {s}. {html.escape(t['title'])} · {html.escape(said)}")
             if len(requeueable) > 5 and not show_all:
                 lines.append(f"  <i>…and {len(requeueable) - 5} more · <code>/queue all</code></i>")

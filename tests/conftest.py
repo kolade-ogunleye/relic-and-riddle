@@ -2,9 +2,14 @@ import json
 import os
 import re
 import sys
+import threading as _threading
+import time as _time
 from pathlib import Path
 
 import pytest
+from _pytest.monkeypatch import MonkeyPatch as _MonkeyPatch
+from _pytest.monkeypatch import derive_importpath as _derive_importpath
+from _pytest.monkeypatch import notset as _notset
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -38,6 +43,37 @@ _REAL_STATE_GUARD = real_state.install({ROOT, REAL_DATABASE.parent.parent})
 # Round 10: the application's output folder (config.OUTPUT_DIR as src/config.py defines it), where a host keeps its
 # run folders. Named here from the application root, not read from config: the session's fixture replaces that name.
 REAL_OUTPUT = APP_ROOT / real_state.OUTPUT
+
+# rc88 (a carousel test's runaway): a test's stand-in for time.sleep (monkeypatch.setattr(<module>.time, "sleep", ...),
+# as the planner's retry wait is stubbed) replaced the one time.sleep of the process, so it also reached the threads
+# earlier tests had left running. A bot loop's review sweep stranded by another test turned on a stand-in that returns
+# at once, logging a warning each turn into the running test's capture, and one pytest-xdist worker grew past 12 GB
+# inside the carousel test. A stand-in now answers only the thread that set it and the threads started while it is
+# set; every thread that was already running sleeps for real.
+_REAL_SLEEP = _time.sleep
+_SETATTR = _MonkeyPatch.setattr
+
+
+def sleep_for_this_test(stand_in):
+    """`stand_in` for the threads of the test that sets it; the real time.sleep for every thread already running."""
+    others = set(_threading.enumerate()) - {_threading.current_thread()}
+
+    def sleep(seconds):
+        return (_REAL_SLEEP if _threading.current_thread() in others else stand_in)(seconds)
+    return sleep
+
+
+def _scoped_setattr(self, target, name=_notset, value=_notset, raising=True):
+    if isinstance(target, str) and value is _notset:   # monkeypatch.setattr("time.sleep", stand_in)
+        attr, obj = _derive_importpath(target, raising)
+        if obj is _time and attr == "sleep" and callable(name):
+            return _SETATTR(self, target, sleep_for_this_test(name), raising=raising)
+    elif target is _time and name == "sleep" and callable(value):
+        return _SETATTR(self, target, name, sleep_for_this_test(value), raising=raising)
+    return _SETATTR(self, target, name, value, raising=raising)
+
+
+_MonkeyPatch.setattr = _scoped_setattr
 
 
 def _stop_unless_the_env_file_was_skipped():

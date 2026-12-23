@@ -364,7 +364,9 @@ def warn_shipped_changes(owner=None) -> List[str]:
     """QF-111 review 1 (B2): the files whose shipped version changed since this host made its own copy
     (host_state.shipped_changed: a photo pool's record or storyboard, the music library), so the release's change does
     not reach this host. A WARNING naming every one, and one Needs-you item when an owner (the coordinator) is given,
-    naming those that could matter here (host_state.worth_saying; none: the item is answered). A photo's
+    naming those that could matter here (host_state.worth_saying; none: the item is answered) and that you have not
+    dismissed at the version shipped now (host_state.not_dismissed). Every run's start asks this (run_cycle); an
+    install does not. A photo's
     attribution arrives when the release lists the same photo (credits.with_shipped_attribution: the same source);
     the rest does not (new photos, review marks, other fields). Returns the files."""
     from src import host_state
@@ -388,6 +390,10 @@ def warn_shipped_changes(owner=None) -> List[str]:
         except (OSError, ValueError, AttributeError, sqlite3.Error) as e:   # unsure what matters: all are said
             log.warning("Could not tell which shipped changes matter here (%s); naming them all.", e)
             said = changed
+        try:   # rc89: a file you dismissed stays dismissed until the release ships another version of it
+            said = host_state.not_dismissed(owner.db, said)
+        except (ValueError, TypeError, AttributeError, sqlite3.Error) as e:   # unsure what was dismissed: all are said
+            log.warning("Could not tell which shipped changes were dismissed (%s); naming them all.", e)
         if not said:
             notifications.resolve(owner.db, "shipped-changed")
             return changed
@@ -402,6 +408,9 @@ def warn_shipped_changes(owner=None) -> List[str]:
                       "to keep into the copy under data/host/.",
                     section="needs", key="shipped-changed", replace=True,
                     actions=[{"text": "Details", "callback_data": "cstat:"}])   # as the pre-flight notice
+            item = notifications.open_item(owner.db, "shipped-changed")
+            if item:
+                host_state.record_said(owner.db, said, item["id"])
         except Exception as e:  # noqa: BLE001 - a notice that cannot be sent is logged above
             log.warning("Could not send the shipped-changes notice: %s", e)
     return changed

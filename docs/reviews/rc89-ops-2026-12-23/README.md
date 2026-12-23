@@ -187,7 +187,11 @@ advance, `except ResearchHeld`, the dual documentary); three new methods before 
 each in `produce_deep_dive` and `resume_run`; `reserve_batch`, `BATCH_STOPS` and `batch_step`; `prebuild_sheets` (moved
 out of the daemon's nightly pass); the `run` and `facts` commands; the daemon's outcome branch.
 
-ROUND2
+Tests of this round (`-n 2`), 96 files: 2,890 passed, 1 skipped, 0 failed in each zone (local and TZ=UTC0). In the local run
+one source-reading test (`test_doc_adaptive_length.py`) failed on the moved pre-build loop; its marker was corrected and
+the file passes. Left for CI: 12 render-heavy files that import `fact_sheet` or call
+`run_cycle` (design cards, card fields, picture checks and coverage, captions, geo data), and the other importers of
+`main`. Not run: a real hold on a host, or a real daemon run.
 
 ## Deviations
 

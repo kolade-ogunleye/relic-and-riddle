@@ -215,3 +215,36 @@ the Obelisk narration now gains 7 words (6 before), an estimated 49.3 s.
 
 Tests on 93b5b7f2 (-n 2, --dist loadfile): the 55 core files, 1714 passed locally and 1714 with TZ=UTC0. The 38 further
 importers were last run on the first build. Lint ratchet OK, pyright 0 errors.
+
+## Round 3 (2026-12-23): a limit is true of its fact everywhere
+
+- R5. `faithful` asks `_true_side` of every conversion, the exact ones too. "over 6,600 feet" for over 2 km (6,562),
+  "more than 3,300 feet" for more than 1 km (3,281), "over 3,300 feet" for 1 km and "more than 33 feet" for more than 10
+  m (32.8) are no conversion: the checker reads them as written, and slides, cards, covers and headlines refuse them.
+- R6. `untraced_numbers` (every published surface, the acts of a documentary too) refuses a limit that is false of a fact
+  (`false_limits`) and names what to say: "narration: over 20 feet is not true of the fact (over 6 metres); say about 20
+  feet instead". One test per surface kind and case, and the figure asked for passes at once. The headline rule says it too.
+- The refusal has a margin, `LIMIT_SLACK` (0.25 %). Without it the check refused two real Reels (4 of 202 payload files):
+  "almost 31 miles" for almost 50 km, which is 31.07, 0.2 % off. Such a figure is not refused by code and not rewritten
+  for the checker, and `us_figure` never offers it. The smallest named case (6,600 for 6,562) is 0.58 % off.
+- A word that points the other way ("up to 20 feet", "nearly 20 feet" for over 6 metres) is false on every surface.
+- "about 6.6 short tons, or 6 tonnes" for over 6 t is shown as "about 6 tonnes, or 6 tonnes": its flat half never looks as
+  if it kept the limit.
+- CI's failure on 0a0fa8a8 was a test that read the source of the two graphics-planning calls. Both do carry the hedges
+  (followed by the units block); the test now reads the prompt that reaches the planner, on either writer and either path.
+
+Proof that nothing real is refused: 202 payload files (68 production, 134 development, each against every sheet of its
+topic), 147 limit figures read, 0 refused, 0 headline findings. Every ready figure of every committed sheet, alone, with
+the fact's words aloud and in brackets: 0 refused (tests/test_rc89_copy.py).
+
+The 73-payload comparison with the base is as before; 2,632 generated facts: 0 bad figures, 16 with none.
+
+Tests on 409391d4 (-n 2, --dist loadfile):
+
+| Set | Local | TZ=UTC0 |
+|---|---|---|
+| 55 core files | in the row below | 1789 passed |
+| the same with 14 more figure, card and Story files | 2139 passed | not run |
+| the 312 tests in 153 files that read source text (getsource, or a .py file opened) | 345 passed, 6 skipped | not run |
+
+The rest is left to CI. Lint ratchet OK, pyright 0 errors.

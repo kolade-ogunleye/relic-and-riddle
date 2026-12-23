@@ -68,14 +68,14 @@ It decides per redirect hop. A museum's 429 is left to its caller and holds noth
 
 ## 4. The longest hold
 
-**Cap: 3,600 s** (`commons.RATE_LIMIT_HOLD_MAX`), from 600 s up. Wikimedia's own waits are minutes to an hour, so an
-honest header is still obeyed whole. A host that is still limiting answers 429 again and is held again, so an over-long
-wait costs it at most one request an hour. A hold met in the night's search ends before the 07:00 run. A longer
-header is logged.
+**Cap: 86,400 s (24 h)** (`commons.RATE_LIMIT_HOLD_MAX`), from 600 s up. It was 3,600 s until fix round 1.
+Wikimedia asks clients to honour Retry-After and names no maximum, so any wait it can mean is kept whole, and only a
+faulty header is cut. A longer header is logged. The first version said that Wikimedia's own waits are "minutes to an
+hour": that claim came from the brief and has no source, so it is withdrawn.
 
 - The cap applies in the process, in the shared setting, and to the line the fetch script prints.
 - archive.org's in-process hold took any header too and uses the same function.
-- An over-long value already stored ends one hour after it was **written** (the setting's `updated_at`). Counted
+- An over-long value already stored ends 24 hours after it was **written** (the setting's `updated_at`). Counted
   from the reading, it would move at every read and never end. `main.main` rewrites it at a start; readers cap it
   regardless.
 
@@ -133,6 +133,32 @@ The UTC0 failures: two test stand-ins that differed from the live objects, corre
 
 **Not run:** 232 of the 358 test files that import a changed module, nearly all through `main` or `telegram_bot`
 only; and the 73 further files under UTC0. The machine was shared and the time box ended. CI's full suite covers them.
+
+## Fix round 1 (after the independent review of b9afaf77)
+
+- **R1, Retry-After honoured up to 24 h** (item 4 above). A wait can now end tomorrow, so the operator's Fetch says its
+  day then ("Thu 24 Dec 09:10 ABT"), also for a 429 that Fetch meets itself. A hold of more than one hour is one
+  Needs-you item, "Photo searches are paused", with the time it ends (`notice_conditions._photo_hold`). It rings once
+  per hold and resolves itself when the hold ends. It is a condition of the panel, so any process's hold shows,
+  the fetch script's included.
+- **O2, a restart while sending.** The send is recorded with its process. The next start says once, as a notice, what
+  Posting knows and offers 🔎 Check YouTube Short. The start's dashboard replaces the old card.
+- **O3** The response of the Wikimedia check in `free_evidence.page_text` is closed.
+- **O5, rows from before rc88.** The reset is read from Upload-Post's stored text (`publisher.with_reset`), so Posting
+  says it, and "Not there, post it" waits for it as for a newer row.
+- **O6, a late result.** It is drawn only while the panel is at the sending card's revision (`update_navigation_target`,
+  as a job's result). Otherwise it is a notice under the Short's own key: Needs you while the Short is unsettled, else
+  Info.
+- **Left as they are, by the lander's ruling:** O1 (`posting_panel` has no length guard, safe at today's 5 episodes a
+  page, not by construction at 10) and O4 ("not posted" follows today's Shorts setting, not the one in force when the
+  Reel posted).
+
+Tests of this round (`-n 2`): the touched files and the posting, Short, commons and fetch files, 48 files, 1,481 passed
+and 0 failed in the local zone and again under TZ=UTC0. Lint ratchet and pyright pass. The other importers were not run
+again; CI's full suite covers them.
+
+A hold stops every Wikimedia read, not only photo searches: Wikipedia and Wikidata reads wait too, now for up to a day.
+The notice says so.
 
 ## Deviations
 

@@ -136,8 +136,9 @@ carousel test there): the runaway needs a sweep to wake inside the carousel test
 ## Deviations and open risks
 
 - The evidence folder is dated 2026-12-23 as the brief names it (the shared gates name 2026-12-22).
-- The conftest rule uses pytest's `_pytest.monkeypatch` (`MonkeyPatch`, `derive_importpath`, `notset`), pinned at
-  pytest 9.0.3; a pytest that moves them fails the conftest import loudly, never silently.
+- The conftest rule first used pytest's private `_pytest.monkeypatch` names, tested on a local pytest 9.0.3. The project
+  pins 9.2.0, where `notset` is gone, so the first full CI run failed at collection on every shard. It now uses only
+  pytest's public `MonkeyPatch.setattr` signature; checked on 9.2.0 and 9.0.3.
 - A test that starts its own thread and only then sets a sleep stand-in now gets the real sleep in that thread. None of
   the 24 files with stand-ins does (all pass).
 - Other threads that outlive their test still exist (review-wait threads of `follow_review`, progress tickers that

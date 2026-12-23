@@ -1,5 +1,6 @@
 import json
 import os
+import pkgutil
 import re
 import sys
 import threading as _threading
@@ -7,9 +8,6 @@ import time as _time
 from pathlib import Path
 
 import pytest
-from _pytest.monkeypatch import MonkeyPatch as _MonkeyPatch
-from _pytest.monkeypatch import derive_importpath as _derive_importpath
-from _pytest.monkeypatch import notset as _notset
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -51,7 +49,7 @@ REAL_OUTPUT = APP_ROOT / real_state.OUTPUT
 # inside the carousel test. A stand-in now answers only the thread that set it and the threads started while it is
 # set; every thread that was already running sleeps for real.
 _REAL_SLEEP = _time.sleep
-_SETATTR = _MonkeyPatch.setattr
+_SETATTR = pytest.MonkeyPatch.setattr
 
 
 def sleep_for_this_test(stand_in):
@@ -63,17 +61,27 @@ def sleep_for_this_test(stand_in):
     return sleep
 
 
-def _scoped_setattr(self, target, name=_notset, value=_notset, raising=True):
-    if isinstance(target, str) and value is _notset:   # monkeypatch.setattr("time.sleep", stand_in)
-        attr, obj = _derive_importpath(target, raising)
-        if obj is _time and attr == "sleep" and callable(name):
-            return _SETATTR(self, target, sleep_for_this_test(name), raising=raising)
-    elif target is _time and name == "sleep" and callable(value):
-        return _SETATTR(self, target, name, sleep_for_this_test(value), raising=raising)
-    return _SETATTR(self, target, name, value, raising=raising)
+def _is_time_module(path):
+    """Whether the dotted `path` ("time", "src.scene_planner.time") names the time module."""
+    try:
+        return pkgutil.resolve_name(path) is _time
+    except (ImportError, AttributeError, ValueError):   # setattr itself says what is wrong with the path
+        return False
 
 
-_MonkeyPatch.setattr = _scoped_setattr
+def _scoped_setattr(self, target, *args, **kwargs):
+    """setattr with a stand-in for time.sleep scoped. Only pytest's public signature is used (setattr(module, "sleep",
+    f) and setattr("a.b.time.sleep", f)): its private names change between releases."""
+    if isinstance(target, str):
+        path, _, attr = target.rpartition(".")
+        if len(args) == 1 and attr == "sleep" and callable(args[0]) and _is_time_module(path):
+            args = (sleep_for_this_test(args[0]),)
+    elif target is _time and len(args) >= 2 and args[0] == "sleep" and callable(args[1]):
+        args = (args[0], sleep_for_this_test(args[1]), *args[2:])
+    return _SETATTR(self, target, *args, **kwargs)
+
+
+pytest.MonkeyPatch.setattr = _scoped_setattr
 
 
 def _stop_unless_the_env_file_was_skipped():

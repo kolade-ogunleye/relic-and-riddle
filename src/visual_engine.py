@@ -1056,7 +1056,7 @@ def evidence_texts(script_payload: Dict[str, Any]) -> List[str]:
     sheet's path (fact_review.sheet_path), so the sheet was never read and a signed figure ("between 94 and 104
     million years ago", Richat's sheet) failed as unsigned. A disputed fact with a hedge is evidence through its hedge
     only, as figure_gate.evidence_texts reads it (its flat statement is no evidence for an unhedged figure)."""
-    return [t for t, _ in _evidence_sources(script_payload)]
+    return [t for t, _ in _evidence_sources(script_payload) + _us_sources(script_payload)]
 
 
 _SHEETS: Dict[tuple, Any] = {}
@@ -1446,7 +1446,7 @@ def hedge_short_form(hedge: str) -> str:
 
 
 def _evidence_sources(script_payload: Dict[str, Any]) -> list:
-    """[(text, disputed)] of evidence_texts, in its order: a disputed fact's hedge marked True."""
+    """[(text, disputed)] of evidence_texts as the run states them, in its order (a disputed fact's hedge: True)."""
     from . import figure_gate
     fields = {k: script_payload[k] for k in EVIDENCE_KEYS if k in script_payload}
     sheet = fields.get("fact_sheet")
@@ -1457,9 +1457,15 @@ def _evidence_sources(script_payload: Dict[str, Any]) -> list:
     for fact in (sheet.get("facts") or []) if isinstance(sheet, dict) else []:
         if isinstance(fact, dict):
             disputed = bool(fact.get("disputed")) and str(fact.get("hedge") or "").strip()
-            for field in ("hedge",) if disputed else ("statement", "hedge"):   # with its ready US figure (rc89)
-                out += [(t, bool(disputed)) for t in unit_trace.with_us(str(fact.get(field) or ""))]
+            out += ([(str(fact.get("hedge") or ""), True)] if disputed
+                    else [(str(fact.get("statement") or ""), False), (str(fact.get("hedge") or ""), False)])
     return [(t, d) for t, d in out if t and t.strip()]
+
+
+def _us_sources(script_payload: dict[str, Any]) -> list:
+    """[(text, disputed)] of the evidence that gives a measure in metric only, with its ready US figure in
+    its place (rc89, unit_trace.with_us): what the writer is told to say, so a slide's US figure is signed too."""
+    return [(us, d) for t, d in _evidence_sources(script_payload) for us in unit_trace.with_us(t)[1:]]
 
 
 def _attributed(text: str, f: Any, disputed: bool) -> str:
@@ -1477,16 +1483,18 @@ def _attributed(text: str, f: Any, disputed: bool) -> str:
 
 def _signed_hedges(f: Any, script_payload: Dict[str, Any]) -> list:
     """[(signed hedge, attribution reason or "")] of every signed statement of the drawn figure `f`: the same values in
-    the same unit (or its bracketed conversion), as figures.truth_faults matches them exactly."""
+    the same unit (or its bracketed conversion), as figures.truth_faults matches them exactly; one the run states in
+    metric only is read in its US figure (_us_sources) only when no statement gives the figure itself."""
     from .figures import _canon, _eras_ok, parse
-    out = []
-    for text, disputed in _evidence_sources(script_payload):
-        for s in parse(text):
-            for v in (s, s.conv):
-                if (v is not None and _canon(v.unit) == _canon(f.unit) and _eras_ok(f, v)
-                        and v.values == f.values):
-                    out.append((s.hedge, _attributed(text, s, disputed)))
-                    break
+    out: list = []
+    for sources in (_evidence_sources, _us_sources):
+        for text, disputed in [] if out else sources(script_payload):
+            for s in parse(text):
+                for v in (s, s.conv):
+                    if (v is not None and _canon(v.unit) == _canon(f.unit) and _eras_ok(f, v)
+                            and v.values == f.values):
+                        out.append((s.hedge, _attributed(text, s, disputed)))
+                        break
     return out
 
 

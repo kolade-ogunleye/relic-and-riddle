@@ -527,7 +527,8 @@ def _ready(m: Measure, unit: str, bounds: tuple[str, ...], digits: int) -> Measu
 def false_limit(copy: Measure, texts: list[str]) -> str:
     """The measure of `texts` (a run's evidence) that `copy`, said as a limit, converts on its wrong side ("over 20
     feet" for over 6 metres, 19.7 feet), as they say it; "" when they say the copy's own figure, or its limit
-    is true.""" stated = [(t, m) for t in texts for m in measures(t)]
+    is true."""
+    stated = [(t, m) for t in texts for m in measures(t)]
     if copy.bound not in ("floor", "ceiling") or any(
             m.unit == copy.unit and [_value(e) for e in m.ends] == [_value(e) for e in copy.ends] for _, m in stated):
         return ""

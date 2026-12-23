@@ -321,15 +321,20 @@ def _rounded(copy: Measure, fact: Measure) -> bool:
     return True
 
 
-def _true_side(copy: Measure, fact: Measure) -> bool:
+# How far on the wrong side a limit must be to refuse a script or a drawn line for it (false_limits): two real Reels say
+# "almost 31 miles" for almost 50 km (31.07, 0.2 % off). Nearer than this it is left, as written, to the checking model.
+LIMIT_SLACK = 0.0025
+
+
+def _true_side(copy: Measure, fact: Measure, slack: float = 1e-9) -> bool:
     """Whether a floor ("over") is no higher, and a ceiling ("up to", "nearly", "under") no lower, than the fact,
     and neither stands for the other."""
     if {copy.bound, fact.bound} == {"floor", "ceiling"}:
         return False
     ends = [(_value(said), _convert(_value(stated), fact.unit, copy.unit))
             for said, stated in zip(copy.ends, fact.ends, strict=True)]
-    return not (copy.bound == "floor" and any(v > c + 1e-9 * abs(c) for v, c in ends)
-                or copy.bound == "ceiling" and any(v < c - 1e-9 * abs(c) for v, c in ends))
+    return not (copy.bound == "floor" and any(v > c + slack * abs(c) for v, c in ends)
+                or copy.bound == "ceiling" and any(v < c - slack * abs(c) for v, c in ends))
 
 
 def over_precise(copy: Measure, fact: Measure) -> bool:
@@ -550,8 +555,9 @@ class FalseLimit:
 
 def false_limits(text: str, texts: list[str]) -> list[FalseLimit]:
     """Each measure of `text`, said as a limit, that converts a measure of `texts` (the facts and their quotes, or a
-    run's evidence) on its wrong side or with a word that points the other way ("up to 20 feet" for over 6 metres).
-    None where they state that very figure (it is then judged as any claim), or where it is true of one of them."""
+    run's evidence) on its wrong side (by more than LIMIT_SLACK) or with a word that points the other way ("up to 20
+    feet" for over 6 metres). None where they state that very figure (it is then judged as any claim), or where it is
+    true of one of them."""
     limits = [m for m in measures(text) if m.bound in ("floor", "ceiling")]
     stated = [(t, found, m) for t in texts for found in [measures(t)] for m in found] if limits else []
     out = []
@@ -560,7 +566,7 @@ def false_limits(text: str, texts: list[str]) -> list[FalseLimit]:
             continue
         near = [(t, found, m) for t, found, m in stated if _converts(copy, m) and all(
             _within(x, y, m, copy.unit) for x, y in zip(copy.ends, m.ends, strict=True))]
-        wrong = [x for x in near if not _true_side(copy, x[2])]
+        wrong = [x for x in near if not _true_side(copy, x[2], LIMIT_SLACK)]
         if wrong and len(wrong) == len(near):
             t, found, m = wrong[0]
             as_said = " ".join(x for x in (m.bound_words, t[m.start:m.end]) if x)

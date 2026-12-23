@@ -454,6 +454,14 @@ def test_a_false_limit_is_never_drawn_nor_a_headline(said, fact, true, curated_p
     assert f"say {true}" in title
 
 
+def test_a_limit_off_by_a_hair_is_left_to_the_checker_and_never_offered():
+    """Two real Reels said "almost 31 miles" for almost 50 kilometres (31.07): not refused in code, not rewritten."""
+    sheet, copy = _sheet("It spans almost 50 kilometres."), [("narration", "It spans almost 31 miles.")]
+    assert trace_check.untraced_numbers({"narration_script": copy[0][1]}, sheet) == []
+    assert ut.in_fact_units(copy, sheet)[0] == copy
+    assert [r.us for r in ut.us_figures(sheet)] == ["about 31 miles"]
+
+
 def test_a_limit_the_facts_or_a_quote_state_themselves_is_left_to_the_checker():
     sheet = _sheet("The wall is over 6 metres high.")
     sheet["facts"][0]["evidence"][0]["quote"] = "a wall over 20 feet (6 m) high"

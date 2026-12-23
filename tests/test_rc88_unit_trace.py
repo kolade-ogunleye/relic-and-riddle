@@ -58,17 +58,64 @@ def test_a_wrong_or_over_rounded_conversion_is_not(said, why):
     ("137 feet", "41.75 metres", False),       # one figure stated to the centimetre: 137 ft is coarser
     ("136.98 feet", "41.75 metres", True),
     ("2,192 °F", "1,200 °C", True), ("2,190 °F", "1,200 °C", False),
+    ("-22 °F", "-30 °C", True), ("-22 °F", "−30 °C", True), ("22 °F", "-30 °C", False),
     ("about 2.501 km²", "618 acres", True), ("about 2.5 km²", "618 acres", False),
-    ("1,320.86 gallons", "5,000 litres", True), ("1,321 gallons", "5,000 litres", False),
-    ("1,321 gallons", "5 m³", True),
-    ("2,403,039 lb", "1,090 tonnes", True), ("2,403,000 lb", "1,090 tonnes", False),
+    ("10,764 square feet", "1,000 square metres", True),
+    ("1,320.9 gallons", "5,000 litres", True), ("1,321 gallons", "5,000 litres", False),
+    ("1,300 gallons", "5 m³", True), ("1,321 gallons", "5 m³", False),     # 3 tonnes' kind of case: too fine
+    ("2,403,000 lb", "1,090 tonnes", True), ("2,403,039 lb", "1,090 tonnes", False),
     ("1,090 tonnes", "2,403,039 lb", False),
-    ("40 km/h", "25 mph", True), ("25 mph", "40.2 km/h", False),
+    ("6,600 pounds", "3 tonnes", True), ("6,614 pounds", "3 tonnes", False),
+    ("40.2 km/h", "25 mph", True), ("40 km/h", "25 mph", False),          # "40" may be to the ten
+    ("25 mph", "40.2 km/h", False),
     ("280 feet", "85 m", False),              # 278.9 ft
     ("85 m", "85 metres", False),             # the same unit: no conversion
 ])
 def test_each_kind_of_unit_converts_by_the_same_rule(said, fact, ok):
     assert ut.faithful(_fact(said), _fact(fact)) is ok
+
+
+@pytest.mark.parametrize("said, fact", [
+    ("137.8 feet", "42 metres"), ("137.795 feet", "42 metres"), ("328.08 feet", "about 100 m"),
+    ("1.6093 km", "1 mile"), ("1.609 km", "1 mile"), ("6,614 pounds", "3 tonnes"),
+])
+def test_a_figure_finer_than_its_fact_is_no_conversion_of_it(said, fact):
+    """Review R2: a conversion may not state more than the fact does (one significant digit more at most)."""
+    copy, stated = _fact(said), _fact(fact)
+    assert not ut.faithful(copy, stated) and ut.over_precise(copy, stated)
+
+
+@pytest.mark.parametrize("said, fact", [("138 feet", "42 metres"), ("328 feet", "about 100 m"),
+                                        ("1.6 km", "1 mile")])
+def test_one_more_significant_digit_is_still_the_fact(said, fact):
+    assert ut.faithful(_fact(said), _fact(fact))
+
+
+@pytest.mark.parametrize("text", ["a 7 ft 2 in statue", "7 feet 2 inches", "5 feet, 9 inches tall", "1/3 feet",
+                                  "1½ feet", "a 33 x 66 ft hall", "10 by 20 m", "10 m per second", "5 km/day"])
+def test_a_figure_read_only_in_part_is_no_measure(text):
+    """Review R7: never a figure's first digits: two units, a fraction, a dimension pair, a rate is not converted."""
+    assert ut.measures(text) == []
+    sheet = {"facts": [{"id": "F1", "statement": "The statue is 2 m tall, the hall 10 by 20 metres, 1 m a second."}]}
+    shown, made = ut.in_fact_units([("narration", text)], sheet)
+    assert shown == [("narration", text)] and made == []
+
+
+@pytest.mark.parametrize("text, ends", [("-30 °C", ("-30",)), ("−30 °C", ("-30",)),
+                                        ("from -30 to -20 °C", ("-30", "-20")),
+                                        ("137-138 ft", ("137", "138")), ("137 -138 ft", ("137", "138"))])
+def test_a_sign_is_read_and_a_span_dash_is_not_one(text, ends):
+    [m] = ut.measures(text)
+    assert m.ends == ends
+
+
+def test_a_negative_fact_is_never_shown_without_its_sign():
+    """Review: "86 °F" for "−30 °C" was shown as "30 °C"; -22 °F is the conversion, shown with the fact's sign."""
+    sheet = {"facts": [{"id": "F1", "statement": "Winter nights fall to −30 °C."}]}
+    said = [("narration", "Nights fall to 86 °F.")]
+    assert ut.in_fact_units(said, sheet)[0] == said
+    shown, _ = ut.in_fact_units([("narration", "Nights fall to -22 °F.")], sheet)
+    assert shown == [("narration", "Nights fall to −30 °C.")]
 
 
 def _refuses_feet(seen: list):
@@ -102,6 +149,76 @@ def test_the_three_obelisk_claims_trace(monkeypatch):
     assert "137 feet" not in seen[0] and "41.75 metres and 42 metres" in seen[0]
     # the audit says the claim as published, not as the checker read it
     assert audits[0]["claim"] == NARRATION and audits[0]["verdict"] == "traced"
+
+
+def _refuses_feet_anywhere(seen: list):
+    """Production's verdict, as strict as it can be: every claim is refused when feet appear ANYWHERE in the prompt
+    (the package, the writer's sentence trace, the checked copy), else traced."""
+    def call(system, prompt, schema, **k):
+        seen.append(prompt)
+        feet = re.search(r"\b\d[\d,.]*\s*(feet|ft)\b", prompt)
+        package = prompt.split("<package>\n", 1)[1].split("\n</package>", 1)[0]
+        return trace_check.TraceReport(claims=[trace_check.TracedClaim(
+            claim=re.match(r"\[[^\]]+\] (.*)", line).group(1), where=re.match(r"\[([^\]]+)\]", line).group(1),
+            fact_ids=["fact-3"], verdict="untraced" if feet else "traced", note="feet" if feet else "Fact-3")
+            for line in package.splitlines()])
+    return call
+
+
+def test_a_real_reel_payload_traces_with_its_sentence_trace(monkeypatch):
+    """Review R1: every Reel payload carries the writer's sentence trace; it showed the checker the feet."""
+    seen: list = []
+    monkeypatch.setattr(trace_check.free_llm, "call", _refuses_feet_anywhere(seen))
+    payload = {**_payload(), "sentence_trace": [{"sentence": NARRATION, "fact_ids": ["fact-3"],
+                                                 "trace_type": "domain_fact"}]}
+    passed, _, audits, message = trace_check.check(payload, SHEET)
+    assert passed, message
+    trace = seen[0].split("<writer_sentence_trace>", 1)[1]
+    assert "41.75 metres and 42 metres" in trace and "feet" not in trace
+    assert audits[0]["claim"] == NARRATION
+
+
+def test_an_edit_check_shows_the_unchanged_copy_in_the_facts_units(monkeypatch):
+    """Review R1: the edit check's <checked_copy> context is converted like the package."""
+    seen: list = []
+    monkeypatch.setattr(trace_check.free_llm, "call", _refuses_feet_anywhere(seen))
+    payload = {"narration_script": NARRATION + " It still lies in the quarry.", **{
+        k: v for k, v in _payload().items() if k != "narration_script"}}
+    passed, _, _, message = trace_check.check(payload, SHEET, only=[("narration", "It still lies in the quarry.")])
+    assert passed, message
+    context = seen[0].split("<checked_copy>", 1)[1].split("</checked_copy>", 1)[0]
+    assert "41.75 metres and 42 metres" in context and "feet" not in context and " ft" not in context
+
+
+@pytest.mark.parametrize("narration, fact, ok", [
+    ("The plaza covers 10,764 square feet.", "The plaza covers 1,000 square metres.", True),
+    ("The block weighs 6,600 pounds.", "The block weighs 3 tonnes.", True),
+    ("The block weighs 6,614 pounds.", "The block weighs 3 tonnes.", False),     # finer than "3 tonnes"
+    ("The kiln reached 2,192 °F.", "Its kiln reached 1,200 °C.", True),
+    ("The cistern holds 26.4 gallons.", "The cistern holds 100 litres.", True),
+    ("Trains ran at 40.2 km/h.", "Trains ran at 25 mph.", True),
+    ("The obelisk is 137.8 feet long.", "The obelisk is 42 metres long.", False),
+    ("The obelisk is 137.795 feet long.", "The obelisk is 42 metres long.", False),
+    ("The obelisk is 138 feet long.", "The obelisk is 42 metres long.", True),
+    ("Winter nights fall to 86 °F.", "Winter nights fall to −30 °C.", False),
+])
+def test_the_number_check_reads_the_same_rule(monkeypatch, narration, fact, ok):
+    """Review R3: the number check accepts what unit_trace traces, in every kind, and refuses a finer figure."""
+    sheet = {"facts": [{"id": "fact-3", "statement": fact, "kind": "claim", "disputed": False, "hedge": "",
+                        "evidence": [{"url": "https://www.example.org/f", "tier": 1, "quote": fact}]}]}
+    assert (trace_check.untraced_numbers({"narration_script": narration}, sheet) == []) is ok
+    monkeypatch.setattr(trace_check.free_llm, "call", lambda *a, **k: trace_check.TraceReport(claims=[
+        trace_check.TracedClaim(claim=narration, where="narration", fact_ids=["fact-3"], verdict="traced", note="")]))
+    assert trace_check.check({"narration_script": narration}, sheet)[0] is ok
+
+
+def test_the_number_check_is_no_broader_than_before_for_the_rest():
+    """A bare number, or a measure no fact of its kind converts to, keeps the number check it had (+-3 %)."""
+    sheet = {"facts": [{"id": "F1", "statement": "The tower is 85 metres tall and 1,200 years old.", "kind": "claim",
+                        "disputed": False, "hedge": "", "evidence": []}]}
+    assert trace_check.untraced_numbers({"narration_script": "It stands about 280 feet (85 m) tall."}, sheet) == []
+    assert trace_check.untraced_numbers({"narration_script": "It is 1,300 years old."}, sheet) == [
+        "narration: 1300 is not in the fact sheet"]
 
 
 def test_the_graphic_line_traces_too():

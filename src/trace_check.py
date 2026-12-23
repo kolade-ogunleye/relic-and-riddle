@@ -125,14 +125,21 @@ def checker_models() -> dict[str, str]:
 def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
                      pairs: list[tuple[str, str]] | None = None) -> list[str]:
     """Deterministic layer: numbers that appear in published text (`pairs`, else every surface) but nowhere in the
-    sheet."""
+    sheet. A figure in another unit than its fact is decided by unit_trace's one rule (rc88): a faithful conversion is
+    in the sheet in every kind it reads (area, volume, mass, temperature, speed as well as length), and one stated
+    more finely than its fact ("137.8 feet" for "42 metres") is not, whatever the +-3 % below would say."""
     supported = fact_sheet.all_numbers(sheet)
     problems = []
     for where, text in surfaces(payload) if pairs is None else pairs:
+        traced, finer = unit_trace.number_verdicts(text, sheet)
         for n in fact_sheet.numbers_in(text):
             if n <= 10 and where in ("slide", "story"):
                 continue  # slide/step counters ("02") aren't claims
-            if not fact_sheet._number_supported(n, supported):
+            if n in supported or n in traced:
+                continue
+            if n in finer:
+                problems.append(f"{where}: {n:g} is stated more finely than the fact sheet states it")
+            elif not fact_sheet._number_supported(n, supported):
                 problems.append(f"{where}: {n:g} is not in the fact sheet")
     return sorted(set(problems))
 
@@ -305,10 +312,13 @@ EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator chan
              "list none of its claims.")
 
 
-def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]]) -> str:
+def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]], sheet: dict[str, Any] | None = None) -> str:
+    """The copy an edit left as it was, as context, its faithful conversions in the fact's units like the package's
+    (unit_trace.in_fact_units: the model never reads the conversion it may not judge)."""
     changed = {(w, _norm(s)) for w, s in only}
     rest = [(w, " ".join(u for u in _units(w, t) if (w, _norm(u)) not in changed)) for w, t in surfaces(payload)]
-    return _package([(w, t) for w, t in rest if t.strip()])
+    shown, _ = unit_trace.in_fact_units([(w, t) for w, t in rest if t.strip()], sheet)
+    return _package(shown)
 
 
 # ---------------------------------------------------------------- conflicting readings (rc87)
@@ -411,11 +421,13 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
     if only is not None:
-        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs)}\n</checked_copy>\n\n{EDIT_NOTE}"
+        trace_hint = f"\n\n<checked_copy>\n{_edit_context(payload, pairs, sheet)}\n</checked_copy>\n\n{EDIT_NOTE}"
     if traces:
         trace_lines = []
         for t in traces:
             s_text = t.get("sentence") if isinstance(t, dict) else getattr(t, "sentence", str(t))
+            # the writer's sentence as the package shows it (rc88 review: the trace still said the feet)
+            [(_, s_text)], _ = unit_trace.in_fact_units([("narration", str(s_text or ""))], sheet)
             f_ids = t.get("fact_ids") if isinstance(t, dict) else getattr(t, "fact_ids", [])
             t_type = t.get("trace_type") if isinstance(t, dict) else getattr(t, "trace_type", "")
             trace_lines.append(f"- \"{s_text}\" -> declared facts: {f_ids} ({t_type})")
@@ -662,7 +674,7 @@ def evidence_check(payload: dict[str, Any], sheet: dict[str, Any], *,
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
     if only is not None:
-        context = prompt_fence.fence("checked_copy", _edit_context(payload, judged), mark)
+        context = prompt_fence.fence("checked_copy", _edit_context(payload, judged, sheet), mark)
         prompt += f"\n\n{context}\n\n{EDIT_NOTE}"
     from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"

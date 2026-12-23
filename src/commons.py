@@ -148,6 +148,17 @@ def hold_ends():
     return datetime.now(UTC) + timedelta(seconds=left) if left > 0 else None
 
 
+def wikimedia_held() -> list[str]:
+    """What holds Wikimedia for this process: its own held Wikimedia hosts, and the shared hold another process met."""
+    return held_hosts(wikimedia=True) + (["Wikimedia (a hold another process met)"] if _shared_hold_ends() else [])
+
+
+def wikimedia_hold_ends():
+    """The later end of this process's Wikimedia holds and the shared one, or None."""
+    ends = [t for t in (hold_ends(), _shared_hold_ends()) if t is not None]
+    return max(ends) if ends else None
+
+
 def _shared_hold_ends():
     """The shared Wikimedia hold's end (share_holds), or None; a reader that fails holds nothing more."""
     from datetime import UTC, datetime

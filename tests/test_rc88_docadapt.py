@@ -12,7 +12,7 @@ Wikimedia rule.
 3. Archive film: at most one search a night; archive.org's 429 stops the whole search and is not recorded as made.
 
 Review fix round 1 (lander rulings R1-R3, A, C, D, E, G):
-R1. The nightly intake (photo refresh and film search) asks no Europeana without EUROPEANA_PROJECT_KEY=true.
+R1. The nightly intake (photo refresh and film search) asks no Europeana without EUROPEANA_KEY_KIND=project.
 R2. A disk under the pre-flight minimum plus one night's intake skips it, said once; pending film is capped per topic.
 R3. One 429 hold for the process tree: the fetch script reports the hold it applied (Retry-After whole), kept in the
     database (a run and a restarted daemon hold it too) with this process's own commons hold.
@@ -409,8 +409,8 @@ def _hosts(urls):
 
 @pytest.mark.parametrize("project_key", [False, True])
 def test_the_nightly_film_search_asks_europeana_only_with_a_project_key(project_key, ap, db, tmp_path, monkeypatch):
-    """The reviewer's harness: documentaries on, a personal Europeana key, the setting absent (False) -> no
-    api.europeana.eu request; EUROPEANA_PROJECT_KEY=true -> Europeana is asked."""
+    """The reviewer's harness: documentaries on, a personal Europeana key, EUROPEANA_KEY_KIND personal (the default)
+    -> no api.europeana.eu request; EUROPEANA_KEY_KIND=project -> Europeana is asked."""
     from src import documentary_length
     monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
     monkeypatch.setattr(config, "EUROPEANA_API_KEY", "personal-key")
@@ -554,11 +554,11 @@ def test_a_full_disk_skips_the_documentary_intake(ap, db, tmp_path, monkeypatch)
     monkeypatch.setattr("src.topic_store.read_queries", lambda path: {})
     _pools(monkeypatch, ap, {"due": {"images": [_photo(i) for i in range(12)]}})
     monkeypatch.setattr(archive_film, "find", lambda *a, **k: pytest.fail("no film search on a full disk"))
-    _free(monkeypatch, ap, 7.9)                                         # under 5 GB (pre-flight) + 3 GB
-    assert "under the 8 GB it keeps" in ap.documentary_space_short(tmp_path)
+    _free(monkeypatch, ap, 7.6)                                         # under 5 GB (pre-flight) + 2.69 GB
+    assert "under the 7.7 GB it keeps" in ap.documentary_space_short(tmp_path)   # 5 + (40 x 50 + 500 + 250) / 1024
     assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) is None
     assert ap.documentary_film_intake([{"id": "due", "title": "Due"}], db, tmp_path) == []
-    _free(monkeypatch, ap, 8.1)
+    _free(monkeypatch, ap, 7.8)
     assert ap.documentary_space_short(tmp_path) is None
     assert ap.documentary_refresh_pick([{"id": "due"}], Path("assets")) == "due"
 
@@ -759,3 +759,128 @@ def test_a_caption_that_opens_with_a_bare_figure_keeps_it_for_the_number_check()
     assert caption("1. The stone ring\n2. The walls\n3. The well") == "The stone ring\nThe walls\nThe well"
     assert caption("1. 0:00 Intro") == "Intro"                            # a numbered timestamp is navigation
     assert caption("18. That's it.\n\n3. The ring\n4. Its walls") == "18. That's it.\n\nThe ring\nIts walls"
+
+
+# ---------------------------------------------------------------------------------------------- fix round 3
+
+
+def _doc_pool(ap, monkeypatch, state):
+    from src import credits, image_review
+    monkeypatch.setattr("src.documentary_length.photo_target", lambda tid: 61)
+    monkeypatch.setattr(ap, "_load_pool", lambda folder: copy.deepcopy(state))
+    monkeypatch.setattr(ap, "save_credits", lambda folder, cr: (state.clear(), state.update(copy.deepcopy(cr))))
+    monkeypatch.setattr(ap, "pool_lock", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(ap, "not_ready_reason", lambda *a, **k: "")
+    monkeypatch.setattr(image_review, "review_pool", lambda topic, folder: {"status": "approved", "kept": 0})
+    monkeypatch.setattr(credits, "rights_gap", lambda rec: "")
+
+
+def test_a_busy_pool_is_not_recorded_as_a_documentary_search(ap, monkeypatch):
+    """Fix round 3 (R2-1), the reviewer's probe: the pool lock is held at 03:00 (POOL_BUSY_EXIT): no search made."""
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    _doc_pool(ap, monkeypatch, state)
+    runs = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
+        returncode=ap.POOL_BUSY_EXIT, stdout="", stderr=""))
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert len(runs) == 1 and "pool_doc_fetched_at" not in state
+
+
+def test_a_pass_that_makes_no_search_is_not_recorded_as_a_documentary_search(ap, monkeypatch):
+    """Fix round 3 (R2-1): a Reel search an hour ago found nothing (searched_empty_recently), so no search is made."""
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(), "pool_fetch_added": 0}
+    _doc_pool(ap, monkeypatch, state)
+    runs = []
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: runs.append(cmd) or SimpleNamespace(
+        returncode=0, stdout="", stderr=""))
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert runs == [] and "pool_doc_fetched_at" not in state
+
+
+def test_a_made_documentary_search_that_ends_on_its_own_is_recorded(ap, monkeypatch):
+    state = {"reviewed": True, "images": [_photo(i) for i in range(12)],
+             "pool_fetched_at": (datetime.now(UTC) - timedelta(days=10)).isoformat()}
+    _doc_pool(ap, monkeypatch, state)
+    monkeypatch.setattr(ap.subprocess, "run", lambda cmd, **k: SimpleNamespace(
+        returncode=0, stdout=f"{ap_commons().DOWNLOADS_LINE}5\n", stderr=""))   # nothing added: ends on its own
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, Path("assets"), refresh=True, documentary=True)
+    assert "pool_doc_fetched_at" in state
+
+
+def _fetch_script_with_shared_hold(monkeypatch, ap, argv):
+    from src import commons
+    from src.db import PipelineDatabase
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import fetch_commons_images as fetch
+    monkeypatch.setattr(commons, "_held_until", {})
+    ap.register_holds()
+    PipelineDatabase().set_setting(ap.RATE_LIMIT_SETTING, (datetime.now(UTC) + timedelta(hours=1)).isoformat())
+    topics = [{"id": "a"}, {"id": "b"}]
+    monkeypatch.setattr(fetch, "reconfirm_held", lambda *a: None)
+    monkeypatch.setattr(fetch, "PipelineDatabase", lambda: SimpleNamespace(list_all_topics=lambda: topics))
+    monkeypatch.setattr("src.topic_store.read_queries", lambda path: {"a": {"queries": ["q"]}, "b": {"queries": ["q"]}})
+    monkeypatch.setattr(sys, "argv", ["fetch_commons_images.py", *argv])
+    return fetch, commons
+
+
+@pytest.mark.parametrize("argv", [[], ["--documentary", "--max-downloads", "40"]])
+def test_a_shared_hold_stops_the_fetch_script_as_rate_limited(argv, ap, monkeypatch, capsys):
+    """Fix round 3 (ruling 2): a hold another process met, already in force: no topic searched, exit 76."""
+    fetch, commons = _fetch_script_with_shared_hold(monkeypatch, ap, argv)
+    monkeypatch.setattr(fetch, "fetch_topic", lambda *a, **k: pytest.fail("nothing is asked under the hold"))
+    assert fetch.main() == commons.RATE_LIMITED_EXIT
+    out = capsys.readouterr().out
+    assert "rate limited by Wikimedia" in out and "Commons request failed" not in out
+    assert commons.HOLD_UNTIL_LINE in out
+
+
+@pytest.mark.parametrize("argv", [[], ["--documentary", "--max-downloads", "40"]])
+def test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed(argv, ap, monkeypatch, capsys):
+    """Fix round 3 (ruling 2), the reviewer's race: the hold lands while the script runs; its next request raises
+    RateLimited from the shared hold. Before: "Commons request failed", exit 2, recorded as an empty search."""
+    fetch, commons = _fetch_script_with_shared_hold(monkeypatch, ap, argv)
+    from src.db import PipelineDatabase
+    PipelineDatabase().set_setting(ap.RATE_LIMIT_SETTING, "")
+    searched = []
+
+    def fetch_topic(topic, *a, **k):
+        searched.append(topic["id"])
+        PipelineDatabase().set_setting(ap.RATE_LIMIT_SETTING, (datetime.now(UTC) + timedelta(hours=1)).isoformat())
+        commons._get("https://commons.wikimedia.org/w/api.php", {"action": "query"})   # held: raises, nothing sent
+    monkeypatch.setattr(fetch, "fetch_topic", fetch_topic)
+    monkeypatch.setattr("requests.get", lambda *a, **k: pytest.fail("no request under the hold"))
+    assert fetch.main() == commons.RATE_LIMITED_EXIT and searched == ["a"]
+    out = capsys.readouterr().out
+    assert "Commons request failed" not in out and "rate limited by Wikimedia" in out
+
+
+def test_the_disk_headroom_follows_the_caps(ap, monkeypatch):
+    """Fix round 3 (ruling 3): derived from the caps, not a constant."""
+    monkeypatch.setattr(config, "COMMONS_DOWNLOAD_MAX_MB", 50)
+    monkeypatch.setattr(config, "ARCHIVE_FILM_MAX_MB", 250)
+    assert ap.documentary_space_headroom_gb() == (40 * 50 + 500 + 250) / 1024
+    monkeypatch.setattr(config, "COMMONS_DOWNLOAD_MAX_MB", 100)
+    monkeypatch.setattr(config, "ARCHIVE_FILM_MAX_MB", 1000)
+    monkeypatch.setattr(ap, "DOC_DOWNLOADS_PER_NIGHT", 20)
+    assert ap.documentary_space_headroom_gb() == (20 * 100 + 500 + 1000) / 1024
+    _free(monkeypatch, ap, 8.0)                                         # under 5 + 3.42
+    assert "under the 8.4 GB" in ap.documentary_space_short()
+
+
+def test_an_unreadable_hold_database_is_no_hold_said_once(ap, monkeypatch, caplog):
+    """Fix round 3 (ruling 4): read-only with a short timeout; an unreadable database is 'no hold', warned once."""
+    import sqlite3
+
+    from src.db import PipelineDatabase
+    PipelineDatabase().set_setting("x", "y")   # the database exists
+    assert ap.HOLD_READ_TIMEOUT <= 1.0
+
+    def refuse(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(sqlite3, "connect", refuse)
+    monkeypatch.setattr(ap, "_hold_read_warned", False)
+    with caplog.at_level("WARNING", logger="src.asset_pipeline"):
+        assert [ap._stored_hold() for _ in range(5)] == [None] * 5
+    assert len([r for r in caplog.records if "could not be read" in r.getMessage()]) == 1

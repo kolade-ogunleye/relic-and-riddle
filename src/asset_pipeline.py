@@ -87,7 +87,7 @@ RATE_LIMIT_SETTING = "wikimedia-rate-limit-until"   # UTC ISO time
 _held_until: datetime | None = None   # the same hold in this process, should the database refuse it
 
 
-_hold_db: dict = {}   # the database the hold is kept in, opened once per path (commons reads it at each request)
+_hold_db: dict = {}   # the database the hold is written to, opened once per path
 
 
 def _hold_database():
@@ -99,13 +99,34 @@ def _hold_database():
     return _hold_db[path]
 
 
+HOLD_READ_TIMEOUT = 1.0   # s: a locked database never stalls a Wikimedia request for the 30 s busy timeout
+_hold_read_warned = False
+
+
 def _stored_hold() -> datetime | None:
-    try:
-        at = datetime.fromisoformat(_hold_database().get_setting(RATE_LIMIT_SETTING) or "")
-    except (TypeError, ValueError):
+    """The shared hold's end: read-only, with a short timeout (commons asks at each Wikimedia request). A database
+    that cannot be read holds nothing more than this process's own hold; that is said once per process."""
+    global _hold_read_warned
+    import sqlite3
+
+    from . import db
+    path = Path(db.DB_PATH)
+    if not path.is_file():
         return None
-    except Exception as e:  # noqa: BLE001 - an unreadable database holds nothing more than this process's own hold
-        log.warning("The rate limit hold could not be read: %s", e)
+    try:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=HOLD_READ_TIMEOUT)
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (RATE_LIMIT_SETTING,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        if not _hold_read_warned:
+            _hold_read_warned = True
+            log.warning("The shared rate limit hold could not be read (%s); only this process's own holds apply.", e)
+        return None
+    try:
+        at = datetime.fromisoformat(str(row[0] if row else "") or "")
+    except (TypeError, ValueError):
         return None
     return at if at.tzinfo is not None else None
 
@@ -274,7 +295,16 @@ REVIEW_SECONDS_PER_PHOTO = 10
 # what a run needs) after its own worst case: DOC_DOWNLOADS_PER_NIGHT originals at about 20 MB (production's largest
 # photo measured 16.9 MB) and a film search held to FILM_PENDING_MAX_MB, which may end one whole film past it (pending/
 # keeps the downloaded film: up to about 750 MB).
-DOC_SPACE_HEADROOM_GB = 3.0
+
+
+def documentary_space_headroom_gb() -> float:
+    """One night's documentary intake at most (GiB), from its caps (fix round 3): DOC_DOWNLOADS_PER_NIGHT downloads at
+    COMMONS_DOWNLOAD_MAX_MB, the pending film cap and one whole film past it (ARCHIVE_FILM_MAX_MB)."""
+    from . import config
+    return (DOC_DOWNLOADS_PER_NIGHT * config.COMMONS_DOWNLOAD_MAX_MB + FILM_PENDING_MAX_MB
+            + config.ARCHIVE_FILM_MAX_MB) / 1024
+
+
 # A topic's films waiting for the operator's choice, at most (nightly intake only): a topic at the cap is not searched
 # until films are chosen or dropped; a search stops at the cap, so no film past it is downloaded.
 FILM_PENDING_MAX_CLIPS, FILM_PENDING_MAX_MB = 2, 500
@@ -317,7 +347,7 @@ def documentary_pass_seconds(downloads: int) -> float:
 
 def documentary_space_short(path: Path | None = None) -> str | None:
     """Why the night's documentary intake is skipped for disk space (one line), or None when it has room: the
-    pre-flight minimum plus DOC_SPACE_HEADROOM_GB free where the topics' assets are kept."""
+    pre-flight minimum plus documentary_space_headroom_gb free where the topics' assets are kept."""
     from .ops import PreFlightHealthChecker
     minimum = PreFlightHealthChecker().min_disk_gb
     where = Path(path or ASSETS_DIR)
@@ -327,10 +357,11 @@ def documentary_space_short(path: Path | None = None) -> str | None:
         free = shutil.disk_usage(str(where)).free / 1024 ** 3
     except OSError as e:
         return f"its free disk space could not be read ({e})"
-    if free >= minimum + DOC_SPACE_HEADROOM_GB:
+    headroom = documentary_space_headroom_gb()
+    if free >= minimum + headroom:
         return None
-    return (f"{free:.1f} GB free, under the {minimum + DOC_SPACE_HEADROOM_GB:g} GB it keeps (the {minimum:g} GB a run "
-            f"needs and {DOC_SPACE_HEADROOM_GB:g} GB for one night's documentary photos and film)")
+    return (f"{free:.1f} GB free, under the {minimum + headroom:.1f} GB it keeps (the {minimum:g} GB a run needs and "
+            f"{headroom:.1f} GB for one night's documentary photos and film)")
 
 
 DOC_SPACE_NOTICE = "documentary-space-short"   # when the disk-full notice was sent ("" once there is room again)
@@ -476,6 +507,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         log.info("No documentary photo search for %s: past the night's window.", tid)
         doc_due = False
     doc_cut = False   # cut by the window, the nightly download cap or a 429: its period is not recorded as searched
+    doc_made = False  # a documentary search was made in this call (fix round 3: a busy pool or no search is none)
 
     def doc_done() -> None:
         """The documentary's passes ended on their own: its search is recorded for the refresh period (ruling 4)."""
@@ -537,6 +569,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL or doc_gap else None, **mode)
             if doc_gap:
                 doc_left -= _downloads_made
+                doc_made = doc_made or fetched
             if fetched:   # only a search that was not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
                     credits = _load_pool(folder)
@@ -555,7 +588,8 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         if doc_due:   # the documentary's extra passes look for its photos only, never for the Reel's shot quotas
             if pool_ready(tid, assets_dir, beats) and len(usable_photos(images)) >= doc_photos \
                     and (shot_quotas_met(images) or attempt + 1 >= reel_passes):
-                doc_done()
+                if doc_made:
+                    doc_done()
                 return True
         elif pool_ready(tid, assets_dir, beats) and shot_quotas_met(images):
             return True
@@ -566,7 +600,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
         if not added:
             log.info("No fetch added photos for %s; stopping the refill.", tid)
             break
-    if doc_due and not doc_cut and doc_left > 0:   # target met, nothing more found or passes used: done for the period
+    if doc_made and doc_due and not doc_cut and doc_left > 0:   # a search made, ended on its own: done for the period
         doc_done()
     if not pool_ready(tid, assets_dir, beats):
         return False

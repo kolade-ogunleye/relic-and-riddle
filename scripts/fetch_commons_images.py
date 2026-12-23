@@ -443,7 +443,7 @@ def main() -> int:
     from src import commons
     short, busy = [], []
     for t in topics:
-        if commons.held_hosts(wikimedia=True):   # rc88: after Wikimedia's 429 no further topic is searched
+        if commons.wikimedia_held():   # rc88: after Wikimedia's 429 (here or shared) no further topic is searched
             break
         spec = specs.get(t["id"])
         if not spec:
@@ -458,6 +458,9 @@ def main() -> int:
                            assets_dir=args.out_dir, **mode) < MIN_SCENE_IMAGES:
                 short.append(t["id"])
         except requests.RequestException as e:
+            if isinstance(e, commons.RateLimited) and commons.wikimedia_held():   # said below, exit RATE_LIMITED_EXIT
+                print(f"  {t['id']}: stopped: {e}")
+                continue
             print(f"  {t['id']}: Commons request failed: {e}")
             short.append(t["id"])
         except PoolBusy as e:   # another writer held the pool: no search was made (exit POOL_BUSY_EXIT)
@@ -468,9 +471,9 @@ def main() -> int:
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
-    if held := commons.held_hosts(wikimedia=True):   # rc88: Wikimedia's 429 stops the search; nothing more is asked
+    if held := commons.wikimedia_held():   # rc88: Wikimedia's 429 stops the search; nothing more is asked
         print(f"Stopped: rate limited by {', '.join(held)} (HTTP 429); nothing more was asked of it.")
-        ends = commons.hold_ends()
+        ends = commons.wikimedia_hold_ends()
         if ends is not None:   # the hold this process applied, Retry-After included: the daemon keeps it (R3)
             print(f"{commons.HOLD_UNTIL_LINE}{ends.isoformat()}")
         return commons.RATE_LIMITED_EXIT

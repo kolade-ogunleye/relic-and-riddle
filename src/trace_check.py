@@ -19,6 +19,7 @@ The independent web-searching second check (fact_checker.second_opinion) still r
 
 import logging
 import re
+from itertools import product
 from typing import Any, Dict, List, Literal, Tuple
 
 from pydantic import BaseModel
@@ -460,11 +461,70 @@ _RELATIONS = {
     "lived there": r"inhabit(?:s|ed|ing)?|lived|liv(?:e|es|ing)|dwel(?:t|led|ls)|settled|resided|home to",
     "built it": r"built|builds?|construct(?:s|ed)|erect(?:s|ed)|founded|raised|carved",
 }
-_SUPPORT = {"lived there": _RELATIONS["lived there"] + r"|inhabitants?|residents?|settl\w*|occupants?|capital|city|"
-                                                       r"cities|town|village|settlement|homeland",
-            # a ruler who commissioned or ordered it, or under whom it rose, is said to have built it
-            "built it": _RELATIONS["built it"] + r"|builders?|founders?|construction|\w+-built|commission\w*|"
-                                                 r"ordered|under"}
+# What a fact must say for a people to have lived in, ruled or built the place (rc89: a fact "The Zapotec city shows
+# Olmec influence" named the Olmec and a city, so it passed for "inhabited by the Olmec"): the people as who did it or
+# by whom it was done, or the place as theirs ("the Zapotec capital", "home to the X"). Influence, trade, style or
+# contact beside the name is not enough, nor is a place word that belongs to another people.
+_SUPPORT_VERBS = {
+    "lived there": _RELATIONS["lived there"] + r"|occupied|populated|colonized|colonised|founded|established|ruled|"
+                                               r"governed|reigned|built",
+    # a ruler who commissioned or ordered it, or under whom it rose, is said to have built it
+    "built it": _RELATIONS["built it"] + r"|commission\w*|ordered|established|completed|made|created|dug|cut|hewn|"
+                                         r"excavated|constructing|building|erecting|expanded|began|started",
+}
+_SUPPORT_NOUNS = {
+    "lived there": r"inhabitants?|residents?|settlers?|occupants?|occupation|colon(?:y|ists?)|capital|city|cities|"
+                   r"towns?|villages?|settlements?|homeland|stronghold|kingdom|seat|home|residence|cent(?:er|re)",
+    "built it": r"builders?|founders?|construction|workforce|masons|architects?|engineers|built|reign|capital|city|"
+                r"town|village|settlement",
+}
+_CONTACT = (r"influen\w*|inspir\w*|styl\w*|trad(?:e|ed|es|ing|ers?)|contacts?|exchang\w*|import\w*|art|arts|artistic|"
+            r"motifs?|iconograph\w*|artifacts?|artefacts?|objects?|goods|pottery|ceramics?|features|elements|traits|"
+            r"similar\w*|resembl\w*|contemporar\w*|neighbou?rs?|visit\w*|alli\w*|enem\w*|unlike|near|against")
+
+
+_TOOK_AS_HOME = r"(?:had|made|kept|set|moved)\s+(?:\w+\s+){1,3}(?:capital|home|seat|base|residence)"
+# a word that opens a fact and is no people, however it is followed ("Today traders ...", "Later settlers ...")
+_OPENERS = {"today", "later", "early", "earlier", "modern", "ancient", "local", "former", "skilled", "foreign", "many",
+            "some", "most", "other", "several", "few", "new", "old", "first", "all", "both", "no", "prehistoric",
+            "medieval", "neolithic", "paleolithic", "indigenous", "native", "nomadic", "enslaved", "royal", "imperial",
+            "northern", "southern", "eastern", "western", "expert", "master", "thousands", "hundreds", "generations"}
+# A heading run into its body ("CARVED FROM A MOUNTAIN Builders carved ...": a Story's kicker and lines), every word in
+# capitals: read apart from the sentence after it (review of rc89, R2).
+_CAPITALS_RUN = re.compile(r"^(?=\W*(?:\S+\s+)*?\S*[A-Z][A-Z])(?:[^a-z\s]+\s+)+(?=\S*[a-z])")
+
+
+def _says(text: str, stem: str, relation: str) -> bool:
+    """Whether a sentence of `text` (a fact, accents folded) says the people named by `stem` did `relation`: "<verb>
+    [...] by <name>", "<name> [...] <verb>", "<name> <place or builder word>", "<place word> of|to <name>", "its
+    inhabitants were <name>" and, for building, "under <name>", with no word of contact (_CONTACT) between them, right
+    after the name or, for a place of theirs, before it in the clause ("in contact with the Olmec capital")."""
+    name = (rf"\b{re.escape(stem)}[\w'’]*(?:\s+(?-i:[A-Z])[\w'’-]+)*"   # with the rest of a longer name
+            rf"(?!(?:\s+|-)(?:{_CONTACT})\b)")
+    verbs, nouns = rf"{_SUPPORT_VERBS[relation]}|{_TOOK_AS_HOME}", _SUPPORT_NOUNS[relation]
+    gap = rf"(?:(?!\b(?:{_CONTACT})\b)[^.;]){{0,60}}?"
+    apart = rf"^(?:.*[,;:])?(?:(?!\b(?:{_CONTACT})\b)[^,;:])*?"
+    # to its own verb, past an aside between commas: never into a clause about others ("the people who built it"), nor a
+    # passive ("the city was built")
+    clause = (rf"(?:,[^,.;]{{1,60}},|,?\s+who\b)?(?:(?!\b(?:{_CONTACT}|who|which|that|where|while|whereas|but|than|"
+              rf"(?:was|were|is|are|been|being)\s+(?:\w+ly\s+)?(?:{verbs}))\b)[^.;]){{0,60}}?")
+    ways = [rf"\b(?:{verbs})\b{gap}\bby\b{gap}{name}", rf"{name}{clause}\b(?:{verbs})\b(?!\s+by\b)",
+            rf"{apart}{name}(?:\s+[a-z]+)?[\s-]+(?:{nouns})\b",
+            rf"{apart}\b(?:{nouns})\s+(?:of|to|for|by)\s+(?:the\s+)?(?:[a-z]+\s+){{0,2}}{name}",
+            rf"\b(?:{nouns}|{verbs})\b{gap}\b(?:was|were)\s+(?:\w+\s+){{0,2}}{name}"]
+    if relation == "built it":
+        ways.append(rf"\bunder\s+(?:the\s+)?{gap}{name}")
+    return any(re.search(way, sentence, re.IGNORECASE) for sentence in sentences(text) for way in ways)
+
+
+def _named(facts: list[tuple[str, str]], stem: str) -> bool:
+    """Whether the facts name a people `stem`: capitalised inside a sentence (never "Today" opening one), or opening
+    one with a word of contact or a group after it ("Olmec art inspired ...")."""
+    inside = rf"(?<=[a-z0-9,;:] )\b{re.escape(stem.capitalize())}"
+    opening = rf"(?:^|[.!?]\s+){re.escape(stem.capitalize())}(?:\s+|-)(?i:{_CONTACT}|{_GROUPS})\b"
+    return any(re.search(inside, t) or (stem not in _OPENERS and re.search(opening, t)) for _, t in facts)
+
+
 # After the verb: another thing ("built a new museum") or another sense ("lived closer in time to ...")
 _NOT_THE_SITE = r"(?!\s+(?:a|an|another|new|closer|longer|before|after|until|during|through|beyond|past|in\s+time)\b)"
 # Before the name: a place ("Builders in Paola, Malta carved ...", "Workers across Egypt raised ...")
@@ -513,13 +573,22 @@ def _agents(sentence: str, verbs: str, lived: bool) -> list[str]:
         if not _PLACE_BEFORE.search(sentence[:m.start()])]
     if lived:
         found += [m.group(1) for m in re.finditer(rf"\bhome\s+to\s+(?:the\s+)?({_NAME})", sentence)]
-    return found
+    return [name for name in map(_people, found) if name]
+
+
+def _people(name: str) -> str:
+    """`name` without the words that name no people: one in capitals (a heading's), and, before what is left, an
+    adjective or a group ("Ancient", "Builders": review of rc89, R2); "" when none is left."""
+    words = [w for w in name.split() if len(w) == 1 or not w.isupper()]
+    while words and (words[0].lower() in _OPENERS | _LEADING or re.fullmatch(_GROUPS, words[0], re.IGNORECASE)):
+        words = words[1:]
+    return " ".join(words)
 
 
 def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> list[dict[str, str]]:
     """Each sentence of `pairs` that says a named people lived at, built or founded a place ("inhabited by the X", "X
-    settlers inhabited", "home to the X", "built by X") where no fact names that people with that relation, by any
-    word of it ([] with no facts). A sentence that asks, or says it as a reading, passes; a capitalised word the facts
+    settlers inhabited", "home to the X", "built by X") where no fact says that people lived in, ruled or built it
+    (_says) ([] with no facts). A sentence that asks, or says it as a reading, passes; a capitalised word the facts
     never capitalise is not taken for a name."""
     facts = _fact_texts(sheet)
     if not facts:
@@ -529,18 +598,16 @@ def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]
         for sentence in sentences(text):
             if _asking(sentence) or _READING_HEDGE.search(sentence) or _TIMELINE.search(sentence):
                 continue
-            plain = _fold(_HEADING.sub("", sentence.strip()))   # past a heading ("CARVED IN TUFF: ...")
             missing = ""
-            for relation, verbs in _RELATIONS.items():
-                for name in _agents(plain, verbs, relation == "lived there"):
+            # past a heading ("CARVED IN TUFF: ...", "CARVED FROM TUFF Builders ..."), each clause after a colon alone
+            clauses = [_CAPITALS_RUN.sub("", c) for c in re.split(r":\s+", _fold(_HEADING.sub("", sentence.strip())))]
+            for plain, relation in product(clauses, _RELATIONS):
+                for name in _agents(plain, _RELATIONS[relation], relation == "lived there"):
                     stems = _name_stems(name)
-                    # a name the facts capitalise inside a sentence (never "Today" opening one)
-                    known = bool(stems) and any(re.search(rf"(?<=[a-z0-9,;:] )\b{re.escape(stems[0].capitalize())}", t)
-                                                for _, t in facts)
+                    known = bool(stems) and _named(facts, stems[0])
                     if not stems or (not known and re.match(rf"\W*(?:the\s+)?{re.escape(name)}", plain, re.I)):
                         continue   # a capitalised sentence start ("Today farmers live ..."), not a name the facts know
-                    if not any(re.search(rf"\b{re.escape(stems[0])}", t, re.IGNORECASE)
-                               and re.search(rf"\b(?:{_SUPPORT[relation]})", t, re.IGNORECASE) for _, t in facts):
+                    if not any(_says(t, stems[0], relation) for _, t in facts):
                         missing = missing or f"the {' '.join(name.split()[-len(stems):])} {relation}"
             if missing:
                 out.append(_finding(sentence, where, f"no verified fact says {missing}"))
@@ -608,11 +675,15 @@ COPY_CHECK_SHOWN = 3   # findings the note quotes; the rest are counted
 def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> str:
     """The review card's note of the copy checks (rc88; advisory by the review round 1 ruling: they never refuse a
     draft or the final copy): each sentence of the published surfaces that says a people lived at or built the place
-    with no fact saying so, or tells another reading than the narration's, quoted with where it is; "" when none."""
+    with no fact saying so, or tells another reading than the narration's, quoted with where it is, and each measure
+    given in metric only though the facts have a US figure for it (rc89: unit_trace.metric_only); "" when none."""
     if not sheet:
         return ""
     pairs = surfaces(payload)
-    found = unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
+    found = (unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
+             + [_finding(said, where, f"metric only; in US units it is {us}")
+                for said, where, us in unit_trace.metric_only(
+                    [p for p in pairs if not p[1].startswith("Scale graphic:")], sheet)])   # it draws both units
     if not found:
         return ""
     shown = "; ".join(f"“{f['claim']}” ({f['where']}): {f['why']}" for f in found[:COPY_CHECK_SHOWN])

@@ -283,6 +283,14 @@ def _hedge_before(toks, i: int) -> tuple[str, int] | None:
     return best
 
 
+def _dimension_ends(toks, i: int) -> bool:
+    """Whether the word at token i says what a figure in inches measures ("6 IN DEEP", "5.1 IN ACROSS and ..."), not
+    what "in" opens ("6 in deep trenches"): nothing but punctuation follows it, or it takes no noun."""
+    m = _match_phrase(toks, i, DIMENSION_WORDS)
+    return bool(m) and (m[0] in ("across", "in diameter", "in circumference") or m[1] == len(toks)
+                        or not toks[m[1]][0][:1].isalnum())
+
+
 def _unit_at(toks, i: int) -> tuple[str, int, bool] | None:
     """(unit as drawn, the index after it, measured?) for a unit at token i (after an optional hyphen), or None.
     "m" and "in" count only when the figure is followed by them as a whole word (never "5M visitors")."""
@@ -297,8 +305,9 @@ def _unit_at(toks, i: int) -> tuple[str, int, bool] | None:
         return None
     if phrase.lower() in ("m", "in", "t") and (j == i and toks[j][1] == toks[i - 1][2]):
         return None          # glued to the number ("5M"): not a metre
-    if phrase.lower() == "in" and after < len(toks) and toks[after][0][:1].isalpha():
-        return None          # "in" opening a phrase ("18 in the city")
+    if (phrase.lower() == "in" and after < len(toks) and toks[after][0][:1].isalpha()
+            and not _dimension_ends(toks, after)):
+        return None          # "in" opening a phrase ("18 in the city"), not inches ("5.1 IN ACROSS": rc89)
     if (phrase.isalpha() and (len(phrase) <= 2 or phrase.lower() in UNIT_ABBREVIATIONS) and after < len(toks)
             and _is_num(toks[after][0])):
         return None          # freeze cycle 7 round 3 (review F3): an abbreviation before a number ("66 in 1969") is a

@@ -414,7 +414,8 @@ def _spoken_pair(text: str, m: Measure, fact: Measure, near: list[Measure]) -> t
     first)."""
     for other in near:
         limit = fact.bound if fact.bound in ("floor", "ceiling") else other.bound   # said flat it is left to be judged
-        if other is m or other.unit != fact.unit or other.bound != limit or [_value(e) for e in other.ends] != [_value(e) for e in fact.ends]:
+        if (other is m or other.unit != fact.unit or other.bound != limit
+                or [_value(e) for e in other.ends] != [_value(e) for e in fact.ends]):
             continue
         first, second = sorted((m, other), key=lambda x: x.start)
         joined = _SPOKEN_PAIR.fullmatch(text[first.end:second.start])
@@ -507,8 +508,8 @@ def us_figure(m: Measure) -> str:
 
 
 def _ready(m: Measure, unit: str, bounds: tuple[str, ...], digits: int) -> Measure | None:
-    """The roundest figure in `unit` for the fact's measure `m`, said in one of `bounds`, of at most `digits` significant
-    digits: faithful, true of a limit, and flat only within ROUNDED."""
+    """The roundest figure in `unit` for the fact's measure `m`, said in one of `bounds`, of at most `digits`
+    significant digits: faithful, true of a limit, and flat only within ROUNDED."""
     values = [_convert(_value(e), m.unit, unit) for e in m.ends]
     first = -math.floor(math.log10(max(abs(v) for v in values) or 1.0))
     for places in range(first, first + _FINEST):

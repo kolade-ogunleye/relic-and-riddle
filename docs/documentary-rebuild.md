@@ -22,8 +22,13 @@ approved archive film once the 16:9 cut shows it), never padded. A documentary u
 card why and what would reach it ("4:40, limited by pictures: 8:00 needs 26 more photos"). Topics with a deep fact sheet
 are documentary candidates: one candidate a night has its photo refresh aim at the photos the target needs, and one
 has its archive film searched for (each once per refresh period; film waits in `footage/pending/` for the operator),
-only from the daemon with `COMMONS_CONTACT` set, and any host's HTTP 429 stops the search (rc88). The photo screens
-show "documentary: N of M photos". Its acts scale with its length: 3 at 4:00, 5 at 8:00, 8 at 12:00.
+only from the daemon with `COMMONS_CONTACT` set, and any host's HTTP 429 stops the search (rc88). That intake takes
+Commons' 2880 px rendition, never the original; asks Europeana only with `EUROPEANA_PROJECT_KEY=true`; starts by two
+hours before the daily run (05:00 for 07:00) and each step only if it ends before the run; is skipped, said once, when
+the disk holds less than the pre-flight minimum plus 3 GB; and holds at most 2 films (500 MB) waiting per topic. A 429's
+hold (its Retry-After whole) is kept in the database, so a run and a restarted daemon hold it too. A run decides on
+pictures first: when they cannot reach the floor, no deep sheet is built. The photo screens show "documentary: N of M
+photos". Its acts scale with its length: 3 at 4:00, 5 at 8:00, 8 at 12:00.
 
 - A format not listed in `VIDEO_FORMATS` is declined on every route before anything is spent: the
   Telegram queue (its "Reel + 16:9 documentary" button is hidden, and an older copy of the button

@@ -191,6 +191,20 @@ B and F (documented, no code):
 
 ## Tests
 
+Fix round 1 (on 7c7c7031's code; -n 4, the machine shared):
+
+- Local, 266 files (the reviewer's 172 plus every test file naming asset_pipeline, commons, archive_film,
+  museum_sources, env_sync, documentary_length, script_engine, telegram_images, trace_check, the fetch script or the
+  nightly pass): 7675 passed, 17 skipped, 3 failed. The three (`test_qf54a_photo_search.py`, two in
+  `test_image_ranking.py`) were stubs of `search_all` taking two arguments: the Reel's call now passes exactly the two
+  it did (7c7c7031). Those files, the lane's and the museum tests again: 320 passed; the 18 files importing the fetch
+  script: 623 passed.
+- TZ=UTC0, 65 files (the reviewer's 62 plus the lane's, the museum, settings and chapter tests): 1817 passed.
+- Copy check on the 68 production payloads after G: rules fingerprint same, 0 public, 0 caption/description diffs.
+- Lint check OK (7774 known, baseline equals the tree); pyright 0 errors.
+
+Round 0 (the first hand-back):
+
 - Local, 123 files (every touched test file, and every test file importing asset_pipeline, archive_film, commons,
   card_composition, trace_check, fact_sheet, free_evidence, documentary_length, footage, delivery_profiles, the fetch
   script or prepare_validation, or exercising the nightly pass, produce_deep_dive or the photo screens):

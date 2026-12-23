@@ -162,6 +162,24 @@ Method: decision identity on recorded inputs, before (a clean export of rc87, 40
   the same relevance and card checks. Multiply by the writer model's current list price; on the free tier it is quota,
   not money. Nothing here enables it.
 
+## Review fix round 3 (re-review of 257f29d1: MERGE-AFTER-FIXES; R2-1 and the lander's items 2-5)
+
+Each row: the change, and its test in `tests/test_rc88_docadapt.py`. On 257f29d1 these fail: 9 failed (the existing
+full-disk test only by the derived floor's figure, 7.7 GB not 8 GB), 35 passed. The positive guard
+`test_a_made_documentary_search_that_ends_on_its_own_is_recorded` passes on both, as it should.
+
+| Item | Change | Test |
+|---|---|---|
+| 1 (R2-1) stamp only after a made search | `_ensure_pool` keeps `doc_made`, set when a documentary `_fetch` returns a made search. `pool_doc_fetched_at` is written only with it, both where the target is met and where the passes end on their own: a busy pool (`POOL_BUSY_EXIT`) or a pass skipped by `searched_empty_recently` is no search. | The reviewer's two probes: `test_a_busy_pool_is_not_recorded_as_a_documentary_search`, `test_a_pass_that_makes_no_search_is_not_recorded_as_a_documentary_search`; the guard above |
+| 2 a hold from another process stops the fetch script as rate limited | `commons.wikimedia_held()` (this process's held Wikimedia hosts, plus the shared hold another process met) and `commons.wikimedia_hold_ends()` (the later end of both). The fetch script's topic stop and its exit-76 check use them. A `RateLimited` raised under that hold is "stopped", not "Commons request failed", and the topic is not counted as short. The script prints the rate-limit wording and `HOLD_UNTIL_LINE`, and exits 76, so `_fetch` records no search: no empty Reel search, and no documentary stamp. | `test_a_shared_hold_stops_the_fetch_script_as_rate_limited[Reel/documentary]` (the hold already in force: no topic searched); `test_a_shared_hold_met_mid_search_exits_rate_limited_not_failed[Reel/documentary]` (the reviewer's race: the hold lands during topic a; before, exit 2 and "Commons request failed" for a and b) |
+| 3 headroom from the caps | `documentary_space_headroom_gb()` = (`DOC_DOWNLOADS_PER_NIGHT` x `COMMONS_DOWNLOAD_MAX_MB` + `FILM_PENDING_MAX_MB` + `ARCHIVE_FILM_MAX_MB`) / 1024. That is 2.69 GiB at the defaults (40 x 50 + 500 + 250 MB), so the floor is 7.7 GB. `DOC_SPACE_HEADROOM_GB` is gone. | `test_the_disk_headroom_follows_the_caps` (defaults; then 20 x 100 MB and a 1000 MB film: 3.42 GiB, so 8.0 GB free is short); `..._full_disk_skips_the_documentary_intake` (7.6 short, 7.8 not) |
+| 4 hold read | `_stored_hold` reads the setting over a read-only sqlite connection (`mode=ro`), with `HOLD_READ_TIMEOUT` 1 s, not the 30 s busy timeout. A missing database is no hold. An unreadable or locked one is no hold, warned once per process. Writes still go through `PipelineDatabase`. | `test_an_unreadable_hold_database_is_no_hold_said_once` (5 reads, 1 warning); the round-2 hold tests (a stored hold is still read by a fresh process) |
+| 5 wording | `docs/documentary-rebuild.md` names the processes that share the hold: those started through `main.py` (the daemon, its Telegram Fetch, every run) and the photo fetch script. It also names the operator's one-off scripts that keep only their own in-process hold. The test wording on `EUROPEANA_KEY_KIND` is corrected. | - |
+
+Follow-up (not changed here): `src/footage.py:92` and `src/image_gen.py:800` call `requests.get` on Wikimedia
+directly (both already in rc87), so they bypass `commons._get` and its hold, the shared hold included. They should
+go through `commons._get`, or at least check `commons.wikimedia_held()`.
+
 ## Review fix round 2 (re-review of 2272e53c: MERGE-AFTER-FIXES; lander rulings 1-7)
 
 Each row: the change, and its test in `tests/test_rc88_docadapt.py`. On 2272e53c these fail: 12 failed (the two
@@ -213,6 +231,14 @@ B and F (documented, no code):
   `src/script_engine.py` (cherry-picked fixes).
 
 ## Tests
+
+Fix round 3 (-n 4; the machine shared with other lanes' runs):
+
+- Local, 46 files (the lane's tests and every test file importing asset_pipeline, commons or the fetch script): 1551
+  passed. TZ=UTC0, the same 46 files: 1551 passed.
+- The broader 191-file set was started twice and stopped by its own 50-minute timeout at 20-25% (no failure before
+  it); CI's shards should run it.
+- Lint check OK (7774 known, baseline equals the tree); pyright 0 errors. trace_check is unchanged since round 1.
 
 Fix round 2 (on a3d9f815's code; -n 4):
 
@@ -270,10 +296,11 @@ Round 0 (the first hand-back):
    renditions for every fetch.
 3. The review budget per photo (10 s) is a conservative figure, not a measurement: the logs do not time a review apart
    from its fetch.
-4. The disk floor is measured where the assets are kept, once a night; one night's intake is bounded at 3 GB by
-   estimate (40 x 20 MB photos and up to ~750 MB of pending film), not by a byte counter during the fetch.
-5. The shared hold is read from the database at each Wikimedia request (one small query, beside the 1 s pause each
-   request already takes); a process that never imports `asset_pipeline` would not share its holds (every entry
-   point that reads Wikimedia does: `main.main`, the fetch script, the Telegram Fetch).
+4. The disk floor is measured where the assets are kept, once a night. One night's intake is bounded by its caps
+   (2.69 GiB at the defaults), not by a byte counter during the fetch.
+5. The shared hold is read from the database at each Wikimedia request (a read-only query with a 1 s timeout,
+   beside the 1 s pause each request already takes). A process that never imports `asset_pipeline` does not share
+   its holds: the operator scripts named in `docs/documentary-rebuild.md`. `src/footage.py:92` and
+   `src/image_gen.py:800` read Wikimedia without `commons._get` (rc87, follow-up above).
 6. Shared files: `src/commons.py`, `scripts/fetch_commons_images.py`, `src/museum_sources.py`, `src/telegram_images.py`,
    `src/config.py`, `.env.example`, `main.py`, `tests/conftest.py` (round 0), `.github/ruff_baseline.json` (round 0).

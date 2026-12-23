@@ -26,8 +26,11 @@ only from the daemon with `COMMONS_CONTACT` set, and Wikimedia's HTTP 429 stops 
 downloads originals, at most 40 a night (renditions are the fetcher row's decision, for every fetch); asks Europeana
 only with `EUROPEANA_KEY_KIND=project`; starts by two hours before the daily run (05:00 for 07:00), each pass only if
 its fetch and review end before the run; is skipped, said once, when the disk holds less than the pre-flight minimum
-plus 3 GB; and holds at most 2 films (500 MB) waiting per topic. A Wikimedia 429's hold (its Retry-After whole), met
-in any process, is kept in the database, so every process, a run and a restarted daemon hold it too. A run decides
+plus one night's caps (40 downloads at `COMMONS_DOWNLOAD_MAX_MB`, the 500 MB film cap and one film); and holds at most
+2 films (500 MB) waiting per topic. A Wikimedia 429's hold (its Retry-After whole) is kept in the database and held
+by every process started through `main.py` (the daemon, its Telegram Fetch, every run) and by the photo fetch script.
+The operator's one-off scripts (`download_validation_assets.py`, `recheck_pd_bases.py`, `seed_anniversaries.py`,
+`tools/stress/realism.py`) keep only their own in-process hold. A run decides
 on pictures first: when they cannot reach the floor, no deep sheet is built.
 
 **Not started anywhere yet.** A topic becomes a documentary candidate only with a deep fact sheet, and no deep sheet is

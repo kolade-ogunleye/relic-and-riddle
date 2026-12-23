@@ -244,6 +244,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/trusted_image.py` | Decoding our own large rasters (the Natural Earth relief, a 4x upscale) past Pillow's decompression-bomb limit without touching ``Image.MAX_IMAGE_PIXELS``. |
 | `src/typography.py` | Shared font loading and text fitting for every still-image renderer. |
 | `src/unesco.py` | Automated ingestion and querying of the official UNESCO World Heritage Open Dataset. |
+| `src/unit_trace.py` | A figure the copy gives in another unit than its fact (feet for metres): decided in code whether it is a faithful conversion, for the fact check and the number check. |
 | `src/upscale.py` | Source-image quality gate and local AI super-resolution engine. |
 | `src/url_guard.py` | Server-side request forgery guard for URLs that come from untrusted data (QF-44): the pages a Wikipedia article cites (src/free_evidence.page_text) and the... |
 | `src/video_composer.py` | FFmpeg assembly embodying the locked production standards: running-speech captions on an INK plate, Ken Burns motion through lossless intermediates, voice cleanup, ducking and two-pass -14 LUFS mastering. |

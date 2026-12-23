@@ -83,7 +83,9 @@ def page_text(url: str) -> Optional[str]:
             urlparse(link).hostname or "") else requests.head(link, **kw)
     try:
         head = url_guard.follow(url, head_of, headers=headers, timeout=20)
-        if head.status_code == 200 and head.headers.get("Content-Type") and not _html(head.headers["Content-Type"]):
+        kind = head.headers.get("Content-Type") if head.status_code == 200 else ""
+        head.close()   # a Wikimedia one is a GET whose body is left unread
+        if kind and not _html(kind):
             return None
         with url_guard.follow(url, commons.get, headers=headers, timeout=20, stream=True) as r:
             if r.status_code != 200 or not _html(r.headers.get("Content-Type", "")):

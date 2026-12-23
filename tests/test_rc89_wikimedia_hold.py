@@ -138,10 +138,10 @@ def test_a_redirect_into_wikimedia_meets_the_hold_and_the_contact_stays_with_wik
 
 # --- the longest hold ------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("header, held", [("", 600), ("5", 600), ("1800", 1800), ("3600", 3600), ("3601", 3600),
-                                          ("864000", 3600), ("9" * 40, 3600), ("-5", 600), ("\u00b2", 600),
-                                          ("Wed, 30 Dec 2026 00:00:00 GMT", 600), (None, 600)])
-def test_a_retry_after_holds_between_ten_minutes_and_an_hour(header, held):
+@pytest.mark.parametrize("header, held", [("", 600), ("5", 600), ("1800", 1800), ("7200", 7200), ("86400", 86400),
+                                          ("86401", 86400), ("864000", 86400), ("9" * 40, 86400), ("-5", 600),
+                                          ("\u00b2", 600), ("Wed, 30 Dec 2026 00:00:00 GMT", 600), (None, 600)])
+def test_a_retry_after_is_honoured_between_ten_minutes_and_a_day(header, held):
     assert commons.hold_seconds(header, "upload.wikimedia.org") == held
 
 
@@ -150,13 +150,13 @@ def test_a_longer_header_is_logged_and_neither_this_process_nor_the_database_hol
     with pytest.raises(commons.RateLimited):
         commons.get(WIKI)
     assert "asked for a wait of 864000 s" in caplog.text
-    soon = datetime.now(UTC) + timedelta(seconds=3601)
+    soon = datetime.now(UTC) + timedelta(seconds=86401)
     assert datetime.fromisoformat(_stored()) < soon and commons.hold_ends() < soon
 
 
 def test_a_fetch_script_s_longer_line_is_capped_too(net):
     net.ap._store_hold(datetime.now(UTC) + timedelta(days=10))
-    assert net.ap.rate_limit_hold() < datetime.now(UTC) + timedelta(seconds=3601)
+    assert net.ap.rate_limit_hold() < datetime.now(UTC) + timedelta(seconds=86401)
 
 
 def _write(ap, value, written):
@@ -166,12 +166,12 @@ def _write(ap, value, written):
         conn.execute("UPDATE settings SET updated_at = ? WHERE key = ?", (written, ap.RATE_LIMIT_SETTING))
 
 
-def test_an_over_long_hold_already_stored_ends_an_hour_after_it_was_written(net, caplog):
+def test_an_over_long_hold_already_stored_ends_a_day_after_it_was_written(net, caplog):
     """rc88 stored it; read it never moves (a cap counted from now would hold for ever)."""
     now = datetime.now(UTC)
-    _write(net.ap, (now + timedelta(days=10)).isoformat(), (now - timedelta(minutes=40)).isoformat())
+    _write(net.ap, (now + timedelta(days=10)).isoformat(), (now - timedelta(hours=23)).isoformat())
     ends = net.ap._stored_hold()
-    assert ends == now + timedelta(minutes=20) == net.ap._stored_hold()
+    assert ends == now + timedelta(hours=1) == net.ap._stored_hold()
     net.ap.clean_stored_hold()
     assert datetime.fromisoformat(_stored()) == ends and "longer than any kept" in caplog.text
     caplog.clear()
@@ -181,7 +181,7 @@ def test_an_over_long_hold_already_stored_ends_an_hour_after_it_was_written(net,
 
 def test_one_written_longer_ago_holds_nothing(net):
     now = datetime.now(UTC)
-    _write(net.ap, (now + timedelta(days=10)).isoformat(), (now - timedelta(hours=2)).isoformat())
+    _write(net.ap, (now + timedelta(days=10)).isoformat(), (now - timedelta(hours=25)).isoformat())
     assert net.ap.rate_limit_hold() is None and net.ap._fetch is not None
     net.ap.clean_stored_hold()
     assert datetime.fromisoformat(_stored()) < now
@@ -210,3 +210,88 @@ def test_the_programs_start_cleans_the_stored_hold(net, monkeypatch):
     with pytest.raises(SystemExit):
         main.main(["--help"])
     assert called == [1]
+
+
+# --- fix round 1: a wait of up to a day is said ----------------------------------------------------------------------
+
+@pytest.fixture
+def alberta(monkeypatch):
+    from src import config
+    monkeypatch.setattr(config, "TIMEZONE", "America/Edmonton")
+
+
+@pytest.mark.usefixtures("alberta")
+def test_a_wait_that_ends_on_another_day_is_said_with_its_day():
+    from src.local_time import until_words
+    now = datetime(2026, 12, 24, 3, 30, tzinfo=UTC)   # 21:30 on the 23rd in Alberta
+    assert until_words(now + timedelta(hours=1), now) == "22:30 ABT"
+    assert until_words(now + timedelta(hours=4), now) == "Thu 24 Dec 01:30 ABT"   # the same day in UTC
+
+
+@pytest.mark.usefixtures("alberta")
+def test_the_operators_fetch_names_the_day_also_for_a_429_it_meets_itself(net, tmp_path, monkeypatch):
+    import scripts.fetch_commons_images as fetch
+    from src import telegram_images
+    from src.local_time import show_labelled
+    monkeypatch.setattr(telegram_images, "topic_for", lambda db, ref: {"id": "t", "title": "T"})
+    monkeypatch.setattr(telegram_images, "topic_ref", lambda tid: tid)
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"t": {"queries": ["x"]}})
+    monkeypatch.setattr(fetch, "reconfirm_held", lambda *a, **k: None)
+    monkeypatch.setattr(fetch, "fetch_topic", lambda *a, **k: commons.get(WIKI))
+    net.answers[WIKI] = Resp(429, {"Retry-After": "86400"})
+    db = PipelineDatabase()
+    for _ in range(2):   # the one that meets it, and the next, which asks nothing
+        with pytest.raises(ValueError, match="Fetch again after") as said:
+            telegram_images.fetch_images(db, tmp_path, "t")
+        assert show_labelled(net.ap.rate_limit_hold(), "%a %d %b %H:%M") in str(said.value)
+    assert len(net.asked) == 1
+
+
+def _hold_items(db):
+    with db._conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM notifications WHERE dedupe_key = 'cond:photo-hold' ORDER BY id")]
+
+
+def test_a_hold_of_more_than_an_hour_is_one_needs_you_item_until_it_ends(net):
+    from src import notice_conditions
+    db = PipelineDatabase()   # the one every process reads
+    from src.layout_repost import NEEDS_MARKS
+    net.ap._store_hold(datetime.now(UTC) + timedelta(seconds=3500))
+    notice_conditions.sync(db)
+    assert _hold_items(db) == []                       # an hour or less: said by the screens alone
+    net.ap._store_hold(datetime.now(UTC) + timedelta(hours=20))
+    for _ in range(3):
+        notice_conditions.sync(db)
+    (item,) = _hold_items(db)
+    assert item["state"] == "open" and item["section"] == "needs" and item["count"] == 1 and item["push_pending"]
+    assert "Wikimedia asked us to slow down" in item["body"] and item["emoji"] in NEEDS_MARKS
+    net.ap._held_until = None
+    db.set_setting(net.ap.RATE_LIMIT_SETTING, (datetime.now(UTC) - timedelta(seconds=1)).isoformat())
+    notice_conditions.sync(db)
+    assert [i["state"] for i in _hold_items(db)] == ["resolved"]
+    net.ap._store_hold(datetime.now(UTC) + timedelta(hours=3))   # another hold is another item
+    notice_conditions.sync(db)
+    assert [i["state"] for i in _hold_items(db)] == ["resolved", "open"]
+
+
+def test_it_stays_said_when_a_shorter_429_is_stored_late_in_a_long_hold(net):
+    from src import notice_conditions
+    db = PipelineDatabase()   # the one every process reads
+    now = datetime.now(UTC)
+    _write(net.ap, (now + timedelta(minutes=30)).isoformat(), (now - timedelta(hours=5)).isoformat())
+    notice_conditions.sync(db)
+    net.ap._store_hold(now + timedelta(minutes=10))              # the later end stands, written now
+    notice_conditions.sync(db)
+    assert [i["state"] for i in _hold_items(db)] == ["open"]
+
+
+def test_the_cited_page_check_leaves_no_response_open(net, tmp_path, monkeypatch):
+    closed = []
+    monkeypatch.setattr(Resp, "close", lambda self: closed.append(self))
+    page = "https://en.wikisource.org/wiki/A"
+    for kind in ("text/html", "application/pdf"):
+        closed.clear()
+        net.answers[page] = Resp(200, {"Content-Type": kind}, b"<p>words</p>")
+        assert free_evidence.page_text(page) == ("words" if kind == "text/html" else None)
+        assert closed, kind

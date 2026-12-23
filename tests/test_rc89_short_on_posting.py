@@ -114,6 +114,22 @@ def test_failed_twice_for_the_daily_limit_says_so_and_when_to_retry(episode):
     assert f"YouTube Short: failed: YouTube's daily upload limit; retry after {when}" in text and "shfind" in buttons
 
 
+@pytest.mark.parametrize("hours, words", [(5, "; retry after "), (-5, ", which has reset since")])
+def test_a_row_from_before_rc88_gives_the_reset_its_text_names(episode, db, hours, words):
+    """Production's two rows of 22 Dec: no retry_after, and Upload-Post's whole answer in "error"."""
+    episode.posted()
+    reset = (time.time() // 60) * 60 + hours * 3600
+    named = datetime.fromtimestamp(reset, UTC).strftime("%Y-%m-%d %H:%M")
+    error = (OLD_ERROR % LIMIT).replace("'x'", f'"It resets at midnight Pacific Time ({named} UTC); see https://x.y"')
+    episode.row("failed", error=error)
+    at = show(reset, "%H:%M %Z on %d %b") if hours > 0 else ""
+    assert episode.line() == f"▶️ YouTube Short ❌ failed: YouTube's daily upload limit{words}{at}"
+    # and the re-post waits for it, on the check screen and in the publisher alike
+    assert posting_view.short_last_words(db, episode.run_id)[1] == (reset if hours > 0 else None)
+    said = publisher.MetaPublisher(db=db, publishers=[]).short_rows(episode.run_id)[-1]["said"]
+    assert said["retry_after"] == reset
+
+
 def test_a_reset_that_has_passed_names_no_time(episode):
     episode.posted()
     episode.row("failed", said="youtube: limit", retry_after=time.time() - 60)
@@ -237,3 +253,71 @@ def test_a_post_short_now_without_its_confirmation_only_asks(db, monkeypatch):
     bot._process_update(_tap(dash, "ytshort:k1"),
                         lambda a, t: seen.append(fake.messages[dash]["text"]) or ("Post Short now?", [[control.HOME]]))
     assert "Sending the YouTube Short" not in seen[0]
+
+
+# --- fix round 1: the answer never lands on another screen, and a restart is not silent ------------------------------
+
+def _elsewhere(bot, dash):
+    """The operator opens another screen while the send runs, as poll_once records a tap."""
+    bot._panel_revisions[dash] = bot._panel_revisions.get(dash, 0) + 1
+    bot.show_navigation_panel(dash, "📋 Queue", [[control.HOME]])
+
+
+@pytest.mark.usefixtures("short")
+@pytest.mark.parametrize("posted", [True, False])
+def test_a_late_result_goes_to_a_notice_when_another_screen_is_open(db, monkeypatch, posted):
+    from src import notifications
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, fake, dash = make_bot(db, monkeypatch)
+
+    def send(action, args):
+        _elsewhere(bot, dash)
+        if posted:
+            db.record_publication(db.get_run(RUN)["topic_id"], RUN, "youtube-shorts", "published",
+                                  {"post_urls": {"youtube": SHORT_URL}})
+        notifications.resolve(db, f"short:{RUN}")
+        return ("▶️ The result line." + "\n\n🗓 the episode's card", [[control.HOME]])
+    bot._process_update(_tap(dash, f"shnot:{db.run_key(RUN)}:tok"), send)
+    assert fake.messages[dash]["text"].startswith("📋 Queue")
+    item = notifications.open_item(db, f"short:{RUN}")
+    assert "The result line." in item["body"] and "the episode's card" not in item["body"]
+    assert item["section"] == ("info" if posted else "needs")
+    verbs = [a["callback_data"].partition(":")[0] for a in item["actions"]]
+    assert verbs == (["cpost"] if posted else ["shfind", "cpost"])
+    assert posting_view.short_cut_off(db) == []          # answered: nothing is owed
+
+
+@pytest.mark.usefixtures("short")
+def test_a_send_that_raises_after_another_screen_opened_is_a_notice_too(db, monkeypatch):
+    from src import notifications
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, fake, dash = make_bot(db, monkeypatch)
+
+    def send(action, args):
+        _elsewhere(bot, dash)
+        raise RuntimeError("the line dropped")
+    bot._process_update(_tap(dash, f"shnot:{db.run_key(RUN)}:tok"), send)
+    assert fake.messages[dash]["text"].startswith("📋 Queue")
+    assert "did not work" in notifications.open_item(db, f"short:{RUN}")["body"]
+
+
+@pytest.mark.usefixtures("short")
+def test_a_restart_while_sending_says_once_what_posting_knows(db, monkeypatch):
+    from src import notifications
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, fake, dash = make_bot(db, monkeypatch)
+    notifications.resolve(db, f"short:{RUN}")
+    posting_view.short_owed(db, RUN, "tap1", True)
+    posting_view.short_owed(db, RUN, "tap2", True)
+    posting_view.short_owed(db, RUN, "tap2", False)       # a second tap, refused: the first is still owed
+    bot._say_cut_off_shorts()                             # its process lives: the answer is still to come
+    assert notifications.open_item(db, f"short:{RUN}") is None
+    dead = dict(publisher.short_sender(), pid_started="another process")
+    db.set_setting(posting_view.SHORT_CARD_PREFIX + RUN + "|tap1", json.dumps(dead))
+    bot._say_cut_off_shorts()
+    item = notifications.open_item(db, f"short:{RUN}")
+    assert item["section"] == "needs" and "Posting says: <b>not found yet: check YouTube</b>" in item["body"]
+    assert [a["callback_data"].partition(":")[0] for a in item["actions"]] == ["shfind", "cpost"]
+    notifications.resolve(db, f"short:{RUN}")
+    bot._say_cut_off_shorts()
+    assert notifications.open_item(db, f"short:{RUN}") is None

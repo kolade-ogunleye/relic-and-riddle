@@ -110,11 +110,9 @@ class RateLimited(requests.HTTPError):
 # rc88: after a 429 that was not waited out, a host is asked nothing more for at least this long (or its Retry-After):
 # the Wikimedia rule is to stop on a 429, never to go round it with the next file of the same search.
 RATE_LIMIT_HOLD = 600
-# rc89: and for at most this long, whatever the header says: Wikimedia's own waits are minutes to an hour, and one
-# faulty header must not stop photo searches for days, across restarts. A host that is still limiting then answers 429
-# again and is held again, so the most it is asked in the meantime is one request an hour; and a hold met by a night's
-# search is over before the morning run.
-RATE_LIMIT_HOLD_MAX = 3600
+# rc89: and for at most this long. Wikimedia asks clients to honour Retry-After and names no maximum, so any wait it can
+# mean is kept whole; only a faulty header is cut, which would otherwise stop photo searches for days, across restarts.
+RATE_LIMIT_HOLD_MAX = 86400   # 24 h
 
 
 def hold_seconds(retry_after, host: str) -> int:

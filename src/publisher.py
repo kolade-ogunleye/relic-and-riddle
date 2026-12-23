@@ -754,6 +754,26 @@ def upload_post_said(body: Any) -> str:
 DAILY_LIMIT_CODE = "youtube_project_daily_upload"   # Upload-Post's Google Cloud project is out of YouTube uploads
 
 
+def _named_reset(text: Any) -> float | None:
+    """The UTC time a daily-limit text of Upload-Post names ("resets at midnight Pacific Time (2026-12-23 08:00
+    UTC)"), or None."""
+    named = re.search(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s*UTC", str(text or ""))
+    try:
+        return datetime.fromisoformat(f"{named[1]}T{named[2]}+00:00").timestamp() if named else None
+    except ValueError:
+        return None
+
+
+def with_reset(said: dict[str, Any]) -> dict[str, Any]:
+    """A Short row's payload with the limit's reset (retry_after). A row from before rc88 has it only in the text of
+    Upload-Post's answer, kept in "error" (rc89)."""
+    error = str(said.get("error") or "")
+    if said.get("retry_after") or DAILY_LIMIT_CODE not in error:
+        return said
+    until = _named_reset(error)
+    return dict(said, retry_after=until) if until else said
+
+
 def daily_limit_until(body: Any, now: float | None = None) -> float | None:
     """When a YouTube refusal for the daily upload limit of Upload-Post's project ends (rc88, production 22 Dec: a
     retry before then fails again): the UTC time its error_message names, else the first midnight Pacific Time after
@@ -765,9 +785,8 @@ def daily_limit_until(body: Any, now: float | None = None) -> float | None:
     for r in _results(body):
         if not str(r.get("error_code") or "").startswith(DAILY_LIMIT_CODE):
             continue
-        named = re.search(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})\s*UTC", str(r.get("error_message") or ""))
-        if named:
-            return datetime.fromisoformat(f"{named[1]}T{named[2]}+00:00").timestamp()
+        if named := _named_reset(r.get("error_message")):
+            return named
         pacific = ZoneInfo("America/Los_Angeles")
         refused = _when(r.get("upload_timestamp") or (body.get("upload_timestamp") if isinstance(body, dict) else None))
         today = datetime.fromtimestamp(refused or (time.time() if now is None else now), pacific).date()
@@ -1711,7 +1730,7 @@ class MetaPublisher:
                 said = json.loads(pub.get("response_payload_json") or "{}")
             except ValueError:
                 said = {}
-            rows.append(dict(pub, said=said if isinstance(said, dict) else {}))
+            rows.append(dict(pub, said=with_reset(said) if isinstance(said, dict) else {}))
         return rows
 
     def short_unsettled(self, run_id: str) -> bool:

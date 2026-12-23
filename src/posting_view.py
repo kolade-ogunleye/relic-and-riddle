@@ -1494,12 +1494,13 @@ def short_last_words(db, run_id: str) -> tuple[str, float | None]:
 
 
 def _short_said(row: dict[str, Any]) -> dict[str, Any]:
-    """A Short row's payload; {} when it cannot be read."""
+    """A Short row's payload (publisher.with_reset); {} when it cannot be read."""
+    from .publisher import with_reset
     try:
         said = json.loads(row.get("response_payload_json") or "{}")
     except ValueError:
         return {}
-    return said if isinstance(said, dict) else {}
+    return with_reset(said) if isinstance(said, dict) else {}
 
 
 def _short_link(shorts: list) -> bool:
@@ -1515,8 +1516,8 @@ def short_failure_words(shorts: list) -> str:
     """Why the newest failed Short failed, in a few words, with when a retry can work (rc89, Posting's list and the
     episode's card). YouTube's daily limit is said as its own; anything else is Upload-Post's word (operator ruling
     2026-12-19: its "failed" is not YouTube refusing it). A row from before rc88 has no "said" or "retry_after" and
-    keeps Upload-Post's whole answer in "error", the account's e-mail address included: only the limit's code is
-    read from such an answer, and nothing of it is shown."""
+    keeps Upload-Post's whole answer in "error", the account's e-mail address included: only the limit's code and
+    the reset time are read from such an answer, and nothing of it is shown."""
     from .publisher import DAILY_LIMIT_CODE, platform_words, short_retry_after
     said = _short_said(shorts[-1])
     error = str(said.get("error") or "")
@@ -1600,7 +1601,55 @@ def short_sending_screen(db, ref: str) -> str:
     question stood there for 10 s and more with its button, so a second tap could follow). HTML, with no button."""
     label = html.escape(db.run_label(db.resolve_run(ref.partition(":")[0])))
     return (f"📤 <b>Sending the YouTube Short</b>\n{label}\n\nYour answer is checked, then it is sent to Upload-Post. "
-            "This can take up to 15 minutes; the result shows here. Nothing more to tap.")
+            "This can take up to 15 minutes. The result shows here, or in Notifications if you open another screen. "
+            "Nothing more to tap.")
+
+
+SHORT_CARD_PREFIX = "short-sending-card:"   # + <run>|<send>: a send whose answer the bot owes (short_sender())
+
+
+def short_owed(db, run_id: str, send: str, owed: bool) -> None:
+    """Keeps, or drops, that the bot owes the answer of this Short's send (`send`: its tap, so a second tap's refusal
+    never drops the first one's): a process that ends meanwhile leaves the
+    record, and the next one says what Posting knows (telegram_bot._say_cut_off_shorts)."""
+    from .publisher import short_sender
+    if owed:
+        db.set_setting(f"{SHORT_CARD_PREFIX}{run_id}|{send}", json.dumps(short_sender()))
+        return
+    with db._conn() as conn:
+        conn.execute("DELETE FROM settings WHERE key = ?", (f"{SHORT_CARD_PREFIX}{run_id}|{send}",))
+
+
+def short_cut_off(db) -> list[str]:
+    """The runs whose Short's send was cut off: its process is gone (or cannot be told, as after a move to another
+    host). Each is returned once."""
+    from .publisher import _sender_alive
+    runs = []
+    with db._conn() as conn:
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (SHORT_CARD_PREFIX + "%",)).fetchall()
+    for key, value in rows:
+        try:
+            sender = json.loads(value or "{}")
+        except ValueError:
+            sender = {}
+        if _sender_alive(sender if isinstance(sender, dict) else {}) is True:
+            continue
+        run_id, _, send = key[len(SHORT_CARD_PREFIX):].rpartition("|")
+        short_owed(db, run_id, send, False)
+        runs.append(run_id)
+    return list(dict.fromkeys(runs))
+
+
+def short_note(db, run_id: str, head: str, said: str) -> tuple[str, list[dict[str, str]], bool]:
+    """(text, buttons, whether it needs you) of a notice about a Short: `head`, its episode, `said` (HTML), and what
+    is offered now. It needs you while the Short is neither posted nor being sent."""
+    shorts = [x for x in db.list_publications(run_id) if x.get("channel") == "youtube-shorts"]
+    key = db.run_key(run_id)
+    settled = any(x.get("status") in ("published", "simulated") for x in shorts)
+    buttons = ([short_check_button(key)] if short_unsettled(shorts) else []) + [
+        {"text": "🗓️ Posting", "callback_data": f"cpost:{key}"}]
+    return (f"{'▶️' if settled else '⚠️'} <b>{html.escape(head)}</b>\n<b>{html.escape(db.run_label(run_id))}</b>\n{said}",
+            buttons, not settled)
 
 
 def short_unsettled(shorts: list) -> bool:

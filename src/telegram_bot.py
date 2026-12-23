@@ -7142,6 +7142,52 @@ class TelegramApprovalBot:
                   + "They were not run again. Check the screen they were on, and tap again if it did not happen.",
                   group="needs", key="taps-interrupted", replace=True)
 
+    def _short_sending(self, cq: dict[str, Any], target: str, msg_id: int, is_media: bool) -> dict[str, Any]:
+        """A Short's send begins (rc89): the panel its sending card is drawn in and that panel's revision, so its answer
+        is drawn there only while nothing else was opened in it, and a record that the answer is owed."""
+        from .posting_view import short_owed
+        run_id = self.db.resolve_run(target.partition(":")[0])
+        stored = self.db.get_setting("telegram_dashboard_id") if config.TELEGRAM_CLEAN_CHAT else None
+        panel = self._current_panel(int(stored) if stored and stored.isdigit() else msg_id)
+        try:
+            short_owed(self.db, run_id, str(cq.get("id")), True)
+        except Exception as e:  # noqa: BLE001 - only a restart's word of it is lost
+            log.warning("The Short's send of %s was not noted: %s", run_id, e)
+        return {"run": run_id, "send": str(cq.get("id")), "panel": (panel, self._is_media(panel, is_media),
+                          cq.get("_revision", self._panel_revisions.get(panel, 0)))}
+
+    def _short_answered(self, sending: dict[str, Any], text: str, buttons: list) -> None:
+        """The answer of a Short's send: in the panel while it still shows the sending card (its revision, as a job's
+        result), else as a notice, never over the screen opened meanwhile and never lost."""
+        from .posting_view import short_note, short_owed
+        run_id = sending["run"]
+        if not self.update_navigation_target(sending["panel"], text, buttons):
+            said = text.partition("\n\n")[0]
+            note, actions, needs = short_note(self.db, run_id, "YouTube Short: its result", said)
+            self.notify(note, buttons=[[b] for b in actions], group="needs" if needs else "info",
+                        section="needs" if needs else "info", key=f"short:{run_id}", run=run_id, replace=True,
+                        record_alert=False)
+        try:
+            short_owed(self.db, run_id, sending["send"], False)
+        except Exception as e:  # noqa: BLE001 - the next start says it once more
+            log.warning("The Short's send of %s could not be closed: %s", run_id, e)
+
+    def _say_cut_off_shorts(self) -> None:
+        """Once a process: a Short whose send an earlier process never answered (rc89). Its sending card promised a
+        result; the start's own dashboard replaces that card, and one notice says what Posting knows."""
+        from .posting_view import short_cut_off, short_note, short_state
+        try:
+            for run_id in short_cut_off(self.db):
+                known = short_state(self.db, run_id)
+                said = ("The bot restarted while it was sending it. Posting says: <b>"
+                        + html.escape(known[1] if known else "nothing is recorded") + "</b>.")
+                note, actions, needs = short_note(self.db, run_id, "YouTube Short: its send was cut off", said)
+                self.notify(note, buttons=[[b] for b in actions], group="needs" if needs else "info",
+                            section="needs" if needs else "info", key=f"short:{run_id}", run=run_id, replace=True,
+                            record_alert=False)
+        except Exception as e:  # noqa: BLE001 - Posting says it anyway
+            log.warning("A Short's cut-off send could not be said: %s", _MASKER.mask(str(e)))
+
     def _queue_navigation(self, work):
         if not self._dispatch_slots.acquire(blocking=False):
             log.warning("Telegram navigation queue is full; reopen the current command")
@@ -7397,6 +7443,7 @@ class TelegramApprovalBot:
         if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
             self._inbox_checked = True
             self._say_interrupted_taps()
+            self._say_cut_off_shorts()
         # Taps queued while the bot was down: decisions and screens only. One outage's backlog can take several
         # batches (Telegram hands out at most UPDATES_PER_BATCH at a time), so the policy holds until a batch comes
         # back short: the 101st old posting tap reached ordinary dispatch when only the first batch was checked
@@ -7786,10 +7833,12 @@ class TelegramApprovalBot:
                     # item's action runs as a tap on it (_dispatch_in_dashboard), and a reply that is only a toast
                     # (Resend for review) left home with its text and no buttons (dev, 2026-12-07)
                     self._strip_buttons(msg_id)
+                sending = None   # rc89: a Short being sent: its run, and the panel at its sending card
                 if msg_id and action in SENDS_SHORT and ":" in target:
                     # rc89: said at once, with the button gone; the send and its answer can take minutes
                     from .posting_view import short_sending_screen
                     from .telegram_ui import nav
+                    sending = self._short_sending(cq, target, msg_id, is_media)
                     try:
                         said = self.show_navigation_panel(msg_id, short_sending_screen(self.db, target),
                                                           is_media=is_media,
@@ -7833,7 +7882,14 @@ class TelegramApprovalBot:
                         self._proposal_decided(cq, msg_id, is_media, reply, command_handler)
                         return
                     self._answer_callback(cq['id'], 'Request checked')
-                    if isinstance(reply, tuple):
+                    if sending:
+                        from .telegram_ui import SCREENS, nav, with_nav
+                        text, buttons = reply if isinstance(reply, tuple) else (
+                            str(reply or "Done."), nav(self.answer_back(msg_id, f"{action}:{target}")))
+                        if isinstance(reply, tuple) and action in SCREENS:
+                            buttons = with_nav(buttons, self.back_for(msg_id, f"{action}:{target}"))
+                        self._short_answered(sending, text, buttons)
+                    elif isinstance(reply, tuple):
                         text, buttons = reply
                         from .telegram_ui import SCREENS, parent_of, with_nav
                         if action in SCREENS and action != "cdash":  # ← back where it came from and 🏠, on every screen
@@ -7913,7 +7969,10 @@ class TelegramApprovalBot:
                         what = JOB_TITLES.get(action) or (screen_name(f"{action}:") or "That").split(" ", 1)[-1]
                         text = (refusal_screen(e, tapped=True)[0] if final_refusal(e) else
                                 f'⚠️ {html.escape(what)} did not work: {html.escape(failure_words(e)[:300])}')
-                        if clean_chat() and msg_id and self._is_dashboard(msg_id):
+                        if sending:
+                            from .telegram_ui import nav
+                            self._short_answered(sending, text, nav(self.answer_back(msg_id, f"{action}:{target}")))
+                        elif clean_chat() and msg_id and self._is_dashboard(msg_id):
                             # rc86 A10: an action refused on a screen answers on that screen, as its answer would
                             # (rc84 item 4), with a way on: it was left as it stood, and an Info item "That did not
                             # work" was filed. A photo action whose set is gone goes to Pictures, never back to it.

@@ -60,7 +60,8 @@ def current(db) -> list[dict[str, Any]]:
     read keeps its last known item (a "failed" keep marker) and never takes the others with it."""
     out: list[dict[str, Any]] = []
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
-                       (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
+                       (_accounts, ("accounts",)), (_providers, ("providers",)),
+                       (_photo_hold, ("photo-hold",)), (_queue, ("empty-queue", "photos")),
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
@@ -173,6 +174,23 @@ def _providers(db) -> list[dict[str, Any]]:
                     "body": "\n".join(ln.removeprefix("⛔ ") for ln in lines), "count": len(lines),
                     "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]})
     return out
+
+
+def _photo_hold(db) -> list[dict[str, Any]]:
+    """rc89: Wikimedia asked for a wait of more than an hour (asset_pipeline.long_hold): one item for that hold, which
+    rings once and resolves itself when the hold ends."""
+    from .asset_pipeline import long_hold, rate_limit_hold
+    from .local_time import show_labelled
+    ends = long_hold(db)
+    if ends is None and notes.has_open(db, PREFIX + "photo-hold"):
+        ends = rate_limit_hold()   # still running, kept again by another process since: said until it ends
+    if ends is None:
+        return []
+    return [{"key": PREFIX + "photo-hold", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo searches are paused",
+             "subject": "", "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}],
+             "body": f"Wikimedia asked us to slow down (HTTP 429). It is asked nothing until "
+                     f"{show_labelled(ends, '%a %d %b %H:%M')}; searches start again by themselves then. Reads of "
+                     "Wikipedia and Wikidata wait too. You can upload your own photos meanwhile."}]
 
 
 def _queue(db) -> list[dict[str, Any]]:

@@ -171,6 +171,26 @@ def _stored_hold() -> datetime | None:
     return _capped_hold(row[0], row[1], datetime.now(UTC)) if row else None
 
 
+LONG_HOLD_SECONDS = 3600
+
+
+def long_hold(db) -> datetime | None:
+    """The end of a shared Wikimedia hold that runs, and was longer than an hour when it was set, else None
+    (notice_conditions: a day without photo searches is never silent)."""
+    with db._conn() as conn:
+        row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (RATE_LIMIT_SETTING,)).fetchone()
+    now = datetime.now(UTC)
+    ends = _capped_hold(row[0], row[1], now) if row else None
+    if ends is None or ends <= now:
+        return None
+    try:
+        since = datetime.fromisoformat(str(row[1]))
+        since = min(since if since.tzinfo else since.replace(tzinfo=UTC), now)
+    except (TypeError, ValueError):
+        since = now
+    return ends if (ends - since).total_seconds() > LONG_HOLD_SECONDS else None
+
+
 def _store_hold(until: datetime) -> None:
     """Keeps a Wikimedia hold's end for every process (RATE_LIMIT_SETTING; the later end wins) and in this one, at
     most commons.RATE_LIMIT_HOLD_MAX from now (a fetch script's line is read as it stands)."""
@@ -231,7 +251,7 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     _downloads_made, _fetch_rate_limited = 0, False
     if held := rate_limit_hold():
         log.info("Photo search for %s not made: a host asked us to slow down (HTTP 429); held until %s UTC.", tid,
-                 held.strftime("%H:%M"))
+                 held.strftime("%d %b %H:%M"))
         return False
     cmd = [sys.executable, str(BASE_DIR / "scripts" / "fetch_commons_images.py"), "--topic-id", tid,
            "--out-dir", str(assets_dir)]

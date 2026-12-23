@@ -8,7 +8,9 @@ model judged the conversion itself. A conversion is now decided in code (src/uni
 more coarsely than the fact states it, is shown to the checker as the fact's own figure. The checker here is a fake
 that refuses any figure in feet, as production's did."""
 
+import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -274,3 +276,53 @@ def test_the_review_stamps_stay_valid():
     assert "41.75" not in trace_check.SYSTEM and "conversion" not in trace_check.SYSTEM
     assert fact_evidence.review_rules_fingerprint() == fact_evidence.fingerprint(
         {"trace": trace_check.SYSTEM, "evidence": trace_check.EVIDENCE_SYSTEM, "citation_validation": 1})
+
+
+def test_a_disputed_facts_hedge_is_read_like_its_statement():
+    """Re-review fix 1: the committed Obelisk sheet's fact-3 is disputed; its statement says "around 41.75 metres"
+    and the span the copy converts is in its hedge."""
+    sheet = {"facts": [{"id": "fact-3", "statement": "If finished, the obelisk would have measured around 41.75 metres "
+                        "in length.", "kind": "number", "disputed": True,
+                        "hedge": "Surveys place the completed monument's length between roughly 41.75 metres and 42 "
+                                 "metres.", "evidence": []}]}
+    shown, made = ut.in_fact_units([("narration", NARRATION), ("slide", SLIDE), ("graphic", "roughly 137–138 ft")],
+                                   sheet)
+    assert [c.shown for c in made] == ["41.75 metres and 42 metres"] * 3
+    assert all("feet" not in t and " ft" not in t for _, t in shown)
+
+
+def test_the_obelisk_traces_end_to_end_on_the_committed_sheet(monkeypatch):
+    """Re-review fix 1 (the reviewer's obelisk_e2e): the committed sheet, production's narration, slide and graphic,
+    the writer's sentence trace, and a checker that refuses feet anywhere in the prompt."""
+    sheet = json.loads((Path(__file__).resolve().parents[1] / "data" / "fact_sheets" /
+                        "unfinished_obelisk_aswan.json").read_text(encoding="utf-8"))
+    payload = {"narration_script": NARRATION,
+               "carousel_slides": [{"heading": "Record-breaking scale", "body": SLIDE.split(": ", 1)[1]}],
+               "sentence_trace": [{"sentence": NARRATION, "fact_ids": ["fact-3"], "trace_type": "domain_fact"}]}
+    seen: list = []
+    monkeypatch.setattr(trace_check.free_llm, "call", _refuses_feet_anywhere(seen))
+    passed, _, _, message = trace_check.check(payload, sheet)
+    assert passed, message
+    assert not re.search(r"\b\d[\d,.–-]*\s*(feet|ft)\b", seen[0])
+    assert trace_check.untraced_numbers(payload, sheet) == []
+    _, made = ut.in_fact_units([("graphic", "roughly 137–138 ft")], sheet)
+    assert [c.fact_id for c in made] == ["fact-3"]
+
+
+@pytest.mark.parametrize("narration, fact", [
+    ("The road runs 2 km.", "The road runs 1 mile."),            # 1.61 km: 24 % off
+    ("The block weighs 2,000 pounds.", "The block weighs 1 tonne."),   # 2,205 lb: 9 %
+    ("The plot is 2 acres.", "The plot is 1 hectare."),          # 2.47 acres: 19 %
+    ("The step is 3 feet.", "The step is 1 metre."),             # 3.28 ft: 9 %
+    ("The statue is 7 feet tall.", "The statue is 2 metres tall."),   # 6.56 ft: 7 %
+])
+def test_a_rounding_further_off_than_the_number_check_allows_never_traces(narration, fact):
+    """Re-review fix 2: each end of a faithful conversion is within the number check's tolerance too; these five are
+    refused by the number check, as on base."""
+    sheet = {"facts": [{"id": "f1", "statement": fact, "kind": "claim", "disputed": False, "hedge": "",
+                        "evidence": [{"url": "https://www.example.org/f", "tier": 1, "quote": fact}]}]}
+    [m], [f] = ut.measures(narration), ut.measures(fact)
+    assert not ut.faithful(m, f)
+    assert ut.in_fact_units([("narration", narration)], sheet)[1] == []
+    [problem] = trace_check.untraced_numbers({"narration_script": narration}, sheet)
+    assert problem.endswith("is not in the fact sheet")

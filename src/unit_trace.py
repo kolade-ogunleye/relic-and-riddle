@@ -207,6 +207,11 @@ def _scale(unit: str, to: str) -> float:
     return _SIZES[unit][1] / _SIZES[to][1]
 
 
+# The number check's tolerance for a conversion (fact_sheet._number_supported, +-3 %): a faithful figure is never
+# further off than the check it replaces would allow.
+TOLERANCE = 0.03
+
+
 def _converts(copy: Measure, fact: Measure) -> bool:
     return copy.unit != fact.unit and copy.kind == fact.kind and len(copy.ends) == len(fact.ends)
 
@@ -218,12 +223,21 @@ def _too_fine(copy: Measure, fact: Measure) -> bool:
                for said, stated in zip(copy.ends, fact.ends, strict=True))
 
 
+def _within(said: str, stated: str, fact: Measure, unit: str) -> bool:
+    """Each end within the number check's tolerance of the fact's, converted (TOLERANCE)."""
+    converted = _convert(_value(stated), fact.unit, unit)
+    return abs(_value(said) - converted) <= TOLERANCE * abs(converted) + 1e-9
+
+
 def faithful(copy: Measure, fact: Measure) -> bool:
-    """Whether `copy` is an exact conversion of `fact` (the module's rules)."""
+    """Whether `copy` is an exact conversion of `fact` (the module's rules), and within the number check's tolerance
+    (TOLERANCE: "2 km" for "1 mile" is 1.61 km to the kilometre, but 24 % off: never)."""
     if not _converts(copy, fact):
         return False
     for said, stated in zip(copy.ends, fact.ends, strict=True):
         if abs(_value(said) - _convert(_value(stated), fact.unit, copy.unit)) > _step_max(said) / 2 + 1e-9:
+            return False
+        if not _within(said, stated, fact, copy.unit):
             return False
     coarsest_copy = max(_step_max(e) for e in copy.ends)
     coarsest_fact = max(_step_min(e) for e in fact.ends) * _scale(fact.unit, copy.unit)
@@ -235,20 +249,19 @@ def over_precise(copy: Measure, fact: Measure) -> bool:
     fact states it: "137.8 feet" or "137.795 feet" for "42 metres"."""
     if not _converts(copy, fact) or not _too_fine(copy, fact):
         return False
-    for said, stated in zip(copy.ends, fact.ends, strict=True):
-        converted = _convert(_value(stated), fact.unit, copy.unit)
-        if abs(_value(said) - converted) > 0.03 * abs(converted) + 1e-9:
-            return False
-    return True
+    return all(_within(said, stated, fact, copy.unit) for said, stated in zip(copy.ends, fact.ends, strict=True))
 
 
 def _fact_measures(sheet: dict[str, Any] | None) -> list[tuple[str, str, Measure]]:
-    """(fact id, its statement, a measure in it) for every measure the sheet's facts state."""
+    """(fact id, the text, a measure in it) for every measure the sheet's facts state: in a statement and in its
+    hedge, the form the copy is told to say (a disputed fact's signed form: the Unfinished Obelisk's fact-3 says
+    "around 41.75 metres" and its hedge "between roughly 41.75 metres and 42 metres"; figure_gate.evidence_texts
+    reads both too)."""
     out = []
     for fact in (sheet or {}).get("facts") or []:
         if isinstance(fact, dict):
-            statement = str(fact.get("statement") or "")
-            out += [(str(fact.get("id") or ""), statement, m) for m in measures(statement)]
+            for text in dict.fromkeys(str(fact.get(field) or "") for field in ("statement", "hedge")):
+                out += [(str(fact.get("id") or ""), text, m) for m in measures(text)]
     return out
 
 

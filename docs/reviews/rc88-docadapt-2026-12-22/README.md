@@ -214,6 +214,14 @@ B and F (documented, no code):
 
 ## Tests
 
+Fix round 2 (on a3d9f815's code; -n 4):
+
+- Local, 185 files (every test file naming asset_pipeline, trace_check, commons, the fetch script, env_sync,
+  museum_sources or telegram_images, the touched tests among them): 5265 passed, 6 skipped, 0 failed.
+- TZ=UTC0, 65 files (round 1's set): 1822 passed.
+- Lint check OK (7774 known, baseline equals the tree); pyright 0 errors. trace_check is unchanged since round 1 (the
+  68-payload copy check stands).
+
 Fix round 1 (on 7c7c7031's code; -n 4, the machine shared):
 
 - Local, 266 files (the reviewer's 172 plus every test file naming asset_pipeline, commons, archive_film,

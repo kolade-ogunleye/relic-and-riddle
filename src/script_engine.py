@@ -4375,6 +4375,7 @@ class ScriptEngine:
 
         if sheet is not None:  # written from verified facts: trace every claim to them (same evidence each time)
             passed, confidence, audits, msg = trace_check.check(script_payload, sheet)
+            script_payload["copy_check_note"] = trace_check.copy_check_note(script_payload, sheet)   # advisory
             disputed = sum(f["disputed"] for f in sheet["facts"])
             script_payload["fact_sheet_note"] = (f"🧾 Written from a verified fact sheet: {len(sheet['facts'])} facts with quoted "
                                                  f"evidence ({disputed} disputed, used only with their hedges)"

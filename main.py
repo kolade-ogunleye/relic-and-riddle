@@ -4365,6 +4365,7 @@ class PipelineCoordinator:
                 passed, audits, notes = True, [], "Edit: no sentence changed or added."
             else:
                 passed, _, audits, notes = trace_check.check(payload, sheet, **scope)
+        payload["copy_check_note"] = trace_check.copy_check_note(payload, sheet)   # rc88: advisory, on the card
         payload["guardrail_passed"] = passed
         payload["final_fact_audits"] = audits
         if not passed:

@@ -391,13 +391,22 @@ def disputed_readings(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -> li
 #   share nothing and rest on two different facts, is one reading told two ways (surface_disagreements).
 # The verbs a sentence says it with (verbs only: "Roman builders made ..." names no one who built it), and what a fact
 # may say it with (its nouns too; a people's capital or city is where it lived).
+# Review round 1: no "building" (a noun as often), "established" (a museum's or a school's timeline entry) or
+# "occupied" (a conquest, not a home).
 _RELATIONS = {
-    "lived there": r"inhabit(?:s|ed|ing)?|lived|liv(?:e|es|ing)|dwel(?:t|led|ls)|settled|occupied|resided|home to",
-    "built it": r"built|build(?:s|ing)?|construct(?:s|ed)|erect(?:s|ed)|founded|establish(?:es|ed)|raised|carved",
+    "lived there": r"inhabit(?:s|ed|ing)?|lived|liv(?:e|es|ing)|dwel(?:t|led|ls)|settled|resided|home to",
+    "built it": r"built|builds?|construct(?:s|ed)|erect(?:s|ed)|founded|raised|carved",
 }
 _SUPPORT = {"lived there": _RELATIONS["lived there"] + r"|inhabitants?|residents?|settl\w*|occupants?|capital|city|"
                                                        r"cities|town|village|settlement|homeland",
-            "built it": _RELATIONS["built it"] + r"|builders?|founders?|construction|\w+-built"}
+            # a ruler who commissioned or ordered it, or under whom it rose, is said to have built it
+            "built it": _RELATIONS["built it"] + r"|builders?|founders?|construction|\w+-built|commission\w*|"
+                                                 r"ordered|under"}
+# After the verb: another thing ("built a new museum") or another sense ("lived closer in time to ...")
+_NOT_THE_SITE = r"(?!\s+(?:a|an|another|new|closer|longer|before|after|until|during|through|beyond|past|in\s+time)\b)"
+# Before the name: a place ("Builders in Paola, Malta carved ...", "Workers across Egypt raised ...")
+_PLACE_BEFORE = re.compile(r"(?:\b(?:in|at|near|of|from|across|around|outside|inside)|,)\s*$", re.IGNORECASE)
+_TIMELINE = re.compile(r"^\W*timeline\b|\b\d{3,4}\s*[-–—]\s", re.IGNORECASE)   # "Timeline: 1954 - Museum ..."
 _NAME = r"[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)*"
 _LEADING = {"the", "its", "their", "these", "this", "those", "a", "an", "his", "her", "our", "how", "what", "why",
             "when", "where", "who", "which"}
@@ -407,6 +416,9 @@ _GROUPS = ("people|peoples|settlers|builders|farmers|artisans|craftsmen|workers|
            "elites|communities|families|migrants|colonists|inhabitants|tribes|kings")
 _ADVERBS = "once|first|later|originally|also|still|long"
 _DEPICT = r"depict(?:s|ed)?|show(?:s|ed|n)?|represent(?:s|ed)?|portray(?:s|ed)?"
+_MARKED_READING = re.compile(r"\b(?:read as|interpreted as|interpretations?|thought to|believed|identified as|"
+                             r"seen as|regarded as|readings?|possibly|probably|perhaps|may have|might have)\b",
+                             re.IGNORECASE)
 
 
 def _fold(text: str) -> str:
@@ -434,7 +446,8 @@ def _agents(sentence: str, verbs: str, lived: bool) -> list[str]:
     passive = rf"\b({verbs})\s+by\s+(?:the\s+|an?\s+)?(?:[a-z]+\s+)?({_NAME})"
     found = [m.group(2) for m in re.finditer(passive, sentence)]
     found += [m.group(1) for m in re.finditer(
-        rf"({_NAME})(?:\s+(?:{_GROUPS}))?(?:\s+(?:{_ADVERBS}))?\s+(?:{verbs})\b", sentence)]
+        rf"({_NAME})(?:\s+(?:{_GROUPS}))?(?:\s+(?:{_ADVERBS}))?\s+(?:{verbs})\b{_NOT_THE_SITE}", sentence)
+        if not _PLACE_BEFORE.search(sentence[:m.start()])]
     if lived:
         found += [m.group(1) for m in re.finditer(rf"\bhome\s+to\s+(?:the\s+)?({_NAME})", sentence)]
     return found
@@ -451,7 +464,7 @@ def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]
     out: list[dict[str, str]] = []
     for where, text in pairs:
         for sentence in sentences(text):
-            if _asking(sentence) or _READING_HEDGE.search(sentence):
+            if _asking(sentence) or _READING_HEDGE.search(sentence) or _TIMELINE.search(sentence):
                 continue
             plain = _fold(_HEADING.sub("", sentence.strip()))   # past a heading ("CARVED IN TUFF: ...")
             missing = ""
@@ -467,9 +480,7 @@ def unsupported_attributions(pairs: list[tuple[str, str]], sheet: dict[str, Any]
                                and re.search(rf"\b(?:{_SUPPORT[relation]})", t, re.IGNORECASE) for _, t in facts):
                         missing = missing or f"the {' '.join(name.split()[-len(stems):])} {relation}"
             if missing:
-                out.append(_finding(sentence, where, (
-                    f"unsupported attribution: no verified fact says {missing}; say what the facts give (an "
-                    "influence, a trade link, a later use) or leave it out")))
+                out.append(_finding(sentence, where, f"no verified fact says {missing}"))
     return out
 
 
@@ -497,6 +508,10 @@ def surface_disagreements(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -
     facts = [(fid, t, _content_words(t)) for fid, t in _fact_texts(sheet, quotes=False)]
     if not facts:
         return []
+    # Review round 1: two facts about two parts of one set ("a hummingbird" and "a monkey" among the Nazca Lines) are
+    # not two readings; only a fact the sheet marks as a reading (disputed, "read as", "thought to") makes one.
+    marked = {str(f.get("id", "")) for f in (sheet or {}).get("facts") or []
+              if isinstance(f, dict) and (f.get("disputed") or _MARKED_READING.search(str(f.get("statement") or "")))}
 
     def rests_on(stem: str, what: set[str]) -> str:
         ranked = sorted(((len(what & words), fid) for fid, t, words in facts
@@ -512,12 +527,28 @@ def surface_disagreements(pairs: list[tuple[str, str]], sheet: dict[str, Any]) -
             continue
         for sentence, stem, what in _depictions(text):
             fid = rests_on(stem, what)
-            other = next((f for s, w, f in told if s == stem and not (w & what) and f and fid and f != fid), None)
+            other = next((f for s, w, f in told if s == stem and not (w & what) and f and fid and f != fid
+                          and (f in marked or fid in marked)), None)
             if other:
                 out.append(_finding(sentence, where, (
-                    f"another reading than the narration's: its words rest on {fid}, the narration's on {other}; say "
-                    "one reading on every surface, or say each as a reading (\"thought to show\")")))
+                    f"another reading than the narration's (its words rest on fact {fid}, the narration's on "
+                    f"fact {other})")))
     return out
+
+
+COPY_CHECK = "🔍 Copy check"
+
+
+def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> str:
+    """The review card's note of the copy checks (rc88; advisory by the review round 1 ruling: they never refuse a
+    draft or the final copy): each sentence of the published surfaces that says a people lived at or built the place
+    with no fact saying so, or tells another reading than the narration's, quoted with where it is; "" when none."""
+    if not sheet:
+        return ""
+    pairs = surfaces(payload)
+    found = unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
+    return (f"{COPY_CHECK}: " + "; ".join(f"“{f['claim']}” ({f['where']}): {f['why']}" for f in found)
+            + ". Check these before you approve") if found else ""
 
 
 def _clip_words(text: str, limit: int) -> str:
@@ -537,8 +568,7 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     pairs = surfaces(payload) if only is None else list(only)
     numbers = untraced_numbers(payload, sheet) + card_numbers_off_narration(payload)
     headlines = headline_gate(payload, sheet)   # deterministic, on the finished payload (the cover gate above)
-    readings = (disputed_readings(surfaces(payload), sheet) + unsupported_attributions(surfaces(payload), sheet)
-                + surface_disagreements(surfaces(payload), sheet))   # rc88: deterministic, on the whole copy
+    readings = disputed_readings(surfaces(payload), sheet)   # rc88's copy checks are advisory: copy_check_note
     package = _package(pairs)
     traces = (payload.get("sentence_trace") or []) if only is None else []
     trace_hint = ""
@@ -667,9 +697,8 @@ def check_act(act_text: str, sheet: Dict[str, Any], act_number: int) -> Tuple[bo
         return False, [f"Act {act_number}: no claims were reviewed."]
     bad = [c for c in report.claims if c.verdict in ("contradicts", "overstated") or (c.verdict != "traced" and _is_empirical_claim(c))]
     findings = [f"'{c.claim}' (Act {act_number}; {c.verdict}: {c.note})" for c in bad]
-    findings += [f"'{r['claim']}' (Act {act_number}; {r['why']})"   # rc87, rc88: as the whole package's check
-                 for r in disputed_readings([("narration", act_text)], sheet)
-                 + unsupported_attributions([("narration", act_text)], sheet)]
+    findings += [f"'{r['claim']}' (Act {act_number}; {r['why']})"   # rc87: as the whole package's check
+                 for r in disputed_readings([("narration", act_text)], sheet)]
     return not findings, findings
 
 

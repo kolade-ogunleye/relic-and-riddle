@@ -4,8 +4,13 @@ Monte Albán, 21 Dec, the operator's first note: "Caption: describe the Danzante
 narration. Narration: call Monte Albán a Zapotec city with Olmec influence, not one inhabited by Olmecs." Both passed
 the fact check: the checker took a fact of Olmec influence for Olmec inhabitants, and the caption and the narration
 each traced on their own to a different fact (dancers / war prisoners), with nothing comparing the two. Two
-deterministic layers of trace_check.check now read the whole copy (fixture below: the first pair's shape)."""
+deterministic copy checks now read the whole copy (fixture below: the first pair's shape). Review round 1 ruling: they
+are advisory, a named note on the review card with each sentence quoted; they never refuse a draft or the final copy
+(the attribution check gave 5 false findings in 75 real payloads before it was narrowed)."""
+import html
+
 from src import trace_check as tc
+from src.telegram_bot import V2_NOTE_KEYS, TelegramApprovalBot
 
 SHEET = {"facts": [
     {"id": "F1", "statement": "Monte Albán was founded around 500 BC by the Zapotecs as their capital in the Oaxaca "
@@ -36,7 +41,7 @@ def test_the_first_monte_alban_pair_is_caught():
     told = tc.surface_disagreements(pairs, SHEET)
     assert [(f["where"], f["claim"]) for f in told] == [
         ("caption", "On a levelled mountaintop in Oaxaca, the Danzantes show dancers frozen mid-step.")]
-    assert "rest on F4, the narration's on F3" in told[0]["why"]
+    assert "rest on fact F4, the narration's on fact F3" in told[0]["why"]
 
 
 def test_the_operators_corrected_copy_passes():
@@ -44,10 +49,10 @@ def test_the_operators_corrected_copy_passes():
     assert tc.unsupported_attributions(pairs, SHEET) == [] and tc.surface_disagreements(pairs, SHEET) == []
 
 
-def test_the_whole_package_check_refuses_it_before_any_model_call(monkeypatch):
+def test_the_check_never_refuses_on_them_and_the_review_card_names_them(monkeypatch):
     called = []
 
-    def no_model(*a, **k):   # the model passes every claim: only the deterministic layers can refuse
+    def no_model(*a, **k):   # the model passes every claim: the copy checks alone decide nothing
         called.append(1)
         return tc.TraceReport(claims=[tc.TracedClaim(claim="x", where="narration", fact_ids=["F1"], verdict="traced",
                                                      note="ok")])
@@ -56,8 +61,16 @@ def test_the_whole_package_check_refuses_it_before_any_model_call(monkeypatch):
     payload = {"title": "Monte Albán", "narration_script": NARRATION, "caption": CAPTION}
     sheet = {"facts": [{"hedge": "", "evidence": [], "disputed": False, "kind": "fact", **f} for f in SHEET["facts"]]}
     passed, _, _, message = tc.check(payload, sheet)
-    assert called and not passed
-    assert "unsupported attribution" in str(message) and "another reading than the narration's" in str(message)
+    assert called and passed, message
+    assert tc.check_act(NARRATION, sheet, 1)[0]
+    note = tc.copy_check_note(payload, sheet)
+    assert note.startswith("🔍 Copy check: “Olmec settlers once inhabited this mountaintop above the Oaxaca Valley.” "
+                           "(narration): no verified fact says the Olmec lived there; “On a levelled mountaintop in "
+                           "Oaxaca, the Danzantes show dancers frozen mid-step.” (caption): another reading"), note
+    assert tc.copy_check_note({"narration_script": CORRECTED_NARRATION, "caption": CORRECTED_CAPTION}, sheet) == ""
+    card = html.unescape(TelegramApprovalBot._card_with_note(dict(payload, copy_check_note=note), "r", None, ""))
+    assert "Copy check:" in card and "Olmec settlers once inhabited this mountaintop" in card, card
+    assert "copy_check_note" in V2_NOTE_KEYS   # the V2 review panel lists it with the run's notes
 
 
 def test_an_attribution_the_facts_give_or_a_question_or_a_reading_passes():
@@ -70,7 +83,47 @@ def test_an_attribution_the_facts_give_or_a_question_or_a_reading_passes():
     assert tc.unsupported_attributions([("narration", "Monte Alban was built by Martians.")], SHEET)
 
 
+def _sheet(*statements):
+    return {"facts": [{"id": f"f{i}", "statement": s, "evidence": []} for i, s in enumerate(statements, 1)]}
+
+
+# Review round 1: the five real sentences the check flagged falsely (dev and production payloads), each on a sheet
+# that names what it names, and the reviewer's true sentences
+REAL_PASSES = [
+    ("caption", "Prehistoric builders in Paola, Malta carved this subterranean monument out of living rock.",
+     _sheet("The Hypogeum lies in Paola, Malta.", "It was carved by prehistoric builders.")),
+    ("graphic", "Timeline: 1954 - Gallo-Roman Museum established", _sheet("The Gallo-Roman Museum is in Tongeren.")),
+    ("graphic", "Timeline: 1994 - New building opened", _sheet("A new museum building opened in Tongeren in 1994.")),
+    ("story", "TOP HONORS Tongeren built an internationally acclaimed archaeological museum.",
+     _sheet("Tongeren is the oldest town in Belgium.")),
+    ("narration", "Later, architect Alfredo de Gregorio built a new facility in 1994.",
+     _sheet("The museum reopened in 1994 in a new building by Alfredo de Gregorio.")),
+    ("narration", "In 1632, Mughal emperor Shah Jahan built the mausoleum for his wife.",
+     _sheet("The mausoleum was commissioned in 1632 by the Mughal emperor Shah Jahan.")),
+    ("narration", "Cleopatra lived closer in time to the Moon landing than to the pyramid's construction.",
+     _sheet("The pharaoh Cleopatra reigned about 2,500 years after the Great Pyramid was completed.")),
+    ("narration", "Later, the Spanish occupied the city in 1521.", _sheet("The Spanish conquest came in 1521.")),
+    ("narration", "Builders in Central Java raised the temple around 800.",
+     _sheet("Borobudur was constructed in Central Java around 800 CE.")),
+]
+
+
+def test_the_real_false_findings_and_true_sentences_pass():
+    for where, sentence, sheet in REAL_PASSES:
+        assert tc.unsupported_attributions([(where, sentence)], sheet) == [], sentence
+
+
 def test_two_surfaces_telling_one_fact_in_different_words_pass():
     pairs = [("narration", "Its Danzantes slabs depict war prisoners."),
              ("caption", "The Danzantes show naked, contorted figures.")]   # the same fact, F3: no second reading
     assert tc.surface_disagreements(pairs, SHEET) == []
+
+
+def test_two_true_facts_about_one_set_are_not_two_readings():
+    """Review round 1 (R3): only a fact the sheet marks as a reading makes a second one; the Nazca Lines show a
+    hummingbird AND a monkey."""
+    sheet = _sheet("The Nazca Lines include a hummingbird figure 93 metres long.",
+                   "Among the Nazca Lines are a monkey and a spider.")
+    pairs = [("narration", "The Nazca Lines depict a hummingbird 93 metres long."),
+             ("caption", "The Nazca Lines show a monkey and a spider.")]
+    assert tc.surface_disagreements(pairs, sheet) == []

@@ -50,6 +50,22 @@ def test_a_reader_beside_the_writer_sees_the_whole_status_or_none(runner, tmp_pa
     assert set(seen) <= {None, 10} and 10 in seen
 
 
+def test_a_status_held_open_for_a_moment_is_written_once_it_is_let_go(runner, tmp_path, monkeypatch):
+    """Fix round 4: one refused rename lost the status, and the parent waited out its whole time limit."""
+    tries = []
+    replace = os.replace
+
+    def held(source, target):
+        tries.append(1)
+        if len(tries) < 4:
+            raise PermissionError(13, "held open")
+        replace(source, target)
+    monkeypatch.setattr(runner, "os", SimpleNamespace(replace=held))
+    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=lambda s: None))
+    runner.write_status(tmp_path / "status", 0)
+    assert runner.read_status(tmp_path / "status") == 0 and len(tries) == 4
+
+
 @pytest.mark.parametrize("content", [None, "", " \n", "no number"])
 def test_no_whole_status_is_not_yet(runner, tmp_path, content):
     if content is not None:

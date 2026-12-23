@@ -27,7 +27,14 @@ def write_status(path: Path, status: int) -> None:
     of 775 tests was marked failed, 23 Dec 2026)."""
     part = path.with_name(path.name + ".part")
     part.write_text(str(status), encoding="ascii")
-    os.replace(part, path)
+    for attempt in range(100):   # Windows refuses a rename while anything (a scanner, a reader) has either file open
+        try:
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if attempt == 99:
+                raise
+            time.sleep(0.1)
 
 
 def read_status(path: Path) -> int | None:

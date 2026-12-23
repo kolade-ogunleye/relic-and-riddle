@@ -229,6 +229,10 @@ the new method, which became a plain function; the 15 files that use what change
   written back before the progress card and the findings.
 - **Note 2.** `docs/deployment.md` says what to do after going back to rc88.
 
+- **Found while testing (item 5).** One run of `test_the_parent_waits_past_an_empty_status_file` hung: Windows refuses
+  `os.replace` while a reader has the target open, the write failed once and the status was lost. In CI the file does not
+  exist beforehand, but a scanner could hold either file, so `write_status` now tries again for up to 10 s.
+
 ROUND4
 
 ## Deviations

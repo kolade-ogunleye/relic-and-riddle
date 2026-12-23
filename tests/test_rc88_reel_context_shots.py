@@ -149,9 +149,10 @@ def test_a_line_naming_a_feature_the_set_records_keeps_the_ruling_and_says_why(t
 
 def test_the_message_says_only_details_were_left_when_that_is_why(tmp_path, monkeypatch):
     """Review R4: the plan shows every inside view of the room; the ten photos left are details, never a stand-in.
-    The message says so, not that they could be taken for what the line names."""
+    The message says so, not that they could be taken for what the line names. (rc89: the wide shot of the room's
+    corner and the view of its corner are inside views, no details, so the plan shows them away from beats 4 and 7.)"""
     unmatched(monkeypatch)
-    pool, out, seconds, fit, held = plan(tmp_path, ROOM, lambda pool: [pool[i] for i in (0, 8, 9, 1, 10, 2, 3, 4)],
+    pool, out, seconds, fit, held = plan(tmp_path, ROOM, lambda pool: [pool[i] for i in (0, 8, 9, 2, 10, 1, 3, 13)],
                                          NAMED_SUBJECT)
     gate = scene_planner.reel_photo_coverage(out, seconds)
     assert not gate["ok"] and not fit.get("stand_in")

@@ -1,6 +1,7 @@
 # rc88 lane "queued": four recurring ledger classes and the Short's reason (2026-12-22)
 
-Base v1.0.0-rc87 (40d9081c), branch claude/rc88-queued. One commit per class, then this note. Measured on
+Base v1.0.0-rc87 (40d9081c), branch claude/rc88-queued. One commit per class, then this note; review round 1's fixes
+follow it. Measured on
 committed fixtures, the committed fact sheets and the read-only production sample (34 runs, 2026-10-24 to 11-06;
 counts only, nothing from it is committed). No model, network or paid call was made.
 
@@ -69,29 +70,26 @@ Inventory of the cards that carry narration-linked text: myth cards are timed to
 at their act; quote cards are held (QUOTE_CARDS_ENABLED false) and match only a beat that says the quotation; the hook
 frame and the beat graphics had no such rule.
 
-Root cause (Borobudur, 20 Dec). Two paths put a fact on screen before its words:
-- The hook frame (card_composition.make_all) took the first card statement of 30 characters and 6 words or fewer,
-  whatever the narration said, and shows it before the voice begins: a claim said three beats later opened the Reel.
-- A graphic whose best beat another graphic held went to any other beat scoring 2 points with it
-  (scene_planner.lock_narrative_graphics), an earlier one included (a region name is 2 points).
+Root cause (Borobudur, 20 Dec). "THE COMPLEX ALIGNS STRAIGHT EAST TO WEST" is 40 characters and 7 words, over both
+hook frame limits (30, 6), so it was never the hook: it was most plausibly a beat graphic (the production render is
+not available). A graphic whose best beat another graphic held went to any other beat scoring 2 points with it
+(scene_planner.lock_narrative_graphics), an earlier one included (a region name is 2 points).
 
 What changed
-- src/card_composition.py: `opening_says(claim, words)`: the hook frame takes only a statement whose distinctive
-  words and figures the opening sentence (words.json, to the first sentence end) says, light inflection allowed; a
-  refused statement is recorded in card-selection.json ("the opening sentence does not say this claim").
 - src/scene_planner.py: a graphic is placed no earlier than the beat that says it most (the earliest of equals); with
-  that beat taken it may follow on a later beat that says it, never lead. The map's chapter fallback likewise looks
-  only after its own beat.
-- Deviation: the hook frame is a designed pre-roll, so its claim still leads its words by the pre-roll (1.4 s) plus
-  the time to the word inside the first sentence; "no earlier than the word" taken literally would remove the hook.
+  that beat taken it may follow on a later beat that says it, never lead (or it is dropped). The map's chapter
+  fallback likewise looks only after its own beat.
+- Review round 1 (R4, lander ruling): the first build also required the hook frame's claim to be said by the opening
+  sentence. The reviewer measured it removing the hook from 5 of 5 eligible dev runs, and the Borobudur card could
+  not have been the hook, so that rule is withdrawn: card_composition and the three QF-25 fixtures are as at base.
+  The hook is a designed pre-roll (QF-25); its claim leads the voice by design.
 - Measured on the production sample: graphic placements before/after over 34 runs (words.json beats, the runs' own
-  graphics): 67 -> 67, none moved. The sample predates design cards, so the hook rule is measured only on fixtures.
+  graphics): 67 -> 67, none moved (the reviewer: 121 placements over 67 dev runs, identical).
 - The Colossi instance ("Mount Rushmore Head 60 FEET" over a moai-like drawing) is closed by rc87: the Rushmore head
   is in reference_facts.INACTIVE (never selected; its cut-out failed the likeness gate at 40-58 %), and
   graphic_repair excludes a landmark a finding says is misread. No change here.
 - Tests: tests/test_rc88_text_timing.py (a Borobudur-shaped plan: before {1: alignment card, 3: timeline}, after
-  {3: timeline}; fails at base); the three QF-25 hook fixtures now open with a sentence that says their claim
-  ("It spans 40 km across.").
+  {3: timeline}; fails at base).
 
 ## 4. review.facts (5 times in 3 runs): the operator's corrections recur
 
@@ -101,20 +99,32 @@ another each trace to a different fact, and nothing compares them. rc87's disput
 the fact sheet marked the two readings as conflicting. "Inhabited by Olmecs" passed on a fact of Olmec influence: the
 model checker judged it, with no deterministic rule for who lived at or built a site.
 
-What changed (src/trace_check.py, deterministic, whole copy, before the model's verdict is used; check_act too for
-the attributions):
+What changed (src/trace_check.py, deterministic, on the whole published copy). Review round 1 (R2, R3, lander
+ruling): both checks are ADVISORY. They never refuse a draft or the final copy; `copy_check_note` quotes each
+sentence they find, with where it is and why, as the "🔍 Copy check" note on the review card (the live card and the
+V2 panel's notes, V2_NOTE_KEYS), set at generation (script_engine) and again on the final copy
+(main._verify_final_copy). The first build put them in check()'s refusals; the reviewer measured 5 false findings
+in 75 real payloads (34 production-sample runs plus dev runs), each a refused run.
 - `unsupported_attributions`: a sentence saying a named people lived at, built or founded the place ("X settlers
-  once inhabited", "inhabited/built by the X", "home to the X") needs a fact naming that people with that relation
-  (verbs; for living there also its capital/city/town). Questions and readings pass; a capitalised sentence start the
-  facts never capitalise mid-sentence ("Today farmers live ...") is not taken for a name.
+  once inhabited", "inhabited/built by the X", "home to the X") with no fact naming that people with that relation
+  (verbs; for living there also its capital/city/town; for building also commissioned/ordered/under). Passed over:
+  questions and readings; a capitalised sentence start the facts never capitalise mid-sentence ("Today farmers live
+  ..."); timeline entries ("Timeline: 1954 - Museum established"); "building" (a noun as often), "established",
+  "occupied"; a name after a place word ("Builders in Paola, Malta carved ..."); another thing after the verb
+  ("built a new facility", "built an ... museum"); another sense ("lived closer in time to ...").
 - `surface_disagreements`: a surface other than the narration that says what a named thing depicts (shows,
   represents, portrays) in words sharing none with the narration's, each resting on a different fact naming it (none
-  on a tie), is refused as another reading.
-- Acceptance: tests/test_rc88_review_facts.py, a fixture of the first pair's shape (narration "Olmec settlers once
-  inhabited ...", "Its Danzantes slabs depict war prisoners"; caption "the Danzantes show dancers ..."): both caught,
-  `check()` refuses it with a model that passes every claim; the operator's corrected copy passes.
-- Real data: over the 34 production-sample runs with their committed fact sheets, 0 findings (3 attribution agents
-  and 17 depiction sentences read): the two layers exercise little but raised no false refusal there.
+  on a tie), where one of the two facts is a marked reading (disputed, "read as", "thought to", "interpreted as"):
+  two true facts about one set (the Nazca Lines' hummingbird and monkey) are not two readings.
+- Acceptance: tests/test_rc88_review_facts.py. The first Monte Albán pair's shape (narration "Olmec settlers once
+  inhabited ...", "Its Danzantes slabs depict war prisoners"; caption "the Danzantes show dancers ...") is named in
+  the note and on the card, both sentences quoted; `check()` and `check_act()` pass it with a model that passes every
+  claim; the operator's corrected copy gives no note. The reviewer's five real false findings and four adversarial
+  true sentences pass (REAL_PASSES), and the Nazca shape is silent. They fail on the first build's tip (64279f82).
+- Real data: refusals from these checks are 0 by construction (check() no longer reads them). Notes over the 34
+  production-sample runs with their committed fact sheets: 0 (3 attribution agents, 17 depiction sentences read). I
+  did not re-read the dev checkout's runs (the lane's gates keep it out of bounds); the reviewer's 5 dev and sample
+  sentences are fixtures instead.
 
 Out of code's reach: the second note ("leave the Danzantes out entirely and use another fact") is an editorial
 choice; "Facts or wording" with no text (Hal Saflieni) names nothing to check; whether a fact sheet's facts are
@@ -130,22 +140,27 @@ retry before midnight Pacific Time fails again, so the operator could not know a
 upload's own error also dumped Upload-Post's whole record into the row (it names the account's e-mail address).
 
 What changed
-- src/publisher.py: `platform_words` (a record's error_message, message, error or detail, as its first sentence, no
-  link or e-mail address) feeds upload_post_said (a failed platform's words first), _status_reason and a partial
+- src/publisher.py: `platform_words` (a record's error_message, message, error or detail, as its first two sentences,
+    since the cause is often the second; no link or e-mail address and nothing a removed link leaves, "(see )") feeds
+  upload_post_said (a failed platform's words first), _status_reason and a partial
   publish's reasons. `daily_limit_until`: for error_code youtube_project_daily_upload..., the UTC time its message
-  names, else the next midnight Pacific Time. A failed Short row keeps "said" and "retry_after"
-  (publish_short, the status re-check, a failed retry); `short_retry_after` reads them; repost_short refuses before
+  names, else the first midnight Pacific Time after the refusal (its upload_timestamp when the answer carries one,
+  else when it is read). A failed Short row keeps "said" and "retry_after" (publish_short, a failed retry and, since
+  review round 1 (R1), the status re-check: upload_status re-raised the refusal without them, so a re-checked
+  "unknown" Short offered Not there again); `short_retry_after` reads them; repost_short refuses before
   the reset (a stale confirmation sends nothing). "Upload-Post reported no successful platform" now carries its
   words, not its record.
 - src/posting_view.py: the "YouTube Short not found" card says Upload-Post's last word and, before the reset, when it
   resets (operator time, e.g. "02:00 ABT on 23 Dec") and that a retry before then fails again; "Not there, post it"
   is not offered until then (said why), 🔎 Check again is. The "That is not YouTube refusing it" advice is left out
   for this case (YouTube's own limit).
-- main.py: Post Short now, the approval's Short notice, the review stamp and Not there's replies add the same reset
-  line (`_short_limit`).
+- main.py: Post Short now, the approval's Short notice, the review stamp, the status re-check's notice ("Upload-Post
+  says it failed: ...", no longer "reports the upload completed") and Not there's replies add the same reset line
+  (`_short_limit`).
 - Tests: tests/test_rc88_short_reason.py, with a status answer shaped like production's (its address replaced by a
   placeholder): the reason and reset on the reply, the next card and Post Short now; Not there withheld and refused
-  before the reset, offered after it; no address, link or "status completed" anywhere. No label added (all <= 28).
+  before the reset, offered after it; no address, link or "status completed" anywhere; the status re-check path (the
+  reviewer's probe: it failed on 64279f82); the reset counted from the refusal's own time. No label added (all <= 28).
 
 ## 5. The ledger classifier over the production sample (read-only)
 
@@ -155,7 +170,22 @@ release.ambient_bed_rights 6, video.picture_quality 4, video.picture_text 3, rel
 script.repetition 1, release.facts 1, video.framing 1, video.captions 1. None of the four classes of this lane is
 in it: the sample ends 2026-11-06, before card ledgers (ui.cut_short), the caption lint (QF-150), the hook frame and
 the operator-reason classes reached production. The counts this lane should stop are the ledger's own:
-ui.cut_short 3 (all three are the note cap), video.text_mismatch 2 of 3 (the Borobudur hook claim class; the Colossi
-one was closed by rc87), review.facts 1 of 5 by detection (the first Monte Albán pair's two corrections; the rest
-are editorial or empty), script.caption_break 0 by construction: the five stay findings, now naming the phrase to
+ui.cut_short 3 (all three are the note cap), video.text_mismatch 2 of 3 (the Borobudur graphic-placement class; the
+Colossi one was closed by rc87), review.facts 1 of 5 shown to the operator before approval, not stopped (advisory:
+the first Monte Albán pair's two corrections; the rest are editorial or empty), script.caption_break 0 by
+construction: the five stay findings, now naming the phrase to
 shorten, so the one narrow edit is better aimed (its success needs a model run to measure).
+
+## Open risks (after review round 1)
+
+- The progress card's "estimating…" ETA (shown when no finished one-go run with a review_proxy stage is among the
+  newest 20 output folders, or, for a regeneration, none that also reused its voice) is read by the card ledger's
+  rule 3 as ui.cut_short. The reviewer's measure: 0 of 71 dev card ledgers contain it (all 8 dev regeneration ledgers
+  had a typical time); its production rate is unknown (production ledgers are not in the sample). Not changed (lander
+  ruling: not now).
+- The copy checks are narrow by design (named peoples with lived/built verbs; depicts/shows sentences against marked
+  readings), and advisory: they inform the operator, they cannot stop a wrong attribution.
+- The daily-limit code prefix and message format come from the coordinator's description of production's answer; the
+  real answer was not in any data this lane may read.
+- Integration (reviewer): trace_check conflicts with the docadapt and planner lanes; copy_check_note reads the raw
+  published surfaces and needs no move into docadapt's trace_act (check_act no longer reads the copy checks).

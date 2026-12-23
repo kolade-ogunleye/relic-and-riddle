@@ -10,6 +10,7 @@ Findings are shown on the review card; the human still decides.
 """
 
 import concurrent.futures
+import dataclasses
 import json
 import logging
 import math
@@ -526,7 +527,7 @@ def measure_caption_wcag_contrast(frame_path: Path, caption_band: Tuple[int, int
         }
 
 
-def extract_frames(video: Path, times: List[float], out_dir: Path) -> List[Path]:
+def extract_frames(video: Path, times: List[float], out_dir: Path, width: int = 540) -> List[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = []
     max_t = None
@@ -543,7 +544,7 @@ def extract_frames(video: Path, times: List[float], out_dir: Path) -> List[Path]
         path.unlink(missing_ok=True)
         seek_t = max(0.0, min(t, max_t - 0.5) if max_t else t)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{seek_t:.2f}", "-i", str(video), "-frames:v", "1",
-                        "-vf", "scale=540:-2", "-update", "1", "-strict", "unofficial", str(path)], check=True, timeout=60)
+                        "-vf", f"scale={width}:-2", "-update", "1", "-strict", "unofficial", str(path)], check=True, timeout=60)
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"No frame could be extracted at {t:.2f}s")
         return path
@@ -904,15 +905,34 @@ SCENE_FIXES = {
 }
 
 
-def audit_scene_feedback(audit: Optional[Dict[str, Any]]) -> str:
-    """The audit's repairable scene defects as feedback for re-planning the scenes."""
-    lines = []
+@dataclasses.dataclass(frozen=True)
+class SceneFinding:
+    """One repairable scene defect of the audit, as the repair reads the video check's findings (a QAIssue): the beat
+    (1-based), the words and the severity."""
+    beat: int
+    issue: str
+    severity: str
+    asset: str = ""
+
+
+def audit_scene_findings(audit: dict[str, Any] | None) -> list[SceneFinding]:
+    """The audit's repairable scene defects (SCENE_FIXES), each on its beat: spans a repair must change
+    (graphic_repair.flags) exactly as the video check's findings are."""
+    out = []
     for issue in (audit or {}).get("issues", []):
         if issue.get("type") in SCENE_FIXES and issue.get("scene_index", -1) >= 0:
-            asset = Path(issue.get("asset", "")).name
-            lines.append(f"Beat {issue['scene_index'] + 1}: {SCENE_FIXES[issue['type']]}"
-                         + (f" ({asset})" if asset else "") + "; choose a different picture for it.")
-    return "\n".join(dict.fromkeys(lines))
+            asset = Path(issue.get("asset") or "").name
+            words = SCENE_FIXES[issue["type"]]
+            if asset.startswith("graphic_"):   # what the defect is about, for the withdrawal (about_graphic)
+                words = words.replace("the picture", "the graphic")
+            out.append(SceneFinding(issue["scene_index"] + 1, words, str(issue.get("severity") or "major"), asset))
+    return list(dict.fromkeys(out))
+
+
+def audit_scene_feedback(audit: Optional[Dict[str, Any]]) -> str:
+    """The audit's repairable scene defects as feedback for re-planning the scenes."""
+    return "\n".join(f"Beat {f.beat}: {f.issue}" + (f" ({f.asset})" if f.asset else "")
+                     + "; choose a different picture for it." for f in audit_scene_findings(audit))
 
 
 class QualityAuditor:
@@ -1167,6 +1187,7 @@ class QualityAuditor:
                                 "severity": "critical",
                                 "issue": f"Scene {i}: Rendered frame appears completely black/blank (stddev={stddev:.1f})",
                                 "scene_index": i,
+                                "asset": str(timeline[i].get("asset") or ""),
                             })
                             score -= 30
             except Exception as e:
@@ -1174,7 +1195,7 @@ class QualityAuditor:
 
         # 5. Dual-Layer Caption Safe-Zone & Graphic Collision Audit
         # Layer 1: Analytical ASS Bounding-Box & SMPTE ST 2046-1 / Meta Keep-Out Evaluation
-        # Layer 2: Frame-Level Pixel Density & Luminance Keep-Out Verification
+        # Layer 2: the graphic's own text, marks and panels past its floor (src/caption_band.py)
         if video_path.exists() and timeline:
             ass_events: List[Dict[str, Any]] = []
             c_file = caption_path or video_path.parent / f"{video_path.stem}_captions.ass"
@@ -1200,7 +1221,7 @@ class QualityAuditor:
             is_widescreen = width > height
             # 16:9: SMPTE ST 2046-1 title-safe (90%) above the caption line. 9:16: the graphics' text stops at
             # the top of the caption band; both from safe_zones, the Reel box every platform leaves free.
-            from . import safe_zones
+            from . import caption_band, safe_zones
             from .graphics import get_text_bounds
             safe_ceiling = get_text_bounds(width, height)[1]
             caption_zone_top = 905 if is_widescreen else safe_zones.caption_band_top(width, height)
@@ -1230,30 +1251,33 @@ class QualityAuditor:
                     ]
                     active_min_y = min([ev["pos_y"] for ev in active_caps if ev["pos_y"] is not None], default=caption_zone_top)
 
-                    # Layer 2: Keyframe Sample in Keep-Out Buffer Zone
-                    mid_t = (c_start + c_end) / 2.0
+                    # Layer 2: the graphic's own text, marks and panels past its floor (src/caption_band.py): where its
+                    # record places them, and the text read on the rendered cut, entering and at rest
+                    unit = min(width, height) / 1080
                     try:
-                        kf_dir = (out_dir or video_path.parent) / "qa_collision"
-                        sampled_frames = extract_frames(video_path, [mid_t], kf_dir)
-                        if sampled_frames:
-                            with Image.open(sampled_frames[0]) as im:
-                                w_im, h_im = im.size
-                                sc_y = int(safe_ceiling * h_im / height)
-                                cap_y = int(active_min_y * h_im / height)
-                                if cap_y > sc_y + 10:
-                                    strip = im.crop((int(w_im * 0.1), sc_y, int(w_im * 0.9), cap_y)).convert("L")
-                                    strip_stat = ImageStat.Stat(strip)
-                                    # If the buffer band has high variance and high brightness, graphic bled into safe zone
-                                    if strip_stat.stddev and strip_stat.stddev[0] > 48.0 and strip_stat.mean[0] > 85.0:
-                                        issues.append({
-                                            "type": "caption_collision",
-                                            "severity": "major",
-                                            "issue": f"Scene {i}: Graphic '{asset_name}' encroaches into Caption Safe Zone (bleed in y={sc_y}-{cap_y}px)",
-                                            "scene_index": i,
-                                            "asset": str(asset_p),
-                                            "safe_limit": safe_ceiling,
-                                        })
-                                        score -= 15
+                        found = caption_band.recorded(asset_p, safe_ceiling, unit)
+                        if active_min_y > safe_ceiling + 10:
+                            times = caption_band.moments(c_start, c_end)
+                            frames = extract_frames(video_path, times, (out_dir or video_path.parent) / "qa_collision",
+                                                    width=width)
+                            for k, frame in enumerate(frames):
+                                with Image.open(frame) as im:
+                                    found += caption_band.seen(im, safe_ceiling, active_min_y, unit,
+                                                               resting=k == len(frames) - 1)
+                        if found:
+                            low = max(found, key=lambda e: e.bottom)
+                            issues.append({
+                                "type": "caption_collision",
+                                "severity": "major",
+                                "issue": f"Beat {i + 1}: {graphic_words(asset_p)} runs into the space above the captions: "
+                                         f"{low.words()} reaches y={low.bottom} px, {low.bottom - safe_ceiling} px past its "
+                                         f"limit (y={safe_ceiling})",
+                                "scene_index": i,
+                                "asset": str(asset_p),
+                                "safe_limit": safe_ceiling,
+                                "elements": [dataclasses.asdict(e) for e in found],
+                            })
+                            score -= 15
                     except Exception as e:
                         issues.append({"type": "visual_check_failed", "severity": "major", "issue": str(e), "scene_index": -1})
 

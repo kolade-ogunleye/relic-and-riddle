@@ -534,7 +534,8 @@ def nontext_rows(frame: Image.Image, graded: Image.Image | None, marks: list[tup
         if drawn is None:
             continue
         rows.append({"name": name, "drawn": drawn, "graded": None if graded is None else
-                     nontext_contrast(graded, mask, ground=None if ground is None else _grade_like(ground, frame, graded))})
+                     nontext_contrast(graded, mask, ground=None if ground is None else _grade_like(ground, frame, graded)),
+                     "box": list(mask.getbbox() or ())})   # where it is drawn: caption_band reads it
     return rows
 
 
@@ -596,6 +597,9 @@ def record_contrast(out: Path, frame: Image.Image, plates: list[tuple[str, Any]]
         rows.append({"name": name, "text": plate.text, "planned": plate.contrast, "drawn": plate.measure(frame),
                      "graded": plate.measure(graded) if graded is not None else None, "halo": plate.halo,
                      "box": list(plate.box)})
+        backing = getattr(plate, "backing", None)
+        if backing is not None:     # the panel the words sit on: caption_band reads it
+            rows[-1]["panel"] = list(getattr(backing, "parent", backing).box)
         if isinstance(getattr(plate, "derived", None), Mapping):
             rows[-1]["derived"] = dict(plate.derived)
         if isinstance(getattr(plate, "scale_role", None), Mapping):     # review 3c: a withheld comparison's row

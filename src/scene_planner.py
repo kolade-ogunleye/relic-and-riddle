@@ -1160,13 +1160,19 @@ def _search_unused(line: str, pool: list[Path], reserve: list[Path] | None, in_u
 # What a photo's own record says it shows, for a stand-in (_stand_in_view). Production records carry no shot class
 # (every verdict predates the field and a judged photo is never sent again; 2026-12-18), so its archive title and
 # description and what the photo review saw decide; a recorded class, where there is one, comes first.
-_DETAIL_VIEW = re.compile(r"\b(close.?ups?|details?|detailed|fragments?|inscriptions?|lettering|texture|macro|panels?|"
-                          r"reliefs?|carvings?|sculptures?|statues?|statuettes?|figurines?|specimens?|artefacts?|"
-                          r"artifacts?|displays?|displayed|exhibits?|exhibitions?|mosaics?|friezes?|niches?)\b",
-                          re.IGNORECASE)
+_CLOSE_WORDS = r"close.?ups?|details?|detailed|fragments?|inscriptions?|lettering|texture|macro"
+_THING_WORDS = (r"panels?|reliefs?|carvings?|sculptures?|statues?|statuettes?|figurines?|specimens?|artefacts?|"
+                r"artifacts?|displays?|displayed|exhibits?|exhibitions?|mosaics?|friezes?|niches?")
+_DETAIL_VIEW = re.compile(rf"\b({_CLOSE_WORDS}|{_THING_WORDS})\b", re.IGNORECASE)
+_CLOSE_VIEW = re.compile(rf"\b({_CLOSE_WORDS})\b", re.IGNORECASE)
 _INSIDE_WORDS = (r"(?:interior|inside|indoors?|chambers?|corridors?|ceilings?|crypts?|rooms?|halls?|passages?|tunnels?|"
                  r"caverns?|vaults?|chapels?|naves?|sanctuar(?:y|ies))")
 _INSIDE_VIEW = re.compile(rf"\b{_INSIDE_WORDS}\b", re.IGNORECASE)
+# What the photo review saw is a view of a space, whatever things it names in it (rc89: "Wide shot of the corner of
+# the reconstructed Amber Room with mosaic panels and clock" is the room, not a detail); never a view of a thing
+# that is in a space ("view of the statue in the hall")
+_SPACE_VIEW = re.compile(rf"\b(?:view|shot)\s+(?:of|into|across)\s+(?:(?!(?:{_THING_WORDS})\b)[\w'-]+\s+){{0,6}}?"
+                         rf"{_INSIDE_WORDS}\b", re.IGNORECASE)
 # "a stone disc in an underground chamber", "the oracle hole inside the Oracle Chamber": the place a thing is in, which
 # is not a view of that place unless what is in it is a view or a space itself ("a passage inside", "view into the
 # hall"); and "interior" as an adjective of a thing ("the interior hollowing" of a cup).
@@ -1229,8 +1235,10 @@ def _outside(text: str) -> bool:
 def _stand_in_view(entry: dict[str, Any]) -> str:
     """"detail", "plan", "exterior", "interior" or "unknown": the view a photo's own record says it is. A close-up,
     detail or display word anywhere in it (its archive title and description, what the photo review saw) makes it a
-    detail. Then its recorded shot class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide
-    view is exterior unless described as inside. Otherwise what the photo review saw (it read the pixels), else the
+    detail; where the photo review saw a view of a space (_SPACE_VIEW: "Wide shot of the corner of the reconstructed
+    Amber Room with mosaic panels"), only a close-up or detail word does, not a thing in it. Then its recorded shot
+    class (photo_pool.shot_class: the photo review's, or one stored at fetch): a wide view is exterior unless
+    described as inside. Otherwise what the photo review saw (it read the pixels), else the
     archive title (an archive's long description says what the object is, not how it was photographed): open country
     (a landscape, a satellite view), then a view described from outside (_outside) and not inside (_inside), then a
     plan or scale model, then one described inside. Nothing: unknown."""
@@ -1239,7 +1247,9 @@ def _stand_in_view(entry: dict[str, Any]) -> str:
     seen = " ".join(str(x or "") for x in (v.get("reason"), entry.get("looked")))
     title = str(entry.get("title") or "")
     described = " ".join((seen, title, str(entry.get("description") or "")))
-    if shot_class(entry) == "detail" or _DETAIL_VIEW.search(described):
+    reviewed = str(v.get("reason") or "")
+    if shot_class(entry) == "detail" or (_CLOSE_VIEW.search(described) if _SPACE_VIEW.search(reviewed)
+                                         else _DETAIL_VIEW.search(described)):
         return "detail"
     recorded = shot_class(entry)
     for text in (seen, title):
@@ -1510,11 +1520,20 @@ def _line_names_a_part(line: str, subject: str, places: str = "") -> bool:
                for m in _DEFINITE_NAME.finditer(line or ""))
 
 
-def _set_names_line(line: str, subject: str, photos: list[Path]) -> bool:
-    """Whether a record of the topic's photo set (its title, what the photo review and a look saw, its description)
-    names something the line names beyond the topic's own name (line_names): the line names a feature of the site
-    the photos show ("the Holy of Holies"), so any inside view of it could be taken for that feature."""
-    named = line_names(line, subject)
+def _set_names_line(line: str, subject: str, photos: list[Path], places: str = "") -> bool:
+    """Whether a record of the topic's own photos (image review tier topic or kept) names a feature of the site that
+    the line names ("the Holy of Holies"), so any inside view of it could be taken for that feature (2026-12-18).
+    What a record says the photo shows counts: its archive title, less where it was taken and the words of how it was
+    taken (_title_names), and what the photo review saw. Never a photo fetched for another line or a context shot,
+    an archive's description (what the object is or what befell it), a look's verdict (it may repeat the line it
+    refused: "rather than German soldiers of Army Group North dismantling it"), nor a word of the topic's own name,
+    its places, a month or a word of how a view was taken (rc89: production's Amber Room, 2026-12-23: "Nazi
+    Germany's" barred every inside view through a palace facade fetched for another line, described as "German")."""
+    from .image_review import tier
+    from .line_policy import MONTHS
+    gone = _words(places)
+    named = [w for w in line_names(line, subject) if w not in MONTHS and w not in _VIEW_TITLE_WORDS
+             and not any(_same_word(w, g) for g in gone)]
     if not named:
         return False
     seen: set[str] = set()
@@ -1524,8 +1543,11 @@ def _set_names_line(line: str, subject: str, photos: list[Path]) -> bool:
             continue
         seen.add(source)
         entry = _photo_entry(Path(p))
-        if entry and any(_same_word(w, r) for w in named for r in _words(
-                _record_text(entry) + " " + str(entry.get("description") or ""))):
+        if not entry or tier(entry) not in STAND_IN_TIERS:
+            continue
+        v = entry.get("vision_review") if isinstance(entry.get("vision_review"), dict) else {}
+        shows = set(_title_names(entry, subject)) | _words(str(v.get("reason") or ""))
+        if any(_same_word(w, r) for w in named for r in shows):
             return True
     return False
 
@@ -1597,7 +1619,7 @@ def _stand_in(k: int, line: str, out: list[Path], pool: list[Path], reserve: lis
     kind = visual in (KIND_OF_THING, ABSTRACT)
     allowed = {"exterior", "interior"} if kind else {"exterior", "plan"}
     if not kind and not _line_names_a_part(line, subject, places) and not _set_names_line(
-            line, subject, [*out, *pool, *(reserve or [])]):
+            line, subject, [*out, *pool, *(reserve or [])], places):
         allowed.add("interior")
     words = subject_words(line)
     shown = {picture_id(Path(p)) for j, p in enumerate(out) if j != k}

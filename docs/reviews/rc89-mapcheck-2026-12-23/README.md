@@ -63,9 +63,9 @@ label's panel, a number card line, a timeline row, a timeline node and a scale f
 (panels at 20 and 40), each found, and the same element at the floor not found; the five text cases also with no record;
 a line that crosses only while it enters.
 
-On rc88 all 50 fail: the bright-ground case raises the false finding, 12 cases are missed, 21 are flagged for the ground's
-brightness with no element named, the frame-only cases find none, and the loop renders the map three times. (Three fail
-because the function they call is new.)
+On rc88 all 50 tests fail: the bright ground alone raises the false finding; of the 42 element cases 21 are missed and 21
+are flagged for the ground's brightness, with no element named; the loop renders the map three times. Three of the 50 fail
+only because the function they call is new.
 
 Repair loop, in this run's shape (10 beats: 7 photos, a detail crop, the map on beat 2, a number card):
 

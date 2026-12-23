@@ -27,7 +27,7 @@ def _graphic(tmp_path, name, inputs):
     return graphic
 
 
-def _frames(video, times, out_dir):
+def _frames(video, times, out_dir, width=540):
     """A plain textured frame per time: not blank, nothing bright in the caption keep-out band."""
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []

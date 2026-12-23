@@ -3277,7 +3277,7 @@ class TelegramApprovalBot:
         reel = [i for i in notes if i.get("card") == REEL_GRAPHIC]
         notes = [i for i in notes if i.get("card") != REEL_GRAPHIC]
         if reel:
-            text += "\n" + listed(f"🎞 {REEL_GRAPHIC} timing: {len(reel)} note(s)", cap=cap,
+            text += "\n" + listed(f"🎞 {REEL_GRAPHIC}s: {len(reel)} note(s)", cap=cap,
                                   items=[e(str(i["issue"])) for i in reel]) + "\n"
         if notes:
             # Each note whole, folded, as the gate's findings are (operator, 2026-10-25: cut mid-word at 160)

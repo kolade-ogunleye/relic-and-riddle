@@ -173,10 +173,14 @@ def untraced_numbers(payload: dict[str, Any], sheet: dict[str, Any],
     """Deterministic layer: numbers that appear in published text (`pairs`, else every surface) but nowhere in the
     sheet. A figure in another unit than its fact is decided by unit_trace's one rule (rc88): a faithful conversion is
     in the sheet in every kind it reads (area, volume, mass, temperature, speed as well as length), and one stated
-    more finely than its fact ("137.8 feet" for "42 metres") is not, whatever the +-3 % below would say."""
+    more finely than its fact ("137.8 feet" for "42 metres") is not, whatever the +-3 % below would say. A limit that is
+    false of its fact ("over 20 feet" for over 6 metres, 19.7) is refused with the figure to say instead (rc89)."""
     supported = fact_sheet.all_numbers(sheet)
+    stated = unit_trace.fact_texts(sheet)
     problems = []
     for where, text in surfaces(payload) if pairs is None else pairs:
+        problems += [f"{where}: {x.said} is not true of the fact ({x.fact}); say {x.us or x.fact} instead"
+                     for x in unit_trace.false_limits(text, stated)]
         traced, finer = unit_trace.number_verdicts(text, sheet)
         for n in fact_sheet.numbers_in(text):
             if n <= 10 and where in ("slide", "story"):

@@ -1091,10 +1091,8 @@ def evidence_faults(text: str, script_payload: Dict[str, Any], signed: list | No
     if faults:
         return faults
     # rc89: "about 20 feet" is signed for a fact of over 6 metres; "over 20 feet" (19.7) is not
-    limits = [m for m in unit_trace.measures(text) if m.bound in ("floor", "ceiling")]
-    stated = [t for t, _ in _evidence_sources(script_payload)] if limits else []
-    return [f"{m.bound_words + ' ' + text[m.start:m.end]!r}: not true of {said}, the signed figure"
-            for m in limits if (said := unit_trace.false_limit(m, stated))]
+    return [f"{x.said!r}: not true of {x.fact}, the signed figure"
+            for x in unit_trace.false_limits(text, [t for t, _ in _evidence_sources(script_payload)])]
 
 
 def headline_generic_vocabulary() -> frozenset:

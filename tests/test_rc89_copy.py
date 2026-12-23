@@ -84,6 +84,10 @@ def test_every_ready_figure_is_one_the_checks_accept():
 
 @pytest.mark.parametrize("said, fact, ok", [
     ("nearly 10,000 feet", "3,060 m", False), ("almost 5 miles", "8.1 km", False),     # 10,039 ft, 5.03 mi
+    # review R5: the exact path too, however fine the figure
+    ("over 6,600 feet", "over 2 km", False), ("more than 3,300 feet", "more than 1 km", False),
+    ("over 3,300 feet", "1 km", False), ("more than 33 feet", "more than 10 m", False),
+    ("over 6,500 feet", "over 2 km", True), ("up to 20 feet", "over 6 metres", False),   # the word points the other way
     ("nearly 200 feet", "61 m", False), ("almost 101 feet", "30.8 m", False),          # 200.1 ft, 101.05 ft
     ("nearly 280 feet", "85 m", True), ("almost 5 miles", "8 km", True),               # 278.9 ft, 4.97 mi
     ("up to 200 feet", "61 m", False), ("just under 200 feet", "61 m", False), ("over 200 feet", "61 m", True),
@@ -104,7 +108,8 @@ OVER_6 = _sheet("The wall is over 6 metres high.")
     ("It is just over 6 meters, or about 20 feet, high.", "It is over 6 metres high."),
     ("It is over 20 feet high.", "It is over 20 feet high."),                    # 19.7: false, so read as written
     ("It is more than 19 feet, or 6 meters, high.", "It is more than 19 feet, or 6 meters, high."),   # 3.5 % off
-    ("It is about 20 feet, or 6 meters, high.", "It is over 6 metres, or 6 meters, high.")])   # the flat 6 is judged
+    # never as if the flat 6 kept its limit
+    ("It is about 20 feet, or 6 meters, high.", "It is about 6 metres, or 6 meters, high.")])
 def test_about_stands_for_a_limit_and_a_false_limit_never_does(copy, shown):
     [(_, got)], made = ut.in_fact_units([("narration", copy)], OVER_6)
     assert got == shown and ut.as_published(got, "narration", made) == copy
@@ -120,7 +125,7 @@ def test_a_slide_never_draws_a_limit_that_is_false_of_the_fact():
     payload = {"narration_script": "A wall.", "fact_sheet": OVER_6}
     assert visual_engine.evidence_faults("ABOUT 20 FEET HIGH", payload) == []
     [fault] = visual_engine.evidence_faults("OVER 20 FEET HIGH", payload)
-    assert fault == "'OVER 20 FEET': not true of 6 metres, the signed figure"
+    assert fault == "'OVER 20 FEET': not true of over 6 metres, the signed figure"
     said = dict(payload, narration_script="The wall is over 20 feet high.")      # the run's own signed words stand
     assert visual_engine.evidence_faults("OVER 20 FEET HIGH", said) == []
 
@@ -404,3 +409,64 @@ def test_a_caption_edit_moves_the_trace_through_the_same_reviser(monkeypatch, cu
         script_engine.Edit(find=OLD, replace=reworded)]))
     fixed = script_engine.ScriptEngine()._revise_surgically(previous, "CAPTION: reword it", {"facts": []})
     assert [(r.sentence, r.fact_ids) for r in fixed.sentence_trace] == [(reworded, ["f9"]), (MID, ["f4"])]
+
+
+# ---------------------------------------------------------------- a false limit, on every surface (review R5, R6)
+FALSE_LIMITS = [("over 20 feet", "over 6 metres", "about 20 feet"), ("over 6,600 feet", "over 2 km", "over 6,500 feet"),
+                ("more than 3,300 feet", "more than 1 km", "about 3,300 feet"),
+                ("over 3,300 feet", "1 km", "3,300 feet"), ("up to 20 feet", "over 6 metres", "about 20 feet"),
+                ("nearly 20 feet", "over 6 metres", "about 20 feet")]
+SURFACES = {
+    "title": lambda t: {"title": t}, "narration": lambda t: {"narration_script": t},
+    "caption": lambda t: {"caption": t},
+    "carousel caption": lambda t: {"carousel_caption": t}, "comment": lambda t: {"first_comment": t},
+    "on-screen cover": lambda t: {"thumbnail": {"line1": t}}, "description": lambda t: {"description": t},
+    "story": lambda t: {"story_slides": [{"kicker": "K", "line1": "L", "line2": "M", "body": t}]},
+    "slide": lambda t: {"carousel_slides": [{"heading": "H", "body": t}]},
+    "graphic": lambda t: {"stat_cards": [{"value": t, "label": "long"}]}}
+
+
+@pytest.mark.parametrize("where", sorted(SURFACES))
+@pytest.mark.parametrize("said, fact, true", FALSE_LIMITS)
+def test_a_false_limit_is_refused_on_every_surface_with_the_figure_to_say(where, said, fact, true):
+    sheet = _sheet(f"The wall runs {fact}.")
+    payload = {"narration_script": "The wall stands.", **SURFACES[where](f"It runs {said}.")}
+    faults = [p for p in trace_check.untraced_numbers(payload, sheet) if "not true of the fact" in p]
+    assert faults == [f"{where}: {said} is not true of the fact ({fact}); say {true} instead"]
+    fixed = {"narration_script": "The wall stands.", **SURFACES[where](f"It runs {true}.")}
+    assert trace_check.untraced_numbers(fixed, sheet) == []            # what the finding asks for passes at once
+
+
+@pytest.mark.parametrize("said, fact, true", FALSE_LIMITS)
+def test_a_false_limit_is_never_drawn_nor_a_headline(said, fact, true, curated_payload):
+    sheet = _sheet(f"The wall runs {fact}.")
+    payload = {"narration_script": "The wall stands.", "fact_sheet": sheet}
+    for surface, field in (("slide", "body"), ("number card", "value"), ("cover", "line1")):
+        _, withheld = visual_engine.gate_drawn({field: said.upper()}, payload, surface)
+        assert withheld, (surface, said)
+        assert visual_engine.gate_drawn({field: true.upper()}, payload, surface)[1] == [], (surface, true)
+    for key, value in (("title", said), ("thumbnail", {"line1": said.upper()})):
+        assert figure_gate.headline_faults({**payload, key: value}), (key, said)
+    assert figure_gate.headline_faults({**payload, "title": true}) == []
+    pkg = ScriptPackage.model_validate(dict(curated_payload, narration_script="The wall stands.", title=said,
+                                            stat_cards=None, scale_fact=None, cross_section=None))
+    [title] = [p for p in script_engine.headline_problems(pkg, sheet) if p.startswith("Headline figure in the title")]
+    assert f"say {true}" in title
+
+
+def test_a_limit_the_facts_or_a_quote_state_themselves_is_left_to_the_checker():
+    sheet = _sheet("The wall is over 6 metres high.")
+    sheet["facts"][0]["evidence"][0]["quote"] = "a wall over 20 feet (6 m) high"
+    assert trace_check.untraced_numbers({"narration_script": "It is over 20 feet high."}, sheet) == []
+    # a figure of another size or kind is no conversion of it
+    assert ut.false_limits("It is over 40 feet long and over 20 pounds.", ["The wall is over 6 metres high."]) == []
+
+
+def test_the_writers_own_figures_are_never_refused():
+    """Every ready figure of every committed sheet, said alone and with the fact's own words beside it."""
+    for path in sorted((ROOT / "data" / "fact_sheets").glob("*.json")):
+        sheet = json.loads(path.read_text(encoding="utf-8"))
+        for row in (r for r in ut.us_figures(sheet) if r.us):
+            for text in (f"It is {row.us}.", f"It is {row.us}, or {row.said}, in all.",
+                         f"It is {row.us} ({row.said})."):
+                assert trace_check.untraced_numbers({"narration_script": text}, sheet) == [], (path.name, text)

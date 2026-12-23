@@ -282,8 +282,10 @@ def _within(said: str, stated: str, fact: Measure, unit: str) -> bool:
 
 def faithful(copy: Measure, fact: Measure) -> bool:
     """Whether `copy` is a conversion of `fact` by the module's rules: an exact one, or, said as an approximation or a
-    limit, a fair rounding of it."""
-    return _converts(copy, fact) and not _too_fine(copy, fact) and (_exact(copy, fact) or _rounded(copy, fact))
+    limit, a fair rounding of it; a limit always true of it (_true_side: "over 6,600 feet" is not, of over 2 km, which
+    is 6,562)."""
+    return (_converts(copy, fact) and not _too_fine(copy, fact) and _true_side(copy, fact)
+            and (_exact(copy, fact) or _rounded(copy, fact)))
 
 
 def _exact(copy: Measure, fact: Measure) -> bool:
@@ -305,8 +307,7 @@ ROUNDED_OPEN = 0.02   # ... when the fact's own rounding leaves that much open (
 
 def _rounded(copy: Measure, fact: Measure) -> bool:
     """Said as an approximation or a limit (_BOUNDS): each end is the fact's rounded to the copy's own last digit, at
-    most ROUNDED off (ROUNDED_OPEN inside half a step of the fact's finest end) and on its limit's side (_true_side); a
-    span keeps two ends."""
+    most ROUNDED off (ROUNDED_OPEN inside half a step of the fact's finest end); a span keeps two ends."""
     if not copy.bound or len(set(copy.ends)) < len(set(fact.ends)):
         return False
     open_to = min(_step_max(e) for e in fact.ends) / 2 * _scale(fact.unit, copy.unit)
@@ -317,11 +318,14 @@ def _rounded(copy: Measure, fact: Measure) -> bool:
             return False
         if off > ROUNDED * size and (off > ROUNDED_OPEN * size or off > open_to):
             return False
-    return _true_side(copy, fact)
+    return True
 
 
 def _true_side(copy: Measure, fact: Measure) -> bool:
-    """Whether a floor ("over") is no higher, and a ceiling ("up to", "nearly", "under") no lower, than the fact."""
+    """Whether a floor ("over") is no higher, and a ceiling ("up to", "nearly", "under") no lower, than the fact,
+    and neither stands for the other."""
+    if {copy.bound, fact.bound} == {"floor", "ceiling"}:
+        return False
     ends = [(_value(said), _convert(_value(stated), fact.unit, copy.unit))
             for said, stated in zip(copy.ends, fact.ends, strict=True)]
     return not (copy.bound == "floor" and any(v > c + 1e-9 * abs(c) for v, c in ends)
@@ -392,14 +396,17 @@ def in_fact_units(pairs: list[tuple[str, str]], sheet: dict[str, Any] | None
         for i, m in enumerate(found):
             if _PAIRED.match(text, m.end):
                 continue
-            hits = [(_spoken_pair(text, m, f, found[max(i - 1, 0):i + 2]), fid, statement, f)
+            near = found[max(i - 1, 0):i + 2]
+            hits = [(_spoken_pair(text, m, f, near), fid, statement, f)
                     for fid, statement, f in facts if faithful(m, f)]
             if not hits:
                 continue
             (start, end), fid, statement, f = next((h for h in hits if h[0] != (m.start, m.end)), hits[0])
             shown = statement[f.start:f.end]
             words = _BOUND.search(text[:start])
-            if m.bound == "about" and f.bound in ("floor", "ceiling") and words and words.start() >= last:
+            flat_half = (start, end) == (m.start, m.end) and _beside(text, m, f, near)
+            if (m.bound == "about" and f.bound in ("floor", "ceiling") and words and words.start() >= last
+                    and not flat_half):
                 # us_figure's "about 20 feet" for "over 6 metres": the fact's own limit, not "about 6 metres"
                 start, shown = words.start(), f"{f.bound_words} {shown}"
             pieces += [text[last:start], shown]
@@ -417,7 +424,7 @@ def _spoken_pair(text: str, m: Measure, fact: Measure, near: list[Measure]) -> t
         # or 6 tonnes")
         flat = fact.bound in ("floor", "ceiling") and fact.bound not in (other.bound, m.bound)
         if (other is m or other.unit != fact.unit or flat
-                or [_value(e) for e in other.ends] != [_value(e) for e in fact.ends]):
+                or not _same_ends(other, fact)):
             continue
         first, second = sorted((m, other), key=lambda x: x.start)
         joined = _SPOKEN_PAIR.fullmatch(text[first.end:second.start])
@@ -425,6 +432,11 @@ def _spoken_pair(text: str, m: Measure, fact: Measure, near: list[Measure]) -> t
             aside = joined.group(1) and re.match(r",(?=\s+[a-z])", text[second.end:])   # the aside's closing comma
             return first.start, second.end + (1 if aside else 0)
     return m.start, m.end
+
+
+def _beside(text: str, m: Measure, fact: Measure, near: list[Measure]) -> bool:
+    """Whether the fact's own figure is said beside `m`, whatever word it is said with."""
+    return any(_spoken_pair(text, m, replace(fact, bound=""), [other]) != (m.start, m.end) for other in near)
 
 
 def as_published(claim: str, where: str, made: list[Conversion]) -> str:
@@ -522,24 +534,50 @@ def _ready(m: Measure, unit: str, bounds: tuple[str, ...], digits: int) -> Measu
                 said = Measure(figures, unit, 0, 0, bound)
                 close = bound or all(abs(_value(x) - v) <= ROUNDED * abs(v)
                                      for x, v in zip(figures, values, strict=True))
-                if close and faithful(said, m) and _true_side(said, m):
+                if close and faithful(said, m):
                     return said
     return None
 
 
-def false_limit(copy: Measure, texts: list[str]) -> str:
-    """The measure of `texts` (a run's evidence) that `copy`, said as a limit, converts on its wrong side ("over 20
-    feet" for over 6 metres, 19.7 feet), as they say it; "" when they say the copy's own figure, or its limit
-    is true."""
-    stated = [(t, m) for t in texts for m in measures(t)]
-    if copy.bound not in ("floor", "ceiling") or any(
-            m.unit == copy.unit and [_value(e) for e in m.ends] == [_value(e) for e in copy.ends] for _, m in stated):
-        return ""
-    near = [(t, m) for t, m in stated if m.unit in _METRIC and _converts(copy, m) and all(
-        _within(x, y, m, copy.unit) for x, y in zip(copy.ends, m.ends, strict=True))]
-    if any(faithful(copy, m) for _, m in near):
-        return ""
-    return next((t[m.start:m.end] for t, m in near if not _true_side(copy, m)), "")
+@dataclass(frozen=True)
+class FalseLimit:
+    """A figure the copy says as a limit (`said`: "over 20 feet") that is not true of the measure it converts (`fact`:
+    "over 6 metres", 19.7 feet), and that measure's figure as copy may say it (`us`)."""
+    said: str
+    fact: str
+    us: str
+
+
+def false_limits(text: str, texts: list[str]) -> list[FalseLimit]:
+    """Each measure of `text`, said as a limit, that converts a measure of `texts` (the facts and their quotes, or a
+    run's evidence) on its wrong side or with a word that points the other way ("up to 20 feet" for over 6 metres).
+    None where they state that very figure (it is then judged as any claim), or where it is true of one of them."""
+    limits = [m for m in measures(text) if m.bound in ("floor", "ceiling")]
+    stated = [(t, found, m) for t in texts for found in [measures(t)] for m in found] if limits else []
+    out = []
+    for copy in limits:
+        if any(m.unit == copy.unit and _same_ends(m, copy) for _, _, m in stated):
+            continue
+        near = [(t, found, m) for t, found, m in stated if _converts(copy, m) and all(
+            _within(x, y, m, copy.unit) for x, y in zip(copy.ends, m.ends, strict=True))]
+        wrong = [x for x in near if not _true_side(copy, x[2])]
+        if wrong and len(wrong) == len(near):
+            t, found, m = wrong[0]
+            as_said = " ".join(x for x in (m.bound_words, t[m.start:m.end]) if x)
+            us = (_stated_us(t, m, found) or us_figure(m)) if m.unit in _METRIC else as_said
+            out.append(FalseLimit(f"{copy.bound_words} {text[copy.start:copy.end]}", as_said, us))
+    return out
+
+
+def fact_texts(sheet: dict[str, Any] | None) -> list[str]:
+    """What the sheet's facts state: each statement, hedge and quote."""
+    return [str(t) for f in (sheet or {}).get("facts") or [] if isinstance(f, dict)
+            for t in (f.get("statement"), f.get("hedge"),
+                      *(e.get("quote") for e in f.get("evidence") or [] if isinstance(e, dict))) if t]
+
+
+def _same_ends(a: Measure, b: Measure) -> bool:
+    return [_value(e) for e in a.ends] == [_value(e) for e in b.ends]
 
 
 def _stated_us(text: str, m: Measure, found: list[Measure]) -> str:

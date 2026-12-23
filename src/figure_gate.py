@@ -293,12 +293,15 @@ def headline_figure_faults(drawn: str, evidence: list[figures.Figure],
 def headline_faults(payload: Mapping[str, Any]) -> list[str]:
     """One line per headline figure that is not a signed statement (see above); [] when every one is."""
     system = run_unit_system(payload)
-    evidence = figures.signed_figures([_tons_in(t, system) for t in evidence_texts(payload)])
+    stated = evidence_texts(payload)
+    evidence = figures.signed_figures([_tons_in(t, system) for t in stated])
     disputed = disputed_groups(payload, system)
     out = []
     for key in HEADLINE_KEYS:
         for text in _strings(payload.get(key)):
             read = _tons_in(text, system)
+            out += [f"headline {key} {text!r}: {x.said!r} is not true of the signed {x.fact} (rule: headline figure == "
+                    "signed statement)" for x in unit_trace.false_limits(text, stated)]
             for f in figures.parse(read):
                 if not (f.unit or f.scale):
                     continue          # a bare number (a year, "7 wonders") is not a stated quantity here

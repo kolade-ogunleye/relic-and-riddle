@@ -2024,7 +2024,8 @@ def headline_problems(pkg: ScriptPackage, sheet: Optional[Dict[str, Any]] = None
     disputed = disputed_groups(payload, system)
     problems = []
     for field, text in _headline_texts(pkg).items():
-        wrong = []
+        wrong = [f"{x.said} is not true of the fact ({x.fact}): say {x.us or x.fact}"
+                 for x in unit_trace.false_limits(text, unit_trace.fact_texts(sheet))]
         for f in figs.parse(_tons_in(text, system)):
             if not (f.unit or f.scale):
                 continue   # a bare number (a year, "Top 5") is not a stated quantity

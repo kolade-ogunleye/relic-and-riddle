@@ -1823,8 +1823,10 @@ class PipelineDatabase:
             run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
                 return None
-            if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown')",
-                            (run_id,)).fetchone():
+            # a Short found public before its Reel ("early": short_upload) does not make the Reel posted
+            if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown') "
+                            "AND NOT (channel = 'youtube-shorts' AND COALESCE(response_payload_json, '') LIKE "
+                            "'%\"early\": true%')", (run_id,)).fetchone():
                 return None
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():

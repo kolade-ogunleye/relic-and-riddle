@@ -3382,7 +3382,10 @@ class PipelineCoordinator:
             return "▶️ " + SHORT_SENT_BEFORE
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
-        short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
+        instead = self._private_shorts().before_public(run_id)   # rc90: a run with private copies
+        if instead and instead["status"] == "unknown":
+            return f"▶️ Nothing was uploaded: {html.escape(instead['error'])}."
+        short = instead or self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate
         if short.get("status") == "published":
             self._receipt_settled(run_id)
             notifications.resolve(self.db, f"short:{run_id}")   # P-03: its failed or unconfirmed Short is posted now
@@ -3488,7 +3491,9 @@ class PipelineCoordinator:
             return "▶️ Already undone."
         if time.time() >= float(record.get("until") or 0):
             return "▶️ Too late to undo: the YouTube Short stays recorded as on YouTube."
-        out = self.publisher.unsettle_short(run_id, int(record.get("row") or 0))
+        from src.short_upload import undo_settled
+        row = int(record.get("row") or 0)
+        out = undo_settled(self.db, self.publisher, run_id, row) or self.publisher.unsettle_short(run_id, row)
         if out["status"] == "busy":
             return short_busy(out)
         if out["status"] != "undone":
@@ -3607,14 +3612,15 @@ class PipelineCoordinator:
                                              Path(run["thumbnail_grid_path"]), run["script_payload"])
 
     def _private_first(self, run_id: str, envelope: dict[str, Any], dry_run: bool) -> dict[str, Any] | None:
-        """The slot's part of a private-first Short, or None when it is uploaded here in public as before: its copy
-        is made public (a few short calls, never an upload: the Stories and carousel are not kept waiting). What is
-        not public now follows by itself ("later"). A dry run logs the requests, and is then recorded as before. The
-        Reel is up and stands, so nothing here ever raises."""
+        """The slot's part of a private-first Short, or None when it is uploaded here in public as before (never for a
+        run with a private copy and any record of a Short: short_upload.before_public). Its copy is made public in a
+        few short calls, never an upload: the Stories and carousel are not kept waiting. What is not public now follows
+        by itself ("later"). A dry run logs the requests, and is then recorded as before. The Reel is up and stands, so
+        nothing here ever raises."""
         from src import short_upload
         try:
             if not short_upload.owns(self.db, run_id):
-                return None
+                return None if dry_run else self._private_shorts().before_public(run_id)
             if dry_run:
                 self._private_shorts().simulate(envelope)
                 return None
@@ -3731,14 +3737,14 @@ class PipelineCoordinator:
 
     def _say_refused_short(self, run_id: str) -> None:
         from src import short_upload
-        what = short_upload.refused(self.db, run_id)
+        what, why = short_upload.refusal(self.db, run_id)
         if what:
-            self._say_private_short(run_id, what)
+            self._say_private_short(run_id, what, why)
 
     # what needs you of a private-first Short: (heading, what is said; {words} is where it stands)
     PRIVATE_SHORT_NOTICES: ClassVar[dict[str, tuple[str, str]]] = {
-        "late": ("YouTube Short not public yet", "Now: {words}. It is tried again by itself. To do it now: look in "
-                 "YouTube Studio, and set the Short to Public if it is private there."),
+        "late": ("YouTube Short not public yet", "Its Reel posted over 3 hours ago. Now: {words}. It goes on by "
+                 "itself. To do it now: look in YouTube Studio, and set the Short to Public if it is private there."),
         "said_public": ("YouTube Short not confirmed", "Upload-Post says it is public, but YouTube has not confirmed "
                         "it. Check in YouTube Studio."),
         "unread": ("YouTube Short not seen yet", "It was uploaded as private, but YouTube has not shown it, so it is "
@@ -3746,10 +3752,11 @@ class PipelineCoordinator:
         "held": ("YouTube Short not public", "It is on YouTube as private: {words}. It is checked again every hour."),
         "missing": ("YouTube Short not found", "YouTube does not show its private copy. Nothing more is uploaded until "
                     "you look: tap 🔎 Check YouTube Short."),
-        "refused": ("YouTube Short not uploaded", "{words}."),
+        "refused": ("YouTube Short not uploaded", "{words}. If the cause is yours to put right, do that (reconnect "
+                    "YouTube at Upload-Post, say), then tap ▶️ Post Short now on Posting, or leave it to the next try."),
         "blocked": ("YouTube Short not uploaded", "{words}."),
-        "stopped": ("YouTube Short not uploaded", "{words}. Once the cause is put right, ▶️ Post Short now on Posting "
-                    "uploads it after its Reel has posted."),
+        "unsettled": ("YouTube Short unconfirmed", "Another upload of this Short is on record and is not settled, so "
+                      "its private copy is not made public. Tap 🔎 Check YouTube Short."),
         "limit": ("YouTube Short not uploaded", "It was refused several days in a row. Now: {words}. It is tried again "
                   "by itself."),
         "early": ("YouTube Short public early", "YouTube shows it as public, though its Reel has not posted. It is "
@@ -3762,14 +3769,13 @@ class PipelineCoordinator:
                "YouTube Studio, open the Short, then Show more, and check that “Altered content” says Yes."),
     }
 
-    def _say_private_short(self, run_id: str, what: str) -> None:
+    def _say_private_short(self, run_id: str, what: str, why: str = "") -> None:
         """A private-first Short that needs you, said once per run and reason (a refusal: once for each refusal's own
         words)."""
         from src import short_upload
         head, said = self.PRIVATE_SHORT_NOTICES[what]
         said = said.format(words=self._private_short_words(run_id))
-        if not short_upload.note(self.db, run_id, what if what != "refused" else
-                                 f"refused: {short_upload.last_refusal(self.db, run_id)}"):
+        if not short_upload.note(self.db, run_id, f"{what}: {why}" if why else what):
             return
         _notice(self, f"⚠️ <b>{head}</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                       f"{html.escape(said)} The Reel is unaffected.", section="needs", run=run_id,

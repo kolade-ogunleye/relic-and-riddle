@@ -1,6 +1,7 @@
 """rc89: the Windows CI runner's exit status is never read half-written (a green shard of 775 tests was marked failed on
 23 Dec 2026: the parent read the status file between its creation and its writing, and an empty file became exit 1),
 and the installed packages are compared with requirements.txt's pins (the development environment trailed four)."""
+import codecs
 import importlib.metadata
 import importlib.util
 import json
@@ -81,9 +82,22 @@ def test_the_child_leaves_its_commands_status_and_no_temporary_file(runner, tmp_
     assert not (tmp_path / "status.part").exists()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the runner starts Windows' runas")
+@pytest.fixture
+def windows_names(monkeypatch):
+    """What the runner takes from Windows beside the commands it starts (stand-ins here): its user's names, and the
+    "mbcs" encoding. With them its parent side runs on Linux too, where the suite allows no new skip."""
+    monkeypatch.setenv("USERDOMAIN", "HOST")
+    monkeypatch.setenv("USERNAME", "runner")
+
+    def mbcs(name):
+        return codecs.lookup("cp1252") if name == "mbcs" else None
+    codecs.register(mbcs)   # asked last: Windows' own is found first
+    yield
+    codecs.unregister(mbcs)
+
+
 @pytest.mark.parametrize("status", [0, 5])
-def test_the_parent_waits_past_an_empty_status_file(runner, tmp_path, monkeypatch, capfd, status):
+def test_the_parent_waits_past_an_empty_status_file(runner, windows_names, tmp_path, monkeypatch, capfd, status):
     def run(command, **kwargs):
         if command[0] == "runas":
             folder = Path(command[-1]).parent

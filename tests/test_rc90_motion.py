@@ -640,19 +640,19 @@ def test_a_scale_drawings_words_stay_crisp_and_its_landmark_stops_once(depth, si
 @pytest.mark.parametrize("size", SIZES)
 def test_a_sections_labels_dim_without_a_dip(size, monkeypatch, tmp_path):
     w, h = SIZES[size]
+    lantern: list[Any] = []                       # nothing else of a section is sampled at a frame box
+    sampled = getattr(graphics, "sampled_at", None)
+    if sampled is not None:
+        monkeypatch.setattr(graphics, "sampled_at", lambda im, box, out, *a, **k: (
+            lantern.append(box), sampled(im, box, out, *a, **k))[1])
     shot = _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_cross_section"](None, out, (w, h)), tmp_path)
     for k in range(3):                                            # each level but the deepest steps back
         level = _core(shot, shot.named(f"level{k}_label0")[0])
         after = level[int(level.argmax()):]
         assert after[0] > after[-1] + 10 and after.min() >= after[-1] - LEVELS, (k, after.min(), after[-1])
-    # the lantern slides down its line by parts of a pixel (it was pasted at whole ones): the shaft's brightest spot
-    shaft = int(np.median([f[:, :w // 2].max(0).argmax() for f in shot.frames[60:100]]))
-    column = shot.frames[18:100, :, shaft - 3:shaft + 4].astype(np.float32).mean(2)
-    column = np.where(column > 0.8 * column.max(1, keepdims=True), column, 0)
-    way = (column * np.arange(h)).sum(1) / column.sum(1)
-    steps = np.diff(way)
-    going = steps[np.abs(steps) > 0.3]
-    assert len(going) > 20 and np.abs(going - np.round(going)).max() > 0.2, going
+    # the lantern slides down its line at its exact place (it was pasted at whole pixels)
+    middles = [(b[1] + b[3]) / 2 for b in lantern]
+    assert len(middles) > 20 and len({round(m % 1, 2) for m in middles}) > 10, middles
 
 
 def test_a_landmark_photo_rises_by_parts_of_a_pixel():

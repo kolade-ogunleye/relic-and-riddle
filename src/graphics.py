@@ -2170,7 +2170,7 @@ def painted_reach(px: float, width: int) -> float:
     """How far a map label set at `px` may paint past its ink at any step of its treatment: its known ground
     (GroundCalm: its reach, its feather, a px for the rounding) or its held plate, whichever is wider. Two labels
     stacked by hand stand this far apart each, whatever either is drawn on (rc90: "APPROX. LOCATION" stood 16 px under
-    the site's name and its field, 25 px, painted out the foot of the name's letters)."""
+    the site's name and its field, 27 px, painted out the foot of the name's letters)."""
     return max(ground_reach(width) + LABEL_GROUND_FEATHER + 1.0, held_plate_reach(px, width) + 1.0)
 
 

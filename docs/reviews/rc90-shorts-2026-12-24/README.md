@@ -63,6 +63,17 @@ Every upload asks for private. One database index allows a single `releasing`, `
 only that video id is ever made public. The tests end the program, the connection or the answer at each step of the
 upload and of the release, and then count the public videos on a fake channel: always one.
 
+## Tests
+
+- `tests/test_short_private_first.py` (new): 76 tests. None can pass on 5618fc53, which has no such module.
+- The 110 test files closest to the change, in local time and again under `TZ=UTC0`: 4,233 passed, 1 failed, 3 skipped
+  each time. The failure was ours: the QF-127 guard lists every place that uploads a master's audio, and it did not
+  know the new one. The licence gate is now called in the function that uploads (`PrivateShorts._upload`), and the
+  guard lists it. The guard's file and the new one then passed.
+- Most of the suite imports a touched file (`src/config.py`, `main.py`). The files beyond those 110 are for CI or a
+  later run; no result is claimed for them here.
+- Lint ratchet: no new finding. Pyright: 0 errors.
+
 ## Not proven here
 
 No call was made to Upload-Post or YouTube; the fake answers follow docs.upload-post.com. The first Short with the switch

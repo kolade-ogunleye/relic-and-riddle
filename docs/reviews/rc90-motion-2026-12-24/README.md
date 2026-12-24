@@ -58,21 +58,24 @@ Note 1: the 1.95 px is Richat's range, read against a photograph; on a flat grou
 
 ## Resting frames
 
-Identical to the byte, with identical contrast records, for number cards, timelines, sections, chapter, myth, quote and
+Identical to the byte, with identical contrast records, for timelines, sections, chapter, myth, quote and
 end cards in both orientations, for Gol Gumbaz's map in both, and for the other maps, the route, the hook card and the
 then-and-now in 9:16 (their 16:9 was not compared). Exceptions:
 
-1. Scale drawings: 421 to 3,786 of 2,073,600 pixels differ by 1 level (2 at most; the most is a length lying in 16:9). The old push ended at a scale of
-   0.99999, not 1, on the file's last frame, so that frame was itself resampled. One graded ratio of the 16:9 height
+1. Scale drawings: 421 to 3,786 of 2,073,600 pixels differ by 1 level (2 at most; the most is a length
+   lying in 16:9). The old push ended at a scale of 0.99999, not 1, on the file's last frame, so that frame was itself resampled. One graded ratio of the 16:9 height
    drawing moves from 8.89 to 8.91.
 2. Callouts (switched off in production): the still is identical; the recorded lowest ratios of a label move by at most
    0.03 of 16.5, because the frame they are read on now draws the words at a fraction of a pixel.
 
+3. Number cards: their photo ground is sampled with Lanczos, not bilinearly, so it no longer goes soft after its first
+   frame. This changes the resting ground, and with it the records. All eight production cards in both orientations,
+   measured again: the lowest contrast, drawn or graded, is 4.86:1 against the 4.5 gate, at most 0.30 from before where
+   both were measured. Two of the six cards compared took another halo step on the sharper ground (Gol Gumbaz and Richat,
+   9:16); the words' place, size and colour are the same. Drawing a card now takes 24-32 s; the base takes 34-80.
+
 ## Left out, with the reason
 
-- The number cards' photo backdrop goes from crisp to soft in its first frames. A better kernel changes the resting
-  backdrop and with it the contrast records, so it is listed for a decision and not done. The cards now draw in well under
-  half their former time, which would pay for it.
 - The order in which a map's names arrive, and slower or capped zooms: design.
 - One fault seen in passing belongs to the layout lane: "10,000–20,000" rests 20 px past the text box in 9:16 and 14 px
   in 16:9, so that pair gets no settle (a group is never scaled out of the box).
@@ -89,7 +92,7 @@ not as exact ratios. Encoding is not in them.
 
 | Graphic | Before | After |
 |---|---|---|
-| Number cards (6 clips) | 34-80 | 13-21 |
+| Number cards, with the Lanczos ground (6 clips before, 16 after) | 34-80 | 24-32 |
 | Timelines (6) | 6-19 | 4-17 |
 | Scale drawings (4) | 62-108 | 21-100 |
 | Section 9:16 / 16:9, two runs each, interleaved | 51-55 / 49-51 | 15-17 / 17-18 |

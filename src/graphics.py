@@ -13882,6 +13882,12 @@ def _pushed_in(bg: Image.Image, scale: float) -> Image.Image:
     return kenburns(bg, zoom=max(1.0, scale), resample=Image.Resampling.BILINEAR)
 
 
+def _card_ground(bg: Image.Image, scale: float) -> Image.Image:
+    """A number card's photo at the push's `scale`, through a Lanczos window. rc90: this ground is a photograph read at
+    full size, not a blur: bilinear left its first frame crisp and the next ones soft (its edges fell to 0.77-0.92)."""
+    return kenburns(bg, zoom=max(1.0, scale), resample=Image.Resampling.LANCZOS)
+
+
 def _split_number(value: str) -> tuple[str, float | None, str]:
     """'20,000' -> ('', 20000, ''); 'about 280 ft' -> ('about ', 280, ' ft'); no number -> (value, None, '')."""
     import re
@@ -14481,7 +14487,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     frame (STAT_RESTORE; freeze lane A cycle 4: the held frame and poster set one label role in two colours, STONE_LT
     beside BONE), so the contrast record measures the cards as the last frame draws them."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    rest = _pushed_in(bg, push_in((n - 1) / VIDEO_FPS, CLIP_SECONDS))
+    rest = _card_ground(bg, push_in((n - 1) / VIDEO_FPS, CLIP_SECONDS))
     plates: list[tuple[str, Any]] = []
     card_from: list[int] = []      # FX-MOTION F01: where each card's plates start in `plates` (its timing record)
     two = len(plans) > 1
@@ -14553,7 +14559,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     def frames():
         for i in range(n):
             t = clip_time(i)
-            im = _pushed_in(bg, push_in(delivered_time(t), CLIP_SECONDS))  # a slow push: a card never sits static
+            im = _card_ground(bg, push_in(delivered_time(t), CLIP_SECONDS))  # a slow push: a card never sits static
             for k, p in enumerate(plans):
                 start = count_start(k)
                 if t <= entrance_span(start, FIGURE_SETTLE)[0]:

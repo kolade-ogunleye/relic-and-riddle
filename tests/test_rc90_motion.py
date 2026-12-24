@@ -77,7 +77,8 @@ def _shoot(monkeypatch, draw, tmp_path: Path, keep: int = 180) -> Shot:
 @pytest.fixture
 def flat(monkeypatch):
     """The cards' and timelines' photo grounds held still: what is left moving is the graphic's own."""
-    monkeypatch.setattr(graphics, "_pushed_in", lambda bg, scale: bg.copy())
+    for name in ("_pushed_in", "_card_ground"):
+        monkeypatch.setattr(graphics, name, lambda bg, scale: bg.copy())
 
 
 @pytest.fixture
@@ -226,6 +227,19 @@ def test_a_number_card_rests_on_its_measured_plates(kind, flat, monkeypatch, tmp
         core = np.asarray(shot.last.crop(p.box)).astype(int)
         assert np.abs(np.asarray(again).astype(int) - core).max() <= 128      # an edge pixel laid twice, nothing moved
         assert (np.asarray(again) == core).all(2).mean() > 0.8
+
+
+def test_a_number_cards_photo_stays_as_sharp_as_it_starts():
+    """Resampled bilinearly from the second frame on, the photo behind the numbers went soft in a blink."""
+    rng = np.random.default_rng(3)
+    small = Image.fromarray(rng.integers(40, 200, (240, 135), dtype=np.uint8))
+    photo = small.resize((540, 960), Image.Resampling.BICUBIC).convert("RGB")
+
+    def steep(im):
+        a = np.asarray(im.convert("L")).astype(np.float32)
+        return float((np.diff(a, axis=0) ** 2).sum() + (np.diff(a, axis=1) ** 2).sum()) ** 0.5
+    got = [steep(graphics._card_ground(photo, 1 + 0.03 * i / 179)) / steep(photo) for i in range(0, 60, 6)]
+    assert min(got) > 0.95, got
 
 
 def test_the_arrival_is_one_setting(flat, monkeypatch, tmp_path):

@@ -236,10 +236,10 @@ def test_each_label_is_recorded_on_its_worst_delivered_frame(tmp_path, monkeypat
         rec_t = {e["t"] for e in rec["elements"] if e["name"].startswith(f"label_{k + 1}_")}
         assert len(rec_t) == 1
         at = round(rec_t.pop() * fps)
-        bx, by = (round(v) for v in push.shift(*dot, at / fps))
+        bx, by = push.shift(*dot, at / fps)            # rc90: the words ride at their exact place, never rounded
         start = (0.6, 2.2)[k] - callouts.LEAD_FRAMES / fps
         for i in range(math.ceil((start + callouts.OPEN_FROM_START) * fps), round(callouts.exit_start() * fps)):
-            sx, sy = (round(v) for v in push.shift(*dot, i / fps))
+            sx, sy = push.shift(*dot, i / fps)
             for j, (_fr, q) in enumerate(plates):
                 v = callouts._placed(q, sx - bx, sy - by).measure(frames[i])
                 if v is not None:

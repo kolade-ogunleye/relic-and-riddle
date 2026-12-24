@@ -19,12 +19,14 @@ from typing import Any
 
 import numpy as np
 import pytest
+from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
-from src import brand, graphic_timing, graphics, refusal
+from src import brand, graphic_timing, graphics
 from src.typography import get_font, plan_text
 from tests import surface_registry as registry
 
+pytestmark = pytest.mark.usefixtures(omission_ledger.__name__)      # the ledger round each test, as make_all opens it
 TALL, WIDE = (1080, 1920), (1920, 1080)
 SIZES = {"9x16": TALL, "16x9": WIDE}
 SPEEDS = (1.0, graphic_timing.SPEED_MAX)
@@ -512,7 +514,7 @@ def test_a_scale_drawings_words_stay_crisp_and_its_landmark_stops_once(depth, si
     small = {name: im.resize((im.width // 4, im.height // 4)) for name, im in [
         (r["label"], graphics.landmark_photo(r["label"])) for r in graphics.references()] if im is not None}
     monkeypatch.setattr(graphics, "landmark_photo", small.get)                # its own detail is not what is measured
-    with refusal.collecting(), graphics.built_at(speed, 3.15):
+    with graphics.built_at(speed, 3.15):
         shot = _shoot(monkeypatch, lambda out: graphics.render_scale(fact, out, width=w, height=h), tmp_path)
     if depth:
         assert min(tall for _b, tall in drops[-100:]) >= drops[-1][1] - 0.1                 # no squash after it lands

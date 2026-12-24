@@ -156,6 +156,33 @@ def test_a_caption_fits_facebooks_400_characters_and_the_address_counts_for_the_
     assert len({" ".join(t.split()) for t in fitted.texts.values()}) == len(fitted.texts)   # no two alike
 
 
+def _said(text):
+    """The caption text of a post, before its hashtags."""
+    return text.split("\n\n")[0]
+
+
+@pytest.mark.parametrize("caption", [CAPTION, "A city carved into one hill 🏛️\n\nWould you go down?\n\n#StoneCity"])
+@pytest.mark.parametrize("photos", [PHOTOS, PHOTOS[3:]])
+def test_facebook_reads_as_instagram_does_with_the_question_last_and_no_title_line(caption, photos):
+    """The Damascus steel sample closed its Facebook text with the title, and a question stood before a statement."""
+    from src.short_caption import carousel_texts, fit
+    title = "The City Inside the Hill"
+    texts = _fit(caption, _credit(photos), title=title).texts
+    fb, ig = texts["reel.facebook_caption"], texts["reel.caption"]
+    assert _said(fb) == _said(ig) and _said(fb).startswith("A city carved into one hill 🏛️\n") and fb != ig
+    assert _said(fb).endswith("Would you go down?")
+    assert title not in [line.strip() for t in texts.values() for line in t.split("\n")]
+    assert title not in fb and re.fullmatch(r"(#\w+ ?){1,3}", fb.split("\n\n")[1])
+    deck = fit(DECK, PAYLOAD["hashtags"], _credit(photos), "x.example/y", carousel_texts).texts
+    assert _said(deck["carousel.facebook"]).endswith("Which room would you open?")
+    assert deck["carousel.facebook"] != deck["carousel.instagram"]
+
+
+def test_the_full_captions_keep_facebooks_own_order():
+    from src.platform_copy import FACEBOOK, platform_captions
+    assert platform_captions(CAPTION, "T")[FACEBOOK].split("\n\n")[1] == "Would you go down?"
+
+
 def test_the_length_is_the_larger_of_code_points_and_utf16_units():
     from src.short_caption import count
     assert count("🏛️") == 3 and count("abc") == 3 and count("🔥" * 200) == 400

@@ -554,6 +554,7 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
         reel = short_caption.fit(meta["caption"], meta["hashtags"], credit, said,
                                  short_caption.reel_texts(meta["title"], "tiktok.caption" in copy), disclosure)
         texts, over = dict(reel.texts), list(reel.over)
+        whole = dict(texts)   # as posted: the carousel's with its credit line, which is what tells its two texts apart
         lengths = reel.lengths()
         if credit:
             said_first = [meta.get("first_comment"), f"Full credits: {address}"]
@@ -570,10 +571,11 @@ def short_copy(payload: dict[str, Any], meta: dict[str, Any], run_dir: Path | No
                                          short_caption.carousel_texts)
                 lengths.update(deck.lengths())
                 over += deck.over
+                whole.update(deck.texts)
                 for label, text in deck.texts.items():
                     line = shown.line(deck.extra, "" if "facebook" in label else said)
                     texts[label] = text.removesuffix("\n\n" + line) if line else text
-        held = post_problems({**copy, **texts})
+        held = post_problems({**copy, **whole})
         if held:
             raise credits_page.PageProblem(held[0])
     except (credits_page.PageProblem, OSError, ValueError, KeyError, TypeError, AttributeError) as e:

@@ -7079,6 +7079,8 @@ class PipelineCoordinator:
                      for p in ("instagram", "facebook")}
             if all(short_caption.count(t) <= short_caption.limit_of(p) for p, t in texts.items()):
                 break
+        if texts["instagram"] == texts["facebook"]:   # no credit line to tell them apart: never one text twice
+            return None
         comments = {"facebook": f"Full credits: {address}"} if credit else {}
         on_page = short_caption.OnPage(page, credit, address, {texts["facebook"]: comments.get("facebook", "")})
         if not all(credit_carried(item, text, on_page) for item in items for text in texts.values()):

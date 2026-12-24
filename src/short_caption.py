@@ -19,8 +19,10 @@ names whose photos are all on 4.0 ("and N more": the page names them). Nothing i
 sentences and the names the licences need do not fit, they win over the limit and the review card says so.
 
 Each platform's text (`reel_texts`, `carousel_texts`) is the hook line, then the sentences, then the hashtags and the
-credit line, one blank line between the three; the order of the sentences is the platform's own, as platform_copy has
-it, so no two platforms receive the same text.
+credit line, one blank line between the three. Instagram and Facebook read the same way, the question last (lander,
+2026-12-24; platform_copy's Facebook order is the full captions' only), and no text has the title as a line of its own.
+No two are the same text all the same: Facebook's credit line has no address, and where a post has no credit line it has
+one hashtag fewer.
 
 Topic-agnostic: the rules read the caption's structure and the licence records, never the subject's words.
 """
@@ -199,8 +201,7 @@ _LIMITS = re.compile(
     r"\b(?:disput|debat|contested|uncertain|unproven|unconfirmed|disprov|exaggerat)|\bno (?:\w+ )?evidence\b|"
     r"\b(?:is|was|were|are) (?:only |probably |likely )?an? (?:legend|myth)|"
     r"\b(?:this|that|these|those) (?:figure|date|number|estimate|claim|theor|idea|stor|account|reading)", re.IGNORECASE)
-# A question that needs the sentences before it. Facebook reads the question straight after the hook (platform_copy), so
-# "these" is not one.
+# A question that needs the sentences before it. "These" is not one: it can name what the hook shows.
 _POINTS_BACK = re.compile(r"\b(?:both|the two|the other|the former|the latter)\b", re.IGNORECASE)
 
 
@@ -253,17 +254,18 @@ class Form:
     line: str                      # the credit line with the page's address
     facebook_line: str             # ... and without it: Facebook has the address in the first comment
 
-    def text(self, *said: str, facebook: bool = False) -> str:
-        blocks = ("\n".join(s for s in said if s), self.hashtags, self.disclosure,
+    def text(self, *said: str, facebook: bool = False, fewer: int = 0) -> str:
+        """The three blocks. `fewer`: how many of the hashtags to leave out, never the last one left."""
+        tags = self.hashtags.split()
+        blocks = ("\n".join(s for s in said if s), " ".join(tags[:max(1, len(tags) - fewer)]), self.disclosure,
                   self.facebook_line if facebook else self.line)
         return "\n\n".join(b for b in blocks if b)
 
 
-def _facebook(form: Form, label: str = "") -> str:
-    """Facebook's order: the hook, the question, the rest; the title closes it where that would be Instagram's text."""
-    same = form.line == form.facebook_line and not (form.middle and form.question)
-    return form.text(form.hook, " ".join(s for s in (form.question, form.middle) if s), label if same else "",
-                     facebook=True)
+def _facebook(form: Form) -> str:
+    """Instagram's order with Facebook's credit line; without one, a hashtag fewer, so that the two texts differ."""
+    return form.text(form.hook, " ".join(s for s in (form.middle, form.question) if s), facebook=True,
+                     fewer=int(form.line == form.facebook_line))
 
 
 def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, str]]:
@@ -273,7 +275,7 @@ def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, s
         rest = " ".join(s for s in (form.middle, form.question) if s)
         led = (f"{label}: {form.hook}" if label and not form.hook.casefold().startswith(label.casefold())
                else form.hook)
-        out = {"reel.caption": form.text(form.hook, rest), "reel.facebook_caption": _facebook(form, label)}
+        out = {"reel.caption": form.text(form.hook, rest), "reel.facebook_caption": _facebook(form)}
         # the Short opens on the title; where that passes the limit, on the hook with the question after it, else on
         # the question
         shorts = [form.text(led, rest), form.text(form.hook, form.question, form.middle),
@@ -281,8 +283,8 @@ def reel_texts(title: str, tiktok: bool = False) -> Callable[[Form], dict[str, s
         shorts = [t for t in shorts if " ".join(t.split()) != " ".join(out["reel.caption"].split())] or shorts[:1]
         out["short.description"] = next((t for t in shorts if count(t) <= ADDRESS_MAX), min(shorts, key=count))
         if tiktok:
-            asked = form.text(form.question, form.hook, form.middle)
-            out["tiktok.caption"] = asked if asked not in out.values() else form.text(form.hook, rest, label)
+            asked = [form.text(form.question, form.hook, form.middle, fewer=n) for n in range(HASHTAGS)]
+            out["tiktok.caption"] = next((t for t in asked if t not in out.values()), asked[0])
         return out
     return make
 

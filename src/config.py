@@ -892,8 +892,8 @@ FACE_VERIFY_CLOUD_AMBIGUOUS = (os.getenv("FACE_VERIFY_CLOUD_AMBIGUOUS") or "fals
 # The thorough look for faces on this machine (rc89): crowds, small, dim and very large faces. About 3 minutes more on
 # the first run that sees a topic's photos; later runs reuse the answer. false leaves the quick look alone (rc88's),
 # which found 172 of 345 labelled faces where the thorough one finds 325. A photo already looked at thoroughly keeps
-# that answer.
-FACE_THOROUGH_CHECK = (os.getenv("FACE_THOROUGH_CHECK") or "true").strip().lower() in ("true", "1", "yes")
+# that answer. Only a plain no turns it off: a mistyped value leaves the protection on.
+FACE_THOROUGH_CHECK = (os.getenv("FACE_THOROUGH_CHECK") or "true").strip().lower() not in ("false", "0", "no", "off")
 
 # Narration & Voiceover (edge-tts and Azure Speech)
 VOICE_PREFER = (os.getenv("VOICE_PREFER") or "elevenlabs").strip().lower()  # "elevenlabs" or "azure"

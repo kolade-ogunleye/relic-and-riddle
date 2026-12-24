@@ -53,6 +53,7 @@ def main(argv: list[str]) -> int:
         print(f"The YuNet model is not here: {privacy.MODEL_PATH}")
         return 2
     config.FACE_VERIFY_CLOUD = config.FACE_VERIFY_CLOUD_AMBIGUOUS = False   # the local check alone, as the tests had it
+    config.FACE_THOROUGH_CHECK = True   # all of it, whatever this host has set
     missing = lost = 0
     for rel, sha16, (x, y, w, h) in REAL_SMALL_FACES:
         path = real_photo(roots, rel, sha16)

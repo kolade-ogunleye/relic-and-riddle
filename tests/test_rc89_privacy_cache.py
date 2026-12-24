@@ -3,12 +3,17 @@ checked once, and a copy that a booked post was approved with stays as it is whe
 (docs/reviews/rc89-privacy-2026-12-23)."""
 import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
 from src import privacy
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _photo(tmp_path, name="photo.png", grey=120):
@@ -162,3 +167,14 @@ def test_switched_off_a_thorough_answer_is_kept_and_a_quick_one_never_stands_for
     thorough(True)
     assert privacy.blur_human_faces(new) not in (quick, new) and privacy.blur_human_faces(empty) == empty
     assert one_face == [120, 220, 130, 230, 130, 230]
+
+
+@pytest.mark.parametrize(("value", "on"), [("", True), ("true", True), ("on", True), ("ture", True),
+                                           ("false", False), ("Off", False), ("0", False), ("no", False)])
+def test_only_a_plain_no_switches_the_thorough_check_off(value, on):
+    """Read as a host sets it: a fresh Python, so no other test's configuration is touched."""
+    env = {k: v for k, v in os.environ.items() if k != "FACE_THOROUGH_CHECK"}
+    env["FACE_THOROUGH_CHECK"] = value   # set, if only to nothing: never read from a .env
+    code = "from src import config; print('ON' if config.FACE_THOROUGH_CHECK else 'OFF')"
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.split()[-1] == ("ON" if on else "OFF")

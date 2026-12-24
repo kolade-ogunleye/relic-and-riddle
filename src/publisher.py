@@ -97,6 +97,7 @@ SHORT_LEASE_SECONDS = max(2100.0, LOOKUP_BUDGET + UPLOAD_TIMEOUT + UPLOAD_POLL_T
 SHORT_SENDING = ("upload being sent", "retry being sent")
 SHORT_SENDING_SECONDS = UPLOAD_TIMEOUT + UPLOAD_POLL_TIMEOUT + STATUS_GET_TIMEOUT + UPLOAD_TIMEOUT + 240.0
 SHORT_LEASE_RENEW_SECONDS = 60.0       # the action's process renews its lease this often while it runs
+SENDING_HERE: set[str] = set()          # the Shorts this process is uploading now, by their request ids
 _SENDER: list[dict[str, Any]] = []     # this process's own identity (process_state.identity), read once
 RUNNING = ("pending", "queued", "processing", "in_progress", "scheduled")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
@@ -1615,7 +1616,14 @@ class MetaPublisher:
         try:
             if uploader is None:
                 raise NotConfigured("no publisher can upload YouTube Shorts")
-            res = uploader.publish_short(envelope)
+            SENDING_HERE.add(key)
+            try:
+                res = uploader.publish_short(envelope)
+            except (AttributeError, KeyError, TypeError, ValueError) as e:   # JSON that is not the documented record:
+                # it may have gone up; raised, it left the Reel's receipt unfinished and the Short unrecorded
+                raise PublishUnknown(f"Upload-Post's answer to the Short could not be read ({type(e).__name__})") from e
+            finally:
+                SENDING_HERE.discard(key)
         except NotConfigured as e:
             log.info("YouTube Short skipped: %s", e)
             return {"status": "skipped", "error": str(e)}

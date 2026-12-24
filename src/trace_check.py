@@ -709,7 +709,10 @@ def copy_check_note(payload: dict[str, Any], sheet: dict[str, Any] | None) -> st
     if not sheet:
         return ""
     pairs = surfaces(payload)
-    found = (unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
+    said = str(payload.get("narration_script") or "")
+    found = ([_finding(s, "narration", "an automatic edit may have broken this sentence; read it aloud")
+              for s in payload.get("edit_damage") or [] if s in said]   # rc90: kept rather than cost the run
+             + unsupported_attributions(pairs, sheet) + surface_disagreements(pairs, sheet)
              + [_finding(said, where, f"metric only; in US units it is {us}")
                 for said, where, us in unit_trace.metric_only(
                     [p for p in pairs if not p[1].startswith("Scale graphic:")], sheet)])   # it draws both units

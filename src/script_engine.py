@@ -255,6 +255,8 @@ say again a phrase the narration already says (the REPEATS list), and keep every
 figure is stated (MANDATORY HEDGES).
 An OFF SHEET finding names words (a place, a person, a thing) that no verified fact states: take those words out of
 the sentence, or replace the sentence with a verified fact, wherever they appear; never keep or respell them.
+EVERY EDITED SENTENCE is correct spoken English read aloud on its own: keep the "or" between a measure's two units and
+each where, which or who with its clause, and leave no figure, word or clause without what joined it.
 A CAPTION finding names a sentence whose on-screen captions must break right after a word that cannot end a caption
 line ("of", "in", "the", "whether", "upon") because the words around it leave no natural break. Rephrase only that
 clause of that sentence ("find" = the whole sentence) so the word stays beside what it introduces, for example by
@@ -2511,6 +2513,67 @@ def _unset_reason(unset: list[dict[str, Any]]) -> str:
 
 CAPTION_EDIT_LENGTH_FAULT = "the narration's word count changed"
 CAPTION_EDIT_FIGURE_FAULT = "a figure changed"
+EDIT_DAMAGE = "it damaged a sentence: "
+_RELATIVE = re.compile(r"\b(where|which|who|whose|whom)\b", re.IGNORECASE)
+_SPLICED = "and|but|so|there|they|it|its|their|then"   # what stands in for a where / whose / whom taken out
+# a sentence never ends on these; one may end on "of", "so" or "that" ("what it is made of")
+_STOPS_SHORT = (BANNED_ENDINGS | {"an"}) - {"of", "so", "that"}
+
+
+def edit_damage(before: str, after: str, regrouped: bool = False) -> str:
+    """What an automatic short edit of the narration broke in its English, or "" (rc90; production 2026-12-24: "about
+    27,000 square feet, or 2,500 square meters, of reliefs, where surveys count" came back as "about 27,000 square feet
+    of reliefs, 2,500 square meters, and there surveys count", voiced as such): two measures left without the word that
+    joined them (unit_trace.loose_measures), an "either" left without its "or", a relative word taken out
+    with its clause left standing (`regrouped`, a caption edit, which only regroups words, keeps every one), a word
+    doubled, or a sentence stopped on a word that needs another. Only what the edit brought. Where a rule cannot tell it
+    lets the edit through (review of rc90): a sound edit refused is worse than a fault missed."""
+    loose = [x for x in unit_trace.loose_measures(after) if x not in unit_trace.loose_measures(before)]
+    if loose:
+        return f"{EDIT_DAMAGE}\"{loose[0]}\" has no word joining its figures"
+
+    def brought(find) -> str:
+        """The first of `find`'s matches in `after` that `before` does not have."""
+        had = {x.lower() for x in find(before)}
+        return next((x for x in find(after) if x.lower() not in had), "")
+    if half := brought(lambda t: re.findall(r"\beither\s+\d(?:(?!\bor\b)[^;.!?]|\.\d)*[.!?;]", t, re.IGNORECASE)):
+        return f"{EDIT_DAMAGE}\"{half}\" lacks its \"or\""
+
+    def relatives(text: str) -> list[str]:
+        return [m.group(1).lower() for m in _RELATIVE.finditer(text)]
+    if regrouped and any(relatives(after).count(w) < relatives(before).count(w) for w in set(relatives(before))
+                         ) and len(relatives(after)) < len(relatives(before)):
+        return f"{EDIT_DAMAGE}a relative word (where, which, who) went"
+    for m in _RELATIVE.finditer(before):
+        clause, word = _norm_words(before[m.end():]).split()[:2], m.group(1).lower()
+        words = r"\W+".join(map(re.escape, clause))
+        if len(clause) < 2 or re.search(rf"\b{word}\W+{words}\b", after, re.IGNORECASE):
+            continue
+        # "which rise 40 feet" may well become "They rise 40 feet": only a bare comma leaves its verb hanging, and not
+        # one that closes an aside or parts a list
+        lead = "," if word in ("which", "who") else rf"(?:,|\b(?:{_SPLICED}))"
+        for hit in re.finditer(rf"{lead}\s+{words}\b", after, re.IGNORECASE):
+            opening = re.split(r"[.!?]\s", after[:hit.start()])[-1]
+            rest = re.split(r"[.!?](?:\s|$)", after[hit.end():])[0]
+            if word not in ("which", "who") or "," not in opening and not re.search(r",\s+(?:and|or)\b", rest):
+                return f"{EDIT_DAMAGE}\"{word} {' '.join(clause)}\" lost its relative word"
+    # (a doubled name, "Pago Pago", and "had had", "that that" are words)
+    if twice := brought(lambda t: [
+            m.group(0) for m in re.finditer(r"\b([A-Za-z]+|\d[\d,.]*) (\1)\b", t, re.IGNORECASE)
+            if not m.group(2)[0].isupper() and m.group(0).lower() not in ("had had", "that that")]):
+        return f"{EDIT_DAMAGE}\"{twice}\" is doubled"
+    old = {tuple(_norm_words(s).split()) for s in _split_sentences(before)}
+    now = [_norm_words(s).split() for s in _split_sentences(after)]
+    stopped = next((w for w in now if w and w[-1] in _STOPS_SHORT and tuple(w) not in old), None)
+    return f"{EDIT_DAMAGE}\"{' '.join(stopped[-4:])}\" stops short" if stopped else ""
+
+
+def damaged_sentence(before: str, after: str) -> str:
+    """The sentence of `after` that edit_damage names, for the review card: the first new one that shows the fault on
+    its own, else the first new one."""
+    old = set(_split_sentences(before))
+    new = [s for s in _split_sentences(after) if s not in old]
+    return next((s for s in new if edit_damage(before, s)), new[0] if new else "")
 
 
 def _caption_edit_fault(before: str, after: str, named: set[str]) -> str:
@@ -2530,13 +2593,14 @@ def _caption_edit_fault(before: str, after: str, named: set[str]) -> str:
     if (sorted(re.findall(r"\d[\d,.]*\d|\d", after)) != sorted(re.findall(r"\d[\d,.]*\d|\d", before))
             or sorted(spelled_numbers(after)) != sorted(spelled_numbers(before))):
         return CAPTION_EDIT_FIGURE_FAULT
-    return ""
+    return edit_damage(before, after, regrouped=True)
 
 
 def _caption_refusal_final(why: str) -> bool:
     """Whether a caption edit refused for `why` ends caption edits of that narration: a length or figure change (the
-    words or what they claim), which another caption edit of the same narration would only risk again."""
-    return why.startswith((CAPTION_EDIT_LENGTH_FAULT, CAPTION_EDIT_FIGURE_FAULT)) or "when spoken" in why
+    words or what they claim) or a damaged sentence, which another caption edit of the same narration would only risk
+    again."""
+    return why.startswith((CAPTION_EDIT_LENGTH_FAULT, CAPTION_EDIT_FIGURE_FAULT, EDIT_DAMAGE)) or "when spoken" in why
 
 
 def _caption_break_sentences(problems: List[str]) -> List[str]:
@@ -3464,6 +3528,8 @@ class ScriptEngine:
         key = (topic.get("id"), getattr(self, "length_run", None))
         if previous is None or _length_history["key"] != key:
             begin_length_history(key)
+            self._damage_spent, self._damage_kept = False, []   # a new run: _undamaged's one refusal and what it kept
+        self._damage_may_refuse, self._damage_refused = False, None   # this call's (never an older draft's edit)
         _length_history["on"], _length_history["thread"] = True, threading.get_ident()
         told = _draft_topic.set(topic)   # the story checks (place, told story) read the topic being written
         figures = _draft_sheet.set(lambda: self._sheets.get(topic.get("id")))   # the headline figures, its sheet
@@ -3493,6 +3559,9 @@ class ScriptEngine:
                 payload["caption_lint"]["edit"] = self.last_caption_edit
             if self.last_caption_fit is not None:   # FX-TYPE2 S1: the fit edit's record, flagged counts before / after
                 payload["caption_fit"] = self.last_caption_fit
+            said = payload.get("narration_script") or ""
+            if kept := [x for x in self.__dict__.get("_damage_kept") or [] if x in said]:
+                payload["edit_damage"] = kept   # named on the review card (trace_check.copy_check_note)
             return payload
         finally:
             _length_history["on"] = False
@@ -3613,6 +3682,7 @@ class ScriptEngine:
             self.last_drafts, self.last_draft_problems = 0, []
             for attempt in range(1, max_attempts + 1):
                 self.last_drafts = attempt
+                self._damage_may_refuse = attempt < max_attempts   # a refusal always has a rewrite left (_undamaged)
                 self._report(f"Writing draft {attempt} of {max_attempts}")
                 try:
                     pkg = self._generate_with_claude(topic, feedback)
@@ -3661,6 +3731,14 @@ class ScriptEngine:
                             + " Fix these." + carry)
                 self._report(f"Draft {attempt} of {max_attempts} rejected ({_short_reason(blocking)})"
                              + ("; rewriting" if attempt < max_attempts else ""))
+            self._damage_may_refuse = False
+            refused = self.__dict__.get("_damage_refused")
+            sheet = self._sheet(topic) if refused is not None else None
+            if refused is not None and sheet is not None:
+                # the edit refused for its English, when no later draft passed: delivered as base would have been
+                delivered = self._refused_edit(refused, topic, sheet)
+                if delivered is not None:
+                    return delivered
             log.warning("The script writer (%s) did not produce a usable script; trying a curated script.", writer_origin())
 
         curated = self._load_curated(topic["id"])
@@ -3852,6 +3930,41 @@ class ScriptEngine:
 
     _SMALL_LENGTH_MISS = 3  # words: a length edit this close gets one more edit, not a rewrite
 
+    def _undamaged(self, before: ScriptPackage, edited: ScriptPackage | None, what: str) -> ScriptPackage | None:
+        """`edited`, or None (as an edit that failed) when it damaged the narration (edit_damage). A refusal may cost a
+        run one rewrite, never the run (review of rc90): only a writer attempt with another after it refuses
+        (`_damage_may_refuse`, _generate_script), once a run. Any other damaged edit is kept, logged, and its sentence
+        named on the review card (`_damage_kept`: payload["edit_damage"], trace_check.copy_check_note)."""
+        why = edit_damage(before.narration_script, edited.narration_script) if edited is not None else ""
+        if not why or edited is None:
+            return edited
+        refuse = bool(self.__dict__.get("_damage_may_refuse")) and not self.__dict__.get("_damage_spent")
+        log.warning("%s %s (%s).", what, "not kept" if refuse else "kept, to be read by a person", why)
+        improve.note("script.edit_damage", f"{what} {'refused' if refuse else 'kept'}: {why}"[:300], "structure")
+        if refuse:
+            self._damage_spent, self._damage_refused = True, edited
+            self._damage_refused_sentence = damaged_sentence(before.narration_script, edited.narration_script)
+            return None
+        self._keep_damage(damaged_sentence(before.narration_script, edited.narration_script))
+        return edited
+
+    def _refused_edit(self, edited: ScriptPackage, topic: dict[str, Any], sheet: dict[str, Any]
+                      ) -> dict[str, Any] | None:
+        """The edit _undamaged refused, held to every draft check as a revision is (_settled), its graphics planned when
+        it had none, and its sentence named on the card; None when it fails them."""
+        self._damage_refused = None
+        if all(getattr(edited, k) is None for k in GRAPHICS_FIELDS):
+            notes, retrieved = self._sheet_context(sheet)
+            edited = self._with_graphics(edited, notes, retrieved,
+                                         mandatory_hedges_note(sheet) + unit_trace.us_note(sheet))
+        self._keep_damage(self.__dict__.get("_damage_refused_sentence", ""))
+        return self._settled(edited, topic, sheet)
+
+    def _keep_damage(self, sentence: str) -> None:
+        kept = self.__dict__.setdefault("_damage_kept", [])
+        if sentence and sentence not in kept:
+            kept.append(sentence)
+
     def _fit_length_by_editing(self, pkg: ScriptPackage, problems: List[str], topic: Dict[str, Any],
                                feedback: str) -> Optional[ScriptPackage]:
         """A draft whose only fault is its spoken length (and perhaps a repeated phrase), edited to the word window
@@ -3875,6 +3988,7 @@ class ScriptEngine:
         except LLMError as e:
             log.warning("Length edit failed (%s); rewriting the draft.", e)
             return self._kept_near_miss(pkg, problems)
+        fitted = self._undamaged(pkg, fitted, "Length edit")
         if fitted is None:
             return self._kept_near_miss(pkg, problems)
         fitted = prune_graphics(fitted)
@@ -3891,6 +4005,7 @@ class ScriptEngine:
             except LLMError as e:
                 log.warning("Second length edit failed (%s).", e)
                 again = None
+            again = self._undamaged(fitted, again, "Second length edit")
             if again is not None:
                 fitted, still = prune_graphics(again), blocking_problems(draft_problems(prune_graphics(again)))
         if still and self._kept_near_miss(fitted, still) is not None:
@@ -3938,6 +4053,7 @@ class ScriptEngine:
         except LLMError as e:
             log.warning("Short edit of %s failed (%s); rewriting the draft.", "a repeat" if repeats else "names", e)
             return None
+        fixed = self._undamaged(pkg, fixed, "Short edit")
         if fixed is None:
             return None
         log.info("Fixed by a short edit: %s", findings.replace("\n", " ")[:200])
@@ -4061,6 +4177,8 @@ class ScriptEngine:
         return _narration_key(pkg.narration_script) in self.__dict__.get("_captions_ended", set())
 
     def _caption_edit_refused(self, pkg: ScriptPackage, why: str) -> None:
+        if why.startswith(EDIT_DAMAGE):
+            improve.note("script.edit_damage", f"Caption edit refused: {why}"[:300], "structure")
         if _caption_refusal_final(why):
             self.__dict__.setdefault("_captions_ended", set()).add(_narration_key(pkg.narration_script))
 
@@ -4068,9 +4186,10 @@ class ScriptEngine:
                          ) -> tuple[ScriptPackage, list[str]]:
         """FX-TYPE2 S1 (lander round 2): a passed draft whose captions set a sentence only with a one-word row or a
         name split (caption_fit_problems) gets ONE surgical edit of the sentences named, as the QF-150 edit is asked
-        (_revise_surgically, "CAPTION: "), never a redraft. The edit is kept, whatever its flag count, when the QF-150
-        guards hold: the sentence count, every other sentence word for word, every figure, and no new blocking
-        problem; else the passed draft goes on as it was. The counts before and after are recorded
+        (_revise_surgically, "CAPTION: "), never a redraft. The edit is kept when it leaves fewer sentences flagged
+        (rc90: one kept at "2 before, 2 after" had only damaged its sentence) and the QF-150 guards hold: the sentence
+        count, every other sentence word for word, every figure, its English (edit_damage), no new blocking problem;
+        else the passed draft goes on as it was. The counts before and after are recorded
         (last_caption_fit, payload["caption_fit"]). The result is fact-checked in full like any draft."""
         fit = caption_fit_problems(pkg.narration_script, pkg.emphasis_words)
         self.last_caption_fit = {"before": len(fit), "asked": False, "kept": False, "after": len(fit)}
@@ -4104,11 +4223,13 @@ class ScriptEngine:
                      if said(s) not in before and was.get(said(s)) not in before]
             if fresh:
                 why = "it brought a caption break in " + "; ".join(fresh)[:160]
+        left = len(fit) if why else len(caption_fit_problems(edited.narration_script, edited.emphasis_words))
+        if not why and left >= len(fit):
+            why = f"{len(fit)} flagged sentence(s) before, {left} after"
         if why:
             log.warning("Caption fit edit not kept (%s); the draft goes on as it was.", why)
             self._caption_edit_refused(pkg, why)
             return pkg, problems
-        left = len(caption_fit_problems(edited.narration_script, edited.emphasis_words))
         self.last_caption_fit.update(kept=True, after=left)
         log.info("Caption fit edit kept: %d flagged sentence(s) before, %d after; narration %d -> %d words.", len(fit),
                  left, len(pkg.narration_script.split()), len(edited.narration_script.split()))
@@ -4199,6 +4320,7 @@ class ScriptEngine:
         except LLMError as e:
             log.warning("Opening edit failed (%s); the draft goes on as it was.", e)
             return None
+        edited = self._undamaged(pkg, edited, "Opening edit")
         if edited is None:
             return None
         first_before, first_after = _first_sentence(pkg.narration_script), _first_sentence(edited.narration_script)

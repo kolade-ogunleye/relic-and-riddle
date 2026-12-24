@@ -263,13 +263,13 @@ def test_wide_figure_prefers_one_line(tmp_path, monkeypatch) -> None:
     assert heading.valid(lines, lone_ok=True)
 
 
-def test_scale_meaning_lands_on_the_impact_and_the_hold_moves(tmp_path, monkeypatch) -> None:
+def test_scale_meaning_lands_on_the_impact_and_then_it_rests(tmp_path, monkeypatch) -> None:
+    """rc90: the hold's 2.5 % push is gone (it resampled every word on every frame): once its words are in, the drawing
+    stands on the planned layout, every frame the last one."""
     assert graphics.SCALE_MEANING_AT < 3.0
     st = _render(monkeypatch, lambda: graphics.render_scale(DEPTH, tmp_path / "s.mp4"))
     f = st["frames"]
-    assert f[-1].tobytes() != f[-5].tobytes()                              # no dead hold
-    assert graphics.hold_push(graphics.CLIP_SECONDS) == pytest.approx(1.0)        # it ends on the planned layout
-    assert graphics.hold_push(2.0) == pytest.approx(1 / (1 + graphics.SCALE_HOLD_PUSH))
+    assert f[-1].tobytes() == f[-5].tobytes()
 
 
 # ============================================================================ number cards
@@ -281,10 +281,15 @@ def test_no_drawn_frame_shows_a_figure_other_than_the_final_one(tmp_path, monkey
         drawn.append(text)
         return real(d, xy, text, font, fill, anchor)
     monkeypatch.setattr(graphics, "_text", spy)
+    moved: list[str] = []
+    move = graphics.TextPlate.draw_moved
+    monkeypatch.setattr(graphics.TextPlate, "draw_moved",
+                        lambda self, *a, **k: (moved.append(self.text), move(self, *a, **k))[1])
     _render(monkeypatch, lambda: graphics.render_stat_cards(CARDS, tmp_path / "n.mp4"))
-    digits = {t for t in drawn if t.isdigit() or t in ",."}
-    assert digits <= set("1,200,000") | set("94104")
-    assert "8" not in digits and "6" not in digits and "3" not in digits and "7" not in digits
+    # rc90: a moving figure is its resting plates moved; no glyph is drawn for a frame of its own
+    digits = {t for t in moved if t.isdigit() or t in ",."}
+    assert digits and digits <= set("1,200,000") | set("94104")
+    assert not drawn
 
 
 def test_range_dash_is_a_rule_wider_than_the_hyphen() -> None:
@@ -397,7 +402,8 @@ def test_section_carves_rooms_only_at_level_floors(monkeypatch) -> None:
     assert len(groups) == len(SECTION["levels"])      # no landing vault at a switchback
 
 
-def test_section_end_hold_drifts(tmp_path, monkeypatch) -> None:
+def test_section_end_hold_breathes(tmp_path, monkeypatch) -> None:
+    """Its lantern does (rc90: the words and the drawing stand still)."""
     st = _render(monkeypatch, lambda: graphics.render_cross_section(SECTION, tmp_path / "x.mp4", 1920, 1080))
     assert st["frames"][-1].tobytes() != st["frames"][-3].tobytes()
 
@@ -550,12 +556,7 @@ def test_neighbour_names_never_sit_on_the_home_country() -> None:
     assert graphics.name_on_mask(arr, (790, 590, 810, 610)) and not graphics.name_on_mask(None, (0, 0, 9, 9))
 
 
-def test_section_drift_settles_to_rest_on_the_last_frame(tmp_path, monkeypatch) -> None:
-    assert graphics.section_drift(0.0, 4.0, 5.9, 1.02) == pytest.approx(1.02)
-    assert graphics.section_drift(5.9, 4.0, 5.9, 1.02) == pytest.approx(1.0)
-    assert graphics.section_drift(3.0, 4.0, 3.9, 1.02) == 1.0                # no hold: no drift
-    vals = [graphics.section_drift(4.0 + i * 0.1, 4.0, 5.9, 1.02) for i in range(20)]
-    assert all(b <= a + 1e-9 for a, b in itertools.pairwise(vals)) and min(vals) >= 1.0
+def test_section_words_rest_where_they_are_recorded(tmp_path, monkeypatch) -> None:
     st = _render(monkeypatch, lambda: graphics.render_cross_section(SECTION, tmp_path / "x.mp4"))
     rows = _rows(st)
     last = np.asarray(st["frames"][-1]).astype(np.int16)

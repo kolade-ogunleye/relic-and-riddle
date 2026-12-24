@@ -690,9 +690,9 @@ def _landmark_height(monkeypatch, fact, tmp_path) -> tuple[float, dict[str, Any]
     seen: dict[str, float] = {}
     real = graphics._silhouette
 
-    def spy(d, label, cx, base, hh, grey):
+    def spy(d, label, cx, base, hh, grey, **kw):
         seen["h"], seen["base"] = hh, base
-        return real(d, label, cx, base, hh, grey)
+        return real(d, label, cx, base, hh, grey, **kw)
     monkeypatch.setattr(graphics, "_silhouette", spy)
     st = _render(monkeypatch, lambda: graphics.render_scale(fact, tmp_path / "s.mp4"))
     return seen["h"], st

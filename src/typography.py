@@ -9,7 +9,7 @@ to stay inside the safe width instead of running off the canvas.
 import re as _re_mod
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -27,6 +27,9 @@ from .font_engine import (
 )
 from .refusal import LayoutError
 from .unit_trace import in_brackets
+
+if TYPE_CHECKING:
+    from .moving_text import Move
 
 FONT_FILES = {"Anton": "Anton-Regular.ttf", "Montserrat": "Montserrat-Variable.ttf", "Cinzel": "Cinzel-Variable.ttf",
               "IBM Plex Mono": "IBMPlexMono-SemiBold.ttf"}
@@ -1224,6 +1227,12 @@ def _halo_step() -> float:
     return float(tok("halo.step"))
 
 
+def whole_px(dy: float) -> bool:
+    """Whether a shift of `dy` px is a whole number of pixels (drawn as the resting pixels elsewhere)."""
+    from .moving_text import STILL
+    return abs(dy - round(dy)) < STILL
+
+
 class TextPlate:
     """One text element planned on its background: glyph masks, the ink halo it needs and the ratio measured on
     the composed pixels. `draw(im)` composites it (also at a partial `alpha` or shifted `dy`, for animation);
@@ -1241,7 +1250,7 @@ class TextPlate:
         self.light = rel_luminance(self.fill) > 0.3
         self.halo, self.contrast, self.contrast_unaided, self.halo_mask = 0.0, None, None, None
         self._halo_q = round if halo_pad is not None else int    # how the halo's alpha is quantised
-        self._canvas, self._parts = tuple(size), None
+        self._canvas, self._parts, self._glyph_masks = tuple(size), None, None
         m = Image.new("L", size, 0)
         _draw_tracked(ImageDraw.Draw(m), xy, text, font, 255, anchor, track, features=self.features)
         full = m
@@ -1270,11 +1279,21 @@ class TextPlate:
         """The plate's shaped glyphs in its crop's frame (typography.glyph_parts over font_engine.glyph_masks): made
         once per plate, so every halo trial and every re-measure of it reads the same partition."""
         if self._parts is None:
-            from .font_engine import glyph_masks
-            masks = [] if self.empty else glyph_masks(self._canvas, self.xy, self.text, self.font, self.anchor,
-                                                      self.track, self.features)
-            self._parts = [] if self.empty else glyph_parts(self.glyphs, masks or None, self.origin)
+            self._parts = [] if self.empty else glyph_parts(self.glyphs, self._shaped() or None, self.origin)
         return self._parts
+
+    def _shaped(self) -> list[tuple[int, tuple[int, int, int, int], Any]]:
+        """font_engine.glyph_masks of the plate, rasterised once; a plate shifted by a fraction reads its resting
+        plate's, moved by whole pixels."""
+        of = getattr(self, "_of", None)
+        if of is not None:
+            dx, dy = self.origin[0] - of[0].origin[0], self.origin[1] - of[0].origin[1]
+            return [(c, (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy), m) for c, b, m in of[0]._shaped()]
+        if self._glyph_masks is None:
+            from .font_engine import glyph_masks
+            self._glyph_masks = glyph_masks(self._canvas, self.xy, self.text, self.font, self.anchor, self.track,
+                                            self.features)
+        return self._glyph_masks
 
     def under(self, base: Image.Image, halo: float) -> Image.Image:
         """What the glyphs are read against on `base` (an RGBA crop at the plate's origin): every layer the element
@@ -1350,9 +1369,10 @@ class TextPlate:
             cache[key] = lay
         return lay
 
-    def _crop(self, im: Image.Image, dy: int = 0) -> Image.Image:
+    def _crop(self, im: Image.Image, dy: float = 0) -> Image.Image:
         h, w = self.glyphs.shape
-        return im.convert("RGBA").crop((self.origin[0], self.origin[1] + dy, self.origin[0] + w, self.origin[1] + dy + h))
+        return im.convert("RGBA").crop((self.origin[0], self.origin[1] + round(dy), self.origin[0] + w,
+                                        self.origin[1] + round(dy) + h))
 
     def solve(self, im: Image.Image, target: float, min_halo: float = 0.0, max_halo: float = 0.95) -> "TextPlate":
         """The least halo (in 8% steps from `min_halo`) at which the element, judged ring AND glyph by glyph
@@ -1375,33 +1395,104 @@ class TextPlate:
         self.halo, self.contrast = round(halo, 2), r
         return self
 
-    def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
-        """`im` with the element composited (its halo at the solved strength), faded by `alpha`, moved `dy` px. A
-        label on a held plate (plan_label) draws its share of the plate first, at the same `alpha` and `dy`: the
-        plate fades and rises with the label's own motion curve (operator ruling 2, 2026-11-17)."""
+    def shifted(self, dx: float, dy: float) -> "TextPlate":
+        """This plate at another place: its crop, ink box and baseline moved together (rc90: a map name that moved its
+        crop but not `xy` faded in at its resting place, cut by the moved crop). A whole-pixel shift is the same
+        pixels elsewhere; a fraction is drawn, and measured, on the resting glyphs moved by it (moving_text)."""
+        import copy
+        from .moving_text import STILL, Move
+        of = getattr(self, "_of", None)
+        if of is not None:
+            return of[0].shifted(of[1].dx + dx, of[1].dy + dy)
+        ix, iy = round(dx), round(dy)
+        q = copy.copy(self)
+        q.origin = (self.origin[0] + ix, self.origin[1] + iy)
+        q.box = (self.box[0] + ix, self.box[1] + iy, self.box[2] + ix, self.box[3] + iy)
+        q.xy = (self.xy[0] + ix, self.xy[1] + iy)
+        q._overlays, q._moving, q._glyph_masks = {}, {}, None
+        fx, fy = dx - ix, dy - iy
+        if self.empty or (abs(fx) < STILL and abs(fy) < STILL and getattr(self, "backing", None) is None):
+            return q                           # (a held plate is moved by the drawing, with its words)
+        import numpy as np
+        q._of = (self, Move(dx, dy))
+        got, at = self.moving("text").at(Move(dx, dy))
+        glyphs = Image.new("L", (self.glyphs.shape[1], self.glyphs.shape[0]), 0)
+        glyphs.paste(Image.fromarray(got), (at[0] - q.origin[0], at[1] - q.origin[1]))
+        q.glyphs, q._parts = np.asarray(glyphs), None
+        return q
+
+    def stepped(self, twin: "TextPlate", f: float) -> "TextPlate":
+        """This plate a share `f` of the way to its stepped-back `twin` (the same words in another fill): one plate,
+        its fill and halo between the two, never one drawn see-through over the other (rc90: at half way the pair
+        covered 75 % of the ground, so the words went dark and came back). A twin in the same fill is this plate."""
+        import copy
+        from .moving_text import mix
+        if f <= 0.001 or self.empty or tuple(twin.fill) == tuple(self.fill):
+            return self
+        if f >= 0.999:
+            return twin
+        self.__dict__.setdefault("_moving", {})       # shared: the masks do not depend on the fill
+        q = copy.copy(self)
+        q.fill = mix(self.fill, twin.fill, f)
+        q.halo = self.halo + (twin.halo - self.halo) * f
+        q._overlays = {}
+        return q
+
+    def moving(self, kind: str) -> Any:
+        """One of the plate's resting masks ready to be moved (moving_text.Mask): "text", "stroke", "halo", "shadow";
+        prepared once per plate."""
+        from .moving_text import Mask
+        masks = self.__dict__.setdefault("_moving", {})
+        if kind not in masks:
+            src: Any = (self.glyphs if kind == "text" else self.full if kind == "stroke" else self.halo_mask
+                        if kind == "halo" else self._overlay("shadow", self.full.size, 1.0).getchannel("A"))
+            masks[kind] = Mask(src, self.origin, soft=kind in ("halo", "shadow"))
+        return masks[kind]
+
+    def draw_moved(self, im: Image.Image, alpha: float, move: "Move") -> Image.Image:
+        """draw() with the element moved by any fraction of a pixel and scaled (moving_text.Move): its held plate, halo,
+        shadow, stroke and glyphs under one transform of their resting pixels, on `im` itself (changed in place and
+        returned). A Move of nothing is draw()."""
+        from .moving_text import lay
         if self.empty or alpha <= 0:
             return im
+        of = getattr(self, "_of", None)
+        if of is not None:
+            from dataclasses import replace
+            return of[0].draw_moved(im, alpha, replace(move, dx=move.dx + of[1].dx, dy=move.dy + of[1].dy))
+        if move.still:
+            return self.draw(im, alpha)
+        backing = getattr(self, "backing", None)
+        if backing is not None:
+            im = backing.draw_moved(im, alpha, move)
+        if self.halo > 0 and self.halo_mask is not None:
+            from .brand import INK
+            lay(im, INK, *self.moving("halo").at(move), self.halo * alpha)
+        if self.shadow:
+            lay(im, (0, 0, 0) if self.light else (255, 255, 255), *self.moving("shadow").at(move), alpha)
+        if self.stroke:
+            lay(im, self.stroke_fill if self.stroke_fill is not None else self.fill, *self.moving("stroke").at(move),
+                alpha)
+        lay(im, self.fill, *self.moving("text").at(move), alpha)
+        return im
+
+    def draw(self, im: Image.Image, alpha: float = 1.0, dy: float = 0) -> Image.Image:
+        """`im` with the element composited (its halo at the solved strength), faded by `alpha`, moved `dy` px (a
+        fraction through draw_moved). A label on a held plate (plan_label) draws its share of the plate first, at the
+        same `alpha` and `dy`: the plate fades and rises with the label's own motion curve (operator ruling 2,
+        2026-11-17)."""
+        if self.empty or alpha <= 0:
+            return im
+        if getattr(self, "_of", None) is not None or not whole_px(dy):
+            from .moving_text import Move
+            return self.draw_moved(im.copy(), alpha, Move(dy=dy))
+        dy = round(dy)
         backing = getattr(self, "backing", None)
         if backing is not None:
             im = backing.draw(im, alpha, dy)
         mode = im.mode
         rgba = im.convert("RGBA")
-        rgba.paste(self._layer(self._crop(rgba, int(dy)), self.halo, alpha), (self.origin[0], self.origin[1] + int(dy)))
-        return rgba if mode == "RGBA" else rgba.convert(mode)
-
-    def draw_halo(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
-        """Only the element's ink halo (for text whose glyphs change frame to frame, as a count-up's digits: the
-        halo of the final value, drawn under each frame's figure)."""
-        if self.empty or alpha <= 0 or self.halo <= 0 or self.halo_mask is None:
-            return im
-        from .brand import INK
-        mode = im.mode
-        rgba = im.convert("RGBA")
-        base = self._crop(rgba, int(dy))
-        ink = Image.new("RGBA", base.size, INK + (255,))
-        q = self._halo_q
-        ink.putalpha(self.halo_mask.point(lambda v: q(v * self.halo * alpha)))
-        rgba.paste(Image.alpha_composite(base, ink), (self.origin[0], self.origin[1] + int(dy)))
+        rgba.paste(self._layer(self._crop(rgba, dy), self.halo, alpha), (self.origin[0], self.origin[1] + dy))
         return rgba if mode == "RGBA" else rgba.convert(mode)
 
     def measure(self, im: Image.Image) -> Optional[float]:
@@ -1507,6 +1598,7 @@ class LabelBacking:
         x0, y0 = max(0, round(box[0])), max(0, round(box[1]))
         x1, y1 = min(int(size[0]), round(box[2])), min(int(size[1]), round(box[3]))
         self.box, self.alpha, self.radius = (x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)), float(alpha), float(radius)
+        self.joined = not (corners[0] or corners[1])      # another row's plate stands on it (a square top edge)
         w, h = self.box[2] - x0, self.box[3] - y0
         r = max(0.0, min(self.radius, w / 2, h / 2))
         big = Image.new("L", (w * self.SS, h * self.SS), 0)
@@ -1519,7 +1611,7 @@ class LabelBacking:
         """The plate's rows from canvas y `y0` to `y1` (clamped to its box)."""
         return _BackingBand(self, max(self.box[1], round(y0)), min(self.box[3], round(y1)))
 
-    def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
+    def draw(self, im: Image.Image, alpha: float = 1.0, dy: float = 0) -> Image.Image:
         """The whole plate on `im` (planning: the ground the label's rows are judged on)."""
         return self.band(self.box[1], self.box[3]).draw(im, alpha, dy)
 
@@ -1531,9 +1623,40 @@ class _BackingBand:
     def __init__(self, parent: LabelBacking, y0: int, y1: int):
         self.parent, self.y0, self.y1 = parent, y0, max(y0, y1)
 
-    def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
+    def draw_moved(self, im: Image.Image, alpha: float, move: "Move") -> Image.Image:
+        """The band under a fractional move, on `im` itself. The first pixel row it shares with the plate standing on
+        it takes only what that plate left uncovered, so no lighter line shows where two rows' plates meet."""
+        from . import raster
+        from .brand import INK
+        from .moving_text import Mask, lay
         if alpha <= 0 or self.y1 <= self.y0:
             return im
+        p = self.parent
+        a = p.alpha * min(1.0, float(alpha))
+        got, at = Mask(p.mask.crop((0, self.y0 - p.box[1], p.mask.width, self.y1 - p.box[1])),
+                       (p.box[0], self.y0), soft=True).at(move)
+        got = got.copy()
+        if p.joined and self.y0 == p.box[1]:
+            top = move.point(0, self.y0)[1]
+            row, share = int(top // 1) - at[1], 1.0 - top % 1.0        # its own cover of that pixel row
+            if 0 <= row < got.shape[0] and share > 0:
+                rest = 1.0 - (1.0 - a) / (1.0 - (1.0 - share) * a) if a < 1 else 1.0
+                got[row] = (got[row] / share * (rest / a)).clip(0, 255)
+        lay(im, INK, got, at, a)
+        for (bx0, by0, bx1, by1), colour in p.devices:
+            ry0, ry1 = max(by0, self.y0), min(by1, self.y1 - 1)
+            if ry1 >= ry0:
+                x0, y0, x1, y1 = move.box((bx0, ry0, bx1 + 1, ry1 + 1))
+                raster.Draw(im, "RGBA").rectangle([x0, y0, x1 - 1, y1 - 1],
+                                                  fill=(*colour[:3], round(255 * min(1.0, float(alpha)))))
+        return im
+
+    def draw(self, im: Image.Image, alpha: float = 1.0, dy: float = 0) -> Image.Image:
+        if alpha <= 0 or self.y1 <= self.y0:
+            return im
+        if not whole_px(dy):
+            from .moving_text import Move
+            return self.draw_moved(im.copy(), alpha, Move(dy=dy))
         from .brand import INK
         p = self.parent
         x0, top = p.box[0], p.box[1]
@@ -1543,7 +1666,7 @@ class _BackingBand:
         layer.putalpha(mask.point(lambda v: round(v * a)))
         mode = im.mode
         rgba = im.convert("RGBA")
-        y = self.y0 + int(dy)
+        y = self.y0 + round(dy)
         if y >= rgba.height or y + mask.height <= 0:
             return im
         region = rgba.crop((x0, y, x0 + mask.width, y + mask.height))

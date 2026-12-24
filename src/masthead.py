@@ -375,11 +375,6 @@ class StackPlate:
             im = p.draw(im, alpha, dy)
         return im
 
-    def draw_halo(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
-        for p in self.plates:
-            im = p.draw_halo(im, alpha, dy)
-        return im
-
     def _min(self, fn) -> float | None:
         vals = [v for v in (fn(p) for p in self.plates if not p.empty) if v is not None]
         return min(vals) if vals else None

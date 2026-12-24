@@ -59,7 +59,10 @@ def _letter_masks(plate, size):
 def _independent_letter_min(ground, plate) -> float:
     """Per letter (shaped, drawn alone): the fill against the 95th / 5th percentile of the ground under its own ink,
     and of that plus a 1-4 px surround free of any ink; the worst letter."""
-    under = np.asarray(plate.draw_halo(ground.convert("RGB")) if plate.halo > 0 else ground.convert("RGB"))
+    under = ground.convert("RGB").copy()
+    if plate.halo > 0:
+        under.paste(plate.under(plate._crop(under), plate.halo).convert("RGB"), plate.origin)
+    under = np.asarray(under)
     lum = _lin(under.reshape(-1, 3)).reshape(under.shape[:2])
     lt = _lin(np.array(plate.fill[:3]))
     masks = _letter_masks(plate, ground.size)

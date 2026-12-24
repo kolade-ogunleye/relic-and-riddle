@@ -35,10 +35,11 @@ from PIL.ImageFont import FreeTypeFont
 
 from . import brand_system as _bs   # maptokens c8: the map roles' ladders (map_steps, map_floor_px)
 from . import geo, raster
-from .art_direction import MOTION, accent, count_start, push_in
-from .camera_motion import kenburns
+from .art_direction import accent, count_start, push_in
+from .camera_motion import ease as journey_ease, kenburns, sample as camera_sample
 from .config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
 from .encoding import bounded_encode
+from .moving_text import Move, mix
 from .trusted_image import open_trusted
 from .typography import (
     LayoutError,
@@ -54,6 +55,7 @@ from .typography import (
     probe_text,
     spoken_units,
     tracked_width,
+    whole_px,
 )
 
 if TYPE_CHECKING:
@@ -353,7 +355,8 @@ def drawing_code() -> str:
     import hashlib
     here = Path(__file__).parent
     h = hashlib.sha256()
-    for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py"):
+    for name in ("graphics.py", "brand.py", "brand_system.py", "typography.py", "figures.py", "raster.py",
+                 "moving_text.py"):
         f = here / name
         h.update(name.encode("ascii") + (f.read_bytes() if f.is_file() else b""))
     for f in landmark_files():
@@ -752,14 +755,67 @@ def delivered_time(t: float) -> float:
     return t / speed if t <= settle else settle / speed + (t - settle)
 
 
+# The delivered seconds the clip being drawn is on screen for (built_at's `shown`); None: not known, the whole clip.
+_CLIP_SHOWN: _ctxvars.ContextVar[float | None] = _ctxvars.ContextVar("clip_shown", default=None)
+
+
 @contextlib.contextmanager
-def built_at(speed: float, settle: float):
-    """Renderers called inside draw their build `speed` times faster (clip_time)."""
+def built_at(speed: float, settle: float, shown: float | None = None):
+    """Renderers called inside draw their build `speed` times faster (clip_time), for a beat of `shown` seconds."""
     token = _CLIP_CLOCK.set((float(speed), float(settle)))
+    beat = _CLIP_SHOWN.set(None if shown is None else float(shown))
     try:
         yield
     finally:
+        _CLIP_SHOWN.reset(beat)
         _CLIP_CLOCK.reset(token)
+
+
+ENTRANCE_MIN_S = 0.3      # s, delivered: a faster build shortens the waits between entrances, no entrance under this
+RESTORE_S = 0.5           # s: a stepped-back item comes back to full over this
+RESTORE_HOLD_S = 0.4      # s: and is at full at least this long before the cut, or it does not come back on screen
+STEP_BACK_LEAST_S = 1.0   # s, delivered: an item steps back only where it stays back this long before the restore
+
+
+def entrance_span(start: float, dur: float, not_before: float = 0.0) -> tuple[float, float]:
+    """(begins, lands) on the design clock of an entrance designed to run `dur` s from `start`. It always lands where it
+    was designed to, so a clip's timing record holds; on a faster build it begins earlier (never before `not_before`),
+    so as delivered it still takes ENTRANCE_MIN_S, or its own `dur` where that is shorter."""
+    speed, _settle = _CLIP_CLOCK.get()
+    land = start + dur
+    return min(max(not_before, land - max(dur, min(dur, ENTRANCE_MIN_S) * max(1.0, speed))), land - 1e-6), land
+
+
+def entered(t: float, start: float, dur: float, not_before: float = 0.0) -> float:
+    """How far in (0-1, eased) the entrance of entrance_span is at design time `t`."""
+    begin, land = entrance_span(start, dur, not_before)
+    return _ease((t - begin) / (land - begin))
+
+
+def moved_s(dur: float) -> float:
+    """The design seconds of a change that is no entrance (a step back, a node's pulse): `dur`, longer on a faster
+    build so it still takes ENTRANCE_MIN_S as delivered, or `dur` where that is shorter."""
+    return max(dur, min(dur, ENTRANCE_MIN_S) * max(1.0, _CLIP_CLOCK.get()[0]))
+
+
+def restore_at(restore: float, landed: float) -> float:
+    """The design time the stepped-back items start back to full, planned at `restore`, the last item landed at
+    `landed`. On a beat whose length is known the return ends RESTORE_HOLD_S before the cut; where that would leave the
+    last item alone at full for under STEP_BACK_LEAST_S, it starts at the cut instead: never seen half way, and the
+    file's own last frame (the poster, the contrast record) is still every item at full."""
+    shown = _CLIP_SHOWN.get()
+    if shown is None:
+        return restore
+    speed, settle = _CLIP_CLOCK.get()
+    cut = shown
+    if speed > 1.0 + 1e-9 and settle > 0:
+        cut = shown * speed if shown <= settle / speed else settle + (shown - settle / speed)
+    fits = cut - RESTORE_HOLD_S - RESTORE_S
+    if restore <= fits:
+        return restore
+    if fits >= landed + STEP_BACK_LEAST_S:
+        return fits
+    return max(restore, min(cut, CLIP_SECONDS - RESTORE_S - 2 / VIDEO_FPS))
 
 
 def camera_spans(n: int, wide: float, close: float, travel: float, fps: int) -> list[float]:
@@ -776,6 +832,7 @@ GLOBE_FADE = 0.4          # s: it fades in over the clip's first 0.4 s
 GLOBE_OUT_S = 0.3         # round 6: and fades out over this, from GLOBE_OUT (gone before the pin lands)
 GLOBE_SPIN = 8.0          # degrees it turns into the site's longitude
 GLOBE_SPIN_S = 1.2        # over the clip's first 1.2 s
+GLOBE_TURN_STEP = 0.02    # degrees between two drawn globes of that turn (0.035 px at its centre)
 GLOBE_TILT_MAX = 35.0     # degrees: the tilt toward the site's latitude, clamped
 # brand.GLOBE_LAND: round 6: the other land, STONE lightened
 GLOBE_SHADOW = 14         # px: its soft INK shadow
@@ -960,24 +1017,64 @@ def _draw_globe(im: Image.Image, globe: Image.Image | None, box: tuple[int, int,
     return im
 
 
-def draw_plate(im: Image.Image, plate: Any, alpha: float = 1.0, dy: int = 0) -> Image.Image:
+def draw_plate(im: Image.Image, plate: Any, alpha: float = 1.0, dy: float = 0,
+               ground_alpha: float | None = None) -> Image.Image:
     """typography.TextPlate.draw composited in the plate's own box only (round 4 review 6, 2026-11-03: draw turns
     the whole frame to RGBA and back for each plate, the larger part of a route frame's cost): the same pixels.
     `im` (RGB) is changed in place and returned. A map name's known ground (GroundCalm, freeze cycle 8) is drawn
-    under it first, at its alpha."""
+    under it first, at its alpha (`ground_alpha`: its own), always at rest: it is the land's tone, not the word's.
+    A `dy` of a fraction of a pixel, or a plate shifted by one, is drawn at it (TextPlate.draw_moved)."""
     ground = getattr(plate, "ground", None)
     if ground is not None and alpha > 0 and im.mode == "RGB":
-        im = ground.draw(im, alpha, dy)
-    if getattr(plate, "empty", True) or alpha <= 0 or im.mode != "RGB" or plate.glyphs is None:
+        im = ground.draw(im, alpha if ground_alpha is None else ground_alpha)
+    if getattr(plate, "empty", True) or alpha <= 0 or im.mode != "RGB" or not hasattr(plate, "_layer"):
         return plate.draw(im, alpha, dy)
+    if getattr(plate, "_of", None) is not None or not whole_px(dy):
+        return plate.draw_moved(im, alpha, Move(dy=dy))
+    dy = round(dy)
     backing = getattr(plate, "backing", None)
     if backing is not None:   # cycle 0 round 8: a label on its held plate draws its share of the plate first
         im.paste(backing.draw(im, alpha, dy))
     h, w = plate.glyphs.shape
-    x0, y0 = plate.origin[0], plate.origin[1] + int(dy)
+    x0, y0 = plate.origin[0], plate.origin[1] + dy
     region = im.crop((x0, y0, x0 + w, y0 + h)).convert("RGBA")
     im.paste(plate._layer(region, plate.halo, alpha).convert("RGB"), (x0, y0))
     return im
+
+
+def move_plate(im: Image.Image, plate: TextPlate, alpha: float, move: Move) -> Image.Image:
+    """draw_plate under any move, its scale too: the resting plate where the move is over."""
+    return draw_plate(im, plate, alpha) if move.still else plate.draw_moved(im, alpha, move)
+
+
+def shuttered(im: Image.Image, ratio: float) -> Image.Image:
+    """The bare map `im` as a camera's open shutter sees it while the zoom grows by `ratio` over two frames: the mean of
+    SHUTTER_COPIES copies scaled about the centre across SHUTTER_ANGLE of a frame. A fast zoom's coast stepped by up to
+    40 px a frame and read as separate pictures. The frame's own names, globe and marks are drawn on it after, sharp (a
+    map with a name in its base is not blurred at all); a slow frame is returned as it is."""
+    import cv2
+    import numpy as np
+    rate = abs(math.log(max(1e-6, ratio))) / 2                       # the zoom's log step a frame
+    px = rate * math.hypot(im.width, im.height) / 2
+    if px <= SHUTTER_FROM:
+        return im
+    open_ = SHUTTER_ANGLE * min(1.0, (px - SHUTTER_FROM) / (SHUTTER_FULL - SHUTTER_FROM))
+    src = np.asarray(im.convert("RGB"))
+    cx, cy = im.width / 2, im.height / 2
+    means = [np.empty_like(src) for _ in range(SHUTTER_COPIES // 2)]
+    pair = np.empty_like(src), np.empty_like(src)
+    for j in range(SHUTTER_COPIES):
+        z = math.exp(rate * open_ * ((j + 0.5) / SHUTTER_COPIES - 0.5))
+        m = np.array([[z, 0, (cx - 0.5) * (1 - z)], [0, z, (cy - 0.5) * (1 - z)]], np.float64)
+        cv2.warpAffine(src, m, (im.width, im.height), dst=pair[j % 2], flags=cv2.INTER_LINEAR,
+                       borderMode=cv2.BORDER_REPLICATE)
+        if j % 2:
+            cv2.addWeighted(pair[0], 0.5, pair[1], 0.5, 0, dst=means[j // 2])
+    while len(means) > 1:                      # the mean of a power of two of copies, two at a time
+        for a, b in zip(means[::2], means[1::2], strict=True):
+            cv2.addWeighted(a, 0.5, b, 0.5, 0, dst=a)
+        means = means[::2]
+    return Image.fromarray(means[0], "RGB")
 
 
 def globe_marks(globe: Image.Image | None, box: tuple[int, int, int, int], size: tuple[int, int]) -> list:
@@ -991,6 +1088,9 @@ def globe_marks(globe: Image.Image | None, box: tuple[int, int, int, int], size:
 
 
 MAP_TRAVEL = 2.2          # s: the camera's move from the wide view to the close one
+SHUTTER_ANGLE = 0.5       # rc90: the share of a frame the travelling camera's shutter is open (180 degrees)
+SHUTTER_FROM, SHUTTER_FULL = 6.0, 12.0   # px a frame at the frame's corner: no blur to the first, whole from the second
+SHUTTER_COPIES = 8
 MAP_PIN_AT = MAP_TRAVEL + 0.1   # the pin drops once the camera rests
 GLOBE_OUT = MAP_PIN_AT - 0.2    # round 6: the globe fades out from here (gone by 2.4 s, before the pin lands)
 WIDE_HANDOVER = 0.25            # lander ruling (map framing): zoom over which a 16:9 opening's wide base hands over
@@ -1889,6 +1989,39 @@ class GroundCalm:
             if n_ > 2:
                 self.alpha_mask = self.alpha_mask * (lab_ == 1 + int(np.argmax(st_[1:, cv2.CC_STAT_AREA])))
 
+    @classmethod
+    def riding(cls, size: tuple[int, int], glyphs: Image.Image, at: Sequence[float], fill: Sequence[int], reach: float,
+               land: tuple[Sequence[float], Image.Image] | None = None) -> "GroundCalm":
+        """The field of a name on a moving map: `glyphs` (L) drawn to the exact frame box `at`, its box, reach and
+        feather measured from there with nothing rounded; `land`: (exact frame box, land_depth) of the ground it is
+        kept to."""
+        import cv2
+        import numpy as np
+        self = cls(size, [], fill, reach)
+        ink = glyphs.getbbox()
+        if ink is None:
+            return self
+        kx, ky = (at[2] - at[0]) / glyphs.width, (at[3] - at[1]) / glyphs.height
+        ix0, iy0, ix1, iy1 = at[0] + ink[0] * kx, at[1] + ink[1] * ky, at[0] + ink[2] * kx, at[1] + ink[3] * ky
+        r_, f_ = max(1, int(round(reach))), max(1, int(round(LABEL_GROUND_FEATHER)))
+        g = r_ + f_ + 1
+        box = (max(0, math.floor(ix0) - g), max(0, math.floor(iy0) - g), min(self.size[0], math.ceil(ix1) + g),
+               min(self.size[1], math.ceil(iy1) + g))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            return self
+        xs, ys = np.arange(box[0], box[2]) + 0.5, np.arange(box[1], box[3]) + 0.5
+        away = np.hypot(np.maximum(0, np.maximum(ix0 - xs, xs - ix1))[None, :],
+                        np.maximum(0, np.maximum(iy0 - ys, ys - iy1))[:, None])
+        field = np.clip(1.0 - np.maximum(0.0, away + 0.5 - r_) / (f_ + 1), 0.0, 1.0).astype(np.float32)
+        if land is not None:
+            depth = np.asarray(sampled_at(land[1], land[0], box)) * ((land[0][2] - land[0][0]) / land[1].width)
+            field = field * np.clip(depth - LABEL_GROUND_BORDER + 0.5, 0.0, 1.0).astype(np.float32)
+            n_, lab_, st_, _c = cv2.connectedComponentsWithStats((field > 0).astype(np.uint8), connectivity=8)
+            if n_ > 2:
+                field = field * (lab_ == 1 + int(np.argmax(st_[1:, cv2.CC_STAT_AREA])))
+        self.box, self.alpha_mask, self.empty = box, field, not bool(field.any())
+        return self
+
     def tones(self, im: Image.Image) -> tuple[Any, Any]:
         """(land, water) linear RGB of the field (field_tone): fixed at the first draw, so every frame of the fade shows
         the same field. Each flat fill is the ground as drawn: the sea's gradient at the field's height (the median of the
@@ -2213,10 +2346,10 @@ PIN_CORE_D = 18.0              # its GOLD inner disc
 PIN_SHADOW = (28.0, 8.0, 0.45, 6.0)   # the contact shadow: w, h, opacity, blur
 PIN_FALL_PX = 120.0
 PIN_FALL_S = 0.30
-PIN_SQUASH = (1.10, 0.86)
-PIN_SQUASH_FRAMES = 3
-PIN_SQUASH_FPS = 30            # the squash's three frames, in seconds at the delivery rate
-PIN_SETTLE_S = 0.18
+PIN_FADE_S = 0.1               # it fades in over this as it starts to fall
+PIN_SQUASH = (1.10, 0.86)      # its size (across, up) at impact
+PIN_SETTLE_S = 0.30            # and the damped bounce back to 1.0 (pin_bounce)
+PIN_DAMP, PIN_BOUNCE_HZ = 12.0, 3.5
 PIN_RIPPLE = (20.0, 120.0, 0.6)       # from, to (diameter, px) and seconds
 DOT_D, DOT_CORE_D, DOT_RING_W, DOT_KEY_W = 24.0, 14.0, 4.0, 1.0
 DOT_POP_S = 0.3
@@ -2269,7 +2402,7 @@ def _ease_in(t: float) -> float:
 @dataclass(frozen=True)
 class PinPose:
     """The pin at one moment: its drop (px, negative is above its rest), its scale about the tip (sx, sy), its
-    contact shadow's width share, and its ripple (diameter px, opacity; 0 opacity for none)."""
+    contact shadow's width share, its ripple (diameter px, opacity; 0 opacity for none), and its own opacity."""
     drop: float
     sx: float
     sy: float
@@ -2277,30 +2410,33 @@ class PinPose:
     ripple_d: float
     ripple_a: float
     visible: bool
+    alpha: float = 1.0
+
+
+def pin_bounce(dt: float) -> float:
+    """How much of the impact's squash is left `dt` s after it (1 at impact, 0 from PIN_SETTLE_S): one damped swing,
+    never held (rc90: the squash stood still for four frames, then snapped to full height)."""
+    if dt >= PIN_SETTLE_S:
+        return 0.0
+    return math.exp(-PIN_DAMP * dt) * math.cos(2 * math.pi * PIN_BOUNCE_HZ * dt) * (1 - dt / PIN_SETTLE_S)
 
 
 def pin_motion(t: float, t0: float | None = None) -> PinPose:
     """The pin's pose at `t` (round 6): it falls PIN_FALL_PX over PIN_FALL_S from `t0` (MAP_PIN_AT) on a cubic ease-in,
-    its shadow growing from 0.4 to full width; on impact it squashes (PIN_SQUASH) for PIN_SQUASH_FRAMES frames, then
-    settles to 1.0 on the system's ease-out-back (brand_system.ease_out_back, tok("motion.back"): freeze cycle 4,
-    SYS-E-c4-1, one curve) by impact + PIN_SETTLE_S; one GOLD ripple runs from the tip
-    over PIN_RIPPLE's seconds; no looping pulse."""
+    fading in over PIN_FADE_S, its shadow growing from 0.4 to full width; on impact it is squashed (PIN_SQUASH) and
+    swings back to 1.0 on one damped curve by impact + PIN_SETTLE_S (pin_bounce); one GOLD ripple runs from the tip over
+    PIN_RIPPLE's seconds; no looping pulse."""
     t0 = MAP_PIN_AT if t0 is None else t0
     if t < t0:
         return PinPose(-PIN_FALL_PX, 1.0, 1.0, 0.4, 0.0, 0.0, False)
     impact = t0 + PIN_FALL_S
     if t < impact:
         u = (t - t0) / PIN_FALL_S
-        return PinPose(-PIN_FALL_PX * (1 - _ease_in(u)), 1.0, 1.0, 0.4 + 0.6 * _ease_in(u), 0.0, 0.0, True)
+        return PinPose(-PIN_FALL_PX * (1 - _ease_in(u)), 1.0, 1.0, 0.4 + 0.6 * _ease_in(u), 0.0, 0.0, True,
+                       min(1.0, (t - t0 + 1 / VIDEO_FPS) / PIN_FADE_S))
     dt = t - impact
-    hold = PIN_SQUASH_FRAMES / PIN_SQUASH_FPS
-    if dt < hold:
-        sx, sy = PIN_SQUASH
-    elif dt < PIN_SETTLE_S:
-        f = ease_out_back((dt - hold) / (PIN_SETTLE_S - hold))
-        sx, sy = PIN_SQUASH[0] + (1 - PIN_SQUASH[0]) * f, PIN_SQUASH[1] + (1 - PIN_SQUASH[1]) * f
-    else:
-        sx = sy = 1.0
+    left = pin_bounce(dt)
+    sx, sy = 1 + (PIN_SQUASH[0] - 1) * left, 1 + (PIN_SQUASH[1] - 1) * left
     d0, d1, dur = PIN_RIPPLE
     u = dt / dur
     rd, ra = (d0 + (d1 - d0) * _ease(u), 0.8 * (1 - u)) if u < 1 else (0.0, 0.0)
@@ -2374,15 +2510,15 @@ def _draw_target(im: Image.Image, xy: tuple[float, float], k: float, alpha: floa
 def target_motion(t: float, style: str, t0: float | None = None) -> tuple[float, float, float]:
     """(alpha, ring diameter, ring opacity) of the locator's target (lander ruling, map framing: the site was
     unmarked until 2.3-3.0 s of the 6 s clip): the A.2 dot on the site from the first frame, the camera travelling
-    to it, one DOT_RIPPLE ring each TARGET_PULSE_S until the camera rests; it gives way to the marker as the marker
-    lands (the pin's impact, the dot's pop), the name plate landing then."""
+    to it, one ring each TARGET_PULSE_S while the camera travels, none it could not finish before the stop; it gives
+    way to the marker as the marker lands (the pin's impact, the dot's pop), the name plate landing then."""
     t0 = MAP_PIN_AT if t0 is None else t0
     land = t0 + (PIN_FALL_S if style == "pin" else DOT_POP_S)
     a = 1.0 - _ease((t - land + TARGET_OUT_S) / TARGET_OUT_S)
     if a <= 0:
         return 0.0, 0.0, 0.0
     rd = ra = 0.0
-    if t < MAP_TRAVEL:
+    if math.floor(t / TARGET_PULSE_S) * TARGET_PULSE_S + TARGET_PULSE_GROW <= MAP_TRAVEL:
         d0, d1 = TARGET_D + 2 * TARGET_RING, TARGET_PULSE_D
         v = (t % TARGET_PULSE_S) / TARGET_PULSE_GROW
         if v < 1:
@@ -2456,6 +2592,8 @@ def _draw_pin(im: Image.Image, tip: tuple[float, float], k: float, pose: PinPose
     ImageDraw.Draw(layer).ellipse([hc[0] - cr * pose.sx, hc[1] - cr * pose.sy, hc[0] + cr * pose.sx,
                                    hc[1] + cr * pose.sy], fill=(*brand.GOLD, 255))
     small = layer.resize((w, h), Image.LANCZOS)
+    if pose.alpha < 1:
+        small.putalpha(small.getchannel("A").point(lambda v: round(v * pose.alpha)))
     region = im.crop((ox, oy, ox + w, oy + h)).convert("RGBA")
     region.alpha_composite(small)
     im.paste(region.convert(im.mode), (ox, oy))
@@ -7129,6 +7267,10 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         for n_ in under:
             b_ = _LABEL_BOOST.get() or {}
             b_[n_] = (math.inf,) + tuple(b_.get(n_, (1.0, 0.0, ""))[1:])
+    # rc90: a name the close-up sets at rest arrives there, once: its opening copy, which the zoom cuts, is not drawn
+    # (it shook with the zoom, went, and came back seconds later at another size and place)
+    at_rest = {nb.name.upper() for nb in near_names}
+    plan = [[lab for lab in labs if lab["mask"] is None or str(lab["name"]).upper() not in at_rest] for labs in plan]
     if home is not None and c_text and cname is None and (names or shown_rest or near_names):
         # freeze cycle 7 round 3 (lander ruling R3): a map that names the home's neighbours and not the home is a false
         # impression; it is not drawn (the home's name had no place in its ground, beside it, or off it on its plate)
@@ -7227,7 +7369,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                           "delivered frame where it stands and on the held plate there")
         err.code = "map_home_label_refused"
         raise err
-    # the context globe: centred on the site's longitude, turning into it (cached per tenth of a degree)
+    # the context globe: centred on the site's longitude, turning into it (cached per GLOBE_TURN_STEP)
     lon_half_c = (bw / zf_last / 2) / (kx * coslat)
     lat_half_c = (bh / zf_last / 2) / kx
     footprint: Box | list[tuple[float, float]] = (lon0 - lon_half_c, lat0 - lat_half_c, lon0 + lon_half_c,
@@ -7236,7 +7378,12 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         footprint = [pv_frame.inverse(x, y) for x, y in
                      [(width * f / 8, 0) for f in range(9)] + [(width, height * f / 8) for f in range(9)]
                      + [(width * (1 - f / 8), height) for f in range(9)] + [(0, height * (1 - f / 8)) for f in range(9)]]
-    globes: dict[float, Image.Image] = {}
+    globes: dict[int, Image.Image] = {}
+    # rc90: the turn is drawn every GLOBE_TURN_STEP degrees (a tenth was 0.17 px at the globe's centre: it ticked as it
+    # slowed), and ends on the longitude the globe has always rested at: the first a tenth-of-a-degree cache drew there
+    lon_rest = site_lon if _POSTER_ONLY.get() else next(
+        (lo_ for lo_ in (globe_centre(site_lon, site_lat, clip_time(i_))[0] for i_ in range(n))
+         if round(lo_, 1) == round(site_lon, 1)), site_lon)
 
     globe_out = math.inf if globe_rest else None
     if globe_rest:
@@ -7246,10 +7393,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     def globe_at(t: float) -> Image.Image | None:
         if gbox is None or globe_alpha(t, globe_out) <= 0.002:
             return None
-        lo, la = globe_centre(site_lon, site_lat, t)
-        key = round(lo, 1)
+        lo, la = globe_centre(lon_rest, site_lat, t)
+        key = round((lo - lon_rest) / GLOBE_TURN_STEP)
         if key not in globes:
-            globes[key] = globe_inset(gbox[2] - gbox[0], lo, la, home, footprint, (site_lon, site_lat))
+            globes[key] = globe_inset(gbox[2] - gbox[0], lon_rest + key * GLOBE_TURN_STEP, la, home, footprint,
+                                      (site_lon, site_lat))
         return globes[key]
     t_pin = MAP_PIN_AT
     early: dict[str, Any] = {}   # FX-MOTION F03: the home's name held from the opening (opening_name, below)
@@ -7257,15 +7405,32 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     marker_masks: list[tuple[str, Image.Image]] = []
     bare: set[str] = set()   # freeze cycle 8 (M4): marks left off a frame drawn to find a label's own marks
 
-    def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
+    ground_at: dict[float, Image.Image] = {}
+    stopped = next(i_ for i_, z_ in enumerate(zooms) if abs(z_ - zooms[-1]) < 1e-9)     # the first frame at rest
+
+    def carried(pl: TextPlate, i: int) -> TextPlate:
+        """A resting name on travel frame `i`: at its map point, which the zoom carries out from the frame's centre."""
+        k_ = zooms[i] / zooms[-1] - 1
+        cx_, cy_ = (pl.box[0] + pl.box[2]) / 2, (pl.box[1] + pl.box[3]) / 2
+        return pl.shifted((cx_ - width / 2) * k_, (cy_ - height / 2) * k_)
+
+    def calm_in(i: int) -> float:
+        """The share of a name's known ground on frame `i`: it belongs to the resting map, and comes in over its first
+        MAP_CALM_FRAMES (it went whole on one frame: the terrain behind the word turned smooth at a blink)."""
+        return min(1.0, max(0, i - stopped + 1) / MAP_CALM_FRAMES)
+
+    def draw_frame(i: int, t_at: float | None = None, shutter: bool = True) -> Image.Image:
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
             t = clip_time(i) if t_at is None else t_at
             zoom = zooms[i]
             cw, ch = bw / zoom, bh / zoom
             box = (max(0.0, bw / 2 - cw / 2), max(0.0, bh / 2 - ch / 2), min(float(bw), bw / 2 + cw / 2),
                    min(float(bh), bh / 2 + ch / 2))
-            im = None
-            if wide_base is not None and zoom < 1.0 + WIDE_HANDOVER:
+            im = ground_at.get(zoom)       # rc90: a held view (the clip's rest) is sampled from the base once
+            held = im is not None
+            if im is not None:
+                im = im.copy()
+            elif wide_base is not None and zoom < 1.0 + WIDE_HANDOVER:
                 wz = max(1.0, zoom * span_open / span_wide)   # the wide base's own zoom (1 on the first frame)
                 ww_, wh_ = wide_base.size
                 im = wide_base.resize((width, height), Image.BICUBIC,
@@ -7276,7 +7441,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                      (zoom - 1.0) / WIDE_HANDOVER)
             if im is None:
                 im = base.resize((width, height), Image.BICUBIC, box=box).convert("RGB")
-            if zoom >= 1.0:
+            if held:
+                pass
+            elif zoom >= 1.0:
                 im = deferred_loops_on(im, loops_main, (bw / 2 - cw / 2, bh / 2 - ch / 2, bw / 2 + cw / 2, bh / 2 + ch / 2),
                                        width, height)
             elif wide_base is not None:
@@ -7284,6 +7451,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 wz_ = max(1.0, zoom * span_open / span_wide)
                 im = deferred_loops_on(im, loops_wide, (ww_ / 2 - ww_ / 2 / wz_, wh_ / 2 - wh_ / 2 / wz_,
                                                         ww_ / 2 + ww_ / 2 / wz_, wh_ / 2 + wh_ / 2 / wz_), width, height)
+            if not held:
+                ground_at.clear()
+                ground_at[zoom] = im.copy()
+            if shutter and all(lab["mask"] is not None for lab in plan[i]):   # a name in the base would blur with it
+                im = shuttered(im, zooms[min(i + 1, n - 1)] / zooms[max(0, i - 1)])
             for lab in plan[i]:
                 if lab["mask"] is not None:
                     tg = transient_ground(lab, im.size, width)   # round 3 (F3): its known ground, with it
@@ -7301,8 +7473,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             a_nb_g = _ease((t - (GLOBE_OUT + GLOBE_OUT_S)) / 0.4)   # round 10: one where the globe was, after it
             for _n, pl in nb_plates:
                 a_ = a_nb_g if _n in nb_after_globe else a_nb
-                if a_ > 0:
-                    im = draw_plate(im, pl, a_)
+                if a_ > 0:          # rc90: the first come in before the camera stops: with their land until it does
+                    im = draw_plate(im, pl if i >= stopped else carried(pl, i), a_, ground_alpha=a_ * calm_in(i))
             a_lab, rise = marker_label_motion(t, "pin" if style == "pin" and not area else "dot")
             a_c = a_lab
             if early.get("from") is not None and i >= early["from"]:   # F03: the home's name held from the opening
@@ -7316,7 +7488,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             for _n, pl in c_plates:
                 if early.get("moved", {}).get(i) is not None and i >= (early.get("from") or 0):
                     continue
-                im = draw_plate(im, pl, a_c)
+                im = draw_plate(im, pl, a_c, ground_alpha=a_c * calm_in(i))
             if c_leader is not None and a_lab > 0 and "country" not in bare:
                 im = _draw_leader(im, c_leader, k * 0.75, 1.0, a_lab)
             if site_leader is not None and a_lab > 0 and "site" not in bare:
@@ -7328,8 +7500,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 a_ar = _ease((t - t_pin) / 0.35)
                 if a_ar > 0:
                     r = 70 * k * (1 + 0.08 * math.sin(math.pi * min(1.0, (t - t_pin) / 0.35)))
-                    d.ellipse([anchor[0] - r, anchor[1] - r, anchor[0] + r, anchor[1] + r], fill=(*brand.GOLD, int(46 * a_ar)),
-                              outline=(*brand.GOLD, int(230 * a_ar)), width=4)
+                    (d if a_ar >= 1 else _smooth(d)).ellipse(
+                        [anchor[0] - r, anchor[1] - r, anchor[0] + r, anchor[1] + r],
+                        fill=(*brand.GOLD, int(46 * a_ar)), outline=(*brand.GOLD, int(230 * a_ar)), width=4)
             else:
                 # lander ruling (map framing): the target, on the site from the first frame, the camera travelling
                 # to it; the marker lands on it at rest
@@ -7343,7 +7516,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                     s_, rd, ra = dot_motion(t)
                     im = _draw_dot(im, anchor, k, s_, 1.0, (rd, ra))
             for _n, plate in label_plates:  # the site's name rises 12 px as it fades in
-                im = draw_plate(im, plate, a_lab, round(rise))
+                im = draw_plate(im, plate, a_lab, rise)
             if lay.leader is not None and "site" not in bare:   # the leader draws from the label toward the dot
                 im = _draw_leader(im, lay.leader, k, _ease((t - t_pin - DOT_POP_S - 0.5) / 0.2))
             return im
@@ -7378,11 +7551,10 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if short:
         raise _Replan(short)
     record_withheld_labels(surface_of("map", out), {n_ for n_, _pl in measured})
-    opening = opening_name(plan, c_plates, cname, c_leader, draw_frame, early, zooms, pv_base, kx, bw, bh, home,
-                           width, height, "pin" if style == "pin" and not area else "dot")
-    # the clip's frames drawn in order from a cold globe cache, as before the check (a globe kept at rest is cached by
-    # its tenth of a degree; the frame judged above warmed it at the last frame's exact turn)
-    globes.clear()
+    # judged on the map's own sharp ground (the harder one), so the shutter decides nothing and costs one pass
+    opening = opening_name(plan, c_plates, cname, c_leader, lambda i: draw_frame(i, shutter=False), early,
+                           zooms, pv_base, kx, bw, bh, home, width, height,
+                           "pin" if style == "pin" and not area else "dot")
 
     def frames():
         for i in range(n):
@@ -7486,6 +7658,7 @@ def transient_frames(name: str) -> int:
 
 
 COUNTRY_EARLY_IN = 0.4        # s: the home's name, held from the opening, fades in over this from frame 0
+MAP_CALM_FRAMES = 8           # frames: a name's known ground, which stays with the resting map, comes in over this
 COUNTRY_EARLY_HOME = 0.98     # the share of its plate box that must lie on the home's own fill on each of them
 
 
@@ -7500,8 +7673,6 @@ def opening_name(plan: list, c_plates: list, cname: Any, c_leader: Any, draw_fra
     from which, on every later travel frame, its box lies on the home's own fill (COUNTRY_EARLY_HOME) and inside the
     text box, and it reads at brand.TEXT_CONTRAST; where that frame is not before the marker's own entry, it is not
     shown early. Fills `early` ({"from": frame, "moved": {frame: [shifted plates]}}) and returns the record."""
-    import copy
-
     import numpy as np
     n = len(plan)
     held = sorted({str(lab["name"]) for lab in plan[0]
@@ -7530,11 +7701,8 @@ def opening_name(plan: list, c_plates: list, cname: Any, c_leader: Any, draw_fra
         for _n, pl in c_plates:
             cx, cy = (pl.box[0] + pl.box[2]) / 2, (pl.box[1] + pl.box[3]) / 2
             bx_, by_ = rest_x0 + cx * (bw / zr) / width, rest_y0 + cy * (bh / zr) / height   # its map point
-            dx, dy = round((bx_ - x0) * width / cw - cx), round((by_ - y0) * height / ch - cy)
-            q = copy.copy(pl)
-            q.origin = (pl.origin[0] + dx, pl.origin[1] + dy)
-            q.box = (pl.box[0] + dx, pl.box[1] + dy, pl.box[2] + dx, pl.box[3] + dy)
-            q.ground, q.backing = None, None
+            q = pl.shifted((bx_ - x0) * width / cw - cx, (by_ - y0) * height / ch - cy)   # never rounded (rc90)
+            q.ground = None
             shifted.append(q)
         boxes_in = all(sx0 <= q.box[0] and q.box[2] <= sx1 and sy0 <= q.box[1] and q.box[3] <= sy1 for q in shifted)
         proj = PolarProjection(pv_base.lon0, pv_base.lat0, (pv_base.cx - x0) * width / cw,
@@ -7609,8 +7777,10 @@ def write_map_timing(out: Path, kind: str, style: str, t_pin: float, names: Sequ
 
 def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int, height: int,
                    bw: int, bh: int) -> list[list[dict[str, Any]]]:
-    """Each frame's country names: {"name", "box": its frame pixels, "mask": what is pasted, None for a name
-    drawn into the base}. A name outside the close-up is shown only while its whole box lies in the safe box
+    """Each frame's country names: {"name", "box": its frame pixels, "mask": what is pasted at it, None for a name
+    drawn into the base}. rc90: on the travel a name is sampled at its exact place and size (placed: the shared camera's
+    fractional window, never a rounded box, which shook and stretched it); on the resting view its box is whole pixels.
+    A name outside the close-up is shown only while its whole box lies in the safe box
     (get_text_box); the zoom only ever carries it outward, so it is shown from the first frame until just
     before it would be cut, fading out over 0.3 s. A name not wholly inside on the first frame is not drawn, nor one
     the frame cuts before it has been up its own reading time at the fastest the build may play (transient_frames;
@@ -7618,17 +7788,40 @@ def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int,
     safe = get_text_box(width, height)
     fade = max(1, round(0.3 * VIDEO_FPS))
 
-    def frame_box(box, zoom):
+    rest = zooms[-1] if zooms else 1.0
+
+    def exact(box, zoom):
         cw, ch = bw / zoom, bh / zoom
         x0, y0 = bw / 2 - cw / 2, bh / 2 - ch / 2
         sx, sy = width / cw, height / ch
-        left, top = round((box[0] - x0) * sx), round((box[1] - y0) * sy)
-        return (left, top, left + max(1, round((box[2] - box[0]) * sx)), top + max(1, round((box[3] - box[1]) * sy)))
+        return (box[0] - x0) * sx, (box[1] - y0) * sy, (box[2] - x0) * sx, (box[3] - y0) * sy
+
+    def whole(b):
+        left, top = round(b[0]), round(b[1])
+        return left, top, left + max(1, round(b[2] - b[0])), top + max(1, round(b[3] - b[1]))
+
+    def frame_box(box, zoom):
+        """The name's box on the frame: exact on the travel, gaining over it the part of a pixel its whole-pixel box on
+        the resting view stands off by, so it runs into its rest; whole pixels there."""
+        b = exact(box, zoom)
+        if abs(zoom - rest) < 1e-9:
+            return whole(b)
+        at_rest = exact(box, rest)
+        u = min(1.0, max(0.0, (zoom - zooms[0]) / (rest - zooms[0]))) if abs(rest - zooms[0]) > 1e-9 else 0.0
+        return tuple(v + (w - e) * u for v, w, e in zip(b, whole(at_rest), at_rest, strict=True))
+
+    def placed(sprite, b):
+        """(`sprite` drawn to the exact box `b`, the whole-pixel box it is pasted at)."""
+        out = (math.floor(b[0]), math.floor(b[1]), math.ceil(b[2]), math.ceil(b[3]))
+        if out == b:                    # the resting view's whole pixels
+            return sprite.resize((out[2] - out[0], out[3] - out[1]), Image.Resampling.BICUBIC), out
+        return sampled_at(sprite, b, out), out
 
     def within(b):
         return safe[0] <= b[0] and b[2] <= safe[2] and safe[1] <= b[1] and b[3] <= safe[3]
 
     plan: list[list[dict[str, Any]]] = [[] for _ in zooms]
+    inside: dict[int, Image.Image] = {}
     for lab in labels:
         boxes = [frame_box(lab["box"], z) for z in zooms]
         if lab["sprite"] is None:
@@ -7644,9 +7837,8 @@ def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int,
             # Richat's opening)
             continue
         for i in range(shown):
-            b = boxes[i]
-            mask = lab["sprite"].resize((b[2] - b[0], b[3] - b[1]), Image.BICUBIC)
-            halo = lab["halo"].resize(mask.size, Image.BICUBIC) if lab.get("halo") is not None else None
+            mask, b = placed(lab["sprite"], boxes[i])
+            halo = placed(lab["halo"], boxes[i])[0] if lab.get("halo") is not None else None
             # round 7: a name never cut (wholly inside to the last frame) holds; only one the frame will cut fades
             alpha = 1.0 if shown == len(boxes) else min(1.0, (shown - i) / fade)
             if alpha < 1.0:
@@ -7654,21 +7846,52 @@ def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int,
                 halo = None if halo is None else halo.point(lambda v, a=alpha: int(v * a))
             # round 3 (review F3): its known ground drawn with it on this frame, its own land (transient_ground)
             reg = lab.get("region")
-            rgn = None if reg is None else (frame_box(reg[1], zooms[i]), reg[0])
+            still = abs(zooms[i] - rest) < 1e-9
+            rgn = None
+            if reg is not None and still:
+                rgn = (whole(exact(reg[1], rest)), reg[0])
+            elif reg is not None:       # how deep in its own land each base pixel lies (transient_ground's clip)
+                if id(lab) not in inside:
+                    inside[id(lab)] = land_depth(reg[0])
+                rgn = (exact(reg[1], zooms[i]), inside[id(lab)])
             plan[i].append({"name": lab["name"], "box": b, "mask": mask, "halo": halo, "alpha": alpha,
-                            "ground_of": (lab["sprite"], rgn)})
+                            "ground_of": (lab["sprite"], rgn), "at": boxes[i],
+                            "still": still})
     return plan
+
+
+def sampled_at(im: Image.Image, box: Sequence[float], out: Sequence[int],
+               resample: Image.Resampling = Image.Resampling.BICUBIC) -> Image.Image:
+    """`im` drawn to the exact frame box `box`, as the whole-pixel frame box `out` sees it (0 past its edges), through
+    the shared camera: its place and size are never rounded."""
+    kx, ky = im.width / (box[2] - box[0]), im.height / (box[3] - box[1])
+    return camera_sample(im, (out[2] - out[0], out[3] - out[1]),
+                         ((out[0] - box[0]) * kx, (out[1] - box[1]) * ky, (out[2] - box[0]) * kx,
+                          (out[3] - box[1]) * ky), fill=0 if im.mode != "RGBA" else (0, 0, 0, 0), resample=resample)
+
+
+def land_depth(mask: Image.Image) -> Image.Image:
+    """For each pixel of a land `mask` (L), its distance to the land's edge in the mask's px, 0 off it (mode F); no
+    deeper than the mask is long: one that is all land has no edge to measure from, and OpenCV answers with the largest
+    float, which a resampling turns into NaN and a drawing into black."""
+    import cv2
+    import numpy as np
+    depth = cv2.distanceTransform((np.asarray(mask) > 0).astype(np.uint8), cv2.DIST_L2, 5)
+    return Image.fromarray(np.minimum(depth, float(max(depth.shape))).astype(np.float32))
 
 
 def transient_ground(lab: dict[str, Any], size: tuple[int, int], width: int) -> "GroundCalm | None":
     """Freeze cycle 8 (maps16 round 3, review F3): the known ground of a name the frames draw (map_label_plan), made
     on the frame that shows it from its glyphs there and clipped to its own land (the region its base recorded);
-    None for a name drawn into the base, whose ground is in the base."""
+    None for a name drawn into the base, whose ground is in the base. rc90: on the travel the field is laid at the
+    name's exact place, clipped by its land's exact edge (GroundCalm.riding), so it rides with both."""
     import numpy as np
     got = lab.get("ground_of")
     if got is None or lab.get("mask") is None:
         return None
     sprite, rgn = got
+    if not lab.get("still", True):
+        return GroundCalm.riding(size, sprite, lab["at"], brand.MAP_NAME, ground_reach(width), rgn)
     b = lab["box"]
     glyph = np.asarray(sprite.resize((b[2] - b[0], b[3] - b[1]), Image.BICUBIC))
     region = None
@@ -8550,8 +8773,12 @@ class RevealSchedule:
     at: list[float]
     restore: float
 
+    def begin(self, k: int) -> float:
+        """When event k starts to show (at[k]; on a faster build a little earlier, to land at the same time)."""
+        return entrance_span(self.at[k], REVEAL_APPEAR_S)[0]
+
     def appear(self, k: int, t: float) -> float:
-        return _ease((t - self.at[k]) / REVEAL_APPEAR_S)
+        return entered(t, self.at[k], REVEAL_APPEAR_S)
 
     def level(self, k: int, t: float) -> float:
         """Event k's brightness (0-1): its landing times how far it has dimmed since the next one landed."""
@@ -8564,25 +8791,27 @@ class RevealSchedule:
     def focus(self, k: int, t: float) -> float:
         """How far event k has stepped back (0-1) since the next one landed, back to 0 from `restore` (round 3,
         2026-11-02: an earlier event is recoloured to a stone twin at full opacity, not faded, so it keeps its
-        measured contrast)."""
-        if k + 1 >= len(self.at):
+        measured contrast). rc90: not at all where the restore follows the next landing within STEP_BACK_LEAST_S as
+        delivered (the last event but one: it went dull and bright again inside a second)."""
+        if k + 1 >= len(self.at) or (delivered_time(self.restore) - delivered_time(self.at[k + 1])
+                                     < STEP_BACK_LEAST_S):
             return 0.0
-        return _ease((t - self.at[k + 1]) / 0.4) * (1 - _ease((t - self.restore) / 0.5))
+        return _ease((t - self.at[k + 1]) / moved_s(0.4)) * (1 - _ease((t - self.restore) / RESTORE_S))
 
     def pulse(self, k: int, t: float) -> float:
         """Event k's node size as it lands: 1.0 to 1.3 and back over 0.5 s, once."""
-        u = (t - self.at[k] - 0.3) / 0.5
+        u = (t - self.at[k] - 0.3) / moved_s(0.5)
         return 1.0 + 0.3 * math.sin(math.pi * u) if 0.0 < u < 1.0 else 1.0
 
     def head(self, positions: list[float], t: float, end: float) -> float:
         """Where the spine's drawn end is: it travels to each event as that event lands, then on to `end`."""
-        if t <= self.at[0] - 0.25:
+        if t <= self.begin(0) - 0.25:
             return positions[0]
         for k in range(1, len(positions)):
-            if t <= self.at[k]:
-                u = (t - (self.at[k - 1] + 0.05)) / max(1e-6, self.at[k] - self.at[k - 1] - 0.05)
+            if t <= self.begin(k):
+                u = (t - (self.begin(k - 1) + 0.05)) / max(1e-6, self.begin(k) - self.begin(k - 1) - 0.05)
                 return positions[k - 1] + (positions[k] - positions[k - 1]) * _ease_io(max(0.0, u))
-        return positions[-1] + (end - positions[-1]) * _ease_io((t - self.at[-1]) / 0.7)
+        return positions[-1] + (end - positions[-1]) * _ease_io((t - self.begin(-1)) / 0.7)
 
 
 REVEAL_APPEAR_S = 0.45  # s: an event's words come in over this from its landing (RevealSchedule.appear)
@@ -8600,8 +8829,9 @@ def write_reveal_timing(out: Path, kind: str, plates: Sequence[tuple[str, Any]],
         if pl is None or getattr(pl, "empty", False) or m is None or int(m.group(1)) >= len(sched.at):
             continue
         at = float(sched.at[int(m.group(1))])
-        items.append(gt.item(name, pl.text, at, at + REVEAL_APPEAR_S))
-    gt.write(out, kind, items)
+        items.append(gt.item(name, pl.text, entrance_span(at, REVEAL_APPEAR_S)[0], at + REVEAL_APPEAR_S))
+    back = any(sched.focus(k, sched.restore) > 0 for k in range(len(sched.at)))
+    gt.write(out, kind, items, restore=(sched.restore, sched.restore + RESTORE_S) if back else None)
 
 
 def reveal_schedule(count: int, clip: float) -> RevealSchedule:
@@ -8610,7 +8840,8 @@ def reveal_schedule(count: int, clip: float) -> RevealSchedule:
     if count < 2:
         return RevealSchedule([REVEAL_FIRST * clip], 0.5 * clip)
     step = (0.66 - REVEAL_FIRST) * clip / (count - 1)
-    return RevealSchedule([REVEAL_FIRST * clip + step * k for k in range(count)], 0.76 * clip)
+    at = [REVEAL_FIRST * clip + step * k for k in range(count)]
+    return RevealSchedule(at, restore_at(0.76 * clip, at[-1] + REVEAL_APPEAR_S))
 
 
 def drift_scale(t: float) -> float:
@@ -8730,13 +8961,35 @@ def _break_glyph(d: ImageDraw.ImageDraw, x: float, y: float, along_x: bool, size
             d.line([(x - size * 0.5, y + dy + size * 0.28), (x + size * 0.5, y + dy - size * 0.28)], fill=fill, width=w)
 
 
+def _smooth(d: Any) -> Any:
+    """The antialiased Draw (raster) on the image `d` paints: for a shape whose size or place changes on the frame."""
+    return raster.Draw(_draw_canvas(d), "RGBA")
+
+
+def _spine_line(d: Any, a: tuple[float, float], b: tuple[float, float], end: tuple[float, float], fill,
+                width: int) -> None:
+    """A line growing from `a` to `b` on its way to `end`: its tip at its exact place while it grows (it ticked a pixel
+    at a time as it slowed), ImageDraw's own line once it is there."""
+    if b == end:
+        d.line([a, b], fill=fill, width=width)
+        return
+    along = 1 if a[0] == b[0] else 0                       # its cross coordinate as ImageDraw cuts it
+    a_, b_ = [list(map(float, p)) for p in (a, b)]
+    a_[1 - along] = b_[1 - along] = float(int(a[1 - along]))
+    a_[along] = float(int(a[along]))
+    if abs(b_[along] - a_[along]) > 0.01:
+        _smooth(d).line([tuple(a_), tuple(b_)], fill=fill, width=width)
+
+
 def _node(d: ImageDraw.ImageDraw, x: float, y: float, r: float, approximate: bool, alpha: float, stroke: float,
-          ground) -> None:
+          ground, still: bool = True) -> None:
     """A timeline event's marker (round 3, 2026-11-02: certainty on the node): an exact year a solid gold dot, a
     circa date a hollow gold ring `stroke` px wide, its inside the ground's colour so the spine does not run
-    through it."""
+    through it. `still` False: its size is changing, so it is drawn antialiased (_smooth)."""
     if r <= 0.5 or alpha <= 0:
         return
+    if not still:
+        d = _smooth(d)
     box = [x - r, y - r, x + r, y + r]
     if approximate:
         d.ellipse(box, fill=(*ground, int(255 * alpha)), outline=(*brand.GOLD, int(255 * alpha)),
@@ -8745,19 +8998,26 @@ def _node(d: ImageDraw.ImageDraw, x: float, y: float, r: float, approximate: boo
         d.ellipse(box, fill=(*brand.GOLD, int(255 * alpha)))
 
 
+def _current_ring(d: Any, xy: tuple[float, float], r: float, alpha: float, width: int, still: bool) -> None:
+    """The ring round the current event's node; antialiased while it grows (`still` False)."""
+    (d if still else _smooth(d)).ellipse([xy[0] - r, xy[1] - r, xy[0] + r, xy[1] + r],
+                                         outline=(*brand.GOLD, int(150 * alpha)), width=width)
+
+
 def _focused(im: Image.Image, bright: list[Any], dim: list[Any], a: float, back: float, dy: float = 0) -> Image.Image:
-    """An event's words at landing `a`: the bright plates, cross-faded to their stone twins as it steps back."""
-    for pl, tw in zip(bright, dim):
-        if back < 0.999:
-            im = draw_plate(im, pl, a * (1 - back), dy)
-        if back > 0.001:
-            im = draw_plate(im, tw, a * back, dy)
+    """An item's words at landing `a`, a share `back` of the way to their stepped-back twins: one plate each
+    (TextPlate.stepped), so nothing goes see-through on the way and a figure that keeps its colour does not change."""
+    for pl, tw in zip(bright, dim, strict=True):
+        im = draw_plate(im, pl.stepped(tw, back), a, dy)
     return im
 
 
 def _twin(ground: Image.Image, plate: Any, fill) -> Any:
     """A plate's stepped-back twin: the same words, font and place in `fill` (an earlier event while a later one is
-    current), planned on the same ground so its contrast is measured too."""
+    current), planned on the same ground so its contrast is measured too; the plate itself where `fill` is its own (a
+    stated quantity keeps its gold)."""
+    if tuple(fill[:3]) == tuple(plate.fill):
+        return plate
     return plan_text(ground, plate.xy, plate.text, plate.font, fill, plate.anchor, track=plate.track,
                      features=plate.features)
 
@@ -9350,7 +9610,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
             im = drift(t)
             d = ImageDraw.Draw(im, "RGBA")
             head = sched.head(ys, t, ys[-1])
-            d.line([(x0, y_first), (x0, head)], fill=(*spine_col, 255), width=max(2, round(6 * u)))
+            _spine_line(d, (x0, y_first), (x0, head), (x0, ys[-1]), (*spine_col, 255), max(2, round(6 * u)))
             for k, y_mark in marks:
                 if head >= y_mark + 12 * u:
                     _break_glyph(d, x0, y_mark, False, 36 * u, (*brand.STONE_LT, 255), 4 * u, ground.getpixel((x0, int(y_mark))))
@@ -9360,20 +9620,20 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
                     continue
                 back = sched.focus(k, t)            # stepped back: a stone twin at full opacity, a smaller node
                 r, y = 16 * u * a * sched.pulse(k, t) * (1 - 0.3 * back), en["y"]
-                _node(d, x0, y, r, bool(events[k].get("approximate")), 1.0, 4 * u, brand.INK)
-                current = a * (1 - _ease((t - sched.at[k + 1]) / 0.4)) if k + 1 < len(entries) else a
+                still = r == 16 * u
+                _node(d, x0, y, r, bool(events[k].get("approximate")), 1.0, 4 * u, brand.INK, still)
+                current = a * (1 - _ease((t - sched.at[k + 1]) / moved_s(0.4))) if k + 1 < len(entries) else a
                 if current > 0.02:                                    # the current event's ring
                     rr = (16 + 10 * a) * u
-                    d.ellipse([x0 - rr, y - rr, x0 + rr, y + rr], outline=(*brand.GOLD, int(150 * current)),
-                              width=max(1, round(3 * u)))
-                dy = round(14 * u * (1 - a))
+                    _current_ring(d, (x0, y), rr, current, max(1, round(3 * u)), a >= 1)
+                dy = 14 * u * (1 - a)
                 im = _focused(im, [*en["year_plates"], *en["label_plates"]], [*en["dim_year"], *en["dim_labels"]],
                               a, back, dy)
                 d = ImageDraw.Draw(im, "RGBA")
             for k, plate in gaps:   # the elapsed time lands with its later year
                 a = sched.appear(k, t)
                 if a > 0:
-                    im = draw_plate(im, plate, a, round(14 * u * (1 - a)))
+                    im = draw_plate(im, plate, a, 14 * u * (1 - a))
                     d = ImageDraw.Draw(im, "RGBA")
             if i == n - 1:
                 last.append(im.copy())
@@ -10520,7 +10780,8 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
             head = sched.head(xs, t, end)
             lw = max(2, round(S(6)))
             solid = min(head, xs[-1])
-            d.line([(X(xs[0]), Y(spine_y)), (X(solid), Y(spine_y))], fill=(*spine_col, 255), width=lw)
+            _spine_line(d, (X(xs[0]), Y(spine_y)), (X(solid), Y(spine_y)), (X(xs[-1]), Y(spine_y)),
+                        (*spine_col, 255), lw)
             if head > xs[-1]:                     # the run past the last date fades into the ground
                 span = head - xs[-1]
                 for j in range(12):
@@ -10542,14 +10803,14 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
                 back = sched.focus(k, t)
                 x, r = X(en["x"]), S(14) * a * sched.pulse(k, t) * (1 - 0.3 * back)
                 y_flag = spine_y + (en["far"] - spine_y) * a
-                d.line([(x, Y(spine_y)), (x, Y(y_flag))], fill=(*brand.GOLD_DIM, 255), width=max(1, round(S(2))))
-                _node(d, x, Y(spine_y), r, bool(events[k].get("approximate")), 1.0, S(4), brand.INK)
-                current = a * (1 - _ease((t - sched.at[k + 1]) / 0.4)) if k + 1 < len(entries) else a
+                _spine_line(d, (x, Y(spine_y)), (x, Y(y_flag)), (x, Y(spine_y + (en["far"] - spine_y))),
+                            (*brand.GOLD_DIM, 255), max(1, round(S(2))))
+                _node(d, x, Y(spine_y), r, bool(events[k].get("approximate")), 1.0, S(4), brand.INK, r == S(14))
+                current = a * (1 - _ease((t - sched.at[k + 1]) / moved_s(0.4))) if k + 1 < len(entries) else a
                 if current > 0.02:                # the current event's ring
                     rr = S(14 + 10 * a)
-                    d.ellipse([x - rr, Y(spine_y) - rr, x + rr, Y(spine_y) + rr], outline=(*brand.GOLD, int(150 * current)),
-                              width=max(1, round(S(3))))
-                dy = round(S(14) * (1 - a)) * (-1 if en["above"] else 1)
+                    _current_ring(d, (x, Y(spine_y)), rr, current, max(1, round(S(3))), a >= 1)
+                dy = S(14) * (1 - a) * (-1 if en["above"] else 1)
                 im = _focused(im, [*en["year_plates"], *en["label_plates"]], [*en["dim_year"], *en["dim_labels"]],
                               a, back, dy)
                 d = ImageDraw.Draw(im, "RGBA")
@@ -10942,16 +11203,32 @@ def _draw_canvas(d) -> Image.Image | None:
     return im if isinstance(im, Image.Image) else getattr(d, "_image", None)
 
 
-def _paste_photo(d, photo: Image.Image, cx: float, base_y: float, h: float, colour) -> float:
+def _paste_photo(d, photo: Image.Image, cx: float, base_y: float, h: float, colour,
+                 rest: tuple[float, float, float] | None = None) -> float:
     """`photo` `h` px tall, centred on cx, standing on base_y; its width in px. The brand colour (STONE_LT, the
-    drawing's own tone) pastes the photo; any other colour fills its outline in that colour (a mask, a test)."""
+    drawing's own tone) pastes the photo; any other colour fills its outline in that colour (a mask, a test).
+    `rest`: (its resting base, its resting height, how far along it is, 0-1) while it moves: it is sampled at its exact
+    place and size, gaining on the way the part of a pixel its whole-pixel resting place stands off by."""
     w = h * photo.width / photo.height
     target = _draw_canvas(d)
     size = (max(1, round(w)), max(1, round(h)))
     if target is None or size[1] < 2:
         return w
-    scaled = photo.resize(size, Image.LANCZOS)
-    at = (round(cx - size[0] / 2), round(base_y - size[1]))
+
+    def whole(base: float, tall: float) -> tuple[tuple[int, int], tuple[int, int]]:
+        wh = (max(1, round(tall * photo.width / photo.height)), max(1, round(tall)))
+        return wh, (round(cx - wh[0] / 2), round(base - wh[1]))
+    if rest is not None and rest[2] < 1:
+        (rw, rh), (rx, ry) = whole(rest[0], rest[1])
+        exact_w = rest[1] * photo.width / photo.height
+        off = (rx - (cx - exact_w / 2), ry - (rest[0] - rest[1]), rx + rw - (cx + exact_w / 2), ry + rh - rest[0])
+        b = [v + o * rest[2] for v, o in zip((cx - w / 2, base_y - h, cx + w / 2, base_y), off, strict=True)]
+        out = (math.floor(b[0]), math.floor(b[1]), math.ceil(b[2]), math.ceil(b[3]))
+        size, at = (out[2] - out[0], out[3] - out[1]), (out[0], out[1])
+        scaled = sampled_at(photo, b, out, Image.Resampling.LANCZOS)
+    else:
+        size, at = whole(base_y, h)
+        scaled = photo.resize(size, Image.LANCZOS)
     alpha = scaled.getchannel("A")
     if tuple(colour) == tuple(brand.STONE_LT):
         target.paste(scaled.convert(target.mode) if target.mode != "RGBA" else scaled, at, alpha)
@@ -11153,15 +11430,15 @@ _LANDMARK_DRAWINGS = {"pyramid": _draw_pyramid, "person": _draw_person}
 
 
 def _silhouette(d: ImageDraw.ImageDraw, label: str, cx: float, base_y: float, h: float, colour,
-                min_px: float | None = None) -> float:
+                min_px: float | None = None, rest: tuple[float, float, float] | None = None) -> float:
     """The reference landmark, `h` px tall standing on `base_y`: its photo cut-out where its reference names one
     (landmark_photo: the Statue of Liberty), else a flat illustration (2026-11-02 rebuild) in one fill with a shaded
     side and INK / GOLD_DIM detail lines: the Great Pyramid (lit and shaded faces, original apex), else an adult
     standing. Its height is the landmark's true height on the scale and its width _silhouette_width(label) * h;
-    returns that width."""
+    returns that width. `rest`: see _paste_photo (a drawn landmark is antialiased at its exact place anyway)."""
     photo = landmark_photo(label)
     if photo is not None:
-        return _paste_photo(d, photo, cx, base_y, h, colour)
+        return _paste_photo(d, photo, cx, base_y, h, colour, rest)
     kind = _landmark_kind(label)
     if h >= 2:
         _LANDMARK_DRAWINGS[kind](_LandmarkPen(d, cx, base_y, h, colour, min_px))
@@ -11321,8 +11598,6 @@ SCALE_NAME_RISE_STEP = 4       # px per step of that rise
 SCALE_REFERENT_NOTE_PX = 30   # a landmark's referent note on 9:16 (it was SCALE_RULER_PX - 4 when the ruler was 34)
 SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes rising (a height)
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
-SCALE_HOLD_PUSH = 0.025       # round 4: the drawing pushes in 1.0 -> 1.025 about its tip over the hold
-SCALE_HOLD_FROM = 3.0         # s: the hold's push starts once the meaning is in
 
 
 _TIMING_ONLY: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar("timing_only", default=False)
@@ -11358,7 +11633,8 @@ SCALE_LABEL_IN_S = 0.4         # s: a scale drawing's word comes in over this fr
 def write_scale_timing(out: Path, plates: Sequence[tuple[str, Any]], at_of: Callable[[str], float]) -> None:
     """FX-MOTION F01: the scale drawing's text items for graphic_timing, each from its own at_of time."""
     from . import graphic_timing as gt
-    gt.write(out, "scale", [gt.item(name, pl.text, at_of(name), at_of(name) + SCALE_LABEL_IN_S)
+    gt.write(out, "scale", [gt.item(name, pl.text, entrance_span(at_of(name), SCALE_LABEL_IN_S)[0],
+                                    at_of(name) + SCALE_LABEL_IN_S)
                             for name, pl in plates if pl is not None and not getattr(pl, "empty", False)])
 
 
@@ -11754,20 +12030,6 @@ def height_ruler(top_ft: float, unit: str = "FT", fine: bool = False) -> list[tu
         marks.append((v / k, f"{round(v):,}" if abs(v - round(v)) < 1e-9 else f"{v:g}"))
         j += 1
     return marks
-
-
-def _push_about(im: Image.Image, scale: float, centre: tuple[float, float], fill=None) -> Image.Image:
-    """`im` scaled by `scale` about `centre`, back on a frame of its size (the hold's push on a drawing); below 1
-    the uncovered edge takes `fill` (the plain ground). Through the shared camera (QF-22): never rounded to a pixel."""
-    return kenburns(im, zoom=scale, centre=centre, fill=fill if fill is not None else im.getpixel((0, 0)))
-
-
-def hold_push(t: float) -> float:
-    """The scale drawing's push at time `t`: SCALE_HOLD_PUSH over the hold from SCALE_HOLD_FROM, ending at 1.0, so
-    the held last frame is the planned layout exactly (its air to the words, its safe edges) and the drawing
-    reaches it by pushing in rather than past it."""
-    return (1.0 + SCALE_HOLD_PUSH * _ease_io((t - SCALE_HOLD_FROM) / (CLIP_SECONDS - SCALE_HOLD_FROM))) / (
-        1.0 + SCALE_HOLD_PUSH)
 
 
 # Design-freeze lane A cycle 1 (r8 AD F2/S2-4): the subject's drawn proportion. A fixed block (170 px on 9:16, 200 on
@@ -13003,10 +13265,6 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     t_drop_end = SCALE_SETTLE
     t_bracket = t_drop_end                 # round 4: the bracket draws on at the settle frame (2.85 s before)
     heading = {"subject", "figure", "figure_metric"}
-    if depth:
-        centre = (bracket[0] if bracket else ref_cx, line_y)
-    else:
-        centre = ((shaft[0] + ref_cx) / 2, base_y - max(feet, ref_feet) * px_ft)
     last: list = []
 
     def at_of(name: str) -> float:
@@ -13021,9 +13279,9 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         write_scale_timing(out, plates, at_of)
         return out
 
-    def compose(t: float, push: bool = True) -> Image.Image:
-        """One frame: the drawing and the words tied to it, pushed in over the hold; then the heading and the
-        meaning, which never move (the push stays inside the drawing's own air)."""
+    def compose(t: float) -> Image.Image:
+        """One frame: the drawing and the words tied to it, then the heading and the meaning. rc90: at rest it is
+        still (the hold's 2.5 % push resampled every word on every frame, soft and shimmering until the last one)."""
         im = ground.copy()
         d = raster.Draw(im, "RGBA")                   # QF-26: every shape of the drawing antialiased
         if depth:
@@ -13037,10 +13295,8 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             drop = _ease((t - 1.6) / 1.0) if landmark else 0.0
             if drop > 0:
                 hh = ref_feet * px_ft
-                u = (t - t_drop_end) / 0.15                    # a 2.5 % squash and settle as it lands
-                hh *= 1 - 0.025 * math.sin(math.pi * u) if 0 < u < 1 else 1
                 base = floor_y - (1 - drop) * (floor_y - line_y + hh + 40)
-                _silhouette(d, ref_label, ref_cx, base, hh, ref_grey)
+                _silhouette(d, ref_label, ref_cx, base, hh, ref_grey, rest=(floor_y, hh, drop))
             for a_, b_ in line_spans:                                  # ground line over it, round its "0 FT"
                 d.rectangle([a_, line_y - 2, b_, line_y + 1], fill=(*brand.BONE, 255))
         else:
@@ -13059,7 +13315,8 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                 _height_bar(d, shaft[0], shaft[1], base_y, blk_h * rise)
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
-                _silhouette(d, ref_label, ref_cx, base_y, ref_feet * px_ft * rr, ref_grey)
+                _silhouette(d, ref_label, ref_cx, base_y, ref_feet * px_ft * rr, ref_grey,
+                            rest=(base_y, ref_feet * px_ft, rr))
         ab = _ease((t - (t_bracket if depth else 2.4)) / 0.4)
         if bracket and ab > 0:
             bx, b0, b1 = bracket
@@ -13076,16 +13333,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         for name, plate in plates:
             if name in heading or name.startswith("meaning"):
                 continue
-            a = _ease((t - at_of(name)) / 0.4)
+            a = entered(t, at_of(name), SCALE_LABEL_IN_S)
             if a > 0:
-                im = plate.draw(im, a, round(10 * (1 - a)))
-        if push:
-            im = _push_about(im, hold_push(t), centre)
+                im = draw_plate(im, plate, a, 10 * (1 - a))
         for name, plate in plates:
             if name in heading or name.startswith("meaning"):
-                a = _ease((t - at_of(name)) / 0.4)
+                a = entered(t, at_of(name), SCALE_LABEL_IN_S)
                 if a > 0:
-                    im = plate.draw(im, a, round(10 * (1 - a)))
+                    im = draw_plate(im, plate, a, 10 * (1 - a))
         return im
 
     def frames():
@@ -13103,7 +13358,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                                                                      ref_cx + ref_feet * px_ft * width_per_px / 2, base_y)
         layout = scale_layout_record("depth" if depth else dimension_word(fact).lower(), d_box, own,
                                      (x0, top, box_x1, bottom), statement, labelled, derive, axis_out)
-        record_contrast(out, last[0], plates, ruler_rows)   # the push ends at 1.0: the last frame is the planned layout
+        record_contrast(out, last[0], plates, ruler_rows)
         record_layout(out, layout)
         write_scale_timing(out, plates, at_of)
         size = (width, height)
@@ -13369,10 +13624,8 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
             drop = _ease((t - 1.6) / 1.0)
             if drop > 0:
                 hh = ref_feet * px_ft
-                u = (t - SCALE_SETTLE) / 0.15                        # a 2.5 % squash and settle as it lands
-                hh *= 1 - 0.025 * math.sin(math.pi * u) if 0 < u < 1 else 1
                 base = floor_y - (1 - drop) * (floor_y - line_y + hh + 40)
-                _silhouette(d, ref_label, X(ref_cx), Y(base), S(hh), brand.STONE_LT)
+                _silhouette(d, ref_label, X(ref_cx), Y(base), S(hh), brand.STONE_LT, rest=(Y(floor_y), S(hh), drop))
             for a_, b_ in line_spans():                    # the ground line, yielding round its "0 FT" (F11)
                 d.rectangle([a_, Y(line_y) - S(2), b_, Y(line_y) + S(1)], fill=(*brand.BONE, 255))
             ab = _ease((t - SCALE_SETTLE) / 0.4)            # round 4: on the settle frame (2.85 s before)
@@ -13402,7 +13655,8 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                 _height_bar(d, X(shaft[0]), X(shaft[1]), Y(base_y), S(blk_h * rise))
             rr = _ease((t - 1.2) / 1.2)
             if rr > 0:
-                _silhouette(d, ref_label, X(ref_cx), Y(base_y), S(ref_feet * px_ft * rr), brand.STONE_LT)
+                _silhouette(d, ref_label, X(ref_cx), Y(base_y), S(ref_feet * px_ft * rr), brand.STONE_LT,
+                            rest=(Y(base_y), S(ref_feet * px_ft), rr))
             ab = _ease((t - 2.4) / 0.4)
             if tick_px and ab > 0 and "ref_label" in shown:          # the landmark's hairline tick (frame px)
                 tx0, ty, tx1 = tick_px[0]
@@ -13546,10 +13800,6 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                   for name, pl, datum in ruler_rows]
     rule = (X(cx0 + 4), Y(col_top + rule_y), X(cx0 + 4 + 64), Y(col_top + rule_y) + max(2, S(4)))
     column = ("subject", "figure", "meaning")
-    if depth:
-        centre = (X(bracket[0]) if bracket else X(ref_cx), Y(line_y))
-    else:
-        centre = (X((shaft[0] + ref_cx) / 2), Y(base_y - max(feet, ref_feet) * px_ft))
     last: list[Image.Image] = []
 
     def at_of(name: str) -> float:
@@ -13562,23 +13812,21 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                  "ref_note1": 2.55 + late, "ref_note2": 2.6 + late,
                  "bracket": SCALE_SETTLE + 0.1}.get(name, SCALE_MEANING_AT))
 
-    def compose(t: float, push: bool = True) -> Image.Image:
+    def compose(t: float) -> Image.Image:
         im = drawing(t)
         for name, plate in plates:
             if not name.startswith(column):
-                a = _ease((t - at_of(name)) / 0.4)
+                a = entered(t, at_of(name), SCALE_LABEL_IN_S)
                 if a > 0:
-                    im = plate.draw(im, a, round(S(10) * (1 - a)))
-        if push:
-            im = _push_about(im, hold_push(t), centre)
+                    im = draw_plate(im, plate, a, S(10) * (1 - a))
         a_rule = _ease((t - 0.6) / 0.4)
         if a_rule > 0:
             ImageDraw.Draw(im, "RGBA").rectangle(rule, fill=(*brand.GOLD, int(255 * a_rule)))
         for name, plate in plates:
             if name.startswith(column):
-                a = _ease((t - at_of(name)) / 0.4)
+                a = entered(t, at_of(name), SCALE_LABEL_IN_S)
                 if a > 0:
-                    im = plate.draw(im, a, round(S(10) * (1 - a)))
+                    im = draw_plate(im, plate, a, S(10) * (1 - a))
         return im
 
     def frames():
@@ -13598,7 +13846,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         layout = scale_layout_record("depth" if depth else dimension_word(fact).lower(), d_box, own_boxes,
                                      (X(WIDE_TITLE_SAFE[0]), Y(top_d), X(cx0 - 20), Y(WIDE_TITLE_SAFE[3])),
                                      statement, labelled, derive, axis_out)
-        record_contrast(out, last[0], plates, ruler_rows)   # the push ends at 1.0 (see the 9:16 renderer)
+        record_contrast(out, last[0], plates, ruler_rows)
         write_scale_timing(out, plates, at_of)
         record_layout(out, layout)
         size, lw = (width, height), max(1, round(S(3)))
@@ -13632,6 +13880,12 @@ def _pushed_in(bg: Image.Image, scale: float) -> Image.Image:
     camera (QF-22: a fractional window, so a slow push moves every frame). Bilinear, as before: these grounds are
     soft photographs under cards, and it is twice as fast per frame as bicubic (GroundDrift resamples every frame)."""
     return kenburns(bg, zoom=max(1.0, scale), resample=Image.Resampling.BILINEAR)
+
+
+def _card_ground(bg: Image.Image, scale: float) -> Image.Image:
+    """A number card's photo at the push's `scale`, through a Lanczos window. rc90: this ground is a photograph read at
+    full size, not a blur: bilinear left its first frame crisp and the next ones soft (its edges fell to 0.77-0.92)."""
+    return kenburns(bg, zoom=max(1.0, scale), resample=Image.Resampling.LANCZOS)
 
 
 def _split_number(value: str) -> tuple[str, float | None, str]:
@@ -14138,8 +14392,9 @@ class _JoinedPlate:
 
     def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
         """Every run composited (a ruler label's number and unit, ruler_label)."""
+        im = im.copy()
         for p in self.plates:
-            im = p.draw(im, alpha, dy)
+            im = draw_plate(im, p, alpha, dy)
         return im
 
     def measure(self, im: Image.Image) -> float | None:
@@ -14152,9 +14407,11 @@ class _JoinedPlate:
         return text_contrast(np.asarray(im.convert("RGB")), self.glyphs, self.origin, self.fill)
 
 
-FIGURE_SETTLE = 0.8         # s: round 4, a number card's figure fades up and settles from 103 % (no count-up)
-FIGURE_SETTLE_FROM = 1.03
-RANGE_TRACK = 0.06          # a range's characters track in from this much extra spacing (em) as it settles
+FIGURE_SETTLE = 0.6         # s: a number card arrives over this (no count-up): its fade, rise and scale end together
+FIGURE_SETTLE_FROM = 1.03   # the size its figure and unit settle from, as one group (STAT_ARRIVAL "settle")
+STAT_ARRIVAL = "settle"     # "settle": every row fades in rising STAT_RISE px, the quantity from FIGURE_SETTLE_FROM;
+#                             "fade": every row fades in where it stands
+STAT_RISE = 14.0            # px
 DASH_EM, DASH_BEARING = 0.5, 0.08   # the range's en dash: a gold rule this wide, with these side bearings (em)
 
 
@@ -14177,8 +14434,41 @@ def _dash_rule(font, x: float, baseline: float) -> tuple[float, float, float, fl
     return (x + em * DASH_BEARING, baseline + t, x + em * (DASH_BEARING + DASH_EM), baseline + b)
 
 
-def _lerp(c0, c1, f: float) -> tuple[int, int, int]:
-    return tuple(round(a + (b - a) * f) for a, b in zip(c0, c1))
+def settle_from() -> float:
+    """The size a figure settles from as it arrives, read now: 1 (none) where STAT_ARRIVAL is "fade"."""
+    return FIGURE_SETTLE_FROM if STAT_ARRIVAL == "settle" else 1.0
+
+
+def _moved_bar(im: Image.Image, bar: Sequence[float], move: Move, fill: Sequence[int], alpha: float) -> None:
+    """A flat bar given as raster's pixel box (a range's dash, a kicker's rule), under a row's move, on `im`."""
+    x0, y0, x1, y1 = move.box((bar[0], bar[1], bar[2] + 1, bar[3] + 1))
+    raster.Draw(im, "RGBA").rectangle([x0, y0, x1 - 1, y1 - 1], fill=(*fill[:3], int(255 * alpha)))
+
+
+def stat_group_scale(plans: Sequence[Mapping[str, Any]], box: Sequence[float]) -> float:
+    """The size the cards' quantities (figure and unit, one group about the left end of the figure's baseline) settle
+    from: FIGURE_SETTLE_FROM, or less where a group that large would leave `box` (one size for every card)."""
+    top = settle_from()
+    for p in plans:
+        rows = [r for r in p["rows"] if r["kind"] in ("figure", "unit")]
+        x, y = p["x0"], p["y0"] + p["num_y"]
+        boxes = [pl.box for r in rows for pl in r["plates"] if not pl.empty]
+        for b in boxes:
+            for reach, edge in ((b[2] - x, box[2] - x), (b[3] - y, box[3] - y), (y - b[1], y - box[1])):
+                if reach > 0:
+                    top = min(top, max(1.0, edge / reach))
+    return top
+
+
+def stat_move(p: Mapping[str, Any], kind: str, t: float, start: float, scale_from: float) -> tuple[float, Move]:
+    """(opacity, move) of a number card's row of `kind` at `t`, its card starting at `start`: one curve for all."""
+    a = entered(t, start, FIGURE_SETTLE)
+    if STAT_ARRIVAL == "fade":
+        return a, Move()
+    if kind not in ("figure", "unit"):
+        return a, Move(dy=STAT_RISE * (1 - a))
+    return a, Move(dy=STAT_RISE * (1 - a), scale=scale_from + (1 - scale_from) * a,
+                   pivot=(p["x0"], p["y0"] + p["num_y"]))
 
 
 STAT_RESTORE = 0.76   # lane A c4: the stepped-back card back to full at this share of the clip (reveal_schedule's)
@@ -14189,13 +14479,15 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     """The number cards' clip (both orientations): each line planned on the resting frame at a measured contrast
     (a figure one plate per character, recorded as one), the push-in. Round 4 (2026-11-02): no count-up, so no
     frame shows a figure the fact sheet does not (the quantised count drew "800,000 TONS" and a false "63–70" on
-    the way to "94–104"): the figure fades up at its final value and settles from FIGURE_SETTLE_FROM, a range
-    tracking in; its en dash a gold rule (_figure_cells). With two cards the first steps back to its stone twins
-    as the second lands (the timeline's grammar) and, as on the timeline, comes back to full for the held last
+    the way to "94–104"): the figure fades up at its final value; its en dash a gold rule (_figure_cells). rc90: a
+    card arrives as one object (stat_move, STAT_ARRIVAL): the figure, its unit and a range's dash are the resting plates
+    under ONE sub-pixel transform (moving_text), so no digit moves against another and the last moving frame runs into
+    the resting one; every row fades, rises and settles on one curve. With two cards the first steps back to its stone
+    twins as the second lands (the timeline's grammar) and, as on the timeline, comes back to full for the held last
     frame (STAT_RESTORE; freeze lane A cycle 4: the held frame and poster set one label role in two colours, STONE_LT
     beside BONE), so the contrast record measures the cards as the last frame draws them."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    rest = _pushed_in(bg, push_in((n - 1) / VIDEO_FPS, CLIP_SECONDS))
+    rest = _card_ground(bg, push_in((n - 1) / VIDEO_FPS, CLIP_SECONDS))
     plates: list[tuple[str, Any]] = []
     card_from: list[int] = []      # FX-MOTION F01: where each card's plates start in `plates` (its timing record)
     two = len(plans) > 1
@@ -14219,16 +14511,14 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
             elif r["kind"] == "figure":
                 # F13 (ruling 3): the figure face in gold, at rest and when it steps back for the second card (it
                 # stepped back to stone: "36" in stone beside "13,000" in gold); its words dim, the figure does not
-                x, r["plates"], r["chars"], r["dashes"] = x0, [], [], []
+                x, r["plates"], r["dashes"] = x0, [], []
                 for c, w in _figure_cells(probe, r["text"], r["font"]):
                     if c == "\u2013":
                         r["dashes"].append(_dash_rule(r["font"], x, yy))
                     else:
                         r["plates"].append(plan_text(rest, (x + w / 2, yy), c, r["font"], figure_fill(), "ms",
                                                      halo_px=25))
-                        r["chars"].append((c, x + w / 2))
                     x += w
-                r["x_end"] = x
                 r["fill"] = r["dim_fill"] = figure_fill()
             elif any(not g for _t, g in r.get("runs") or ()) and any(g for _t, g in r.get("runs") or ()):
                 # ruling 8 (SYS-R8 integration): a unit or conversion row with a bone word in it (a dimension word,
@@ -14263,62 +14553,26 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
             else:
                 plates += [(r["name"], pl) for pl in shown]
     last: list[Image.Image] = []
+    scale_from = stat_group_scale(plans, get_text_box(width, height))
+    restore = restore_at(STAT_RESTORE * CLIP_SECONDS, count_start(len(plans) - 1) + FIGURE_SETTLE)
 
     def frames():
         for i in range(n):
             t = clip_time(i)
-            im = _pushed_in(bg, push_in(delivered_time(t), CLIP_SECONDS))  # a slow push: a card never sits static
-            for k, (card, p) in enumerate(zip(cards, plans)):
+            im = _card_ground(bg, push_in(delivered_time(t), CLIP_SECONDS))  # a slow push: a card never sits static
+            for k, p in enumerate(plans):
                 start = count_start(k)
-                a = _ease((t - start) / MOTION["reveal"])
-                if a <= 0:
+                if t <= entrance_span(start, FIGURE_SETTLE)[0]:
                     continue
-                settle = _ease((t - start) / FIGURE_SETTLE)
-                dim = (_ease((t - count_start(k + 1)) / 0.4) * (1 - _ease((t - STAT_RESTORE * CLIP_SECONDS) / 0.5))
+                dim = (_ease((t - count_start(k + 1)) / moved_s(0.4)) * (1 - _ease((t - restore) / RESTORE_S))
                        if p["dims"] else 0.0)
-                dy = round(14 * (1 - a))
                 for r in p["rows"]:
-                    yy = p["y0"] + r["y"] + dy
-                    if r["kind"] == "figure":
-                        sc = FIGURE_SETTLE_FROM + (1 - FIGURE_SETTLE_FROM) * settle
-                        spread = RANGE_TRACK * r["font"].size * (1 - settle) if r["dashes"] else 0.0
-                        if sc <= 1.0005 and spread < 0.25:            # at rest: the measured plates themselves
-                            for pl in r["plates"]:
-                                if dim < 0.999:
-                                    im = pl.draw(im, a * (1 - dim), dy)
-                            for tw in r["twins"]:
-                                if dim > 0.001:
-                                    im = tw.draw(im, a * dim, dy)
-                            d = raster.Draw(im, "RGBA")       # QF-26: the dashes antialiased
-                            fill = _lerp(r["fill"], r["dim_fill"], dim)
-                            for dx0, dy0, dx1, dy1 in r["dashes"]:
-                                d.rectangle([dx0, dy0 + dy, dx1, dy1 + dy], fill=(*fill, int(255 * a)))
-                            continue
-                        for pl in r["plates"]:
-                            im = pl.draw_halo(im, a, dy)
-                        d = ImageDraw.Draw(im, "RGBA")
-                        f = figure_font(max(8, round(r["font"].size * sc)))
-                        ox = p["x0"]
-                        fill = (*_lerp(r["fill"], r["dim_fill"], dim), int(255 * a))
-                        for j, (c, cx) in enumerate(r["chars"]):    # the final figure, scaled about its start
-                            _text(d, (ox + (cx - ox) * sc + spread * j, yy), c, f, fill, anchor="ms")
-                        bars = raster.Draw(im, "RGBA")            # QF-26: the settling dashes antialiased
-                        for j, (dx0, dy0, dx1, dy1) in enumerate(r["dashes"]):
-                            shift = spread * (sum(1 for _c, cx in r["chars"] if cx < dx0) - 0.5)
-                            base = yy
-                            bars.rectangle([ox + (dx0 - ox) * sc + shift, base + (dy0 - (yy - dy)) * sc,
-                                         ox + (dx1 - ox) * sc + shift, base + (dy1 - (yy - dy)) * sc], fill=fill)
-                    else:
-                        if r["kind"] == "kicker":
-                            x0, y0, x1, y1 = r["rule"]
-                            fill = _lerp(r["fill"], r["dim_fill"], dim)
-                            raster.Draw(im, "RGBA").rectangle([x0, y0 + dy, x1, y1 + dy], fill=(*fill, int(255 * a)))
-                        for pl in r["plates"]:
-                            if dim < 0.999:
-                                im = pl.draw(im, a * (1 - dim), dy)
-                        for tw in r["twins"]:
-                            if dim > 0.001:
-                                im = tw.draw(im, a * dim, dy)
+                    a, move = stat_move(p, r["kind"], t, start, scale_from)
+                    bars = r["dashes"] if r["kind"] == "figure" else [r["rule"]] if r["kind"] == "kicker" else []
+                    for j, pl in enumerate(r["plates"]):
+                        im = move_plate(im, pl.stepped(r["twins"][j], dim) if r["twins"] else pl, a, move)
+                    for bar in bars:              # QF-26: antialiased
+                        _moved_bar(im, bar, move, mix(r["fill"], r["dim_fill"], dim), a)
             if i == n - 1:
                 last.append(im.copy())
             yield im
@@ -14328,9 +14582,10 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
         record_contrast(out, last[0], plates)
         from . import graphic_timing as gt   # FX-MOTION F01: each card's words with it, its figure settling last
         card_of = [sum(1 for c in card_from if c <= j) - 1 for j in range(len(plates))]
-        gt.write(out, "numbers", [gt.item(name, pl.text, count_start(card_of[j]),
-                                          count_start(card_of[j]) + max(MOTION["reveal"], FIGURE_SETTLE))
-                                  for j, (name, pl) in enumerate(plates) if not getattr(pl, "empty", False)])
+        gt.write(out, "numbers", [gt.item(name, pl.text, entrance_span(count_start(card_of[j]), FIGURE_SETTLE)[0],
+                                          count_start(card_of[j]) + FIGURE_SETTLE)
+                                  for j, (name, pl) in enumerate(plates) if not getattr(pl, "empty", False)],
+                 restore=(restore, restore + RESTORE_S) if two else None)
     return result
 
 
@@ -14554,6 +14809,9 @@ def _ease_io(t: float) -> float:
     return ease_in_out(t)
 
 
+LANTERN_SS = 4
+
+
 def _lantern(r: float) -> _Sprite:
     """A gold point of light: a soft glow, a gold core and a bone centre."""
     import numpy as np
@@ -14736,17 +14994,6 @@ def _render_cross_section_wide(cs: dict[str, Any], levels: list[dict[str, Any]],
 SECTION_CAPTION = "ILLUSTRATIVE · APPROX. DEPTHS"   # round 3: the chambers and their extent are schematic
 ACCESS_W = 7                 # round 4: design px, the access line that replaces the full-depth shaft
 LABEL_AFTER_CONTACT = 0.08   # s: a level's label and leader follow the lantern's contact by 2-3 frames
-SECTION_DRIFT = 0.02         # round 4: the drift's reach (1.02 -> 1.00 over the end hold, capped to stay in the box)
-
-
-def section_drift(t: float, hold: float, t_last: float, drift_max: float) -> float:
-    """The cross-section's scale at `t`: `drift_max` (at most 1 + SECTION_DRIFT) through the descent, easing back
-    to exactly 1.0 over the end hold, so no frame is frozen and the held last frame is the planned layout (the
-    one its words and marks are measured on). Round 4 review (2026-11-02): it drifted 1.0 -> 1.02 and the record
-    described the frame at rest, which was never shown; never under 1.0, so no edge of the art is uncovered."""
-    if drift_max <= 1.0 or t_last <= hold:
-        return 1.0
-    return drift_max - (drift_max - 1.0) * _ease_io(min(1.0, max(0.0, (t - hold) / (t_last - hold))))
 
 
 def contact_pulse(dt: float) -> float:
@@ -15135,13 +15382,18 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
         rp.line([(X(ruler_x + 10), Y(fy)), (X(shaft_x - shaft_w / 2), Y(fy))], (*brand.GOLD_DIM, 200), S(1.25),
                 caps=False)
         registers.append(rp.sprite())
-    lanterns: dict[int, _Sprite] = {}
+    lantern = _lantern(S(10))
+    lantern_big = _lantern(S(10) * LANTERN_SS)      # what a moving or pulsing one is sampled from
 
-    def lantern_at(scale: float) -> _Sprite:
-        key = round(scale * 20)
-        if key not in lanterns:
-            lanterns[key] = _lantern(S(10) * key / 20)
-        return lanterns[key]
+    def draw_lantern(im: Image.Image, scale: float, alpha: float, x: float, y: float, moving: bool) -> None:
+        if not moving:
+            lantern.draw(im, alpha, x, y)
+            return
+        big, k_ = lantern_big, scale / LANTERN_SS
+        x0_, y0_ = x + big.xy[0] * k_, y + big.xy[1] * k_
+        b_ = (x0_, y0_, x0_ + big.im.width * k_, y0_ + big.im.height * k_)
+        out_ = (math.floor(b_[0]), math.floor(b_[1]), math.ceil(b_[2]), math.ceil(b_[3]))
+        _Sprite(sampled_at(big.im, b_, out_), (out_[0], out_[1])).draw(im, alpha)
     keys = [(0.55, ground_d - 16)]
     arrive = []
     for k, p in enumerate(plan):
@@ -15159,6 +15411,14 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
                 return y0 + (y1 - y0) * _ease_io((t - t0) / max(1e-6, t1 - t0))
         return keys[-1][1]
 
+    def lantern_px(y: float) -> float:
+        """The frame y the lantern is drawn at for design `y`: whole at each stop (where it rests as it always has),
+        between two of them in proportion."""
+        for (_t0, y0), (_t1, y1) in itertools.pairwise(keys):
+            if y0 < y1 and y <= y1:
+                return round(Y(y0)) + (round(Y(y1)) - round(Y(y0))) * (y - y0) / (y1 - y0)
+        return round(Y(y))
+
     def art(t: float, final: bool = False) -> Image.Image:
         im = base.copy()
         a_shaft = 1.0 if final else _ease((t - 0.15) / 0.45)
@@ -15175,7 +15435,8 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
             registers[k].draw(im, 1.0 if final else _ease((t - arrive[k] + 0.05) / 0.3))
         pulse = 1.0 if final else max([contact_pulse(t - at) for at in arrive] or [1.0])
         glow = 1.0 if final or not arrive or t < arrive[-1] + 0.3 else 0.82 + 0.18 * math.cos(2.4 * (t - arrive[-1] - 0.3))
-        lantern_at(pulse).draw(im, a_shaft * glow, X(shaft_x), Y(ly))   # round 4: it breathes through the hold
+        draw_lantern(im, pulse, a_shaft * glow, round(X(shaft_x)), lantern_px(ly),
+                     moving=pulse != 1.0 or not any(ly == y_ for _t, y_ in keys))   # it breathes through the hold
         return im
 
     final = art(0, final=True)
@@ -15234,43 +15495,26 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
             timed.append((f"level{k}_label{j}", bp, t_in + 0.08, t_out, dim))
 
     last: list[Image.Image] = []
-    # Round 4: the end hold drifts (SECTION_DRIFT), the whole composition scaled about its own centre, no further
-    # than keeps every word and the drawing inside the text box, settling back to 1.0 by the last frame.
-    boxes = [pl.box for _n, pl, _a, _b, _d in timed if not pl.empty]
-    cx0_, cy0_ = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    cx1_, cy1_ = max(max(b[2] for b in boxes), X(rooms_x1)), max(max(b[3] for b in boxes), Y(bottom_d))
-    centre = ((cx0_ + cx1_) / 2, (cy0_ + cy1_) / 2)
-    bx0_, by0_, bx1_, by1_ = get_text_box(width, height)
-    room = min((centre[0] - bx0_) / max(1.0, centre[0] - cx0_), (bx1_ - centre[0]) / max(1.0, cx1_ - centre[0]),
-               (centre[1] - by0_) / max(1.0, centre[1] - cy0_), (by1_ - centre[1]) / max(1.0, cy1_ - centre[1]))
-    hold = arrive[-1] + 0.3 if arrive else CLIP_SECONDS
-    t_last = (n - 1) / VIDEO_FPS
-    drift_max = max(1.0, min(1.0 + SECTION_DRIFT, room)) if t_last - hold >= 0.3 else 1.0
-
     def compose(t: float) -> Image.Image:
-        im = art(t)
+        im = art(t).convert("RGB")         # each word is then composited in its own box, not over the whole frame twice
         for _name, plate, t_in, t_out, dim in timed:
             a = _ease((t - t_in) / 0.45)
             if a <= 0:
                 continue
             fade = _ease((t - t_out) / 0.4) if dim is not None and t_out is not None else 0.0
-            if fade < 1:
-                im = plate.draw(im, a * (1 - fade), round(S(12) * (1 - a)))
-            if fade > 0:
-                im = dim.draw(im, fade)
+            im = draw_plate(im, plate if dim is None else plate.stepped(dim, fade), a, S(12) * (1 - a))
         return im
 
     def frames():
         for i in range(n):
             t = clip_time(i)
-            im = _push_about(compose(t), section_drift(t, hold, t_last, drift_max), centre)
+            im = compose(t)      # rc90: no drift (it resampled every word on every frame, as the scale's push did)
             if i == n - 1:
                 last.append(im.copy())
             yield im
 
     result = _encode(frames(), out, n, width=width, height=height)
     if result and last:
-        # the drift settles to 1.0 on the last frame (section_drift), so the frame measured is the frame shown
         by_name = {name: plate for name, plate, _a, _b, _d in timed}
         blocks_rec = []
         for k in range(len(levels)):
@@ -15335,6 +15579,7 @@ ROUTE_FIT = 0.80            # round 6: the stops' box centred in the graphics bo
 ROUTE_STOP_R = 12           # round 6: px, every stop the A.2 dot (Ø 24), the destination too (it was a 22 px pin)
 ROUTE_LEG_W, ROUTE_LEG_CASE = 6, 2   # round 6: a leg's core (the run's accent) and its INK casing either side
 ROUTE_BOW, ROUTE_BOW_MAX = 0.08, 0.12   # round 6: a leg bows this share of its length toward the sea (then the most)
+ROUTE_ARROW_GROW_S = 0.2     # s: and it grows in over this once the line reaches it
 ROUTE_ARROW_AT, ROUTE_ARROW_PX = 0.55, 18   # round 6: one arrowhead per leg, at this share of its length
 ROUTE_LABEL_LAND_PX2 = 2000.0   # round 6: a stop's name keeps ROUTE_LABEL_LAND_AIR from other land masses this big
 ROUTE_LABEL_LAND_AIR = 16
@@ -15694,9 +15939,9 @@ def separate_stops(pts: Sequence[tuple[float, float]], sep: float, rounds: int =
 
 
 def _leg_paint(part: Sequence[tuple[float, float]], colour: tuple[int, int, int], k: float,
-               arrow: tuple[tuple[float, float], tuple[float, float]] | None) -> Painter:
+               arrow: tuple[tuple[float, float], tuple[float, float]] | None, grown: float = 1.0) -> Painter:
     """A leg's drawing for _ss_composite: its INK casing, its core in `colour` and, once drawn through it, its
-    arrowhead."""
+    arrowhead, `grown` (0-1) of its size."""
     def paint(d: ImageDraw.ImageDraw, at: Callable[[float, float], tuple[float, float]], ss: float) -> None:
         pts = [at(x, y) for x, y in part]
         d.line(pts, fill=(*brand.INK, 255), width=round((ROUTE_LEG_W + 2 * ROUTE_LEG_CASE) * ss), joint="curve")
@@ -15707,9 +15952,9 @@ def _leg_paint(part: Sequence[tuple[float, float]], colour: tuple[int, int, int]
         r1 = ROUTE_LEG_W * ss / 2
         for x, y in (pts[0], pts[-1]):
             d.ellipse([x - r1, y - r1, x + r1, y + r1], fill=(*colour, 255))
-        if arrow is not None:
+        if arrow is not None and grown > 0:
             (tx, ty), dirn = arrow
-            _route_arrow_ss(d, at(tx, ty), dirn, ROUTE_ARROW_PX * k * ss, colour, ss)
+            _route_arrow_ss(d, at(tx, ty), dirn, ROUTE_ARROW_PX * k * ss * grown, colour, ss * grown)
     return paint
 
 
@@ -16564,6 +16809,15 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             done_layers[k] = (layer.crop((x0, y0, x1, y1)), (x0, y0))
         return done_layers[k]
 
+    def leg_progress(k: int, t: float) -> float:
+        """The share of leg `k` drawn at `t`: the journey starts and ends gently (rc90), its stops at their times."""
+        u = (t - arrive[k]) / max(1e-6, arrive[k + 1] - arrive[k])
+        return u if not 0 < u < 1 else journey_ease(u, 1.0 if k else 0.0, 1.0 if k + 1 < len(legs) else 0.0)
+
+    # the share of each leg's time at which its line reaches its arrowhead
+    arrow_at = [next(u / 200 for u in range(1, 201)
+                     if leg_progress(k, arrive[k] + (arrive[k + 1] - arrive[k]) * u / 200) >= ROUTE_ARROW_AT)
+                for k in range(len(legs))]
     bare_stops: set[int] = set()   # freeze cycle 8 (M4): stops whose marks a frame leaves off
 
     def under(t: float) -> Image.Image:
@@ -16578,7 +16832,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             im = _draw_leader(im, r_leader, k_px * 0.75, 1.0, a_names)
         head = None
         for k, leg in enumerate(legs):
-            prog = (t - arrive[k]) / max(1e-6, arrive[k + 1] - arrive[k])
+            prog = leg_progress(k, t)
             if prog <= 0:
                 break
             if prog >= 1:            # round 6 review: every leg antialiased (its casing stepped before)
@@ -16591,8 +16845,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                              lengths[k] * min(1.0, prog))
             if len(part) > 1:
                 # round 6: one arrowhead, shown as the line draws through it
+                shows = arrive[k] + (arrive[k + 1] - arrive[k]) * arrow_at[k]
+                grow = _ease((t - shows) / max(1e-6, min(ROUTE_ARROW_GROW_S, arrive[k + 1] - shows)))
                 im = _ss_composite(im, _path_box(part, leg_pad),
-                                   _leg_paint(part, leg_colour, k_px, arrows[k] if prog >= ROUTE_ARROW_AT else None))
+                                   _leg_paint(part, leg_colour, k_px, arrows[k] if grow > 0 else None, grow))
                 head = part[-1]
         d = ImageDraw.Draw(im, "RGBA")
         for k, (x, y) in enumerate(pts):
@@ -16606,9 +16862,15 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             if lead and a > 0.5:         # review 5: the timeline flags' weight on an ink casing, not a hairline
                 d.line(list(lead), fill=(*brand.INK, int(200 * a)), width=ROUTE_LEADER_CASE)
                 d.line(list(lead), fill=(*brand.GOLD_DIM, int(255 * a)), width=ROUTE_LEADER_W)
-        if head is not None:                     # the drawing head
-            d.ellipse([head[0] - 9, head[1] - 9, head[0] + 9, head[1] + 9], fill=(*brand.BONE, 255),
-                      outline=(*brand.INK, 255), width=3)
+        if head is not None:                     # the drawing head, on the line's own exact end
+            hx, hy = head
+
+            def paint_head(d_: ImageDraw.ImageDraw, at: Callable[[float, float], tuple[float, float]],
+                           ss: float) -> None:
+                cx_, cy_ = at(hx, hy)
+                for r_, ink in ((9.5, brand.INK), (6.5, brand.BONE)):
+                    d_.ellipse([cx_ - r_ * ss, cy_ - r_ * ss, cx_ + r_ * ss, cy_ + r_ * ss], fill=(*ink, 255))
+            im = _ss_composite(im, (hx - 10, hy - 10, hx + 10, hy + 10), paint_head)
         return im
 
     ground_last = under((n - 1) / VIDEO_FPS)
@@ -16637,7 +16899,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             k = stop_of[id(pl)]
             a = _ease((t - arrive[k] - 0.05) / 0.35)
             if a > 0:
-                im = draw_plate(im, pl, a, round(8 * (1 - a)))
+                im = draw_plate(im, pl, a, 8 * (1 - a))
         return im
 
     # freeze cycle 7 (M1): the resting frame judged on its delivered views before anything is encoded; the names the
@@ -16729,7 +16991,8 @@ GRAPHIC_STEMS = {"numbers": "numbers", "cross-section": "section", "route": "rou
 def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, payload: dict[str, Any],
                      topic: dict[str, Any], work_dir: Path, **make_all_kwargs: Any
                      ) -> tuple[list[Path], list[dict[str, Any]]]:
-    """FX-MOTION round 3: each graphic of the plan whose beat needs a faster build (graphic_timing.needed) drawn again
+    """FX-MOTION round 3: each graphic of the plan whose beat needs a faster build, or cuts a stepped-back item's return
+    to full in the middle (rc90: drawn at x1 for its beat), graphic_timing.needed, drawn again
     at that speed (make_all(retime=...): built_at, its own cache per speed) and put in the plan in its place. Returns
     (scenes, rows: {beat, clip, drawn, speed, settle_s}); a graphic whose faster draw fails keeps its clip (logged)."""
     from . import graphic_timing
@@ -16742,7 +17005,7 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
             continue
         refused: dict[str, str] = {}
         got = make_all(payload, topic, Path(work_dir), retime={name: (w["speed"], w["settle_s"])},
-                       retime_refused=refused, **make_all_kwargs)
+                       shown={name: w["shown_s"]}, retime_refused=refused, **make_all_kwargs)
         row = {"beat": w["index"] + 1, "clip": Path(w["clip"]).name, "speed": w["speed"], "settle_s": w["settle_s"],
                "drawn": got[0].name if got else None}
         if not got:
@@ -16769,6 +17032,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              retime: Mapping[str, tuple[float, float]] | None = None,
              retime_refused: dict[str, str] | None = None,
+             shown: Mapping[str, float] | None = None,
              only: Collection[str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
@@ -16781,6 +17045,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     (retime_for_beats); no design cards. Its draws add nothing to payload["layout_holds"] (FX-INTEG review F2: the
     shipped design's omissions are the x1 draw's, recorded once); a faster draw refused is named in
     `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships.
+    `shown` (rc90): with `retime`, the seconds each of those graphics is on screen for (built_at): a step-back's return
+    to full ends before that cut or stays behind it (restore_at).
     `only` (r4 fixes C): only those graphics, drawn again in place (graphic_<stem>.mp4) from the payload as it is now,
     no design cards; their earlier layout holds and omissions are replaced by this draw's (a scale graphic redrawn
     without a landmark the video check found misread: graphic_repair.exclude_misread_landmarks)."""
@@ -16845,7 +17111,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         from .typography import FONTS_DIR, bundled_font_files
         source_files = [Path(__file__), Path(__file__).with_name("typography.py"),
                         Path(__file__).with_name("brand.py"), Path(__file__).with_name("camera_motion.py"),
-                        Path(__file__).with_name("raster.py"),
+                        Path(__file__).with_name("raster.py"), Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]
         if photo and name in PHOTO_BUILDERS:  # timeline also draws the photo (2026-11-02)
             source_files.append(Path(photo))
@@ -16870,6 +17136,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         clock = (retime or {}).get(name)
         if clock is not None:   # FX-MOTION round 3: its own cache per speed
             inputs["built_at"] = [round(float(clock[0]), 4), round(float(clock[1]), 4)]
+            inputs["shown"] = round(float((shown or {}).get(name) or 0.0), 3)
         checkpoint = Checkpoints(work_dir / "stage_cache" / (name if clock is None else f"{name}.x{clock[0]:.2f}"))
         try:
             if checkpoint.reusable("graphic", inputs):
@@ -16878,7 +17145,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             from .photo_grade import using
             # set in the worker thread that draws this graphic: its photos' grade (QF-86) and its glyph events'
             # surface (QF-94), two independent thread-local values, each restored on exit
-            with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
+            with using(bias), surface(f"graphic {name}"), \
+                    built_at(*(clock or (1.0, 0.0)), shown=(shown or {}).get(name)):
                 result = job()
             # Maps incorporate external relief/geodata and require their own source
             # registry. Only these builders are entirely drawn by this module.

@@ -3533,7 +3533,11 @@ class PipelineCoordinator:
             return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
         from src.short_upload import is_missing
         if is_missing(self.db, run_id):   # rc90: you answered for the private copy YouTube does not show
-            return self._go_on_with_private_short(run_id, not_there=True)
+            self._private_shorts().not_there(run_id)
+            from src.short_upload import switched_on
+            if run.get("status") != "published" and not switched_on():
+                return "▶️ Noted: that copy is not there. The YouTube Short goes up with its Reel."
+            return self.post_youtube_short(run_id)   # private first, or in public with the switch off
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]),
                                                  Path(run["thumbnail_cover_path"]), Path(run["thumbnail_grid_path"]),
                                                  run["script_payload"])
@@ -3662,12 +3666,12 @@ class PipelineCoordinator:
         from src import short_upload
         return self._go_on_with_private_short(run_id) if short_upload.owns(self.db, run_id) else None
 
-    def _go_on_with_private_short(self, run_id: str, not_there: bool = False) -> str:
+    def _go_on_with_private_short(self, run_id: str) -> str:
         private = self._private_shorts()
-        out = {"state": "none"} if not_there else private.release(run_id)
+        out = private.release(run_id)
         self._after_release(run_id, out, say=False)
         if out["state"] == "none":
-            out = private.upload(run_id, not_there=not_there)
+            out = private.upload(run_id)
             self._after_release(run_id, out, say=False)
             self._say_refused_short(run_id)
             if out["state"] == "private":
@@ -3690,7 +3694,8 @@ class PipelineCoordinator:
         self._after_release(run_id, out, say=False)
         if out["state"] in ("missing", "busy"):
             return short_check_screen(self.db, run_id, {"status": "not_found" if out["state"] == "missing" else "busy",
-                                                        "asked": True, "complete": True, "private": True})
+                                                        "asked": True, "complete": True, "private": True,
+                                                        "public_next": not short_upload.switched_on()})
         text, rows = posting_episode(self.db, run_id)
         return f"▶️ YouTube shows it again.\n\n{text}", rows
 

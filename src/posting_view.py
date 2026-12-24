@@ -1867,7 +1867,7 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
               "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
               "📤 <b>Not there, post it</b>: "
               + ("another private copy is uploaded, and it goes public once the Reel has posted."
-                 if found.get("private") else
+                 if found.get("private") and not found.get("public_next") else
                  "Upload-Post retries it, or it is uploaded once more as a new upload. It goes up on YouTube at "
                  "once.")]
     hold = _short_hold(db, run_id) or (until and f"before {short_limit_time(until)} it fails again; tap 🔎 Check "

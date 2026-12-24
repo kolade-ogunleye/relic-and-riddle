@@ -1771,8 +1771,8 @@ def test_r2_a_copy_youtube_does_not_show_is_not_read(coord, db, service, off, vi
     assert _slot(coord)["status"] == "unknown"
     service.read = NOT_SHOWN
     for _ in range(answers):
-        assert "Nothing was uploaded" in coord.post_youtube_short(RUN)
-    assert len(service.uploads) == 1 and len(service.public()) == 1
+        assert "Check YouTube Short" in coord.post_youtube_short(RUN)
+    assert len(service.uploads) == 1 and len(service.public()) == 1 and _states(coord) == ["missing"]
     service.read = None                                                # shown again: it is the Short
     assert "posted" in coord.post_youtube_short(RUN) and len(service.uploads) == 1 and len(_published(db)) == 1
 
@@ -1884,3 +1884,135 @@ def test_the_early_notice_says_what_a_new_version_does(coord, service):
     _passes(coord, 1, start=NIGHT)
     text = next(t for t, _ in _needs(coord) if "public early" in t)
     assert "that version uploads its own Short" in text and "nothing more is uploaded" not in text
+
+
+# ======================================================================= the last small round of 24 Dec 2026 (T1-T4)
+def _answers(coord, db):
+    """The bot's own handler, for 🔎 Check YouTube Short and the answers on its screen."""
+    from src import control
+    return control.make_command_handler(db, lambda: None, lambda: "", run_actions={
+        "shfind": coord.check_youtube_short, "shnot": coord.repost_youtube_short,
+        "shlive": coord.youtube_short_live, "ytshort": coord.post_youtube_short})
+
+
+@pytest.mark.parametrize("read", ["not shown", "not readable"])
+def test_t1_switched_off_a_deleted_spare_stops_nothing(coord, db, service, off, read):
+    """Probe L: an old spare you deleted in Studio, as its page invites, kept the Short from ever going up."""
+    coord.upload_private_shorts(NIGHT)
+    coord.meta["title"] = "Another title"
+    _passes(coord, 1, start=NIGHT)
+    assert _states(coord) == ["set_aside", "private"]
+    off()
+    service.videos.pop("vid00000001")
+    service.read = UNREAD if read == "not readable" else None
+    out = _slot(coord)
+    assert (out["status"] == "published") is (read == "not shown")     # a copy that cannot be read may be public
+    assert len(service.public()) == len(service.uploads) - 2
+
+
+def test_t1_switched_off_a_ready_copy_not_shown_waits_for_your_not_there(coord, db, service, off, monkeypatch):
+    from src import control
+    monkeypatch.setattr(control, "_promotion_binding", lambda db_, run_id: {
+        "run": run_id, "decision": "approved", "revision": 1, "card": 1, "fingerprint": "f"})
+    coord.upload_private_shorts(NIGHT)
+    off()
+    service.videos.pop("vid00000001")
+    out = _slot(coord)
+    assert out["status"] == "unknown" and _states(coord) == ["missing"] and len(service.uploads) == 1
+    assert any("tap 🔎 Check YouTube Short" in t for t, _ in _needs(coord))
+    for _ in range(3):   # "not found" alone never leads to an upload
+        coord.post_youtube_short(RUN)
+        _passes(coord, 1, 24)
+    assert len(service.uploads) == 1
+    db.update_scheduled_post(db.list_scheduled_posts(("pending",), run_id=RUN)[0]["id"], "published")
+    _, page = posting_view.posting_episode(db, RUN)
+    assert any(b.get("callback_data", "").startswith("shfind:") for row in page for b in row)
+    handle = _answers(coord, db)
+    screen, buttons = handle("shfind", db.run_key(RUN))
+    assert "YouTube does not show its private copy" in screen and "It goes up on YouTube at once" in screen
+    answer = next(b["callback_data"] for row in buttons for b in row if b.get("callback_data", "").startswith("shnot:"))
+    said = handle("shnot", answer.partition(":")[2])[0]
+    assert "YouTube Short posted" in said and len(service.uploads) == 2 and len(service.public()) == 1
+    assert dict(service.uploads[1])["request_id"] == f"{RUN}:youtube-short"      # the public flow's own upload
+    assert "Nothing was sent" in handle("shnot", answer.partition(":")[2])[0] and len(service.uploads) == 2
+
+
+def test_t1_a_copy_shown_again_after_your_not_there_is_the_short(coord, db, service, off):
+    """You answered "Not there"; by the upload YouTube shows it, public after all."""
+    coord.upload_private_shorts(NIGHT)
+    off()
+    kept = service.videos.pop("vid00000001")
+    _slot(coord)
+    assert kept == "private" and _states(coord) == ["missing"]
+    service.videos["vid00000001"] = "public"
+    coord.repost_youtube_short(RUN)
+    assert len(service.uploads) == 1 and len(service.public()) == 1 and len(_published(db)) == 1
+
+
+def test_t1_not_there_before_the_reel_uploads_nothing_in_public(coord, db, service, off):
+    coord.upload_private_shorts(NIGHT)
+    with db._conn() as conn:
+        conn.execute("UPDATE short_uploads SET state = 'missing'")
+    service.videos.clear()
+    off()
+    assert "goes up with its Reel" in coord.repost_youtube_short(RUN) and len(service.uploads) == 1
+    assert _slot(coord)["status"] == "published" and len(service.public()) == 1
+
+
+def test_t2_a_public_upload_this_process_is_making_is_never_lost(coord, db, service):
+    """Probe N: it streams for over 3 hours; the pass asked, was told "no such upload" and released the private copy."""
+    coord.upload_private_shorts(NIGHT)
+    db.update_run(RUN, "published")
+    short_upload.owe(db, RUN, _now() - timedelta(hours=9), "public")
+
+    def slow(fields):
+        _passes(coord, 1, 2.9, 3.1, 9)
+        service.take(fields)
+        return 200, {"success": True, "request_id": dict(fields)["request_id"]}
+    service.upload = slow
+    assert "posted" in coord.post_youtube_short(RUN)
+    assert len(service.public()) == 1 and service.edits == [] and not publisher.SENDING_HERE
+
+
+ODD_BODIES = {"a list": [], "null": None, "text": "ok", "results as text": {"success": True, "results": "x"},
+              "results as a list of text": {"success": True, "results": ["x"]}}
+
+
+@pytest.mark.parametrize("cards", [True, False])
+@pytest.mark.parametrize("body", list(ODD_BODIES.values()), ids=list(ODD_BODIES))
+def test_t3_an_answer_that_is_not_the_documented_record_is_an_unknown_short(
+        coord, db, service, monkeypatch, off, body, cards):
+    """Switched off (as since rc89): it raised out of the slot after the Reel had posted, with no record of the Short,
+    a receipt never finished, and "Reel not posted yet" said of a Reel that was up."""
+    off()
+    steps = []
+    receipt = SimpleNamespace(update_platform=lambda *a, **k: steps.append((a, k)),
+                              finalize=lambda *a, **k: steps.append("final"))
+    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", cards)
+    coord.telegram_bot = SimpleNamespace(create_publish_receipt=lambda *a, **k: receipt, notify=lambda *a, **k: None)
+    service.upload = lambda fields: (200, body)
+    assert _slot(coord)["status"] == "unknown"
+    assert len(service.uploads) == 1 and db.get_run(RUN)["status"] == "published"
+    rows = [(r["status"], r["said"]["request_id"]) for r in coord.publisher.short_rows(RUN)]
+    assert rows == [("unknown", f"{RUN}:youtube-short")] and not publisher.SENDING_HERE
+    if cards:
+        assert steps[0][0][:2] == ("youtube", "unknown") and steps[-1] == "final"
+    else:
+        assert "YouTube Short unconfirmed" in _needs(coord)[0][0]
+    service.take(service.uploads[0])                                   # it had gone up: the re-check settles it
+    assert coord.recheck_shorts() == {RUN: "published"} and len(service.uploads) == 1
+
+
+@pytest.mark.parametrize("copy", ["private", "refused", "set_aside", "held", "unconfirmed"])
+def test_t4_upload_post_is_asked_about_a_lost_upload_every_ten_minutes_at_most(coord, db, service, monkeypatch, copy):
+    """Probe M: every minute, for as long as it did not answer."""
+    coord.upload_private_shorts(NIGHT)
+    with db._conn() as conn:
+        conn.execute("UPDATE short_uploads SET state = ?", (copy,))
+    db.update_run(RUN, "published")
+    short_upload.owe(db, RUN, SLOT, "public")
+    asked = []
+    monkeypatch.setattr(UploadPostPublisher, "status_answer", lambda self, rid, *a, **k: asked.append(rid))
+    for minute in range(240, 300):
+        coord.release_private_shorts(SLOT + timedelta(minutes=minute))
+    assert asked and 5 <= asked.count(f"{RUN}:youtube-short") <= 6 and service.edits == []

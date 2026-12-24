@@ -807,12 +807,15 @@ class PipelineDatabase:
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
 
-    def claim_publication(self, run_id: str, booking: int | None = None) -> bool:
+    def claim_publication(self, run_id: str, booking: int | None = None,
+                          settings: dict[str, str] | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
         sent back for regeneration) can never be claimed, whatever code path asks.
         `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
         transaction (QF-69): a cancel and a claim are serialized, so either the cancel wins (nothing is uploaded) or
-        the claim does (the run is publishing and the cancel is refused)."""
+        the claim does (the run is publishing and the cancel is refused).
+        `settings`: written with the claim, in the same transaction (short_upload.claim_mark: whose Short this Reel's
+        is, known before its upload begins)."""
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
@@ -829,6 +832,9 @@ class PipelineDatabase:
                 "UPDATE runs SET status = 'publishing', updated_at = ? WHERE run_id = ? "
                 "AND status IN ('approved', 'pending_approval', 'scheduled', 'failed', "
                 "'simulated', 'timeout')", (_now(), run_id))
+            if result.rowcount == 1:
+                conn.executemany("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                 [(key, value, _now()) for key, value in (settings or {}).items()])
             return result.rowcount == 1
 
     UPLOAD_ANSWER_CHANNEL = "manual-confirmation"   # the receipt of your It posted / It didn't post answer

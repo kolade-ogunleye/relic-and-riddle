@@ -113,6 +113,32 @@ production voices with ElevenLabs itself. Rules:
   (it has no proxy record yet). This runs in the background while the bot stays
   usable; a failure says so, with Resend for review.
 
+- **YouTube Shorts, private first (rc90; `SHORTS_PRIVATE_FIRST`, off by default).** YouTube limits how many videos
+  Upload-Post's customers upload together each day. The limit resets at midnight Pacific Time (08:00 UTC in winter,
+  07:00 UTC in summer) and is used up during the day, so a Short uploaded at its Reel's slot was refused. With the
+  switch on, the Short of each Reel booked within 48 hours is uploaded as a private video from 15 minutes after the
+  reset (for four hours), and that same video is made public once its Reel has posted (`src/short_upload.py`).
+  - Turning it on is the operator's decision: set `SHORTS_PRIVATE_FIRST=true` in that environment's `.env` and
+    restart. Watch the first Short: Posting says "private on YouTube" before its slot; after it, check on YouTube
+    that it is public with its captions, and in YouTube Studio that its AI label ("Altered content") says Yes.
+  - Nothing public is ever sent twice: every upload is private, only one copy of an episode can be made public, and
+    only a read of our own channel says that it is. A spare private copy is named on the episode's Posting page;
+    delete it in YouTube Studio if you like. The bot deletes no video.
+  - Whose Short a Reel's is, is written when its slot is claimed. A Reel that posted with the switch off keeps the
+    public way for its Short after the switch is turned on.
+  - When YouTube does not show the private copy, nothing more is uploaded until you answered 🔎 Check YouTube Short.
+  - A private upload that was refused is repeated by itself in the next window. A refusal that is not the daily limit
+    is said at once with its reason, and after the same one three times nothing more is tried until something
+    changes (the episode, another Short that went up, or Post Short now). The rule of 2026-12-19 (a public
+    Short is never re-sent on Upload-Post's word) still holds for every public upload and every earlier record.
+  - Turned off again, or rolled back to an earlier release: Shorts go up in public at the slot as before, and private
+    copies stay private. One already being made public is finished while this release runs. **Before a rollback**, let
+    any Short that says "not public yet" or "YouTube has not confirmed it yet" finish, or look in YouTube Studio: an
+    earlier release does not know that copy, and its Post Short now would upload another. Back on this release, a copy
+    stops for good when an earlier release posted its own; if both are public you are told.
+  - `scripts/release_gate.py` counts a Short being uploaded or made public as busy (at most 6 hours), so an install,
+    and the automatic rollback of one that fails, does not start in the middle of it.
+
 ## Recovery and rollback
 
 Before promotion, preserve the prior app artifact and take a verified backup.

@@ -3620,7 +3620,7 @@ class PipelineCoordinator:
         from src import short_upload
         try:
             if not short_upload.owns(self.db, run_id):
-                return None if dry_run else self._private_shorts().before_public(run_id)
+                return None if dry_run else self._private_shorts().before_public(run_id, at_slot=True)
             if dry_run:
                 self._private_shorts().simulate(envelope)
                 return None
@@ -3763,6 +3763,8 @@ class PipelineCoordinator:
                   "recorded as posted and nothing more is uploaded. Check in YouTube Studio."),
         "older": ("Earlier YouTube Short is public", "YouTube shows an earlier copy of this Short as public. It is "
                   "recorded as the Short and no other is made public. Check in YouTube Studio that you want it."),
+        "second": ("Look for a second YouTube Short", "This Short is public. Upload-Post also knows another public "
+                   "upload of it, and its outcome is not known. If YouTube Studio shows two, delete one."),
         "two": ("Two public YouTube Shorts", "YouTube shows two public copies of this Short. Delete one in YouTube "
                 "Studio; its Posting page names the second."),
         "ai": ("Check the Short's AI label", "The Short is public, but YouTube did not confirm its AI label. In "
@@ -3779,7 +3781,7 @@ class PipelineCoordinator:
             return
         _notice(self, f"⚠️ <b>{head}</b>\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                       f"{html.escape(said)} The Reel is unaffected.", section="needs", run=run_id,
-                key=f"short-{what}:{run_id}" if what in ("ai", "early", "older", "two") else f"short:{run_id}",
+                key=f"short{'-' + what if what in ('ai', 'early', 'older', 'second', 'two') else ''}:{run_id}",
                 replace=True, actions=self._short_actions(run_id))
 
     def _short_actions(self, run_id: str) -> list[dict[str, str]]:

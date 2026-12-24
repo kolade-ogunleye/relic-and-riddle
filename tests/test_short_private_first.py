@@ -1494,6 +1494,9 @@ def test_n2_a_public_upload_cut_off_while_the_switch_was_off_is_found_when_it_is
     monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", True)
     _passes(coord, *range(0, 40, 4), start=SLOT + timedelta(days=1))
     assert len(service.public()) == 1 and service.edits == []
+    uploads = len(service.uploads)
+    assert "use 🔎 Check YouTube Short" in coord.post_youtube_short(RUN)
+    assert len(service.uploads) == uploads and [r["status"] for r in coord.publisher.short_rows(RUN)] == ["unknown"]
 
 
 @pytest.mark.parametrize("applied", [True, False])
@@ -1508,6 +1511,7 @@ def test_n2_a_copy_being_made_public_stops_for_a_public_upload_nobody_recorded(c
     before, edits = service.public(), len(service.edits)
     _passes(coord, 1, 2, 24, 48)
     assert service.public() == before and len(service.edits) == edits  # nothing here made one more
+    assert bool([t for t, _ in _needs(coord) if "Look for a second" in t]) is applied
 
 
 @pytest.mark.parametrize("known_by", ["its status", "its history only"])
@@ -1539,6 +1543,7 @@ def test_n2_no_answer_about_a_public_upload_changes_nothing_and_is_said(coord, d
         conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = ?", (_now().isoformat(), RUN))
     _passes(coord, 0, 1, 2)
     assert service.edits == [] and _needs(coord) == []
+    assert "held: Upload-Post could not be asked about earlier uploads" in posting_view.posting_episode(db, RUN)[0]
     _passes(coord, *range(3, 170, 7))
     assert service.edits == [] and len(_needs(coord)) == 1 and "not public yet" in _needs(coord)[0][0]
 
@@ -1555,6 +1560,7 @@ def test_n3_our_public_copy_is_the_short_beside_a_record_that_is_not_published(c
     _passes(coord, 1, 2, 24)
     assert _states(coord) == ["public"] and len(_published(db)) == 1 and len(service.public()) == 1
     assert not [t for t, _ in _needs(coord) if "Two public" in t] and short_upload.spare_lines(db, RUN) == []
+    assert bool([t for t, _ in _needs(coord) if "Look for a second" in t]) is (other == "unknown")
 
 
 # ------------------------------------------------------------- not public, and nothing said it (N4)

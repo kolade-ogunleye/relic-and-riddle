@@ -853,14 +853,12 @@ class PrivateShorts:
             asked = self._public_upload(up, run_id)
             if asked is None:   # not known, so nothing is changed; asked again
                 _move(self.db, row, {"private": "checked", "uploaded": "unread"}.get(row["state"], "wait"),
-                      next_at=(now + READ_AGAIN).timestamp())
+                      next_at=(now + READ_AGAIN).timestamp(),
+                      why="Upload-Post could not be asked about earlier uploads")
                 return {"state": row["state"] if chosen else "none"}
             owe(self.db, run_id, _mark(self.db, run_id)[1] or now, "public" if asked else "private")
             if asked:   # one was sent and never recorded: it is settled as any of unknown outcome is
-                self.db.record_publication((self.db.get_run(run_id) or {}).get("topic_id"), run_id, SHORT_CHANNEL,
-                                           "unknown", {
-                    "error": "Upload-Post knows a public upload of it that was never recorded",
-                    "request_id": short_request_id(run_id), "caption": row["detail"].get("caption")})
+                self._record_unknown(run_id, row)
                 records = _public_records(self.db, run_id)
         seen = YouTubeVideos(up).read([r["video_id"] for r in rows if r["video_id"]])
         now_seen = seen.get(row["video_id"])
@@ -904,18 +902,27 @@ class PrivateShorts:
         past = up.upload_history(key)
         return None if past is None else bool(past["history"] or past["in_progress"])
 
+    def _record_unknown(self, run_id: str, row: dict[str, Any]) -> None:
+        """A public upload Upload-Post knows and nobody recorded, as any Short of unknown outcome (🔎 Check YouTube
+        Short and the public flow's re-check settle it). `row`: a private copy of the same Short."""
+        self.db.record_publication((self.db.get_run(run_id) or {}).get("topic_id"), run_id, SHORT_CHANNEL, "unknown", {
+            "error": "Upload-Post knows a public upload of it that was never recorded",
+            "request_id": short_request_id(run_id), "caption": row["detail"].get("caption")})
+
     def _beside_a_record(self, row: dict[str, Any], records: list[dict[str, Any]], seen: str | None,
                          now: datetime) -> dict[str, Any]:
         """A copy of a run that has a "youtube-shorts" record: its own (the program stopped before the copy was
         marked), or another upload's (an earlier release's after a rollback, or one never recorded). It is never
-        changed again. Public itself, it is the Short unless the other is recorded as published: then there are two."""
+        changed again. Public itself, it is the Short unless the other is recorded as published: then there are two;
+        beside one of unknown outcome you are asked to look for a second."""
         if any(f'"{row["request_id"]}"' in str(p.get("response_payload_json") or "") for p in records):
             _move(self.db, row, "shown_public", next_at=0,
                   comment_state="due" if row["detail"].get("comment") else "none")
             return {"state": "none"}
         other = any(p.get("status") == "published" for p in records)
         if seen in VISIBLE and not other:
-            return self._found_public(row, now)
+            found, unknown = self._found_public(row, now), records[-1].get("status") == "unknown"
+            return {**found, "tell": [*found["tell"], *(["second"] if unknown else [])]}
         if seen is None:   # it may be public: looked at again
             _move(self.db, row, {"private": "checked", "uploaded": "unread"}.get(row["state"], "wait"),
                   next_at=(now + READ_AGAIN).timestamp())
@@ -923,11 +930,12 @@ class PrivateShorts:
         _move(self.db, row, "spare", why="another upload is the Short", seen=seen)
         return {"state": "none", "tell": [] if other and seen not in VISIBLE else ["two" if other else "unsettled"]}
 
-    def before_public(self, run_id: str) -> dict[str, Any] | None:
+    def before_public(self, run_id: str, at_slot: bool = False) -> dict[str, Any] | None:
         """Asked before a run's Short is uploaded in public (its slot with the switch off, Post Short now): None when it
         may be, else what stands instead, as publish_short answers. A run with copies never gets a second Short: not
         beside a "youtube-shorts" record of any outcome, not beside a copy that is public, and not while a copy cannot
-        be read."""
+        be read. Not `at_slot` (whose claim is moments old), nor beside a public upload Upload-Post knows and nobody
+        recorded: its request id gives the same upload back for 24 hours only."""
         if not copies(self.db, run_id):
             return None
         with self.publisher.short_action(run_id) as mine:
@@ -947,6 +955,13 @@ class PrivateShorts:
             if not mine or public or any(r["video_id"] not in seen for r in known):
                 return {"status": "unknown", "error": "its private copy could not be read on YouTube, so nothing was "
                                                       "uploaded; try ▶️ Post Short now later"}
+            asked = False if at_slot or up is None else self._public_upload(up, run_id)
+            if asked is not False:
+                if asked:
+                    self._record_unknown(run_id, rows[-1])
+                return {"status": "unknown", "error": "Upload-Post knows an earlier upload of it: use 🔎 Check YouTube "
+                                                      "Short" if asked else "Upload-Post could not be asked about "
+                                                      "earlier uploads of it; try again later"}
             owe(self.db, run_id, _mark(self.db, run_id)[1], "public")   # before it is sent, so a stop leaves it said
             return None
 

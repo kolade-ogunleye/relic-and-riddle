@@ -2166,6 +2166,32 @@ def held_plate_reach(px: float, width: int) -> float:
     return max(float(tok("plate.label_pad")) * float(px), 1.5 * ground_reach(width))
 
 
+def painted_reach(px: float, width: int) -> float:
+    """How far a map label set at `px` may paint past its ink at any step of its treatment: its known ground
+    (GroundCalm: its reach, its feather, a px for the rounding) or its held plate, whichever is wider. Two labels
+    stacked by hand stand this far apart each, whatever either is drawn on (rc90: "APPROX. LOCATION" stood 16 px under
+    the site's name and its field, 25 px, painted out the foot of the name's letters)."""
+    return max(ground_reach(width) + LABEL_GROUND_FEATHER + 1.0, held_plate_reach(px, width) + 1.0)
+
+
+def area_label_rows(label: str, anchor: tuple[float, float], width: int, height: int, k: float, f_ap: FreeTypeFont,
+                    ) -> tuple[list[tuple[str, tuple[float, float], str]], FreeTypeFont, tuple[float, float], Box]:
+    """(the name's rows, their font, the qualifier's place, the ink box of both) of a region's point: "APPROX. LOCATION"
+    over the area's disc and the name over that, each clear of what the other and the qualifier paint
+    (painted_reach), so neither covers the other's letters nor the disc's rim."""
+    lines, font = marker_label_lines(label, width, height)
+    air = painted_reach(f_ap.size, width)
+    ap_base = math.floor(anchor[1] - AREA_DISC_R * k - air)          # its ink has no descender
+    ap_box = ink_box((width // 2, ap_base), AREA_QUALIFIER, f_ap, "ms", AREA_QUALIFIER_TRACK) or (
+        anchor[0] - 1, ap_base - cap_height(f_ap), anchor[0] + 1, ap_base)
+    foot = math.floor(ap_box[1] - air - painted_reach(font.size, width))
+    rows = _label_rows(lines, font, anchor[0], foot, "ms")
+    lb = _rows_box(rows, font) or (anchor[0] - 1, foot - 1, anchor[0] + 1, foot)
+    up = math.ceil(lb[3] - foot)                                       # the last row's ink ends at the foot
+    rows = [(t, (x, y - up), a) for t, (x, y), a in rows]
+    return rows, font, (width // 2, ap_base), _union([(lb[0], lb[1] - up, lb[2], lb[3] - up), ap_box])
+
+
 def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: int) -> list[Box]:
     """Freeze cycle 8 (maps16; c7 re-review, "the plate measure at about 24 px": the ring reached past the held
     plate's 0.35 em pad under 28.6 px and read the ground beyond it): boxes a map label's held plate must also hold
@@ -2366,6 +2392,8 @@ DOT_POP_S = 0.3
 DOT_RIPPLE = (24.0, 72.0, 0.6)
 # the site name's size and face: the place-label role (place_steps, place_font; Anton 64 / 72 down to 44 before)
 MARKER_LABEL_MEASURE, MARKER_LABEL_MEASURE_WIDE = 640, 760
+AREA_QUALIFIER, AREA_QUALIFIER_TRACK = "APPROX. LOCATION", 4   # a region's point says so, between its name and
+AREA_DISC_R = 70               # px at k = 1: the disc that stands for the region
 MARKER_LABEL_ROWS = 2
 MARKER_LABEL_GAP = 16          # px: label to the pin's head, to a dot's edge
 MARKER_LABEL_TOP_AIR = 40      # px: a pin label this near the box top flips under the pin
@@ -6762,13 +6790,12 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # and under its 36 px floor; 9:16 keeps its 30 px token)
     f_ap = get_font(brand.TEXT_FONT, map_floored(30 * k, width, height), weight=700, role='map_label')
     if area:
-        lines, f_area = marker_label_lines(label, width, height)
-        step = round(cap_height(f_area) * 1.22)
-        base_last = anchor[1] - 70 * k - 16 * k - cap_height(f_ap) - 16 * k
-        rows = _label_rows(lines, f_area, anchor[0], base_last - step * (len(lines) - 1), "ms")
-        lb = _rows_box(rows, f_area) or (anchor[0] - 1, base_last - 1, anchor[0] + 1, base_last)
+        # rc90: the label's box is both rows' (the other names kept clear of the site's name alone, and the qualifier is
+        # the wider of the two)
+        rows, f_area, ap_xy, lb = area_label_rows(label, anchor, width, height, k, f_ap)
+        r_ar = AREA_DISC_R * k
         lay = MarkerLayout("area", anchor, tuple(rows), f_area.size, lb, "above", None,
-                           (anchor[0] - 70 * k, anchor[1] - 70 * k, anchor[0] + 70 * k, anchor[1] + 70 * k))
+                           (anchor[0] - r_ar, anchor[1] - r_ar, anchor[0] + r_ar, anchor[1] + r_ar))
     else:
         # round 10: on an island close-up the pin's label keeps off the island's fill where it can; round 13
         # (coordinator directive 2): on any close-up, off the site's own island or small country (its part of the
@@ -6796,6 +6823,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     else:
         column = (lb[0] - reach, lb[1], anchor[0], lb[3])
     words: list[tuple[float, float, float, float]] = [lb, lay.marker_box]
+    # a region's disc is drawn over the home's name: the name keeps off all of it (the column above ends at the disc's
+    # middle, and a name under its rim lost part of a letter)
+    home_keep = [column, *([_grow(lay.marker_box, MARKER_LABEL_GAP * k)] if area else [])]
     # FX-MAPS2 (F08: LEBANON 18 px from the Damascus 9:16 site plate): a neighbour's name keeps MARKER_LABEL_CLEAR from
     # the site's name as drawn, its held plate's whole reach past the ink (held_plate_reach)
     site_plate = _grow(lb, held_plate_reach(lay.font_px, width))
@@ -6842,7 +6872,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             for form in forms:
                 tries = 0
                 while spot is None and tries <= NAME_RETRIES:
-                    got_ = country_spot(form, rings, home_site, land_f, anchor, lb, [column, *refused], words[:2],
+                    got_ = country_spot(form, rings, home_site, land_f, anchor, lb, [*home_keep, *refused], words[:2],
                                         width, height, skip_inside=outside, ids=ids, inside_only=not outside,
                                         two_rows=two_rows, site_disc=disc)
                     if got_ is None:
@@ -7083,7 +7113,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if got is not None:
             waters.append((w_, got[1]))
     if cname is not None and spot is not None:
-        cname = country_name(rest, c_text, spot, rings, home_site, land_f, anchor, lb, [column], words[:2], width, height,
+        cname = country_name(rest, c_text, spot, rings, home_site, land_f, anchor, lb, home_keep, words[:2], width, height,
                              ids, site_disc=disc)
         if cname is not None and offground:
             cname = dataclasses.replace(cname, offground=True, fill=offground_fill())
@@ -7309,30 +7339,29 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                  "graphics box holds its name.", len(names) + len(shown_rest) + len(near_names))
     label_plates = label_plates_for(rest, lay)
     if area:   # the region's point: say so, in the system-label pattern ("APPROX. DEPTHS")
-        under = max(pl.box[3] for _, pl in label_plates)
-        ap_xy = (width // 2, under + 16 * k + cap_height(f_ap))
         # freeze cycle 7 (M1): planned on the ground it is drawn on at rest, the area's gold disc with it (it was
         # planned on the bare map and drawn over the disc: 3.4:1 delivered)
         ap_ground = rest.copy()
-        r_ar = 70 * k
         ImageDraw.Draw(ap_ground, "RGBA").ellipse([anchor[0] - r_ar, anchor[1] - r_ar, anchor[0] + r_ar,
                                                    anchor[1] + r_ar], fill=(*brand.GOLD, 46),
                                                   outline=(*brand.GOLD, 230), width=4)
         if label_boost("approx") <= 1.0:
             label_plates.append(("approx", on_known_ground(ap_ground, lambda g: plan_text(   # cycle 8: known ground
-                g, ap_xy, "APPROX. LOCATION", f_ap, brand.STONE_LT, "ms", track=4, halo_px=21), brand.STONE_LT)))
+                g, ap_xy, AREA_QUALIFIER, f_ap, brand.STONE_LT, "ms", track=AREA_QUALIFIER_TRACK, halo_px=21),
+                brand.STONE_LT)))
         else:
             # freeze cycle 7 (M1): under the gate on its delivered frame: the overlay-label rule's steps (a halo up to
             # the cap, INK type, the held INK plate), planned to its boost. The qualifier is part of the site's own
             # label (without it an area reads as an exact place), so where no step carries it the map is declined
             from .brand_system import tok
             from .typography import plan_label
-            ap_extra = plate_ring_extra([(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], ap_ground.width)   # cycle 8
-            got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
+            ap_row = [(ap_xy, AREA_QUALIFIER, f_ap, "ms", AREA_QUALIFIER_TRACK)]
+            ap_extra = plate_ring_extra(ap_row, ap_ground.width)   # cycle 8
+            got, rec_ap = plan_label(ap_ground, ap_row, (brand.STONE_LT,),
                                      target=boosted_target("approx", brand.PLACE_TARGET), halo_px=tok("place.halo_px"),
                                      halo_max=tok("place.halo_max"), extra=ap_extra)
             if not rec_ap.get("shown") or not got:   # the held plate at the gate itself (c7 ruling B3)
-                got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
+                got, rec_ap = plan_label(ap_ground, ap_row, (brand.STONE_LT,),
                                          target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
                                          halo_max=tok("place.halo_max"), only=("plate", 0), extra=ap_extra)
             if not rec_ap.get("shown") or not got:
@@ -7507,7 +7536,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             elif area:      # the region as a soft area: a gold-edged disc that settles to its size
                 a_ar = _ease((t - t_pin) / 0.35)
                 if a_ar > 0:
-                    r = 70 * k * (1 + 0.08 * math.sin(math.pi * min(1.0, (t - t_pin) / 0.35)))
+                    r = AREA_DISC_R * k * (1 + 0.08 * math.sin(math.pi * min(1.0, (t - t_pin) / 0.35)))
                     (d if a_ar >= 1 else _smooth(d)).ellipse(
                         [anchor[0] - r, anchor[1] - r, anchor[0] + r, anchor[1] + r],
                         fill=(*brand.GOLD, int(46 * a_ar)), outline=(*brand.GOLD, int(230 * a_ar)), width=4)

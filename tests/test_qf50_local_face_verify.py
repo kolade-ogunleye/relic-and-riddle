@@ -1,7 +1,6 @@
 """QF-50: face verification runs on this machine by default (no photo or face crop goes to a cloud model),
-archival (monochrome) photos are still blurred, docs/privacy.md maps every personal-data store in four
-tables, and the audience_* tables have a prune rule. The local verdict is YuNet's score, the face's size
-in the photo and a printed-letter check; skin tone no longer decides (it dropped real faces in shade)."""
+docs/privacy.md maps every personal-data store in four tables, and the audience_* tables have a prune rule.
+What is blurred is tested in tests/test_rc90_faces.py."""
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,14 +16,14 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
-def _second_look_finds_it(monkeypatch):
-    # The second look (privacy._found_again, rc85) runs the real YuNet model, which is not in the repository: these
-    # cases stand in a stub YuNet for the first pass, so the second one finds what it proposed. The second look is
-    # covered by tests/test_rc85_face_found_again.py.
-    monkeypatch.setattr(privacy, "_found_again", lambda img, box: 1.0)
-    # So do the closer look and the further passes (rc89: tests/test_rc89_faces_in_crowds.py).
-    monkeypatch.setattr(privacy, "_likeness", lambda img, boxes: [1.0] * len(boxes))
-    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
+def _one_look(monkeypatch):
+    # The YuNet model is not in the repository: a stand-in proposes its boxes in the look at full size, and each it is
+    # sure of is a face. What tells a face from a carving is tested in tests/test_rc90_faces.py.
+    monkeypatch.setattr(privacy, "LOOKS", (1.0,))
+    monkeypatch.setattr(privacy, "_living_faces",
+                        lambda view, found: [box for box, score in found if score >= privacy.SURE_SCORE])
+
+
 STORES = ("audit_log", "audience_", "cache/privacy", "assets/")
 FACE = (160, 145, 80, 110)
 
@@ -90,18 +89,6 @@ def _typed_page():
     return cv2.GaussianBlur(page, (0, 0), 1.0)
 
 
-def _relief(size=1200):
-    """Carved stone: a weathered grey-brown texture with shaded hollows, deterministic."""
-    rng = np.random.default_rng(11)
-    noise = cv2.GaussianBlur(rng.normal(0, 1, (size, size)).astype(np.float32), (0, 0), 6)
-    stone = 120 + 25 * noise / noise.std()
-    for _ in range(12):
-        cx, cy = int(rng.integers(100, size - 100)), int(rng.integers(100, size - 100))
-        cv2.ellipse(stone, (cx, cy), (60, 80), 0, 0, 360, 80.0, -1)
-    stone = np.clip(cv2.GaussianBlur(stone, (0, 0), 3), 0, 255)
-    return np.dstack([stone * 0.85, stone * 0.95, stone]).astype(np.uint8)
-
-
 def test_face_verification_is_local_by_default():
     assert config.FACE_VERIFY_CLOUD is False
     assert privacy.cloud_verify() is False
@@ -124,22 +111,6 @@ def test_the_cloud_is_used_only_when_switched_on(monkeypatch):
     assert calls[0][2]["headers"]["x-goog-api-key"] == "AIza-configured-for-the-test"  # the billed key
 
 
-def test_archival_monochrome_faces_are_still_blurred_locally(monkeypatch):
-    _calls_out(monkeypatch)
-    monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _FakeYuNet(FACE))
-    assert privacy.detect_human_faces(_photo(colour=False)) == [FACE]
-    portrait = _photo(colour=False, bg=(215, 215, 215), skin=(165, 170, 180), hair=(30, 30, 30))
-    assert privacy.detect_human_faces(portrait) == [FACE]  # a studio portrait on a light ground is not a letter
-
-
-def test_a_face_in_shade_is_blurred_whatever_its_skin_tone(monkeypatch):
-    # Dev Kailasa and Aswan photos: the skin-tone share dropped visitors in shade, faces with low chroma.
-    _calls_out(monkeypatch)
-    monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _FakeYuNet(FACE))
-    for skin in ((50, 58, 72), (62, 70, 84), (90, 110, 150)):
-        assert privacy.detect_human_faces(_photo(skin=skin, hair=(20, 20, 25))) == [FACE], skin
-
-
 def test_typed_letters_are_not_blurred(monkeypatch):
     # Dev Dyatlov case-file pages: YuNet boxes on "o" and "e" with face-like landmarks and scores to 0.85.
     _calls_out(monkeypatch)
@@ -148,22 +119,6 @@ def test_typed_letters_are_not_blurred(monkeypatch):
     assert privacy.detect_human_faces(_typed_page()) == []
     assert all(privacy._printed_letter(_typed_page(), b) for b in letters)
     assert not privacy._printed_letter(_photo(colour=False), FACE)
-
-
-def test_unsure_boxes_on_carved_stone_are_not_blurred(monkeypatch):
-    # Dev reliefs, maps and satellite views: large boxes at YuNet's threshold, specks too small to be a face.
-    _calls_out(monkeypatch)
-    stone = _relief()
-    for box, score in (((300, 300, 260, 300), 0.62), ((600, 600, 80, 95), 0.52)):
-        monkeypatch.setattr(privacy, "_get_yunet", lambda w, h, b=box, s=score: _FakeYuNet(b, score=s))
-        assert privacy.detect_human_faces(stone) == [], (box, score)
-    # A speck under 0.3 % of the shorter side: at most 9 px in any frame, not an identifiable face.
-    monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _FakeYuNet((900, 200, 8, 8), score=0.95))
-    assert privacy.detect_human_faces(_relief(3000)) == []
-    # A confident, face-sized box on the same stone is still blurred: the local check cannot tell a carved face
-    # from a living one, and keeps it (docs/privacy.md).
-    monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _FakeYuNet((600, 600, 80, 95), score=0.88))
-    assert privacy.detect_human_faces(stone) == [(600, 600, 80, 95)]
 
 
 def test_the_cascade_stands_in_only_for_a_yunet_that_cannot_run(monkeypatch):

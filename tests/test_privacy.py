@@ -46,7 +46,7 @@ def test_blur_faces_on_image():
 
 
 def test_blur_human_faces_disabled(monkeypatch, tmp_path):
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", False)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", False)
     test_img = tmp_path / "test.jpg"
     cv2.imwrite(str(test_img), np.zeros((100, 100, 3), dtype=np.uint8))
     

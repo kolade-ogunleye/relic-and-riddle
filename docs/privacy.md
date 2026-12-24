@@ -19,37 +19,61 @@ and are not deleted automatically (`PipelineDatabase.prune_history` leaves appro
 
 ## Faces in photos
 
-Photos from Wikimedia Commons and museum collections can show living visitors. Before any render, every
-photo that is not artwork (`privacy.is_artwork`) goes through `src/privacy.py`, and so does the photo of a Facebook
-photo card (`src/fb_photo_card.py`). A dated photograph whose record only mentions an artwork ("a man with some
-manuscripts") is not artwork and is checked:
+Photos from Wikimedia Commons and museum collections can show living visitors. Before any render `src/privacy.py`
+looks for the faces of living people **a viewer could recognise in the delivered picture**, and blurs those. The same
+check runs on a Facebook photo card's photo (`src/fb_photo_card.py`), on a punch-in cut from a photo
+(`src/picture_coverage.py`) and on the two photos of a then-and-now graphic (`src/then_now.py`). Moving film and AI
+clips are not checked.
 
-- **Default, `FACE_VERIFY_CLOUD=false`:** everything runs on this machine. A photo that is not bright is also looked
-  at with its brightest parts brought to white (YuNet's score falls with the light). YuNet (OpenCV) proposes faces, face geometry trims each
-  box to a head, and a box is blurred when YuNet's score is at least 0.55, the face is at least 0.3 % of the
-  photo's shorter side (smaller, it is at most 9 px across in any frame: not identifiable), a box over a tenth of
-  the shorter side scores at least 0.70, it is not a printed letter on a light page, a box 64 px wide or more is
-  found again when it is looked at once more at two sizes, each also mirrored (foliage and other textures are
-  not), and its likeness is at least 0.25 (a wide box found again at 0.50 or more needs none). The likeness (`privacy._likeness`) is YuNet's mean score over eight
-  small close-ups of the box plus how far the box's colour is from its surroundings'. That first pass keeps the
-  50 surest boxes before it merges those on one face, so the photo is looked at again: at half size, 640 px
-  long, with the light evened, and at twice the size around the sure faces. A box found there is blurred when its likeness is at
-  least 0.90 (0.70 when YuNet scored it 0.80), or, beside such a sure face and alike in size, 0.55 (0.50 when
-  YuNet scored it 0.55). In a photo whose record names statues,
-  reliefs, coins or paintings (`privacy.looks_like_art`), a box of those further passes is kept only when its
-  colour, or that of the boxes around it, stands out from what surrounds them: rows of carved heads do not, visitors
-  do; in a monochrome photo colour cannot tell and every box is kept. Skin tone is not used, and a monochrome photo is judged like a colour one, so archival
-  photos are still blurred. The cascade detector stands in only when YuNet cannot run. What the check still misses
-  (measured in `docs/reviews/rc89-privacy-2026-12-23`): faces turned well away, hidden by a camera or a hat, or
-  too blurred to be told from the background; an operator who sees one in a review card rejects the picture. The
-  check cannot tell a carved, painted or stained-glass face from a living one: those are blurred too unless the
-  photo's source record marks it as artwork. The face check itself sends no photo or face crop off the machine
-  unless one of the next two settings is on. That holds for the face check only: other checks send photos to AI
-  models on every run, on Google's unpaid tier first (see "What leaves the machine besides the face check").
-- **`FACE_THOROUGH_CHECK` (on by default):** the further passes described above, for crowds and for small, dim and
-  very large faces. They add about 3 minutes to the first run that sees a topic's photos. `false` leaves the first
-  pass alone, which misses about half the faces of a crowd; a photo already checked thoroughly keeps that answer, and
-  one checked quickly is checked again once the setting is back on.
+**On or off.** The bot's switch is on Status, "Face blurring". `FACE_PRIVACY_ENABLED` in `.env` is the starting value:
+it decides until the switch is used once; from then on the switch decides, across restarts and releases
+(`src/face_blurring.py`; the `settings` row `face_blurring`). The screen says which of the two decides. A change counts
+from the next run, without a restart. A run takes its value when it starts and keeps it (`face_blurring_run:<run>`), so
+its video, Stories and carousel are alike, and a finished or booked video stays as it is. While it is off nothing is looked for,
+blurred or cached, and passers-by are shown as they are; a copy made while it was on is not used. When the
+setting cannot be read, faces are blurred. The review card says "Face
+blurring off", or how many faces are blurred in how many of the video's pictures.
+
+**What is left alone** (`privacy._left_alone`, read from the photo's own source record):
+
+- artwork (`privacy.is_artwork`). A dated photograph whose record only mentions an artwork ("a man with some
+  manuscripts") is not artwork;
+- an archival photo: its record's year is 75 years ago or earlier **and** it is in one tone (black and white, sepia); or
+  its record has no year, it is black and white and in the public domain, and neither its title nor a category names a
+  later year. Still checked: a colour photo whatever its year, every photo with a later year, and an undated one in
+  colour or under another licence.
+
+A record that names a statue, a relief or a mask exempts nothing: visitors stand before those.
+
+**What is blurred** in the others, on this machine by default (`FACE_VERIFY_CLOUD=false`). YuNet (OpenCV) proposes
+faces at four sizes. A face is blurred when all of these hold:
+
+- it is at least 20 px wide in the delivered picture (1080 x 1920, or 1920 x 1080 for the 16:9 video) at the deepest
+  zoom a video usually gives a photo (`RECOGNISABLE_PX`). The size is the "recognise" grade of IEC 62676-4 for video
+  surveillance, 125 px per metre, on a face about 0.16 m wide. YuNet's box is narrower than the face (0.85 of it or more
+  on three faces of four), so a box of 17 px is enough. A smaller face is not blurred;
+- it is found again in eight small close-ups (`_likeness`), or, when those doubt it (a profile, a mask, a veil), for sure
+  in a second look near a portrait's size (`_found_again`): a texture is not;
+- its colour is not that of what surrounds it, nor of what is under it: a carved or cast head has the colour of its
+  wall and of its own body, a person has clothes. Colours are compared at one brightness; no skin tone is looked for;
+- it holds more than one ink: a poster or a printed photo on a wall is left alone.
+
+Beside two such faces a weaker one is blurred too (half hidden, soft), if the second look finds something there. In a
+black-and-white photo the colour tests are not used. If YuNet or the closer looks cannot run, what was proposed is
+blurred for that run and nothing is cached.
+
+**The zoom it allows for.** The blur is made before the crop is chosen, so the size is reckoned at one zoom:
+1.485, a photo shown a second time at the end of its push. Some shots are tighter (a photo framed at 1.25 and then shown
+again; 77 of 1,035 Reel shots in the measured runs, most by less than a quarter): a face of 16 to 20 px at 1.485 can
+be 20 px or more there and is not blurred. A punch-in is checked as its own picture.
+
+**What it gets wrong** (measured in `docs/reviews/rc90-faces-2026-12-24`): it misses some faces in strict profile,
+behind a mask, and in the shade; it still blurs a few painted statues, posters in several colours, mannequins and round
+objects. The review card asks the operator to look at each picture that carries a blur. The face check itself sends no
+photo or face crop off the machine unless one of the next two settings is on. That holds for the face check only: other
+checks send photos to AI models on every run, on Google's unpaid tier first (see "What leaves the machine besides the
+face check").
+
 - **`FACE_VERIFY_CLOUD_AMBIGUOUS=true` (with `FACE_VERIFY_CLOUD=false`; off by default):** in an art-like
   photo (its source record names a relief, carving, statue, stained glass, gilding and the like:
   `privacy.looks_like_art`), each face the local check keeps is one it cannot tell from a carved or painted
@@ -73,7 +97,7 @@ Products Where Google is a Data Processor. Accepting that addendum (and Anthropi
 [UNVERIFIED: not checkable from the repository].
 
 Every face that is kept is blurred (soft focus, its detail destroyed) before composition; the blur itself
-always runs locally. `FACE_PRIVACY_ENABLED=false` turns the whole step off.
+always runs locally.
 
 ## What leaves the machine besides the face check
 

@@ -50,9 +50,8 @@ def test_anonymize_all_checks_each_file_once_and_keeps_order(monkeypatch, tmp_pa
 def test_parallel_face_checks_share_detectors_safely():
     # The shared YuNet/cascade objects are only used under the detector lock.
     import inspect
-    for fn, call in ((privacy.detect_human_faces, "yunet.detect"), (privacy._refind, "detector.detect")):
-        src = inspect.getsource(fn)
-        assert "_DETECTOR_LOCK" in src and src.index("_DETECTOR_LOCK") < src.index(call)
+    src = inspect.getsource(privacy._find)
+    assert "_DETECTOR_LOCK" in src and src.index("_DETECTOR_LOCK") < src.index("detector.detect")
 
 
 def test_vision_post_retries_rate_limits_instead_of_reporting_no_faces(monkeypatch):

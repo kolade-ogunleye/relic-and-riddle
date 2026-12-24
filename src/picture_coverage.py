@@ -139,6 +139,7 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
 
     from .image_presentation import full_image
     from .lineage import record_derived
+    from .privacy import blurred_crop
     if full_image(photo):
         return None
     try:
@@ -160,8 +161,10 @@ def detail_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
     out = Path(out_dir) / DETAIL_DIR / str(n) / Path(photo).with_suffix(".png").name
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        im.crop(px).save(out, "PNG")
-        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box]})
+        crop, faces = blurred_crop(im.crop(px), Path(photo))
+        crop.save(out, "PNG")
+        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box],
+                                                        **({"faces": faces} if faces else {})})
     except (OSError, ValueError) as e:
         log.debug("Detail crop of %s not saved (%s).", Path(photo).name, e)
         return None
@@ -235,6 +238,7 @@ def window_around(size: tuple[int, int], feature: Box, aspect: float, min_width:
 
 def _save_crop(photo: Path, im, box: Box, out_dir: Path, settings: dict[str, Any]) -> Path | None:
     from .lineage import record_derived
+    from .privacy import blurred_crop
     px = (round(box[0] * im.size[0]), round(box[1] * im.size[1]), round(box[2] * im.size[0]), round(box[3] * im.size[1]))
     n = 1
     while (Path(out_dir) / DETAIL_DIR / str(n) / Path(photo).with_suffix(".png").name).exists():
@@ -242,8 +246,10 @@ def _save_crop(photo: Path, im, box: Box, out_dir: Path, settings: dict[str, Any
     out = Path(out_dir) / DETAIL_DIR / str(n) / Path(photo).with_suffix(".png").name
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        im.crop(px).save(out, "PNG")
-        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box], **settings})
+        crop, faces = blurred_crop(im.crop(px), Path(photo))
+        crop.save(out, "PNG")
+        record_derived(out, [photo], DETAIL_OPERATION, {"box": [round(x, 4) for x in box], **settings,
+                                                        **({"faces": faces} if faces else {})})
     except (OSError, ValueError) as e:
         log.debug("Crop of %s not saved (%s).", Path(photo).name, e)
         return None

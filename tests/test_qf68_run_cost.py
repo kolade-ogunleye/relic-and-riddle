@@ -1059,21 +1059,15 @@ def test_reconciliation_null_row_after_last_attributed_row_review_wait_is_outsid
 def test_anonymize_all_propagates_run_id_across_worker_pool(db, tmp_path, monkeypatch):
     """privacy.anonymize_all carries active run_id and stage='checks' into its ThreadPoolExecutor workers."""
     monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: db)
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "MAX_PARALLEL_IMAGES", 3)
     monkeypatch.setattr(privacy, "is_artwork", lambda p: False)
     monkeypatch.setattr(privacy, "looks_like_art", lambda p: True)
     monkeypatch.setattr(privacy, "cloud_verify", lambda: False)
     monkeypatch.setattr(privacy, "ambiguous_cloud", lambda: True)
-    monkeypatch.setattr(privacy, "_cache_path", lambda p: tmp_path / "cache" / f"{Path(p).stem}_blur.png")
-    monkeypatch.setattr(
-        privacy,
-        "_get_yunet",
-        lambda w, h: SimpleNamespace(detect=lambda img: (1, [[30.0, 30.0, 50.0, 60.0, 0.91]])),
-    )
-    monkeypatch.setattr(privacy, "_face_geometry", lambda box, w, h: box)
-    monkeypatch.setattr(privacy, "_local_verdict", lambda img, box, score: True)
-    monkeypatch.setattr(privacy, "_further_faces", lambda *_: ([], True))
+    monkeypatch.setattr(privacy, "_cache_path", lambda p, frame: tmp_path / "cache" / f"{Path(p).stem}_blur.png")
+    monkeypatch.setattr(privacy, "_proposals", lambda view: [((30, 30, 50, 60), 0.91)])
+    monkeypatch.setattr(privacy, "_living_faces", lambda view, candidates: [box for box, _ in candidates])
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-billed", raising=False)
     monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-3.8-flash", raising=False)
 

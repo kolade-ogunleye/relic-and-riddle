@@ -1336,6 +1336,13 @@ class PipelineDatabase:
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """, (key, value, _now()))
 
+    def setting_once(self, key: str, value: str) -> str:
+        """The setting's value, written as `value` when it has none: the first caller's answer stands."""
+        with self._conn() as conn:
+            conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
+                         (key, value, _now()))
+            return conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()["value"]
+
     def request_run_cancel(self, run_id):
         """Accept only while producing; never cancel an upload or infer its outcome."""
         with self._conn() as conn:

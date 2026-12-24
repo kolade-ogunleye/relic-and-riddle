@@ -65,7 +65,7 @@ def test_upscale_output_is_lossless_and_is_not_deleted_as_backend_temporary(tmp_
 
 def test_privacy_keeps_nonface_pixels_exactly(tmp_path, monkeypatch):
     source = pattern(tmp_path / "source.jpg")
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "privacy")
     monkeypatch.setattr(privacy, "is_artwork", lambda path: False)
     monkeypatch.setattr(privacy, "looks_like_art", lambda path: False)

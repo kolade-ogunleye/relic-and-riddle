@@ -9,9 +9,9 @@ using the project's documented documentary privacy policy.
 
 Uses a 2-stage verification architecture:
 1. Candidate Detection: OpenCV's deep-learning neural face detector (YuNet ONNX).
-2. Verification, on this machine by default (FACE_VERIFY_CLOUD=false): YuNet's own score, the face's size in
-   the photo, a printed-letter check and closer looks (_likeness, _found_again) decide (_local_verdict); skin tone
-   is not used, colour or monochrome.
+2. Verification, on this machine by default (FACE_VERIFY_CLOUD=false): the face's size in the delivered picture, a
+   printed-letter check, closer looks and its colour against what is around it decide (_living_faces); skin tone is
+   not used. Artwork and archival photos, by their own record, are left alone.
    With FACE_VERIFY_CLOUD=true, Gemini (billed key) also proposes faces and Gemini or Claude vision tells
    living people from statues, carvings and artwork. No photo or crop leaves the machine with it off, except
    (FACE_VERIFY_CLOUD_AMBIGUOUS=true, billed key on Google's paid tier) the crops of faces the local check keeps in an
@@ -21,20 +21,25 @@ Uses a 2-stage verification architecture:
 
 import concurrent.futures
 import contextlib
+import functools
 import logging
 import os
 import re
 import threading
 import time
 import uuid
+from collections.abc import Iterable
+from datetime import date
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import cv2
 import numpy as np
+from PIL import Image
 from pydantic import BaseModel
 
-from .config import BASE_DIR, FACE_PRIVACY_ENABLED, FACE_PRIVACY_SKIN_THRESHOLD
+from . import face_blurring
+from .config import BASE_DIR, FACE_PRIVACY_SKIN_THRESHOLD
 from .llm import claude_available, image_block, structured_call
 
 log = logging.getLogger(__name__)
@@ -65,13 +70,6 @@ def ambiguous_cloud() -> bool:
     return not cloud_verify() and bool(getattr(config, "FACE_VERIFY_CLOUD_AMBIGUOUS", False))
 
 
-def thorough_check() -> bool:
-    """True when the further passes for crowds, small, dim and very large faces run on this machine
-    (FACE_THOROUGH_CHECK, on by default). With verification in the cloud there are none."""
-    from . import config
-    return not cloud_verify() and bool(getattr(config, "FACE_THOROUGH_CHECK", True))
-
-
 def _post_vision(url: str, body: dict, timeout: float, key: str = ""):
     """POST with a short backoff on rate limits and transient errors, so a busy API is not
     mistaken for "no faces found"."""
@@ -92,13 +90,15 @@ class FaceVerification(BaseModel):
 
 Proposal = tuple[tuple[int, int, int, int], float]   # a box and YuNet's score
 
+YUNET_TOP_K = 5000         # boxes YuNet keeps before it merges those on one face: at 50 a crowd lost most of its faces
 _yunet_missing_said = False   # the missing model is logged once per process, not once per photo
 
 
-def _get_yunet(w: int, h: int) -> Optional[cv2.FaceDetectorYN]:
-    """The YuNet detector at this size, or None when it cannot run. A missing model (QF-90) was silent: the Haar
-    cascade stood in and its weaker answer was cached as complete. It is now logged once, and detect_human_faces
-    marks the answer incomplete, so a blurred copy is not cached (_partial) and the photo is checked again."""
+def _get_yunet(w: int, h: int) -> cv2.FaceDetectorYN | None:
+    """The YuNet detector at this size with a low floor (the closer looks need its weak answers), or None when it
+    cannot run. A missing model (QF-90) was silent: the Haar cascade stood in and its weaker answer was cached as
+    complete. It is now logged once, and detect_human_faces marks the answer incomplete, so a blurred copy is not cached
+    (_partial) and the photo is checked again."""
     global _yunet_missing_said
     if not MODEL_PATH.exists():
         if not _yunet_missing_said:
@@ -110,19 +110,13 @@ def _get_yunet(w: int, h: int) -> Optional[cv2.FaceDetectorYN]:
     try:
         detector = getattr(_DETECTORS, "yunet", None)
         if detector is None:
-            detector = _DETECTORS.yunet = cv2.FaceDetectorYN.create(
-                str(MODEL_PATH),
-                "",
-                (w, h),
-                score_threshold=0.50,
-                nms_threshold=0.3,
-                top_k=50,
-            )
+            detector = _DETECTORS.yunet = cv2.FaceDetectorYN.create(str(MODEL_PATH), "", (w, h), score_threshold=0.05,
+                                                                    nms_threshold=0.3, top_k=YUNET_TOP_K)
         else:
             detector.setInputSize((w, h))
         return detector
-    except Exception as e:
-        log.warning("Could not initialize YuNet face detector (%s); falling back to cascade.", e)
+    except Exception as e:  # noqa: BLE001 - the caller blurs what it has and does not cache it
+        log.warning("Could not initialize the YuNet face detector (%s); falling back to the cascade.", e)
         return None
 
 
@@ -134,22 +128,24 @@ def _get_cascade() -> cv2.CascadeClassifier:
     return cascade
 
 
+PORTRAIT, LANDSCAPE = (1080, 1920), (1920, 1080)   # a delivered picture's size: a Reel, Story, cover or slide; 16:9
+
 # The detector and blur that made a cached copy are part of its key: a copy keyed by path and mtime alone
 # outlived every later fix (dev Roman photo 19 kept its grey ellipses, audit 2026-10-28).
-ALGORITHM_VERSION = "v11_likeness"  # v11: every face of a crowd, small and dim ones too (rc89)
+ALGORITHM_VERSION = "v13_second_look"  # v13: only a living person a viewer could recognise, side views too (rc91)
 
 
-def _cache_path(path: Path, quick: bool = False) -> Path:
-    """Where the blurred copy of `path` is kept: named by the photo's path and bytes, the algorithm and the verifier.
+def _cache_path(path: Path, frame: tuple[int, int] = PORTRAIT) -> Path:
+    """Where the blurred copy of `path` is kept: named by the photo's path and bytes, the algorithm, the verifier and,
+    for a 16:9 video, its shape (a face too small to be recognised in a Reel may be recognisable there).
     Keyed by size and date, a photo rewritten with other content inside the same size and timestamp (a copy that keeps
-    dates) got the old photo's answer, and an untouched one copied afresh was checked again (rc89).
-    `quick`: the answer of the first pass alone, which is never taken for the thorough one's."""
+    dates) got the old photo's answer, and an untouched one copied afresh was checked again (rc89)."""
     from .config import GEMINI_MODEL
     from .lineage import source_key
     # A copy made by one verifier is not the other's answer.
     verifier = GEMINI_MODEL if cloud_verify() else f"local+ambiguous:{GEMINI_MODEL}" if ambiguous_cloud() else "local"
-    if quick:
-        verifier += "+first-pass"
+    if frame != PORTRAIT:
+        verifier += f"+{frame[0]}x{frame[1]}"
     return CACHE_DIR / f"{path.stem}_{source_key(path, ALGORITHM_VERSION, verifier)}.png"
 
 
@@ -332,23 +328,28 @@ def _is_living_human_candidate(img: np.ndarray, box: Tuple[int, int, int, int]) 
     return float(skin_mask.sum()) / float(crop.shape[0] * crop.shape[1]) >= 0.40
 
 
-# The verdict made on this machine (FACE_VERIFY_CLOUD off, QF-50), measured on the 541 development photos: 1,269
-# labelled candidates outside artwork (docs/reviews/quality-fixes-2026-11/QF-50). Skin tone is not used: on a padded
-# crop it dropped 152 of 319 real faces, most of them darker-skinned visitors (Kailasa, Aswan), and kept amber walls
-# and gilding. A monochrome photo is judged like a colour one, so archival faces are still blurred. YuNet's landmarks
-# did not tell letters or carvings from faces (a printed "e" gets eyes, nose and mouth corners where a face has them).
-LOCAL_MIN_SCORE = 0.55        # YuNet's own confidence: below it were 229 of 950 non-faces and 6 of 319 faces
-# A face narrower than this share of the photo's shorter side is at most 9 px across in any frame it is shown in
-# (1920 px over the shorter side, at the deepest framing zoom: repeat 1.35 x push 1.16): not identifiable.
-LOCAL_MIN_FACE_SHARE = 0.003
-LOCAL_LARGE_SHARE = 0.10      # a box this large (of the shorter side) is kept only with a confident score:
-LOCAL_LARGE_MIN_SCORE = 0.70  # 208 such boxes were textures, maps and text blocks, 2 were faces (0.75 and 0.91)
+# The check on this machine (rc90, docs/reviews/rc90-faces-2026-12-24): only a living person a viewer could recognise in
+# the delivered picture is blurred. Of the blurs rc89 put into 2,033 delivered pictures, 5 % were on one.
+RECOGNISABLE_PX = 20       # px: a face this wide in the delivered picture can be recognised (IEC 62676-4's "recognise",
+# 125 px per metre, on a face about 0.16 m wide)
+BOX_OF_FACE = 0.85         # YuNet's box is this part of a face's width or more on three faces of four: a box of 17 px
+DEEPEST_ZOOM = 1.35 * 1.10  # the tightest framing a video gives a photo: one shown again (parallax.REPEAT_ZOOM), at the
+# end of its push. The opening's 1.16 push on a photo framed at 1.25 (parallax._cover_crop) stays under it.
+LOOKS = (1.0, 0.75, 0.5, 0.25)   # the photo is looked at as large as it is shown, and at these parts of that size: a
+# face's score falls with a size far from those YuNet was trained on, a profile's most
+PROPOSE_MIN_SCORE = 0.40   # a weaker box is not looked at closer
+SURE_SCORE = 0.55          # a weaker one is a face only beside others (COMPANY); a cloud model is not asked about it
 # A printed letter ("o", "e", "a" score up to 0.85 in typed pages): dark strokes of the page's own hue, the box
 # split into ink and paper, on a light page.
 PAGE_MIN_BRIGHTNESS = 150     # mean grey level around the box
 INK_MAX_CHROMA_STD = (2.0, 6.0)  # Cr, Cb standard deviation inside the box
 INK_MIN_TWO_TONE = 0.70       # Otsu's between-class share of the box's grey variance
 INK_MIN_CONTRAST = 20.0       # grey standard deviation inside the box
+
+
+def _largest_shown(W: int, H: int, frame: tuple[int, int]) -> float:
+    """The largest scale a delivered picture of `frame` px shows a W x H px photo at."""
+    return DEEPEST_ZOOM * max(frame[0] / W, frame[1] / H)
 
 
 def _printed_letter(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
@@ -378,86 +379,25 @@ def _printed_letter(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
     return two_tone >= INK_MIN_TWO_TONE
 
 
-# Found again (rc85): a box YuNet proposes on a texture is not found again when the same spot is looked at once more
-# at another size or mirrored; a face is. Production Borobudur run 57 blurred tree foliage in a misty jungle photo
-# (YuNet 0.73, best of the four looks 0.15). On the labelled development candidates (docs/reviews/rc85-quality/
-# face-found-again) no face scored under 0.29 (0 of 320 lost) and 81 of 436 kept non-faces scored under 0.20.
-# Review round 1: a box narrower than the first look is not looked at again. Upsampled 2 to 10 times, the small soft
-# faces of crowds and dim interiors in production beat images (11 to 38 px: Pantheon crowd, Wieliczka, Gol Gumbaz)
-# scored 0.00 to 0.18 and lost their blur; under 64 px the first pass's verdict stands, as in rc84.
-REFIND_WIDTHS = (64, 112)     # the box's width in px in each look: about a portrait face, and a close-up one
-REFIND_MIN_SCORE = 0.20       # YuNet's best score over the four looks (two widths, each also mirrored)
-REFIND_SURE_SCORE = 0.50      # at this score a box is a face, whatever the small looks (_likeness) say
-REFIND_MIN_WIDTH = REFIND_WIDTHS[0]   # a narrower box would be upsampled for its second look: it is not looked at
-
-
-def _get_refinder(w: int, h: int) -> cv2.FaceDetectorYN | None:
-    """A YuNet with a low floor for the further passes and the closer looks, or None when the model cannot run (a box
-    of the first pass is then kept)."""
-    if not MODEL_PATH.exists():
-        return None
-    try:
-        detector = getattr(_DETECTORS, "refind", None)
-        if detector is None:
-            detector = _DETECTORS.refind = cv2.FaceDetectorYN.create(str(MODEL_PATH), "", (w, h),
-                                                                     score_threshold=0.05, nms_threshold=0.3,
-                                                                     top_k=YUNET_TOP_K)
-        else:
-            detector.setInputSize((w, h))
-        return detector
-    except Exception as e:  # noqa: BLE001 - an unverified box is blurred
-        log.warning("Could not initialize the second-look face detector (%s); boxes are kept unverified.", e)
-        return None
-
-
 def _finite(faces: np.ndarray | None) -> list[np.ndarray]:
     """The detector's rows whose box and score are numbers. In a view of 64 px or less YuNet can answer a box of
     infinite size (rc89, CI: int() of it raised and would have ended a render); such a row names no place to blur."""
     return [f for f in (faces if faces is not None else ()) if np.isfinite([*f[:4], f[-1]]).all()]
 
 
-def _refind(img: np.ndarray) -> list[tuple[tuple[float, float, float, float], float]] | None:
+def _find(img: np.ndarray) -> list[tuple[tuple[float, float, float, float], float]] | None:
     """Every box (x, y, w, h) and score the low-floor YuNet finds in `img`; None when it cannot run."""
     with _DETECTOR_LOCK:
-        detector = _get_refinder(img.shape[1], img.shape[0])
+        detector = _get_yunet(img.shape[1], img.shape[0])
         if detector is None:
             return None
         try:
             _, faces = detector.detect(img)
         except Exception as e:  # noqa: BLE001
-            log.warning("Face detection error on a further look (%s).", e)
+            log.warning("Face detection error (%s).", e)
             return None
     return [((float(f[0]), float(f[1]), float(f[2]), float(f[3])), float(f[-1]))
             for f in _finite(faces)]
-
-
-def _found_again(img: np.ndarray, box: tuple[int, int, int, int]) -> float | None:
-    """YuNet's best score for a face at the same spot when the box and its surroundings (one box size each way)
-    are looked at again with the box REFIND_WIDTHS px wide, each also mirrored; 0.0 when no look finds it there.
-    A face counts when its box holds the candidate's centre and is half to twice its width. None when the
-    detector cannot run (the caller keeps the box: fail closed)."""
-    H, W = img.shape[:2]
-    x, y, w, h = box
-    m = max(w, h)
-    X1, Y1, X2, Y2 = max(0, x - m), max(0, y - m), min(W, x + w + m), min(H, y + h + m)
-    region = img[Y1:Y2, X1:X2]
-    if region.size == 0 or w <= 0:
-        return None
-    best = 0.0
-    for width in REFIND_WIDTHS:
-        s = width / float(w)
-        crop = cv2.resize(region, (max(8, round(region.shape[1] * s)), max(8, round(region.shape[0] * s))),
-                          interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
-        for mirrored in (False, True):
-            cx, cy = (x + w / 2 - X1) * s, (y + h / 2 - Y1) * s
-            look = cv2.flip(crop, 1) if mirrored else crop
-            if mirrored:
-                cx = look.shape[1] - cx
-            found = _refind(look)
-            if found is None:
-                return None
-            best = max([best, *(score for face, score in found if _at(face, cx, cy, width))])
-    return best
 
 
 def _at(face: tuple[float, float, float, float], cx: float, cy: float, width: float) -> bool:
@@ -466,60 +406,156 @@ def _at(face: tuple[float, float, float, float], cx: float, cy: float, width: fl
     return x <= cx <= x + w and y <= cy <= y + h and 0.5 < w / width < 2.0
 
 
-# A face's likeness (rc89): the mean score of eight looks with the box this many px wide (each also mirrored: small,
-# as YuNet was trained to find crowd faces; the wider second look above upsamples them), plus how far its colour is
-# from its surroundings' (a carved head has the hue of the stone around it, a visitor has not).
+# How much a box looks like a face, whatever it is made of (rc89): YuNet's mean score over eight close-ups with the box
+# this many px wide (each also mirrored). A face is found again at every size, a texture is not.
 LIKENESS_WIDTHS = (18, 26, 12, 38)   # the two that tell the most first
 LIKENESS_AROUND = 6        # each look shows a square at least this many box widths across
 LIKENESS_SHEET = 1280      # px: the looks are laid out on sheets of at most this side
-LIKENESS_PER_AB = 0.03     # per unit of a*b* distance, over at most LIKENESS_MAX_AB
+LIKENESS_PER_AB = 0.03     # added per unit of a*b* distance from the surroundings, over at most LIKENESS_MAX_AB
 LIKENESS_MAX_AB = 8.0
-LIKENESS_NONE = 0.25       # a box under this is no face, whatever the first pass scored it, and one under it after the
-# first two widths is not looked at again. Of the boxes rc88 blurred, the small ones on faces are at 0.38 or more.
+LIKENESS_HOPELESS = 0.25   # a box under this after the first two widths is not looked at again
+LIKENESS_MIN = 0.75        # a box under this is no face ...
+LIKENESS_CLEAR = 1.0       # and one over this is one: it is not looked at again
+EDGE_LIKENESS = 0.60       # (one cut by the photo's edge: this)
+# The small looks lose a profile, a veiled or a masked face, and take some stone for one. A doubtful box is looked at a
+# second time, near the size of a portrait's face (_found_again).
+AGAIN_WIDTHS = (64, 112)   # px: the box's width in each second look, also mirrored
+AGAIN_MIN_SCORE = 0.70     # found again so surely, a box is a face with little likeness, if its colour is far from what
+AGAIN_LIKENESS = 0.40      # is around it. In a black-and-white photo its likeness must be higher instead
+AGAIN_LIKENESS_GREY = 0.60
+AGAIN_AROUND_AB = 16.0
+AGAIN_WIDEST = 192         # px where it is looked at: wider, it is more often a dial or a skull than a profile
+# Any other box must at least be found there, whatever its likeness: a turret or a stone is not. A box this narrow is
+# enlarged for the second look and loses its face, so little is asked of it.
+AGAIN_WIDTH = 28           # px where it is looked at
+AGAIN_FLOOR = 0.40
+COMPANY_AGAIN, COMPANY_AGAIN_NARROW = 0.35, 0.10   # ... and of a weaker box beside sure ones (COMPANY)
+# A carved, cast or painted head has the colour of the stone, bronze or wall around it and of the body under it; a
+# living person has neither. Colours are compared at one brightness, so a dark face counts like a light one, and no
+# skin tone is looked for.
+COLOUR_LEVEL = 50.0        # L*: the brightness colours are compared at
+COLOUR_MIN_L = 12.0        # L*: a darker colour is not amplified further
+AROUND_MIN_AB = 6.0        # a*b* distance from what surrounds the box ...
+BODY_MIN_AB = 6.0          # ... and from what is under it: a collar, a shirt,
+BODY_MIN_L = 20.0          # or a brightness this far from the face's
+COLOURLESS_AB = 2.5        # a photo whose a*b* varies less is monochrome: colour cannot tell, a face is kept
+# A face in a printed photo or poster has one ink: its colour follows from its brightness. What is left of a*b* (the
+# standard deviation) once a curve over L* is taken away is 4 or more on nearly every clear living face, 2.7 or less on
+# the prints measured, and near 2 on a living face in black shade.
+INKS_MIN = 2.5             # inside the box
+INKS_MIN_AROUND = 6.0      # with a quarter of the box around it, unless it is also this share of the mean a*b*: under
+INKS_MIN_SHARE = 0.20      # a coloured lamp everything has one hue
+# People stand together: beside COMPANY sure faces, alike in size and within COMPANY_WIDTHS of its own widths, a weaker
+# box is a face too (half hidden, soft, turned).
+COMPANY = 2
+COMPANY_WIDTHS, COMPANY_SIZE = 20, 2.5
+COMPANY_LIKENESS = 0.50
+COMPANY_SUM = 1.05         # and its score and likeness together: a hand or a hat is weak in both
+COMPANY_AROUND_AB = 3.0
 
 
-def _colour_apart(img: np.ndarray, box: tuple[int, int, int, int]) -> float:
-    """The a*b* distance between the middle of the box and what surrounds it (medians)."""
+def _colourless(img: np.ndarray) -> bool:
+    """True for a black-and-white photo."""
+    lab = cv2.cvtColor(img[::8, ::8].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    return float(np.hypot(lab[:, :, 1].std(), lab[:, :, 2].std())) < COLOURLESS_AB
+
+
+def _lab(img: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> np.ndarray | None:
+    """The median L*a*b* colour of a part of the photo (sampled: a median needs no more), None outside it."""
+    H, W = img.shape[:2]
+    X0, Y0, X1, Y1 = max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(H, int(y1))
+    if X1 - X0 < 2 or Y1 - Y0 < 2:
+        return None
+    step = max(1, (X1 - X0) // 40)
+    part = img[Y0:Y1:step, X0:X1:step].astype(np.float32) / 255
+    return np.median(cv2.cvtColor(part, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0)
+
+
+def _at_level(lab: np.ndarray) -> np.ndarray:
+    """The a*b* of a colour as it would be at COLOUR_LEVEL brightness."""
+    return lab[1:] * COLOUR_LEVEL / max(float(lab[0]), COLOUR_MIN_L)
+
+
+def _colour_apart(img: np.ndarray, box: tuple[int, int, int, int]) -> tuple[float, float]:
+    """The a*b* distance between the middle of the box and what surrounds it (medians), as it is and at COLOUR_LEVEL
+    for the face's own brightness."""
     H, W = img.shape[:2]
     x, y, w, h = box
     m = 2 * max(w, h)
     X1, Y1 = max(0, x - m), max(0, y - m)
     region = img[Y1:min(H, y + h + m), X1:min(W, x + w + m)]
     step = max(1, w // 32)     # a large box is sampled: the medians need no more
-    lab = cv2.cvtColor(region[::step, ::step].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)[:, :, 1:]
+    lab = cv2.cvtColor(region[::step, ::step].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
     bx, by, bw, bh = (x - X1) / step, (y - Y1) / step, w / step, h / step
     rows, cols = np.ogrid[:lab.shape[0], :lab.shape[1]]
     inner = (abs(rows + 0.5 - by - bh / 2) <= 0.3 * bh) & (abs(cols + 0.5 - bx - bw / 2) <= 0.3 * bw)
     outer = (abs(rows + 0.5 - by - bh / 2) > 0.83 * bh) | (abs(cols + 0.5 - bx - bw / 2) > 0.83 * bw)
     if not inner.any() or not outer.any():
-        return 0.0
-    return float(np.hypot(*(np.median(lab[inner], 0) - np.median(lab[outer], 0))))
+        return 0.0, 0.0
+    middle, around = np.median(lab[inner], 0), np.median(lab[outer], 0)
+    apart = float(np.hypot(*(middle[1:] - around[1:])))
+    return apart, apart * COLOUR_LEVEL / max(float(middle[0]), COLOUR_MIN_L)
 
 
-def _likeness(img: np.ndarray, boxes: list[tuple[int, int, int, int]]) -> list[float] | None:
-    """How much each box looks like a living face (LIKENESS_*), or None when the detector cannot run. The looks are
-    laid out on sheets, a square of LIKENESS_AROUND box widths each: one detection of a sheet costs little more than
-    one of a single look. A box the first two widths find hopeless is not looked at again and keeps what they gave."""
-    apart = [LIKENESS_PER_AB * min(LIKENESS_MAX_AB, _colour_apart(img, box)) for box in boxes]
+def _body_apart(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """True when what is under the box (a collar, a shirt) has another colour or brightness than the face; also when
+    the photo ends there."""
+    x, y, w, h = box
+    face = _lab(img, x + 0.25 * w, y + 0.3 * h, x + 0.75 * w, y + 0.85 * h)
+    body = _lab(img, x - 0.3 * w, y + 1.5 * h, x + 1.3 * w, y + 2.4 * h)
+    if face is None or body is None:
+        return True
+    return (max(np.hypot(*(face[1:] - body[1:])), np.hypot(*(_at_level(face) - _at_level(body)))) >= BODY_MIN_AB
+            or abs(float(face[0] - body[0])) >= BODY_MIN_L)
+
+
+def _likeness(img: np.ndarray, boxes: list[tuple[int, int, int, int]], apart: list[float]) -> list[float] | None:
+    """How much each box looks like a face (LIKENESS_*; `apart`: each one's a*b* distance from its surroundings), or
+    None when the detector cannot run. The looks are laid out on sheets, a square of LIKENESS_AROUND box widths each:
+    one detection of a sheet costs little more than one of a single look. A box the first two widths find hopeless is
+    not looked at again and keeps what they gave."""
+    more = [LIKENESS_PER_AB * min(LIKENESS_MAX_AB, a) for a in apart]
     scores: list[list[float]] = [[] for _ in boxes]
     for width in LIKENESS_WIDTHS:
         cell = -(-LIKENESS_AROUND * width // 32) * 32   # YuNet's stride: a look scores the same anywhere on a sheet
         row = LIKENESS_SHEET // cell
         looks = [(i, look) for i, box in enumerate(boxes)
-                 if len(scores[i]) < 4 or sum(scores[i]) / len(scores[i]) + apart[i] >= LIKENESS_NONE
+                 if len(scores[i]) < 4 or sum(scores[i]) / len(scores[i]) + more[i] >= LIKENESS_HOPELESS
                  for look in _both_ways(_close_up(img, box, width, cell))]
         for start in range(0, len(looks), row * row):
             batch = looks[start:start + row * row]
             sheet = np.zeros((-(-len(batch) // row) * cell, min(row, len(batch)) * cell, 3), np.uint8)
             for k, (_, look) in enumerate(batch):
                 sheet[k // row * cell:(k // row + 1) * cell, k % row * cell:(k % row + 1) * cell] = look
-            found = _refind(sheet)
+            found = _find(sheet)
             if found is None:
                 return None
             for k, (i, _) in enumerate(batch):
                 cx, cy = (k % row + 0.5) * cell, (k // row + 0.5) * cell
                 scores[i].append(max((score for face, score in found if _at(face, cx, cy, width)), default=0.0))
-    return [sum(got) / len(got) + colour for got, colour in zip(scores, apart, strict=True)]
+    return [sum(got) / len(got) + colour for got, colour in zip(scores, more, strict=True)]
+
+
+def _found_again(img: np.ndarray, box: tuple[int, int, int, int]) -> float | None:
+    """YuNet's best score for a face at the same spot when the box, with its own size around it, is looked at again
+    with the box AGAIN_WIDTHS px wide, each also mirrored; None when it cannot run."""
+    H, W = img.shape[:2]
+    x, y, w, h = box
+    m = max(w, h)
+    X, Y = max(0, x - m), max(0, y - m)
+    region = img[Y:min(H, y + h + m), X:min(W, x + w + m)]
+    best = 0.0
+    for width in AGAIN_WIDTHS:
+        s = width / w
+        look = cv2.resize(region, (max(8, round(region.shape[1] * s)), max(8, round(region.shape[0] * s))),
+                          interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+        cx, cy = (x + w / 2 - X) * s, (y + h / 2 - Y) * s
+        for view, at in zip(_both_ways(look), (cx, look.shape[1] - cx), strict=True):
+            found = _find(view)
+            if found is None:
+                return None
+            best = max([best, *(score for face, score in found if _at(face, at, cy, width))])
+    return best
 
 
 def _both_ways(look: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -542,59 +578,6 @@ def _close_up(img: np.ndarray, box: tuple[int, int, int, int], width: int, cell:
     return cv2.copyMakeBorder(part, oy, cell - oy - part.shape[0], ox, cell - ox - part.shape[1], cv2.BORDER_CONSTANT)
 
 
-def _local_verdict(img: np.ndarray, box: tuple[int, int, int, int], score: float | None) -> bool:
-    """Whether a candidate is blurred when verification stays on this machine. `score` is YuNet's; None for a
-    cascade box, which is proposed only when YuNet could not run: it is then the only detector and is kept.
-    A YuNet box REFIND_MIN_WIDTH px wide or more is blurred only when YuNet finds it again on a second look
-    (_found_again), or cannot look; a narrower one is not looked at again (the look would upsample it). A box of
-    either size that looks nothing like a face in the small looks (_likeness) is not blurred, unless it is wide and
-    found again for sure."""
-    if score is None:
-        return True
-    if score < LOCAL_MIN_SCORE or not _face_sized(img, box, score) or _printed_letter(img, box):
-        return False
-    if box[2] >= REFIND_MIN_WIDTH:
-        again = _found_again(img, box)
-        if again is None or again >= REFIND_SURE_SCORE:
-            return True
-        if again < REFIND_MIN_SCORE:
-            return False
-    likeness = _likeness(img, [box])
-    return likeness is None or likeness[0] >= LIKENESS_NONE
-
-
-def _face_sized(img: np.ndarray, box: tuple[int, int, int, int], score: float) -> bool:
-    """False for a box too small to identify anyone in, and for a large one YuNet is not confident of."""
-    share = min(box[2], box[3]) / float(min(img.shape[:2]))
-    return share >= LOCAL_MIN_FACE_SHARE and (share < LOCAL_LARGE_SHARE or score >= LOCAL_LARGE_MIN_SCORE)
-
-
-# Faces the first pass does not propose (rc89, docs/reviews/rc89-privacy-2026-12-23). It keeps 50 boxes BEFORE the
-# overlapping ones are merged, some three a face, so a photo of 42 found faces kept 12; and a face's score falls with
-# its light, its focus and a size far from those YuNet was trained on. Further passes propose every box, weak ones
-# too, and the closer looks decide.
-YUNET_TOP_K = 5000
-PROPOSE_MIN_SCORE = 0.25   # the floor of a box the further passes propose
-CROWD_MIN_SCORE = 0.50     # the floor of a box proposed where a crowd is looked over again
-WHOLE_PX = 640             # px: the photo's longer side in the pass for a face that fills much of it
-TILE, TILE_OVERLAP = 1280, 160   # px: the evened-light pass and the crowd pass go tile by tile (bounded memory)
-CROWD_TILE = 640           # px: a tile holding a sure face is looked over again at twice its size
-LIKENESS_SURE = 0.90       # a box this much like a face is one wherever it is ...
-LIKENESS_SURE_SCORED = 0.70   # ... or this much when YuNet scored it SURE_SCORE
-SURE_SCORE = 0.80
-LIKENESS_NEAR = 0.55       # beside a sure face (within NEAR_WIDTHS of its own widths, NEAR_SIZE times its size either
-LIKENESS_NEAR_SCORED = 0.50   # way) less is enough, and less again when YuNet scored it LOCAL_MIN_SCORE: people
-NEAR_WIDTHS = 20           # stand together, and the textures YuNet takes for faces have no sure face beside them
-NEAR_SIZE = 2.5
-# In a photo whose record names statues, reliefs or paintings (looks_like_art), a crowd of carved heads passes every
-# test above: the terracotta army got 194 boxes where rc88 made 56. Carved heads have the colour of what is around them
-# (the median distance is 3.8 there, 11 for people), and stand together, so a further box is judged with its neighbours.
-ART_COMPANY = 3            # with this many boxes near it (itself one), their median distance must reach ...
-ART_COMPANY_AB = 6.0
-ART_ALONE_AB = 5.0         # ... alone, its own must reach this, and its likeness LIKENESS_SURE
-COLOURLESS_AB = 2.5        # a photo whose a*b* varies less is monochrome or toned: colour cannot tell, all are kept
-
-
 def _full_range(img: np.ndarray) -> np.ndarray:
     """The photo with its brightest parts brought to white (at most four times as bright): YuNet's score falls with
     the light, so a dark photo is looked at as its bright copy would be. The blur is made on the photo itself."""
@@ -603,152 +586,26 @@ def _full_range(img: np.ndarray) -> np.ndarray:
     return cv2.convertScaleAbs(img, alpha=gain) if gain > 1.02 else img
 
 
-def _even_light(tile: np.ndarray) -> np.ndarray:
-    """The tile with every part brought to about one mean brightness (at most six times as bright): a face in the
-    shade of a sunlit photo."""
-    grey = cv2.resize(cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY), None, fx=0.125, fy=0.125,
-                      interpolation=cv2.INTER_AREA).astype(np.float32)
-    mean = cv2.resize(cv2.GaussianBlur(grey, (0, 0), 5), (tile.shape[1], tile.shape[0]))
-    gain = np.clip(120.0 / np.maximum(mean, 1.0), 1.0, 6.0)
-    return np.clip(tile * gain[:, :, None], 0, 255).astype(np.uint8)
-
-
-def _tiles(W: int, H: int, size: int, overlap: int) -> list[tuple[int, int]]:
-    """The top left corners of tiles of `size` px that cover the photo, each sharing `overlap` px with the next."""
-    step = size - overlap
-    return [(x, y) for y in range(0, max(1, H - overlap), step) for x in range(0, max(1, W - overlap), step)]
-
-
-def _reduced_pass(img: np.ndarray, scale: float) -> list[Proposal] | None:
-    """The boxes found in the photo `scale` times its size; None when the detector cannot run."""
-    H, W = img.shape[:2]
-    found = _refind(cv2.resize(img, (max(8, round(W * scale)), max(8, round(H * scale))), interpolation=cv2.INTER_AREA))
-    return None if found is None else _placed(found, 0, 0, scale, PROPOSE_MIN_SCORE, W, H)
-
-
-def _further_passes(img: np.ndarray) -> list[Proposal] | None:
-    """The boxes of two further passes: the photo at half size (a large soft or noisy face scores higher there) and
-    with its light evened, tile by tile. None when the detector cannot run."""
-    out = _reduced_pass(img, 0.5)
-    if out is None:
-        return None
-    H, W = img.shape[:2]
-    for ox, oy in _tiles(W, H, TILE, TILE_OVERLAP):
-        found = _refind(_even_light(img[oy:oy + TILE, ox:ox + TILE]))
+def _proposals(view: np.ndarray) -> list[Proposal] | None:
+    """The faces YuNet proposes in `view` at each of LOOKS, the surest box of those on one face, surest first; None
+    when it cannot run. A face's score falls with a size far from those YuNet was trained on, hence several looks."""
+    H, W = view.shape[:2]
+    boxes: list[Proposal] = []
+    for part in LOOKS:
+        look = view if part == 1.0 else cv2.resize(view, (max(8, round(W * part)), max(8, round(H * part))),
+                                                   interpolation=cv2.INTER_AREA)
+        found = _find(look)
         if found is None:
             return None
-        out += _placed(found, ox, oy, 1.0, PROPOSE_MIN_SCORE, W, H)
-    return out
-
-
-def _whole_pass(img: np.ndarray) -> list[Proposal] | None:
-    """The boxes found with the photo WHOLE_PX long: a portrait's face is larger than YuNet finds at full size. Its
-    boxes are coarse, so they are weighed apart from the other passes'. None when the detector cannot run."""
-    return _reduced_pass(img, min(0.5, WHOLE_PX / max(img.shape[:2])))
-
-
-def _crowd_pass(img: np.ndarray, faces: list[tuple[int, int, int, int]]) -> list[Proposal] | None:
-    """The boxes found around the small ones of `faces` when each tile holding one is looked over at twice its size:
-    in a crowd a head beside another is merged with it, or missed at the first pass's scale. None when the detector
-    cannot run."""
-    H, W = img.shape[:2]
-    centres = [(x + w / 2, y + h / 2) for x, y, w, h in faces if w < REFIND_MIN_WIDTH]
-    out: list[Proposal] = []
-    for ox, oy in _tiles(W, H, CROWD_TILE, TILE_OVERLAP) if centres else []:
-        if any(ox <= cx <= ox + CROWD_TILE and oy <= cy <= oy + CROWD_TILE for cx, cy in centres):
-            tile = img[oy:oy + CROWD_TILE, ox:ox + CROWD_TILE]
-            found = _refind(cv2.resize(tile, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
-            if found is None:
-                return None
-            out += _placed(found, ox, oy, 2.0, CROWD_MIN_SCORE, W, H)
-    return out
-
-
-def _placed(found: list[tuple[tuple[float, float, float, float], float]], ox: int, oy: int, scale: float,
-            floor: float, W: int, H: int) -> list[Proposal]:
-    """Boxes found in a view of the photo (its corner at ox, oy, enlarged `scale` times) as boxes of the photo, each
-    at least `floor` sure and 8 px across."""
-    out: list[Proposal] = []
-    for (x, y, w, h), score in found:
-        x, y = max(0, int(ox + x / scale)), max(0, int(oy + y / scale))
-        w, h = min(W - x, int(w / scale)), min(H - y, int(h / scale))
-        if score >= floor and w >= 8 and h >= 8:
-            out.append(((x, y, w, h), score))
-    return out
-
-
-def _near(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
-    """True when `b` stands beside `a`: alike in size, within NEAR_WIDTHS of its own widths."""
-    reach = NEAR_WIDTHS * b[2]
-    return (1 / NEAR_SIZE < a[2] / b[2] < NEAR_SIZE and abs(a[0] + a[2] / 2 - b[0] - b[2] / 2) < reach
-            and abs(a[1] + a[3] / 2 - b[1] - b[3] / 2) < reach)
-
-
-def _further_faces(img: np.ndarray, known: list[tuple[int, int, int, int]],
-                   first: list[Proposal], art_like: bool) -> tuple[list[tuple[int, int, int, int]], bool]:
-    """The faces the first pass over the photo did not give (`known`): its boxes on the brightened photo (`first`),
-    judged alike; every box of the further passes that is sure to be a face close up; and the less sure small ones
-    beside a sure one. In an `art_like` photo only those _living_among_art keeps. And whether every look ran."""
-    faces: list[tuple[int, int, int, int]] = []
-    sure: list[tuple[int, int, int, int]] = []
-    unsure: list[tuple[int, int, int, int]] = []
-    ran = True
-
-    def add(box: tuple[int, int, int, int]) -> None:
-        if not any(_same_face(box, f) for f in [*known, *faces]):
-            faces.append(box)
-
-    for proposed, score in first:
-        box = _face_geometry(proposed, img.shape[1], img.shape[0])
-        if box is not None and not any(_same_face(box, k) for k in known) and _local_verdict(img, box, score):
-            add(box)
-    for a_pass in (_further_passes, _whole_pass, lambda im: _crowd_pass(im, sure)):
-        proposals = a_pass(img)
-        if proposals is None:
-            return faces, False
-        candidates: list[Proposal] = []
-        for box, score in sorted(proposals, key=lambda p: -p[1]):   # the surest box of those on one face
-            if (not any(_same_face(box, c) for c, _ in candidates) and _face_sized(img, box, score)
-                    and not _printed_letter(img, box)):
-                candidates.append((box, score))
-        likeness = _likeness(img, [box for box, _ in candidates])
-        if likeness is None:
-            return faces, False
-        for (box, score), like in zip(candidates, likeness, strict=True):
-            large = box[2] >= REFIND_MIN_WIDTH
-            if like >= (LIKENESS_SURE_SCORED if score >= SURE_SCORE else LIKENESS_SURE):
-                again = _found_again(img, box) if large else 1.0
-                ran = ran and again is not None   # the second look could not run: the box is kept
-                if again is None or again >= REFIND_MIN_SCORE:
-                    sure.append(box)
-                    add(box)
-            elif not large and like >= (LIKENESS_NEAR_SCORED if score >= LOCAL_MIN_SCORE else LIKENESS_NEAR):
-                unsure.append(box)
-    for box in unsure:
-        if any(_near(s, box) for s in sure):
-            add(box)
-    return _living_among_art(img, known, faces) if art_like else faces, ran
-
-
-def _living_among_art(img: np.ndarray, known: list[tuple[int, int, int, int]],
-                      faces: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
-    """Those of `faces` (the further passes') that may be living people in a photo of statues or paintings: by the
-    colour of the box and its neighbours against what surrounds them (ART_*). `known`, the first pass's faces, only
-    count as neighbours."""
-    lab = cv2.cvtColor(img[::8, ::8].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-    if float(np.hypot(lab[:, :, 1].std(), lab[:, :, 2].std())) < COLOURLESS_AB:
-        return faces
-    apart = {box: _colour_apart(img, box) for box in [*known, *faces]}
-    likeness = _likeness(img, faces)
-    kept = []
-    for i, box in enumerate(faces):
-        company = [apart[b] for b in apart if _near(b, box)]
-        if len(company) >= ART_COMPANY:
-            living = float(np.median(company)) >= ART_COMPANY_AB
-        else:
-            living = apart[box] >= ART_ALONE_AB and (likeness is None or likeness[i] >= LIKENESS_SURE)
-        if living:
-            kept.append(box)
+        for (x, y, w, h), score in found:
+            x0, y0 = max(0, int(x / part)), max(0, int(y / part))
+            box = _face_geometry((x0, y0, min(W - x0, int(w / part)), min(H - y0, int(h / part))), W, H)
+            if score >= PROPOSE_MIN_SCORE and box is not None:
+                boxes.append((box, score))
+    kept: list[Proposal] = []
+    for box, score in sorted(boxes, key=lambda p: -p[1]):
+        if not any(_same_face(box, k) for k, _ in kept):
+            kept.append((box, score))
     return kept
 
 
@@ -758,6 +615,72 @@ def _same_face(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bo
     def holds(p, q):
         return p[0] <= q[0] + q[2] // 2 <= p[0] + p[2] and p[1] <= q[1] + q[3] // 2 <= p[1] + p[3]
     return (holds(a, b) or holds(b, a)) and 0.5 < a[2] / b[2] < 2.0
+
+
+def _inks(img: np.ndarray, box: tuple[int, int, int, int], margin: float) -> tuple[float, float]:
+    """How much of the a*b* in the box (with `margin` of it around) its brightness does not explain, and the mean a*b*:
+    a print in one ink leaves next to nothing."""
+    x, y, w, h = box
+    dx, dy = margin * w, margin * h
+    part = img[max(0, int(y - dy)):int(y + h + dy), max(0, int(x - dx)):int(x + w + dx)]
+    part = cv2.resize(part, (24, max(8, round(part.shape[0] * 24 / part.shape[1]))), interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(part.astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float64)
+    light = np.stack([np.ones(len(lab)), lab[:, 0] / 50, (lab[:, 0] / 50) ** 2], 1)
+    curve, *_ = np.linalg.lstsq(light, lab[:, 1:], rcond=None)
+    return float(np.hypot(*(lab[:, 1:] - light @ curve).std(0))), float(np.hypot(lab[:, 1], lab[:, 2]).mean())
+
+
+def _one_ink(img: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """True when the box with its edges holds one ink on paper: a poster's face."""
+    left, mean = _inks(img, box, 0.25)
+    return left < INKS_MIN_AROUND and left < INKS_MIN_SHARE * max(4.0, mean)
+
+
+def _beside(box: tuple[int, int, int, int], face: tuple[int, int, int, int]) -> bool:
+    """True when `box` stands beside `face`: alike in size, within COMPANY_WIDTHS of its widths."""
+    reach = COMPANY_WIDTHS * face[2]
+    return (1 / COMPANY_SIZE < box[2] / face[2] < COMPANY_SIZE
+            and abs(box[0] + box[2] / 2 - face[0] - face[2] / 2) < reach
+            and abs(box[1] + box[3] / 2 - face[1] - face[3] / 2) < reach)
+
+
+def _living_faces(view: np.ndarray, candidates: list[Proposal]) -> list[tuple[int, int, int, int]] | None:
+    """Those of `candidates` that look like a living person's face: found again in the small looks (_likeness), of
+    another colour than what is around and under it (AROUND_MIN_AB, _body_apart), and in more than one ink (_inks); a
+    doubtful one when a second look finds it for sure (AGAIN_*); then the weaker ones beside COMPANY of those. None when
+    the looks could not run."""
+    boxes = [box for box, _ in candidates]
+    colours = [_colour_apart(view, box) for box in boxes]
+    likeness = _likeness(view, boxes, [c[0] for c in colours])
+    if likeness is None:
+        return None
+    colourless = _colourless(view)
+    H, W = view.shape[:2]
+    sure, weaker = [], []
+    for (box, score), (_, apart), like in zip(candidates, colours, likeness, strict=True):
+        x, y, w, h = box
+        coloured = colourless or (apart >= AROUND_MIN_AB and _body_apart(view, box)
+                                  and _inks(view, box, 0.0)[0] >= INKS_MIN and not _one_ink(view, box))
+        at_edge = x <= 1 or y <= 1 or x + w >= W - 1 or y + h >= H - 1
+        alike = coloured and score >= SURE_SCORE and like >= (EDGE_LIKENESS if at_edge else LIKENESS_MIN)
+        doubtful = (coloured and w <= AGAIN_WIDEST
+                    and (like >= AGAIN_LIKENESS_GREY if colourless
+                         else like >= AGAIN_LIKENESS and apart >= AGAIN_AROUND_AB))
+        beside = (like >= COMPANY_LIKENESS and score + like >= COMPANY_SUM
+                  and (colourless or (apart >= COMPANY_AROUND_AB and not _one_ink(view, box))))
+        if alike and (at_edge or w < AGAIN_WIDTH or like >= LIKENESS_CLEAR):
+            sure.append(box)
+            continue
+        if not (alike or doubtful or beside):
+            continue
+        again = _found_again(view, box)
+        if again is None:
+            return None
+        if again >= AGAIN_MIN_SCORE and doubtful or again >= AGAIN_FLOOR and alike:
+            sure.append(box)
+        elif beside and again >= (COMPANY_AGAIN if w >= AGAIN_WIDTH else COMPANY_AGAIN_NARROW):
+            weaker.append(box)
+    return sure + [box for box in weaker if sum(_beside(box, face) for face in sure) >= COMPANY]
 
 
 AMBIGUOUS_TASK = "privacy:ambiguous-face"  # llm_usage task of every crop sent by _ambiguous_cloud_verdict
@@ -832,20 +755,15 @@ def detect_human_faces(
     threshold: float = FACE_PRIVACY_SKIN_THRESHOLD,
     status: Optional[dict] = None,
     art_like: bool = False,
+    frame: tuple[int, int] = PORTRAIT,
 ) -> List[Tuple[int, int, int, int]]:
     """
-    Detects bounding boxes of living human faces in an image.
-    Uses multi-stage detection:
-    1. Cognitive Vision detection (catches distant pedestrians, turned profiles, crowd members), with
-       FACE_VERIFY_CLOUD on only.
-    2. YuNet neural face detection (local facial landmarks), then further passes for the
-       faces it does not give (_further_faces).
-    3. Every candidate, from either, narrowed to face proportions and verified against sculptures,
-       carvings, ornaments and artwork; with FACE_VERIFY_CLOUD off, on this machine (_local_verdict).
-       In an `art_like` photo (looks_like_art) the faces the local check keeps cannot be told from carved or
-       painted ones: with FACE_VERIFY_CLOUD_AMBIGUOUS on, Gemini's paid tier is asked about each crop; off, or
-       unanswered, they are blurred.
-       The further passes keep fewer boxes in such a photo (_living_among_art).
+    The faces of living people a viewer could recognise in a delivered picture of the photo, as boxes (x, y, w, h) of
+    the photo. It is looked at near the largest size it is shown at (_largest_shown), at three scales, by YuNet
+    (_proposals), and by Gemini too with FACE_VERIFY_CLOUD on. A face under RECOGNISABLE_PX in the delivered
+    picture is left alone. Each other box is then told from a carving, a painting and a texture on this machine
+    (_living_faces), or with FACE_VERIFY_CLOUD on by a vision model. In an `art_like` photo (looks_like_art), with
+    FACE_VERIFY_CLOUD_AMBIGUOUS on, Gemini's paid tier is asked about the faces kept; unanswered, they are blurred.
     `status`, when given, gets "complete": False if a detector failed (the answer is then not cached), and
     "cloud_calls" / "cloud_cost_usd" for the ambiguous crops sent.
     """
@@ -857,106 +775,61 @@ def detect_human_faces(
         return []
 
     H, W = img.shape[:2]
+    shown = _largest_shown(W, H, frame)
+    scale = min(1.0, shown)
+    size = (max(8, round(W * scale)), max(8, round(H * scale)))
+    plain = cv2.resize(img, size, interpolation=cv2.INTER_AREA) if scale < 1.0 else img
+    view = _full_range(plain)
+    smallest = BOX_OF_FACE * RECOGNISABLE_PX * scale / shown   # px in the view
 
-    # Stage 1: Cognitive Vision Detection, only with FACE_VERIFY_CLOUD on (the photo leaves the machine)
+    # Stage 1: the photo is looked at on this machine, and by Gemini only with FACE_VERIFY_CLOUD on
     cloud = cloud_verify()
-    cognitive_boxes = _detect_faces_cognitive_gemini(img) if cloud else []
-    if cognitive_boxes is None:
-        cognitive_boxes, status["complete"] = [], False
+    cognitive = _detect_faces_cognitive_gemini(img) if cloud else []
+    if cognitive is None:
+        cognitive, status["complete"] = [], False
+    proposed = _proposals(view)
+    if proposed is None:   # YuNet could not run: the cascade stands in, and its answer is not a complete one
+        status["complete"] = False
+        grey = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
+        proposed = [((int(x), int(y), int(w), int(h)), 1.0) for x, y, w, h in
+                    _get_cascade().detectMultiScale(grey, scaleFactor=1.1, minNeighbors=5, minSize=(16, 16))]
+        judged = False
+    else:
+        judged = True
 
-    # Stage 2: YuNet Neural Face Detection. Each box keeps YuNet's score for the local verdict. On this machine a
-    # photo that is not bright is looked at a second time with its brightest parts brought to white (_full_range), as
-    # the further passes see it; a box is judged on the picture it was found in.
-    thorough = thorough_check()
-    bright = _full_range(img) if thorough else img
-    yunet_candidates: list[tuple[tuple[int, int, int, int], float | None]] = []
-    bright_candidates: list[Proposal] = []
-    with _DETECTOR_LOCK:
-        yunet = _get_yunet(W, H)
-        yunet_ran = False
-        if yunet is None:   # the model is missing or would not load: the cascade's answer is not a complete one
-            status["complete"] = False
+    # Stage 2: a face too small to be recognised in the delivered picture is left alone; so is a printed letter
+    candidates = [(box, score) for box, score in proposed
+                  if box[2] >= smallest and not (judged and _printed_letter(plain, box))]
 
-        if yunet is not None:
-            try:
-                for view, boxes in ((img, yunet_candidates), (bright, bright_candidates))[:1 if bright is img else 2]:
-                    _, faces = yunet.detect(view)
-                    yunet_ran = True
-                    for f in _finite(faces):
-                        x, y, w, h = map(int, f[:4])
-                        if w >= 8 and h >= 8:
-                            box = (max(0, x), max(0, y), min(W - max(0, x), w), min(H - max(0, y), h))
-                            boxes.append((box, float(f[-1])))
-            except Exception as e:
-                log.warning("YuNet detection error (%s); falling back to cascade.", e)
+    # Stage 3: a living person's face, or a carved, painted or printed one?
+    faces: list[tuple[int, int, int, int]] = []
+    if cloud:   # every box, the model's own too, is verified alike (production Amber Room beat 7, 2026-10-26)
+        own = [b for box in cognitive if (b := _face_geometry(tuple(round(v * scale) for v in box), *size)) is not None
+               and b[2] >= smallest]
+        boxes = own + [box for box, score in candidates
+                       if score >= SURE_SCORE and not any(_same_face(box, o) for o in own)]
+        for box in boxes:
+            verdict = _is_living_human_candidate(view, box)
+            if verdict is None:   # the check could not run: blurred anyway, and the result is not cached
                 status["complete"] = False
-
-        # Without the cloud, the cascade stands in only for a YuNet that could not run: after YuNet found
-        # nothing, its boxes were all false (92 of 92 on the development photos: windows, trees, letters).
-        if not yunet_candidates and not cognitive_boxes and (cloud or not yunet_ran):
-            cascade = _get_cascade()
-            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            boxes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(16, 16))
-            for (x, y, w, h) in boxes:
-                yunet_candidates.append(((int(x), int(y), int(w), int(h)), None))
-
-    # Stage 3: Merge and Verify. A model-proposed box is verified exactly as a detector box is: accepted
-    # unverified, a Gemini box on a plain mirror beside a gilded column became a flat grey oval that the
-    # release gate blocked, and the regeneration reused the same photo (production Amber Room beat 7,
-    # 2026-10-26). Boxes are first narrowed to face proportions (dev Roman photo 19, audit 2026-10-28).
-    candidates: List[Tuple[int, int, int, int]] = []
-    scores: list[float | None] = []
-    for b, score in [*((b, None) for b in cognitive_boxes), *yunet_candidates]:
-        b = _face_geometry(b, W, H)
-        if b is None:
-            continue
-        bx, by, bw, bh = b
-        bcx, bcy = bx + bw // 2, by + bh // 2
-        covered = any(
-            (gx <= bcx <= gx + gw and gy <= bcy <= gy + gh) or
-            (bx <= gx + gw // 2 <= bx + bw and by <= gy + gh // 2 <= by + bh)
-            for (gx, gy, gw, gh) in candidates
-        )
-        if not covered:  # a detector box on a face the model already proposed is one candidate, checked once
-            candidates.append(b)
-            scores.append(score)
-    verified_faces = []
-    ask_ambiguous = art_like and ambiguous_cloud()
-    for b, score in zip(candidates, scores):
-        verdict = _is_living_human_candidate(img, b) if cloud else _local_verdict(img, b, score)
-        if verdict and ask_ambiguous:  # kept locally, in an art-like photo: a carving or a visitor?
-            verdict = _ambiguous_cloud_verdict(img, b, status)
-        if verdict is None:  # the check could not run: blurred anyway, and the result is not cached
+            if verdict is not False:
+                faces.append(box)
+    elif not judged:
+        faces = [box for box, _ in candidates]
+    else:
+        living = _living_faces(view, candidates)
+        if living is None:   # the closer looks could not run: what YuNet was sure of is blurred, and not cached
             status["complete"] = False
-        if verdict is not False:
-            verified_faces.append(b)
-    if yunet_ran and thorough:
-        further, ran = _further_faces(bright, verified_faces, bright_candidates, art_like)
-        status["complete"] = status["complete"] and ran   # YuNet failed after the first pass: blurred, not cached
-        if ask_ambiguous:
-            answers = [_ambiguous_cloud_verdict(img, b, status) for b in further]
+            living = [box for box, score in candidates if score >= SURE_SCORE]
+        faces = living
+        if art_like and ambiguous_cloud():   # a carving or a visitor?
+            answers = [_ambiguous_cloud_verdict(view, box, status) for box in faces]
             status["complete"] = status["complete"] and None not in answers
-            further = [b for b, verdict in zip(further, answers, strict=True) if verdict is not False]
-        candidates, verified_faces = [*candidates, *further], [*verified_faces, *further]
-    rejected = len(candidates) - len(verified_faces)
-    if rejected:
-        log.info("Face privacy: %d of %d candidate box(es) were not a living person's face.", rejected, len(candidates))
-
-    # Stage 4: Deduplicate overlapping boxes
-    deduped: List[Tuple[int, int, int, int]] = []
-    for b in verified_faces:
-        bx, by, bw, bh = b
-        bcx, bcy = bx + bw // 2, by + bh // 2
-        dup = False
-        for db in deduped:
-            dx, dy, dw, dh = db
-            if dx <= bcx <= dx + dw and dy <= bcy <= dy + dh and abs(bw - dw) < 40 and abs(bh - dh) < 40:
-                dup = True
-                break
-        if not dup:
-            deduped.append(b)
-
-    return deduped
+            faces = [box for box, verdict in zip(faces, answers, strict=True) if verdict is not False]
+    if len(faces) < len(candidates):
+        log.info("Face privacy: %d of %d candidate box(es) were not a living person's face.",
+                 len(candidates) - len(faces), len(candidates))
+    return [(round(x / scale), round(y / scale), round(w / scale), round(h / scale)) for x, y, w, h in faces]
 
 
 # Soft-focus de-identification (audit 2026-10-28). The old blur used a Gaussian kernel as large as the box with
@@ -1105,6 +978,32 @@ def is_artwork(image_path: Path) -> bool:
     return any(word in text for word in ARTWORK_WORDS) and not _photograph(record, text)
 
 
+ARCHIVAL_YEARS = 75        # a photo this old, by its record's year, is archival: its adults are historical people ...
+ONE_TONE_INKS = 1.5        # ... if it looks old: black and white or in one tint (_inks of the whole photo)
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+
+
+def _archival(record: dict, photo: Path) -> bool:
+    """True for a photo in one tone taken ARCHIVAL_YEARS ago or earlier, and for a black-and-white one in the public
+    domain without a later year: neither its record's, nor one in its title or a category. An old year alone is not:
+    a colour photo filed under one shows the year of its subject."""
+    year, latest = record.get("year"), date.today().year - ARCHIVAL_YEARS
+    if isinstance(year, int):
+        if year > latest:
+            return False
+    elif ("public domain" not in str(record.get("license") or "").lower()
+          or any(int(y) > latest for y in _YEAR.findall(" ".join([str(record.get("title") or ""),
+                                                                   *map(str, record.get("categories") or [])])))):
+        return False
+    img = cv2.imread(str(photo))
+    if img is None:
+        return False
+    if not isinstance(year, int):
+        return _colourless(img)
+    small = cv2.resize(img, (96, 96), interpolation=cv2.INTER_AREA)
+    return _inks(small, (0, 0, 96, 96), 0.0)[0] < ONE_TONE_INKS
+
+
 # A category of artworks ("1895 paintings", "Engravings of Rome"), not of what stands in a photo ("... Manuscript
 # Library", "Illuminated buildings").
 _ARTWORKS = re.compile(r"\b(manuscripts|paintings|frescoe?s|mosaics|engravings|etchings|woodcuts|lithographs|drawings|"
@@ -1122,36 +1021,41 @@ def _photograph(record: dict, text: str) -> bool:
                         for k in ("title", "description") for word in ARTWORK_WORDS))
 
 
+def _left_alone(image_path: Path) -> str:
+    """Why the photo's own record leaves its faces alone ("artwork", "an archival photo"), or "".
+    A statue or a relief named in it does not: visitors stand before those (review, 24 Dec 2026)."""
+    if is_artwork(image_path):
+        return "artwork"
+    record = _source_record(image_path) or {}
+    return "an archival photo" if _archival(record, image_path) else ""
+
+
 def blur_human_faces(
     image_path: Path,
     output_path: Optional[Path] = None,
     threshold: float = FACE_PRIVACY_SKIN_THRESHOLD,
+    frame: tuple[int, int] = PORTRAIT,
 ) -> Path:
     """
-    Inspects image at `image_path`. If living human faces are detected,
-    creates an anonymized version with blurred faces.
-    Returns path to anonymized image (cached or saved to output_path).
-    If no human faces are present or feature is disabled, returns original path.
+    A copy of the photo with the living people's faces blurred that a viewer could recognise in a delivered picture of
+    `frame` px (cached, or saved to output_path). The photo itself when there are none, when its record says it is
+    artwork or archival (_left_alone), or when face blurring is off (src/face_blurring.py):
+    then nothing is looked for and no copy, made while it was on, is used.
     """
     image_path = Path(image_path)
-    if not FACE_PRIVACY_ENABLED or not image_path.exists():
+    if not image_path.exists() or not face_blurring.current():
         return image_path
-    if is_artwork(image_path):
-        log.info("Face privacy skipped for %s: its source record marks it as artwork.", image_path.name)
+    if why := _left_alone(image_path):
+        log.info("Face privacy skipped for %s: its source record says it is %s.", image_path.name, why)
         return image_path
 
     # Check cache if output_path not explicitly specified
-    cache_file = _cache_path(image_path) if output_path is None else Path(output_path).with_suffix(".png")
-    if cache_file.exists():
+    cache_file = _cache_path(image_path, frame) if output_path is None else Path(output_path).with_suffix(".png")
+    from .lineage import made_from, record_derived
+    if cache_file.exists() and made_from(cache_file, image_path):   # one without its record (a stop) is made again
         return cache_file
     if output_path is None and _no_faces_mark(cache_file).exists():
         return image_path
-    if output_path is None and not thorough_check() and not cloud_verify():   # no thorough answer: the quick look's
-        cache_file = _cache_path(image_path, quick=True)
-        if cache_file.exists():
-            return cache_file
-        if _no_faces_mark(cache_file).exists():
-            return image_path
 
     img = cv2.imread(str(image_path))
     if img is None:
@@ -1159,7 +1063,8 @@ def blur_human_faces(
         return image_path
 
     status: dict = {}
-    faces = detect_human_faces(img, threshold=threshold, status=status, art_like=looks_like_art(image_path))
+    faces = detect_human_faces(img, threshold=threshold, status=status, art_like=looks_like_art(image_path),
+                               frame=frame)
     if status.get("cloud_calls"):
         log.info("Face privacy for %s: %d ambiguous face crop(s) checked by Gemini, $%.4f.", image_path.name,
                  status["cloud_calls"], status["cloud_cost_usd"])
@@ -1191,49 +1096,90 @@ def blur_human_faces(
         raise
     try:
         os.replace(unfinished, cache_file)
+        copy = cache_file
     except OSError as e:   # another process holds the finished copy open, or a scanner this one
-        kept = cache_file if status["complete"] and cache_file.exists() else unfinished
+        copy = cache_file if status["complete"] and cache_file.exists() else unfinished
         log.warning("Face privacy: the copy of %s could not be put in place (%s); using %s.", image_path.name, e,
-                    kept.name)
-        if kept is cache_file:
+                    copy.name)
+        if copy is cache_file:
             with contextlib.suppress(OSError):
                 unfinished.unlink(missing_ok=True)
-        return kept
-    return cache_file
+    record_derived(copy, [image_path], BLUR_OPERATION, {"faces": len(faces)})
+    return copy
+
+
+BLUR_OPERATION = "face_blur"   # the lineage operation of a blurred copy; its settings hold the number of faces
+
+
+def blurred_crop(crop: Image.Image, photo: Path) -> tuple[Image.Image, int]:
+    """A crop cut from `photo` to be shown on its own (picture_coverage's punch-ins), with its recognisable faces
+    blurred, and how many: a face left alone in the whole photo as too small may be large in it. The crop itself when
+    its record leaves its faces alone or face blurring is off."""
+    if not face_blurring.current() or _left_alone(photo):
+        return crop, 0
+    img = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
+    faces = detect_human_faces(img, art_like=looks_like_art(photo))
+    if not faces:
+        return crop, 0
+    return Image.fromarray(cv2.cvtColor(blur_faces_on_image(img, faces), cv2.COLOR_BGR2RGB)), len(faces)
+
+
+def blurred_faces(pictures: Iterable[Path]) -> dict[str, int]:
+    """How many faces are blurred in each of `pictures` (a scene's still or clip, a cover's photo), by the picture's
+    original, read from the lineage beside it."""
+    import json
+
+    from .lineage import sidecar
+    out: dict[str, int] = {}
+    for picture in pictures:
+        path, count = Path(picture), 0
+        for _ in range(8):   # clip <- crop <- blurred copy <- balanced <- upscaled <- photo
+            try:
+                made = json.loads(sidecar(path).read_text(encoding="utf-8"))
+                source = made["sources"][0]["path"]
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                break
+            settings = made.get("settings") or {}
+            drawn = settings.get("inputs")
+            count += int(settings.get("faces") or (drawn.get("faces") if isinstance(drawn, dict) else 0) or 0)
+            if len(made["sources"]) != 1:   # a graphic drawn from several files (then_now, from two photos)
+                break
+            path = Path(source)
+        out[str(path)] = max(count, out.get(str(path), 0))
+    return out
 
 
 def anonymize_media(
     media_path: Path,
     output_path: Optional[Path] = None,
+    frame: tuple[int, int] = PORTRAIT,
 ) -> Path:
     """
-    Universal media privacy filter. For images, detects and blurs human faces.
+    Universal media privacy filter. For images, detects and blurs human faces (blur_human_faces).
     Non-image media or images without human faces are returned untouched.
     """
     media_path = Path(media_path)
     image_extensions = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
     if media_path.suffix.lower() in image_extensions:
-        result = blur_human_faces(media_path, output_path=output_path)
-        if Path(result).resolve() != media_path.resolve():
-            from .lineage import record_derived
-            record_derived(result, [media_path], "face_blur")
-        return result
+        return blur_human_faces(media_path, output_path=output_path, frame=frame)
     return media_path
 
 
-def anonymize_all(paths: List[Path]) -> List[Path]:
-    """Applies human face de-identification across a list of media paths, in order.
+def anonymize_all(paths: list[Path], frame: tuple[int, int] = PORTRAIT) -> list[Path]:
+    """Applies human face de-identification across a list of media paths, in order, for a delivered picture of
+    `frame` px (LANDSCAPE for the 16:9 video).
     Each distinct file is checked once (a repeated path gets the same verdict), and
     separate files are checked in parallel; every file gets exactly the check it would alone."""
     from .run_cost import stage_context, submit_with_context
 
     paths = [Path(p) for p in paths]
     unique = list(dict.fromkeys(paths))
+    check = functools.partial(anonymize_media, frame=frame) if frame != PORTRAIT else anonymize_media
     with stage_context("checks"):
         if len(unique) <= 1:
-            done = {p: anonymize_media(p) for p in unique}
+            done = {p: check(p) for p in unique}
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_IMAGES, len(unique))) as pool:
-                futs = [submit_with_context(pool, anonymize_media, p) for p in unique]
-                done = dict(zip(unique, [f.result() for f in futs]))
+                futs = [submit_with_context(pool, check, p) for p in unique]
+                done = dict(zip(unique, [f.result() for f in futs], strict=True))
     return [done[p] for p in paths]

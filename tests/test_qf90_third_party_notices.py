@@ -151,8 +151,7 @@ def test_a_blur_made_without_yunet_is_not_cached(no_yunet, tmp_path, monkeypatch
         def detectMultiScale(self, gray, **kwargs):
             return [(40, 40, 60, 60)]
     monkeypatch.setattr(no_yunet, "_get_cascade", lambda: Cascade())
-    monkeypatch.setattr(no_yunet, "_local_verdict", lambda img, box, score: True)
-    monkeypatch.setattr(no_yunet, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(no_yunet, "is_artwork", lambda path: False)
     monkeypatch.setattr(no_yunet, "looks_like_art", lambda path: False)
     photo = tmp_path / "visitor.jpg"
@@ -160,4 +159,4 @@ def test_a_blur_made_without_yunet_is_not_cached(no_yunet, tmp_path, monkeypatch
     out = no_yunet.blur_human_faces(photo)
     assert out.name.endswith("_partial.png") and out.is_file()
     assert no_yunet.blur_human_faces(photo) == out    # rebuilt each time: never read back as a cache
-    assert not [p for p in (tmp_path / "cache").iterdir() if not p.name.endswith("_partial.png")]
+    assert not [p for p in (tmp_path / "cache").iterdir() if "_partial.png" not in p.name]

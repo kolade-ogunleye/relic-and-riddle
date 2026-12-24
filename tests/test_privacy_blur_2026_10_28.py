@@ -123,7 +123,7 @@ class _OneFace:
 
 def test_a_detector_failure_is_not_cached(monkeypatch, tmp_path):
     # Audit 2026-10-28: a Gemini timeout cached a YuNet-only answer for good.
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: _OneFace())
     monkeypatch.setattr(privacy, "_is_living_human_candidate", lambda im, b: True)
@@ -194,7 +194,7 @@ def test_roman_photo_19_head_and_body_boxes_blur_as_soft_heads(monkeypatch):
 @pytest.mark.skipif(not _the_dev_photo(AMBER, "8a10b7abeba550b1"), reason="the dev photo is not here")
 def test_amber_room_mirror_box_is_not_blurred_when_the_verifier_refuses(monkeypatch, tmp_path):
     # Production Amber Room beat 7: Gemini's box over the plain mirror (recovered from the cached blur).
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(privacy, "_detect_faces_cognitive_gemini", lambda im: [(3521, 3115, 144, 230)])
     monkeypatch.setattr(privacy, "_get_yunet", lambda w, h: None)

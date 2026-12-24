@@ -71,7 +71,7 @@ from src.improve import REASONS, SCRIPT_REASONS
 from src.operator_jobs import JobCancelled, Refusal, checkpoint
 from src.audio_engine import BrokenTimingsHeld, NoLicensedVoice
 from src import voice_licence
-from src import host_state
+from src import face_blurring, host_state
 
 log = logging.getLogger("pipeline")
 
@@ -1483,6 +1483,7 @@ class PipelineCoordinator:
 
         with run_context(run_id):
             try:
+                face_blurring.for_run(self.db, run_id)   # fixed here: a tap from now on counts for the next run
                 self._check_cancel(run_id)
                 # 1. Visual assets
                 self._screen_photos(topic)
@@ -1780,7 +1781,7 @@ class PipelineCoordinator:
                 scene_media, _ = ensure_all(scene_media)
                 scene_media = colour_balance.balance_all(scene_media)   # a gentle cast and exposure balance
                 hero_img = prepared_still(hero_img)
-                *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img])
+                *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img], frame=privacy.LANDSCAPE)
 
                 # Inherit or load verified graphics data into payload
                 self._inherit_graphics_data(tid, parent_run_id, payload)
@@ -1975,6 +1976,7 @@ class PipelineCoordinator:
         timer.record("deep_qa", time.perf_counter() - t0)
         log.info("Documentary quality audit: score=%d/100, certified=%s",
                  quality_audit["score"], quality_audit["certified"])
+        payload["face_note"] = face_blurring.note(self.db, run_id, extended_scenes)
 
         self._verify_final_copy(payload, topic)
         # Cryptographic Provenance Ledger
@@ -4166,6 +4168,7 @@ class PipelineCoordinator:
     def _produce_and_publish(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status) -> Dict[str, Any]:
         from src.audio_engine import run_voice
         with run_context(run_id), run_voice(self._run_voice_key(dry_run)):
+            face_blurring.for_run(self.db, run_id)   # fixed here: a tap from now on counts for the next run
             self._check_cancel(run_id)
             self.progress_msg_id = None
             feedback = self._feedback()
@@ -5295,6 +5298,7 @@ class PipelineCoordinator:
                 return []
             reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0)
             reserve = privacy.anonymize_all([prepared_still(p) for p in reserve])
+            reserve.sort(key=lambda p: any(privacy.blurred_faces([p]).values()))   # rc90: one without a blur first
             log.info("Pictures: %d photo beat(s) short; %d context photo(s) held in reserve against a repeat: %s.",
                      short, len(reserve), ", ".join(Path(p).name for p in reserve))
             return [Path(p) for p in reserve]
@@ -6212,6 +6216,7 @@ class PipelineCoordinator:
         # F-05: a dry run makes it while its carousel is drawn for review (below); production makes it here, as before
         review_mp4 = None if dry_run else review_proxy(t0)
         payload["qa_summary"] = qa_summary_html(qa, render_beats)   # the look's times, on the master's clock
+        payload["face_note"] = face_blurring.note(self.db, run_id, [*scenes, hero_img])
         # The look's findings in the record, so the release gate reads them (src/release.py): a major picture
         # finding was shown on the card beside "all checks pass" (Nazca, 2026-10-25).
         payload["video_check"] = {"run": qa is not None,

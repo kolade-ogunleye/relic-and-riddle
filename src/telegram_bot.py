@@ -274,7 +274,8 @@ class V2CardUnavailable(ValueError):
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
 V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "copy_check_note", "subject_note",
                 "hook_signal_note", "payoff_note", "picture_lines_note", "voice_note", "models_note", "music_note",
-                "motion_note", "graphics_note", "reconstruction_note", "footage_note", "beat_image_note", "source_note")
+                "motion_note", "graphics_note", "face_note", "reconstruction_note", "footage_note", "beat_image_note",
+                "source_note")
 V2_SCRIPT_ROOM = 1500   # characters of narration the V2 card shows; the rest is named (Edit text has it whole)
 
 
@@ -3248,6 +3249,8 @@ class TelegramApprovalBot:
             text += "\n" + _format_note(script_payload["motion_note"])
         if script_payload.get("graphics_note"):
             text += "\n" + _format_note(script_payload["graphics_note"])
+        if script_payload.get("face_note"):   # rc90: how many faces are blurred, or that blurring was off
+            text += "\n" + _format_note(script_payload["face_note"])
         if script_payload.get("thumbnail_note"):   # QF-23: the YouTube thumbnail's headline, never cut
             text += "\n" + _format_note(script_payload["thumbnail_note"])
         holds = layout_hold_lines(script_payload.get("layout_holds"))

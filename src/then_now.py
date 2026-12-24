@@ -668,6 +668,9 @@ def _edge_density(rgb: Any) -> float:
     return float((cv2.Canny(y, 50, 150) > 0).mean())
 
 
+blurred_in: dict[str, int] = {}   # photo -> faces blurred when it was last loaded, for the clip's record
+
+
 def _load_clean(path: Path) -> Image.Image:
     """The photo as cover_crop reads it: EXIF-rotated, any caption strip cut off, RGBA."""
     return _load_clean_subject(path)[0]
@@ -681,8 +684,10 @@ def _load_clean_subject(path: Path) -> tuple[Image.Image, Image.Image | None]:
 
     from .hero_window import subject_box
     from .photo_hygiene import without_caption_strip
+    from .privacy import blurred_crop
     with Image.open(path) as im:
-        whole = ImageOps.exif_transpose(im).convert("RGBA")
+        shown, blurred_in[str(path)] = blurred_crop(ImageOps.exif_transpose(im), path)   # as in every picture (rc90)
+        whole = shown.convert("RGBA")
     clean, kept = without_caption_strip(whole)
     box = subject_box(whole, path)
     if box is None:
@@ -1629,7 +1634,8 @@ def record(clip: Path, old: Path, old_c: dict[str, Any], new: Path, new_c: dict[
     "unknown" and held the video). A record that cannot be written leaves it untraced, which holds for review."""
     from .lineage import record_graphic
     try:
-        record_graphic(clip, Path(__file__), {"builder": "then_now", "years": [old_c.get("year"), new_c.get("year")]},
+        record_graphic(clip, Path(__file__), {"builder": "then_now", "years": [old_c.get("year"), new_c.get("year")],
+                                               "faces": sum(blurred_in.get(str(p), 0) for p in (old, new))},
                        media_sources=[old, new],
                        source_credits=[{**c, "path": str(Path(p).resolve())} for p, c in ((old, old_c), (new, new_c))])
     except (OSError, TypeError, ValueError) as e:

@@ -156,6 +156,11 @@ Reinstall the previous artifact through lab automation if code rollback is neede
 A code rollback does not require restoring an old database: doing that can erase
 paid usage and replay publication. Reconcile uncertain uploads before any state
 restoration. Keep only one production bot poller active.
+After a rollback from rc90 to an earlier release, Face blurring is what `FACE_PRIVACY_ENABLED` in `.env` says: rc89 and
+older do not know the bot's switch and blur faces the older, broader way. If blurring was switched off in the bot, set
+`FACE_PRIVACY_ENABLED=false` before the older release starts. The switch's value stays in the database and decides again
+once rc90 is back.
+
 After a rollback from rc89 to rc88, dismiss any open item that says a run or a new version waits for Wikimedia, and
 requeue the topics Queue shows as "its last run is over": rc88 does not know a run that waited.
 

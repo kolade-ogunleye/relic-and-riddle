@@ -485,7 +485,7 @@ def test_the_card_is_drawn_from_the_photo_with_its_faces_blurred(setup, monkeypa
     from src import multi_format, privacy
     topic = setup.list_all_topics()[0]["id"]
     photo = tmp_path / "assets" / topic / "01_commons.jpg"
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "privacy")
     monkeypatch.setattr(privacy, "detect_human_faces", lambda img, status=None, **_: status.update(complete=True)
                         or [(700, 500, 90, 110)])

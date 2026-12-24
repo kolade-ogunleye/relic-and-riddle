@@ -49,6 +49,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cimprove": ("🧭", "Improvements", "cstat:"), "cdigest": ("📰", "Weekly digest", "cstat:"),
     "impinfo": ("🧭", "Proposal", "cimprove:"),   # one proposal's card, opened from Improvements (2026-12-19)
     "caccounts": ("🔗", "Accounts", "cstat:"), "calerts": ("🔔", "Alerts", "cstat:"), "jobs": ("🧰", "Jobs", "cstat:"),
+    "cface": ("🙈", "Face blurring", "cstat:"), "cfaceset": ("🙈", "Face blurring", "cstat:"),   # rc90: its switch
     "chelp": ("❓", "Help", HOME_CB),
     "runstop": ("⏹", "Cancel run", "jobs:"), "runstopok": ("⏹", "Cancel run", "jobs:"),
     "unqueue": ("⏹", "Cancel queued version", HOME_CB),
@@ -110,7 +111,7 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "review", "restore", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot", "shundo"}
+                  "shfind", "shlive", "shnot", "shundo", "cfaceset"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short

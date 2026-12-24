@@ -25,7 +25,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import REVIEW_STALE_PREFIX, PipelineDatabase
-from . import anniversaries, config
+from . import anniversaries, config, face_blurring
 from .telegram_images import UnknownReference, numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -4614,7 +4614,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 [{"text": "🗒️ Notices", "callback_data": "cnotices:"} if config.TELEGRAM_CLEAN_CHAT
                  else {"text": "🔔 Alerts", "callback_data": "calerts:"}, {"text": "🛡 Activity", "callback_data": "caudit:"}],
                 [{"text": "🧭 Improvements", "callback_data": "cimprove:"}, {"text": "📰 Digest", "callback_data": "cdigest:"}],
-                [{"text": "🧰 Jobs", "callback_data": "jobs:"}], [HOME]]
+                [{"text": "🧰 Jobs", "callback_data": "jobs:"}, face_blurring.button(db)], [HOME]]
+        if command in (face_blurring.SCREEN, face_blurring.SWITCH):
+            from .telegram_ui import with_nav
+            text, buttons = (face_blurring.screen(db) if command == face_blurring.SCREEN
+                             else face_blurring.switch(db, args.strip()))
+            return text, with_nav(buttons, "cstat:")
         if command in ("analytics", "canalytics"):  # the dashboard; typed subcommands open its other screens
             if args.replace(":", " ").lower().split()[:1] in (["chart"], ["graph"]):  # /analytics chart (2026-10-29)
                 return handle("cachart", "")

@@ -3,17 +3,12 @@ checked once, and a copy that a booked post was approved with stays as it is whe
 (docs/reviews/rc89-privacy-2026-12-23)."""
 import json
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
 from src import privacy
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def _photo(tmp_path, name="photo.png", grey=120):
@@ -28,11 +23,11 @@ def one_face(monkeypatch, tmp_path):
     checked = []
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "cache")
 
-    def detect(img, threshold=0.0, status=None, art_like=False):
+    def detect(img, threshold=0.0, status=None, art_like=False, frame=None):
         checked.append(int(img[0, 0, 0]))
         status["complete"] = True
         return [(100, 100, 60, 70)] if img[0, 0, 0] < 200 else []
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "detect_human_faces", detect)
     return checked
 
@@ -67,11 +62,11 @@ def test_an_incomplete_check_that_found_nothing_is_not_recorded(monkeypatch, tmp
     checked = []
     monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "cache")
 
-    def detect(img, threshold=0.0, status=None, art_like=False):
+    def detect(img, threshold=0.0, status=None, art_like=False, frame=None):
         checked.append(1)
         status["complete"] = False
         return []
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr("src.config.FACE_PRIVACY_ENABLED", True)
     monkeypatch.setattr(privacy, "detect_human_faces", detect)
     photo = _photo(tmp_path)
     assert privacy.blur_human_faces(photo) == photo and privacy.blur_human_faces(photo) == photo
@@ -101,11 +96,9 @@ def test_a_booked_carousel_keeps_the_copy_it_was_approved_with(one_face, monkeyp
     run_dir = tmp_path / "run"
     payload = {"carousel_slides": [{"title": "A"}], "narration_script": "n"}
     assert carousel_lazy.plan(run_dir, [approved], payload)["stills"][0]["path"] == str(approved)
-    monkeypatch.undo()
-    monkeypatch.setattr(privacy, "CACHE_DIR", approved.parent)
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr(privacy, "ALGORITHM_VERSION", "v_next")
     monkeypatch.setattr(privacy, "detect_human_faces",
-                        lambda img, threshold=0.0, status=None, art_like=False:
+                        lambda img, threshold=0.0, status=None, art_like=False, frame=None:
                         status.update(complete=True) or [(100, 100, 60, 70), (300, 300, 20, 24)])
     again = privacy.anonymize_media(photo)
     assert again != approved and again.exists()   # a new run looks again
@@ -137,7 +130,7 @@ def test_a_finished_copy_another_process_holds_open_is_used(one_face, monkeypatc
     _held(monkeypatch, before=lambda target: target.write_bytes(b"the other process's whole copy"))
     out = privacy.blur_human_faces(photo)
     assert out == privacy._cache_path(photo) and out.read_bytes().startswith(b"the other")
-    assert [p.name for p in privacy.CACHE_DIR.iterdir()] == [out.name]   # nothing unfinished is left
+    assert {p.name for p in privacy.CACHE_DIR.iterdir()} == {out.name, out.name + ".lineage.json"}  # whole
 
 
 def test_a_copy_that_cannot_be_put_in_place_serves_this_run(one_face, monkeypatch, tmp_path):
@@ -145,36 +138,3 @@ def test_a_copy_that_cannot_be_put_in_place_serves_this_run(one_face, monkeypatc
     _held(monkeypatch)
     out = privacy.blur_human_faces(photo)
     assert out != photo and cv2.imread(str(out)) is not None and not privacy._cache_path(photo).exists()
-
-
-def test_switched_off_a_thorough_answer_is_kept_and_a_quick_one_never_stands_for_it(one_face, monkeypatch, tmp_path):
-    """FACE_THOROUGH_CHECK: off, a photo looked at thoroughly keeps its copy (a paid clip made of it stays valid) or its
-    no-faces mark; one never seen gets the quick look's answer, which is not used once the setting is back on."""
-    def thorough(on):
-        monkeypatch.setattr("src.config.FACE_THOROUGH_CHECK", on)
-    monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD", False)
-    seen, plain = _photo(tmp_path, "seen.png"), _photo(tmp_path, "plain.png", grey=220)
-    thorough(True)
-    copy = privacy.blur_human_faces(seen)
-    assert privacy.blur_human_faces(plain) == plain and one_face == [120, 220]
-    thorough(False)
-    assert privacy.blur_human_faces(seen) == copy and privacy.blur_human_faces(plain) == plain
-    assert one_face == [120, 220]
-    new, empty = _photo(tmp_path, "new.png", grey=130), _photo(tmp_path, "empty.png", grey=230)
-    quick = privacy.blur_human_faces(new)
-    assert privacy.blur_human_faces(new) == quick != new and privacy.blur_human_faces(empty) == empty
-    assert privacy.blur_human_faces(empty) == empty and one_face == [120, 220, 130, 230]
-    thorough(True)
-    assert privacy.blur_human_faces(new) not in (quick, new) and privacy.blur_human_faces(empty) == empty
-    assert one_face == [120, 220, 130, 230, 130, 230]
-
-
-@pytest.mark.parametrize(("value", "on"), [("", True), ("true", True), ("on", True), ("ture", True),
-                                           ("false", False), ("Off", False), ("0", False), ("no", False)])
-def test_only_a_plain_no_switches_the_thorough_check_off(value, on):
-    """Read as a host sets it: a fresh Python, so no other test's configuration is touched."""
-    env = {k: v for k, v in os.environ.items() if k != "FACE_THOROUGH_CHECK"}
-    env["FACE_THOROUGH_CHECK"] = value   # set, if only to nothing: never read from a .env
-    code = "from src import config; print('ON' if config.FACE_THOROUGH_CHECK else 'OFF')"
-    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-    assert out.stdout.split()[-1] == ("ON" if on else "OFF")

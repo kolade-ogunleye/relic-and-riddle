@@ -108,6 +108,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
 | `src/fb_text_post.py` | Facebook text posts (QF-151, F1 "The Detail" and F2 "Myth vs evidence"): slot, fact selection, checked copy, review card with a one-use Approve & post, publish via upload_text; the lane machinery the photo card shares. |
 | `src/fb_photo_card.py` | Facebook photo fact card (QF-151 P1, Sat/Sun at the Reel's other time): a reviewed real photo of the fact's subject, one signed fact line and the Story credit drawn by the carousel's immersive slide, checked caption, contrast and AI label, publish via upload_photos. |
+| `src/face_blurring.py` | Face blurring on or off: the bot's switch (Status), .env's starting value, and one answer for each run. |
 | `src/fact_checker.py` | Search-grounded claim verification. |
 | `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |
 | `src/fact_evidence.py` | Bind a successful factual review to the exact public copy and research file. |
@@ -189,7 +190,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |
 | `src/posting_view.py` | The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on its own line |
 | `src/prevoice_lines.py` | Each narration sentence against the photos the video can show, before the paid voice (audit 2026-10-28). |
-| `src/privacy.py` | Automated human face de-identification & privacy compliance for documentary media. |
+| `src/privacy.py` | Blurs the faces of living people a viewer could recognise in the delivered picture; art, stone and archival photos are left alone. |
 | `src/probe.py` | /ask: answers "why did the system do X?" from the records of the run you mean. |
 | `src/process_state.py` | Read-only worker identity checks |
 | `src/prompt_fence.py` | Quoted material (web evidence, research notes, archive captions) reaches a model as data, never as instructions. |

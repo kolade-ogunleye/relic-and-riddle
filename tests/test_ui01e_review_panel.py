@@ -9,6 +9,7 @@ words"); typed input is asked inside the panel; a timeout becomes a Needs-you it
 its last review. A fake Bot API keeps ids, media, file ids and deletions; nothing calls Telegram."""
 import json
 import shutil
+import time
 from datetime import UTC
 from itertools import count
 from pathlib import Path
@@ -393,10 +394,20 @@ def test_regenerate_has_its_estimate_and_redo_without_a_note(db, tmp_path, monke
 
 
 # ------------------------------------------------------------------------------------------------ typed input
-def typed(bot, text, message_id=900, handler=None):
+def settled(bot, seconds=60):
+    """Waits for the edits the panel started beside itself (rc90: every Edit text runs as a job)."""
+    end = time.monotonic() + seconds
+    while bot.jobs.active and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not bot.jobs.active
+
+
+def typed(bot, text, message_id=900, handler=None, wait=True):
     update = {"update_id": message_id, "message": {"message_id": message_id, "text": text, "chat": {"id": 100},
                                                    "from": {"id": 7}, "date": int(bot.review.clock())}}
     bot._process_update(update, handler or (lambda c, a: ""))
+    if wait:
+        settled(bot)
 
 
 def test_in_my_words_rejects_with_the_typed_text_and_the_message_leaves(db, tmp_path, monkeypatch):

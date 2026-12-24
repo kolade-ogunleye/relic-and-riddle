@@ -306,7 +306,7 @@ def _finding(claim: str, where: str, why: str) -> dict[str, str]:
 _HEADLINE_SURFACES = ("title", "YouTube title", "on-screen cover")
 # The surfaces an edit can reach (Edit text's fields; their credit lines go through the credit rewrite). Any other
 # surface that differs leaves nothing to reduce: the whole copy is checked, as before.
-_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title")
+_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title", "story")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
 
 
@@ -341,15 +341,17 @@ def edit_scope(approved: dict[str, Any], payload: dict[str, Any]) -> list[tuple[
             return None
     out: list[tuple[str, str]] = []
     for where, texts in new.items():
-        before = [_norm(u) for t in old.get(where, []) for u in _units(where, t)]
         followed: dict[str, set[str | None]] = {}   # each sentence -> what came just before it (None: it opened)
-        for i, unit in enumerate(before):
-            followed.setdefault(unit, set()).add(before[i - 1] if i else None)
-        units = [u for t in texts for u in _units(where, t)]
-        for i, unit in enumerate(units):
-            previous = _norm(units[i - 1]) if i else None
-            if previous not in followed.get(_norm(unit), set()) and (where, unit) not in out:
-                out.append((where, unit))
+        for text in old.get(where, []):   # each text on its own: one Story frame is no context for the next
+            before = [_norm(u) for u in _units(where, text)]
+            for i, unit in enumerate(before):
+                followed.setdefault(unit, set()).add(before[i - 1] if i else None)
+        for text in texts:
+            units = _units(where, text)
+            for i, unit in enumerate(units):
+                previous = _norm(units[i - 1]) if i else None
+                if previous not in followed.get(_norm(unit), set()) and (where, unit) not in out:
+                    out.append((where, unit))
     return out
 
 
@@ -360,6 +362,29 @@ def _package(pairs: list[tuple[str, str]]) -> str:
 EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator changed or added. <checked_copy> is the "
              "rest of the published copy, already checked: read it only for what the package's words refer to, and "
              "list none of its claims.")
+
+
+# rc90: a Story said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
+# Y"), and each surface traced to a fact of its own. The first check already reads both, so it is asked to compare them
+# in the same call. The rule goes in the prompt and never in SYSTEM, which every stored fact review is signed under
+# (fact_evidence.review_rules_fingerprint): a new SYSTEM would unsign every booked episode, and a rollback again.
+SELF_CONSISTENCY_NOTE = (
+    "The title, cover and story lines in <package> are headlines of the episode's [narration] (it is in <package>, "
+    "or in <checked_copy> when only an edit is judged; read it there for this rule too). A headline that states as "
+    "true what a sentence of the [narration] says is not so, or cannot be, has the verdict 'contradicts' even where "
+    "a fact seems to support its words: 'X CRUSHED Y' over a narration that says 'X cannot crush Y' contradicts it, "
+    "also when the narration raises that belief only to correct it, because many viewers see the headline alone. "
+    "Quote that narration sentence in the note. These are not contradictions: a line that itself presents a belief "
+    "as a belief (a question, 'said to', 'the myth of'), or corrects it in the same story, title or cover; a line "
+    "saying nobody knows, or that it is debated, where the narration gives views or estimates; and a shorter or "
+    "differently worded line that agrees with the narration.")
+_CONSISTENT_SURFACES = ("title", "YouTube title", "on-screen cover", "story")
+
+
+def _consistency_note(payload: dict[str, Any], pairs: list[tuple[str, str]]) -> str:
+    """SELF_CONSISTENCY_NOTE when a headline surface is judged (`pairs`) and there is a narration to hold it to."""
+    return SELF_CONSISTENCY_NOTE if (payload.get("narration_script") or "").strip() and any(
+        where in _CONSISTENT_SURFACES for where, _ in pairs) else ""
 
 
 def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]], sheet: dict[str, Any] | None = None) -> str:
@@ -739,6 +764,8 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     if pairs or only is None:
         prompt = (f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>"
                   f"{trace_hint}")
+        if note := _consistency_note(payload, pairs):
+            prompt += f"\n\n{note}"
         if context := heading_context(payload):
             prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)

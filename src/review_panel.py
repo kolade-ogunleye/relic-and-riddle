@@ -61,13 +61,14 @@ INPUT = "rvin"                      # the review panel's name in the bot's one a
 TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures", "cov": "Covers"}
 PICTURE_TABS = {"pic": "pictures", "cov": "covers"}   # the tabs drawn as photos: their record's list
 FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent (D-10)
+STORY_TEXT_KEY = "review-story-text"       # the message its 📱 Story text sent (rc90)
 # A tab's way back (batch 2026-12-09): the open tab is named in the head line (U-05's intent); a "✓ <tab>" button
 # beside Summary re-opened the same tab, so its tap changed nothing and read as broken
 BACK_TO_SUMMARY = "← Summary"
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
-                  "rvshow", "rvua", "rvx", "rvf"}
-DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
+                  "rvshow", "rvua", "rvx", "rvf", "rvy"}
+DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf", "rvy"}
 COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 REASON_VERBS = {"rej": "Reject", "reg": "Regenerate"}   # a reason step's stamp -> the button that opens it again
@@ -677,18 +678,25 @@ class ReviewPanel:
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
                     "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
                     + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n"))
+            from . import story_edit
+            stories = bool(story_edit.editable(run))
+            if stories:
+                head += "📱 Story text sends the words on the Story pictures, to edit them instead.\n"
             tail = f"\nWaiting for your text · {INPUT_SECONDS // 60} min{notice}"
             room = ROOM - visible_len(head + tail) - 2
             shown = current if len(current) <= room else current[:max(0, room - 1)].rsplit(" ", 1)[0] + "…"
             text = head + (f"<blockquote>{_e(shown)}</blockquote>" if shown else "") + tail
             offer = ({"text": "Copy current text", "copy_text": {"text": current}} if whole
                      else {"text": "📄 Full caption", "callback_data": f"rvf:{key}"})
-            rows = [[offer] if current else [], [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
+            rows = [[offer] if current else [],
+                    [{"text": "📱 Story text", "callback_data": f"rvy:{key}"}] if stories else [],
+                    [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
             return text, [r for r in rows if r], None
         if face == "got":
+            from .story_edit import CHECKING
             text = (f"{self._head(index, total, 'pst')}\n{title}\n\n✅ Got it: ‘{_e(view.get('said') or '')}’\n"
-                    "⏳ Re-checking the release gate…")
-            return text, [], None
+                    + (CHECKING if view.get("drawing") else "⏳ Re-checking the release gate…"))
+            return text, [[{"text": BACK_TO_SUMMARY, "callback_data": f"rvt:{key}:sum"}]], None
         if face in ("carwait", "car"):
             return self._carousel_face(view, index, total, key, title, record, notice)
         pager_row = self._review_pager(index, total, pager)
@@ -952,7 +960,9 @@ class ReviewPanel:
 
     def _text_pages(self, tab, index, total, title, payload, evidence, view=None) -> list[str]:
         posted, release = evidence.posted, evidence.report
-        room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n")
+        # a notice under the page is said whole (rc90: an edit's refusal under a full page was cut to its first words)
+        notice = _e((view or {}).get("notice") or "")
+        room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n{notice}")
         blocks: list[str] = []
         if tab == "scr":
             narration = str(payload.get("narration_script") or "").strip()
@@ -1057,8 +1067,31 @@ class ReviewPanel:
         current = copy.get("reel.caption") or payload.get("caption") or ""
         if not current:
             return "There is no caption to copy."
-        text = ("📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message.\n"
-                f"<pre>{_e(current)}</pre>")
+        self._send_for_edit(view, "full_sent", FULL_CAPTION_KEY, (
+            "📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message.\n"
+            f"<pre>{_e(current)}</pre>"))
+        return "The full caption is below the panel. Copy it, edit it and send it."
+
+    def _story_text(self, view: dict[str, Any], run_id: str) -> str:
+        """📱 Story text on Edit text (rc90): the drawn Stories' words, one field a line, sent as Full caption is; the
+        lines changed and sent back draw the Stories again (src/story_edit.py)."""
+        from . import story_edit
+        if view.get("face") != "edit" or not self.waiting_input():
+            return "The text prompt has closed. Tap Edit text again."
+        if view.get("story_sent") == view.get("prompt"):
+            return "The Story text is already below the panel."
+        words = story_edit.template(self.db.get_run(run_id))
+        if not words:
+            return "This episode's Stories cannot be edited."
+        self._send_for_edit(view, "story_sent", STORY_TEXT_KEY, (
+            "📱 <b>Story text</b>\nTap the text to copy it, change the lines you want, then send it as a new message "
+            "with the labels as they are. The changed Story is drawn again on its own photo; the video, voice, music "
+            f"and cover stay as they are.\n<pre>{_e(words)}</pre>"))
+        return "The Story text is below the panel. Copy it, edit it and send it."
+
+    def _send_for_edit(self, view: dict[str, Any], sent: str, setting: str, text: str) -> None:
+        """A text to copy and edit, sent below the panel until the prompt closes; noted on the view (`sent`) and in the
+        settings, so _drop_edit_texts takes it away."""
         until = float(view.get("input_until") or self.clock() + INPUT_SECONDS)
         bot = self.bot
 
@@ -1068,25 +1101,24 @@ class ReviewPanel:
                                                        "disable_web_page_preview": "true",
                                                        "disable_notification": "true"})
             except Exception as e:  # noqa: BLE001 - the tap was answered; the prompt still waits
-                log.warning("Could not send the full caption: %s", e)
+                log.warning("Could not send the text to edit: %s", e)
                 return
             mid = result.get("message_id") if isinstance(result, dict) else None
             if mid:
                 bot.layout.keep_until(int(mid), until)
-                self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))   # Cancel or the saved text takes it away
-        view["full_sent"] = view.get("prompt")
+                self.db.set_setting(setting, str(int(mid)))   # Cancel or the saved text takes it away
+        view[sent] = view.get("prompt")
         self._save(view)
         self._later(send)
-        return "The full caption is below the panel. Copy it, edit it and send it."
 
-    def _drop_full_caption(self) -> None:
-        """D-10: the "📄 Current caption" message Full caption sent leaves with the prompt it served (Cancel, or the
-        new text taken), never left in the chat until the prompt's time runs out."""
-        mid = self.db.get_setting(FULL_CAPTION_KEY)
-        if not (mid and mid.isdigit()):
-            return
-        self.db.set_setting(FULL_CAPTION_KEY, "")
-        self._later(lambda: self.bot.delete_message(int(mid)))
+    def _drop_edit_texts(self) -> None:
+        """D-10: the messages Full caption and Story text sent leave with the prompt they served (Cancel, or the new
+        text taken), never left in the chat until the prompt's time runs out."""
+        for setting in (FULL_CAPTION_KEY, STORY_TEXT_KEY):
+            mid = self.db.get_setting(setting)
+            if mid and mid.isdigit():
+                self.db.set_setting(setting, "")
+                self._later(lambda mid=int(mid): self.bot.delete_message(mid))
 
     def _reason_face(self, view, index, total, key, title, payload):
         regen = view.get("face") == "regen"
@@ -1603,14 +1635,15 @@ class ReviewPanel:
             if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
                 self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
                 return True
-            view.update(face="got", said=said, input=None, notice=None)
+            from . import story_edit
+            view.update(face="got", said=said, input=None, notice=None, drawing=story_edit.names_story(text),
+                        drawn_by=self._process())
             self.draw(view=view)
-            self._drop_full_caption()
+            self._drop_edit_texts()
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
-                reply = command_handler("edittext", f"{key}@{revision} {text}") if command_handler else ""
-                self._edit_result(run_id, revision, reply[0] if isinstance(reply, tuple) else reply)
-            self._later(check)
+                self._edit_result(run_id, revision, self._edited(command_handler, f"{key}@{revision} {text}"))
+            self._later(lambda: self._edit_beside(run_id, revision, check))
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
@@ -1641,18 +1674,64 @@ class ReviewPanel:
         shown = format_payload("editMessageCaption", {"caption": self.face(view)[0], "parse_mode": "HTML"})
         return plain(shown["caption"])
 
+    @staticmethod
+    def _edited(command_handler, args: str) -> str:
+        """The edit's answer. Whatever stops it is an answer too, so the panel gets its buttons back (rc90 F2)."""
+        from . import story_edit
+        from .operator_jobs import JobCancelled, refusal_of
+        try:
+            reply = command_handler("edittext", args)
+        except JobCancelled:   # Cancel job: _edit_beside says it
+            raise
+        except Exception as e:  # noqa: BLE001 - said in plain words; the details are the log's
+            log.exception("An edit from the review panel did not finish")
+            why = refusal_of(e)
+            return f"❌ Not changed: {_e(why)}" if why else story_edit.FAILED
+        return str((reply[0] if isinstance(reply, tuple) else reply) or "")
+
+    def _edit_beside(self, run_id: str, revision: int, check) -> None:
+        """An edit is checked for up to about a minute (a Story's is drawn first): it runs as an operator job, so every
+        other tap is answered meanwhile. One at a time for a review; a second is refused in words."""
+        from . import story_edit
+        key = self.db.run_key(run_id)
+        answered = []
+
+        def work() -> None:
+            check()
+            answered.append(True)
+
+        def complete(job, _result):
+            if not answered:   # cancelled in Jobs, or stopped
+                self._edit_result(run_id, revision, "❌ Not changed: the edit was cancelled."
+                                  if job.get("state") == "cancelled" else story_edit.FAILED)
+            return True
+        try:
+            self.bot.jobs.submit(self.bot._background(), "Editing text", work, complete, resource=f"edittext:{key}")
+        except ValueError as e:
+            log.info("The edit of %s was not started: %s", run_id, e)
+            busy = any(job.get("resource") == f"edittext:{key}" for job, _event in list(self.bot.jobs.active.values()))
+            self._edit_result(run_id, revision, story_edit.BUSY if busy else
+                              "❌ Not changed: too many jobs are waiting. Send it again when one has finished.")
+
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
         """After Edit text: a copy delivered again shows its Summary (deliver did it); one that was not (refused, or
         the same words) says why on Posts. A refusal's list of claims is left to Posts, which shows every one from
         the run (rc87: the notice was the reply cut at 300 characters, so one claim at most); its line before them is
-        whole in itself."""
+        whole in itself. The owner may have gone on meanwhile, or the panel closed: said there too, never lost."""
         after = self.view()
         if after.get("run") == run_id and after.get("revision") == revision and after.get("face") == "got":
             from .notifications import clip, plain
             said = plain(reply or "").split("\n• ", 1)[0]
             after.update(face=None, tab="pst", sub=1, notice=clip(said, 300) or None)
             self.draw(view=after)
+        elif reply and not reply.startswith("✅"):   # said under what is open now
+            from .notifications import clip, plain
+            words = f"Run #{self.db.run_key(run_id)}: " + clip(plain(reply).split("\n• ", 1)[0], 250)
+            if self.message():
+                self.say(words)
+            else:
+                self._later(lambda: self.bot.notify(_e(words), transient=True, record_alert=False, group="studio"))
 
     REFUSED = "This copy is not verified or changed, or the review has closed. Resend it for review."
 
@@ -1916,6 +1995,17 @@ class ReviewPanel:
             view.update(face=None, tab="pst", sub=1, drawn_by=None,
                         notice="The carousel preview was not drawn in time. Tap 🖼 Preview carousel to try again.")
             changed = True
+        if view.get("face") == "got" and view.get("drawn_by") not in (None, self._process()):
+            # rc90: its check was a job of a process that is gone (a restart): never "Checking ..." for good
+            approval = self.db.get_approval(view.get("run")) or {}
+            changed_copy = approval.get("revision") != view.get("revision")
+            view.update(face=None, tab="sum" if changed_copy else "pst", sub=1, drawn_by=None, notice=(
+                "The bot restarted after your edit was saved, before its new review was sent. Resend for review."
+                if changed_copy else
+                "Your edit was interrupted by a restart. Nothing was changed; send it again."))
+            if changed_copy:
+                view.update(resend=[view.get("run"), view.get("revision")])
+            changed = True
         if view.get("input") and now >= float(view.get("input_until") or 0):
             if view.get("face") == "noted":
                 view.update(face=None)
@@ -2142,13 +2232,15 @@ class ReviewPanel:
                     answer = "Could not open the text prompt."
             elif action == "rvf":
                 answer = self._full_caption(view, run_id)
+            elif action == "rvy":
+                answer = self._story_text(view, run_id)
             elif action == "rvc":
                 came = view.get("edit_from") if view.get("face") == "edit" else None
                 view.update(face=None, input=None, notice=None, edit_from=None)
                 if came:   # D-10: Edit text's Cancel goes back to the tab it was tapped on (Summary)
                     view.update(tab=came[0], sub=came[1])
                 self.draw(view=view, media=view.get("tab") in PICTURE_TABS)
-                self._drop_full_caption()
+                self._drop_edit_texts()
                 answer = "Cancelled"
         except self._ApprovalHeld as held:
             answer = str(held)

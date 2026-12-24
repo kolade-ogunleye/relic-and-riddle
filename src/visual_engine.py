@@ -1710,7 +1710,7 @@ DRAWN_FIGURE_PATHS = (
      "a missing signed hedge drawn where the deck's size decisions hold (c3c)"),
     ("carousel deck gate", "src.multi_format:gate_deck", "gate", "the deck form of the gate (carousel and Story)"),
     ("carousel closing slide share line", "src.script_engine:share_prompt", "gate", "else the plain line"),
-    ("Story frames", "src.multi_format:MultiFormatGenerator.generate_story_sequence", "gate",
+    ("Story frames", "src.multi_format:MultiFormatGenerator._draw_story_set", "gate",
      "line1, line2 and body of every frame"),
     ("photo callouts", "src.callouts:make", "gate", "each photo label"),
     ("end card (loop bridge) share line", "src.script_engine:end_card_share", "gate",
@@ -1742,6 +1742,10 @@ DRAWN_FIGURE_PATHS = (
     ("reader", "src.visual_engine:youtube_headline", "reader", "a chain source, gated in the chain"),
     ("reader", "src.visual_engine:_chain_lines", "reader", "chain sources, gated in the chain"),
     ("reader", "src.visual_engine:documentary_cover_copy", "reader", "gated by the chain / the covers"),
+    ("reader", "src.multi_format:MultiFormatGenerator.generate_story_sequence", "reader",
+     "matches a photo to each slide; _draw_story_set gates"),
+    ("reader", "src.multi_format:MultiFormatGenerator.redraw_story_set", "reader",
+     "counts the slides; _draw_story_set gates"),
     ("reader", "src.multi_format:redraw_story_frame", "reader", "redraws the gated frame its record holds"),
     ("reader", "src.multi_format:redraw_carousel_slide", "reader", "redraws the gated slide its record holds"),
     ("reader", "src.multi_format:standalone_subject", "reader", "a subject word for the alt text"),
@@ -1755,8 +1759,10 @@ DRAWN_FIGURE_PATHS = (
 def headline_refused(surface: str, rows: List[Dict[str, Any]], what: str):
     """The refusal (refusal.Declined, rule FIGURE_GATE_RULE) of a surface the gate left with nothing readable."""
     from .refusal import decline
-    return decline(surface, FIGURE_GATE_RULE, f"{what} has nothing readable once its unsigned figures are withheld ("
-                   + "; ".join(f"{r['drawn']}: {r['reason']}" for r in rows) + ")")
+    refused = decline(surface, FIGURE_GATE_RULE, f"{what} has nothing readable once its unsigned figures are withheld ("
+                      + "; ".join(f"{r['drawn']}: {r['reason']}" for r in rows) + ")")
+    refused.rows = rows   # for a caller that says them in its own words (src/story_edit.py)
+    return refused
 
 
 def drawn_text(plates) -> str:

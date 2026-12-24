@@ -28,13 +28,23 @@ log = logging.getLogger(__name__)
 FIELDS = (("small heading", "kicker"), ("line 1", "line1"), ("line 2", "line2"), ("sentence", "body"))
 LABEL = r"story[ \t]*[1-9][ \t]*(?:small[ \t]+heading|line[ \t]*[12]|sentence)"   # in a reply (control "edittext")
 _KEY = re.compile(r"story_([1-9])_(kicker|line1|line2|body)")
-_ALMOST = re.compile(r"^[ \t]*story[ \t]*\d[^:\n]{0,30}:", re.IGNORECASE | re.MULTILINE)
+# Lines that look like a Story label but are none (misread): "story one line 1 ...", "line 1: ..."
+_NUMBER = r"(?:\d+|one|two|three)"
+_STORY = rf"(?:story|stories|slide|frame)[ \t]*{_NUMBER}[ \t]*[,.-]?[ \t]*"
+_FIELD = rf"(?:(?:small[ \t]*)?heading|lin(?:e|es)?[ \t]*{_NUMBER}|sentence)"
+_LABELLED = re.compile(rf"^[ \t]*{_STORY}{_FIELD}[ \t]*[:=][^\n]{{0,30}}", re.IGNORECASE | re.MULTILINE)
+_NEAR = re.compile(rf"^[ \t]*(?:{_STORY}(?:(?:{_FIELD}|title|body|text|kicker)\b|[:=])"
+                   rf"|(?:(?:story|stories)[ \t]+)?{_FIELD}[ \t]*[:=])[^\n]{{0,30}}", re.IGNORECASE | re.MULTILINE)
 HEADING_LIMIT = 80   # characters of a heading line; no Story layout holds as many, so it is said before drawing
 
 STAGED, BEFORE = "stories_edit_new", "stories_edit_before"   # beside stories/, never where a poster or a card reads
 JOURNAL = "stories_edit.json"
 _BAIT = {"ask": "it asks viewers to react, comment or share", "clickbait": "it reads as clickbait",
          "shouting": "it shouts (capitals or !!)"}
+UNFINISHED = ("A Story edit was stopped half way and its pictures could not be put back yet. Resend the review in a "
+              "minute.")
+FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
+CHECKING = "⏳ Checking your Story text, about a minute. The other buttons keep working."
 BUSY = "❌ Not changed: another edit of this episode's Stories is still being checked. Send yours again in a minute."
 IN_USE = "❌ Not changed: the Story pictures are in use just now. Send the edit again in a minute."
 
@@ -83,10 +93,19 @@ def value(payload: dict[str, Any], key: str) -> str:
     return str(payload["story_slides"][n - 1].get(field) or "")
 
 
-def misread(changes: dict[str, str]) -> str:
-    """A line that starts like a Story field but names none ("story 3 title: ...") and so fell into the field above
-    it, or ""."""
-    return next((m.group(0).strip() for v in changes.values() if (m := _ALMOST.search(v))), "")
+def names_story(text: str) -> bool:
+    """Whether a reply holds a Story field (its edit draws, so it takes about a minute)."""
+    return bool(re.search(rf"(?:^|\n|;)[ \t]*{LABEL}[ \t]*:", text or "", re.IGNORECASE))
+
+
+def misread(changes: dict[str, str], labelled: bool) -> str:
+    """A line that is nearly a Story label ("story one line 1: ...", "line 1: ...") and so fell into another field, or
+    would be taken whole as the caption (`labelled` False: the reply has no label at all); "" when there is none. In a
+    title or caption sent under its own label only a whole label counts: words like "Story 2 of 5: the wall" stay."""
+    for key, words in changes.items():
+        if m := (_NEAR if is_field(key) or not labelled else _LABELLED).search(words):
+            return m.group(0).strip()
+    return ""
 
 
 def editable(run: dict[str, Any] | None) -> list[tuple[int, dict[str, Any]]]:
@@ -124,9 +143,9 @@ def template(run: dict[str, Any] | None) -> str:
                                  for label, key in FIELDS) for n, slide in editable(run))
 
 
-def with_changes(payload: dict[str, Any], changes: dict[str, str]) -> set[int]:
-    """Puts the changed fields into `payload`'s Story slides (copies) and takes off the notes the drawing makes again;
-    returns the numbers of the Stories changed."""
+def with_changes(payload: dict[str, Any], changes: dict[str, str]) -> None:
+    """Puts the changed fields into `payload`'s Story slides (copies) and takes off the figure notes of those Stories,
+    which the drawing makes again."""
     slides = [dict(s) for s in payload["story_slides"]]
     changed = set()
     for key, value in changes.items():
@@ -137,8 +156,7 @@ def with_changes(payload: dict[str, Any], changes: dict[str, str]) -> set[int]:
     for ledger in ("layout_holds", "figure_hedges"):   # each Story figure withheld or hedged, noted as it is drawn
         if payload.get(ledger):
             payload[ledger] = [r for r in payload[ledger]
-                               if not (isinstance(r, dict) and str(r.get("surface") or "").startswith("Story frame "))]
-    return changed
+                               if not (isinstance(r, dict) and _frame_of(r) in changed)]
 
 
 # ------------------------------------------------------------------ the rules
@@ -171,11 +189,43 @@ def rule_reasons(slide: dict[str, Any], n: int) -> list[dict[str, str]]:
     return out
 
 
-def _figure_reasons(rows: Any, n: int) -> list[dict[str, str]]:
-    return [_reason(f"Story {n}", r.get("drawn"),
-                    "the checked facts give this figure with a hedge (about, over, nearly) or as a range; say it "
-                    "as they do" if re.search(r"hedge|range|span", str(r.get("reason"))) else
-                    "the narration and the checked facts do not state this figure") for r in rows or []]
+def _frame_of(row: dict[str, Any]) -> int:
+    """The Story a figure-gate row is about ("Story frame 2"), or 0."""
+    m = re.match(r"Story frame (\d+)", str(row.get("surface") or ""))
+    return int(m[1]) if m else 0
+
+
+def _figure_reasons(rows: Any, changed: set[int]) -> list[dict[str, str]]:
+    out = []
+    for r in rows or []:
+        n = _frame_of(r)
+        why = ("the checked facts give this figure with a hedge (about, over, nearly) or as a range; say it as they do"
+               if re.search(r"hedge|range|span", str(r.get("reason"))) else
+               "the narration and the checked facts do not state this figure")
+        if n not in changed:
+            why = (f"you did not change Story {n}, but it must be drawn again with this edit, and {why}; change that "
+                   "line too")
+        out.append(_reason(f"Story {n}", r.get("drawn"), why))
+    return out
+
+
+def _heading_figures(payload: dict[str, Any], n: int, notes: list[str]) -> list[dict[str, str]]:
+    """The figure gate on a changed small heading, exactly as on line 1 (visual_engine.gate_drawn; the drawing gates the
+    lines and the sentence only): its refusals; a figure that lacks only its signed hedge is given it, and
+    `notes` says so."""
+    from .figures import deck_lead, names_from
+    from .typography import spoken_units
+    from .visual_engine import gate_drawn
+    narration = str(payload.get("narration_script") or "")
+    names_from(narration)
+    slide = payload["story_slides"][n - 1]
+    hedged: list[dict[str, Any]] = []
+    said = spoken_units(str(slide.get("kicker") or ""), narration, deck_lead(payload))
+    gated, rows = gate_drawn({"line1": said}, payload, f"Story frame {n}", ("line1",), hedged=hedged)
+    if hedged and not rows:
+        slide["kicker"] = gated["line1"]
+        notes += [f"Story {n} shows “{h['hedged']}”: the facts give that figure with its hedge" for h in hedged]
+    return _figure_reasons(rows, {n})
 
 
 def _no_glyph(n: int, text: Any, missing: Any) -> dict[str, str]:
@@ -183,21 +233,24 @@ def _no_glyph(n: int, text: Any, missing: Any) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------ drawing
-def draw(generator: Any, run_dir: Path, payload: dict[str, Any], changed: set[int]) -> list[str]:
-    """Draws the run's Story set again from `payload` into STAGED (generator.redraw_story_set: the same photos,
-    credits, brand and layout rules) and puts its measured audit on the payload. Returns what the reply says of it.
-    Raises StoryRefused when the changed words cannot be drawn whole and as they are, OSError when the files are in
-    use."""
-    from .font_engine import GlyphRefused
+def draw(generator: Any, run_dir: Path, payload: dict[str, Any], edited: set[str]) -> list[str]:
+    """Draws the Stories whose fields (`edited`) changed from `payload` into STAGED (generator.redraw_story_set: the
+    same photos, credits, brand and layout rules; the other Story kept byte for byte where the new words fit at its
+    size) and puts the set's measured audit on the payload. Returns what the owner is told of it. Raises StoryRefused
+    when the changed words cannot be drawn whole and as they are, OSError when the files are in use."""
     from .multi_format import StoryRecordMissing, story_credit_report
     from .refusal import LayoutError
     from .release import _plain_story_problem
-    from .typography import TextFitError
     run_dir = Path(run_dir)
     if (run_dir / JOURNAL).is_file():
         raise BlockingIOError("an earlier Story edit is not settled yet")
-    discard(run_dir)
+    changed = {_parts(key)[0] for key in edited}
     reasons = [r for n in sorted(changed) for r in rule_reasons(payload["story_slides"][n - 1], n)]
+    if reasons:
+        raise StoryRefused(reasons)
+    notes: list[str] = []
+    for key in sorted(k for k in edited if k.endswith("_kicker")):
+        reasons += _heading_figures(payload, _parts(key)[0], notes)
     if reasons:
         raise StoryRefused(reasons)
     staged = run_dir / STAGED
@@ -209,18 +262,13 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], changed: set[in
             + ", so it cannot be drawn again; Regenerate makes new Stories")]) from e
     except LayoutError as e:
         log.info("The edited Story cannot be drawn: %s", e)
-        n = getattr(e, "frame", None) or getattr(e, "slide", None) or min(changed)
-        if rows := getattr(e, "rows", None):
-            raise StoryRefused(_figure_reasons(rows, n)) from e
-        if isinstance(e, GlyphRefused):
-            raise StoryRefused([_no_glyph(n, e.text, e.missing)]) from e
-        said = e.text if isinstance(e, TextFitError) else ""
-        raise StoryRefused([_reason(f"Story {n}", said, "it does not fit the picture; use fewer or shorter words "
-                                                        "(nothing is ever cut to fit)")]) from e
+        first = getattr(e, "first", None)   # the changed words' own trouble, before the other Story had to move
+        raise StoryRefused([*(_undrawn(first, changed) if first else []), *(
+            r for r in _undrawn(e, changed) if not first or r["where"] not in {f"Story {n}" for n in changed})]) from e
     entries = dict(enumerate(layout, 1))
     reasons = [_no_glyph(n, e.get("text"), e.get("chars")) for n, e in entries.items() if e.get("refused")]
     for n in sorted(changed):
-        reasons += _figure_reasons((entries[n].get("figure_withheld") or {}).get("figures"), n)
+        reasons += _figure_reasons((entries[n].get("figure_withheld") or {}).get("figures"), changed)
     # a credit the new set loses; one the live set lacks too is the release gate's to hold, not the new words' doing
     held = story_credit_report([run_dir / "stories" / p.name for p in frames])["problems"]
     reasons += [_reason("Stories", "", _plain_story_problem(p)) for p in story_credit_report(frames)["problems"]
@@ -229,8 +277,26 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], changed: set[in
         reasons = _audited(payload, staged, {frames[n - 1].name: n for n in changed})
     if reasons:
         raise StoryRefused(reasons)
-    return [f"Story {n} shows “{h['hedged']}”: the facts give that figure with its hedge" for n in sorted(changed)
-            for h in (entries[n].get("figure_hedged") or {}).get("figures") or []]
+    notes += [f"Story {n} shows “{h['hedged']}”: the facts give that figure with its hedge" for n in sorted(changed)
+              for h in (entries[n].get("figure_hedged") or {}).get("figures") or []]
+    return notes + [f"Story {n} was drawn again too: the new words need another text size, and both Stories share one"
+                    for n, frame in enumerate(frames, 1) if n not in changed
+                    and frame.read_bytes() != (run_dir / "stories" / frame.name).read_bytes()]
+
+
+def _undrawn(e: Any, changed: set[int]) -> list[dict[str, str]]:
+    """Why a frame could not be drawn (a refusal.LayoutError), in plain words."""
+    from .font_engine import GlyphRefused
+    from .typography import TextFitError
+    if rows := getattr(e, "rows", None):
+        return _figure_reasons(rows, changed)
+    n = getattr(e, "frame", None) or min(changed)
+    if isinstance(e, GlyphRefused):
+        return [_no_glyph(n, e.text, e.missing)]
+    if isinstance(e, TextFitError):
+        return [_reason(f"Story {n}", e.text, "it does not fit the picture; use fewer or shorter words (nothing is "
+                                              "ever cut to fit)")]
+    return [_reason(f"Story {n}", "", "these words do not sit well on the picture; try a longer or a shorter line")]
 
 
 def _audited(payload: dict[str, Any], staged: Path, changed: dict[str, int]) -> list[dict[str, str]]:
@@ -322,16 +388,30 @@ def editing(db: Any, run_id: str):
         yield mine
 
 
+def whole(run: dict[str, Any]) -> bool:
+    """Whether stories/ holds one whole set, the one the run's copy names: False in a swap, or after one that was
+    stopped or could not be put back (telegram_state.review_fingerprint then binds nothing)."""
+    run_dir = Path(run["master_video_path"]).parent
+    if not (run_dir / BEFORE).is_dir():
+        return True
+    try:
+        meant = json.loads((run_dir / JOURNAL).read_text(encoding="utf-8")).get("story_slides")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return (run_dir / "stories").is_dir() and (run.get("script_payload") or {}).get("story_slides") == meant
+
+
 def settle(db: Any, run_id: str) -> None:
-    """Finishes a swap a stopped process left half way (JOURNAL): the new set stays when the database holds its copy,
-    else the old one is put back. Nothing to do, or an edit under way: nothing. Never raises."""
+    """Finishes a swap a stopped process left half way (JOURNAL), only while the review waits: the new set stays when
+    the database holds its copy, else the old one is put back. Nothing to do, or an edit under way: nothing. Never
+    raises; a set still not whole binds no review (whole)."""
     try:
         run = db.get_run(run_id) or {}
         run_dir = Path(run.get("master_video_path") or "").parent
         if not run.get("master_video_path") or not (run_dir / JOURNAL).is_file():
             return
         with editing(db, run_id) as mine:
-            if mine:
+            if mine and (db.get_approval(run_id) or {}).get("decision") == "pending":
                 _settle(db, run_id, run_dir)
     except (OSError, ValueError, AttributeError) as e:   # the review's own binding refuses a half-made set
         log.warning("An unfinished Story edit of %s could not be settled: %s", run_id, e)

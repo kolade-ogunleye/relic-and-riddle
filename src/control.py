@@ -4527,9 +4527,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                        for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
-            if odd := story_edit.misread(changes):   # never taken as a caption, nor as part of the line above it
+            if odd := story_edit.misread(changes, labelled=len(parts) > 1):   # never taken as a caption
                 return (f"Nothing was changed: “{html.escape(odd)}” is not a Story line I know. Use the labels as the "
-                        "Edit text card has them, like <code>story 1 line 1:</code>.")
+                        "Edit text card has them, like <code>story 1 line 1:</code>. For a caption with those words, "
+                        "start it with <code>caption:</code>.")
             action = (run_actions or {}).get("edit")
             if action is None:
                 return "Editing works while the bot or daemon is running."

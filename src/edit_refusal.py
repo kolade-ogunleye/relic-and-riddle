@@ -14,6 +14,8 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,32 @@ def clip(text: str, limit: int) -> str:
         return text
     head = text[:limit].rsplit(" ", 1)[0] if " " in text[:limit] else text[:limit - 1]
     return head.rstrip(",;:") + "…"
+
+
+# A joined emoji (person + ZWJ + sheaf) and a flag spelled in tag characters hold their hidden characters by design.
+_JOINED = re.compile("(?<=[\U0001f000-\U0001faff\u2190-\u2bff\ufe0f])\u200d(?=[\U0001f000-\U0001faff\u2190-\u2bff])"
+                     "|(?<=\U0001f3f4)[\U000e0020-\U000e007f]+")
+MARKS = 2   # accents on one letter past which a line is no longer the word it reads as
+
+
+def unreadable(text: str) -> str:
+    """Why `text` may not be used as typed, in plain words, or "" (rc90): a hidden or control character (Unicode Cc and
+    Cf) makes a drawn or posted line read otherwise than the checks read it ("U+202E 12" shows "21"), and a pasted
+    text can carry one unseen; so does a letter under a pile of accents. A line break, a tab, an accent and a joined
+    emoji are allowed. Never dropped in silence: the words left might not be the ones meant."""
+    text = unicodedata.normalize("NFC", _JOINED.sub("", str(text or "")))
+    marks = 0
+    for i, c in enumerate(text):
+        kind = unicodedata.category(c)
+        marks = marks + 1 if kind in ("Mn", "Me") else 0
+        near = " ".join(re.sub(r"[^\w\s]", "", text[max(0, i - 24):i], flags=re.ASCII).split()[-3:])
+        where = f" after “{near}”" if near else " at its start"
+        if kind in ("Cc", "Cf") and c not in "\n\r\t":
+            return (f"it has a hidden character (U+{ord(c):04X}){where}; copied text can carry one, so type that part "
+                    "again by hand")
+        if marks > MARKS:
+            return f"it has a letter with more than {MARKS} accents{where}; type that part again by hand"
+    return ""
 
 
 def claims(findings: Any) -> list[dict[str, str]]:

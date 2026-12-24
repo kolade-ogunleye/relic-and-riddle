@@ -68,7 +68,7 @@ from src.fact_sheet import FactStarvedTopicError, ResearchHeld
 from src.local_time import until_words
 from src.stage_timer import StageTimer
 from src.improve import REASONS, SCRIPT_REASONS
-from src.operator_jobs import JobCancelled
+from src.operator_jobs import JobCancelled, Refusal
 from src.audio_engine import BrokenTimingsHeld, NoLicensedVoice
 from src import voice_licence
 from src import host_state
@@ -126,6 +126,7 @@ def not_started(coordinator, title: str | Callable[[Any], str], reason: str) -> 
 EDIT_WAITS_FOR_RUN = ("✏️ Not checked yet: a run is being made and is using the fact checkers, which take one call at a "
                       "time. Nothing was changed; send the edit again once that run has finished (its review stays "
                       "open).")
+EDIT_OVERTAKEN = "Review changed while checking the edit. Nothing was changed; open the current review."
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
                           "cancelled", "publish_unknown", "not_ready", WAITED)
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
@@ -2170,12 +2171,20 @@ class PipelineCoordinator:
         changes = dict(field) if isinstance(field, dict) else {field: text}
         if not any(story_edit.is_field(f) for f in changes):
             return self._edit_copy(run_id, changes, expected_revision)
-        story_edit.settle(self.db, run_id)   # an earlier edit a stopped process left half way
+        story_edit.settle(self.db, run_id)   # an earlier edit a stopped process left half way (a waiting review's only)
         with story_edit.editing(self.db, run_id) as mine:
             if not mine:
                 return story_edit.BUSY
+            revision = (self.db.get_approval(run_id) or {}).get("revision")
             try:
                 return self._edit_copy(run_id, changes, expected_revision)
+            except (Refusal, JobCancelled):   # said in its own words by whoever asked
+                raise
+            except Exception:   # whatever a drawing raises: a plain answer, never a panel left waiting
+                log.exception("The Story edit of %s did not finish", run_id)
+                if (self.db.get_approval(run_id) or {}).get("revision") != revision:
+                    return "⚠️ The Story text was changed, but the new review was not sent. Resend it from Reviews."
+                return story_edit.FAILED
             finally:
                 story_edit.discard_drawing(self.db, run_id)
 
@@ -2192,6 +2201,7 @@ class PipelineCoordinator:
 
     def _edit_copy(self, run_id: str, changes: dict[str, str], expected_revision: int | None) -> str:
         from src import story_edit
+        typed = dict(changes)
         run = self.db.get_run(run_id)
         appr = self.db.get_approval(run_id) or {}
         if not run or appr.get("decision") != "pending":
@@ -2199,15 +2209,13 @@ class PipelineCoordinator:
         if expected_revision is not None and appr.get("revision") != expected_revision:
             from src.review_panel import CHANGED_REVIEW
             return CHANGED_REVIEW
-        stories = {f: " ".join((v or "").split()) for f, v in changes.items() if story_edit.is_field(f)}
+        stories = {f: v for f, v in changes.items() if story_edit.is_field(f)}
         if stories and (why := story_edit.not_offered(run, stories)):
             return why
         changes = {**{f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()},
-                   **{f: v for f, v in stories.items() if v}}
+                   **{f: v.strip() for f, v in stories.items() if (v or "").strip()}}
         if not changes:
             return "Nothing to change."
-        if len(changes.get("title", "")) > 60:
-            return f"Titles are at most 60 characters (this one is {len(changes['title'])})."
         import copy
         approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
@@ -2223,13 +2231,19 @@ class PipelineCoordinator:
         changes = {f: v for f, v in changes.items() if not same(v, old[f])}
         if not changes:
             return "Nothing changed: the text you sent matches the current copy."
+        from src import edit_refusal
+        for f in changes:
+            if why := edit_refusal.unreadable(typed[f]):
+                return f"❌ Not changed: the new {story_edit.field_name(f)} cannot be used: {html.escape(why)}."
+        if len(changes.get("title", "")) > 60:
+            return f"Titles are at most 60 characters (this one is {len(changes['title'])})."
         if self.db.get_active_progress() is not None:
             # The fact checkers take one call at a time (the free tier stays serial): with the run slot free while a
             # review is open (b1209 L3), the next episode may be using them now; refused and said, as _recheck_facts
             # holds a booking while a run is active (review F1)
             return EDIT_WAITS_FOR_RUN
         old = {f: old[f] for f in changes}
-        stories = {f: v for f, v in changes.items() if f in stories}
+        stories = {f: " ".join(v.split()) for f, v in changes.items() if f in stories}
         payload.update({f: v for f, v in changes.items() if f not in stories})
         # Credit lines written before QF-42 are rewritten with any edit (caption, description, carousel caption, first
         # comment), so a run the gate's credit_lines check holds for an old line can be fixed here.
@@ -2249,10 +2263,9 @@ class PipelineCoordinator:
         run_dir = Path(run["master_video_path"]).parent
         notes: list[str] = []
         if stories:   # drawn first: words that do not fit cost no fact check, and nothing is in place yet
-            from src import edit_refusal
-            changed = story_edit.with_changes(payload, stories)
+            story_edit.with_changes(payload, stories)
             try:
-                notes = story_edit.draw(self.multiformat_gen, run_dir, payload, changed)
+                notes = story_edit.draw(self.multiformat_gen, run_dir, payload, set(stories))
             except story_edit.StoryRefused as e:
                 log.warning("The edit of %s was refused by the Story's drawing: %s", run_id, e)
                 edit_refusal.save(run_dir, appr.get("revision"), labels, e.reasons, str(e), drawn=True)
@@ -2266,14 +2279,13 @@ class PipelineCoordinator:
         try:
             self._verify_final_copy(payload, topic, approved=approved)
         except FactCheckRefused as e:
-            from src import edit_refusal
             # every refused claim said, and kept with the run for this review (rc87)
             found = edit_refusal.claims(e.findings)
             log.warning("The edit of %s was refused by the fact check: %s", run_id, e)
             if not found:   # no claim refused: the check could not run (an evidence check unavailable or rejected)
                 return (f"❌ Not changed: the fact check could not run, so the new {names} could not be fact-checked. "
                         f"Try again later.\n<i>{html.escape(edit_refusal.clip(str(e), 300))}</i>")
-            edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), list(changes), found, str(e))
+            edit_refusal.save(Path(run["master_video_path"]).parent, appr.get("revision"), labels, found, str(e))
             return edit_refusal.reply(names, found)
         except ValueError as e:
             return f"❌ Not changed: the new {names} failed the fact check.\n<i>{html.escape(str(e)[:500])}</i>"
@@ -2284,6 +2296,10 @@ class PipelineCoordinator:
             log.warning("The edit of %s was not fact-checked: %s", run_id, e)
             return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
                     "Try again later.")
+        now = self.db.get_approval(run_id) or {}
+        if (now.get("decision"), now.get("revision")) != ("pending", appr.get("revision")):
+            return EDIT_OVERTAKEN   # decided or edited during the check: the live Stories are not touched (rc90 F4)
+
         def save() -> bool:
             return self.db.commit_review_copy(run_id, appr.get("revision", 0), payload)
         try:   # with a Story edit, the new frames and the new copy go in together or not at all
@@ -2292,7 +2308,10 @@ class PipelineCoordinator:
             log.warning("The edited Stories of %s could not be put in place: %s", run_id, e)
             return story_edit.IN_USE
         if not saved:
-            return "Review changed while checking the edit. Nothing was changed; open the current review."
+            return EDIT_OVERTAKEN
+        if notes and (tell := getattr(self.telegram_bot, "notify", None)):   # before the new card, not after it
+            tell("📱 <b>Story text</b>\n" + "\n".join(html.escape(n) + "." for n in notes), transient=True,
+                 record_alert=False, group="studio")
         from src.atomic_files import write_json
         write_json(run_dir / "script_metadata.json", payload)
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -2344,8 +2363,6 @@ class PipelineCoordinator:
 
     def _request_approval(self, run_id: str, dry_run: bool, resend: bool,
                           on_decided: Callable[[str], Any] | None = None) -> dict[str, Any]:
-        from src import story_edit
-        story_edit.settle(self.db, run_id)   # a Story edit a stopped process left half way, before the card is read
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
             raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")
@@ -2358,6 +2375,8 @@ class PipelineCoordinator:
         elif not appr:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
+        from src import story_edit
+        story_edit.settle(self.db, run_id)   # a Story edit a stopped process left half way
         if resend:
             from src.telegram_bot import review_video_done, review_video_notice
             from src.telegram_state import review_video

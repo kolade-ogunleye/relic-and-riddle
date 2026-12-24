@@ -693,9 +693,11 @@ class ReviewPanel:
                     [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
             return text, [r for r in rows if r], None
         if face == "got":
+            from .story_edit import CHECKING
             text = (f"{self._head(index, total, 'pst')}\n{title}\n\n✅ Got it: ‘{_e(view.get('said') or '')}’\n"
-                    "⏳ Re-checking the release gate…")
-            return text, [], None
+                    + (CHECKING if view.get("drawing") else "⏳ Re-checking the release gate…"))
+            return text, ([[{"text": BACK_TO_SUMMARY, "callback_data": f"rvt:{key}:sum"}]] if view.get("drawing")
+                          else []), None
         if face in ("carwait", "car"):
             return self._carousel_face(view, index, total, key, title, record, notice)
         pager_row = self._review_pager(index, total, pager)
@@ -959,7 +961,9 @@ class ReviewPanel:
 
     def _text_pages(self, tab, index, total, title, payload, evidence, view=None) -> list[str]:
         posted, release = evidence.posted, evidence.report
-        room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n")
+        # a notice under the page is said whole (rc90: an edit's refusal under a full page was cut to its first words)
+        notice = _e((view or {}).get("notice") or "")
+        room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n{notice}")
         blocks: list[str] = []
         if tab == "scr":
             narration = str(payload.get("narration_script") or "").strip()
@@ -1632,14 +1636,15 @@ class ReviewPanel:
             if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
                 self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
                 return True
-            view.update(face="got", said=said, input=None, notice=None)
+            from . import story_edit
+            drawing = story_edit.names_story(text)
+            view.update(face="got", said=said, input=None, notice=None, drawing=drawing)
             self.draw(view=view)
             self._drop_edit_texts()
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
-                reply = command_handler("edittext", f"{key}@{revision} {text}") if command_handler else ""
-                self._edit_result(run_id, revision, reply[0] if isinstance(reply, tuple) else reply)
-            self._later(check)
+                self._edit_result(run_id, revision, self._edited(command_handler, f"{key}@{revision} {text}"), drawing)
+            self._later((lambda: self._edit_beside(run_id, revision, check)) if drawing else check)
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
@@ -1670,18 +1675,58 @@ class ReviewPanel:
         shown = format_payload("editMessageCaption", {"caption": self.face(view)[0], "parse_mode": "HTML"})
         return plain(shown["caption"])
 
+    @staticmethod
+    def _edited(command_handler, args: str) -> str:
+        """The edit's answer. Whatever stops it is an answer too, so the panel gets its buttons back (rc90 F2)."""
+        from . import story_edit
+        from .operator_jobs import refusal_of
+        try:
+            reply = command_handler("edittext", args)
+        except Exception as e:  # noqa: BLE001 - said in plain words; the details are the log's
+            log.exception("An edit from the review panel did not finish")
+            why = refusal_of(e)
+            return f"❌ Not changed: {_e(why)}" if why else story_edit.FAILED
+        return str((reply[0] if isinstance(reply, tuple) else reply) or "")
+
+    def _edit_beside(self, run_id: str, revision: int, check) -> None:
+        """A Story edit draws and is checked for about a minute: it runs as an operator job, so every other tap is
+        answered meanwhile. One at a time for a review."""
+        from . import story_edit
+        key = self.db.run_key(run_id)
+        answered = []
+
+        def work() -> None:
+            check()
+            answered.append(True)
+
+        def complete(job, _result):
+            if not answered:   # cancelled in Jobs before it ran, or stopped
+                self._edit_result(run_id, revision, "❌ Not changed: the Story edit was cancelled."
+                                  if job.get("state") == "cancelled" else story_edit.FAILED, True)
+            return True
+        try:
+            self.bot.jobs.submit(self.bot._background(), "Story text", work, complete, resource=f"edittext:{key}")
+        except ValueError as e:
+            log.info("The Story edit of %s was not started: %s", run_id, e)
+            busy = any(job.get("resource") == f"edittext:{key}" for job, _event in list(self.bot.jobs.active.values()))
+            self._edit_result(run_id, revision, story_edit.BUSY if busy else
+                              "❌ Not changed: too many jobs are waiting. Send it again when one has finished.", True)
+
     @_serial
-    def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
+    def _edit_result(self, run_id: str, revision: int, reply: str, beside: bool = False) -> None:
         """After Edit text: a copy delivered again shows its Summary (deliver did it); one that was not (refused, or
         the same words) says why on Posts. A refusal's list of claims is left to Posts, which shows every one from
         the run (rc87: the notice was the reply cut at 300 characters, so one claim at most); its line before them is
-        whole in itself."""
+        whole in itself. `beside`: a Story edit, whose answer may come after the owner went on."""
         after = self.view()
         if after.get("run") == run_id and after.get("revision") == revision and after.get("face") == "got":
             from .notifications import clip, plain
             said = plain(reply or "").split("\n• ", 1)[0]
             after.update(face=None, tab="pst", sub=1, notice=clip(said, 300) or None)
             self.draw(view=after)
+        elif beside and reply and not reply.startswith("✅"):   # said under what is open now
+            from .notifications import clip, plain
+            self.say(f"Run #{self.db.run_key(run_id)}: " + clip(plain(reply).split("\n• ", 1)[0], 250))
 
     REFUSED = "This copy is not verified or changed, or the review has closed. Resend it for review."
 

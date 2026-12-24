@@ -128,7 +128,7 @@ copies, and what you were told is kept in one setting per run instead of on its 
 
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 209 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 210 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;

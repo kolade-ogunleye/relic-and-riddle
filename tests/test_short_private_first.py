@@ -1495,8 +1495,19 @@ def test_n2_a_public_upload_cut_off_while_the_switch_was_off_is_found_when_it_is
     _passes(coord, *range(0, 40, 4), start=SLOT + timedelta(days=1))
     assert len(service.public()) == 1 and service.edits == []
     uploads = len(service.uploads)
-    assert "use 🔎 Check YouTube Short" in coord.post_youtube_short(RUN)
-    assert len(service.uploads) == uploads and [r["status"] for r in coord.publisher.short_rows(RUN)] == ["unknown"]
+    assert [r["status"] for r in coord.publisher.short_rows(RUN)] == ["unknown"]   # the pass asked, and recorded it
+    assert "Check YouTube Short" in coord.post_youtube_short(RUN) and len(service.uploads) == uploads
+
+
+def test_n2_post_short_now_asks_too_before_a_pass_has(coord, db, service, off, cut_off):
+    """Its request id gives the same upload back for 24 hours only."""
+    coord.upload_private_shorts(NIGHT)
+    off()
+    cut_off(lambda: _slot(coord))
+    db.update_run(RUN, "published")
+    uploads = len(service.uploads)
+    assert "use 🔎 Check YouTube Short" in coord.post_youtube_short(RUN) and len(service.uploads) == uploads
+    assert [r["status"] for r in coord.publisher.short_rows(RUN)] == ["unknown"]
 
 
 @pytest.mark.parametrize("applied", [True, False])

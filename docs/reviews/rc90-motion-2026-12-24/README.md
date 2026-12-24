@@ -114,8 +114,9 @@ and the credits (they only fade).
 
 ## After the review (fix round 1)
 
-- F1: a name's field on a crop that is all land drew black bars beside it (OpenCV's largest float became NaN). The depth
-  is capped, and a RuntimeWarning raised in `src/graphics.py` now fails a test run (`pytest.ini`).
+- F1: a name's field on a crop that is all land drew black bars beside it (OpenCV's largest float became NaN). Every
+  distance in `src/graphics.py` now goes through `edge_distance`, which is finite where a mask has no edge; the check
+  found the same fault overflowing for homes too small for the neighbours' coarse mask (offshore sites). And a RuntimeWarning raised in `src/graphics.py` now fails a test run (`pytest.ini`).
 - F2: SYRIA on Derinkuyu, a name in the map's base, keeps all its edges (0.80 of them under the shutter).
 - F3: a plate shifted by whole pixels takes its held plate along.
 - F4: a check for each of the 11 mutations that survived the review.

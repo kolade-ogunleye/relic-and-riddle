@@ -629,13 +629,14 @@ class PublishReceipt:
         self._send_or_update()
 
     def update_platform(self, key: str, status: str, url: Optional[str] = None, error: Optional[str] = None):
-        """`status`: uploading, waiting, live, failed, unknown (sent, not confirmed) or skipped (not attempted)."""
+        """`status`: uploading, waiting, live, failed, unknown (sent, not confirmed), skipped (not attempted) or later
+        (a Short posted private first: not public yet, and it follows by itself)."""
         if key in self.platforms:
             self.platforms[key].update(status=status, url=url, error=error)
             self._send_or_update()
 
     def _attempted(self) -> list[dict[str, Any]]:
-        return [p for p in self.platforms.values() if p["status"] != "skipped"]
+        return [p for p in self.platforms.values() if p["status"] not in ("skipped", "later")]
 
     def finalize(self, follow_up: str = ""):
         self.follow_up = follow_up
@@ -694,6 +695,8 @@ class PublishReceipt:
                 lines.append(f"⚠️ {p['name']}: not confirmed ({why}); check the account before posting it again")
             elif p["status"] == "skipped":
                 lines.append(f"◽ {p['name']}: not attempted ({why})")
+            elif p["status"] == "later":
+                lines.append(f"◽ {p['name']}: {why}")
         cost_line = _payload_cost_line(getattr(self.bot, "db", None), self.run_id, None)
         if cost_line:
             lines.append(f"\n{cost_line}")
@@ -1102,6 +1105,8 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     if pinned:
         short.append("the first comment above" if pinned == copy.get("reel.first_comment")
                      else f"first comment {_one_line(pinned)}")
+    if posted.get("shorts") and config.SHORTS_PRIVATE_FIRST:
+        short.append("uploaded early as private, it goes public after the Reel posts")
     off = "" if posted.get("shorts") else " (not posted: YouTube Shorts are turned off)"
     # The first item is the one the card keeps when its room is short (_card_text): the YouTube Short when it is
     # posted; while YOUTUBE_SHORTS is off it is not, and goes last.

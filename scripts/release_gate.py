@@ -8,6 +8,8 @@ account, which cannot read .env, so it imports nothing from src.
 Busy means any of:
 - a run is being made, is approved and about to publish, or is publishing;
 - a run awaiting review has a decision nothing has acted on yet (or no review recorded yet);
+- a YouTube Short is being uploaded or made public (src/short_upload.py): an install that rolls back by itself would
+  leave it to a release that does not know it;
 - a scheduled post is due within the next hour, or is booked at a time that cannot be read;
 - a daemon job holds a busy lease (fact sheets, the improvement cycle, package updates); the production run's lease
   does not count while its worker only waits on a review that is still undecided;
@@ -103,6 +105,14 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
                                "with Next free slot or Cancel booking")
             elif due - now <= POST_HORIZON:
                 reasons.append(f"a {row['kind']} post is due at {row['due_at']}")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'short_uploads'").fetchone():
+            for row in db.execute("SELECT state, created_at, detail_json FROM short_uploads "
+                                  "WHERE state IN ('sending', 'releasing')"):
+                sending = row["state"] == "sending"
+                since = _parse(row["created_at"] if sending else
+                               json.loads(row["detail_json"] or "{}").get("release_started"))
+                if since is None or now - since < LEASE_MAX_AGE:   # one that never ends does not hold installs for good
+                    reasons.append(f"a YouTube Short is being {'uploaded' if sending else 'made public'}")
         settings = dict(db.execute("SELECT key, value FROM settings WHERE key = ? OR key LIKE ?",
                                    (SCHEDULE_KEY, LEASE_PREFIX + "%")).fetchall())
         for key, value in settings.items():

@@ -1774,7 +1774,7 @@ def short_refusal(db, run_id: str) -> str | None:
     from .short_upload import is_missing
     if not why and is_missing(db, run_id):   # rc90: your answer first
         why = "YouTube does not show its private copy: tap 🔎 Check YouTube Short first, so it never goes up twice."
-    return why or short_waits(db, run_id) or _short_hold(db, run_id) or (
+    return why or _short_hold(db, run_id) or short_waits(db, run_id) or (
         SHORT_SENT_BEFORE if short_unsettled(shorts) else None)
 
 

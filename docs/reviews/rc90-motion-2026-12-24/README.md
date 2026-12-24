@@ -76,6 +76,31 @@ myth, quote, hook, end card and then-and-now rendered here, in both orientations
   in 16:9, so that pair gets no settle (a group is never scaled out of the box).
 - A map whose only opening name also stands at rest now opens without a name (Great Zimbabwe, until 1.9 s).
 
+- One map's home name comes in later: MEXICO on Monte Albán from 1.30 s, not 0.63 s. The rule is unchanged (every travel
+  frame must read at the text gate, as drawn), but the name now stands at its exact place, and on one frame one letter
+  there crosses a dark fold of the relief: 3.36:1, where the rounded place read 4.80:1. The other two production maps
+  rendered here keep their times.
+
+## Render time
+
+Seconds of drawing for a clip of 180 frames, both trees on the same shared, loaded workstation: read them as "no slower",
+not as exact ratios. Encoding is not in them.
+
+| Graphic | Before | After |
+|---|---|---|
+| Number cards (6 clips) | 34-80 | 13-21 |
+| Timelines (6) | 6-19 | 4-17 |
+| Scale drawings (4) | 62-108 | 21-100 |
+| Section 9:16 | 58 | 52 |
+| Chapter, myth, quote (6) | 6-24 | 6-17 |
+| Photo callouts 9:16 | 134 | 117 |
+| Locator, synthetic (planning included) | 73-131 | 70 |
+| Gol Gumbaz 9:16 (planning included) | 487 | 484 |
+| Great Zimbabwe 9:16 (planning included) | 118-190 | 132 |
+
+The shutter takes 0.13 s a frame here, on at most the 66 frames of the travel: under 9 s a map. A held map view is now
+sampled once instead of on each of its 114 frames, which pays for it.
+
 ## Whole-pixel placement searched for again
 
 Fixed: every item above. Harmless and left: the fading tail of a 16:9 spine (its end is at no opacity); break marks and

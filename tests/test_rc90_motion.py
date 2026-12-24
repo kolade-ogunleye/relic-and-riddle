@@ -555,7 +555,7 @@ def test_a_name_inside_all_land_leaves_no_black_on_the_map(size):
     and black bars beside the name (the reviewer's F1, a 16:9 opening's wide field)."""
     w, h = SIZES[size]
     depth = graphics.land_depth(Image.new("L", (220, 90), 255))
-    assert np.asarray(depth).max() <= 220
+    assert np.asarray(depth).max() <= 220 + 90
     glyph = Image.new("L", (148, 40), 0)
     ImageDraw.Draw(glyph).text((74, 20), "UKRAINE", font=get_font(brand.TEXT_FONT, 28, weight=600, role="map_label"),
                                fill=255, anchor="mm")
@@ -568,6 +568,15 @@ def test_a_name_inside_all_land_leaves_no_black_on_the_map(size):
         im = Image.new("RGB", (w, h), (60, 56, 48))
         got = np.asarray(field.draw(im)).astype(int)
         assert got.max(2).min() > 20, k
+
+
+def test_a_distance_to_no_edge_is_finite_and_a_real_one_is_untouched():
+    """A home too small for the coarse mask left it empty: its distance overflowed as it was scaled (offshore sites)."""
+    import cv2
+    assert np.isfinite(graphics.edge_distance(np.ones((40, 60), bool)) * 4).all()
+    far = np.ones((192, 108), bool)
+    far[0, 0] = False
+    assert np.array_equal(graphics.edge_distance(far), cv2.distanceTransform(far.astype(np.uint8), cv2.DIST_L2, 5))
 
 
 def test_a_fast_zoom_is_seen_through_an_open_shutter():

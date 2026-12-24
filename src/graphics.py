@@ -1181,12 +1181,22 @@ def relief_multiplier(hill: "npt.NDArray[np.float32]", home: "npt.NDArray[np.flo
             cv2.circle(quiet, (int(ctx.marker[0]), int(ctx.marker[1])), int(RELIEF_NEAR_PX * bpp), 255, -1)
         for x0, y0, x1, y1 in ctx.plates:
             cv2.rectangle(quiet, (int(x0), int(y0)), (int(x1), int(y1)), 255, -1)
-        dist = cv2.distanceTransform((quiet == 0).astype(np.uint8), cv2.DIST_L2, 5)
+        dist = edge_distance(quiet == 0)
         u = np.clip(1 - dist / (RELIEF_FEATHER * bpp), 0, 1)
         near = u * u * (3 - 2 * u)                                  # smoothstep: no crease at either edge
         near = cv2.GaussianBlur(near.astype(np.float32), (0, 0), RELIEF_FEATHER * bpp / 3)
         m = 1 + (m - 1) * (1 - (1 - RELIEF_NEAR_AMP) * near)
     return m
+
+
+def edge_distance(inside: Any) -> Any:
+    """For each True pixel of `inside`, its distance (px, float32) to the nearest False one; 0 on those. rc90: a mask
+    with no False pixel has no edge, and OpenCV answers with the largest float (3.4e38): multiplied it overflows, and
+    resampled it becomes NaN and is drawn black. No distance in an image is over its height and width together."""
+    import cv2
+    import numpy as np
+    dist = cv2.distanceTransform(np.asarray(inside).astype(np.uint8), cv2.DIST_L2, 5)
+    return np.minimum(dist, np.float32(sum(dist.shape)))
 
 
 def _relief_crop(rel: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
@@ -1966,7 +1976,7 @@ class GroundCalm:
         core = np.zeros_like(ink)
         core[ys.min():ys.max() + 1, xs.min():xs.max() + 1] = 1     # the name's box, every row: one field
         core = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
-        dist = cv2.distanceTransform((1 - core).astype(np.uint8), cv2.DIST_L2, 5)
+        dist = edge_distance(core == 0)
         self.alpha_mask = np.clip(1.0 - dist / float(f + 1), 0.0, 1.0).astype(np.float32)
         # round 3 (review F3): clipped to the name's own region, `border` px short of its edge (`region`, else the
         # render's resting-frame regions where this ground is on that frame)
@@ -2911,7 +2921,6 @@ def pin_fallback(lay: "MarkerLayout", land: BoolArray | None, part: BoolArray | 
     drawn land (the data leaves the site's islet out: Betio, 9 km from the drawn Tarawa), or the pin and its name
     cover more than PIN_ISLAND_COVER_MAX of the site's own island or small country wherever the name is set (Aldabra
     at 24 %, Liechtenstein at 46 %)."""
-    import cv2
     import numpy as np
     x, y = lay.anchor
     if land is not None:
@@ -2922,7 +2931,7 @@ def pin_fallback(lay: "MarkerLayout", land: BoolArray | None, part: BoolArray | 
         if win.size == 0 or not win.any():
             near = "no drawn land in view" if not np.asarray(land).any() else None
             if near is None:
-                dt = cv2.distanceTransform((~np.asarray(land, bool)).astype(np.uint8), cv2.DIST_L2, 5)
+                dt = edge_distance(~np.asarray(land, bool))
                 near = f"the pin's tip would stand {float(dt[min(h - 1, int(y)), min(w - 1, int(x))]):.0f} px off " \
                        "the drawn land"
             return near
@@ -4532,7 +4541,7 @@ def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor
     bw_, bh_ = math.ceil(rel[2] - rel[0]) + 2 * pad, math.ceil(rel[3] - rel[1]) + 2 * pad
     if bw_ >= width or bh_ >= height:
         return None
-    dt = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+    dt = edge_distance(mask)
     # the least edge distance under a box of the name's size, at each box's top-left corner
     clear_ = cv2.erode(dt, np.ones((bh_, bw_), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT,
                        borderValue=0)
@@ -4695,9 +4704,9 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
         plate_reach = held_plate_reach(font.size, width) + ground_reach(width)   # the drawn plate, then its ring (F2)
     if has_home:
         h8 = np.asarray(home, bool)
-        d_home = cv2.distanceTransform((~h8).astype(np.uint8), cv2.DIST_L2, 5)
+        d_home = edge_distance(~h8)
         other = ground & ~h8
-        d_other = cv2.distanceTransform((~other).astype(np.uint8), cv2.DIST_L2, 5) if other.any() else None
+        d_other = edge_distance(~other) if other.any() else None
     else:
         d_home = d_other = None
     # freeze lane A cycle 3 (the lander's regression check on 0fbe1449: Little Diomede 9:16 lost UNITED STATES OF
@@ -5107,7 +5116,6 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
     (lon, lat) on the resting view and back (to_frame fitted from from_frame where not given: an affine view).
     `dropped` (round 3, ruling N10: every drop recorded) collects (name, reason) for each body in view left unnamed;
     the caller records them once its framing is final (record_water_drops)."""
-    import cv2
     import numpy as np
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
@@ -5161,7 +5169,7 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
         # the name's box wholly on this body's own polygon, inside the text box; it and 8 px round it off any land
         # (the polygons are Natural Earth's labelling areas, a little short of the coast in narrow gulfs)
         ii_out = _integral(~(own & inbox))
-        openness = cv2.distanceTransform(water.astype(np.uint8), cv2.DIST_L2, 5)
+        openness = edge_distance(water)
         words = name.upper().split()
         texts = [name.upper()] + [" ".join(words[:j]) + "\n" + " ".join(words[j:]) for j in range(1, len(words))]
         taken = list(keep_out) + [w.box for w in out]
@@ -5384,7 +5392,7 @@ def neighbour_rank(masks: Sequence[tuple[geo.Country, "npt.NDArray[np.uint8]"]],
         h4 = np.asarray(home, bool)[::4, ::4]
         r = max(1, round(NEIGHBOUR_TOUCH_PX * k / 4) + 1)
         near = cv2.dilate(h4.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
-        dist = cv2.distanceTransform((~h4).astype(np.uint8), cv2.DIST_L2, 5) * 4
+        dist = edge_distance(~h4) * 4
     for c, arr in masks:
         m4 = np.asarray(arr)[::4, ::4] > 0
         area = float(np.count_nonzero(m4)) * 16
@@ -5644,7 +5652,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
         mask = arr > 0
         ii = _integral(mask)
         ii_other = _integral(land_all & ~mask)        # the home's and every third country's ground
-        depth = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+        depth = edge_distance(mask)
         # freeze lane A cycle 3 (the lander's regression check on 0fbe1449): the country's own deepest place (the
         # middle of its ridge) is a candidate too, so a narrow country's name centres on its land instead of on
         # wherever the grid falls (the 9:16 text column moved the grid and GAMBIA's name ran 0.5 px past its air)
@@ -7871,13 +7879,9 @@ def sampled_at(im: Image.Image, box: Sequence[float], out: Sequence[int],
 
 
 def land_depth(mask: Image.Image) -> Image.Image:
-    """For each pixel of a land `mask` (L), its distance to the land's edge in the mask's px, 0 off it (mode F); no
-    deeper than the mask is long: one that is all land has no edge to measure from, and OpenCV answers with the largest
-    float, which a resampling turns into NaN and a drawing into black."""
-    import cv2
+    """For each pixel of a land `mask` (L), its distance to the land's edge in the mask's px, 0 off it (mode F)."""
     import numpy as np
-    depth = cv2.distanceTransform((np.asarray(mask) > 0).astype(np.uint8), cv2.DIST_L2, 5)
-    return Image.fromarray(np.minimum(depth, float(max(depth.shape))).astype(np.float32))
+    return Image.fromarray(edge_distance(np.asarray(mask) > 0))
 
 
 def transient_ground(lab: dict[str, Any], size: tuple[int, int], width: int) -> "GroundCalm | None":

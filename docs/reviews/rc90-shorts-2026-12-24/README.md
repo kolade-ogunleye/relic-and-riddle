@@ -98,20 +98,25 @@ public upload. Round 2's tests run that slot too. All of these fail on 0eae4cc9.
 | | Fault | Now | Test |
 |---|---|---|---|
 | N1 | a Short public before its Reel, or your "It's on YouTube" before it: the slot uploaded a second one | a run with copies is uploaded in public only after its records and its copies were read (`before_public`), whatever the switch says; any record sends it to 🔎 Check YouTube Short | `test_n1_*` (4) |
-| N2 | a public upload cut off before it was recorded, then the switch on or an upgrade: a second one | outside the slot's own call, every pass first asks Upload-Post for the public flow's key | `test_n2_*` (3) |
-| N3 | "two public" beside an upload that never went up | two only when the other record is published; else ours is the Short | `test_n3_*` |
+| N2 | a public upload cut off before it was recorded, then the switch on or an upgrade: a second one | outside the slot's own call, every pass, and Post Short now for a run with copies, first asks Upload-Post for the public flow's key | `test_n2_*` (3) |
+| N3 | "two public" beside an upload that never went up | two only when the other record is published; else ours is the Short, and beside one of unknown outcome you are asked to look for a second | `test_n3_*` |
 | N4 | not public for days, and no notice | every private-first Short not public 3 hours after its Reel is said once, unless a notice covers it; the nightly limit after 3 days | `test_n4_*` (3) |
 | N5, N6 | a public upload nobody recorded read "sending now" for ever, or was missed when only the history knew it | the history is asked too; found, it is recorded as unknown and settled as any other | `test_n5_n6_*` |
 | N7 | the Undo of "It's on YouTube" handed the private upload to the public re-check | the question comes back, and nothing is recorded | `test_n7_*` |
 | N8 | one unreadable video stopped every early upload | each run on its own, one try per half hour | `test_n8_*` |
 | | that Reel's booking could not be cancelled | it can: the record says `early` | `test_a_reel_whose_short_is_public_early_can_still_be_cancelled` |
 
+The crash matrix and the races of the review were extended with these cases: a Short public early, "It's on YouTube", a
+cut-off public upload, the switch off and on, and a rollback and upgrade. Every database write and request was stopped
+before and after it, by a kill and by a locked database: 820 points, no second public Short made here. The same matrix
+finds the doubles of N1 on 0eae4cc9.
+
 Simpler: no stop after three refusals, one log line for a dry run, one helper for refusals, shorter lines for spare
 copies, and what you were told is kept in one setting per run instead of on its copies.
 
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 185 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 184 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;

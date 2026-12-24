@@ -3213,6 +3213,7 @@ def emphasis_bonds(words: list[dict[str, Any]], emphasis: list[str] | None) -> s
 _R4_MEASURE_UNITS = frozenset(MEASURE_UNITS - {
     "tonne", "tonnes", "kilometer", "kilometers", "metric", "acres", "acre", "hectares", "hectare",
     "megaton", "megatons", "kiloton", "kilotons", "gigaton", "gigatons", "metric-ton", "metric-tons",
+    "kilogram", "kilograms", "liter", "liters", "litre", "litres", "gallon", "gallons", "mph",   # rc90's additions
 })
 
 

@@ -129,6 +129,41 @@ def test_a_sound_edit_is_no_damage(after):
     assert se.edit_damage(DRAFT, after) == ""
 
 
+# Sound edits the review found refused: a false refusal is worse than a miss (one shape per rule)
+SOUND = [
+    ("The walls, which rise 40 feet, still stand.", "The walls still stand. They rise 40 feet."),
+    ("The king, who ruled for 12 years, built the tomb.", "The king built the tomb and ruled for 12 years."),
+    ("The road, which crosses 12 rivers, is old.", "The road is old, and crosses 12 rivers."),
+    ("It was the Nabataeans who carved the tombs.", "The Nabataeans, desert traders, carved the tombs."),
+    ("Pilgrims, who came by sea, prayed here.", "Pilgrims sailed north, came by sea, and prayed here."),
+    ("It is long.", "Within 40 miles, 12 temples stand."), ("It is long.", "Below 280 feet, 20,000 people could live."),
+    ("It is long.", "It rises 481 feet, 2 feet above its neighbor."),
+    ("It is long.", "The wall is 10 feet high and 3 meters thick."),
+    ("It is long.", "It stands 30 feet tall, or 9 meters."),
+    ("It is long.", "It stands 30 feet, about 9 meters, tall."),
+    ("It is long.", "A 30-foot wall, 9 meters, rises here."), ("It is long.", "One, or, perhaps, two halls stood."),
+    ("It is long.", "The masons knew that that wall would fall."), ("It is long.", "The town had had walls."),
+    ("It is long.", "People of Pago Pago carved it."), ("It is long.", "Nobody knows what it is made of."),
+    ("It is long.", "Either side holds 12 columns.")]
+
+
+@pytest.mark.parametrize("before, after", SOUND)
+def test_a_sound_rewording_is_let_through(before, after):
+    assert se.edit_damage(before, after) == ""
+
+
+@pytest.mark.parametrize("before, after", [
+    ("The shaft is 280 feet, or 85 meters, deep.", "The shaft is 280 feet deep, 85 meters."),
+    ("The dome, which spans 144 feet, has no steel.", "The dome, spans 144 feet, has no steel."),
+    ("The city lies where two rivers meet.", "The city lies, two rivers meet."),
+    ("Surveys count either 2,670 or 2,672 panels.", "Surveys count either 2,670, 2,672 panels."),
+    ("It was sealed in 210 BC.", "It was was sealed in 210 BC."),
+    ("It was sealed in 210 BC.", "It was sealed with an."),
+    ("It was sealed in 210 BC.", "It was sealed in 210 210 BC.")])
+def test_damage_that_cannot_be_read_as_sense_is_named(before, after):
+    assert se.edit_damage(before, after).startswith(se.EDIT_DAMAGE)
+
+
 def test_damage_the_draft_already_had_is_not_the_edits():
     assert se.edit_damage(DAMAGED, DAMAGED.replace("The walls", "Its walls")) == ""
 
@@ -187,18 +222,136 @@ def test_a_caption_fit_edit_that_damages_a_sentence_is_refused_even_so(monkeypat
     assert engine._caption_edits_ended(pkg)            # and no further caption edit of it is paid for
 
 
-@pytest.mark.parametrize("asked", ["repeat", "opening", "length"])
-def test_the_other_short_edits_are_held_to_it_too(monkeypatch, curated_payload, engine, asked):
-    pkg, damaged = _pkg(curated_payload, DRAFT + REST), _pkg(curated_payload, DAMAGED + REST)
-    monkeypatch.setattr(engine, "_revise_surgically", lambda *a: damaged)
-    monkeypatch.setattr(engine, "_sheet", lambda topic: {"facts": []})
-    if asked == "repeat":
-        got = engine._fix_by_edit(pkg, [se.REPEAT_PROBLEM + "x"], {"facts": []})
-    elif asked == "opening":
-        got = engine._edit_story(pkg, [se.STORY_PROBLEM + "x"], {"facts": []})
-    else:
-        got = engine._fit_length_by_editing(pkg, ["Narration runs 60s when spoken"], {"id": "t"}, "")
-    assert got is None
+# ---------------------------------------------------------------- a refusal costs one rewrite at most, never the run
+LONG = "Narration runs 60s when spoken; cut it to 90-100 words"
+SHEET = {"sources": [], "facts": [
+    {"id": "f1", "statement": "The walls hold reliefs.", "hedge": "", "disputed": False, "evidence": []}]}
+
+
+@pytest.fixture
+def loop(monkeypatch, curated_payload):
+    """The real generate_script loop: the writer's drafts, the edit's answer and what each narration fails for are
+    given; every paid call and ledger note is counted."""
+    calls = {"writer": 0, "edit": 0, "notes": []}
+    engine = se.ScriptEngine()
+
+    def set_up(drafts, edit, fails, sheet=SHEET):
+        def write(topic, feedback):
+            calls["writer"] += 1
+            return _pkg(curated_payload, drafts[min(calls["writer"], len(drafts)) - 1])
+
+        def revise(*a):
+            calls["edit"] += 1
+            return _pkg(curated_payload, edit)
+        monkeypatch.setattr(se, "draft_problems", lambda pkg: list(fails.get(pkg.narration_script, [])))
+        monkeypatch.setattr(se, "caption_fit_problems", lambda *a, **k: [])
+        monkeypatch.setattr(se, "_ready", lambda: True)
+        monkeypatch.setattr("src.fact_evidence.require_signing_key", lambda: None)
+        monkeypatch.setattr(se.improve, "note", lambda klass, detail, *a: calls["notes"].append((klass, detail)))
+        monkeypatch.setattr(se.improve, "note_problems", lambda *a, **k: None)
+        monkeypatch.setattr(engine, "_sheet", lambda topic: sheet)
+        monkeypatch.setattr(engine, "_load_curated", lambda topic_id: None)
+        monkeypatch.setattr(engine, "_generate_with_claude", write)
+        monkeypatch.setattr(engine, "_revise_surgically", revise)
+        monkeypatch.setattr(engine, "_with_graphics", lambda core, *a: core)
+        return engine, calls
+    return set_up
+
+
+TOPIC = {"id": "t", "title": "T"}
+BEFORE, AFTER = DRAFT + REST, DAMAGED + REST
+
+
+def _named_on_the_card(payload):
+    from src import trace_check
+    note = trace_check.copy_check_note(payload, SHEET)
+    return DAMAGED in note and "an automatic edit may have broken this sentence; read it aloud" in note
+
+
+def test_an_edit_that_damages_every_time_costs_one_rewrite_and_is_delivered(loop):
+    engine, calls = loop([BEFORE], AFTER, {BEFORE: [LONG]})
+    out = engine.generate_script(TOPIC)
+    assert out["narration_script"] == AFTER and calls["writer"] == 2 and calls["edit"] == 2
+    assert out["edit_damage"] == [DAMAGED] and _named_on_the_card(out)
+    assert [d.split(":")[0] for k, d in calls["notes"] if k == "script.edit_damage"] == [
+        "Length edit refused", "Length edit kept"]
+
+
+def test_the_rewrite_a_refusal_buys_is_used_when_it_passes(loop):
+    clean = "The walls hold many carved reliefs." + REST
+    engine, calls = loop([BEFORE, clean], AFTER, {BEFORE: [LONG]})
+    out = engine.generate_script(TOPIC)
+    assert out["narration_script"] == clean and calls["writer"] == 2 and "edit_damage" not in out
+
+
+def test_when_the_later_drafts_fail_for_another_reason_the_refused_edit_is_delivered(loop):
+    """Base would have delivered it on the first draft: a refusal never turns that into a failed run."""
+    bad = "The aliens built it." + REST
+    engine, calls = loop([BEFORE, bad, bad], AFTER, {BEFORE: [LONG], bad: ["Contains a trope."]})
+    out = engine.generate_script(TOPIC)
+    assert out["narration_script"] == AFTER and _named_on_the_card(out) and calls["writer"] == 3
+
+
+def test_a_later_call_never_brings_back_an_older_drafts_refused_edit(loop):
+    """The run's revision after a fact check: its failure is its own, and its budget is already spent."""
+    clean, bad = "The walls hold many carved reliefs." + REST, "The aliens built it." + REST
+    engine, calls = loop([BEFORE, clean, bad], AFTER, {BEFORE: [LONG], bad: ["Contains a trope."]})
+    first = engine.generate_script(TOPIC)
+    engine._revise_surgically = lambda *a: None
+    with pytest.raises(se.ScriptUnavailableError):
+        engine.generate_script(TOPIC, revision_notes="x", previous=first)
+
+
+def test_the_last_attempt_never_refuses(loop):
+    engine, calls = loop([BEFORE], AFTER, {BEFORE: [LONG]})
+    out = engine.generate_script(TOPIC, max_attempts=1)
+    assert out["narration_script"] == AFTER and calls["writer"] == 1 and out["edit_damage"] == [DAMAGED]
+
+
+@pytest.mark.parametrize("repair", [False, True], ids=["fact revision", "repair of the last draft"])
+def test_a_finished_fact_revision_is_never_thrown_away(loop, curated_payload, repair):
+    """_settled: the revision runs long and its length edit damages a sentence; no draft is written again for it."""
+    engine, calls = loop([], AFTER, {BEFORE: [LONG]})
+    answers = [BEFORE, AFTER]     # the fact revision, then its length edit
+
+    def revise(*a):
+        calls["edit"] += 1
+        return _pkg(curated_payload, answers[calls["edit"] - 1])
+    engine._revise_surgically = revise
+    previous = dict(_pkg(curated_payload, "It was false." + REST).model_dump(), fact_sheet=True)
+    out = (engine.repair_blocked(TOPIC, previous, "'It was false' (narration; untraced: none)") if repair else
+           engine.generate_script(TOPIC, revision_notes="x", previous=previous))
+    assert out is not None and out["narration_script"] == AFTER and _named_on_the_card(out)
+    assert calls["writer"] == 0 and calls["edit"] == 2
+
+
+def test_an_off_sheet_name_still_blocks_whatever_the_edits_english(loop):
+    off = se.OFF_SHEET_PROBLEM + "Atlantis"
+    engine, calls = loop([BEFORE], AFTER, {BEFORE: [off], AFTER: [off]})
+    with pytest.raises(se.ScriptUnavailableError):
+        engine.generate_script(TOPIC)
+    assert calls["writer"] == 3
+
+
+def test_the_card_names_it_only_while_the_narration_says_it():
+    from src import trace_check
+    payload = {"narration_script": "The walls were mended.", "edit_damage": [DAMAGED]}
+    assert trace_check.copy_check_note(payload, SHEET) == ""
+
+
+def test_a_refused_caption_edit_reaches_the_ledger(monkeypatch, curated_payload, engine):
+    noted = []
+    monkeypatch.setattr(se.improve, "note", lambda klass, detail, *a: noted.append((klass, detail)))
+    _fit(monkeypatch, {BEFORE: 1, AFTER: 0})
+    monkeypatch.setattr(engine, "_revise_surgically", lambda *a: _pkg(curated_payload, DRAFT.replace(
+        "where surveys", "there surveys") + REST))
+    engine._fix_caption_fit(_pkg(curated_payload, BEFORE), [], {"facts": []})
+    assert [k for k, _ in noted] == ["script.edit_damage"] and noted[0][1].startswith("Caption edit refused: ")
+
+
+def test_the_frozen_round_4_units_are_as_they_were():
+    assert not vc._R4_MEASURE_UNITS & {"kilogram", "kilograms", "liter", "liters", "gallon", "gallons", "mph"}
+    assert {"kilograms", "liters", "gallons", "mph"} <= vc.MEASURE_UNITS
 
 
 def test_the_editor_is_told_once():

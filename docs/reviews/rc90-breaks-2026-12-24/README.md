@@ -26,7 +26,7 @@ What changed
   object.
 - MEASURE_UNITS gains the units the writer is given ready figures in and the list lacked: kilograms, liters, gallons, mph.
 
-DECISION TO CONFIRM. The lane C ruling says no caption line breaks between a figure and its unit. This form does, inside
+Decision (accepted by the lander as a last resort). The lane C ruling says no caption line breaks between a figure and its unit. This form does, inside
 one caption, only where the alternative was to part them in time or to end a caption on "or". The precedent is round 11a
 (a preposition above its object).
 
@@ -48,10 +48,9 @@ Measured
   doubled word; a sentence that stops on "and", "the", "of" ... Only what the edit brought counts. A caption edit, which
   only regroups words, keeps every relative word.
 - It guards the caption-fit, caption-break, length (both), opening, repeat and off-sheet edits. A refused caption edit
-  ends caption edits of that narration and the text before it stays; a refused length, repeat or off-sheet edit is treated
-  as one that failed. For the length that can mean a rewrite, one paid writer call more; a refusal is recorded in the
-  findings ledger (`script.edit_damage`) so its rate can be read. Fact revisions are not guarded: a refusal there sends
-  the whole draft back.
+  ends caption edits of that narration and the text before it stays: no writer call. Any other refusal can cost ONE
+  rewrite a run, and never the run (fix round 1, below). Every refusal, a caption edit's too, and every damaged edit
+  that is kept is in the findings ledger (`script.edit_damage`). Fact revisions are not guarded.
 - One rule in the existing edit prompt (REVISE_SYSTEM).
 
 What code cannot see: a sentence that is whole but badly ordered (section 4, first two rows).
@@ -109,9 +108,32 @@ rule. video_composer.py and script_engine.py are imported by many more test file
 
 ## Open risks
 
-- `measure_rows` breaks a caption line inside a measure: see DECISION TO CONFIRM.
 - The guard reads words, not grammar. Badly ordered sentences pass it, as section 4 shows; only the proposal reaches them.
 - Fewer caption edits are kept, so more captions ship with a one-word row or a split name than before.
 - The nominal pace gives a figure 0.7 of the time the sample's voices took over it (77 figures, 1.43 times the nominal
   gap; other words 0.93), so the lint can call a figure's caption too short to read when it is not. Not changed here.
 - Damage that a fact revision brings is not guarded.
+
+## Fix round 1 (2026-12-24, after the independent review)
+
+- The guard let too little through: it refused 38 of the reviewer's 57 sound edits. Each rule now names only what cannot
+  be read as sense. A which / who clause counts only behind a bare comma that closes no aside and parts no list ("which
+  rise 40 feet" may become "They rise 40 feet"); where / whose / whom keep the list of splices. Two units of one quantity
+  count only with nothing, a comma or "and" between them, after at most "of <noun>" or the dimension word. A bare figure
+  after a measure counts only when nothing follows it to count. "of", "so" and "that" may end a sentence; "had had", "that
+  that" and doubled names are words. New: "either 2,670, 2,672 panels", a doubled number, a sentence ending on "an".
+  Result: 1 of 57 sound edits refused, "The men dug by hand, their names are lost to time.", a comma splice that is
+  arguably a fault. 21 of the reviewer's 39 damaged ones caught (19 before), and every case of this lane's own list, the
+  real sentence included.
+- A refusal never costs the run. Only a writer attempt with another after it refuses, once a run; every other damaged edit
+  is kept, logged and named on the review card ("🔍 Copy check: “...” (narration): an automatic edit may have broken this
+  sentence; read it aloud"), as long as the narration says it. If the drafts after a refusal fail for another reason, the
+  refused edit is held to the draft checks and delivered, as it would have been without the guard. `_settled` and
+  `repair_blocked` never refuse, so a finished fact revision or a repair is not thrown away. Off-sheet and fact faults
+  block as before. Tests run the real `generate_script` loop (tests/test_rc90_edit_damage.py). The reviewer's scenario now
+  takes 1 writer call and 1 edit, as on base; an edit that damages every time takes 2 writer calls and is delivered.
+- `_R4_MEASURE_UNITS` (the frozen phrasing of HEAD 0036b18) leaves out the units this lane added.
+- tests/test_fx_type2_2026_12_04.py: a second test holds "kept only if fewer are flagged" through generate_script; it fails
+  on base.
+
+ROUND1_TESTS

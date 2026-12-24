@@ -113,6 +113,25 @@ production voices with ElevenLabs itself. Rules:
   (it has no proxy record yet). This runs in the background while the bot stays
   usable; a failure says so, with Resend for review.
 
+- **YouTube Shorts, private first (rc90; `SHORTS_PRIVATE_FIRST`, off by default).** YouTube limits how many videos
+  Upload-Post's customers upload together each day. The limit resets at midnight Pacific Time (08:00 UTC in winter,
+  07:00 UTC in summer) and is used up during the day, so a Short uploaded at its Reel's slot was refused. With the
+  switch on, the Short of each Reel booked within 48 hours is uploaded as a private video from 15 minutes after the
+  reset (for four hours), and that same video is made public once its Reel has posted (`src/short_upload.py`).
+  - Turning it on is the operator's decision: set `SHORTS_PRIVATE_FIRST=true` in that environment's `.env` and
+    restart. Watch the first Short: Posting says "private on YouTube" before its slot; after it, check on YouTube
+    that it is public with its captions, and in YouTube Studio that its AI label ("Altered content") says Yes.
+  - Nothing public is ever sent twice: every upload is private, and only one copy of an episode can be made public.
+    A spare private copy is named on the episode's Posting page; delete it in YouTube Studio if you like. The bot
+    deletes no video.
+  - A private upload that was refused is repeated by itself in the next window. The rule of 2026-12-19 (a public
+    Short is never re-sent on Upload-Post's word) still holds for every public upload and every earlier record.
+  - Turned off again, or rolled back to an earlier release: Shorts go up in public at the slot as before, and private
+    copies stay private. One already being made public is finished while this release runs. **Before a rollback**, let
+    any Short that says "not public yet" finish or set it to Public in YouTube Studio: an earlier release does not
+    know it and could upload another.
+  - `scripts/release_gate.py` counts a Short being uploaded as busy, so an install waits for it.
+
 ## Recovery and rollback
 
 Before promotion, preserve the prior app artifact and take a verified backup.

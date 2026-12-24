@@ -136,7 +136,12 @@ production voices with ElevenLabs itself. Rules:
     any Short that says "not public yet" or "YouTube has not confirmed it yet" finish, or look in YouTube Studio: an
     earlier release does not know that copy, and its Post Short now would upload another. Back on this release, a copy
     stops for good when an earlier release posted its own; if both are public you are told.
-  - **Do not switch, roll back or upgrade while a Short is uploading.**
+  - **Do not switch, roll back or upgrade while a Short is uploading.** `scripts/release_gate.py` sees a private
+    upload, not a public one: with the switch off, wait until the slot's receipt names the Short.
+  - **After changing the switch, restart straight away**, and post nothing from the command line until the restart is
+    done: two programs that read the switch differently can each make a Short public.
+  - **Before switching it off**, check in YouTube Studio that the copies still waiting are private. With the switch off,
+    nothing is uploaded for an episode whose copy does not read as private.
   - `scripts/release_gate.py` counts a Short being uploaded or made public as busy (at most 6 hours), so an install,
     and the automatic rollback of one that fails, does not start in the middle of it.
 

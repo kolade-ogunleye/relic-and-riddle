@@ -114,9 +114,21 @@ finds the doubles of N1 on 0eae4cc9.
 Simpler: no stop after three refusals, one log line for a dry run, one helper for refusals, shorter lines for spare
 copies, and what you were told is kept in one setting per run instead of on its copies.
 
+## Independent review, round 3
+
+| | Fault on fe6afadd | Now | Test |
+|---|---|---|---|
+| R1 | switched off, one database error in the slot's Short step uploaded a second public Short | uploaded only when the run is known to have no copies | `test_r1_*` (2) |
+| R2 | switched off, a copy YouTube did not show counted as read | every known copy must read as private, at the slot and for Post Short now | `test_r2_*` |
+| R3 | a postponed Short that came and then stuck was silent | the postponed time goes when the video is named, and counts only without a video | `test_r3_*` (2) |
+| R4 | a public upload cut off with the switch off was never asked about after it was on again | asked about by the release pass, and said, from 3 hours after its slot (no upload runs that long) | `test_r4_*` |
+| R5 | the late notice could ask for a second public one | when Upload-Post cannot be asked, you look for a public one first | `test_r5_*` |
+| R6 | the AI-label notice was dropped with the switch off | kept | `test_r6_*` |
+| R7, R8 | two programs with different switches; a public upload is not "busy" | the steps in `docs/deployment.md` | |
+
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 184 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 209 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;

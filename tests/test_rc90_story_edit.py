@@ -325,6 +325,7 @@ def test_the_rules_every_fact_review_is_signed_under_are_unchanged():
     """A booked episode's review, and one edited here and then rolled back, stay valid (the prompt carries the new
     rule, never SYSTEM)."""
     assert fact_evidence.review_rules_fingerprint() == RULES
+    assert trace_check.SELF_CONSISTENCY_NOTE not in trace_check.SYSTEM
 
 
 # ------------------------------------------------------------------ the edit card and the reply
@@ -396,6 +397,29 @@ def test_the_review_panel_sends_the_story_text_and_takes_it_back(db, tmp_path, m
     seen = []
     typed(bot, "story 1 line 1: NO WAVE BROKE", handler=lambda command, args: seen.append((command, args)) or "ok")
     assert seen and seen[0][0] == "edittext" and seen[0][1].endswith("story 1 line 1: NO WAVE BROKE")
+
+
+# ------------------------------------------------------------------ a headline that says what the narration denies
+@pytest.mark.parametrize(("payload", "only", "asked"), [
+    ({"narration_script": "Frost cannot split this glass.", "story_slides": [
+        {"kicker": "K", "line1": "FROST SPLIT", "line2": "THE GLASS", "body": "It broke."}]}, None, True),
+    ({"narration_script": "Frost cannot split this glass.", "caption": "New words."}, [("caption", "New words.")],
+     False),
+    ({"title": "Frost split the glass"}, None, False),            # nothing to hold it to
+])
+def test_the_first_check_is_asked_to_hold_the_headlines_to_the_narration_in_the_same_call(monkeypatch, payload, only,
+                                                                                         asked):
+    calls = []
+
+    def call(system, prompt, model, **kw):
+        calls.append(prompt)
+        return trace_check.TraceReport(claims=[trace_check.TracedClaim(
+            claim="Frost split the glass", where="story", fact_ids=["F1"], verdict="contradicts",
+            note="the narration says frost cannot split it")])
+    monkeypatch.setattr(trace_check.free_llm, "call", call)
+    passed, _, _, notes = trace_check.check(payload, SHEET, only=only)
+    assert len(calls) == 1 and (trace_check.SELF_CONSISTENCY_NOTE in calls[0]) is asked
+    assert not passed and notes.items[0]["why"].startswith("contradicts")
 
 
 def test_one_story_is_no_context_for_the_next():

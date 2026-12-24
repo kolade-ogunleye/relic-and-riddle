@@ -364,6 +364,24 @@ EDIT_NOTE = ("Judge only the claims in <package>: the sentences an operator chan
              "list none of its claims.")
 
 
+# rc90: a Story said the very thing the narration denies ("X CRUSHED Y" over a narration that opens "X cannot crush
+# Y"), and each surface traced to a fact of its own. The first check already reads both, so it is asked to compare them
+# in the same call. The rule goes in the prompt and never in SYSTEM, which every stored fact review is signed under
+# (fact_evidence.review_rules_fingerprint): a new SYSTEM would unsign every booked episode, and a rollback again.
+SELF_CONSISTENCY_NOTE = (
+    "The package's title, cover and story lines are headlines of its [narration]. One that states as true what a "
+    "sentence of the [narration] says is not so, or cannot be, has the verdict 'contradicts' even where a fact seems "
+    "to support its words; quote that narration sentence in the note. A question, a belief the line itself presents as "
+    "wrong, and a shorter or differently worded line that agrees with the narration are not contradictions.")
+_CONSISTENT_SURFACES = ("title", "YouTube title", "on-screen cover", "story")
+
+
+def _consistency_note(payload: dict[str, Any], pairs: list[tuple[str, str]]) -> str:
+    """SELF_CONSISTENCY_NOTE when a headline surface is judged (`pairs`) and there is a narration to hold it to."""
+    return SELF_CONSISTENCY_NOTE if (payload.get("narration_script") or "").strip() and any(
+        where in _CONSISTENT_SURFACES for where, _ in pairs) else ""
+
+
 def _edit_context(payload: dict[str, Any], only: list[tuple[str, str]], sheet: dict[str, Any] | None = None) -> str:
     """The copy an edit left as it was, as context, its faithful conversions in the fact's units like the package's
     (unit_trace.in_fact_units: the model never reads the conversion it may not judge)."""
@@ -741,6 +759,8 @@ def check(payload: dict[str, Any], sheet: dict[str, Any], *,
     if pairs or only is None:
         prompt = (f"<fact_sheet>\n{fact_sheet.as_prompt(sheet)}\n</fact_sheet>\n\n<package>\n{package}\n</package>"
                   f"{trace_hint}")
+        if note := _consistency_note(payload, pairs):
+            prompt += f"\n\n{note}"
         if context := heading_context(payload):
             prompt += f"\n\n{HEADING_CONTEXT_NOTE}\n\n<heading_context>\n{context}\n</heading_context>"
         report = free_llm.call(SYSTEM, prompt, TraceReport, role="checker", effort="medium", max_tokens=8000)

@@ -6456,15 +6456,18 @@ def measure_row_legal(shown: list[str], k: int) -> bool:
 
     def number(w: str) -> bool:
         return any(c.isdigit() for c in w) or _bare(w) in SPELLED_NUMBERS
+    if len(tail) > 1 and tail[-1] in DIMENSION_WORDS:   # its dimension word goes with it (13 CENTIMETERS ACROSS)
+        tail = tail[:-1]
     if tail[-1] not in MEASURE_UNITS:
         return False
-    if len(tail) == 1:   # a long figure in digits only (OVER A THOUSAND / YEARS is no figure too wide to set)
-        return k >= 2 and any(c.isdigit() for c in head[-1])
+    normal = tuple(_norm(w) for w in head)
+    hedges = (*HEDGE_PHRASES, ("at", "least"), ("at", "most"), ("exceeding",), ("under",))
+    if len(tail) == 1:   # a long figure in digits (never OVER A THOUSAND / YEARS), and a hedged one breaks at its hedge
+        return (k >= 2 and any(c.isdigit() for c in head[-1])
+                and not any(normal[-len(h) - 1:-1] == h for h in hedges))
     if len(tail) == 2 and tail[0] in AREA_QUALIFIERS:
         return k >= 2 and number(head[-1])
-    normal = tuple(_norm(w) for w in head)
-    return (any(normal[-len(h):] == h for h in (*HEDGE_PHRASES, ("at", "least"), ("at", "most"), ("exceeding",),
-                                                ("under",))) and number(shown[k])
+    return (any(normal[-len(h):] == h for h in hedges) and number(shown[k])
             and all(number(w) or w in AREA_QUALIFIERS | {"to", "and", "or"} for w in tail[:-1]))
 
 

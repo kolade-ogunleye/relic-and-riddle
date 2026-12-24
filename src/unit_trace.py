@@ -612,6 +612,24 @@ def with_us(text: str) -> tuple[str, ...]:
     return (text, out + text[last:]) if out else (text,)
 
 
+def loose_measures(text: str) -> list[str]:
+    """Each place `text` leaves two measures of one sentence without the word that joins them, as written: one quantity
+    in two units with no "or" or bracket between ("27,000 square feet of reliefs, 2,500 square meters"), or a measure
+    with another figure right after it ("27,000 square feet, 2,500")."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+        found = measures(sentence)
+        for a, b in pairwise(found):
+            gap = sentence[a.end:b.start]
+            one = _converts(a, b) and all(_within(x, y, b, a.unit) for x, y in zip(a.ends, b.ends, strict=True))
+            # past a closing bracket the next figure is a span's other end ("137 feet (41.75 m) and 138 feet (42 m)")
+            if one and not _SPOKEN_PAIR.fullmatch(gap) and not _PAIRED.match(gap) and ")" not in gap:
+                out.append(sentence[a.start:b.end])
+        out += [sentence[m.start:m.end + x.end()] for m in found
+                for x in [re.match(r"\s*,?\s+\d[\d,.]*", sentence[m.end:])] if x]
+    return list(dict.fromkeys(out))
+
+
 @lru_cache(maxsize=1024)
 def in_brackets(text: str) -> str:
     """`text` with each measure said aloud in both units ("about 280 feet, or 85 meters, down") written as print pairs

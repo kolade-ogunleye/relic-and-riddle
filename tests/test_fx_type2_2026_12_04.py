@@ -66,17 +66,17 @@ def _engine(monkeypatch, curated_payload, flagged, writes):
     return engine, calls
 
 
-def test_s1_a_passed_draft_gets_one_targeted_edit_kept_whatever_its_flag_count(monkeypatch, curated_payload):
+def test_s1_a_passed_draft_gets_one_targeted_edit_kept_when_it_flags_fewer(monkeypatch, curated_payload):
     flagged = {"Alpha beta gamma. Delta epsilon zeta.": ["Alpha beta gamma."],
-               "Alfa beta gamma. Delta epsilon zeta.": ["Alfa beta gamma."]}
+               "Alfa beta gamma. Delta epsilon zeta.": []}
     engine, calls = _engine(monkeypatch, curated_payload, flagged, ["Alpha beta gamma. Delta epsilon zeta."])
     asked = []
     monkeypatch.setattr(engine, "_revise_surgically", lambda previous, findings, sheet: asked.append(findings) or
                         _draft(curated_payload, "Alfa beta gamma. Delta epsilon zeta."))
     out = engine.generate_script({"id": "t1", "title": "T"})
     assert calls["writer"] == 1 and len(asked) == 1 and asked[0].startswith("CAPTION: " + CAPTION_FIT_PROBLEM)
-    assert out["narration_script"] == "Alfa beta gamma. Delta epsilon zeta."          # kept though still flagged
-    assert out["caption_fit"] == {"before": 1, "asked": True, "kept": True, "after": 1}
+    assert out["narration_script"] == "Alfa beta gamma. Delta epsilon zeta."
+    assert out["caption_fit"] == {"before": 1, "asked": True, "kept": True, "after": 0}
 
 
 @pytest.mark.parametrize("edit", ["Alpha beta gamma. Delta EPSILON zeta.", "Alpha beta gamma.", None, "raise"])

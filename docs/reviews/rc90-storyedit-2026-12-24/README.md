@@ -37,8 +37,8 @@ sheet on its own: nothing asked whether a Story says what the narration denies.
 6. **When.** Only while the review waits. Approved, booked and posted episodes are refused, each in its own words. Undo
    approval returns the review to waiting with a new revision, so it is edited like any other (`db.undo_review_decision`).
 7. **Beside the panel.** The bot answers all updates on one thread, so an edit from the review panel held up every
-   other tap for its minute. A Story edit now runs as a job: the panel answers at once and its Summary button works.
-   A caption edit still runs on that thread, as before.
+   other tap until it was checked. Every panel edit now runs as a job, one at a time for a review: the panel answers at
+   once, its Summary button works, and the edit's answer is said wherever the owner is by then.
 8. **Stale findings.** The old frames' findings leave the run's audit record and the measured checks run on the new ones.
    The model look at the frames is not run again: the reply asks the owner to look at them under Pictures.
 
@@ -56,8 +56,9 @@ changing it would unsign booked episodes, and unsign new ones after a rollback. 
 
 1. True contradictions caught: on a whole script, and on an edit, counted apart.
 2. Sound titles, covers and Stories refused.
-3. Lines it must spare: a hook that states a popular myth, a line that corrects it, questions, superlatives, and
-   "nobody knows" over a narration that gives views or estimates.
+3. Lines it must spare: a line that itself shows a belief as a belief or corrects it, questions, superlatives, and
+   "nobody knows" over a narration that gives views or estimates. A bare myth stated as true is not spared, also when
+   the narration goes on to correct it: count what that costs in hooks.
 4. Rewrites a script costs, with the rule and without it.
 5. Whether the note quotes a sentence the narration really has.
 6. The same verdict when the same copy is checked again.
@@ -96,9 +97,14 @@ An edit took 50 to 70 seconds here, on a workstation at about 90% load, of which
 **Rollback.** A run edited here was opened with the code of 5618fc53: the same review fingerprint, a current signed fact
 review, two Stories booked and simulated as posted, the edited line on the frame, and the old single-frame redraw works.
 
-**Tests.** `tests/test_rc90_story_edit.py` (122). The nearest 79 files (edit, review, panel, Story, figure gate, fact
-check, jobs), after fix round 1: local time 2,140 passed, 3 skipped; UTC 2,140 passed, 3 skipped. The skips are
-existing conditions. The rest of the suite was not run here: CI covers it.
+**Tests.** The lane's file has 161. After fix round 2, the nearest 79 files (edit, panel, review, jobs, fact check,
+figure gate): UTC 2,216 passed; local time 2,215 passed and 1 failed, a caption test that did not wait for the job an
+edit now is. It waits now, and it passes with the lane's file, the panel's and every other file that names Edit text
+(659 passed, local time and UTC). The drawing files ran after round 1 (2,140 passed in both); round 2 changed no
+drawing. The rest of the suite was not run here: CI covers it.
+
+Both sets of the reviewer's probes were run again. The first (85): only the intended answers changed. Of the second, the
+heading sets: Story 2 byte for byte the same in 40 of 40 headings and 8 of 8 edits.
 
 ## Fix round 1 (independent review of c85b8c55)
 
@@ -131,6 +137,22 @@ overlapping, now said as such: the layout rule is older than this lane and holds
 
 Two older runs with a figure today's gate refuses on the other Story are still refused, because their records are from
 before one shared size and the set must be drawn again; the reply names that Story and what to change.
+
+## Fix round 2 (the reviewer's check of 531e0e5f)
+
+| | Now | Test |
+|---|---|---|
+| R1 | "X CRUSHED Y" over "X cannot crush Y" is named as a contradiction; a belief is spared only when the line shows it as one or corrects it | `test_r1_*` |
+| R2 | Every panel edit runs beside, one at a time; its answer is never dropped | `test_r2_*`, `test_a_story_edit_runs_beside_*` |
+| R3 | A restart during an edit is said, and the panel is free again | `test_r3_*` |
+| R4 | Joiners, direction marks and pointed letters of other scripts are kept; what hides or turns words is refused in every script. A Story refuses such writing only because no font here draws it, and says so | `test_r4_*` |
+| R5 | Cancel job before the swap changes nothing and says so | `test_r5_*` |
+| R6 | A run that began during the drawing keeps the checkers; the edit is asked for again later | `test_r6_*` |
+| R7 | After an approval a broken swap is put back to the approved set | `test_f12_r7_*` |
+| R8 | The recorded title size is a maximum: said here and in the code | `test_r8_*` |
+| Limits | "Over 12 metres" for 12 metres is refused on an edited Story as in a title; "under" too, which a title's rule lets pass | `test_a_limit_*` |
+
+A generated Story still rests on the model checks for such limits: that needs its own row, with a false-refusal count.
 
 ## Limits
 

@@ -828,6 +828,7 @@ def test_r3_an_edit_a_restart_ended_is_said_and_the_panel_is_free(db, tmp_path, 
 WRITING = {
     "Persian with a non-joiner": "\u0645\u06cc\u200c\u0631\u0648\u062f",
     "Hindi with a joiner": "\u0915\u094d\u200d\u0937",
+    "Malayalam final consonant": "\u0d05\u0d35\u0d28\u0d4d\u200d", "Bengali": "\u09b0\u200d\u09cd\u09af\u09be\u09ac",
     "Sinhala": "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
     "Arabic with a direction mark": "\u0645\u062f\u064a\u0646\u0629\u200f 12",
     "Hebrew with a direction mark": "\u05e2\u05d9\u05e8\u200e!",

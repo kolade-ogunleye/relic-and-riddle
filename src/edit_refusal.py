@@ -64,7 +64,9 @@ def unreadable(text: str) -> str:
         kind = unicodedata.category(c)
         near = " ".join("".join(x for x in text[max(0, i - 24):i] if unicodedata.category(x)[0] in "LMNZ").split()[-3:])
         where = f" after “{near}”" if near else " at its start"
-        written = (c in _JOINERS and 0 < i < len(text) - 1 and _spelled(text[i - 1]) and _spelled(text[i + 1])
+        # (after a virama a joiner may end the word: Malayalam's final consonants)
+        written = (c in _JOINERS and i > 0 and _spelled(text[i - 1]) and (
+                       _spelled(text[i + 1:i + 2] or " ") or unicodedata.combining(text[i - 1]) == 9)
                    or c in _DIRECTIONS and right_to_left)
         if kind in ("Cc", "Cf") and c not in "\n\r\t" and not written:
             return (f"it has a hidden character (U+{ord(c):04X}){where}; copied text can carry one, so type that part "

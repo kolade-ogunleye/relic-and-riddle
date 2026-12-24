@@ -566,6 +566,18 @@ def test_release_checks_that_refuse_now_upload_nothing_and_are_asked_again_later
     assert _states(coord) == ["held", "private"]
 
 
+def test_an_unlicensed_voice_is_neither_uploaded_nor_made_public(coord, service):
+    blocked = {"blocked": True, "error": "blocked: the voice is not licensed", "why": "x", "provider": "x"}
+    allowed, coord.publisher.voice_gate = coord.publisher.voice_gate, lambda run_id, what="Reel": blocked
+    coord.upload_private_shorts(NIGHT)
+    assert service.calls == [] and _states(coord) == ["held"]
+    coord.publisher.voice_gate = allowed
+    coord.upload_private_shorts(NIGHT + timedelta(minutes=61))
+    coord.publisher.voice_gate = lambda run_id, what="Reel": blocked   # refused only now, at the slot
+    assert _posted(coord)["status"] == "later"
+    assert service.public() == [] and service.edits == [] and "not licensed" in _needs(coord)[0][0]
+
+
 def test_the_early_check_never_spends_the_slots_fact_recheck_tries(db, monkeypatch):
     coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coord.db, asked = db, []

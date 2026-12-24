@@ -356,7 +356,7 @@ class PrivateShorts:
                     None)
 
     def _checked(self, run_id: str) -> dict[str, Any]:
-        """The run's envelope, its release checks and the voice licence passed; raises ValueError why not."""
+        """The run's envelope, its release checks passed; raises ValueError why not."""
         try:
             envelope = self.prepare(run_id)
         except ValueError:
@@ -364,9 +364,6 @@ class PrivateShorts:
         except Exception as e:   # a check that could not run holds the Short, never uploads or releases it
             log.warning("The YouTube Short of %s could not be checked: %r", run_id, e)
             raise ValueError(f"it could not be checked ({type(e).__name__})") from e
-        gate = self.publisher.voice_gate(run_id, "YouTube Short")
-        if gate["blocked"]:
-            raise ValueError(gate["error"])
         return envelope
 
     # -- which Shorts to upload now
@@ -436,6 +433,9 @@ class PrivateShorts:
             return {"state": "settled"}
         try:
             envelope = self._checked(run_id)
+            gate = self.publisher.voice_gate(run_id, "YouTube Short")   # QF-127: the one gate of a master's audio
+            if gate["blocked"]:
+                raise ValueError(gate["error"])
         except ValueError as e:   # the slot runs the same checks and says so to you
             return self._held(run_id, rows, str(e), now)
         up = self._up()
@@ -453,13 +453,14 @@ class PrivateShorts:
             "comment": fields["first_comment"], **short_sender()}, content=content_of(envelope), at=now)
         row = next(r for r in copies(self.db, run_id) if r["id"] == row_id)
         log.info("Uploading the YouTube Short of %s as private (%s).", run_id, key)
-        self._send(up, envelope, row, now)
+        self._send(lambda: up.publish_short(envelope), row, now)
         log.info("The private upload of %s: %s.", run_id, row["state"])
         return {"state": row["state"], "why": row["detail"].get("why")}
 
-    def _send(self, up: UploadPostPublisher, envelope: dict[str, Any], row: dict[str, Any], now: datetime) -> None:
+    def _send(self, send: Callable[[], dict[str, Any]], row: dict[str, Any], now: datetime) -> None:
+        """Makes the upload and records what it came to."""
         try:
-            answer = up.publish_short(envelope)
+            answer = send()
         except (NotConfigured, PublishFailed) as e:
             cause = e.__cause__
             if isinstance(e, NotConfigured) or (isinstance(cause, Exception) and _never_sent(cause)):
@@ -593,6 +594,9 @@ class PrivateShorts:
                     return {"state": "none"}
                 try:
                     current = envelope or self._checked(run_id)
+                    gate = self.publisher.voice_gate(run_id, "YouTube Short")
+                    if gate["blocked"]:
+                        raise ValueError(gate["error"])
                 except ValueError as e:
                     _move(self.db, row, "private", next_at=(now + HELD_FOR).timestamp(), why=str(e)[:300])
                     return {"state": "held", "why": str(e)}

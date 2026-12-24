@@ -4,8 +4,8 @@ A post's caption carries one credit line. The complete credits of its photos and
 episode, `<site>/<channel>/<episode>`. This replaces the ruling of 2026-11-14 that every full credit stands in the
 caption (owner's decision, 2026-12-24).
 
-It is **off** until the site's address, the channel's section and name, and the contact are all set. While it is off,
-every caption is exactly as before. `python main.py credits-pages status` says whether it is on, or what is missing.
+It is **off** until the site's address and the channel's section and name are all set. While it is off, every
+caption is exactly as before. `python main.py credits-pages status` says whether it is on, or what is missing.
 
 ## What a post does
 
@@ -43,7 +43,7 @@ posted or may still be. Commits carry the neutral author of the settings, never 
 | `CREDITS_PAGE_BASE_URL` | `https://getbestcontent.github.io` |
 | `CREDITS_PAGE_CHANNEL_SLUG` | `relic-and-riddle` |
 | `CREDITS_PAGE_CHANNEL_NAME` | `Relic & Riddle` |
-| `CREDITS_CONTACT` | the address for corrections; empty: `BRAND_CONTACT` |
+| `CREDITS_CONTACT` | the address for corrections, printed exactly as it is; empty: no such line |
 | `CREDITS_PAGE_GIT_REMOTE` | `git@github.com:getbestcontent/getbestcontent.github.io.git` |
 | `CREDITS_PAGE_GIT_BRANCH` | `pages` |
 | `CREDITS_PAGE_DEPLOY_KEY` | the path of the deploy key's private file |

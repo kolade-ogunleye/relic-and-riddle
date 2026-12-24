@@ -14,7 +14,7 @@ in the settings) and any other host that serves the files.
                  title, author, notice, source, licence and what was changed; the music; the share-alike licence
   update         writes that version into the site. A slug belongs to one episode for good; another version of the
                  episode joins its page, and an older version stays while it is posted or may still be
-  publish        update, commit and push (never forced)
+  publish_pages  update, commit and push (never forced)
   live           what the page at an address says NOW, read over HTTPS by its content, or why it cannot be relied on
   Page.carries   whether it holds a required credit whole, in the section of this very run
 
@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -59,7 +59,6 @@ FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live pag
 MAX_BYTES = 4 * 1024 * 1024
 GIT_SECONDS = 90
 _CACHE: dict[str, tuple[float, Any]] = {}
-_EMAIL_ONLY = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 class PageProblem(RuntimeError):
@@ -68,9 +67,9 @@ class PageProblem(RuntimeError):
 
 # ---------------------------------------------------------------- the settings
 def setup_problem() -> str:
-    """Why short captions are off ("" when they are on): the site's address, this channel's section and name, and the
-    contact are all needed."""
-    base, contact = config.CREDITS_PAGE_BASE_URL, config.CREDITS_CONTACT
+    """Why short captions are off ("" when they are on): the site's address and this channel's section and
+    name are all needed."""
+    base = config.CREDITS_PAGE_BASE_URL
     if not base:
         return "no credits page is set up (CREDITS_PAGE_BASE_URL is empty)"
     try:
@@ -87,9 +86,6 @@ def setup_problem() -> str:
         return "CREDITS_PAGE_CHANNEL_NAME is empty"
     if config.CREDITS_PAGE_GIT_BRANCH in ("main", "master"):
         return "CREDITS_PAGE_GIT_BRANCH is main or master: the pages have a publishing branch of their own"
-    if not (_EMAIL_ONLY.fullmatch(contact) or contact.startswith("https://")):
-        return ("CREDITS_CONTACT is not an e-mail address or an https link: the page must say how to ask for a "
-                "correction")
     return ""
 
 
@@ -249,8 +245,11 @@ def _link(url: str, text: str = "") -> str:
 
 def _document(title: str, main: str) -> str:
     title = f"{title} | {config.CREDITS_PAGE_CHANNEL_NAME}".rstrip(" |")
+    # The owner's address exactly as configured, a "+tag" included ("+" is %2B in the link, or a mail program may read a
+    # space). None configured: no line, and never another address in its place.
     contact = config.CREDITS_CONTACT
-    how = f'<a href="mailto:{_e(contact)}">{_e(contact)}</a>' if "@" in contact else _link(contact)
+    how = (f'<a href="mailto:{quote(contact, safe="@")}">{_e(contact)}</a>'
+           if re.fullmatch(r"[^\s@/]+@[^\s@/]+", contact) else _link(contact))
     footer = (f"<footer><p>How to ask for a correction: write to {how} and name the photo or the track.</p></footer>\n"
               if contact else "")
     return ('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
@@ -538,7 +537,7 @@ def _mirror(site: Path) -> None:
 Update = tuple[str, str, dict[str, Any], Callable[[str], bool]]   # (topic id, title, version, stands): see update
 
 
-def publish(updates: Iterable[Update], site: Path | None = None) -> list[str]:
+def publish_pages(updates: Iterable[Update], site: Path | None = None) -> list[str]:
     """Puts each update on the site and pushes it; returns their slugs. Without a remote the files are written and
     nothing is pushed. One writer here at a time; other channels push to the same branch, so a refused push is made
     again on top of what is there now (PUSHES tries), never forced. Raises PageProblem."""
@@ -600,7 +599,7 @@ def standing(db: Any, topic_id: str) -> Callable[[str], bool]:
 
 
 def update_for(db: Any, run: dict[str, Any]) -> Update:
-    """publish's update for one run. Raises PageProblem."""
+    """publish_pages' update for one run. Raises PageProblem."""
     run_id, topic_id = run["run_id"], run["topic_id"]
     topic = (db.get_topic_by_id(topic_id) if hasattr(db, "get_topic_by_id") else None) or {}
     title = topic.get("title") or (run.get("script_payload") or {}).get("title") or topic_id

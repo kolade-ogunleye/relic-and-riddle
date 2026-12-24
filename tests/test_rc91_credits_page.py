@@ -101,7 +101,7 @@ def _envelope(db, run_dir, payload):
 
 
 def _publish(credits_page, db):
-    return credits_page.publish([credits_page.update_for(db, db.get_run("run_stone"))])
+    return credits_page.publish_pages([credits_page.update_for(db, db.get_run("run_stone"))])
 
 
 # ------------------------------------------------------------------------------------------------ the caption
@@ -219,6 +219,20 @@ def test_a_page_holds_each_credit_whole_and_reads_back(page_on, tmp_path):
     assert "run_a" not in text
 
 
+def test_the_contact_is_printed_exactly_as_configured_and_never_replaced(page_on, monkeypatch):
+    monkeypatch.setattr(config, "BRAND_CONTACT", "brand@example.invalid")
+    monkeypatch.setattr(config, "COMMONS_CONTACT", "commons@example.invalid")
+    episode = {"title": "S", "versions": []}
+    monkeypatch.setattr(config, "CREDITS_CONTACT", "Made.Up+credits&co@example.invalid")
+    for text in (page_on.page_html(episode), page_on.index_html([])):
+        assert ('<a href="mailto:Made.Up%2Bcredits%26co@example.invalid">Made.Up+credits&amp;co@example.invalid</a>'
+                in text)
+    monkeypatch.setattr(config, "CREDITS_CONTACT", "")                                # none: no line, no other address
+    assert page_on.enabled()
+    for text in (page_on.page_html(episode), page_on.index_html([])):
+        assert "correction" not in text and "mailto:" not in text and "example.invalid" not in text
+
+
 @pytest.mark.parametrize("wrong", [
     lambda t: t.replace("Ann Lee", "Ann Leigh"),                                   # another author
     lambda t: t.replace("File:Stair_1.jpg", "File:Stair_9.jpg"),                    # another source
@@ -262,11 +276,11 @@ def test_another_version_joins_the_page_and_a_posted_one_stays(page_on, stone):
     db.update_run("run_two", "approved", master_video_path=run_dir.parent / "run_two" / "master.mp4")
     slug, = _publish(page_on, db)
     text = page_on.section_dir() / slug / "index.html"
-    page_on.publish([page_on.update_for(db, db.get_run("run_two"))])
+    page_on.publish_pages([page_on.update_for(db, db.get_run("run_two"))])
     assert page_on.version_id("run_stone") not in text.read_text(encoding="utf-8")    # never posted: taken off
     db.record_publication("stone_city", "run_stone", "upload-post", "published", {})
     _publish(page_on, db)
-    page_on.publish([page_on.update_for(db, db.get_run("run_two"))])
+    page_on.publish_pages([page_on.update_for(db, db.get_run("run_two"))])
     shown = text.read_text(encoding="utf-8")
     assert page_on.version_id("run_stone") in shown and page_on.version_id("run_two") in shown
 
@@ -602,8 +616,8 @@ def test_approve_publishes_the_page_and_the_daemon_again_while_it_is_not_live(st
     coordinator.db, notices = db, []
     monkeypatch.setattr(main, "_notice", lambda who, text, **kw: notices.append(text))
     monkeypatch.setattr(coordinator, "_posting_held", lambda: False, raising=False)
-    pushed, publish = [], page_on.publish
-    monkeypatch.setattr(page_on, "publish", lambda updates: pushed.append(1) or publish(updates))
+    pushed, publish = [], page_on.publish_pages
+    monkeypatch.setattr(page_on, "publish_pages", lambda updates: pushed.append(1) or publish(updates))
     assert coordinator._publish_credits_page("run_stone") is False and pushed == [1]    # published, not live yet
     db.add_scheduled_post("run_stone", "reel", "2030-01-01T00:00:00+00:00", [])
     now = datetime.datetime.now(datetime.UTC)
@@ -621,7 +635,7 @@ def test_a_page_that_cannot_be_published_never_stops_an_approval(stone, page_on,
     db, *_ = _approved(stone, monkeypatch)
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
     coordinator.db = db
-    monkeypatch.setattr(page_on, "publish", lambda updates: (_ for _ in ()).throw(RuntimeError("no network")))
+    monkeypatch.setattr(page_on, "publish_pages", lambda updates: (_ for _ in ()).throw(RuntimeError("no network")))
     assert coordinator._publish_credits_page("run_stone") is False
 
 
@@ -678,7 +692,7 @@ def test_backfill_writes_files_and_pushes_only_when_told(stone, remote, page_on,
 @pytest.mark.parametrize("name, value", [
     ("CREDITS_PAGE_BASE_URL", "http://credits.example.org"), ("CREDITS_PAGE_BASE_URL", "https://x.example/?a=b"),
     ("CREDITS_PAGE_CHANNEL_SLUG", ""), ("CREDITS_PAGE_CHANNEL_SLUG", "../other"), ("CREDITS_PAGE_CHANNEL_NAME", ""),
-    ("CREDITS_CONTACT", ""), ("CREDITS_PAGE_GIT_BRANCH", "main")])
+    ("CREDITS_PAGE_GIT_BRANCH", "main")])
 def test_a_page_set_up_in_part_is_off(page_on, monkeypatch, name, value):
     assert page_on.enabled()
     monkeypatch.setattr(config, name, value)

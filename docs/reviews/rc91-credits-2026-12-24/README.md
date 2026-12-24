@@ -42,6 +42,11 @@ line may be written for them (a photo whose author is not named, or not credited
 
 The new tests are in `tests/test_rc91_credits_page.py`; they cannot pass on the base, which has neither module.
 
+Run on Windows: 91 test files around posting, review, settings and prompts (3,405 tests), then four files in
+UTC. Three tests named faults of this change, all fixed here: two notices without buttons, a scheduler interval another
+test tells jobs apart by, and a function name the voice gate's scan reads as an upload. The whole suite was started and
+stopped at 8 % for its length; CI has to run it.
+
 ## Known limits
 
 - Nothing was sent to GitHub, Upload-Post or Meta. Two readings rest on Upload-Post's documentation alone: that

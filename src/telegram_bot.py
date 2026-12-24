@@ -1119,8 +1119,8 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str], short_captions: b
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
     carousel caption as Facebook's photo grid carries it, and each slide's alt text. A string the card already shows
     (the title, the caption, the carousel caption) is named, not repeated; one that differs from it only in a few
-    lines is said as those lines' changes. `short_captions`: with the short captions first (short_caption_lines), for a card
-    that does not show them itself."""
+    lines is said as those lines' changes. `short_captions`: with the short captions first (short_caption_lines), for
+    a card that does not show them itself."""
     e = html.escape
     if posted.get("error"):
         return [f"<i>could not be worked out ({e(str(posted['error'])[:200])}): Approve will not post</i>"]
@@ -4024,7 +4024,8 @@ class TelegramApprovalBot:
                 posts += [{"type": "heading", "size": 3, "text": label}, {"type": "paragraph", "text": value}]
         if not posted.get("documentary"):
             posts.append({"type": "paragraph", "text": _plain(_posted_hashtags_line(posted))})
-        posts += [{"type": "paragraph", "text": _plain(item)} for item in _also_posted(posted, copy, short_captions=False)]
+        posts += [{"type": "paragraph", "text": _plain(item)}
+                  for item in _also_posted(posted, copy, short_captions=False)]
         when = _plain(_schedule_line(posted))
         if when:
             posts.append({"type": "paragraph", "text": when})

@@ -7103,7 +7103,7 @@ class PipelineCoordinator:
             record, run = publishable.shown_record(self.db, run_id), self.db.get_run(run_id) or {}
             if not (record.get(publishable.SHORT_COPY) or {}).get("copy") or not run.get("master_video_path"):
                 return False
-            slugs = credits_page.publish([credits_page.update_for(self.db, run)])
+            slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
             log.info("Credits page of %s published: %s.", run_id, ", ".join(slugs))
             run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
             while True:
@@ -7147,7 +7147,8 @@ class PipelineCoordinator:
                 state["said"] = True
                 _notice(self, f"🔗 <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
                         f"{html.escape(found.why[:300])}\n\nIts posts go out with their full credits until the page is "
-                        "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id)
+                        "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
+                        actions=self._episode_action(run_id))
             self.db.set_setting(key, json.dumps(state))
         self._retry_credit_comments(at)
 
@@ -7174,7 +7175,8 @@ class PipelineCoordinator:
             else:
                 why = "was refused every time" if said == "refused" else "got no clear answer, so it is not sent again"
                 _notice(self, f"⚠️ {what} {why}. The names and licences are in the caption. To add it by hand:\n"
-                              f"<code>{html.escape(state['text'])}</code>", section="needs", key=row["key"], run=run_id)
+                              f"<code>{html.escape(state['text'])}</code>", section="needs", key=row["key"], run=run_id,
+                        actions=self._episode_action(run_id))
 
     def _send_facebook_comment(self, post: str, text: str) -> str:
         """"sent", "refused" or "unclear" (short_upload.YouTubeVideos.comment, as a Short's first comment is sent)."""
@@ -9079,7 +9081,7 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
         return 1
     try:
         updates, left = credits_page.past_updates(db, run_ids)
-        slugs = credits_page.publish(updates) if push else credits_page.write_files(Path(out or "."), updates)
+        slugs = credits_page.publish_pages(updates) if push else credits_page.write_files(Path(out or "."), updates)
     except credits_page.PageProblem as e:
         print(f"Not done: {e}.")
         return 1
@@ -11796,7 +11798,7 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001 - the posts carry their full credits; the next pass goes on
                 log.warning("The credits pages could not be followed: %s", e)
 
-        scheduler.add_job(follow_credits, "interval", minutes=5, max_instances=1, coalesce=True)
+        scheduler.add_job(follow_credits, "interval", minutes=6, max_instances=1, coalesce=True)
 
         def pick_up_credentials():
             # A key the operator adds to .env is used without a restart where the code reads it at each use

@@ -174,6 +174,10 @@ def write_release_report(run, dry_run=False):
         add("licence_credits", not unmet, unmet or (
             f"All {len(required)} required credit(s) are complete and in {' and '.join(texts)}." if required
             else "No asset of this post asks for a credit."))
+        from .publishable import short_copy_check
+        shorter = short_copy_check(payload, master.parent, run)   # rc91: None while no credits page is set up
+        if shorter is not None:
+            checks.append(shorter)
         from .audio_provenance import inspect_audio_rights, rebind_rights
         for key, kind in (("voiceover", "voice"), ("ambient_bed", "music")):
             audio = data.get(key)

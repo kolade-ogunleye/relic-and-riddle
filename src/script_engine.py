@@ -1718,6 +1718,36 @@ def _resolved_sheet(sheet: Any) -> dict[str, Any] | None:
     return sheet() if callable(sheet) else sheet
 
 
+# rc91: the caption rules while short captions are on (src/short_caption.py: 400 characters with the hashtags and the
+# credit line, counted by Facebook). Off, the templates are used as they are.
+_CAPTION_LENGTHS = (
+    ("First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before \"more\"; "
+     "stay well under it) that is NOT",
+     "First line: a complete, curiosity-driven sentence of at most 90 characters, with its point in the first 45, "
+     "that is NOT"),
+    ("Then 2-3 short sentences that add context",
+     "Then one or two short sentences (at most 80 characters each, the first one able to stand without the second) "
+     "that add context"),
+    ("Then one genuine question to the audience. Then the hashtags",
+     "Then one genuine question to the audience of at most 60 characters. Then the hashtags"),
+    ("Under 1,600 characters.", "At most 290 characters in all with the hashtags: the credit line is added to it."),
+    ("one fresh detail, one question, then the same hashtags.",
+     "one fresh detail in one short sentence, one question of at most 60 characters, then the same hashtags."),
+    ("Under 800 characters.", "At most 290 characters in all with the hashtags."),
+    ("- hashtags: 3-5 (Instagram allows at most 5), each", "- hashtags: exactly 3, the most specific first, each"),
+)
+
+
+def caption_rules(template: str) -> str:
+    """The writer's template with its caption lengths, while short captions are on; the template itself while not."""
+    from .credits_page import enabled
+    if not enabled():
+        return template
+    for old, new in _CAPTION_LENGTHS:
+        template = template.replace(old, new)
+    return template
+
+
 def verified_place_fields(topic: dict[str, Any] | None, sheet: dict[str, Any]) -> dict[str, str]:
     """The writer's place rule from the verified sheet (VERIFIED_USER_PROMPT_TEMPLATE): place the site within the
     first sentences with the names a fact states, or, when no fact says where it is, name no place at all (#43: the
@@ -3206,7 +3236,7 @@ def copy_problem_fields(problem: str, pkg: ScriptPackage) -> Optional[Tuple[str,
 def _field_rules(fields: Tuple[str, ...]) -> str:
     """The writer's own rules for these fields (USER_PROMPT_TEMPLATE's), with the rules every text follows."""
     rules = {}
-    for line in USER_PROMPT_TEMPLATE.split("\n- ")[1:]:
+    for line in caption_rules(USER_PROMPT_TEMPLATE).split("\n- ")[1:]:
         name = line.split(":", 1)[0].strip()
         rules[name] = "- " + line.strip()
     general = [r for n, r in rules.items() if n.startswith("No ")]
@@ -4449,7 +4479,7 @@ class ScriptEngine:
             )
 
             prompt = (
-                VERIFIED_USER_PROMPT_TEMPLATE.format(**fields)
+                caption_rules(VERIFIED_USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<verified_facts>\n{fact_sheet.as_prompt(sheet)}\n</verified_facts>"
                 + raw_evidence_str
                 + f"\n<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
@@ -4467,7 +4497,7 @@ class ScriptEngine:
                 self._research_cache[topic["id"]] = (notes, retrieved)
             notes, retrieved = self._research_cache[topic["id"]]
             prompt = (
-                USER_PROMPT_TEMPLATE.format(**fields)
+                caption_rules(USER_PROMPT_TEMPLATE).format(**fields)
                 + f"\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
                 + f"<retrieved_sources>\n{format_sources(retrieved)}\n</retrieved_sources>\n"
                 + "Use only facts supported by the research notes. List sources only from retrieved_sources."

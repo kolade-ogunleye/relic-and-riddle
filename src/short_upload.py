@@ -451,10 +451,11 @@ class YouTubeVideos:
         out["why"] = f"Upload-Post answered HTTP {code}" if said == "no reason given" else said
         return out
 
-    def comment(self, video_id: str, text: str) -> str:
-        """"sent", "refused" or "unclear"."""
+    def comment(self, video_id: str, text: str, platform: str = "youtube") -> str:
+        """"sent", "refused" or "unclear". `video_id`: the post's id on `platform`, or its address."""
+        target = "post_url" if video_id.startswith("http") else "post_id"
         code, body = self._call("POST", "comments/create", json={
-            "platform": "youtube", "user": self.up.user, "post_id": video_id, "message": text})
+            "platform": platform, "user": self.up.user, target: video_id, "message": text})
         if 0 < code < 400 and body.get("success") is True:
             return "sent"
         return "refused" if 400 <= code < 500 else "unclear"
@@ -477,6 +478,19 @@ def content_of(envelope: dict[str, Any]) -> str:
     digest.update(json.dumps([fields, bool(envelope["metadata"]["is_ai_generated"])], sort_keys=True,
                              ensure_ascii=False).encode())
     return digest.hexdigest()
+
+
+def form_uploaded(envelope: dict[str, Any], content: str) -> dict[str, Any] | None:
+    """The envelope a private copy was made from, when the approved run still has it, else None. An approved run has two
+    forms of its text (rc91: short captions while the credits page stands, else the full credits): a copy uploaded in
+    the one is not out of date because the other would be sent now."""
+    if content_of(envelope) == content:
+        return envelope
+    if isinstance(envelope.get("other_form"), dict):
+        other = {**envelope, "metadata": envelope["other_form"]}
+        if content_of(other) == content:
+            return other
+    return None
 
 
 @contextlib.contextmanager
@@ -823,7 +837,7 @@ class PrivateShorts:
                     told.append((run_id, self._found_public(row, now)))
                     continue
                 try:
-                    same = content_of(self._checked(run_id)) == row["content"]
+                    same = form_uploaded(self._checked(run_id), row["content"]) is not None
                 except ValueError:   # refused now: its slot says so, and the copy is compared again there
                     same = True
                 if not same and seen in ("private", "missing"):
@@ -914,7 +928,13 @@ class PrivateShorts:
             except ValueError as e:
                 _move(self.db, row, "checked", next_at=(now + HELD_FOR).timestamp(), why=str(e)[:300])
                 return {"state": "held", "tell": ["held"]}
-            if content_of(current) != row["content"]:
+            uploaded = form_uploaded(current, row["content"])
+            if uploaded is not None and uploaded is not current and current["credits"]["form"] == "full":
+                # rc91: it went up with the one credit line, and the page that line names is not there now
+                why = f"its credits page cannot be relied on now ({current['credits']['why']})"
+                _move(self.db, row, "checked", next_at=(now + HELD_FOR).timestamp(), why=why[:300])
+                return {"state": "held", "tell": ["held"]}
+            if uploaded is None:
                 if now_seen in ("private", "missing"):
                     _move(self.db, row, "spare", why="the video or its text changed since it was uploaded")
                 return {"state": "none"}

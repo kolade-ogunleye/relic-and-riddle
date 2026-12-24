@@ -165,6 +165,9 @@ class UploadPostPublisher:
             ("facebook_title", reel_fields(meta)["title"]),
             ("facebook_description", reel_fields(meta)["facebook_caption"]),   # its own text (platform_copy)
             ("first_comment", reel_fields(meta)["first_comment"]),
+            # rc91: with a short caption Facebook's own first comment also carries the credits page's address
+            *[("facebook_first_comment", text) for text in [facebook_comment(meta)]
+              if text and "facebook" in envelope["platforms"]],
             ("media_type", "REELS"),
             ("share_to_feed", "true"),
             ("facebook_media_type", "REELS"),
@@ -732,6 +735,29 @@ _LEFT_OVER = re.compile(r"\s*\((?:\s*(?:see|at|visit|via|from|to)\b)?\W*\)|[;,]?
                         r"\s+(?=[.,;:])", re.IGNORECASE)
 
 
+def first_comment_state(results: list[dict[str, Any]], platform: str) -> dict[str, str]:
+    """What the uploads' answers say of the first comment on `platform`: {"state": "sent", "failed" (with "why") or
+    "unclear", "post": the post's id, else its address}. Upload-Post never fails a post for its comment: it says
+    first_comment_posted, or gives the reason under `warnings` (docs.upload-post.com/api/upload-video)."""
+    for result in results:
+        raw = result.get("raw") if isinstance(result, dict) else None
+        for row in _results(raw):
+            if str(row.get("platform") or "").lower() != platform:
+                continue
+            post = next((str(row[k]) for k in ("platform_post_id", "post_id", "video_id", "post_url", "url")
+                         if row.get(k)), "")
+            said = [w for part in (row, raw) if isinstance(part, dict) for w in [part.get("warnings")] if w]
+            words = [str(w) for part in said for w in (part if isinstance(part, list) else [part])
+                     if "comment" in str(w).lower()]
+            if words:
+                return {"state": "failed", "why": platform_words({"message": words[0]}), "post": post}
+            return {"state": "sent" if row.get("first_comment_posted") is True else "unclear", "why": "", "post": post}
+        if isinstance(result, dict) and platform in (result.get("post_ids") or {}):   # the direct Page API: no comment
+            return {"state": "failed", "why": "this way of posting sends no first comment",
+                    "post": str(result["post_ids"][platform])}
+    return {"state": "unclear", "why": "", "post": ""}
+
+
 def platform_words(record: Any) -> str:
     """A record's own reason (its error_message, message, error or detail) in plain words: its first two sentences
     (the cause is often the second: "Media upload failed. The aspect ratio is not supported."), with no link or
@@ -1237,6 +1263,12 @@ def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
     return {**fields, "facebook_caption": facebook_text(meta)}
 
 
+def facebook_comment(meta: dict[str, Any]) -> str:
+    """Facebook's own first comment, "" while its text carries its credits itself (publishable.FACEBOOK_COMMENT)."""
+    from .publishable import FACEBOOK_COMMENT
+    return _approved_text(meta, FACEBOOK_COMMENT) or ""
+
+
 def facebook_text(meta: dict[str, Any]) -> str:
     """The Reel's Facebook text: its own, derived from the reviewed caption (platform_copy); an approved run's is the
     approved card's (_approved_text)."""
@@ -1297,11 +1329,20 @@ class ApprovedCaptions(str):
     the caption as a string (lengths, the credit checks, a log) reads one of them."""
 
     by_platform: dict[str, str]
+    comments: dict[str, str]       # {platform: its own first comment}: Facebook's, for a short caption (rc91)
 
-    def __new__(cls, text: str, by_platform: dict[str, str]) -> "ApprovedCaptions":
+    def __new__(cls, text: str, by_platform: dict[str, str],
+                comments: dict[str, str] | None = None) -> "ApprovedCaptions":
         caption = super().__new__(cls, text)
         caption.by_platform = dict(by_platform)
+        caption.comments = dict(comments or {})
         return caption
+
+
+def _batch_comment(caption: str, first_comment: str, platforms: list[str]) -> str:
+    """The first comment of one photo request: the caption's own for its platform (ApprovedCaptions), else the given."""
+    own = getattr(caption, "comments", None) or {}
+    return own.get("facebook" if platforms == ["facebook"] else "instagram") or first_comment
 
 
 def _batch_caption(kind: str, caption: str, platforms: list[str]) -> str:
@@ -1402,7 +1443,12 @@ class MetaPublisher:
                                                  publishable.topic_for(self.db, script_payload["topic_id"]),
                                                  ai_label=label)
         approved = publishable.approved_card_copy(self.db, run_id)
+        ledger = Path(video_path).parent / "provenance.json"
+        short = publishable.ShortNow()
         if approved is not None:   # lander ruling r5: exactly what was approved, whatever this release would write
+            if (platforms or []) != ["youtube"]:   # rc91: its short captions, while the page they name stands
+                short = publishable.short_copy_now(record, run_id, ledger.parent)
+            approved = short.copy or approved
             metadata[publishable.APPROVED_COPY] = approved
             # the readers of the plain fields (Instagram's own Reel request, its first comment, the ledger) too
             metadata.update({key: approved[f"reel.{key}"] for key in ("caption", "first_comment")
@@ -1410,17 +1456,28 @@ class MetaPublisher:
         publishable.check_envelope(metadata, record, youtube=(platforms or []) == ["youtube"], payload=script_payload)
         # QF-126: the strings as they are sent must carry every credit the run's licences ask for, whole; a post
         # whose credits do not fit is not sent (the release gate reads the same before the hashtags are final).
-        ledger = Path(video_path).parent / "provenance.json"
         if ledger.is_file():
             from .credits import ledger_credit_problems
             documentary = (platforms or []) == ["youtube"]
             unmet = ledger_credit_problems(ledger, *publishable.credit_texts(metadata, documentary),
-                                           reviewed=publishable.payload_credit_texts(script_payload, documentary)[0])
+                                           reviewed=publishable.payload_credit_texts(script_payload, documentary)[0],
+                                           on_page=short.on_page)
             if unmet:   # no retry changes it: a blocked booking with the reason, not one tried again each pass
                 from .release import ReleaseBlocked
                 raise ReleaseBlocked("Not posted: a licence credit is missing from the text to be posted. "
                                      + " ".join(unmet))
+        forms: dict[str, Any] = {}
+        if isinstance((record or {}).get(publishable.SHORT_COPY), dict) and publishable.APPROVED_COPY in metadata:
+            if short.why:
+                log.info("%s is posted with its full credits: %s.", run_id, short.why)
+            # which of the two approved forms this is, and the other one (a private Short may have gone up in it)
+            shown = record["copy"]
+            other = shown if short.copy else {**shown, **(record[publishable.SHORT_COPY].get("copy") or {})}
+            forms = {"credits": {"form": "short" if short.copy else "full", "why": short.why,
+                                 "address": record[publishable.SHORT_COPY].get("address") if short.copy else ""},
+                     "other_form": {**metadata, publishable.APPROVED_COPY: other}}
         return {
+            **forms,
             "run_id": run_id,
             "topic_id": script_payload["topic_id"],
             "platforms": platforms or ["facebook", "instagram"],
@@ -2324,7 +2381,10 @@ class MetaPublisher:
         ledger = Path(envelope["media"]["video_path"]).parent / "provenance.json"
         if ledger.is_file():
             from .credits import CAPTION_MAX, ledger_credit_problems
-            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX})
+            short = (publishable.short_copy_now(publishable.load_record(self.db, run_id), run_id, ledger.parent)
+                     if (envelope.get("credits") or {}).get("form") == "short" else publishable.ShortNow())
+            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX},
+                                           on_page=short.on_page)
             if unmet:
                 from .release import ReleaseBlocked
                 raise ReleaseBlocked("Not posted: a licence credit is missing from the TikTok caption. "
@@ -2474,7 +2534,8 @@ class MetaPublisher:
                                            {"part": i, "platforms": batch_platforms, "request_id": key, "photos": batch,
                                             "caption": _batch_caption(kind, caption, batch_platforms),
                                             "is_ai_generated": flagged.get(key, False),
-                                            **({"alt_text": alt_texts.get(key), "first_comment": first_comment}
+                                            **({"alt_text": alt_texts.get(key), "first_comment":
+                                                _batch_comment(caption, first_comment, batch_platforms)}
                                                if kind != "story" else {}),
                                             **({"held": held} if held else {}), **rights})
             log.info("Dry run: %s not posted (%d request(s) planned).", kind, len(batches))
@@ -2489,7 +2550,8 @@ class MetaPublisher:
                 text = _batch_caption(kind, caption, batch_platforms)
                 res = up.publish_photos(kind, batch, text, batch_platforms, key,
                                         alt_texts=alt_texts.get(key),
-                                        first_comment=first_comment if kind != "story" else "",
+                                        first_comment=(_batch_comment(caption, first_comment, batch_platforms)
+                                                       if kind != "story" else ""),
                                         **({"ai_generated": True} if flagged.get(key) else {}))
             except PublishFailed as e:
                 self.db.record_publication(topic_id, run_id, channel, "failed", {"error": str(e), "part": i})
@@ -2505,6 +2567,9 @@ class MetaPublisher:
             self.db.record_publication(topic_id, run_id, channel, "published",
                                        dict(res, part=i, request_id=key, platforms=batch_platforms, **rights))
             done.append(res)
+            if "facebook" in batch_platforms and (getattr(caption, "comments", None) or {}).get("facebook"):
+                rights = {**rights, "facebook_comment": {**first_comment_state([res], "facebook"),
+                                                         "text": caption.comments["facebook"]}}
         urls: Dict[str, Any] = {}
         for r in done:
             urls.update(r.get("post_urls") or {})

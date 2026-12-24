@@ -40,26 +40,41 @@ def clip(text: str, limit: int) -> str:
 # A joined emoji (person + ZWJ + sheaf) and a flag spelled in tag characters hold their hidden characters by design.
 _JOINED = re.compile("(?<=[\U0001f000-\U0001faff\u2190-\u2bff\ufe0f])\u200d(?=[\U0001f000-\U0001faff\u2190-\u2bff])"
                      "|(?<=\U0001f3f4)[\U000e0020-\U000e007f]+")
-MARKS = 2   # accents on one letter past which a line is no longer the word it reads as
+# Accents on one Latin letter, and on another script's (pointed Hebrew, Hindi), past which a word is not what it reads
+MARKS, MARKS_ELSEWHERE = 2, 4
+# Part of the spelling between the letters of many scripts; and beside right-to-left letters
+_JOINERS, _DIRECTIONS = "\u200c\u200d", "\u200e\u200f"
+
+
+def _spelled(c: str) -> bool:
+    """A letter or a mark of a script other than Latin."""
+    return unicodedata.category(c)[0] in "LM" and not unicodedata.name(c, "").startswith(("LATIN", "COMBINING"))
 
 
 def unreadable(text: str) -> str:
     """Why `text` may not be used as typed, in plain words, or "" (rc90): a hidden or control character (Unicode Cc and
     Cf) makes a drawn or posted line read otherwise than the checks read it ("U+202E 12" shows "21"), and a pasted
-    text can carry one unseen; so does a letter under a pile of accents. A line break, a tab, an accent and a joined
-    emoji are allowed. Never dropped in silence: the words left might not be the ones meant."""
+    text can carry one unseen; so does a letter under a pile of accents. Allowed: a line break, a tab, an accent, a
+    joined emoji, and what a script is written with (a joiner or non-joiner between its letters, a direction mark in
+    right-to-left text). Never dropped in silence: the words left might not be the ones meant."""
     text = unicodedata.normalize("NFC", _JOINED.sub("", str(text or "")))
-    marks = 0
+    right_to_left = any(unicodedata.bidirectional(c) in ("R", "AL") and unicodedata.category(c)[0] == "L" for c in text)
+    marks, most = 0, MARKS
     for i, c in enumerate(text):
         kind = unicodedata.category(c)
-        marks = marks + 1 if kind in ("Mn", "Me") else 0
-        near = " ".join(re.sub(r"[^\w\s]", "", text[max(0, i - 24):i], flags=re.ASCII).split()[-3:])
+        near = " ".join("".join(x for x in text[max(0, i - 24):i] if unicodedata.category(x)[0] in "LMNZ").split()[-3:])
         where = f" after “{near}”" if near else " at its start"
-        if kind in ("Cc", "Cf") and c not in "\n\r\t":
+        written = (c in _JOINERS and 0 < i < len(text) - 1 and _spelled(text[i - 1]) and _spelled(text[i + 1])
+                   or c in _DIRECTIONS and right_to_left)
+        if kind in ("Cc", "Cf") and c not in "\n\r\t" and not written:
             return (f"it has a hidden character (U+{ord(c):04X}){where}; copied text can carry one, so type that part "
                     "again by hand")
-        if marks > MARKS:
-            return f"it has a letter with more than {MARKS} accents{where}; type that part again by hand"
+        if kind in ("Mn", "Me"):
+            marks += 1
+            if marks > most:
+                return f"it has a letter with more than {most} accents{where}; type that part again by hand"
+        else:
+            marks, most = 0, MARKS_ELSEWHERE if _spelled(c) else MARKS
     return ""
 
 

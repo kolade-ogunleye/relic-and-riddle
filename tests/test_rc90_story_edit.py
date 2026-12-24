@@ -6,7 +6,6 @@ import hashlib
 import json
 import re
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -478,12 +477,10 @@ def test_one_story_is_no_context_for_the_next():
 
 
 # ------------------------------------------------------------------ fix round 1, one part a finding
-def answered(bot, seconds=60):
+def answered(bot):
     """Waits for the jobs the panel started beside itself."""
-    end = time.monotonic() + seconds
-    while bot.jobs.active and time.monotonic() < end:
-        time.sleep(0.02)
-    assert not bot.jobs.active
+    from tests.test_ui01e_review_panel import settled
+    settled(bot)
 
 
 HIDDEN = {"right-to-left override": "THE \u202eLLAW", "bell": "THE \x07WALL", "nul": "THE\x00 WALL",
@@ -631,9 +628,15 @@ def test_f5_a_figure_in_the_small_heading_meets_the_gate_line_1_meets(run, db, w
 def test_f6_the_rule_names_both_places_the_narration_can_be_and_spares_myths_and_open_questions():
     note = trace_check.SELF_CONSISTENCY_NOTE
     assert "it is in <package>, or in <checked_copy> when only an edit is judged" in note
-    for spared in ("popular belief the narration raises in order to correct it", "a line that corrects such a belief",
+    for spared in ("itself presents a belief as a belief", "corrects it in the same story, title or cover",
                    "nobody knows"):
         assert spared in note
+
+
+def test_r1_the_contradiction_the_rule_was_written_for_is_named_and_not_excused():
+    note = trace_check.SELF_CONSISTENCY_NOTE
+    assert "'X CRUSHED Y' over a narration that says 'X cannot crush Y' contradicts it, also when the narration" in note
+    assert "states a popular belief" not in note
 
 
 def test_f7_a_story_that_was_not_edited_is_not_judged_and_never_blamed_on_the_edit(run, db):
@@ -724,18 +727,29 @@ def test_f11_a_caption_that_only_contains_such_words_saves(run, db, words):
     assert edits[1:] == [{"caption": "Story 2 of 5: the wall"}]
 
 
-def test_f12_a_half_made_swap_is_left_alone_once_the_review_is_decided(run, db):
+@pytest.mark.parametrize("decision", ["approved", "rejected"])
+def test_f12_r7_a_half_made_swap_after_a_decision(run, db, decision):
+    """Approved: the set that was approved (the copy the database holds) is put back, so the post can go on; decided
+    otherwise: left alone."""
+    whole, bound = files(run.run_dir / "stories"), review_fingerprint(db, "review")
     (run.run_dir / "stories").rename(run.run_dir / story_edit.BEFORE)
     (run.run_dir / story_edit.JOURNAL).write_text(json.dumps({"story_slides": [{}]}), encoding="utf-8")
     before = files(run.run_dir)
-    db.update_approval_decision("review", "approved")
-    assert "no longer waiting" in run.edit_copy("review", {"story_1_line1": "NEW"})
-    story_edit.settle(db, "review")
-    assert files(run.run_dir) == before
+    db.update_approval_decision("review", decision)
+    if decision == "approved":
+        run._approve_posting = lambda run_id, dry_run: "slot"
+        run.schedule_run = lambda run_id, now: {"stories": files(run.run_dir / "stories")}
+        assert run._after_approval("review") == {"stories": whole}
+        assert review_fingerprint(db, "review") == bound
+    else:
+        assert "no longer waiting" in run.edit_copy("review", {"story_1_line1": "NEW"})
+        assert files(run.run_dir) == before
 
 
-def test_a_story_edit_runs_beside_the_panel_and_one_at_a_time(db, tmp_path, monkeypatch, drawn):
-    """The bot answers every update on one thread: a check of about a minute on it held up every other tap."""
+@pytest.mark.parametrize("second", ["story 1 line 1: OTHER", "A new caption."])
+def test_a_story_edit_runs_beside_the_panel_and_one_at_a_time(db, tmp_path, monkeypatch, drawn, second):
+    """R2: a second edit, a caption's too, is refused in words while one runs. The bot answers every update on one
+    thread: a check of about a minute on it held up every other tap."""
     from tests.test_ui01e_review_panel import callback_for, caption, rows, tap, typed
     bot, wire, mid = panel(db, tmp_path, monkeypatch, drawn)
     go, calls = threading.Event(), []
@@ -745,15 +759,161 @@ def test_a_story_edit_runs_beside_the_panel_and_one_at_a_time(db, tmp_path, monk
         go.wait(30)
         return "❌ Not changed: a reason."
     try:
-        typed(bot, "story 1 line 1: NEW", handler=slow)          # returns while the edit still runs
+        typed(bot, "story 1 line 1: NEW", handler=slow, wait=False)          # returns while the edit still runs
         assert not go.is_set() and "Checking your Story text, about a minute" in caption(wire, mid)
         tap(bot, callback_for(wire, mid, "← Summary"), mid, "meanwhile")
         assert "Checking your Story text" not in caption(wire, mid)
         tap(bot, callback_for(wire, mid, "Edit text"), mid, "again")
-        typed(bot, "story 1 line 1: OTHER", 901, handler=slow)
+        typed(bot, second, 901, handler=slow, wait=False)
         assert "another edit of this episode" in caption(wire, mid) and len(calls) == 1
     finally:
         go.set()
     answered(bot)
     assert "Not changed: a reason." in caption(wire, mid)        # said though the owner had gone on
     assert [b for row in rows(wire, mid) for b in row]
+
+
+# ------------------------------------------------------------------ fix round 2
+def test_r2_a_caption_edit_the_owner_left_is_answered_too(db, tmp_path, monkeypatch, drawn):
+    """A new review came, or the owner went to Summary, before the caption's answer: it was dropped in silence."""
+    from tests.test_ui01e_review_panel import callback_for, caption, tap, typed
+    bot, wire, mid = panel(db, tmp_path, monkeypatch, drawn)
+    go = threading.Event()
+
+    def slow(command, args):
+        go.wait(30)
+        return main.EDIT_OVERTAKEN
+    try:
+        typed(bot, "A new caption.", handler=slow, wait=False)
+        tap(bot, callback_for(wire, mid, "← Summary"), mid, "meanwhile")
+    finally:
+        go.set()
+    answered(bot)
+    assert "Review changed while checking the edit" in caption(wire, mid)
+
+
+def test_r2_an_answer_with_no_panel_left_is_a_notice(db, tmp_path, monkeypatch, drawn):
+    bot, _wire, _mid = panel(db, tmp_path, monkeypatch, drawn)
+    said = []
+    monkeypatch.setattr(bot.review, "message", lambda: None)
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: said.append(text))
+    bot.review._edit_result("one", 99, "❌ Not changed: a reason.")
+    assert len(said) == 1 and "Not changed: a reason." in said[0]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_r3_an_edit_a_restart_ended_is_said_and_the_panel_is_free(db, tmp_path, monkeypatch, drawn, saved):
+    from tests.test_ui01e_review_panel import caption, rows, typed
+    bot, wire, mid = panel(db, tmp_path, monkeypatch, drawn)
+    go = threading.Event()
+    try:
+        typed(bot, "story 1 line 1: NEW", handler=lambda c, a: go.wait(30) and "", wait=False)
+        bot.review.tick()
+        assert "Checking your Story text" in caption(wire, mid)          # its own process: still checking
+        if saved:
+            with db._conn() as conn:
+                conn.execute("UPDATE approvals SET revision = revision + 1 WHERE run_id = 'one'")
+        monkeypatch.setattr(bot.review, "_process", lambda: "another process")
+        bot.review.tick()
+        shown = caption(wire, mid)
+        assert "Checking your Story text" not in shown
+        assert ("Resend for review" if saved else "by a restart. Nothing was changed; send it again") in shown
+        labels = [b["text"] for row in rows(wire, mid) for b in row]
+        assert labels and (not saved or "Resend for review" in labels)
+    finally:
+        go.set()
+    answered(bot)
+
+
+WRITING = {
+    "Persian with a non-joiner": "\u0645\u06cc\u200c\u0631\u0648\u062f",
+    "Hindi with a joiner": "\u0915\u094d\u200d\u0937",
+    "Sinhala": "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
+    "Arabic with a direction mark": "\u0645\u062f\u064a\u0646\u0629\u200f 12",
+    "Hebrew with a direction mark": "\u05e2\u05d9\u05e8\u200e!",
+    "marked Arabic": "\u0645\u064f\u062d\u064e\u0645\u0651\u064e\u062f",
+    "pointed Hebrew": "\u05e9\u05c1\u05b8\u05bc\u05dc\u05d5\u05b9\u05dd",
+    "Hindi with three marks": "\u0915\u093c\u0941\u0902\u0926\u0942\u091c\u093c"}
+STILL = {"override": "\u0645\u202e\u062f", "isolate": "\u0645\u2066\u062f", "zero width space": "\u0645\u200b\u062f",
+         "soft hyphen": "\u0645\u00ad\u062f", "byte order mark": "\ufeff\u0645", "Latin joiner": "wa\u200cll",
+         "direction mark in Latin": "the\u200f wall", "joiner at a word's edge": "\u0645\u200d",
+         "five marks": "\u05d0" + "\u05b8" * 5}
+
+
+@pytest.mark.parametrize("name", WRITING)
+def test_r4_real_writing_is_kept_in_a_caption(name):
+    assert edit_refusal.unreadable(WRITING[name]) == ""
+
+
+@pytest.mark.parametrize("name", STILL)
+def test_r4_what_hides_or_turns_words_is_refused_in_any_script(name):
+    assert edit_refusal.unreadable(STILL[name])
+
+
+def test_r4_the_place_is_named_in_any_script():
+    word = "\u0645\u062f\u064a\u0646\u0629"
+    assert f"after “{word}”" in edit_refusal.unreadable(f"{word} \u202e12")
+
+
+def test_r4_a_story_refuses_such_writing_only_as_letters_no_font_draws(run, db):
+    reply = run.edit_copy("review", {"story_1_line1": WRITING["Persian with a non-joiner"]})
+    assert "no font here draws" in reply and "\u200c" not in reply.split("no font here draws")[1]
+
+
+def test_r5_cancel_job_before_the_swap_changes_nothing_and_says_so(run, db, monkeypatch):
+    from src.operator_jobs import JobCancelled, cancellable
+    before, event, passing = files(run.run_dir), threading.Event(), trace_check.check
+
+    def cancelled_meanwhile(payload, sheet, *, only=None):
+        event.set()
+        return passing(payload, sheet, only=only)
+    monkeypatch.setattr(trace_check, "check", cancelled_meanwhile)
+    with pytest.raises(JobCancelled), cancellable(event):
+        run.edit_copy("review", {"story_1_line1": "NO WAVE BROKE"})
+    assert files(run.run_dir) == before and slides(db) == SLIDES and run.sent == []
+
+
+def test_r5_the_panel_says_a_cancelled_edit(db, tmp_path, monkeypatch, drawn):
+    from src.operator_jobs import checkpoint
+    from tests.test_ui01e_review_panel import caption, typed
+    bot, wire, mid = panel(db, tmp_path, monkeypatch, drawn)
+
+    def cancelled(command, args):
+        bot.jobs.cancel(next(iter(bot.jobs.active)))
+        checkpoint()
+    typed(bot, "story 1 line 1: NEW", handler=cancelled)
+    assert "Not changed: the edit was cancelled." in caption(wire, mid)
+
+
+def test_r6_a_run_that_begins_during_the_drawing_keeps_the_checkers(run, db, monkeypatch):
+    real, before = story_edit.draw, files(run.run_dir)
+
+    def draw(*a):
+        out = real(*a)
+        monkeypatch.setattr(db, "get_active_progress", lambda: {"run_id": "another"})
+        return out
+    monkeypatch.setattr(story_edit, "draw", draw)
+    assert run.edit_copy("review", {"story_1_line1": "NO WAVE BROKE"}) == main.EDIT_WAITS_FOR_RUN
+    assert run.judged == [] and files(run.run_dir) == before
+
+
+@pytest.mark.parametrize("change", [
+    {"story_1_line1": "OVER 12 METRES", "story_1_line2": "HIGH"},
+    {"story_1_line1": "OVER", "story_1_line2": "12 METRES"},
+    {"story_1_kicker": "Over 12 metres high"}, {"story_1_body": "The wall is over 12 metres high."},
+    {"story_1_body": "The wall is under 12 metres high."}])
+def test_a_limit_the_facts_do_not_give_is_refused_as_in_a_title(run, db, change):
+    before = files(run.run_dir)
+    reply = run.edit_copy("review", change)
+    assert "do not put this figure that way" in reply, reply
+    assert run.judged == [] and {k for k in files(run.run_dir) if k not in before} == {edit_refusal.EDIT_REFUSED_FILE}
+
+
+@pytest.mark.parametrize("change", [{"story_1_line1": "12 METRES", "story_1_line2": "HIGH"},
+                                    {"story_1_body": "The wall is 12 metres high."}])
+def test_a_figure_said_as_the_facts_say_it_is_drawn(run, db, change):
+    assert run.edit_copy("review", change).startswith("✅")
+
+
+def test_r8_the_recorded_size_is_said_to_be_a_maximum():
+    assert "at most its title size" in " ".join(MultiFormatGenerator.redraw_story_set.__doc__.split())

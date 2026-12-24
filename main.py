@@ -68,7 +68,7 @@ from src.fact_sheet import FactStarvedTopicError, ResearchHeld
 from src.local_time import until_words
 from src.stage_timer import StageTimer
 from src.improve import REASONS, SCRIPT_REASONS
-from src.operator_jobs import JobCancelled, Refusal
+from src.operator_jobs import JobCancelled, Refusal, checkpoint
 from src.audio_engine import BrokenTimingsHeld, NoLicensedVoice
 from src import voice_licence
 from src import host_state
@@ -2273,6 +2273,8 @@ class PipelineCoordinator:
             except OSError as e:
                 log.warning("The edited Stories of %s could not be drawn: %s", run_id, e)
                 return story_edit.IN_USE
+        if stories and self.db.get_active_progress() is not None:   # a run began while the Story was drawn
+            return EDIT_WAITS_FOR_RUN
         topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
         from src.llm import ProviderUnavailable
         from src.trace_check import FactCheckRefused
@@ -2296,6 +2298,7 @@ class PipelineCoordinator:
             log.warning("The edit of %s was not fact-checked: %s", run_id, e)
             return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
                     "Try again later.")
+        checkpoint()   # Cancel job, asked before anything is put in place, changes nothing
         now = self.db.get_approval(run_id) or {}
         if (now.get("decision"), now.get("revision")) != ("pending", appr.get("revision")):
             return EDIT_OVERTAKEN   # decided or edited during the check: the live Stories are not touched (rc90 F4)
@@ -6070,6 +6073,8 @@ class PipelineCoordinator:
         # The slot is picked from the decision's time, fixed before the backup: the Undo wait and the copy of the run
         # folder never push a last-moment approval past its slot (review 2 of UI-02)
         picked_from = slot_clock(self.db, run_id)
+        from src import story_edit
+        story_edit.settle(self.db, run_id)   # a swap that broke as the approval came: the approved set is put back
         if getattr(config, "BACKUP_ENABLED", True):
             try:
                 from src.backup import backup_run

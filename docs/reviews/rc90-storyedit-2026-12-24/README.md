@@ -25,7 +25,8 @@ sheet on its own: nothing asked whether a Story says what the narration denies.
    refusal says why, changes nothing, and is kept for the Posts page (`edit_refusal`, `drawn`).
 3. **Redraw.** `MultiFormatGenerator._draw_story_set` is the body of the existing Story function, now called by the run
    and by the edit. The edit takes each frame's photo from its own layout record and draws the changed frame at the
-   set's recorded title size and kicker step; the other frame is copied byte for byte. Only when the words do not fit so
+   set's recorded kicker step and at most its recorded title size (a longer line steps down, as at generation, so the
+   two titles can differ in size: accepted by the lander); the other frame is copied byte for byte. Only when the words do not fit so
    are both drawn again at one new size, and the owner is told before the new card.
 4. **Swap.** The set is drawn in a folder beside `stories/`; two renames and the database's compare-and-set commit put
    it in place. A journal written first lets `settle` finish or undo a swap a stopped process left, before a review is

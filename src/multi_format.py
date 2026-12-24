@@ -1838,7 +1838,8 @@ class MultiFormatGenerator:
                          changed: set[int]) -> tuple[list[Path], list[dict[str, Any]]]:
         """The run's Story set in `out_dir` with the frames of `changed` (1-based) drawn again from `script_payload`
         (Edit text, src/story_edit.py), each on the photo its own record names. They are drawn at the set's recorded
-        title size and kicker step, and every other frame is copied byte for byte; only when a changed frame does not
+        kicker step and at most its title size (a longer line steps down, as at generation), and every other frame is
+        copied byte for byte; only when a changed frame does not
         fit so is the whole set drawn again at one new size. The live set is only read. Returns the frames and their
         layout entries. Raises StoryRecordMissing when a frame has no record of its photo, or it is gone; a
         LayoutError of the second drawing carries the first's as `first`."""

@@ -41,11 +41,10 @@ STAGED, BEFORE = "stories_edit_new", "stories_edit_before"   # beside stories/, 
 JOURNAL = "stories_edit.json"
 _BAIT = {"ask": "it asks viewers to react, comment or share", "clickbait": "it reads as clickbait",
          "shouting": "it shouts (capitals or !!)"}
-UNFINISHED = ("A Story edit was stopped half way and its pictures could not be put back yet. Resend the review in a "
-              "minute.")
+UNFINISHED = "A Story edit was stopped half way and its pictures are not put back yet. Try again in a minute."
 FAILED = "❌ Not changed: the edit could not be finished. Try other words, or send it again in a minute."
 CHECKING = "⏳ Checking your Story text, about a minute. The other buttons keep working."
-BUSY = "❌ Not changed: another edit of this episode's Stories is still being checked. Send yours again in a minute."
+BUSY = "❌ Not changed: another edit of this episode is still being checked. Send yours again in a minute."
 IN_USE = "❌ Not changed: the Story pictures are in use just now. Send the edit again in a minute."
 
 
@@ -228,8 +227,31 @@ def _heading_figures(payload: dict[str, Any], n: int, notes: list[str]) -> list[
     return _figure_reasons(rows, {n})
 
 
+def _limits(payload: dict[str, Any], words: dict[str, Any], n: int) -> list[dict[str, str]]:
+    """The headline figure rule (figure_gate.headline_figure_faults, a title's) on a changed Story's words as drawn: a
+    limit the facts do not give ("over 12 metres" for 12), another kind of hedge, one value of a disputed range. The
+    drawing's own gate asks only whether the figure is signed."""
+    from .figure_gate import disputed_groups, headline_figure_faults
+    from .figures import _canon, hedge_direction, parse
+    from .visual_engine import _loaded_sheet, evidence_figures
+    evidence = evidence_figures(payload)
+    disputed = disputed_groups({**payload, "fact_sheet": _loaded_sheet(payload)})
+
+    def below(f: Any) -> bool:   # "under 12 metres" for a fact of 12: the title's rule reads a false floor only
+        same = [s for s in evidence if s.values == f.values and _canon(s.unit) == _canon(f.unit)]
+        return hedge_direction(f.hedge) < 0 and bool(same) and not any(hedge_direction(s.hedge) < 0 for s in same)
+    out = []
+    for text in (words.get("kicker"), f"{words.get('line1') or ''} {words.get('line2') or ''}", words.get("body")):
+        for f in parse(str(text or "")):
+            if (f.unit or f.scale) and (below(f) or headline_figure_faults(f.drawn(), evidence, disputed)):
+                out.append(_reason(f"Story {n}", f.drawn(), "the checked facts do not put this figure that way (over, "
+                                   "under, about, or one end of a range); say it as they do"))
+    return out
+
+
 def _no_glyph(n: int, text: Any, missing: Any) -> dict[str, str]:
-    return _reason(f"Story {n}", text, f"no font here draws {' '.join(missing or '')}; use other characters")
+    shown = " ".join(c if c.isprintable() and not c.isspace() else f"U+{ord(c):04X}" for c in missing or "")
+    return _reason(f"Story {n}", text, f"no font here draws {shown}; use other characters")
 
 
 # ------------------------------------------------------------------ drawing
@@ -238,6 +260,7 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], edited: set[str
     same photos, credits, brand and layout rules; the other Story kept byte for byte where the new words fit at its
     size) and puts the set's measured audit on the payload. Returns what the owner is told of it. Raises StoryRefused
     when the changed words cannot be drawn whole and as they are, OSError when the files are in use."""
+    from . import still_layout
     from .multi_format import StoryRecordMissing, story_credit_report
     from .refusal import LayoutError
     from .release import _plain_story_problem
@@ -269,6 +292,8 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], edited: set[str
     reasons = [_no_glyph(n, e.get("text"), e.get("chars")) for n, e in entries.items() if e.get("refused")]
     for n in sorted(changed):
         reasons += _figure_reasons((entries[n].get("figure_withheld") or {}).get("figures"), changed)
+        drawn = ((still_layout.load(frames[n - 1]) or {}).get("recipe") or {}).get("slide") if not reasons else None
+        reasons += _limits(payload, drawn, n) if drawn else []
     if reasons:
         raise StoryRefused(reasons)
     # a credit the new set loses; one the live set lacks too is the release gate's to hold, not the new words' doing
@@ -404,8 +429,9 @@ def whole(run: dict[str, Any]) -> bool:
 
 
 def settle(db: Any, run_id: str) -> None:
-    """Finishes a swap a stopped process left half way (JOURNAL), only while the review waits: the new set stays when
-    the database holds its copy, else the old one is put back. Nothing to do, or an edit under way: nothing. Never
+    """Finishes a swap a stopped process left half way (JOURNAL): while the review waits, the new set stays when the
+    database holds its copy, else the old one is put back. Once it is approved only the put-back is done (the set
+    that was approved); a review decided otherwise is left alone. Nothing to do, or an edit under way: nothing. Never
     raises; a set still not whole binds no review (whole)."""
     try:
         run = db.get_run(run_id) or {}
@@ -413,7 +439,8 @@ def settle(db: Any, run_id: str) -> None:
         if not run.get("master_video_path") or not (run_dir / JOURNAL).is_file():
             return
         with editing(db, run_id) as mine:
-            if mine and (db.get_approval(run_id) or {}).get("decision") == "pending":
+            decision = (db.get_approval(run_id) or {}).get("decision")
+            if mine and (decision == "pending" or decision == "approved" and not whole(db.get_run(run_id) or run)):
                 _settle(db, run_id, run_dir)
     except (OSError, ValueError, AttributeError) as e:   # the review's own binding refuses a half-made set
         log.warning("An unfinished Story edit of %s could not be settled: %s", run_id, e)

@@ -1153,7 +1153,8 @@ def state(db: Any, run_id: str, reel: dict[str, Any] | None = None,
             "uploaded": ("wait", "uploaded as private; not yet seen on YouTube, looked for again on its own"),
             "missing": ("problem", "YouTube does not show its private copy; use 🔎 Check YouTube Short"),
             "unconfirmed": ("wait", "its private upload is not confirmed yet; checked again on its own"),
-            "held": ("wait", f"not uploaded{'' if posted else ' early'} ({why}); tried again on its own")}.get(row["state"])
+            "held": ("wait", f"not uploaded{'' if posted else ' early'} ({why}); tried again on its own"),
+            }.get(row["state"])
     if said:
         return said
     if detail.get("not_sent"):

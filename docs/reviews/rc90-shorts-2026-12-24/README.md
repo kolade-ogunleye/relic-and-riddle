@@ -92,11 +92,13 @@ characters on a screen.
 
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 76 tests. None can pass on 5618fc53, which has no such module.
-- The 110 test files closest to the change, in local time and again under `TZ=UTC0`: 4,233 passed, 1 failed, 3 skipped
-  each time. The failure was ours: the QF-127 guard lists every place that uploads a master's audio, and it did not
-  know the new one. The licence gate is now called in the function that uploads (`PrivateShorts._upload`), and the
-  guard lists it. The guard's file and the new one then passed.
+- `tests/test_short_private_first.py` (new): 152 tests. Of the 65 cases written for round 1's findings, 52 fail on
+  0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
+  The other 13 are variants that already held there.
+- The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;
+  P3 with the change already made keeps the two that the earlier release caused, and says so. Their switch-off probe
+  (84 cases, 137 requests) and ours (96 uploads) are both byte-identical to 5618fc53.
+- Counts of the nearest files: see the hand-back.
 - Most of the suite imports a touched file (`src/config.py`, `main.py`). The files beyond those 110 are for CI or a
   later run; no result is claimed for them here.
 - Lint ratchet: no new finding. Pyright: 0 errors.

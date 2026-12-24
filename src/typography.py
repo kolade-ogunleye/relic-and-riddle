@@ -1250,7 +1250,7 @@ class TextPlate:
         self.light = rel_luminance(self.fill) > 0.3
         self.halo, self.contrast, self.contrast_unaided, self.halo_mask = 0.0, None, None, None
         self._halo_q = round if halo_pad is not None else int    # how the halo's alpha is quantised
-        self._canvas, self._parts = tuple(size), None
+        self._canvas, self._parts, self._glyph_masks = tuple(size), None, None
         m = Image.new("L", size, 0)
         _draw_tracked(ImageDraw.Draw(m), xy, text, font, 255, anchor, track, features=self.features)
         full = m
@@ -1279,11 +1279,21 @@ class TextPlate:
         """The plate's shaped glyphs in its crop's frame (typography.glyph_parts over font_engine.glyph_masks): made
         once per plate, so every halo trial and every re-measure of it reads the same partition."""
         if self._parts is None:
-            from .font_engine import glyph_masks
-            masks = [] if self.empty else glyph_masks(self._canvas, self.xy, self.text, self.font, self.anchor,
-                                                      self.track, self.features)
-            self._parts = [] if self.empty else glyph_parts(self.glyphs, masks or None, self.origin)
+            self._parts = [] if self.empty else glyph_parts(self.glyphs, self._shaped() or None, self.origin)
         return self._parts
+
+    def _shaped(self) -> list[tuple[int, tuple[int, int, int, int], Any]]:
+        """font_engine.glyph_masks of the plate, rasterised once; a plate shifted by a fraction reads its resting
+        plate's, moved by whole pixels."""
+        of = getattr(self, "_of", None)
+        if of is not None:
+            dx, dy = self.origin[0] - of[0].origin[0], self.origin[1] - of[0].origin[1]
+            return [(c, (b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy), m) for c, b, m in of[0]._shaped()]
+        if self._glyph_masks is None:
+            from .font_engine import glyph_masks
+            self._glyph_masks = glyph_masks(self._canvas, self.xy, self.text, self.font, self.anchor, self.track,
+                                            self.features)
+        return self._glyph_masks
 
     def under(self, base: Image.Image, halo: float) -> Image.Image:
         """What the glyphs are read against on `base` (an RGBA crop at the plate's origin): every layer the element
@@ -1399,7 +1409,7 @@ class TextPlate:
         q.origin = (self.origin[0] + ix, self.origin[1] + iy)
         q.box = (self.box[0] + ix, self.box[1] + iy, self.box[2] + ix, self.box[3] + iy)
         q.xy = (self.xy[0] + ix, self.xy[1] + iy)
-        q._overlays, q._moving = {}, {}
+        q._overlays, q._moving, q._glyph_masks = {}, {}, None
         fx, fy = dx - ix, dy - iy
         if self.empty or (abs(fx) < STILL and abs(fy) < STILL):
             return q

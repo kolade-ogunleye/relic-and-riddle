@@ -1060,13 +1060,21 @@ def shuttered(im: Image.Image, ratio: float) -> Image.Image:
         return im
     open_ = SHUTTER_ANGLE * min(1.0, (px - SHUTTER_FROM) / (SHUTTER_FULL - SHUTTER_FROM))
     src = np.asarray(im.convert("RGB"))
-    total = np.zeros(src.shape, np.uint16)
     cx, cy = im.width / 2, im.height / 2
+    means = [np.empty_like(src) for _ in range(SHUTTER_COPIES // 2)]
+    pair = np.empty_like(src), np.empty_like(src)
     for j in range(SHUTTER_COPIES):
         z = math.exp(rate * open_ * ((j + 0.5) / SHUTTER_COPIES - 0.5))
         m = np.array([[z, 0, (cx - 0.5) * (1 - z)], [0, z, (cy - 0.5) * (1 - z)]], np.float64)
-        total += cv2.warpAffine(src, m, (im.width, im.height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return Image.fromarray(((total + SHUTTER_COPIES // 2) // SHUTTER_COPIES).astype(np.uint8), "RGB")
+        cv2.warpAffine(src, m, (im.width, im.height), dst=pair[j % 2], flags=cv2.INTER_LINEAR,
+                       borderMode=cv2.BORDER_REPLICATE)
+        if j % 2:
+            cv2.addWeighted(pair[0], 0.5, pair[1], 0.5, 0, dst=means[j // 2])
+    while len(means) > 1:                      # the mean of a power of two of copies, two at a time
+        for a, b in zip(means[::2], means[1::2], strict=True):
+            cv2.addWeighted(a, 0.5, b, 0.5, 0, dst=a)
+        means = means[::2]
+    return Image.fromarray(means[0], "RGB")
 
 
 def globe_marks(globe: Image.Image | None, box: tuple[int, int, int, int], size: tuple[int, int]) -> list:
@@ -7397,6 +7405,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     marker_masks: list[tuple[str, Image.Image]] = []
     bare: set[str] = set()   # freeze cycle 8 (M4): marks left off a frame drawn to find a label's own marks
 
+    ground_at: dict[float, Image.Image] = {}
     stopped = next(i_ for i_, z_ in enumerate(zooms) if abs(z_ - zooms[-1]) < 1e-9)     # the first frame at rest
 
     def carried(pl: TextPlate, i: int) -> TextPlate:
@@ -7410,15 +7419,18 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         MAP_CALM_FRAMES (it went whole on one frame: the terrain behind the word turned smooth at a blink)."""
         return min(1.0, max(0, i - stopped + 1) / MAP_CALM_FRAMES)
 
-    def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
+    def draw_frame(i: int, t_at: float | None = None, shutter: bool = True) -> Image.Image:
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
             t = clip_time(i) if t_at is None else t_at
             zoom = zooms[i]
             cw, ch = bw / zoom, bh / zoom
             box = (max(0.0, bw / 2 - cw / 2), max(0.0, bh / 2 - ch / 2), min(float(bw), bw / 2 + cw / 2),
                    min(float(bh), bh / 2 + ch / 2))
-            im = None
-            if wide_base is not None and zoom < 1.0 + WIDE_HANDOVER:
+            im = ground_at.get(zoom)       # rc90: a held view (the clip's rest) is sampled from the base once
+            held = im is not None
+            if im is not None:
+                im = im.copy()
+            elif wide_base is not None and zoom < 1.0 + WIDE_HANDOVER:
                 wz = max(1.0, zoom * span_open / span_wide)   # the wide base's own zoom (1 on the first frame)
                 ww_, wh_ = wide_base.size
                 im = wide_base.resize((width, height), Image.BICUBIC,
@@ -7429,7 +7441,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                      (zoom - 1.0) / WIDE_HANDOVER)
             if im is None:
                 im = base.resize((width, height), Image.BICUBIC, box=box).convert("RGB")
-            if zoom >= 1.0:
+            if held:
+                pass
+            elif zoom >= 1.0:
                 im = deferred_loops_on(im, loops_main, (bw / 2 - cw / 2, bh / 2 - ch / 2, bw / 2 + cw / 2, bh / 2 + ch / 2),
                                        width, height)
             elif wide_base is not None:
@@ -7437,7 +7451,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 wz_ = max(1.0, zoom * span_open / span_wide)
                 im = deferred_loops_on(im, loops_wide, (ww_ / 2 - ww_ / 2 / wz_, wh_ / 2 - wh_ / 2 / wz_,
                                                         ww_ / 2 + ww_ / 2 / wz_, wh_ / 2 + wh_ / 2 / wz_), width, height)
-            im = shuttered(im, zooms[min(i + 1, n - 1)] / zooms[max(0, i - 1)])
+            if not held:
+                ground_at.clear()
+                ground_at[zoom] = im.copy()
+            if shutter:
+                im = shuttered(im, zooms[min(i + 1, n - 1)] / zooms[max(0, i - 1)])
             for lab in plan[i]:
                 if lab["mask"] is not None:
                     tg = transient_ground(lab, im.size, width)   # round 3 (F3): its known ground, with it
@@ -7533,8 +7551,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if short:
         raise _Replan(short)
     record_withheld_labels(surface_of("map", out), {n_ for n_, _pl in measured})
-    opening = opening_name(plan, c_plates, cname, c_leader, draw_frame, early, zooms, pv_base, kx, bw, bh, home,
-                           width, height, "pin" if style == "pin" and not area else "dot")
+    # judged on the map's own sharp ground (the harder one), so the shutter decides nothing and costs one pass
+    opening = opening_name(plan, c_plates, cname, c_leader, lambda i: draw_frame(i, shutter=False), early,
+                           zooms, pv_base, kx, bw, bh, home, width, height,
+                           "pin" if style == "pin" and not area else "dot")
+
     def frames():
         for i in range(n):
             im = draw_frame(i)

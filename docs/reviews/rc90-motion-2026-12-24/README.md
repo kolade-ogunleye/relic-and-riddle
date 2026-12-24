@@ -1,0 +1,90 @@
+# rc90 lane "motion": every animated graphic moves without ticks, flashes or jumps (2026-12-24)
+
+Base 5618fc53, branch claude/rc90-motion. Source: the confirmed findings of the 23 December motion review of rc89's
+production clips. Measured on lossless renders of the base and of this branch from the same facts (the production
+sample's number cards, timelines and maps; the test inputs for the graphics the sample does not have). A photograph from
+the sample stands in for each run's own hero, so its backdrop is not the shipped one. Affects both modes: production's
+`main.py daemon` and development's `main.py bot` draw with this code.
+
+## What was wrong, in one line
+
+Everything that moved was placed on whole pixels, or drawn see-through over its own copy. Now a moving word is its
+resting pixels under one fractional transform (`src/moving_text.py`), and a change of colour is one plate between two
+colours (`TextPlate.stepped`).
+
+## Before and after
+
+| What the viewer saw | Before | After |
+|---|---|---|
+| Two-card numbers and timelines: gold figures flash dark twice | luma 185 falls to 142-148 | stays at 183-185 |
+| Their grey words dip under their resting grey | 139-151, resting at 177 | never under 177 |
+| 16:9 number cards: the figure's right edge goes back | up to 0.67 px | 0.00 px |
+| 16:9 number cards: longest tick / frames it stands still while settling | 1.66-5.71 px / 3-12 | 0.12-1.95 px / 0-1 (note 1) |
+| 9:16 number cards: figure's height ticks | 0.88-1.85 px | 0.09-0.17 px |
+| Digits against each other, range over its unit | up to 1 px; the last digit crossed the unit | one transform for figure, dash and unit |
+| Map: the home's name while it fades in | up to 70 px off its land, then a jump | within 0.1 px of its map point |
+| Map: a neighbour's name carried by the zoom, frame to frame | up to 1.23 px | within 0.1 px |
+| Map: a neighbour named twice (faded out, came back elsewhere) | yes | once, at rest |
+| Map: last target ring | cut at 92-94 % opacity | always finishes |
+| Map: pin | 4 frames squashed, then a snap; whole on its first frame | one damped swing over 9 frames; fades in |
+| Section labels as they step back | 24 levels under their resting level | within 2 |
+| Chapter numeral, quote mark | notches of 0.3-1.6 px, back by 0.6 px | no step over 0.12 px, none back |
+| Then-and-now divider at the end of its wipe | whole pixels | parts of a pixel |
+
+Note 1: the 1.95 px is Richat's range, read against a photograph; on a flat ground the test holds it to 0.12 px.
+
+## What changed
+
+- `src/moving_text.py` (new): `Move` (scale about a point, then a shift) and `Mask`. The resting mask's edges are rebuilt
+  at 4x, moved, and averaged back; what is left over is moved at 1x and added, so a move of nothing returns the resting
+  pixels byte for byte and there is no hand-over step. Edge contrast stays above 90 % at any fraction (a plain cubic
+  shift: down to 68-75 % by the squared measure).
+- `src/typography.py`: `TextPlate.shifted` (crop, box and baseline together), `stepped`, `draw_moved`; `draw` takes a
+  fraction. A label on held plates of two rows shows no seam between them as it rises.
+- Number cards (`_stat_clip`): no font size a frame, no glyph placed alone, no RANGE_TRACK. Fade, rise and scale end
+  together after 0.6 s. `STAT_ARRIVAL` has the two values asked for: "settle" (default) and "fade" (in place, no rise).
+- Timelines: nodes, rings, the spine's tip and the flags antialiased while they change; the last event but one no longer
+  steps back for the 0.6 s before everything returns to full.
+- A build drawn faster keeps every landing time and starts entrances earlier (`entrance_span`): 0.3 s at least as
+  delivered. The return to full ends 0.4 s before the cut or stays behind it (`restore_at`); a clip drawn at normal speed
+  whose beat would cut the return is drawn again for that beat (`graphic_timing.restore_cut`, main's existing redraw).
+- Maps: names ride their exact map point; the calm behind a name comes in over 8 frames; the globe turns in 0.02 degree
+  steps; the site's plate rises by parts of a pixel; a 180-degree shutter on fast zooms only.
+- Scale drawing: no push over the words, no squash. Section: its 2 % drift, the same fault, is gone too.
+- Route: a supersampled head, an arrow that grows, a journey that sets off and arrives gently.
+- Design cards, end card, loop card, then-and-now, photo callouts: the same rules. In a callout the words keep one fixed
+  place on their plate, the one they have always rested at.
+
+## Resting frames
+
+Identical to the byte, with identical contrast records, for every number card, timeline, section, route, map, chapter,
+myth, quote, hook, end card and then-and-now rendered here, in both orientations where the graphic has two. Exceptions:
+
+1. Scale drawings: 421 to 2,786 of 2,073,600 pixels differ by 1 level (2 at most). The old push ended at a scale of
+   0.99999, not 1, on the file's last frame, so that frame was itself resampled. One graded ratio of the 16:9 height
+   drawing moves from 8.89 to 8.91.
+2. Callouts (switched off in production): the still is identical; the recorded lowest ratios of a label move by at most
+   0.03 of 16.5, because the frame they are read on now draws the words at a fraction of a pixel.
+
+## Left out, with the reason
+
+- The number cards' photo backdrop goes from crisp to soft in its first frames. A better kernel changes the resting
+  backdrop and with it the contrast records, so it is listed for a decision and not done. The cards now draw in well under
+  half their former time, which would pay for it.
+- The order in which a map's names arrive, and slower or capped zooms: design.
+- Two faults seen in passing belong to the layout lane: "10,000–20,000" rests 20 px past the text box in 9:16 and 14 px
+  in 16:9, so that pair gets no settle (a group is never scaled out of the box).
+- A map whose only opening name also stands at rest now opens without a name (Great Zimbabwe, until 1.9 s).
+
+## Whole-pixel placement searched for again
+
+Fixed: every item above. Harmless and left: the fading tail of a 16:9 spine (its end is at no opacity); break marks and
+ruler ticks (they appear, they do not move); the trail behind the section's lantern (its end is under the lantern); the
+photo split of the then-and-now wipe (under the divider) and its fast frames (over 8 px each); the seas' names, the globe
+and the credits (they only fade).
+
+## Tests
+
+`tests/test_rc90_motion.py` renders each graphic type and measures its frames, in both orientations, as designed and at
+the fastest build where a build speed applies. On 5618fc53, 59 of its 62 tests fail; the three that pass there guard the
+resting frame.

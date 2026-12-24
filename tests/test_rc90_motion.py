@@ -426,18 +426,22 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
         return got
     monkeypatch.setattr(graphics, "opening_name", spy)
     w, h = SIZES[size]
+    if size == "16x9":                      # the wider view holds a neighbour's name throughout, so none would ride
+        from src import geo
+        some = [c for c in geo.countries() if c["display"] in ("Turkey", "Iran")]
+        monkeypatch.setattr(geo, "countries", lambda: some)
     shot = _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, (w, h)), tmp_path, 90)
+    faults = []
     # no name shown on the way that another copy shows at rest
     held = {lab["name"].upper() for lab in seen["plan"][-1]}
     rest = {n.removeprefix("neighbour_") for n, _p in shot.plates if n.startswith("neighbour_")}
     twice = {lab["name"].upper() for labs in seen["plan"] for lab in labs if lab["mask"] is not None} & rest - held
-    assert not twice
+    faults += [f"{name} is named twice" for name in sorted(twice)]
     # the globe turns in steps too small to see (it was drawn every tenth of a degree)
-    if len(globes) > 5:
-        assert np.diff(np.unique(np.round(globes, 6))).min() < 0.05
-    if not seen["moved"]:
-        assert seen["record"]["held"] or seen["record"]["why"]
-        return
+    turn = np.diff(np.unique(np.round(globes, 6)))
+    if len(turn) > 5 and turn.min() > 0.05:
+        faults.append(f"the globe's last step is {turn.min():.3f} degrees")
+    assert seen["moved"], seen["record"]
     # the home's name stands where its map point is on every frame of the way, its fade included
     pl, zr = seen["home"][0][1], seen["zooms"][-1]
     cx, cy = (pl.box[0] + pl.box[2]) / 2, (pl.box[1] + pl.box[3]) / 2
@@ -453,14 +457,17 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
     for i, plates in sorted(seen["moved"].items())[::7]:
         k = seen["zooms"][i] / zr
         want = at_rest + (w / 2 + (cx - w / 2) * k - cx, h / 2 + (cy - h / 2) * k - cy)
-        got = where(graphics.draw_plate(plain.copy(), plates[0], 0.8), plates[0].box)
-        assert np.abs(got - want).max() <= 0.1, (i, got - want)
+        got = where(graphics.draw_plate(plain.copy(), plates[0], 0.8), (0, 0, w, h))
+        if not np.abs(got - want).max() <= 0.1:
+            faults.append(f"the home's name stands {np.abs(got - want).max():.2f} px off its land on frame {i}")
     # and the calm under it comes in over several frames once it rests, never whole on one
     stop = max(seen["moved"])
     x0, y0, x1, y1 = (int(v) for v in pl.box)
     patch = shot.frames[stop + 1:stop + 12, y0 - 12:y1 + 12, x0 - 12:x1 + 12].astype(np.float32)
     middle = np.median(patch.reshape(len(patch), -1), axis=1)
-    assert np.abs(np.diff(middle)).max() <= 2.0, middle
+    if np.abs(np.diff(middle)).max() > 2.0:
+        faults.append(f"the ground behind it changes {np.abs(np.diff(middle)).max():.1f} levels on one frame")
+    assert not faults, faults
 
 
 def test_a_fast_zoom_is_seen_through_an_open_shutter():

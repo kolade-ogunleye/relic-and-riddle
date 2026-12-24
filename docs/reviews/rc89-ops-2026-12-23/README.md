@@ -233,7 +233,7 @@ the new method, which became a plain function; the 15 files that use what change
   `os.replace` while a reader has the target open, the write failed once and the status was lost. In CI the file does not
   exist beforehand, but a scanner could hold either file, so `write_status` now tries again for up to 10 s.
 
-ROUND4
+Tests (`-n 2`), 73 files, on the final code: 1,647 passed, 1 skipped, 0 failed in the local zone and under TZ=UTC0.
 
 ## Deviations
 

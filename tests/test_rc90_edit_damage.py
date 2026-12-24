@@ -59,6 +59,7 @@ def test_a_measure_breaks_above_its_square_unit_or_under_its_hedge_only():
     assert vc.measure_row_legal("hold approximately 280 feet,".split(), 2)
     assert vc.measure_row_legal("or more than two kilometers,".split(), 3)
     assert not vc.measure_row_legal("or more than two kilometers,".split(), 2)     # inside the hedge
+    assert not vc.measure_row_legal("for over a thousand years".split(), 4)
     assert vc.measure_row_legal("approximately 280 feet,".split(), 1)
     assert not vc.measure_row_legal("or 280 feet,".split(), 1)                     # no hedge
     assert vc.measure_row_lone("approximately 280 feet,".split(), 1)

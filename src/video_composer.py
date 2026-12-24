@@ -6458,7 +6458,9 @@ def measure_row_legal(shown: list[str], k: int) -> bool:
         return any(c.isdigit() for c in w) or _bare(w) in SPELLED_NUMBERS
     if tail[-1] not in MEASURE_UNITS:
         return False
-    if len(tail) == 1 or len(tail) == 2 and tail[0] in AREA_QUALIFIERS:
+    if len(tail) == 1:   # a long figure in digits only (OVER A THOUSAND / YEARS is no figure too wide to set)
+        return k >= 2 and any(c.isdigit() for c in head[-1])
+    if len(tail) == 2 and tail[0] in AREA_QUALIFIERS:
         return k >= 2 and number(head[-1])
     normal = tuple(_norm(w) for w in head)
     return (any(normal[-len(h):] == h for h in (*HEDGE_PHRASES, ("at", "least"), ("at", "most"), ("exceeding",),

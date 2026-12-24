@@ -43,7 +43,10 @@ def _independent_glyph_min(ground, plate) -> float:
     judged with its letter: lane MEASURE r7, sweep #11), the fill against the 95th (light text) / 5th (dark text)
     percentile of the ground under the glyph's ink, and of that ground plus a 1-4 px surround with no other ink; the
     worst over glyphs."""
-    under = np.asarray(plate.draw_halo(ground.convert("RGB")) if plate.halo > 0 else ground.convert("RGB"))
+    under = ground.convert("RGB").copy()
+    if plate.halo > 0:
+        under.paste(plate.under(plate._crop(under), plate.halo).convert("RGB"), plate.origin)
+    under = np.asarray(under)
     ox, oy = plate.origin
     h, w = plate.glyphs.shape
     reg = under[oy:oy + h, ox:ox + w]

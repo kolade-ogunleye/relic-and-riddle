@@ -225,23 +225,11 @@
  "design_cards:_numeral_column": [
   86.0
  ],
- "design_cards:_paint": [
-  241.0,
-  289.0,
-  301.0,
-  361.0
- ],
  "design_cards:_source_label_font": [
   28.0
  ],
  "design_cards:_source_width": [
   38.0
- ],
- "design_cards:frame_at": [
-  241.0,
-  289.0,
-  301.0,
-  361.0
  ],
  "design_cards:plan_hook_frame.hook_fit": [
   144.0,
@@ -290,9 +278,6 @@
  "end_card:loop_bridge": [
   58.0
  ],
- "graphics:_JoinedPlate.draw": [
-  28.0
- ],
  "graphics:_dash_rule": [
   130.0
  ],
@@ -331,13 +316,6 @@
  "graphics:_render_cross_section.build": [
   28.0
  ],
- "graphics:_render_cross_section.compose": [
-  28.0,
-  44.0,
-  54.0,
-  68.0,
-  80.0
- ],
  "graphics:_render_cross_section.f_conv": [
   28.0
  ],
@@ -346,9 +324,6 @@
   35.0,
   38.0,
   76.0
- ],
- "graphics:_render_scale_vertical.compose": [
-  28.0
  ],
  "graphics:_render_scale_vertical.plan_name_line": [
   28.0
@@ -463,17 +438,6 @@
   210.0,
   370.0
  ],
- "graphics:_stat_clip.frames": [
-  41.0,
-  77.0,
-  78.0,
-  207.0,
-  210.0,
-  271.0,
-  273.0,
-  301.0,
-  304.0
- ],
  "graphics:_stat_layout": [
   41.0,
   44.0,
@@ -525,27 +489,14 @@
   42.0,
   51.0,
   65.0,
-  66.0,
-  271.0,
-  273.0,
-  301.0,
-  304.0
+  66.0
  ],
  "graphics:_twin": [
   38.0,
   41.0,
   42.0,
-  56.0,
   66.0,
-  75.0,
-  77.0,
-  78.0,
-  82.0,
-  92.0,
-  95.0,
-  113.0,
-  207.0,
-  210.0
+  82.0
  ],
  "graphics:_year_plates": [
   82.0,
@@ -592,16 +543,7 @@
   28.0,
   38.0,
   41.0,
-  42.0,
-  56.0,
-  75.0,
-  82.0,
-  86.0,
-  92.0,
-  95.0,
-  104.0,
-  113.0,
-  144.0
+  82.0
  ],
  "graphics:figure_font": [
   28.0,
@@ -689,12 +631,8 @@
   240.0,
   250.0,
   260.0,
-  271.0,
-  273.0,
   280.0,
   290.0,
-  301.0,
-  304.0,
   310.0,
   320.0,
   330.0,

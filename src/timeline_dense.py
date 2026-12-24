@@ -267,7 +267,8 @@ def render(events, out, width, height, photo, layout):
             image = drift(time)
             draw = ImageDraw.Draw(image, "RGBA")
             head = schedule.head(nodes, time, nodes[-1])
-            draw.line([(spine, nodes[0]), (spine, head)], fill=(*colour, 255), width=max(2, round(6 * unit)))
+            g._spine_line(draw, (spine, nodes[0]), (spine, head), (spine, nodes[-1]), (*colour, 255),
+                          max(2, round(6 * unit)))
             for _index, position in marks:
                 if head >= position + 12 * unit:
                     g._break_glyph(draw, spine, position, False, 36 * unit, (*g.brand.STONE_LT, 255),
@@ -278,19 +279,20 @@ def render(events, out, width, height, photo, layout):
                     continue
                 back = schedule.focus(index, time)
                 radius = 16 * unit * alpha * schedule.pulse(index, time) * (1 - 0.3 * back)
-                g._node(draw, spine, node, radius, bool(events[index].get("approximate")), 1.0, 4 * unit, g.brand.INK)
-                current = (alpha * (1 - g._ease((time - schedule.at[index + 1]) / 0.4))
+                still = radius == 16 * unit
+                g._node(draw, spine, node, radius, bool(events[index].get("approximate")), 1.0, 4 * unit,
+                        g.brand.INK, still)
+                current = (alpha * (1 - g._ease((time - schedule.at[index + 1]) / g.moved_s(0.4)))
                            if index + 1 < len(entries) else alpha)
                 if current > 0.02:
                     ring = (16 + 10 * alpha) * unit
-                    draw.ellipse((spine - ring, node - ring, spine + ring, node + ring),
-                                 outline=(*g.GOLD, int(150 * current)), width=max(1, round(3 * unit)))
-                image = g._focused(image, originals, twins, alpha, back, round(14 * unit * (1 - alpha)))
+                    g._current_ring(draw, (spine, node), ring, current, max(1, round(3 * unit)), alpha >= 1)
+                image = g._focused(image, originals, twins, alpha, back, 14 * unit * (1 - alpha))
                 draw = ImageDraw.Draw(image, "RGBA")
             for index, plate in gaps:
                 alpha = schedule.appear(index, time)
                 if alpha > 0:
-                    image = g.draw_plate(image, plate, alpha, round(14 * unit * (1 - alpha)))
+                    image = g.draw_plate(image, plate, alpha, 14 * unit * (1 - alpha))
             if frame_index == count - 1:
                 last_frame.append(image.copy())
             yield image

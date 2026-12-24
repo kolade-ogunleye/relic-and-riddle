@@ -483,7 +483,8 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
                 raise dc.CardRefused("invalid chapter time")
             source_files = [Path(__file__), Path(dc.__file__), sheet_path, Path(config.__file__),
                             *(Path(__file__).with_name(name + ".py") for name in
-                              ("graphics", "typography", "brand", "safe_zones", "card_fields", "fact_evidence"))]
+                              ("graphics", "typography", "moving_text", "brand", "safe_zones", "card_fields",
+                               "fact_evidence"))]
             from .typography import FONTS_DIR, bundled_font_files
             source_files += [FONTS_DIR / name for name in bundled_font_files()]
             if photo:

@@ -16,7 +16,6 @@ Fewer than two labels left -> no graphic. Every render writes an audit trail bes
 """
 
 import contextvars
-import copy
 import hashlib
 import heapq
 import json
@@ -47,6 +46,7 @@ from .graphics import (
 )
 from .llm import LLMError, image_block, watch_served
 from .llm import task as llm_task
+from .moving_text import Mask, Move, lay
 from .typography import (
     cap_height,
     get_font,
@@ -1787,23 +1787,31 @@ def _loupe_r(width: int, height: int) -> int:
     return LOUPE_R["landscape" if width > height else "portrait"]
 
 
-def _loupe(im: Image.Image, src: Image.Image, cx: float, cy: float, r: int, a: float,
-           at: tuple[float, float] | None = None, s: float | None = None) -> Image.Image:
+def _loupe(im: Image.Image, src: Image.Image, cx: float, cy: float, r: float, a: float,
+           at: tuple[float, float] | None = None, s: float | None = None,
+           land: tuple[float, float] = (0.0, 0.0)) -> Image.Image:
     """`src` around (cx, cy), `s` px each way (default r / LOUPE_MAG), in a disc of radius r centred on `at`
-    (default (cx, cy)) on `im`, at opacity `a`: a 2 px GOLD ring cased in 2 px INK either side."""
+    (default (cx, cy)) on `im`, at opacity `a`: a 2 px GOLD ring cased in 2 px INK either side. The picture stands
+    `land` px off its ring's centre, the same on every frame (rc90: rounded alone, it ticked inside the ring)."""
     from PIL import ImageChops
     s = r / LOUPE_MAG if s is None else s
     ox, oy = at if at is not None else (cx, cy)
-    patch = src.resize((2 * r, 2 * r), Image.LANCZOS, box=(cx - s, cy - s, cx + s, cy + s))
-    mask = Image.new("L", (2 * r * SS, 2 * r * SS), 0)
-    ImageDraw.Draw(mask).ellipse([0, 0, 2 * r * SS - 1, 2 * r * SS - 1], fill=255)
+    px, py = ox - r + land[0], oy - r + land[1]        # the picture's exact corner, and the whole pixel it is pasted at
+    x0, y0 = (round(v) if abs(v - round(v)) < 1e-6 else math.floor(v) for v in (px, py))
+    fx, fy = max(0.0, px - x0), max(0.0, py - y0)
+    fx, fy = (0.0 if v < 1e-6 else v for v in (fx, fy))
+    side, k = math.ceil(2 * r + max(fx, fy) - 1e-9), s / r
+    patch = src.resize((side, side), Image.LANCZOS, box=(cx - s - fx * k, cy - s - fy * k, cx - s + (side - fx) * k,
+                                                         cy - s + (side - fy) * k))
+    mask = Image.new("L", (side * SS, side * SS), 0)
+    ImageDraw.Draw(mask).ellipse([fx * SS, fy * SS, (fx + 2 * r) * SS - 1, (fy + 2 * r) * SS - 1], fill=255)
     mask = mask.reduce(SS)
     if a < 1:
         mask = ImageChops.multiply(mask, Image.new("L", mask.size, round(255 * a)))
     im = im.copy()
-    im.paste(patch, (round(ox - r), round(oy - r)), mask)
+    im.paste(patch, (x0, y0), mask)
     m = 6
-    size = 2 * (r + m)
+    size = math.ceil(2 * (r + m))
     ink, gold = Image.new("L", (size * SS, size * SS), 0), Image.new("L", (size * SS, size * SS), 0)
     xy = (round(ox - r - m), round(oy - r - m))
     cx, cy = (ox - xy[0] + 0.5) * SS, (oy - xy[1] + 0.5) * SS
@@ -2145,6 +2153,7 @@ class _Art:
         self.arc = _length(self.casing_path)
         self.cache: dict[Any, Any] = {}
         self.text_mask = None
+        self._moving: Mask | None = None
         self.plates: list[Any] = []
         if lab["mbox"] is not None:
             self.outline = _rrect_perimeter(lab["mbox"], EXTENT_R, lab["target"])
@@ -2284,6 +2293,12 @@ class _Art:
             self.text_mask = Image.fromarray(arr, "L")
         return self.text_mask
 
+    def moving_text(self) -> Mask:
+        """text() ready to be drawn at any fraction of a pixel, prepared once."""
+        if self._moving is None:
+            self._moving = Mask(self.text())
+        return self._moving
+
     def leader_core(self, lead: float) -> Image.Image:
         """The leader's own gold run, drawn as it is drawn (for its measured contrast), clear of its marker and its
         plate."""
@@ -2360,23 +2375,25 @@ def _blit(im: Image.Image, colour: tuple, mask: Image.Image, x: float, y: float,
     im.paste(tuple(colour[:3]), (ix, iy, ix + m.width, iy + m.height), m)
 
 
-def _text_at(a: Any, dx: float, dy: float, ox: float = 0.0, oy: float = 0.0) -> tuple[int, int]:
-    """Lane F cycle 3: the whole-pixel position a label's text is drawn at, the art's origin plus the push's shift
-    rounded as the record places the measured plate (_placed: a.ox + round(dx)), plus the text's rise rounded on
-    its own: drawn and measured pixels register exactly (a one-pixel slip put the glyphs' own edge into their
-    1..GLYPH_SURROUND px surround and read 1.0:1; a bilinear half-pixel shift greyed the cores, 3.7-4.1:1)."""
-    return a.ox + round(dx) + round(ox), a.oy + round(dy) + round(oy)
+def _landing(exact: float) -> float:
+    """The part of a pixel `exact` stands off the whole pixel it is drawn at when it rests."""
+    return round(exact) - exact
 
 
-def _placed(q: Any, dx: int, dy: int) -> Any:
+def _text_at(a: Any, dx: float, dy: float, ox: float = 0.0, oy: float = 0.0,
+             rest: tuple[float, float] = (0.0, 0.0)) -> tuple[float, float]:
+    """The exact position a label's text is drawn at: the art's origin, the push's shift (dx, dy) and the text's rise,
+    never rounded (rc90: it ticked inside its plate, which rides at its exact place). `rest`: the label's shift on the
+    last frame every label is open, where the text stands on whole pixels, as it always has: the part of a pixel that
+    takes is kept on every frame, so the text and its plate never move against each other. The words stay crisp and at
+    full strength in between (moving_text.Mask; a bilinear shift greyed their cores, 3.7-4.1:1), and the record measures
+    the plate moved by the same amount (_placed), so drawn and measured pixels register exactly."""
+    return a.ox + dx + _landing(rest[0]) + ox, a.oy + dy + _landing(rest[1]) + oy
+
+
+def _placed(q: Any, dx: float, dy: float) -> Any:
     """A text plate planned in a label's local frame, moved onto the delivered frame (for measuring)."""
-    c = copy.copy(q)
-    if q.empty:
-        return c
-    c.origin = (q.origin[0] + dx, q.origin[1] + dy)
-    c.box = (q.box[0] + dx, q.box[1] + dy, q.box[2] + dx, q.box[3] + dy)
-    c.xy = (q.xy[0] + dx, q.xy[1] + dy)
-    return c
+    return q.shifted(dx, dy)
 
 
 class LowContrast(LayoutError):
@@ -2434,6 +2451,7 @@ def render(photo: Path, points: list[tuple], out: Path, width: int = VIDEO_WIDTH
     tls = [_Timeline(starts[k], arts[k].arc) for k in range(len(points))]
     t_exit = exit_start()
     exit_frame = math.ceil(t_exit * VIDEO_FPS - 1e-6)
+    rests = [push.shift(*lab["dot"], (exit_frame - 1) / VIDEO_FPS) for lab in labels]   # _text_at's `rest`
     nexts = [min((tls[j].landed for j in range(len(points)) if starts[j] > starts[k] + 1e-6), default=None)
              for k in range(len(points))]
     loupe_r = _loupe_r(width, height)
@@ -2518,7 +2536,7 @@ def render(photo: Path, points: list[tuple], out: Path, width: int = VIDEO_WIDTH
                 drew[k] = {"plate_a": PLATE_ALPHA / 255 * st["plate_a"] if st["plate"] > 0 else 0.0,
                            "text_a": st["text_a"] if not skip_text else 0.0, "plate": st["plate"],
                            "lead": st["lead"], "g": st["g"], "shift": (dx, dy),
-                           "text_at": _text_at(a, dx, dy, nx * st["text_off"], ny * st["text_off"])}
+                           "text_at": _text_at(a, dx, dy, nx * st["text_off"], ny * st["text_off"], rests[k])}
             if st["plate"] > 0:
                 _, fill, hair = a.plate(st["plate"])
                 _blit(im, brand.INK, fill, a.ox + dx, a.oy + dy, PLATE_ALPHA / 255 * st["plate_a"])
@@ -2528,19 +2546,18 @@ def render(photo: Path, points: list[tuple], out: Path, width: int = VIDEO_WIDTH
             if st["text_a"] > 0 and not skip_text:
                 nx, ny = NORMAL[labels[k]["attach"]]
                 off = st["text_off"]
-                # lane F cycle 3 (stress LOW_CONTRAST, real Richat labels: planned 16.60, delivered 3.74-4.10): the
-                # text is set on whole pixels, exactly where its record measures it (_text_at, _placed), never
-                # resampled by a bilinear sub-pixel shift, which greyed the glyph cores; the plate keeps its smooth ride
-                tx, ty = _text_at(a, dx, dy, nx * off, ny * off)
-                _blit(im, brand.BONE, a.text(), tx, ty, st["text_a"])
+                tx, ty = _text_at(a, dx, dy, nx * off, ny * off, rests[k])
+                lay(im, brand.BONE, *a.moving_text().at(Move(tx, ty)), st["text_a"])
         for k, st, dx, dy in live:   # the loupe insets
             lab = labels[k]
             if lab["loupe"] and view is not None and st["loupe_a"] > 0:
                 la = st["loupe_a"]
-                r = round(loupe_r * (0.6 + 0.4 * la))
+                r = loupe_r * (0.6 + 0.4 * la)
                 at = (lab["loupe_at"][0] + dx, lab["loupe_at"][1] + dy)
                 x, y = points[k][1], points[k][2]
-                im = _loupe(im, view, x * vk, y * vk, r, la, at=at, s=src_r * vk / z * r / loupe_r)
+                im = _loupe(im, view, x * vk, y * vk, r, la, at=at, s=src_r * vk / z * r / loupe_r,
+                            land=(_landing(lab["loupe_at"][0] + rests[k][0]),
+                                  _landing(lab["loupe_at"][1] + rests[k][1])))
                 if masks is not None:
                     mk = masks.setdefault(k, {})
                     mk["ring"] = Image.new("L", (width, height), 0)
@@ -2655,7 +2672,7 @@ def render(photo: Path, points: list[tuple], out: Path, width: int = VIDEO_WIDTH
             for k, lab in enumerate(labels):
                 if probes[k] and probes[k][0] <= i < exit_frame:
                     dx, dy = push.shift(*lab["dot"], t)
-                    placed = [_placed(q, arts[k].ox + round(dx), arts[k].oy + round(dy)) for q in arts[k].plates]
+                    placed = [_placed(q, *_text_at(arts[k], dx, dy, rest=rests[k])) for q in arts[k].plates]
                     v = min((r for r in (q.measure(im) for q in placed) if r is not None), default=None)
                     if v is not None and (k not in low or v < low[k][0]):
                         low[k] = (v, i, im, placed)

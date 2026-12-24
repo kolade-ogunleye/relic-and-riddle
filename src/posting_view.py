@@ -726,6 +726,12 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
     elif shorts and not states & {"published", "simulated"} and config.YOUTUBE_SHORTS:
         lines.append(html.escape(_short_open_line(db, run_id, shorts)))
         row.append(short_check_button(key))   # Upload-Post's "failed" is not YouTube's word: it is looked up first
+    elif not shorts:
+        from . import short_upload
+        private = short_upload.state(db, run_id)   # rc90: private first, not public yet
+        if private:
+            lines.append(html.escape(f"YouTube Short: {private[1]}"))
+            row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
     if row:
         buttons.append(row)
 
@@ -850,8 +856,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             shorts = [x for x in pubs if x.get("channel") == "youtube-shorts"]
             if not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts):
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
+                private = None if shorts else short_state(db, run_id, p)   # rc90: private first says where it stands
                 lines.append("  " + (e(_short_open_line(db, run_id, shorts)) if shorts else
-                                     "YouTube Short: not posted"))
+                                     f"YouTube Short: {e(private[1]) if private else 'not posted'}"))
                 # one that was sent and failed is looked up and settled by you first (ruling 2026-12-19); one never
                 # sent is posted from here, and it asks (QF-159)
                 row.append(short_check_button(key) if short_unsettled(shorts) else
@@ -887,6 +894,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                         x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
                         for x in followers) else "not posted (see below)"))
                 buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
+    from .short_upload import spare_lines
+    spare = spare_lines(db, run_id)   # rc90: private copies nothing will make public; only you can delete them
+    if spare:
+        lines += ["", *(f"<i>{e(line)}</i>" for line in spare)]
+        buttons.append([{"text": "▶️ Open YouTube Studio", "url": studio_url()}])
     return "\n".join(lines), buttons + [[{"text": "← Posting", "callback_data": "cposts:"}]]
 
 
@@ -1552,6 +1564,9 @@ def _short_in_flight(db, run_id: str, shorts: list) -> bool:
     return clock.time() - renewed < 3 * SHORT_LEASE_RENEW_SECONDS
 
 
+PRIVATE_SHORT_ICON = {"wait": POST_ICON["pending"], "send": POST_ICON["posting"], "ready": "🔒", "problem": "⚠️"}
+
+
 def short_state(db, run_id: str, reel: dict[str, Any] | None = None) -> tuple[str, str] | None:
     """(icon, words) for the episode's YouTube Short beside its Reel, Stories and carousel, or None when there is
     none to speak of (Shorts off, a documentary, a cancelled Reel). `reel`: its Reel's booking. The Short has no
@@ -1572,6 +1587,10 @@ def short_state(db, run_id: str, reel: dict[str, Any] | None = None) -> tuple[st
     run = db.get_run(run_id) or {}
     if _is_documentary(run) or "youtube-short" not in attempted_platforms():
         return None
+    from . import short_upload
+    private = short_upload.state(db, run_id, reel)   # rc90: private first; never when Shorts go up at the slot
+    if private:
+        return PRIVATE_SHORT_ICON[private[0]], private[1]
     booked = (reel or {}).get("status")
     if run.get("status") == "published":
         # the Reel's booking is settled only once its Short's upload has ended (main._post_one_due)

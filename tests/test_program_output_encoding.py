@@ -1,8 +1,8 @@
 """What another program prints is read as UTF-8, and an unreadable byte costs one character, not the whole output.
 
 On Windows `text=True` alone reads in the machine's code page (cp1252 on the workstation and on production): one byte
-it has no letter for kills subprocess's reader thread, and stdout comes back None with exit code 0. The photo fetch
-then counted no downloads and dropped its summary."""
+it has no letter for kills subprocess's reader thread, and stdout comes back None with exit code 0. It ended the
+read of a worker's output on 24 Dec 2026; the photo fetch would count no downloads and drop its summary."""
 from __future__ import annotations
 
 import ast
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _unread(source: str) -> list[int]:
-    """Lines that start a program and read its text without naming the encoding (whoami answers in the console's)."""
+    """Lines that start a program and read its text without naming the encoding."""
     lines = []
     for call in ast.walk(ast.parse(source)):
         if not isinstance(call, ast.Call) or ast.unparse(call.func).split(".")[-1] not in {
@@ -26,7 +26,7 @@ def _unread(source: str) -> list[int]:
             continue
         words = {k.arg: ast.unparse(k.value) for k in call.keywords}
         text = "True" in (words.get("text"), words.get("universal_newlines"))
-        if text and not {"encoding", "errors"} <= words.keys() and "whoami" not in ast.unparse(call):
+        if text and not {"encoding", "errors"} <= words.keys():
             lines.append(call.lineno)
     return lines
 

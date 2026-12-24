@@ -1722,6 +1722,14 @@ class PhotoMatchFailed(RuntimeError):
     """The carousel's photos could not be matched to its slides (MultiFormatGenerator._match_photos, strict)."""
 
 
+class StoryRecordMissing(RuntimeError):
+    """A Story frame that cannot be drawn again: no record names its photo, or its file is gone (`had_photo`)."""
+
+    def __init__(self, frame: int, had_photo: bool):
+        super().__init__(f"Story frame {frame} has no " + ("photo on this computer" if had_photo else "layout record"))
+        self.frame, self.had_photo = frame, had_photo
+
+
 class NoRealPhotos(RuntimeError):
     """A Story or carousel has no real photo to be drawn on: every picture it could use is AI-made (QF-65c). It is
     not made (held with this reason), never padded with an illustration."""
@@ -1769,95 +1777,9 @@ class MultiFormatGenerator:
         cards = [{"heading": f"{s['line1']} {s['line2']}", "body": s["body"]} for s in slides_data]
         photos = (self._match_photos(cards, stills) if len(stills) > 1
                   else [hero_img_path if hero_real else stills[0]] * len(cards))
-        names = list(STORY_FRAMES)
         for name in RETIRED_STORY_FRAMES:  # an earlier render's poll frame in this folder is not left beside them
             (out_dir / name).unlink(missing_ok=True)
-        poll: dict[str, Any] = {}  # no frame asks the poll: it would turn the reveal into a question frame
-        # One unit per run: figures in the unit the narration speaks (2026-10-29); matched to photos as written.
-        # Cycle 0 round 8: one lead unit per run (the signed scale fact's system decides; figures.deck_lead).
-        narration = script_payload.get("narration_script") or ""
-        from .figures import deck_lead, names_from
-        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
-        lead = deck_lead(script_payload)
-        slides_data = [{k: (spoken_units(v, narration, lead) if isinstance(v, str) else v) for k, v in s.items()}
-                       for s in slides_data]
-        # Lane B c3b: each frame's two title lines and body through the one pre-draw figure gate
-        # (visual_engine.gate_drawn), as drawn; a frame left with nothing readable holds the Story (gate_deck)
-        # Lane B c3c: a figure that lacks only its signed hedge is drawn with it where the frame holds it at the
-        # Story's own size rules: the Story's one title size unchanged (else every hedged frame takes the plain form)
-        # and the frame drawn without a problem or a shortened field (else that frame takes the plain form)
-        story_hedged: list[dict[str, Any]] = []
-        slides_data, _, story_rows = gate_deck(slides_data, None, script_payload, "Story", ("line1", "line2", "body"),
-                                               ("line1", "line2"), "frame", hedged=story_hedged)
-        layout = []  # each frame's text block, for the audit and the evidence renders
-        title_px = story_title_px(slides_data, poll=poll)   # round 7 (F10): one title size per Story
-        if story_hedged and story_title_px(plain_deck(slides_data, story_hedged), poll=poll) != title_px:
-            story_rows += revert_hedges(slides_data, {}, story_hedged, {h["slide"] for h in story_hedged},
-                                        script_payload, "Story", "frame")
-            title_px = story_title_px(slides_data, poll=poll)
-
-        from . import still_layout
-        slides = []
-
-        def draw_frames(kicker_step):
-            """Every frame drawn (not saved) with the Story's kicker step (None: each its own, surveyed)."""
-            done = {}
-            for i, slide in enumerate(slides_data):
-                try:
-                    with surface(f"Story frame {i + 1}"), kicker_set(kicker_step, survey=kicker_step is None):
-                        done[i] = still_layout.drawn(
-                            lambda tight, i=i, slide=slide: self._render_story_frame(
-                                photos[i], slide, i, len(slides_data), poll, tight=tight, title_px=title_px,
-                                **({"pages": pages} if pages else {})))
-                except GlyphRefused as e:
-                    done[i] = e
-            return done
-
-        # Cycle 0 round 8 (R1, one treatment per set): a Story's kickers are one set, like a deck's
-        # (generate_carousel_sequence): one step that holds on every frame's ground, colour kept where it holds.
-        frames_drawn = draw_frames(None)
-        misfit = {h["slide"] for h in story_hedged if not _hedged_fits(frames_drawn[h["slide"] - 1])}
-        if misfit:
-            story_rows += revert_hedges(slides_data, {}, story_hedged, misfit, script_payload, "Story", "frame")
-            title_px = story_title_px(slides_data, poll=poll)
-            frames_drawn = draw_frames(None)
-        from .visual_engine import record_hedged
-        record_hedged(script_payload, story_hedged)
-        story_lays = [v[1] for v in frames_drawn.values() if not isinstance(v, GlyphRefused)]
-        story_step = deck_kicker_step(story_lays)
-        if story_step is not None and not kickers_on(story_lays, story_step):
-            frames_drawn = draw_frames(story_step)
-        for i, (slide, name) in enumerate(zip(slides_data, names)):
-            recipe = {"renderer": "multi_format.redraw_story_frame", "photo": str(photos[i]), "slide": slide,
-                      "index": i, "count": len(slides_data), "poll": poll, "title_px": title_px,
-                      **({"kicker_step": list(story_step)} if story_step else {})}
-            path = out_dir / name
-            got = frames_drawn[i]
-            if isinstance(got, GlyphRefused):
-                e = got
-                # QF-94: a field on this frame (its copy, or its photo's credit) no bundled face can draw: the frame
-                # is refused, never drawn with a letter (or an author's name) missing. The run's glyph ledger
-                # carries the reason to the review card; the other frames go on.
-                log.warning("Story frame %s refused: %s", name, e.reason)
-                path.unlink(missing_ok=True)          # never a frame left over from an earlier render
-                layout.append({"frame": name, "refused": e.reason, "chars": e.missing, "scripts": e.scripts,
-                               "text": e.text})
-                continue
-            base, lay, attempts = got
-            if isinstance(getattr(lay, "meta", None), dict):
-                lay.meta["kicker_set"] = {"step": list(story_step) if story_step else None, "frames": len(slides_data)}
-                held = slide_withheld(story_rows, "Story", i + 1, "frame")
-                if held:   # lane B c3b: the figures the gate withheld from this frame, on its own record
-                    lay.meta["figure_withheld"] = recipe["figure_withheld"] = held
-                hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
-                if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
-                    lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
-            layout.append({**lay.meta, "frame": name})
-            base.save(path, quality=95)
-            _delivered_contrast(lay, path)
-            still_layout.save(path, lay, recipe, attempts)
-            slides.append(path)
-        (out_dir / "layout.json").write_text(json.dumps(layout, indent=2), encoding="utf-8")
+        slides, layout = self._draw_story_set(photos, script_payload, out_dir, pages)
 
         # Multi-platform publishing manifest with dedicated platform packages
         hashtags_list = script_payload.get("hashtags") or ["#Archaeology", "#AncientHistory", "#HistoryBuff", "#AncientTechnology"]
@@ -1911,6 +1833,127 @@ class MultiFormatGenerator:
 
         log.info("Generated %d Story frames -> %s", len(slides), out_dir)
         return slides
+
+    def redraw_story_set(self, run_dir: Path, script_payload: dict[str, Any], out_dir: Path,
+                         changed: set[int]) -> tuple[list[Path], list[dict[str, Any]]]:
+        """The run's Story frames drawn again from `script_payload` into `out_dir` (Edit text, src/story_edit.py): each
+        on the photo its own record names, by the rules they were made by (_draw_story_set). The live set is only read.
+        A frame kept at the tighter fit keeps it unless its words changed (`changed`, 1-based). Returns the frames and
+        their layout entries. Raises StoryRecordMissing when a frame has no record of its photo, or it is gone."""
+        from . import still_layout
+        from .credits import source_page_ids
+        live = Path(run_dir) / "stories"
+        photos, tight = [], []
+        for i, name in enumerate(STORY_FRAMES[:len(script_payload["story_slides"])], 1):
+            entry = still_layout.load(live / name) or {}
+            photo = (entry.get("recipe") or {}).get("photo")
+            if not photo or not Path(photo).is_file():
+                raise StoryRecordMissing(i, bool(photo))
+            photos.append(Path(photo))
+            tight.append(bool(entry.get("tight")) and i not in changed)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return self._draw_story_set(photos, script_payload, out_dir, source_page_ids(Path(run_dir)), tight=tight)
+
+    def _draw_story_set(self, photos: list[Path], script_payload: dict[str, Any], out_dir: Path,
+                        pages: dict[str, int] | None,
+                        tight: list[bool] | None = None) -> tuple[list[Path], list[dict[str, Any]]]:
+        """The Story's frames drawn as one set (one lead unit, one title size, one kicker step) from the script's
+        slides, one photo each, saved with their records into `out_dir`; returns them and their layout entries.
+        `tight`: frames started at the tighter fit. A frame that cannot be drawn as designed raises its
+        refusal.LayoutError, `frame` its number."""
+        names = list(STORY_FRAMES)
+        slides_data = script_payload["story_slides"][:len(STORY_FRAMES)]
+        tight = tight or [False] * len(slides_data)
+        poll: dict[str, Any] = {}  # no frame asks the poll: it would turn the reveal into a question frame
+        # One unit per run: figures in the unit the narration speaks (2026-10-29); matched to photos as written.
+        # Cycle 0 round 8: one lead unit per run (the signed scale fact's system decides; figures.deck_lead).
+        narration = script_payload.get("narration_script") or ""
+        from .figures import deck_lead, names_from
+        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
+        lead = deck_lead(script_payload)
+        slides_data = [{k: (spoken_units(v, narration, lead) if isinstance(v, str) else v) for k, v in s.items()}
+                       for s in slides_data]
+        # Lane B c3b: each frame's two title lines and body through the one pre-draw figure gate
+        # (visual_engine.gate_drawn), as drawn; a frame left with nothing readable holds the Story (gate_deck)
+        # Lane B c3c: a figure that lacks only its signed hedge is drawn with it where the frame holds it at the
+        # Story's own size rules: the Story's one title size unchanged (else every hedged frame takes the plain form)
+        # and the frame drawn without a problem or a shortened field (else that frame takes the plain form)
+        story_hedged: list[dict[str, Any]] = []
+        slides_data, _, story_rows = gate_deck(slides_data, None, script_payload, "Story", ("line1", "line2", "body"),
+                                               ("line1", "line2"), "frame", hedged=story_hedged)
+        layout = []  # each frame's text block, for the audit and the evidence renders
+        title_px = story_title_px(slides_data, poll=poll)   # round 7 (F10): one title size per Story
+        if story_hedged and story_title_px(plain_deck(slides_data, story_hedged), poll=poll) != title_px:
+            story_rows += revert_hedges(slides_data, {}, story_hedged, {h["slide"] for h in story_hedged},
+                                        script_payload, "Story", "frame")
+            title_px = story_title_px(slides_data, poll=poll)
+
+        from . import still_layout
+        slides = []
+
+        def draw_frames(kicker_step):
+            """Every frame drawn (not saved) with the Story's kicker step (None: each its own, surveyed)."""
+            done = {}
+            for i, slide in enumerate(slides_data):
+                try:
+                    with surface(f"Story frame {i + 1}"), kicker_set(kicker_step, survey=kicker_step is None):
+                        done[i] = still_layout.drawn(
+                            lambda closer, i=i, slide=slide: self._render_story_frame(
+                                photos[i], slide, i, len(slides_data), poll, tight=closer or tight[i],
+                                title_px=title_px, **({"pages": pages} if pages else {})))
+                except GlyphRefused as e:
+                    done[i] = e
+                except LayoutError as e:
+                    e.frame = i + 1   # which frame, for a caller that says it (src/story_edit.py)
+                    raise
+            return done
+
+        # Cycle 0 round 8 (R1, one treatment per set): a Story's kickers are one set, like a deck's
+        # (generate_carousel_sequence): one step that holds on every frame's ground, colour kept where it holds.
+        frames_drawn = draw_frames(None)
+        misfit = {h["slide"] for h in story_hedged if not _hedged_fits(frames_drawn[h["slide"] - 1])}
+        if misfit:
+            story_rows += revert_hedges(slides_data, {}, story_hedged, misfit, script_payload, "Story", "frame")
+            title_px = story_title_px(slides_data, poll=poll)
+            frames_drawn = draw_frames(None)
+        from .visual_engine import record_hedged
+        record_hedged(script_payload, story_hedged)
+        story_lays = [v[1] for v in frames_drawn.values() if not isinstance(v, GlyphRefused)]
+        story_step = deck_kicker_step(story_lays)
+        if story_step is not None and not kickers_on(story_lays, story_step):
+            frames_drawn = draw_frames(story_step)
+        for i, (slide, name) in enumerate(zip(slides_data, names)):
+            recipe = {"renderer": "multi_format.redraw_story_frame", "photo": str(photos[i]), "slide": slide,
+                      "index": i, "count": len(slides_data), "poll": poll, "title_px": title_px,
+                      **({"kicker_step": list(story_step)} if story_step else {})}
+            path = out_dir / name
+            got = frames_drawn[i]
+            if isinstance(got, GlyphRefused):
+                e = got
+                # QF-94: a field on this frame (its copy, or its photo's credit) no bundled face can draw: the frame
+                # is refused, never drawn with a letter (or an author's name) missing. The run's glyph ledger
+                # carries the reason to the review card; the other frames go on.
+                log.warning("Story frame %s refused: %s", name, e.reason)
+                path.unlink(missing_ok=True)          # never a frame left over from an earlier render
+                layout.append({"frame": name, "refused": e.reason, "chars": e.missing, "scripts": e.scripts,
+                               "text": e.text})
+                continue
+            base, lay, attempts = got
+            if isinstance(getattr(lay, "meta", None), dict):
+                lay.meta["kicker_set"] = {"step": list(story_step) if story_step else None, "frames": len(slides_data)}
+                held = slide_withheld(story_rows, "Story", i + 1, "frame")
+                if held:   # lane B c3b: the figures the gate withheld from this frame, on its own record
+                    lay.meta["figure_withheld"] = recipe["figure_withheld"] = held
+                hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
+                if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
+                    lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
+            layout.append({**lay.meta, "frame": name})
+            base.save(path, quality=95)
+            _delivered_contrast(lay, path)
+            still_layout.save(path, lay, recipe, attempts)
+            slides.append(path)
+        (out_dir / "layout.json").write_text(json.dumps(layout, indent=2), encoding="utf-8")
+        return slides, layout
 
     @_holds_text_contrast
     def _render_story_frame(self, photo: Path, slide: dict[str, Any], i: int, count: int, poll: dict[str, Any],

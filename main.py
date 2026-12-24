@@ -2164,16 +2164,46 @@ class PipelineCoordinator:
         """✏️ Edit text on a review card: the new wording is fact-checked like the rest of the public copy;
         if it passes, the payload, metadata and release report are updated and a fresh card replaces the old
         one. Credit lines the caption must carry (music, CC BY images) are kept by the release gate check.
-        `field` is one field name (with `text`) or {field: text} for several, checked and re-sent together."""
+        `field` is one field name (with `text`) or {field: text} for several, checked and re-sent together. A Story
+        field (src/story_edit.py) also draws the Story frames again; one such edit of a run runs at a time."""
+        from src import story_edit
         changes = dict(field) if isinstance(field, dict) else {field: text}
+        if not any(story_edit.is_field(f) for f in changes):
+            return self._edit_copy(run_id, changes, expected_revision)
+        story_edit.settle(self.db, run_id)   # an earlier edit a stopped process left half way
+        with story_edit.editing(self.db, run_id) as mine:
+            if not mine:
+                return story_edit.BUSY
+            try:
+                return self._edit_copy(run_id, changes, expected_revision)
+            finally:
+                story_edit.discard_drawing(self.db, run_id)
+
+    def _edit_closed(self, run_id: str, run: dict[str, Any] | None, approval: dict[str, Any]) -> str:
+        """Why a run's text can no longer be changed (Edit text): only a review that waits can."""
+        said = "That run is no longer waiting for review"
+        if run and run.get("status") == "published":
+            return said + ": it has been posted, so its text stays as it is."
+        if run and self.db.list_scheduled_posts(("pending", "waiting", "blocked", "posting", "unknown"), run_id=run_id):
+            return said + ": it is approved and booked to post, so its text stays as it is."
+        if approval.get("decision") == "approved":
+            return said + ": it is approved. If the review still offers Undo approval, tap it, then edit the text."
+        return said + "."
+
+    def _edit_copy(self, run_id: str, changes: dict[str, str], expected_revision: int | None) -> str:
+        from src import story_edit
         run = self.db.get_run(run_id)
         appr = self.db.get_approval(run_id) or {}
         if not run or appr.get("decision") != "pending":
-            return "That run is no longer waiting for review."
+            return self._edit_closed(run_id, run, appr)
         if expected_revision is not None and appr.get("revision") != expected_revision:
             from src.review_panel import CHANGED_REVIEW
             return CHANGED_REVIEW
-        changes = {f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()}
+        stories = {f: " ".join((v or "").split()) for f, v in changes.items() if story_edit.is_field(f)}
+        if stories and (why := story_edit.not_offered(run, stories)):
+            return why
+        changes = {**{f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()},
+                   **{f: v for f, v in stories.items() if v}}
         if not changes:
             return "Nothing to change."
         if len(changes.get("title", "")) > 60:
@@ -2181,7 +2211,8 @@ class PipelineCoordinator:
         import copy
         approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
-        old = {f: payload.get(f, "") for f in changes}
+        old = {f: payload.get(f, "") for f in changes if f not in stories}
+        old.update({f: story_edit.value(payload, f) for f in changes if f in stories})
         from src.credits import keep_attribution, keep_hashtags
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
@@ -2198,7 +2229,8 @@ class PipelineCoordinator:
             # holds a booking while a run is active (review F1)
             return EDIT_WAITS_FOR_RUN
         old = {f: old[f] for f in changes}
-        payload.update(changes)
+        stories = {f: v for f, v in changes.items() if f in stories}
+        payload.update({f: v for f, v in changes.items() if f not in stories})
         # Credit lines written before QF-42 are rewritten with any edit (caption, description, carousel caption, first
         # comment), so a run the gate's credit_lines check holds for an old line can be fixed here.
         from src.credits import rewrite_payload_credits
@@ -2212,8 +2244,22 @@ class PipelineCoordinator:
                 add_provenance_attributions(payload, ledger, lookup=short_link_lookup())
             except (OSError, ValueError, TypeError, AttributeError) as e:   # the release gate says what is missing
                 log.warning("Credits not rewritten from the ledger after the edit: %s", e)
-        labels = [f.replace("_", " ") for f in changes]  # "title, carousel caption and caption"
+        labels = [story_edit.field_name(f) for f in changes]  # "title, carousel caption and caption"
         names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+        run_dir = Path(run["master_video_path"]).parent
+        notes: list[str] = []
+        if stories:   # drawn first: words that do not fit cost no fact check, and nothing is in place yet
+            from src import edit_refusal
+            changed = story_edit.with_changes(payload, stories)
+            try:
+                notes = story_edit.draw(self.multiformat_gen, run_dir, payload, changed)
+            except story_edit.StoryRefused as e:
+                log.warning("The edit of %s was refused by the Story's drawing: %s", run_id, e)
+                edit_refusal.save(run_dir, appr.get("revision"), labels, e.reasons, str(e), drawn=True)
+                return edit_refusal.reply(names, e.reasons, drawn=True)
+            except OSError as e:
+                log.warning("The edited Stories of %s could not be drawn: %s", run_id, e)
+                return story_edit.IN_USE
         topic = self.topic_engine.get_topic_by_id(run["topic_id"]) or {"id": run["topic_id"]}
         from src.llm import ProviderUnavailable
         from src.trace_check import FactCheckRefused
@@ -2238,9 +2284,15 @@ class PipelineCoordinator:
             log.warning("The edit of %s was not fact-checked: %s", run_id, e)
             return (f"❌ Not changed: {html.escape(e.headline())}, so the new {names} could not be fact-checked. "
                     "Try again later.")
-        if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
+        def save() -> bool:
+            return self.db.commit_review_copy(run_id, appr.get("revision", 0), payload)
+        try:   # with a Story edit, the new frames and the new copy go in together or not at all
+            saved = story_edit.commit(run_dir, payload, save) if stories else save()
+        except OSError as e:
+            log.warning("The edited Stories of %s could not be put in place: %s", run_id, e)
+            return story_edit.IN_USE
+        if not saved:
             return "Review changed while checking the edit. Nothing was changed; open the current review."
-        run_dir = Path(run["master_video_path"]).parent
         from src.atomic_files import write_json
         write_json(run_dir / "script_metadata.json", payload)
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -2269,6 +2321,8 @@ class PipelineCoordinator:
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
         # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
         return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
+                + (" The Stories were drawn again on the same photos: look at them under Pictures before you approve."
+                   + "".join(f" {html.escape(n)}." for n in notes) if stories else "")
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True,
@@ -2290,6 +2344,8 @@ class PipelineCoordinator:
 
     def _request_approval(self, run_id: str, dry_run: bool, resend: bool,
                           on_decided: Callable[[str], Any] | None = None) -> dict[str, Any]:
+        from src import story_edit
+        story_edit.settle(self.db, run_id)   # a Story edit a stopped process left half way, before the card is read
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
             raise ReviewSettled(f"Run status '{run and run['status']}' has no approval to re-send.")

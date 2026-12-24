@@ -223,6 +223,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/still_camera.py` | The composer's camera on a still photograph or an AI hook clip (QF-22), through the shared camera_motion sampler. |
 | `src/still_layout.py` | The measured layout of each still (Story frame, Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
 | `src/still_vision.py` | A look at each rendered Story frame and carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
+| `src/story_edit.py` | Edit text for the drawn Story frames: the fields, the rules, the redraw and the swap of the set (rc90). |
 | `src/storyboard.py` | Script-First Storyboard Generator & Beat Synchronizer. |
 | `src/subject_region.py` | One subject region per photograph and the one placement rule every overlay on it follows (design-freeze cycle 8, LAYOUT stream). |
 | `src/substrate_compositor.py` | Physical Substrate Compositor for Era-Conditioned Historical Illustrations. |

@@ -306,7 +306,7 @@ def _finding(claim: str, where: str, why: str) -> dict[str, str]:
 _HEADLINE_SURFACES = ("title", "YouTube title", "on-screen cover")
 # The surfaces an edit can reach (Edit text's fields; their credit lines go through the credit rewrite). Any other
 # surface that differs leaves nothing to reduce: the whole copy is checked, as before.
-_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title")
+_EDIT_SURFACES = ("title", "caption", "comment", "carousel caption", "description", "YouTube title", "story")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+")
 
 
@@ -341,15 +341,17 @@ def edit_scope(approved: dict[str, Any], payload: dict[str, Any]) -> list[tuple[
             return None
     out: list[tuple[str, str]] = []
     for where, texts in new.items():
-        before = [_norm(u) for t in old.get(where, []) for u in _units(where, t)]
         followed: dict[str, set[str | None]] = {}   # each sentence -> what came just before it (None: it opened)
-        for i, unit in enumerate(before):
-            followed.setdefault(unit, set()).add(before[i - 1] if i else None)
-        units = [u for t in texts for u in _units(where, t)]
-        for i, unit in enumerate(units):
-            previous = _norm(units[i - 1]) if i else None
-            if previous not in followed.get(_norm(unit), set()) and (where, unit) not in out:
-                out.append((where, unit))
+        for text in old.get(where, []):   # each text on its own: one Story frame is no context for the next
+            before = [_norm(u) for u in _units(where, text)]
+            for i, unit in enumerate(before):
+                followed.setdefault(unit, set()).add(before[i - 1] if i else None)
+        for text in texts:
+            units = _units(where, text)
+            for i, unit in enumerate(units):
+                previous = _norm(units[i - 1]) if i else None
+                if previous not in followed.get(_norm(unit), set()) and (where, unit) not in out:
+                    out.append((where, unit))
     return out
 
 

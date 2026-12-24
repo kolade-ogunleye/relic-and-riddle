@@ -43,6 +43,7 @@ from .db import PipelineDatabase
 from .operator_jobs import failure_words, final_refusal, refusal_of
 from .operator_jobs import said as job_said
 from .ops import SecretMasker
+from .story_edit import LABEL as STORY_LABEL
 
 log = logging.getLogger(__name__)
 
@@ -2327,7 +2328,8 @@ class TelegramApprovalBot:
         if hasattr(self.db, "set_setting"):
             self.db.set_setting("awaiting_reply", json.dumps(list(value)) if value else "")
 
-    _EDIT_START = re.compile(r"^\s*(?:title|first comment|carousel caption|caption)[ \t]*:", re.IGNORECASE)
+    _EDIT_START = re.compile(rf"^\s*(?:title|first comment|carousel caption|caption|{STORY_LABEL})[ \t]*:",
+                             re.IGNORECASE)
     _EDIT_MARKER = re.compile(r"\[edit run ([0-9]+(?:@[0-9]+)?)\]")
 
     def _open_edit_for(self, text: str, user: str, reply: dict | None) -> Optional[str]:
@@ -3457,6 +3459,8 @@ class TelegramApprovalBot:
                                                     **self._review_window())
         if delivery_revision is None:
             return None
+        from . import story_edit
+        story_edit.settle(self.db, run_id)   # never a card of a half-made Story edit
         from .telegram_state import put, get as get_state_early
         put(self.db, "review-media", run_id, None)
         if not self.is_configured():

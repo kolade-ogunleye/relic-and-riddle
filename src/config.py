@@ -219,6 +219,10 @@ def effective_format(requested: str) -> "str | None":
 # Instagram, so a YouTube problem never changes the Reel's own outcome. On unless set false (QF-83: the one
 # platform with Shorts revenue; an explicit YOUTUBE_SHORTS=false still turns it off).
 YOUTUBE_SHORTS = os.getenv("YOUTUBE_SHORTS", "true").strip().lower() in ("true", "1", "yes")
+# Private first (src/short_upload.py): the Short is uploaded early as private, soon after YouTube's daily upload limit
+# for Upload-Post resets, and that same video is made public once its Reel has posted. Off: it is uploaded in public
+# at the Reel's slot.
+SHORTS_PRIVATE_FIRST = os.getenv("SHORTS_PRIVATE_FIRST", "false").strip().lower() in ("true", "1", "yes")
 # The Reel's loop bridge FOLLOW (src/end_card.py LOOP_FOLLOW; QF-83). Off by default since the operator decision of
 # 2026-11-28 (clean loop, end_card.LOOP_FOLLOW_ON, which also gates it: a host .env still saying true cannot draw it).
 LOOP_FOLLOW_OVERLAY = os.getenv("LOOP_FOLLOW_OVERLAY", "false").strip().lower() in ("true", "1", "yes")

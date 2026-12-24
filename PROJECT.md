@@ -213,6 +213,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/scene_planner.py` | Matches pictures to what is being said. |
 | `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
 | `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
+| `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
 | `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |

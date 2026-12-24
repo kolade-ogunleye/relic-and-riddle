@@ -160,13 +160,19 @@ def test_the_bot_loop_s_background_loops_end_with_it_and_never_turn_on_a_sleep_t
     coordinator.telegram_bot.is_configured = lambda: True
     coordinator.telegram_bot.poll_once = lambda handler: (_ for _ in ()).throw(KeyboardInterrupt)
     monkeypatch.setattr(main, "PipelineDatabase", lambda: SimpleNamespace())
+    loops = {"post-due", "review-sweep", "account-rechecks"}
     started, start = [], threading.Thread.start
-    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self) or start(self))
+
+    def recorded(self):   # only once start() has returned: a thread recorded earlier, by a start still under way in
+        start(self)       # another thread, cannot be joined yet ("cannot join thread before it is started")
+        started.append(self)
+    monkeypatch.setattr(threading.Thread, "start", recorded)
     assert main.main(["bot"]) == 0                                   # the real ticker, sweep and rechecks
-    assert {"post-due", "review-sweep", "account-rechecks"} <= {t.name for t in started}
-    for t in started:
+    ours = [t for t in list(started) if t.name in loops]             # any other thread is not this test's subject
+    assert {t.name for t in ours} == loops
+    for t in ours:
         t.join(5)
-    assert [t.name for t in started if t.is_alive()] == []           # each ended with the loop
+    assert [t.name for t in ours if t.is_alive()] == []              # each ended with the loop
     assert turns == [] and daemon_env == []                          # none turned on the stand-in
 
 

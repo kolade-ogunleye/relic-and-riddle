@@ -259,15 +259,13 @@ class UploadPostPublisher:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or envelope["run_id"])
 
-    def publish_short(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
-        """The approved 9:16 Reel to YouTube. YouTube makes a vertical video of 3 minutes or less a Short
-        by itself (no flag exists); a custom thumbnail is not sent, since Shorts take a frame. Its own
-        idempotency key: reusing the Reel's would return the Reel's upload instead of making this one."""
-        _assert_recovery_unlocked()
-        if not self.configured():
-            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+    def short_request(self, envelope: dict[str, Any]) -> tuple[list[tuple[str, str]], Path]:
+        """(the form fields of the Short's upload, its caption file's path, sent when it exists). An envelope marked
+        "short_private" (private first, src/short_upload.py) is uploaded as private, whatever the setting, and without
+        its first comment: YouTube takes no comment on a private video."""
         meta, media = envelope["metadata"], envelope["media"]
-        key = envelope.get("short_request_id") or short_request_id(envelope["run_id"])   # a fresh upload: its own key
+        key = envelope.get("short_request_id") or short_request_id(envelope["run_id"])
+        private = bool(envelope.get("short_private"))
         short = youtube_short_fields(meta)
         data: List[Tuple[str, str]] = [
             ("user", self.user), ("platform[]", "youtube"),
@@ -275,13 +273,13 @@ class UploadPostPublisher:
             ("youtube_description", short["description"]),
             *[("tags[]", t) for t in short["tags"]],
             ("categoryId", "27"),  # Education
-            ("privacyStatus", config.YOUTUBE_SHORTS_PRIVACY),
+            ("privacyStatus", "private" if private else config.YOUTUBE_SHORTS_PRIVACY),
             ("selfDeclaredMadeForKids", "false"),
             ("containsSyntheticMedia", "true" if meta["is_ai_generated"] else "false"),
             ("defaultLanguage", "en"), ("defaultAudioLanguage", "en"),
             ("async_upload", "true"), ("request_id", key),
         ]
-        if short["first_comment"]:   # its own (platform_copy.platform_first_comments)
+        if short["first_comment"] and not private:   # its own (platform_copy.platform_first_comments)
             data.append(("youtube_first_comment", short["first_comment"]))
         # Our own captions, word for word (YouTube's automatic ones misspell names): Upload-Post attaches the file
         # through the YouTube Captions API once the video is processed (docs.upload-post.com/api/upload-video,
@@ -289,6 +287,18 @@ class UploadPostPublisher:
         srt = Path(media["video_path"]).with_suffix(".srt")
         if srt.is_file():
             data += [("youtube_subtitle_language", "en"), ("youtube_subtitle_name", "English")]
+        return data, srt
+
+    def publish_short(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
+        """The approved 9:16 Reel to YouTube. YouTube makes a vertical video of 3 minutes or less a Short
+        by itself (no flag exists); a custom thumbnail is not sent, since Shorts take a frame. Its own
+        idempotency key: reusing the Reel's would return the Reel's upload instead of making this one."""
+        _assert_recovery_unlocked()
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        media = envelope["media"]
+        key = envelope.get("short_request_id") or short_request_id(envelope["run_id"])   # a fresh upload: its own key
+        data, srt = self.short_request(envelope)
         try:
             with open(media["video_path"], "rb") as vf, (open(srt, "rb") if srt.is_file() else contextlib.nullcontext()) as sf:
                 files = {"video": (Path(media["video_path"]).name, vf, "video/mp4")}
@@ -310,6 +320,7 @@ class UploadPostPublisher:
             error = PublishFailed(f"Upload-Post rejected the Short ({response.status_code}): "
                                   f"{body.get('message') or body}")
             error.said = upload_post_said(body)  # type: ignore[attr-defined]
+            error.answer = body  # type: ignore[attr-defined]
             raise error
         if "results" in body:
             return self._summarize(body["results"], body)
@@ -703,6 +714,7 @@ class UploadPostPublisher:
         error = PublishFailed(f"Upload-Post reported no successful platform: {upload_post_said(raw)}")
         error.said = upload_post_said(raw)  # type: ignore[attr-defined]
         error.retry_after = daily_limit_until(raw)  # type: ignore[attr-defined]
+        error.answer = raw  # type: ignore[attr-defined]
         raise error
 
 

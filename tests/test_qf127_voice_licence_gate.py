@@ -591,7 +591,8 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
     coordinator.publisher (a MetaPublisher), and both action maps (the bot's and the daemon's) wire the same
     coordinator methods. MetaPublisher.repost_short (ruling 2026-12-19: after "Not there, post it") passes the gate
     itself before Upload-Post's retry re-sends the media, and its fresh upload goes through
-    MetaPublisher.publish_short."""
+    MetaPublisher.publish_short. The Short's private upload (rc90, short_upload.PrivateShorts._upload) passes the same
+    gate itself before it sends the media."""
     import ast
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
@@ -606,14 +607,16 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
                 if call.func.attr in ("publish", "publish_short", "_publish_youtube", "retry_request") \
                         and target != "self.publisher" \
                         and not (call.func.attr == "_publish_youtube" and target == "self"):
-                    gate = [c.lineno for c in calls if ast.unparse(c.func) == "self.voice_gate"]
+                    gate = [c.lineno for c in calls if ast.unparse(c.func) in ("self.voice_gate",
+                                                                                      "self.publisher.voice_gate")]
                     uploads.append((path.name, fn.name, call.func.attr, bool(gate) and min(gate) < call.lineno))
                 if call.func.attr in ("publish_reel", "publish_short") and target == "self.publisher":
                     entries.append((path.name, fn.name, call.func.attr))
     assert sorted(uploads) == [("publisher.py", "publish_reel", "publish", True),
                                ("publisher.py", "publish_short", "publish_short", True),
                                ("publisher.py", "repost_short", "publish_short", True),
-                               ("publisher.py", "repost_short", "retry_request", True)]
+                               ("publisher.py", "repost_short", "retry_request", True),
+                               ("short_upload.py", "_upload", "publish_short", True)]
     assert sorted(entries) == [("main.py", "_publish_run_locked", "publish_reel"),
                                ("main.py", "_publish_run_locked", "publish_short"),
                                ("main.py", "_retry_reel_locked", "publish_reel"),

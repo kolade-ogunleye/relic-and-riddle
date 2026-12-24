@@ -2640,9 +2640,12 @@ def _short_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
     base = _promotion_binding(db, run_id)
     if base is None:
         return None
+    from .short_upload import copy_states
     shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+    private = copy_states(db, run_id)   # rc90: a private copy that moved on since makes the confirmation stale
     return {**{k: base[k] for k in ("decision", "revision", "card", "fingerprint")}, "shorts": shorts,
-            "enabled": bool(config.YOUTUBE_SHORTS), "privacy": config.YOUTUBE_SHORTS_PRIVACY}
+            "enabled": bool(config.YOUTUBE_SHORTS), "privacy": config.YOUTUBE_SHORTS_PRIVACY,
+            **({"private": private} if private else {})}
 
 
 def _short_repost_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:

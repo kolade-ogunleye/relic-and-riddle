@@ -731,7 +731,8 @@ def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) ->
         private = short_upload.state(db, run_id)   # rc90: private first, not public yet
         if private:
             lines.append(html.escape(f"YouTube Short: {private[1]}"))
-            row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
+            row.append(short_check_button(key) if short_upload.is_missing(db, run_id) else
+                       {"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
     if row:
         buttons.append(row)
 
@@ -813,6 +814,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             short = short_state(db, run_id, p)
             if short:
                 lines.append(f"  YouTube Short: {e(short[1])}")
+                from .short_upload import is_missing
+                if is_missing(db, run_id):   # rc90: your answer is needed, and its slot need not wait for it
+                    buttons.append([short_check_button(key)])
         if p["kind"] == "reel" and p["status"] == "blocked":
             reasons = detail.get("reasons") or [detail.get("reason") or "no reason was recorded"]
             # a held booking's words (UI-01h; a reason stored before them is said in them too)
@@ -861,7 +865,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                                      f"YouTube Short: {e(private[1]) if private else 'not posted'}"))
                 # one that was sent and failed is looked up and settled by you first (ruling 2026-12-19); one never
                 # sent is posted from here, and it asks (QF-159)
-                row.append(short_check_button(key) if short_unsettled(shorts) else
+                from .short_upload import is_missing
+                row.append(short_check_button(key) if short_unsettled(shorts) or is_missing(db, run_id) else
                            {"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})
             elif not any(x.get("status") in ("published", "simulated") for x in shorts):
                 lines.append("  " + e(_short_open_line(db, run_id, shorts)))   # as the receipt and Runs (QF-198)
@@ -1743,6 +1748,9 @@ def short_refusal(db, run_id: str) -> str | None:
            "The YouTube Short is already posted." if "published" in states else
            "The last YouTube Short's outcome is unknown: tap 🔎 Check YouTube Short on Posting, so it never goes "
            "up twice." if "unknown" in states else None)
+    from .short_upload import is_missing
+    if not why and is_missing(db, run_id):   # rc90: your answer first
+        why = "YouTube does not show its private copy: tap 🔎 Check YouTube Short first, so it never goes up twice."
     return why or _short_hold(db, run_id) or (SHORT_SENT_BEFORE if short_unsettled(shorts) else None)
 
 
@@ -1844,7 +1852,8 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
                  "cannot be read.", "", f"<i>{SHORT_REPLY_MARK.format(key=key)}</i>"]
         return "\n".join(lines), [studio, live, again, back]
     lines = [f"🔎 <b>YouTube Short not found</b>\n{label}", ""]
-    lines.append("Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
+    lines.append("YouTube does not show its private copy on the channel." if found.get("private") else
+                 "Upload-Post's records do not show it on YouTube" + (f" ({e(note)})" if note else "") + ".")
     lines += _attempt_lines(db, run_id)
     words, until = short_last_words(db, run_id)
     if words:   # rc88: its own reason, never only "failed"; its reset said once, below, in the operator's zone
@@ -1856,8 +1865,11 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
                   "Short it called failed was live): look in YouTube Studio before you answer."]
     lines += ["", "Look for it in YouTube Studio (Content, Shorts), then say:",
               "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
-              "📤 <b>Not there, post it</b>: Upload-Post retries it, or it is uploaded once more as a new upload. It "
-              "goes up on YouTube at once."]
+              "📤 <b>Not there, post it</b>: "
+              + ("another private copy is uploaded, and it goes public once the Reel has posted."
+                 if found.get("private") else
+                 "Upload-Post retries it, or it is uploaded once more as a new upload. It goes up on YouTube at "
+                 "once.")]
     hold = _short_hold(db, run_id) or (until and f"before {short_limit_time(until)} it fails again; tap 🔎 Check "
                                                  "YouTube Short after then")
     token = None if hold else issue_consent(db, SHORT_REPOST_CONSENT, run_id, _short_repost_binding(db, run_id),

@@ -1712,7 +1712,8 @@ def decode_frame(video: Path, t: float, size: tuple[int, int]) -> np.ndarray:
 def probe_size(video: Path) -> tuple[int, int] | None:
     try:
         res = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                              "-of", "csv=p=0", str(video)], check=True, capture_output=True, text=True, timeout=60)
+                              "-of", "csv=p=0", str(video)], check=True, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
         a, b = res.stdout.strip().split(",")[:2]
         return int(a), int(b)
     except (subprocess.SubprocessError, ValueError, OSError):
@@ -1722,7 +1723,8 @@ def probe_size(video: Path) -> tuple[int, int] | None:
 def probe_fps(video: Path) -> float | None:
     try:
         res = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
-                              "-of", "csv=p=0", str(video)], check=True, capture_output=True, text=True, timeout=60)
+                              "-of", "csv=p=0", str(video)], check=True, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=60)
         a, _, b = res.stdout.strip().partition("/")
         return float(a) / float(b or 1)
     except (subprocess.SubprocessError, ValueError, OSError, ZeroDivisionError):

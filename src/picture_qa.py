@@ -853,7 +853,7 @@ def timeout_s(duration: float) -> float:
 def _probe(path: Path) -> tuple:
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_format",
                           "-show_entries", "packet=pts_time", "-of", "json", str(path)],
-                         capture_output=True, text=True, check=True, timeout=120)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=120)
     media = json.loads(out.stdout)
     video = media["streams"][0]
     width, height = int(video["width"]), int(video["height"])

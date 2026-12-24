@@ -143,7 +143,8 @@ def _version(tag: str) -> tuple:
 def _describe(root: Path) -> Optional[str]:
     try:
         out = subprocess.run(["git", "-c", f"safe.directory={root.as_posix()}", "-C", str(root), "describe",
-                              "--tags", "--always"], capture_output=True, text=True, timeout=10)
+                              "--tags", "--always"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None

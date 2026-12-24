@@ -533,7 +533,7 @@ def extract_frames(video: Path, times: List[float], out_dir: Path, width: int = 
     max_t = None
     try:
         res = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(video)],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         max_t = float(json.loads(res.stdout)["format"]["duration"])
     except Exception:
         pass
@@ -655,7 +655,8 @@ def measure_program_loudness(video_path: Path) -> Dict[str, float]:
         "ffmpeg", "-hide_banner", "-nostats", "-i", str(video_path),
         "-filter_complex", "ebur128=peak=true", "-f", "null", "-"
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=True)
+    res = subprocess.run(cmd, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=120, check=True)
     summary = res.stderr[res.stderr.rfind("Summary:"):]
     i_match = re.search(r"I:\s+(-?[\d.]+|-inf) LUFS", summary)
     p_match = re.search(r"Peak:\s+(-?[\d.]+|-inf) dBFS", summary)
@@ -2412,7 +2413,7 @@ def _video_stream(video: Path) -> Tuple[int, int, float, Optional[int]]:
     """(width, height, fps, frame count or None) of a video's first stream."""
     res = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
                           "stream=width,height,r_frame_rate,nb_read_packets", "-of", "json", str(video)],
-                         capture_output=True, text=True, timeout=120, check=True)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=True)
     st = json.loads(res.stdout)["streams"][0]
     num, den = (st.get("r_frame_rate") or "30/1").split("/")
     count = st.get("nb_read_packets")

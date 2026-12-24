@@ -199,7 +199,8 @@ def measure(path: Path, *, deep_dive: bool = False) -> dict:
     if not before:
         raise ValueError("the master is missing")
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_streams", "-show_format",
-                            "-of", "json", str(path)], capture_output=True, text=True, check=True, timeout=60)
+                            "-of", "json", str(path)], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", check=True, timeout=60)
     media = json.loads(probe.stdout)
     if not media.get("streams"):
         raise ValueError("the master has no sound")
@@ -212,7 +213,8 @@ def measure(path: Path, *, deep_dive: bool = False) -> dict:
     try:
         result = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-xerror", "-i", str(path),
                                  "-filter_complex", graph(), "-map", "[out]", "-f", "null", "-"],
-                                capture_output=True, text=True, check=False, timeout=limit)
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", check=False, timeout=limit)
     except subprocess.TimeoutExpired:
         raise ValueError(f"the decode did not finish within {limit:.0f} s (it is tried again at the next check)")
     if result.returncode != 0:

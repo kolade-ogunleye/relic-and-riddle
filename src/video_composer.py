@@ -338,7 +338,8 @@ def video_colorspace(path: Path) -> str:
     try:
         out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                               "stream=color_space", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-                             capture_output=True, text=True, timeout=10, check=False)
+                             capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=10, check=False)
         tag = out.stdout.strip() if out.returncode == 0 else ""
         return "" if tag in ("unknown", "N/A") else tag
     except Exception:  # noqa: BLE001  a missing tag is read as BT.709
@@ -8560,7 +8561,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             out = subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v:0",
                  "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", str(path)],
-                capture_output=True, text=True, timeout=10
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
             )
             if out.returncode == 0 and out.stdout.strip():
                 parts = out.stdout.strip().split("x")

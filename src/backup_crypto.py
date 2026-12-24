@@ -56,7 +56,8 @@ def protect_file(path):
     path = Path(path)
     if os.name == "nt":
         result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
-                                capture_output=True, text=True, timeout=15, check=True)
+                                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=15, check=True)
         sid = next(csv.reader(result.stdout.strip().splitlines()))[-1]
         if not sid.startswith("S-1-"):
             raise BackupError("Could not restrict access to the backup secret file")

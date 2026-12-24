@@ -1174,7 +1174,7 @@ def _video_dimensions(path) -> Dict[str, int]:
     try:
         out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                               "stream=width,height:format=duration", "-of", "json", str(path)],
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
         info = json.loads(out.stdout or "{}")
         stream = (info.get("streams") or [{}])[0]
         dims = {"width": int(stream["width"]), "height": int(stream["height"])}
@@ -1526,7 +1526,8 @@ def scene_strip(video: Path, out: Path, frames: int = 12, cols: int = 6) -> Opti
     from PIL import Image, ImageDraw
     try:
         dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
-                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip())
+                                   capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=30, check=True).stdout.strip())
     except (subprocess.SubprocessError, ValueError, OSError):
         return None
     tile_w, tiles = 270, []

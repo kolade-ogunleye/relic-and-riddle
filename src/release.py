@@ -43,6 +43,7 @@ def write_release_report(run, dry_run=False):
     try:
         result = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format",
                                  "-of", "json", str(master)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace",
                                 check=True, timeout=30)
         media = json.loads(result.stdout)
         video = next(s for s in media["streams"] if s["codec_type"] == "video")

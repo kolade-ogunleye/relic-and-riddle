@@ -46,7 +46,7 @@ def test_pin_motion_falls_squashes_settles_and_ripples_once() -> None:
     assert graphics.pin_motion(t0).drop == pytest.approx(-graphics.PIN_FALL_PX)
     impact = graphics.pin_motion(t0 + 0.30)
     assert (impact.sx, impact.sy) == graphics.PIN_SQUASH and impact.drop == 0
-    settled = graphics.pin_motion(t0 + 0.48)
+    settled = graphics.pin_motion(t0 + graphics.PIN_FALL_S + graphics.PIN_SETTLE_S)      # rc90: one damped swing
     assert settled.sx == pytest.approx(1.0) and settled.sy == pytest.approx(1.0)
     assert graphics.pin_motion(t0 + 0.30 + 0.61).ripple_a == 0
     assert graphics.pin_motion(t0 + 0.45).ripple_a > 0

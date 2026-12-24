@@ -92,6 +92,7 @@ def test_every_render_path_moves_by_a_fraction_of_a_pixel_every_frame(path):
     """The regression: on the base, the stat card's push, the anchored hold push and the timeline drift tick in
     whole (or half) pixels, holding a position for several frames and then jumping."""
     from src import callouts, end_card, graphics, then_now
+    from src.camera_motion import kenburns
 
     source = _ramp()
     drift = graphics.GroundDrift(source)
@@ -103,9 +104,9 @@ def test_every_render_path_moves_by_a_fraction_of_a_pixel_every_frame(path):
             output = graphics._pushed_in(source, graphics.push_in(progress * graphics.CLIP_SECONDS,
                                                                   graphics.CLIP_SECONDS))
         elif path == "anchored":
-            output = graphics._push_about(source, 1 + .015 * progress, (320, 32))
+            output = kenburns(source, zoom=1 + .015 * progress, centre=(320, 32))
         elif path == "anchored_out":                                  # below 1: the edge takes the fill
-            output = graphics._push_about(source, 1 - .015 * progress, (320, 32), fill=0.0)
+            output = kenburns(source, zoom=1 - .015 * progress, centre=(320, 32), fill=0.0)
         elif path == "timeline":
             output = drift(progress * graphics.CLIP_SECONDS)
         elif path == "end_card":

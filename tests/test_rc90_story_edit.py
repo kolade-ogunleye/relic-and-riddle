@@ -114,7 +114,7 @@ def test_a_story_line_is_changed_and_only_the_stories_are_drawn_again(run, db):
     revision = db.get_approval("review")["revision"]
     reply = run.edit_copy("review", {"story_1_line1": "NO WAVE BROKE"}, expected_revision=revision)
     assert reply.startswith("✅ Story 1 line 1 updated and fact-checked"), reply
-    assert "look at them under Pictures" in reply
+    assert "look at it under Pictures" in reply
     after = files(run.run_dir)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
     assert "stories/story_01_hook.jpg" in changed
@@ -180,6 +180,7 @@ def test_words_that_cannot_go_on_a_story_are_refused_in_plain_words_and_kept(run
     payload, approval = db.get_run("review")["script_payload"], db.get_approval("review")
     reply = run.edit_copy("review", change)
     assert reply.startswith("❌ Not changed") and why in reply, reply
+    assert "(1 reason)" in reply                                # one cause, said once
     assert run.judged == [] and run.sent == []                  # no fact check paid for words that cannot be drawn
     after = files(run.run_dir)
     assert after.pop(edit_refusal.EDIT_REFUSED_FILE) and after == before

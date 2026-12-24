@@ -372,8 +372,8 @@ SELF_CONSISTENCY_NOTE = (
     "The title, cover and story lines in <package> are headlines of the episode's [narration] (it is in <package>, or "
     "in <checked_copy> when only an edit is judged; read it there for this rule too). A headline that states as true "
     "what a sentence of the [narration] says is not so, or cannot be, has the verdict 'contradicts' even where a fact "
-    "seems to support its words; quote that narration sentence in the note. These are not contradictions: a question; a line "
-    "that states a popular belief the narration raises in order to correct it, and a line that corrects such a belief; "
+    "seems to support its words; quote that narration sentence in the note. These are not contradictions: a question; "
+    "a line that states a popular belief the narration raises in order to correct it, and a line that corrects such a belief; "
     "a line saying nobody knows, or that it is debated, where the narration gives views or estimates; and a shorter or "
     "differently worded line that agrees with the narration.")
 _CONSISTENT_SURFACES = ("title", "YouTube title", "on-screen cover", "story")

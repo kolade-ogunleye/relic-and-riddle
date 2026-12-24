@@ -2,7 +2,7 @@
 
 A wrong line on a Story could only be fixed by a whole new version (voice, music, pictures), one of the two an episode
 may have. The words of each Story frame that is drawn and posted are now fields of Edit text (FIELDS): the changed
-frames meet the drawing rules here, the set is drawn again on its own photos in a folder beside the live one (`draw`),
+frames meet the drawing rules here and are drawn again, each on its own photo, in a folder beside the live one (`draw`),
 the edit's one fact check runs (main.edit_copy), and only then `commit` puts the new set in place with the new copy.
 Nothing else of the run is drawn, voiced or counted as a version.
 
@@ -269,9 +269,11 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], edited: set[str
     reasons = [_no_glyph(n, e.get("text"), e.get("chars")) for n, e in entries.items() if e.get("refused")]
     for n in sorted(changed):
         reasons += _figure_reasons((entries[n].get("figure_withheld") or {}).get("figures"), changed)
+    if reasons:
+        raise StoryRefused(reasons)
     # a credit the new set loses; one the live set lacks too is the release gate's to hold, not the new words' doing
     held = story_credit_report([run_dir / "stories" / p.name for p in frames])["problems"]
-    reasons += [_reason("Stories", "", _plain_story_problem(p)) for p in story_credit_report(frames)["problems"]
+    reasons = [_reason("Stories", "", _plain_story_problem(p)) for p in story_credit_report(frames)["problems"]
                 if p not in held]
     if not reasons:
         reasons = _audited(payload, staged, {frames[n - 1].name: n for n in changed})

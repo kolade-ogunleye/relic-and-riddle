@@ -56,8 +56,8 @@ def story_prompt(stories: str, run_key: str) -> str:
     """The Story text of Edit text on a card of its own, when the first card cannot hold it (`stories`:
     story_edit.template). A reply to it is read as a reply to the first: it carries the same [edit run] line."""
     return ("📱 <b>Edit the Story text</b>\n\n"
-            "Copy the block, change the lines you want and reply to this message. The Stories are drawn again on the "
-            "same photos; the video, voice, music and cover stay as they are.\n\n"
+            "Copy the block, change the lines you want and reply to this message. The changed Story is drawn again on "
+            "its own photo; the video, voice, music and cover stay as they are.\n\n"
             f"<pre><code class=\"language-text\">[edit run {html.escape(run_key)}]\n{html.escape(stories)}"
             "</code></pre>")
 
@@ -85,7 +85,7 @@ def edit_prompt(payload: Dict[str, Any], run_key: str, stories: str = ""):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             + ("• A changed Story line draws the Stories again on the same photos.\n" if stories else "")
+             + ("• A changed Story line draws that Story again on its own photo.\n" if stories else "")
              + "• Narration and the words in the video are part of it: use Regenerate for those.")
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template

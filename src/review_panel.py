@@ -1086,8 +1086,8 @@ class ReviewPanel:
             return "This episode's Stories cannot be edited."
         self._send_for_edit(view, "story_sent", STORY_TEXT_KEY, (
             "📱 <b>Story text</b>\nTap the text to copy it, change the lines you want, then send it as a new message "
-            "with the labels as they are. The Stories are drawn again on the same photos; the video, voice, music and "
-            f"cover stay as they are.\n<pre>{_e(words)}</pre>"))
+            "with the labels as they are. The changed Story is drawn again on its own photo; the video, voice, music "
+            f"and cover stay as they are.\n<pre>{_e(words)}</pre>"))
         return "The Story text is below the panel. Copy it, edit it and send it."
 
     def _send_for_edit(self, view: dict[str, Any], sent: str, setting: str, text: str) -> None:

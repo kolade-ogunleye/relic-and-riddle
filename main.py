@@ -2340,7 +2340,7 @@ class PipelineCoordinator:
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
         # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
         return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
-                + (" The Stories were drawn again on the same photos: look at them under Pictures before you approve."
+                + (" Its picture was drawn again on the same photo: look at it under Pictures before you approve."
                    + "".join(f" {html.escape(n)}." for n in notes) if stories else "")
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
 

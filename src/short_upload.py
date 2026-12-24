@@ -302,6 +302,14 @@ def owns(db: Any, run_id: str) -> bool:
     return flow == "private" or (not flow and any(c["state"] in OPEN for c in rows))
 
 
+def _lost(db: Any, run_id: str, now: datetime) -> bool:
+    """Whether a posted Reel's Short went to the public flow (its mark) and nothing was ever recorded of it: its upload
+    was cut off. Only RELEASE_LATE after the mark, when no upload can still be running."""
+    flow, since = _mark(db, run_id)
+    return flow == "public" and _posted(db, run_id) and not _public_records(db, run_id) \
+        and now - (since or now) >= RELEASE_LATE
+
+
 def unfinished(db: Any) -> bool:
     """Whether a copy is being made public: that ends even with the switch turned off."""
     return bool(_query(db, "state IN ('releasing', 'missing')"))
@@ -675,7 +683,7 @@ class PrivateShorts:
         """Records what an upload came to (read_answer)."""
         outcome, why = found["outcome"], str(found.get("why") or "")[:300]
         if outcome == "named":
-            _move(self.db, row, "named", video_id=found["video_id"], next_at=0, why="")
+            _move(self.db, row, "named", video_id=found["video_id"], next_at=0, why="", until=None)
         elif outcome == "postponed":
             _move(self.db, row, "postponed", until=found["until"], why=DAILY_LIMIT_CODE,
                   next_at=max(found["until"], now.timestamp()) + READ_AGAIN.total_seconds())
@@ -815,7 +823,8 @@ class PrivateShorts:
         chosen = _query(self.db, "state IN ('releasing', 'missing') AND next_at <= ?", (now.timestamp(),))
         ready = _query(self.db, "state = 'private' AND next_at <= ? AND run_id IN (SELECT run_id FROM runs WHERE "
                                 "status = 'published')", (now.timestamp(),)) if switched_on() else []
-        return list(dict.fromkeys([r["run_id"] for r in chosen]
+        lost = [r["run_id"] for r in _query(self.db, "1") if _lost(self.db, r["run_id"], now)] if switched_on() else []
+        return list(dict.fromkeys([r["run_id"] for r in chosen] + lost
                                   + [r["run_id"] for r in ready if owns(self.db, r["run_id"])]))
 
     def release(self, run_id: str, now: datetime | None = None,
@@ -845,21 +854,27 @@ class PrivateShorts:
             if again != "private" or not _move(self.db, row, "shown_private", next_at=0, why=""):
                 _move(self.db, row, "wait", next_at=(now + CHECK_EVERY).timestamp())
                 return {"state": "missing"}
+        records = _public_records(self.db, run_id)
+        if row is None and _lost(self.db, run_id, now):
+            row = rows[-1]   # no copy to make public, but its cut-off public upload is asked about all the same
         if row is None or not _posted(self.db, run_id):
             return {"state": "none"}
-        records = _public_records(self.db, run_id)
         chosen = row["state"] in ("releasing", "missing")
         if not records and not (envelope and _mark(self.db, run_id)[0] == "private"):   # not in the slot's own call
             asked = self._public_upload(up, run_id)
             if asked is None:   # not known, so nothing is changed; asked again
-                _move(self.db, row, {"private": "checked", "uploaded": "unread"}.get(row["state"], "wait"),
-                      next_at=(now + READ_AGAIN).timestamp(),
-                      why="Upload-Post could not be asked about earlier uploads")
+                event = {"private": "checked", "uploaded": "unread", "releasing": "wait", "missing": "wait"}
+                if row["state"] in event:
+                    _move(self.db, row, event[row["state"]], next_at=(now + READ_AGAIN).timestamp(), unasked=True,
+                          why="Upload-Post could not be asked about earlier uploads")
                 return {"state": row["state"] if chosen else "none"}
             owe(self.db, run_id, _mark(self.db, run_id)[1] or now, "public" if asked else "private")
             if asked:   # one was sent and never recorded: it is settled as any of unknown outcome is
                 self._record_unknown(run_id, row)
                 records = _public_records(self.db, run_id)
+            row["detail"]["unasked"] = False
+            if row["state"] not in OPEN:   # nothing to make public
+                return {"state": "none", "tell": ["unsettled"] if asked else []}
         seen = YouTubeVideos(up).read([r["video_id"] for r in rows if r["video_id"]])
         now_seen = seen.get(row["video_id"])
         if records:   # its answer was recorded and then the program stopped; or an earlier release posted its own
@@ -952,9 +967,10 @@ class PrivateShorts:
             if mine and public:
                 found = self._found_public(public, datetime.now(UTC))
                 return {"status": "published", **found}
-            if not mine or public or any(r["video_id"] not in seen for r in known):
-                return {"status": "unknown", "error": "its private copy could not be read on YouTube, so nothing was "
-                                                      "uploaded; try ▶️ Post Short now later"}
+            if not mine or public or any(seen.get(r["video_id"]) != "private" for r in known):   # not shown is not read
+                return {"status": "unknown", "error": "its private copy could not be read as private on YouTube, so "
+                                                      "nothing was uploaded; look in YouTube Studio, then try ▶️ Post "
+                                                      "Short now"}
             asked = False if at_slot or up is None else self._public_upload(up, run_id)
             if asked is not False:
                 if asked:
@@ -962,7 +978,7 @@ class PrivateShorts:
                 return {"status": "unknown", "error": "Upload-Post knows an earlier upload of it: use 🔎 Check YouTube "
                                                       "Short" if asked else "Upload-Post could not be asked about "
                                                       "earlier uploads of it; try again later"}
-            owe(self.db, run_id, _mark(self.db, run_id)[1], "public")   # before it is sent, so a stop leaves it said
+            owe(self.db, run_id, flow="public")   # before it is sent, so a stop leaves it said
             return None
 
     def _choose(self, row: dict[str, Any], now: datetime, comment: str) -> bool:
@@ -1121,9 +1137,10 @@ def refusal(db: Any, run_id: str) -> tuple[str, str]:
 
 def late(db: Any, now: datetime) -> list[tuple[str, str]]:
     """[(run, what to tell)] of the posted Reels whose private-first Short is not public RELEASE_LATE after its Reel,
-    whatever keeps it (a copy, none, an answer that never comes): "said_public" when Upload-Post says it is, "unread"
-    when it was never read on our channel, else "late". Not one that waits for its audience hour, one you were told
-    of already, or one the daily limit keeps (refusal: after LIMIT_DAYS)."""
+    whatever keeps it (a copy, none, an answer that never comes): "unasked" when Upload-Post cannot say whether another
+    was made public, "said_public" when it says ours is, "unread" when it was never read on our channel, else "late".
+    Not one that waits for its audience hour, one you were told of already, or one the daily limit keeps (refusal:
+    after LIMIT_DAYS)."""
     with db._conn() as conn:
         found = conn.execute("SELECT run_id, updated_at FROM runs WHERE status = 'published' AND (run_id IN (SELECT "
                              "substr(key, ?) FROM settings WHERE key LIKE ? AND value != '') OR run_id IN (SELECT "
@@ -1132,20 +1149,23 @@ def late(db: Any, now: datetime) -> list[tuple[str, str]]:
     out = []
     for run_id, updated in found:
         since = _mark(db, run_id)[1] or datetime.fromtimestamp(_when(updated) or 0, UTC)
-        if now - since < RELEASE_LATE or not owns(db, run_id):
+        lost = _lost(db, run_id, now)
+        if now - since < RELEASE_LATE or not (lost or owns(db, run_id)):
             continue
         rows = copies(db, run_id)
         row = next((r for r in reversed(rows) if r["state"] in OPEN or r["state"] == "refused"), None)
         kind, detail, due = (row["state"], row["detail"], row["next_at"]) if row else ("", {}, 0)
         if kind == "private" and due > now.timestamp() and detail.get("audience"):
             continue   # public at its audience hour
-        if detail.get("until") or (kind == "refused" and not detail.get("not_sent")):
+        if not lost and ((kind in ("deferred", "unconfirmed") and detail.get("until")) or (
+                kind == "refused" and not detail.get("not_sent"))):
             what = refusal(db, run_id)[0]   # the daily limit's own rule; another refusal was said at once
         elif rows and any(t["copy"] == rows[-1]["id"] for t in _told(db, run_id)):
             continue
         else:
-            what = "unread" if kind == "uploaded" else "said_public" if detail.get("said_public") else "late"
-        if what in ("limit", "unread", "said_public", "late"):
+            what = "unasked" if lost or detail.get("unasked") else "unread" if kind == "uploaded" else \
+                "said_public" if detail.get("said_public") else "late"
+        if what in ("limit", "unasked", "unread", "said_public", "late"):
             out.append((run_id, what))
     return out
 

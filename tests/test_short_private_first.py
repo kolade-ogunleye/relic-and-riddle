@@ -1684,3 +1684,192 @@ def test_the_slot_of_a_private_first_short_makes_few_calls(coord, service):
     service.calls.clear()
     assert _slot(coord)["status"] == "published"
     assert service.calls == ["youtube/videos", "posts/edit", "youtube/videos", "youtube/channel"]
+
+
+# ===================================================================== the third review of 24 Dec 2026, round 3
+@pytest.fixture
+def off(monkeypatch):
+    return lambda: monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", False)
+
+
+def _locked(*a, **k):
+    raise sqlite3.OperationalError("database is locked")
+
+
+@pytest.mark.parametrize("copy", ["public early", "It's on YouTube", "still private", "none"])
+def test_r1_switched_off_an_error_at_the_slot_uploads_only_a_run_without_copies(
+        coord, db, service, monkeypatch, off, copy):
+    """Probe A: one database error in the slot's Short step fell through to a second public Short."""
+    if copy != "none":
+        coord.upload_private_shorts(NIGHT)
+    if copy == "public early":
+        service.videos["vid00000001"] = "public"
+        _passes(coord, 1, start=NIGHT)
+    elif copy == "It's on YouTube":
+        with db._conn() as conn:
+            conn.execute("UPDATE short_uploads SET state = 'missing'")
+        coord.youtube_short_live(RUN)
+        service.videos["vid00000001"] = "public"
+    off()
+    begun = len(service.uploads)
+    real, once = short_upload.owns, [1]
+    monkeypatch.setattr(short_upload, "owns", lambda *a: _locked() if once and once.pop() else real(*a))
+    out = _slot(coord)
+    assert len(service.uploads) - begun == (1 if copy == "none" else 0) and len(service.public()) <= 1
+    if copy != "none":
+        assert out["status"] == "unknown" and "nothing was uploaded" in out["error"]
+
+
+def test_r1_no_single_database_error_of_the_slots_short_step_uploads_a_second(coord, db, service, monkeypatch, off):
+    """Probe A2: a real lock, once, at each database use of that step in turn."""
+    import contextlib
+    coord.upload_private_shorts(NIGHT)
+    service.videos["vid00000001"] = "public"
+    _passes(coord, 1, start=NIGHT)
+    off()
+    _slot(coord)                                                       # the Reel is posted; the step is taken again
+    envelope = coord.publisher.build_envelope(RUN, db.get_run(RUN)["master_video_path"])
+    real, uses, answers = db._conn, [0], []
+    for n in range(1, 40):
+        uses[0] = 0
+
+        @contextlib.contextmanager
+        def conn(*a, _n=n, **k):
+            uses[0] += 1
+            if uses[0] == _n:
+                raise sqlite3.OperationalError("database is locked")
+            with real(*a, **k) as c:
+                yield c
+        monkeypatch.setattr(db, "_conn", conn)
+        out = coord._private_first(RUN, envelope, False)
+        monkeypatch.setattr(db, "_conn", real)
+        answers.append(out and out["status"])
+        if uses[0] < n:
+            break
+    assert len(answers) >= 8 and None not in answers and answers[-1] == "published"
+
+
+@pytest.mark.parametrize("via", ["the slot", "Post Short now"])
+@pytest.mark.parametrize("answers", [1, 3])
+def test_r2_a_copy_youtube_does_not_show_is_not_read(coord, db, service, off, via, answers):
+    """Probe J, and the fuzz's seed 38: switched off, the copy is public and YouTube answers "not found"."""
+    coord.upload_private_shorts(NIGHT)
+    service.videos["vid00000001"] = "public"
+    off()
+    service.read = NOT_SHOWN if via == "the slot" else UNREAD
+    assert _slot(coord)["status"] == "unknown"
+    service.read = NOT_SHOWN
+    for _ in range(answers):
+        assert "Nothing was uploaded" in coord.post_youtube_short(RUN)
+    assert len(service.uploads) == 1 and len(service.public()) == 1
+    service.read = None                                                # shown again: it is the Short
+    assert "posted" in coord.post_youtube_short(RUN) and len(service.uploads) == 1 and len(_published(db)) == 1
+
+
+@pytest.mark.parametrize("then", ["its release is refused", "it is never read"])
+def test_r3_a_postponed_short_that_came_and_then_sticks_is_said(coord, db, service, then):
+    """Probes B and B2: the time it was postponed to stayed on it, so it read as kept by the daily limit for days."""
+    came = f"{RUN}:youtube-short:early:1"
+    service.upload = lambda fields: (200, {"success": True, "results": [
+        {**LIMIT, "retry_at": (NIGHT + timedelta(hours=1)).isoformat()}]})
+    coord.upload_private_shorts(NIGHT)
+    assert _states(coord) == ["deferred"]
+    service.videos["vidPOSTPON1"], service.keys[came], service.upload = "private", "vidPOSTPON1", None
+    if then == "it is never read":
+        service.read = UNREAD
+    else:
+        service.edit = (400, {"success": False, "error": "Insufficient Permission"})
+    coord.release_private_shorts(NIGHT + timedelta(hours=2))
+    _slot(coord)
+    _passes(coord, *range(0, 24 * 5, 3), start=SLOT)
+    (text, _), = _needs(coord)
+    assert ("not seen yet" if then == "it is never read" else "not public yet") in text and service.public() == []
+
+
+@pytest.mark.parametrize("state", ["uploaded", "private", "releasing", "missing"])
+def test_r3_no_state_is_silent_for_an_old_postponed_time(coord, db, service, state):
+    """Probe I: five days after the Reel, whatever the copy's state."""
+    service.read = UNREAD
+    _slot(coord)
+    short_upload.ensure_schema(db)
+    row = short_upload._insert(db, RUN, "start", f"{RUN}:youtube-short:early:1", {
+        "why": "x", "until": SLOT.timestamp() - 7200}, content="x", at=NIGHT)
+    with db._conn() as conn:
+        conn.execute("DELETE FROM short_uploads WHERE id != ?", (row,))
+        conn.execute("UPDATE short_uploads SET state = ?, video_id = 'vidCOPY0001'", (state,))
+    _passes(coord, *range(4, 24 * 5, 8), start=SLOT)
+    assert len(_needs(coord)) == 1
+
+
+@pytest.mark.parametrize("copy", ["private", "refused"])
+@pytest.mark.parametrize("known", [True, False, None])
+def test_r4_a_public_upload_cut_off_is_asked_about_once_the_switch_is_on(
+        coord, db, service, monkeypatch, off, cut_off, copy, known):
+    """Probe C: up on YouTube with nothing recorded; no pass asked and nothing said it, only a tap found it."""
+    if copy == "refused":
+        service.upload = lambda fields: (429, {"success": False, **LIMIT})
+    coord.upload_private_shorts(NIGHT)
+    service.upload = None
+    off()
+    cut_off(lambda: _slot(coord))
+    assert short_upload._mark(db, RUN)[0] == "public" and len(service.public()) == 1
+    db.update_run(RUN, "published")                                    # you answered It posted
+    monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", True)
+    if known is False:                                                 # it never reached Upload-Post after all
+        service.videos.pop(service.keys.pop(f"{RUN}:youtube-short"))
+    elif known is None:
+        monkeypatch.setattr(UploadPostPublisher, "status_answer", lambda self, rid, *a, **k: None)
+    edits = len(service.edits)
+    _passes(coord, 0.5, 2)
+    assert len(service.edits) == edits and _needs(coord) == []         # an upload may still be running
+    _passes(coord, 3.1, 4, 5, 24, 25)
+    if known is False:
+        assert (len(service.public()) == 1) is (copy == "private") and coord.publisher.short_rows(RUN)[-1:] == [] \
+            or _published(db)
+        return
+    assert len(service.public()) == 1 and len(service.edits) == edits
+    (text, item), = _needs(coord)
+    assert item["key"] == f"short:{RUN}"
+    if known:
+        assert "Tap 🔎 Check YouTube Short" in text and coord.publisher.short_rows(RUN)[-1]["status"] == "unknown"
+    else:
+        assert "Look in YouTube Studio first" in text and coord.publisher.short_rows(RUN) == []
+
+
+def test_r5_when_upload_post_cannot_be_asked_you_look_for_a_public_one_first(coord, db, service, monkeypatch):
+    """Probe ours[True-none]: another upload is public, and the notice asked to make ours public too."""
+    coord.upload_private_shorts(NIGHT)
+    service.videos["pubPUBLIC01"] = "public"
+    with db._conn() as conn:                                           # an earlier release's slot: no mark
+        conn.execute("UPDATE runs SET status = 'published', updated_at = ? WHERE run_id = ?",
+                     (_now().isoformat(), RUN))
+    monkeypatch.setattr(UploadPostPublisher, "status_answer", lambda self, rid, *a, **k: None)
+    _passes(coord, *range(0, 24 * 7, 7))
+    (text, _), = _needs(coord)
+    assert "Look in YouTube Studio first: if a public one is there, leave the private copy as it is" in text
+    assert service.edits == []
+
+
+@pytest.mark.parametrize("via", ["the slot", "Post Short now"])
+def test_r6_switched_off_a_copy_found_public_still_asks_for_its_ai_label(coord, db, service, off, via):
+    """Probe E."""
+    coord.upload_private_shorts(NIGHT)
+    off()
+    if via == "Post Short now":
+        service.read = UNREAD
+        _slot(coord)
+        service.read = None
+    service.videos["vid00000001"] = "public"
+    if via == "the slot":
+        assert _slot(coord)["status"] == "published"
+    else:
+        coord.post_youtube_short(RUN)
+    assert [i["key"] for _, i in _needs(coord) if "AI label" in _] == [f"short-ai:{RUN}"]
+
+
+def test_the_early_notice_says_what_a_new_version_does(coord, service):
+    coord.upload_private_shorts(NIGHT)
+    service.videos["vid00000001"] = "public"
+    _passes(coord, 1, start=NIGHT)
+    text = next(t for t, _ in _needs(coord) if "public early" in t)
+    assert "that version uploads its own Short" in text and "nothing more is uploaded" not in text

@@ -3382,7 +3382,7 @@ class PipelineCoordinator:
             return "▶️ " + SHORT_SENT_BEFORE
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
-        instead = self._private_shorts().before_public(run_id)   # rc90: a run with private copies
+        instead = self._before_public_short(run_id)   # rc90: a run with private copies
         if instead and instead["status"] == "unknown":
             return f"▶️ Nothing was uploaded: {html.escape(instead['error'])}."
         short = instead or self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate
@@ -3620,7 +3620,7 @@ class PipelineCoordinator:
         from src import short_upload
         try:
             if not short_upload.owns(self.db, run_id):
-                return None if dry_run else self._private_shorts().before_public(run_id, at_slot=True)
+                return None if dry_run else self._before_public_short(run_id, at_slot=True)
             if dry_run:
                 self._private_shorts().simulate(envelope)
                 return None
@@ -3629,10 +3629,24 @@ class PipelineCoordinator:
             if out["state"] == "public":
                 return {"status": "published", "post_urls": out["post_urls"]}
             return {"status": "later", "error": self._private_short_words(run_id)}
-        except Exception as e:   # the next pass goes on with the Short; switched off, it is uploaded as before
+        except Exception as e:   # the next pass goes on with the Short; switched off, see below
             log.exception("The YouTube Short of %s could not be made public yet: %s", run_id, e)
-            return {"status": "later", "error": "goes on by itself (see Posting)"} if short_upload.switched_on() \
-                and not dry_run else None
+            if short_upload.switched_on() and not dry_run:
+                return {"status": "later", "error": "goes on by itself (see Posting)"}
+            try:   # uploaded in public as before only when it is known to have no private copy
+                if dry_run or not short_upload.copies(self.db, run_id):
+                    return None
+            except Exception:
+                log.exception("Whether %s has a private copy could not be read.", run_id)
+            return {"status": "unknown",
+                    "error": "it could not be checked, so nothing was uploaded; try ▶️ Post Short now"}
+
+    def _before_public_short(self, run_id: str, at_slot: bool = False) -> dict[str, Any] | None:
+        """short_upload.before_public, and what it says you are to be told."""
+        out = self._private_shorts().before_public(run_id, at_slot=at_slot)
+        if out and out.get("tell"):
+            self._after_release(run_id, out, say=False)
+        return out
 
     def _private_short_words(self, run_id: str) -> str:
         from src import short_upload
@@ -3745,6 +3759,9 @@ class PipelineCoordinator:
     PRIVATE_SHORT_NOTICES: ClassVar[dict[str, tuple[str, str]]] = {
         "late": ("YouTube Short not public yet", "Its Reel posted over 3 hours ago. Now: {words}. It goes on by "
                  "itself. To do it now: look in YouTube Studio, and set the Short to Public if it is private there."),
+        "unasked": ("YouTube Short not public yet", "Upload-Post cannot say whether another upload of this Short was "
+                    "made public. Look in YouTube Studio first: if a public one is there, leave the private copy as "
+                    "it is; if not, set the private copy to Public."),
         "said_public": ("YouTube Short not confirmed", "Upload-Post says it is public, but YouTube has not confirmed "
                         "it. Check in YouTube Studio."),
         "unread": ("YouTube Short not seen yet", "It was uploaded as private, but YouTube has not shown it, so it is "
@@ -3760,7 +3777,8 @@ class PipelineCoordinator:
         "limit": ("YouTube Short not uploaded", "It was refused several days in a row. Now: {words}. It is tried again "
                   "by itself."),
         "early": ("YouTube Short public early", "YouTube shows it as public, though its Reel has not posted. It is "
-                  "recorded as posted and nothing more is uploaded. Check in YouTube Studio."),
+                  "recorded as posted. If you make a new version of the episode, that version uploads its own Short: "
+                  "delete this one in YouTube Studio then."),
         "older": ("Earlier YouTube Short is public", "YouTube shows an earlier copy of this Short as public. It is "
                   "recorded as the Short and no other is made public. Check in YouTube Studio that you want it."),
         "second": ("Look for a second YouTube Short", "This Short is public. Upload-Post also knows another public "

@@ -2536,7 +2536,8 @@ def edit_damage(before: str, after: str, regrouped: bool = False) -> str:
         """The first of `find`'s matches in `after` that `before` does not have."""
         had = {x.lower() for x in find(before)}
         return next((x for x in find(after) if x.lower() not in had), "")
-    if half := brought(lambda t: re.findall(r"\beither\s+\d(?:(?!\bor\b)[^;.!?]|\.\d)*[.!?;]", t, re.IGNORECASE)):
+    if half := brought(lambda t: re.findall(r"\beither\s+\d(?:(?!\bor\b)[^;.!?]|\.\d)*(?:[!?;]|\.(?!\d))", t,
+                                            re.IGNORECASE)):
         return f"{EDIT_DAMAGE}\"{half}\" lacks its \"or\""
 
     def relatives(text: str) -> list[str]:
@@ -3528,7 +3529,9 @@ class ScriptEngine:
         key = (topic.get("id"), getattr(self, "length_run", None))
         if previous is None or _length_history["key"] != key:
             begin_length_history(key)
-            self._damage_spent, self._damage_kept = False, []   # a new run: _undamaged's one refusal and what it kept
+            # a new run or process: _undamaged's one refusal, and what `previous` says an earlier one kept (the card)
+            self._damage_spent = False
+            self._damage_kept = list((previous or {}).get("edit_damage") or [])
         self._damage_may_refuse, self._damage_refused = False, None   # this call's (never an older draft's edit)
         _length_history["on"], _length_history["thread"] = True, threading.get_ident()
         told = _draft_topic.set(topic)   # the story checks (place, told story) read the topic being written

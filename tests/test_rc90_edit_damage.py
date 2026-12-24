@@ -144,7 +144,7 @@ SOUND = [
     ("It is long.", "A 30-foot wall, 9 meters, rises here."), ("It is long.", "One, or, perhaps, two halls stood."),
     ("It is long.", "The masons knew that that wall would fall."), ("It is long.", "The town had had walls."),
     ("It is long.", "People of Pago Pago carved it."), ("It is long.", "Nobody knows what it is made of."),
-    ("It is long.", "Either side holds 12 columns.")]
+    ("It is long.", "Either side holds 12 columns."), ("It is long.", "It weighs either 2.5 or 3 tons.")]
 
 
 @pytest.mark.parametrize("before, after", SOUND)
@@ -331,6 +331,22 @@ def test_an_off_sheet_name_still_blocks_whatever_the_edits_english(loop):
     with pytest.raises(se.ScriptUnavailableError):
         engine.generate_script(TOPIC)
     assert calls["writer"] == 3
+
+
+def test_a_new_process_that_revises_another_sentence_keeps_the_cards_note(loop, curated_payload):
+    import json
+    e, _calls = loop([BEFORE], AFTER, {BEFORE: [LONG]})
+    saved = json.loads(json.dumps(e.generate_script(TOPIC, max_attempts=1)))
+    assert _named_on_the_card(saved)
+    se._length_history["key"] = None   # a new process
+    e2, _calls = loop([], None, {})
+    for name in ("_damage_kept", "_damage_spent"):
+        e2.__dict__.pop(name, None)
+    other = AFTER.replace("It still stands today.", "It stands there today.")
+    assert other != AFTER
+    e2._revise_surgically = lambda *a: _pkg(curated_payload, other)
+    out = e2.generate_script(TOPIC, revision_notes="x", previous=saved)
+    assert out["narration_script"] == other and _named_on_the_card(out)
 
 
 def test_the_card_names_it_only_while_the_narration_says_it():

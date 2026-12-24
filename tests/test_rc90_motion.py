@@ -428,10 +428,9 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
         return got
     monkeypatch.setattr(graphics, "opening_name", spy)
     w, h = SIZES[size]
-    if size == "16x9":                      # the wider view holds a neighbour's name throughout, so none would ride
-        from src import geo
-        some = [c for c in geo.countries() if c["display"] in ("Turkey", "Iran")]
-        monkeypatch.setattr(geo, "countries", lambda: some)
+    from src import geo                     # a neighbour held in view throughout would leave no name to ride
+    some = [c for c in geo.countries() if c["display"] in ("Turkey", "Iran")]
+    monkeypatch.setattr(geo, "countries", lambda: some)
     shot = _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, (w, h)), tmp_path, 90)
     faults = []
     # no name shown on the way that another copy shows at rest

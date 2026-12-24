@@ -22,7 +22,7 @@ colours (`TextPlate.stepped`).
 | 16:9 number cards: longest tick / frames it stands still while settling | 1.66-5.71 px / 3-12 | 0.12-1.95 px / 0-1 (note 1) |
 | 9:16 number cards: figure's height ticks | 0.88-1.85 px | 0.09-0.17 px |
 | Digits against each other, range over its unit | up to 1 px; the last digit crossed the unit | one transform for figure, dash and unit |
-| Map: the home's name while it fades in | up to 70 px off its land, then a jump | within 0.1 px of its map point |
+| Map: the home's name while it fades in | not drawn, or up to 70 px off its land, then a jump | within 0.1 px of its map point |
 | Map: a neighbour's name carried by the zoom, frame to frame | up to 1.23 px | within 0.1 px |
 | Map: a neighbour named twice (faded out, came back elsewhere) | yes | once, at rest |
 | Map: last target ring | cut at 92-94 % opacity | always finishes |

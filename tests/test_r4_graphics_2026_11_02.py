@@ -281,10 +281,15 @@ def test_no_drawn_frame_shows_a_figure_other_than_the_final_one(tmp_path, monkey
         drawn.append(text)
         return real(d, xy, text, font, fill, anchor)
     monkeypatch.setattr(graphics, "_text", spy)
+    moved: list[str] = []
+    move = graphics.TextPlate.draw_moved
+    monkeypatch.setattr(graphics.TextPlate, "draw_moved",
+                        lambda self, *a, **k: (moved.append(self.text), move(self, *a, **k))[1])
     _render(monkeypatch, lambda: graphics.render_stat_cards(CARDS, tmp_path / "n.mp4"))
-    digits = {t for t in drawn if t.isdigit() or t in ",."}
-    assert digits <= set("1,200,000") | set("94104")
-    assert "8" not in digits and "6" not in digits and "3" not in digits and "7" not in digits
+    # rc90: a moving figure is its resting plates moved; no glyph is drawn for a frame of its own
+    digits = {t for t in moved if t.isdigit() or t in ",."}
+    assert digits and digits <= set("1,200,000") | set("94104")
+    assert not drawn
 
 
 def test_range_dash_is_a_rule_wider_than_the_hyphen() -> None:
@@ -397,7 +402,8 @@ def test_section_carves_rooms_only_at_level_floors(monkeypatch) -> None:
     assert len(groups) == len(SECTION["levels"])      # no landing vault at a switchback
 
 
-def test_section_end_hold_drifts(tmp_path, monkeypatch) -> None:
+def test_section_end_hold_breathes(tmp_path, monkeypatch) -> None:
+    """Its lantern does (rc90: the words and the drawing stand still)."""
     st = _render(monkeypatch, lambda: graphics.render_cross_section(SECTION, tmp_path / "x.mp4", 1920, 1080))
     assert st["frames"][-1].tobytes() != st["frames"][-3].tobytes()
 

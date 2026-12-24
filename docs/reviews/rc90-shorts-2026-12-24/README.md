@@ -132,9 +132,14 @@ is never taken for a lost one (`test_t2_*`); an answer that is not the documente
 with its receipt finished (`test_t3_*`, a fault rc89 had too: the one change to the switched-off path, for such answers
 only); and Upload-Post is asked about a lost upload every 10 minutes at most (`test_t4_*`).
 
+The final check, a fault production had too: Post Short now, typed as a command, put a Short up before its Reel. It is
+refused until the Reel has posted, with when that is; a Reel that failed, or whose booking you cancelled because you
+posted it by hand, leaves its Short to you, and a Reel posted later never adds a second one (`test_u1_*`). "Not there"
+says when it was not noted (`test_u2_*`), and the Check screen says when the Short goes up (`test_u4_*`).
+
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 231 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 252 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;

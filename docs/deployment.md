@@ -143,6 +143,9 @@ production voices with ElevenLabs itself. Rules:
   - **Before switching it off**, check in YouTube Studio that the copies still waiting are private. With the switch off,
     nothing is uploaded for an episode whose waiting copy does not read as private; if YouTube does not show it, 🔎 Check
     YouTube Short asks you first. A spare copy you deleted does not matter.
+  - Known limits. A spare copy you made public by hand, while YouTube does not show it and the switch is off, is not
+    noticed, and the Short goes up a second time.
+  - An unusable Upload-Post address in the settings reads as a Short of unknown outcome, though nothing was sent.
   - `scripts/release_gate.py` counts a Short being uploaded or made public as busy (at most 6 hours), so an install,
     and the automatic rollback of one that fails, does not start in the middle of it.
 

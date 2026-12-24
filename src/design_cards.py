@@ -37,7 +37,7 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from . import brand
+from . import brand, raster
 from . import photo_fitness as _photo_fitness
 from .brand import PLACE_TARGET, RGB, TEXT_CONTRAST
 from . import brand_system
@@ -55,8 +55,6 @@ from .cover_design import (
     grid_proof,
 )
 from .graphics import (
-    FIGURE_SETTLE,
-    FIGURE_SETTLE_FROM,
     NONTEXT_BAND,
     NONTEXT_MIN,
     GroundDrift,
@@ -70,20 +68,22 @@ from .graphics import (
     figure_text,
     graded_frame,
     mark_mask,
+    move_plate,
     nontext_contrast,
     record_contrast,
     record_nontext,
+    settle_from,
     spine_colour,
     timeline_backdrop,
 )
 from .heading import valid as heading_valid
+from .moving_text import Move
 from .multi_format import typeset
 from .photo_hygiene import remap_focus, without_caption_strip
 from .refusal import LayoutError
 from .safe_zones import graphics_box, text_box
 from .still_layout import Layout
 from .typography import (
-    font_tag,
     _FIGURE,
     _lin,
     _unit,
@@ -2103,7 +2103,7 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
         _kicker(card, "kicker", "CHAPTER", tall_left, R, brand.GOLD, brand.GOLD, (0.10, 0.30), (0.15, _reveal()))
         n_start, num_x = 0.25, tall_left
         card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
-                  rise=False, settle=(n_start, FIGURE_SETTLE), type_role='figure')
+                  rise=False, settle=(n_start, _reveal()), type_role='figure')
         baselines = [first + o for o in off]
         for k, (ln, b) in enumerate(zip(lines, baselines)):
             card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, tall_left, b, ("ease", t0 + dt * k, _reveal(), TITLE_ALPHA),
@@ -2126,7 +2126,7 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
         num_x = edge - _width(num, f_num) - _total_width(total_t, True,
                                                          get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True], role='figure'))
         card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
-                  rise=False, settle=(n_start, FIGURE_SETTLE), type_role='figure')
+                  rise=False, settle=(n_start, _reveal()), type_role='figure')
         div = (div_x, Bn - 310, div_x + 2, Bn)
         fill = _divider_fill(card, div)
         card.rect("divider", div, fill, ("ease", 0.55, 0.45), "y", role="divider")
@@ -4067,7 +4067,7 @@ def plan_quote_card(spec: QuoteCard, sheet: dict, width: int = 1080, height: int
     mark_base = geo.y(M) - ink[1]
     mark_x = geo.x(x_mark)
     card.text("quote_mark", "“", brand.TEXT_FONT, 600, mark_px, brand.GOLD, (mark_x - geo._ox) / geo.k,
-              (mark_base - geo._oy) / geo.k, ("ease", 0.20, _reveal()), "mark", rise=False, settle=(0.20, FIGURE_SETTLE),
+              (mark_base - geo._oy) / geo.k, ("ease", 0.20, _reveal()), "mark", rise=False, settle=(0.20, _reveal()),
               record=False, target=NONTEXT_MIN, pivot_top=True, kind="mark", type_role='display_m')
     qp = card.items[-1]["parts"][0]
     card.marks.append(("quote_mark", _plate_mask(qp, rest.size)))
@@ -4999,15 +4999,13 @@ def alpha_at(plan: CardPlan, name: str, t: float) -> float:
     return _alpha(plan.meta["_motion"][name], t)
 
 
-def _paint(im: Image.Image, xy, text: str, font, fill: RGB, a: float) -> Image.Image:
-    bb = ImageDraw.Draw(im).textbbox(xy, text, font=font, anchor="ls")
-    x0, y0, x1, y1 = int(bb[0]) - 2, int(bb[1]) - 2, int(bb[2]) + 3, int(bb[3]) + 3
-    if x1 <= x0 or y1 <= y0:
-        return im
-    mask = Image.new("L", (x1 - x0, y1 - y0), 0)
-    ImageDraw.Draw(mask).text((xy[0] - x0, xy[1] - y0), text, font=font, fill=int(255 * a), anchor="ls")
-    im.paste(fill, (x0, y0, x1, y1), mask)
-    return im
+def _bar(im: Image.Image, fill: RGB, box: Sequence[float]) -> None:
+    """A flat bar [x0, x1) x [y0, y1) on `im`; an edge between two pixels (a bar being drawn out) covers its share."""
+    x0, y0, x1, y1 = box
+    if all(float(v).is_integer() for v in box):
+        im.paste(tuple(fill), (int(x0), int(y0), int(x1), int(y1)))
+    elif x1 - x0 > 0.01 and y1 - y0 > 0.01:
+        raster.Draw(im).rectangle([x0, y0, x1 - 1, y1 - 1], fill=tuple(fill))
 
 
 def frame_at(plan: CardPlan, i: int, *, freeze_drift: bool = False) -> Image.Image:
@@ -5025,12 +5023,12 @@ def frame_at(plan: CardPlan, i: int, *, freeze_drift: bool = False) -> Image.Ima
             if p <= 0:
                 continue
             x0, y0, x1, y1 = it["box"]
-            if it["wipe"] == "x":
-                x1 = x0 + _rhu((x1 - x0) * p)
-            elif it["wipe"] == "y":
-                y1 = y0 + _rhu((y1 - y0) * p)
+            if it["wipe"] == "x" and p < 1:
+                x1 = x0 + (x1 - x0) * p
+            elif it["wipe"] == "y" and p < 1:
+                y1 = y0 + (y1 - y0) * p
             if x1 > x0 and y1 > y0:
-                im.paste(it["fill"], (x0, y0, x1, y1))
+                _bar(im, it["fill"], (x0, y0, x1, y1))
         elif it["type"] == "strike":
             c, kl = it["casing"], it.get("keyline", 0)
             fill = it.get("fill", brand.GOLD)
@@ -5041,42 +5039,28 @@ def frame_at(plan: CardPlan, i: int, *, freeze_drift: bool = False) -> Image.Ima
                 p = _alpha(motion[nm], t)
                 if p <= 0:
                     continue
-                xe = x0 + _rhu((x1 - x0) * p)
+                xe = x0 + (x1 - x0) * p if p < 1 else x1
                 for a, b in _dashes(x0, xe, it.get("dash"), x1):
                     if c:
-                        im.paste(brand.INK, (a - c, top - c, b + c, bot + c))
+                        _bar(im, brand.INK, (a - c, top - c, b + c, bot + c))
                     if kl:
-                        im.paste(brand.INK, (a, top - kl, b, top))
-                        im.paste(brand.INK, (a, bot, b, bot + kl))
-                    im.paste(fill, (a, top, b, bot))
+                        _bar(im, brand.INK, (a, top - kl, b, top))
+                        _bar(im, brand.INK, (a, bot, b, bot + kl))
+                    _bar(im, fill, (a, top, b, bot))
         else:
             a = _alpha(motion[it["name"]], t)
             if a <= 0:
                 continue
-            if it["settle"]:
-                s0, sd = it["settle"]
-                sc = FIGURE_SETTLE_FROM + (1 - FIGURE_SETTLE_FROM) * _ease((t - s0) / sd)
-                if sc > 1.0005:
-                    pl = it["parts"][0]
-                    im = pl.draw_halo(im, a)
-                    f = get_font(it["face"], max(8, _rhu(pl.font.size * sc)), weight=it["weight"], role=font_tag(pl.font))
-                    px, py = it["pivot"]
-                    if py != pl.xy[1]:      # pivot on the ink top: scale the baseline about it
-                        xy = (px + (pl.xy[0] - px) * sc, py + (pl.xy[1] - py) * sc)
-                    else:
-                        xy = (px + (pl.xy[0] - px) * sc, pl.xy[1])
-                    im = _paint(im, xy, pl.text, f, pl.fill, a)
-                    continue
             m = motion[it["name"]]
             rp = _ease((t - m[1]) / m[2]) if (m[0] == "ease" and len(m) > 3) else a     # the rise keeps its motion
-            dy = _rhu(RISE * (1 - rp) * k) if it["rise"] else 0
+            dy = RISE * (1 - rp) * k if it["rise"] else 0.0
+            # a figure's settle and fade are one curve on its resting pixels (rc90: a font size a frame made it tick)
+            size = settle_from() + (1 - settle_from()) * a if it["settle"] else 1.0
+            move = Move(dy=dy, scale=size, pivot=it["pivot"])
             back = _ease((t - it["back"][0]) / it["back"][1]) if it.get("back") else 0.0
-            if back < 0.999:
-                for pl in it["parts"]:
-                    im = draw_plate(im, pl, a * (1 - back), dy)
-            if back > 0.001:
-                for tw in it["twins"]:
-                    im = draw_plate(im, tw, a * back, dy)
+            for j, pl in enumerate(it["parts"]):
+                pl = pl.stepped(it["twins"][j], back) if back > 0 else pl
+                im = move_plate(im, pl, a, move)
     return im
 
 

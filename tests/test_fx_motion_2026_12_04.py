@@ -259,14 +259,14 @@ def test_retime_for_beats_draws_the_graphic_again_at_its_speed(tmp_path, records
     calls = []
 
     def fake_make_all(payload, topic, work_dir, retime=None, **kw):
-        calls.append(retime)
+        calls.append((retime, kw.get("shown")))
         out = Path(work_dir) / "retimed" / "graphic_map.x9.mp4"
         return [out]
     monkeypatch.setattr(graphics, "make_all", fake_make_all)
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     got, rows = graphics.retime_for_beats(scenes, [4.0, 4.5, 4.0], 12.5, {}, {}, tmp_path)
     speed = gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"]
-    assert calls == [{"map": (speed, records["map"]["settle_s"])}]
+    assert calls == [({"map": (speed, records["map"]["settle_s"])}, {"map": pytest.approx(4.5, abs=0.02)})]
     assert got[1].name == "graphic_map.x9.mp4" and got[0] == scenes[0] and rows[0]["speed"] == speed
 
 

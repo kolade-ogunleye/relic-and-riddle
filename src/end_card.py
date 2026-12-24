@@ -32,7 +32,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from . import brand
+from . import brand, raster
 from .brand_system import colour_of, ease_out, tok
 from .camera_motion import kenburns
 from .safe_zones import REEL
@@ -718,10 +718,14 @@ def _mark(d: ImageDraw.ImageDraw, lay: dict[str, Any], a: float, r_draw: float) 
         y = lay["rule_y"]
         thick = int(tok("masthead.rule_thick"))   # freeze cycle 6 (M4): the rule's token, read now
         if lay["landscape"]:
-            d.line([(x0, y), (x0 + (x1 - x0) * r_draw, y)], fill=(*brand.GOLD, 235), width=thick)
+            a_, b_ = x0, x0 + (x1 - x0) * r_draw
         else:
             mid, half = (x0 + x1) / 2, (x1 - x0) / 2 * r_draw
-            d.line([(mid - half, y), (mid + half, y)], fill=(*brand.GOLD, 235), width=thick)
+            a_, b_ = mid - half, mid + half
+        # rc90: drawn out at its exact length, a pixel's share at a time (it ticked as it slowed); PIL's line at rest
+        pen: Any = d if r_draw >= 1 else raster.Draw(d._image)
+        if b_ - a_ > 0.01:
+            pen.line([(a_, y), (b_, y)], fill=(*brand.GOLD, 235), width=thick)
 
 
 def landscape_zoom_at(t: float) -> float:
@@ -828,9 +832,9 @@ def mean_lstar(im: Image.Image) -> float:
     return float(lstar.mean())
 
 
-def kicker_rise(a: float) -> int:
+def kicker_rise(a: float) -> float:
     """px the end screen's kicker still sits below its rest at entry progress `a` (0-1): motion.rise_s, read now."""
-    return round(tok("motion.rise_s") * (1 - a))
+    return float(tok("motion.rise_s")) * (1 - a)
 
 
 def _column_kicker_step(kfont) -> int:
@@ -1143,21 +1147,19 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
         for k, plate in enumerate(word_plates):   # the share line rises word by word
             wa = ease((t - SHARE_AT - stagger * k) / word_in)
             if wa > 0:
-                frame = plate.draw(frame, wa, round(share_rise * (1 - wa)))
+                frame = plate.draw(frame, wa, share_rise * (1 - wa))
         if follow_plate is not None:
             fa = ease((t - (motion("BELL_AT") - follow_in)) / follow_in)   # the follow line lands with the bell
             if fa > 0:
-                frame = follow_plate.draw(frame, fa, round(follow_rise * (1 - fa)))
+                frame = follow_plate.draw(frame, fa, follow_rise * (1 - fa))
         if kicker_plate is not None:   # it leads the line: in with the gold rule, before the line's first word
             ka = ease((t - RULE_AT) / mast_in)
             if ka > 0:
                 rise = kicker_rise(ka)
                 frame = kicker_plate.draw(frame, ka, rise)
                 x0r, y0r, x1r, y1r = extras["kicker"]["rule"]
-                rl = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-                ImageDraw.Draw(rl).rectangle([x0r, y0r + rise, x1r, y1r + rise],
-                                             fill=(*kicker_plate.fill, int(255 * ka)))
-                frame = Image.alpha_composite(frame.convert("RGBA"), rl).convert("RGB")
+                raster.Draw(frame, "RGBA").rectangle([x0r, y0r + rise, x1r, y1r + rise],
+                                                     fill=(*kicker_plate.fill, int(255 * ka)))
         if credits_plate is not None:
             ca = ease((t - done - 0.3) / 0.5)
             if ca > 0:
@@ -1408,11 +1410,11 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
         if plates:
             la = ease(t / t_in) * (1 - ease_io((t - t_out) / (0.4 * cf)))
             for p in plates:
-                frame = p.draw(frame, la, round(LOOP_LINE_RISE * (1 - ease(t / t_in))))
+                frame = p.draw(frame, la, LOOP_LINE_RISE * (1 - ease(t / t_in)))
         if follow_plate is not None:
             fa = follow_alpha(i, total)
             rise = ease(i / LOOP_FOLLOW_FRAMES[0])
-            frame = follow_plate.draw(frame, fa, round(follow_rise * (1 - rise)))
+            frame = follow_plate.draw(frame, fa, follow_rise * (1 - rise))
             if fa >= 1.0:   # measured where it is fully up, on the frame as drawn
                 follow_contrasts.append(follow_plate.measure(frame))
         if stats is not None:

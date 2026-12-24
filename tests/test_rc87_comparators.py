@@ -324,9 +324,9 @@ def _liberty_drawn(monkeypatch, tmp_path, value, dimension, size, carousel=False
     seen = {}
     real = graphics._paste_photo
 
-    def paste(d, photo, cx, base_y, h, colour):
+    def paste(d, photo, cx, base_y, h, colour, *moving):
         seen["h"] = h
-        return real(d, photo, cx, base_y, h, colour)
+        return real(d, photo, cx, base_y, h, colour, *moving)
 
     def encode(frames, path, n, width=1080, height=1920):
         for _frame in frames:

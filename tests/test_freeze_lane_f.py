@@ -307,17 +307,28 @@ def test_lane_f_callout_low_contrast_is_the_refusal_type():
 
 @pytest.mark.parametrize("ox,dx", [(1151, 3.5), (1150, 3.5), (871, -2.5), (40, 0.49), (41, 0.51)])
 def test_lane_f_callout_text_registers_with_its_measure(ox, dx):
-    """Stress LOW_CONTRAST (real Richat labels, planned 16.60, delivered 3.74-4.10): the label text is drawn on
-    whole pixels at exactly the place its record measures the plate (_placed at a.ox + round(dx)), never a
-    bilinear sub-pixel shift, and never one pixel off where round(ox + dx) and ox + round(dx) part (an odd ox)."""
+    """Stress LOW_CONTRAST (real Richat labels, planned 16.60, delivered 3.74-4.10): a bilinear sub-pixel shift greyed
+    the words' cores. rc90: they ride with their plate at its exact place, and the plate the record measures (_placed)
+    is moved by the same amount, so drawn and measured pixels register exactly, at full strength; on the label's resting
+    shift they stand on whole pixels."""
     from types import SimpleNamespace
-    from src import callouts
-    a = SimpleNamespace(ox=ox, oy=ox + 7)
-    tx, ty = callouts._text_at(a, dx, dx)
-    assert isinstance(tx, int) and isinstance(ty, int)
-    q = SimpleNamespace(empty=False, origin=(0, 0), box=(0, 0, 1, 1), xy=(0, 0))
-    placed = callouts._placed(q, a.ox + round(dx), a.oy + round(dx))
-    assert (tx, ty) == placed.origin
+
+    from PIL import Image
+
+    from src import brand, callouts
+    from src.moving_text import Mask, Move, lay
+    from src.typography import get_font, plan_text
+    ground = Image.new("RGB", (1500, 1200), brand.INK)
+    q = plan_text(ground, (20, 40), "Volcanic rim", get_font(brand.TEXT_FONT, 36, weight=600, role="label"), brand.BONE)
+    a = SimpleNamespace(ox=ox, oy=ox + 7 if ox < 1000 else ox - 60)
+    tx, ty = callouts._text_at(a, dx, dx, rest=(1.3, 1.3))
+    drawn = ground.copy()
+    lay(drawn, brand.BONE, *Mask(q.glyphs, q.origin).at(Move(tx, ty)))
+    placed = callouts._placed(q, tx, ty)
+    got, planned = placed.measure(drawn), q.measure(q.draw(ground))
+    assert got is not None and planned is not None and got >= 0.97 * planned, (got, planned)
+    tx, ty = callouts._text_at(a, 1.3, -2.6, rest=(1.3, -2.6))
+    assert (tx, ty) == (a.ox + 1, a.oy - 3)
 
 
 # ------------------------------------------------------------------------------------------------ cycle 3, rulings

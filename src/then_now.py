@@ -1112,10 +1112,11 @@ def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | N
 KEYLINE_W, KEYLINE_ALPHA = 2, 170   # the INK keyline either side of the bone divider (freeze panel 2026-11-04)
 
 
-def draw_divider(im: Image.Image, pos: float) -> Image.Image:
+def draw_divider(im: Image.Image, pos: float, moving: bool = False) -> Image.Image:
     """The divider at `pos`, drawn into `im`: bone over the DIVIDER_W px centred on round(pos) (p - 2 .. p + 2),
     and an INK keyline KEYLINE_W px wide at KEYLINE_ALPHA on each side (p - 4 .. p - 3 and p + 3 .. p + 4), the
-    same on both sides. Nothing at either edge (the divider is off-frame there)."""
+    same on both sides. Nothing at either edge (the divider is off-frame there). `moving` (rc90): at `pos` itself, its
+    edges covering their share of a pixel (rounded, the last of the wipe went a pixel at a time)."""
     width, height = im.size
     axis = 0 if width > height else 1
     edge = (width, height)[axis]
@@ -1124,9 +1125,12 @@ def draw_divider(im: Image.Image, pos: float) -> Image.Image:
         return im
     half = DIVIDER_W // 2
 
-    def band(lo: int, hi: int) -> list:      # inclusive pixel columns (16:9) or rows (9:16)
+    def band(lo: float, hi: float) -> list:      # inclusive pixel columns (16:9) or rows (9:16)
         return [lo, 0, hi, height - 1] if axis == 0 else [0, lo, width - 1, hi]
-    d = ImageDraw.Draw(im, "RGBA")
+    d: Any = ImageDraw.Draw(im, "RGBA")
+    if moving:
+        from . import raster
+        d, p = raster.Draw(im, "RGBA"), pos      # type: ignore[assignment]
     for lo, hi in ((p - half - KEYLINE_W, p - half - 1), (p + half + 1, p + half + KEYLINE_W)):
         d.rectangle(band(lo, hi), fill=rgba(brand.INK, KEYLINE_ALPHA))
     d.rectangle(band(p - half, p + half), fill=rgba(brand.BONE))
@@ -1557,7 +1561,7 @@ def render(old: Path, old_year: int, new: Path, new_year: int, out: Path, width:
                 im = b
                 if p > 0:
                     im.paste(a.crop((0, 0, p, ch) if geo["axis"] == "columns" else (0, 0, cw, p)), (0, 0))
-                im = draw_divider(im, pos)
+                im = draw_divider(im, pos, moving=pos != positions[-1])
             im = insert_band(im, geo)
             for w in years:
                 g = sched[w][i]

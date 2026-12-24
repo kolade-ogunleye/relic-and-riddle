@@ -703,7 +703,6 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "design_cards:_numeral_tall": "F",
     "design_cards:_source_label_font": "F",
     "design_cards:_source_width": "F",
-    "design_cards:frame_at": "F",
     "design_cards:hook_masthead_record": "F",
     "design_cards:plan_chapter_card": "F",
     "design_cards:plan_hook_frame": "F",
@@ -732,7 +731,6 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_timeline_tall.year_sizes": "A",
     "graphics:_render_timeline_wide": "A",
     "graphics:_render_timeline_wide.layout_blocks": "A",
-    "graphics:_stat_clip.frames": "A",
     "graphics:_stat_layout": "A",
     "graphics:circa_font": "A",
     "graphics:close_neighbours": "A",
@@ -822,10 +820,8 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "cover_design:_paint": "B",
     "design_cards:_Card._plan": "F",
     "design_cards:_ink": "F",
-    "design_cards:_paint": "F",
     "end_card:frames": "E",
     "end_card:loop_bridge": "E",
-    "graphics:_JoinedPlate.draw": "A",
     "graphics:_dash_rule": "A",
     "graphics:_italic_mask": "A",
     "graphics:_place_name": "A",
@@ -835,8 +831,6 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     # FX-MOTION round 4 (the Reel's compact scale): the landmark's legend row, sized by its caller at the drawing's
     # stated-quantity size (SCALE_RULER_PX, 28 on 9:16, the size of every other figure on the drawing), drawn here
     "graphics:slide_legend": "A",
-    "graphics:_render_cross_section.compose": "A",
-    "graphics:_render_scale_vertical.compose": "A",
     # r5 review H1: the bar's name, sized by its caller (the drawing's name size), planned per line clear of the ticks
     "graphics:_render_scale_vertical.plan_name_line": "A",
     "graphics:_render_timeline_tall": "A",

@@ -318,7 +318,6 @@ def test_r6_2_a_short_upload_post_called_failed_is_its_word_on_posting(db, tmp_p
     Upload-Post says it failed, which is not YouTube refusing it (operator ruling 2026-12-19); 🔎 Check YouTube Short
     first."""
     from src import config as cfg
-    from src.posting_view import SHORT_SAID_FAILED
     monkeypatch.setattr(cfg, "YOUTUBE_SHORTS", True)
     run_id, reel, slot = _booked(db, tmp_path)
     db.update_run(run_id, "published")
@@ -327,7 +326,8 @@ def test_r6_2_a_short_upload_post_called_failed_is_its_word_on_posting(db, tmp_p
     db.record_publication(topic, run_id, "upload-post", "published", {"post_urls": {"facebook": "f", "instagram": "i"}})
     db.record_publication(topic, run_id, "youtube-shorts", "failed", {"error": "rejected"})
     text, buttons = control.posting_episode(db, run_id)
-    assert SHORT_SAID_FAILED in text and "not posted" not in text, text
+    assert "YouTube Short: Upload-Post says it failed: rejected; look in YouTube Studio" in text, text
+    assert "not posted" not in text, text
     assert any(b["callback_data"].startswith("shfind:") for row in buttons for b in row)
 
 

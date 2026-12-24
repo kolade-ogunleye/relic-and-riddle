@@ -233,6 +233,41 @@ def _is_auto_hedge(fact: dict[str, Any]) -> bool:
     return bool(hedge) and hedge == " ".join(_auto_form(fact.get("statement", ""), fact.get("kind", "")).split()).lower()
 
 
+class ResearchHeld(RuntimeError):
+    """A topic's facts must be researched, and Wikimedia, where the free engine researches them, asked us to slow down
+    (rc89): nothing is wrong with the topic, so it stays in the queue (main.run_cycle). `until`: when the hold ends."""
+
+    def __init__(self, until: datetime):
+        from .local_time import until_words
+        self.until = until
+        super().__init__("its facts must be researched on Wikipedia, which asked us to slow down (HTTP 429) until "
+                         f"{until_words(until)}")
+
+
+def research_hold() -> datetime | None:
+    """When the shared Wikimedia hold ends (asset_pipeline.rate_limit_hold), while one runs that research would meet:
+    the free engine's research is Wikipedia first; any other engine's is not. Else None."""
+    if not free_llm.enabled():
+        return None
+    from .asset_pipeline import rate_limit_hold
+    return rate_limit_hold()
+
+
+def needs_research(topic: dict[str, Any], deep: bool = False) -> bool:
+    """Whether ensure would research this topic: no saved sheet it can use as it stands. Read only for choosing a
+    topic; an unreadable sheet needs research. `deep`: the documentary's sheet."""
+    from .script_library import reuses
+    if not reuses("facts"):
+        return True
+    try:
+        saved = load(topic["id"], deep=True) if deep else load(topic["id"])
+        return not (saved and len(saved.get("facts", [])) >= MIN_VERIFIED_FACTS
+                    and topic_subject.trimmed(saved, topic, MIN_VERIFIED_FACTS) is not None)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        log.warning("Fact sheet %s could not be read (%s).", topic.get("id"), e)
+        return True
+
+
 def _unesco_evidence(topic: Dict[str, Any]):
     """(quotes, source) from the official UNESCO record of the site the topic is about, or ([], None)."""
     from .unesco import UNESCOEngine
@@ -627,8 +662,9 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
     built subject first (always, for a run started afresh from its research: --fresh-from facts). A sheet built under
     older evidence rules is never loaded (load), so it is built again too, by "fresh script" and Regenerate as by any
     run. A new sheet still not about its subject stops the run (build: OffSubjectSheetError): one rebuild, never a
-    loop. `report` tells the run's progress card that the research is being done again. `deep`: the documentary's
-    deep sheet (doc-S2), kept and rebuilt the same way in its own file."""
+    loop. Research a Wikimedia hold keeps from being made raises ResearchHeld. `report` tells the run's progress card
+    that the research is being done again. `deep`: the documentary's deep sheet (doc-S2), kept and
+    rebuilt the same way in its own file."""
     from .script_library import reuses
     # the Reel's calls are made as they always were (deep=False is never passed on)
     cached = (load(topic["id"], deep=True) if deep else load(topic["id"])) if reuses("facts") else None
@@ -641,7 +677,15 @@ def ensure(topic: dict[str, Any], report: Callable[[str], None] | None = None, d
                     topic["id"], topic_subject.off_subject(cached, topic, MIN_VERIFIED_FACTS))
         if report:
             report("Researching the facts again, subject first (the saved sheet is about something else)")
-    return build(topic, deep=True) if deep else build(topic)
+    from .commons import RateLimited
+    if held := research_hold():
+        raise ResearchHeld(held)
+    try:
+        return build(topic, deep=True) if deep else build(topic)
+    except RateLimited as e:   # the 429 this research met itself
+        if held := research_hold():
+            raise ResearchHeld(held) from e
+        raise
 
 
 def on_subject(sheet: dict[str, Any], topic: dict[str, Any]) -> dict[str, Any] | None:

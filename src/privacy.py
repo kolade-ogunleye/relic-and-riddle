@@ -400,6 +400,12 @@ def _get_refinder(w: int, h: int) -> cv2.FaceDetectorYN | None:
         return None
 
 
+def _finite(faces: np.ndarray | None) -> list[np.ndarray]:
+    """The detector's rows whose box and score are numbers. On a flat or very small picture YuNet can answer a box of
+    infinite size (rc89, CI: int() of it raised and would have ended a render); such a row names no place to blur."""
+    return [f for f in (faces if faces is not None else ()) if np.isfinite([*f[:4], f[-1]]).all()]
+
+
 def _refind(img: np.ndarray) -> list[tuple[tuple[float, float, float, float], float]] | None:
     """Every box (x, y, w, h) and score the low-floor YuNet finds in `img`; None when it cannot run."""
     with _DETECTOR_LOCK:
@@ -412,7 +418,7 @@ def _refind(img: np.ndarray) -> list[tuple[tuple[float, float, float, float], fl
             log.warning("Face detection error on a further look (%s).", e)
             return None
     return [((float(f[0]), float(f[1]), float(f[2]), float(f[3])), float(f[-1]))
-            for f in (faces if faces is not None else ())]
+            for f in _finite(faces)]
 
 
 def _found_again(img: np.ndarray, box: tuple[int, int, int, int]) -> float | None:
@@ -865,7 +871,7 @@ def detect_human_faces(
                 for view, boxes in ((img, yunet_candidates), (bright, bright_candidates))[:1 if bright is img else 2]:
                     _, faces = yunet.detect(view)
                     yunet_ran = True
-                    for f in faces if faces is not None else ():
+                    for f in _finite(faces):
                         x, y, w, h = map(int, f[:4])
                         if w >= 8 and h >= 8:
                             box = (max(0, x), max(0, y), min(W - max(0, x), w), min(H - max(0, y), h))

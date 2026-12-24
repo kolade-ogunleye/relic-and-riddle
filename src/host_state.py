@@ -290,6 +290,48 @@ def shipped_changed() -> list[str]:
     return changed
 
 
+SHIPPED_SAID = "shipped-changes-said"   # setting: the notice's item, what it named, and what you dismissed
+
+
+def shipped_digests(names: list[str]) -> dict[str, str]:
+    """{file: the digest of the release's version of it} (line endings aside; "" for one it no longer ships)."""
+    return {rel: _lf_sha256(_base() / rel) or "" for rel in names}
+
+
+def not_dismissed(db, names: list[str]) -> list[str]:
+    """Of the files a notice would name, those you have not dismissed at the version the release ships now (rc89: a
+    dismissed notice came back with every run, for the same two files). The record goes by file and shipped digest,
+    so a new file, or a new version of a dismissed one, is said again; a file that leaves the set and returns
+    unchanged is not. A dismissal you undid counts no more."""
+    from . import notifications
+    try:
+        record = json.loads(db.get_setting(SHIPPED_SAID) or "{}")
+    except ValueError:
+        record = {}
+    named, dismissed = dict(record.get("named") or {}), dict(record.get("dismissed") or {})
+    item = notifications.get(db, record["item"]) if record.get("item") else None
+    before = dict(dismissed)
+    if item and item["state"] == notifications.DISMISSED:
+        dismissed.update(named)
+    elif item and item["state"] == notifications.OPEN:   # still open, or put back in the panel (Undo, Restore)
+        dismissed = {rel: sha for rel, sha in dismissed.items() if named.get(rel) != sha}
+    if dismissed != before:   # kept here: the item's own row leaves the database after notifications.RETAIN_DAYS
+        db.set_setting(SHIPPED_SAID, json.dumps(dict(record, dismissed=dismissed)))
+    now = shipped_digests(names)
+    return [rel for rel in names if dismissed.get(rel) != now[rel]]
+
+
+def record_said(db, names: list[str], item: int) -> None:
+    """What the open notice (its item's id) names, at the versions the release ships now: what a Dismiss of it
+    dismisses (not_dismissed)."""
+    try:
+        record = json.loads(db.get_setting(SHIPPED_SAID) or "{}")
+    except ValueError:
+        record = {}
+    db.set_setting(SHIPPED_SAID, json.dumps({"item": item, "named": shipped_digests(names),
+                                             "dismissed": record.get("dismissed") or {}}))
+
+
 MUSIC_LIBRARY = "data/music/library.json"
 _REVIEW_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 

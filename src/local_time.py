@@ -78,6 +78,12 @@ def show_labelled(value=None, fmt: str = "%H:%M") -> str:
     return f"{moment.strftime(fmt)} {label(moment)}"
 
 
+def until_words(ends, now=None) -> str:
+    """When a wait ends, as the operator reads it: "15:00 ABT" today, with its day when it ends on another one
+    ("Thu 24 Dec 09:10 ABT"), in their zone."""
+    return show_labelled(ends, "%H:%M" if local(ends).date() == local(now).date() else "%a %d %b %H:%M")
+
+
 def zone_report(now: datetime | None = None) -> str:
     """One start-up line naming the effective zone (not secret), its label and whether its UTC offset changes in the
     next 12 months (summer time), so an install can be checked against the zone it should run in."""

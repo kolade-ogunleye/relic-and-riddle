@@ -110,6 +110,20 @@ class RateLimited(requests.HTTPError):
 # rc88: after a 429 that was not waited out, a host is asked nothing more for at least this long (or its Retry-After):
 # the Wikimedia rule is to stop on a 429, never to go round it with the next file of the same search.
 RATE_LIMIT_HOLD = 600
+# rc89: and for at most this long. Wikimedia asks clients to honour Retry-After and names no maximum, so any wait it can
+# mean is kept whole; only a faulty header is cut, which would otherwise stop photo searches for days, across restarts.
+RATE_LIMIT_HOLD_MAX = 86400   # 24 h
+
+
+def hold_seconds(retry_after, host: str) -> int:
+    """How long a host that answered 429 is asked nothing: its Retry-After (a number of seconds; anything else is no
+    wait it named), never under RATE_LIMIT_HOLD nor over RATE_LIMIT_HOLD_MAX. A longer one is logged."""
+    text = str(retry_after or "").strip()
+    asked = int(text[:12]) if text.isascii() and text.isdigit() else 0   # 12 digits: past any real wait
+    if asked > RATE_LIMIT_HOLD_MAX:
+        log.warning("%s asked for a wait of %s s (Retry-After); it is held for %d s, the longest hold kept.", host,
+                    text[:20], RATE_LIMIT_HOLD_MAX)
+    return max(RATE_LIMIT_HOLD, min(asked, RATE_LIMIT_HOLD_MAX))
 RATE_LIMITED_EXIT = 76   # scripts/fetch_commons_images.py: a host asked it to stop (asset_pipeline holds its fetches)
 HOLD_UNTIL_LINE = "Rate limit hold until "   # + the UTC ISO time the fetch script's hold ends (asset_pipeline reads it)
 DOWNLOADS_LINE = "Pictures downloaded: "   # + how many the fetch script downloaded (the documentary's nightly cap)
@@ -180,7 +194,8 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
     A 429 whose Retry-After is not waited out within `max_wait` holds its host (RateLimited): this process asks it
-    nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88).
+    nothing more for RATE_LIMIT_HOLD seconds or its Retry-After, whichever is longer (rc88), at most
+    RATE_LIMIT_HOLD_MAX (rc89: hold_seconds).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     host = (urlparse(str(url or "")).hostname or "").lower()
@@ -221,8 +236,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     if not stream and maxlag_error(resp) is not None:
         raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
     if resp.status_code == 429:
-        retry_after = resp.headers.get("Retry-After", "")
-        hold = max(RATE_LIMIT_HOLD, int(retry_after) if retry_after.isdigit() else 0)
+        hold = hold_seconds(resp.headers.get("Retry-After", ""), host or "Commons")
         _held_until[host] = time.monotonic() + hold
         log.warning("%s rate limited (HTTP 429): nothing more is asked of it for %d s", host or "Commons", hold)
         if is_wikimedia(host) and _hold_store is not None:   # every process holds it (share_holds)
@@ -234,6 +248,16 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         raise RateLimited(f"{host} asked us to slow down (HTTP 429)", response=resp)
     resp.raise_for_status()
     return resp
+
+
+def get(url: str, headers: dict | None = None, max_wait: int = 30, **kwargs) -> requests.Response:
+    """requests.get for a caller that may reach any host (rc89): a Wikimedia host only through _get, so it is asked
+    nothing while a hold lasts and a 429 it answers is held by every process; any other host as requests.get, with
+    `headers` (default: headers_for), its 429 left to the caller and never a hold on Wikimedia. The host is read per
+    call, so per redirect hop through url_guard.follow."""
+    if is_wikimedia(urlparse(str(url or "")).hostname or ""):
+        return _get(url, max_wait=max_wait, **kwargs)   # its own headers: the contact, no caller's credentials
+    return requests.get(url, headers=headers_for(url) if headers is None else headers, **kwargs)
 
 
 def without_query(url) -> str:

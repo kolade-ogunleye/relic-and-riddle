@@ -21,6 +21,31 @@ import time
 from pathlib import Path
 
 
+def write_status(path: Path, status: int) -> None:
+    """The exit status, whole or not there: written under a temporary name in the same folder, then renamed. The
+    parent polls for the file, and one written in place is empty for a moment, which read as exit 1 (a green shard
+    of 775 tests was marked failed, 23 Dec 2026)."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(str(status), encoding="ascii")
+    for attempt in range(100):   # Windows refuses a rename while anything (a scanner, a reader) has either file open
+        try:
+            os.replace(part, path)
+            return
+        except PermissionError:
+            if attempt == 99:
+                raise
+            time.sleep(0.1)
+
+
+def read_status(path: Path) -> int | None:
+    """The child's exit status, or None while there is none: no file yet, an empty one, or one that cannot be read
+    now. The caller's own time limit ends a wait for a status that never comes."""
+    try:
+        return int(path.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
+
+
 def child(job_file: str) -> int:
     """The Basic User side: run the command with the job's environment and folder, record its exit status."""
     job = json.loads(Path(job_file).read_text(encoding="utf-8"))
@@ -32,7 +57,7 @@ def child(job_file: str) -> int:
     except Exception as exc:   # noqa: BLE001  (the parent reads the status file only)
         Path(job["stderr"]).write_text(f"as_basic_user: {exc!r}\n", encoding="utf-8")
     finally:
-        Path(job["status"]).write_text(str(status), encoding="ascii")
+        write_status(Path(job["status"]), status)
     return status
 
 
@@ -73,7 +98,7 @@ def main(argv: list[str]) -> int:
     shown = 0
     status_file = Path(job["status"])
     while True:
-        done = status_file.is_file()
+        status = read_status(status_file)
         if args.stderr is None:   # one merged output: shown here as it grows
             try:
                 with open(stdout, "rb") as stream:
@@ -84,7 +109,7 @@ def main(argv: list[str]) -> int:
                 sys.stdout.flush()
             except OSError:
                 pass
-        if done:
+        if status is not None:
             break
         if time.monotonic() > deadline:
             print(f"as_basic_user: no exit status after {args.timeout:g} minutes", file=sys.stderr)
@@ -92,7 +117,7 @@ def main(argv: list[str]) -> int:
         time.sleep(2)
     if args.stderr and Path(stderr).is_file():
         sys.stderr.write(Path(stderr).read_bytes().decode("cp1252", errors="replace"))
-    return int(status_file.read_text(encoding="ascii").strip() or 1)
+    return status
 
 
 if __name__ == "__main__":

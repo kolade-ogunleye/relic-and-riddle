@@ -614,6 +614,12 @@ class PipelineDatabase:
             """, (status, run_id, status, _now(), topic_id))
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown topic '{topic_id}'")
+        self._end_version_waits(topic_id)
+
+    def _end_version_waits(self, topic_id: str) -> None:
+        """A changed topic is no longer the one a waiting new version was asked for (rc89)."""
+        from .notifications import end_version_waits
+        end_version_waits(self, topic_id)
     def outage_hold(self, topic_id: str) -> str | None:
         """The run a provider outage stopped late that holds this topic (RC-LLMFAIL M3: its work is kept, so the topic
         is made again only by 🔁 Try again on that run), or None: the hold ends once that run is resumed or ends
@@ -628,11 +634,13 @@ class PipelineDatabase:
 
     def newer_run(self, run_id: str) -> str | None:
         """The newest run of the same topic started after `run_id`, or None (RC-LLMFAIL M3: an older run of a topic
-        made again since is never resumed, so the topic is never made twice)."""
+        made again since is never resumed, so the topic is never made twice). A run that waited for Wikimedia made
+        nothing, so it does not count (rc89)."""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT n.run_id FROM runs o JOIN runs n ON n.topic_id = o.topic_id AND n.rowid > o.rowid "
-                "WHERE o.run_id = ? ORDER BY n.rowid DESC LIMIT 1", (run_id,)).fetchone()
+                "AND n.status <> 'waiting_research' WHERE o.run_id = ? ORDER BY n.rowid DESC LIMIT 1",
+                (run_id,)).fetchone()
         return row["run_id"] if row else None
 
     def bump_topic(self, topic_id: str) -> bool:
@@ -651,11 +659,14 @@ class PipelineDatabase:
             else:
                 cur = conn.execute("UPDATE topics SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                                    (max_p + 1, _now(), topic_id))
-            return cur.rowcount > 0
+        self._end_version_waits(topic_id)
+        return cur.rowcount > 0
 
     def drop_topic(self, topic_id: str) -> bool:
         """Removes a queued topic from the active queue by marking it 'archived' (undoable: archive_topics)."""
-        return bool(self.archive_topics([topic_id], f"Drop of {topic_id}"))
+        dropped = bool(self.archive_topics([topic_id], f"Drop of {topic_id}"))
+        self._end_version_waits(topic_id)
+        return dropped
 
     def archive_topics(self, topic_ids: list[str], description: str) -> list[str]:
         """Archives each queued topic (drop_topic) and records the exact transition for /queue undo, in one
@@ -722,7 +733,8 @@ class PipelineDatabase:
                 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))
                 AND NOT {self._choice_holds()}""",
                                (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
-            return cur.rowcount == 1
+        self._end_version_waits(topic_id)
+        return cur.rowcount == 1
 
     UPLOAD_HELD_STATUSES = ("publishing", "publish_unknown")   # a topic whose upload is under way or unanswered
 

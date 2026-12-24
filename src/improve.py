@@ -1338,6 +1338,11 @@ def digest_text(db) -> str:
         runs = conn.execute(f"SELECT COUNT(DISTINCT run_id) FROM findings WHERE {live}", (since,)).fetchone()[0]
     lines = ["📰 <b>Weekly digest</b>", "",
              f"{n} findings across {runs} runs this week."]
+    with db._conn() as conn:   # rc89: said as what it was, never among the failures
+        waited = conn.execute("SELECT COUNT(*) FROM runs WHERE status = 'waiting_research' AND created_at >= ?",
+                              (since,)).fetchone()[0]
+    if waited:
+        lines.append(f"{waited} run{'' if waited == 1 else 's'} waited for Wikimedia: no fault, nothing was made.")
     lines += _safety_lines(db, since)[0]   # QF-215: ahead of the frequent classes, whatever its count
     top = recurring(db, days=7, min_count=1)[:6]
     if top:

@@ -459,6 +459,37 @@ def resolve(db, *keys: str) -> int:
     return closed
 
 
+VERSION_WAIT = "research-wait:"   # + run id: its new version, or its Re-render, waits for Wikimedia (rc89)
+VERSION_WAIT_TOPIC = "research-wait-topic:"   # setting per such item: its topic's status when it was posted
+
+
+def version_waits(db, topic_id: str | None = None) -> dict[str, str]:
+    """{run id: topic id} of the open items that a new version or a Re-render waits for Wikimedia, while the topic is
+    still as it was when the item was posted. A topic requeued, dropped or made otherwise since is nobody's wait."""
+    ensure(db)
+    with db._conn() as conn:
+        return {row[0]: row[1] for row in conn.execute(
+            "SELECT r.run_id, r.topic_id FROM notifications n JOIN runs r ON r.run_id = substr(n.dedupe_key, ?) "
+            "JOIN topics t ON t.id = r.topic_id LEFT JOIN settings s ON s.key = ? || r.run_id "
+            "WHERE n.state = 'open' AND n.dedupe_key LIKE ? AND t.status = COALESCE(s.value, t.status)",
+            (len(VERSION_WAIT) + 1, VERSION_WAIT_TOPIC, VERSION_WAIT + "%")) if topic_id in (None, row[1])}
+
+
+def end_version_waits(db, topic_id: str) -> None:
+    """After a change of the topic's status: its items that no longer hold (version_waits) are closed at once; the
+    panel's next scan (notice_conditions.resolve_events) closes any other. Never raises: the change stands."""
+    try:
+        live = version_waits(db)
+        with db._conn() as conn:
+            keys = [r[0] for r in conn.execute(
+                "SELECT n.dedupe_key FROM notifications n JOIN runs r ON r.run_id = substr(n.dedupe_key, ?) "
+                "WHERE n.state = 'open' AND n.dedupe_key LIKE ? AND r.topic_id = ?",
+                (len(VERSION_WAIT) + 1, VERSION_WAIT + "%", topic_id))]
+        resolve(db, *(k for k in keys if k[len(VERSION_WAIT):] not in live))
+    except Exception as e:  # noqa: BLE001 - said by the next scan
+        log.debug("The waits of topic %s were not checked: %s", topic_id, e)
+
+
 def bulk_token(ids: Sequence[int]) -> str:
     """QF-200: the address of an exact set of items (a Dismiss all info button's, an Undo's batch), short enough for a
     button's 64 bytes: the same items give the same token, any other set another."""

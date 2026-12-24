@@ -149,7 +149,12 @@ def test_qf198_an_ambiguous_post_short_now_is_unconfirmed_never_not_posted(live,
     live.db.record_publication(live.db.get_run("rev_a")["topic_id"], "rev_a", "reel-retry", "published",
                                {"retry": "retry1-instagram", "platforms": ["instagram"]})
     monkeypatch.setattr(live.co, "_binding_problem", lambda *a, **k: None)
-    live.co.publisher.publish_short = lambda envelope, dry_run=False: {"status": "unknown", "error": "timeout"}
+
+    def short(envelope, dry_run=False):   # the publisher records the Short's unknown outcome, as it does live
+        live.db.record_publication(live.db.get_run("rev_a")["topic_id"], "rev_a", "youtube-shorts", "unknown",
+                                   {"error": "timeout"})
+        return {"status": "unknown", "error": "timeout"}
+    live.co.publisher.publish_short = short
     _, buttons = live.tap(f"ytshortask:{live.db.run_key('rev_a')}")
     said, _ = live.tap(_yes(buttons, "ytshort"))
     assert "YouTube Short unconfirmed (timeout). Check YouTube Studio before retrying" in said

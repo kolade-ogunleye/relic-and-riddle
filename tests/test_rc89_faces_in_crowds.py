@@ -321,3 +321,29 @@ def test_a_photo_that_mentions_an_artwork_is_checked_and_an_artwork_is_not(tmp_p
     assert artwork(title="File:Mosaic in the Amber Room.jpg", year=2012, categories=["Photos from Panoramio"])
     assert artwork(title="A mosaic", year=1500, categories=["Taken with a camera"])
     assert artwork(title="The Pantheon", description="1553, Engraving, Drawings and Prints")   # no date, no photo
+
+
+def test_a_box_of_infinite_size_names_no_place_and_never_ends_the_check(monkeypatch, local):
+    """CI, 24 Dec 2026: on a flat or very small picture YuNet answered a box of infinite size, and int() of it would
+    have ended the render. The row is left out on every pass; the faces beside it are still found, and the answer is
+    complete."""
+    made = _model(monkeypatch)
+    img, at = _crowd(6)
+    real = _Yunet.detect
+
+    def with_infinite_rows(self, view):
+        n, rows = real(self, view)
+        width = 15 if rows is None else np.asarray(rows).shape[1]
+        bad = np.zeros((3, width), np.float32)
+        bad[0, :4] = (-np.inf, -5.7e20, np.inf, 0.0)
+        bad[1, :4] = (np.nan, 10, 40, 40)
+        bad[2, :4] = (20, 20, 40, 40)
+        bad[:, -1] = (1.0, 0.99, np.nan)
+        return n, bad if rows is None else np.vstack([bad, rows])
+    monkeypatch.setattr(_Yunet, "detect", with_infinite_rows)
+    status = {}
+    faces = privacy.detect_human_faces(img, status=status)
+    assert made and sum(any(_holds(f, p) for f in faces) for p in at) == 6 and len(faces) == 6
+    assert status.get("complete") is not False
+    flat = np.full((64, 64, 3), 120, np.uint8)
+    assert privacy.detect_human_faces(flat) == []

@@ -430,7 +430,7 @@ def test_a_failed_film_search_is_recorded_and_never_stops_the_pass(db, tmp_path,
 
 def test_the_nightly_pass_runs_the_film_intake_and_points_at_the_film_sheet():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
-    nightly = source[source.index("def _prebuild_fact_sheets():"):source.index("for t in prebuild_candidates(")]
+    nightly = source[source.index("def _prebuild_fact_sheets():"):source.index("  prebuild_sheets(coordinator")]
     assert "documentary_film_intake(coordinator.db.ranked_topics()[:3], coordinator.db)" in nightly
     # rc88: one documentary photo search a night, the picked topic's
     assert "documentary = documentary_refresh_pick(upcoming)" in nightly

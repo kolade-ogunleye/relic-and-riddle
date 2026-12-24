@@ -173,7 +173,8 @@ class PreFlightHealthChecker:
 
     def _check_binary(self, name: str) -> Tuple[bool, str]:
         try:
-            res = subprocess.run([name, "-version"], capture_output=True, text=True, check=True, timeout=20)
+            res = subprocess.run([name, "-version"], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", check=True, timeout=20)
             return True, res.stdout.splitlines()[0]
         except Exception as e:
             return False, f"{name} not found or failed: {e}"

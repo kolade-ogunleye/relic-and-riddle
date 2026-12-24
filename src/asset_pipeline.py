@@ -264,7 +264,8 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None, documentary
     log.info("Fetching photos for %s%s%s.", tid, f" (up to {target})" if target else "",
              " for its documentary" if documentary else "")
     try:
-        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True)
+        done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         _downloads_made = max_downloads or 0   # not known: counted as all it was allowed

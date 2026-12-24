@@ -115,7 +115,7 @@ def probe(path: Path) -> Dict[str, Any]:
     """Local-only ffprobe of the first video stream."""
     out = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
                           "-show_entries", "stream=width,height,color_space:format=duration,format_name", "-of", "json", str(path)],
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if out.returncode != 0:
         raise ValueError(f"not a readable video: {out.stderr[-200:]}")
     data = json.loads(out.stdout)

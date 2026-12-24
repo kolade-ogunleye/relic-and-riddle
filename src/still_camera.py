@@ -286,7 +286,7 @@ def _video_probe(source: Path) -> tuple[tuple[int, int], str]:
     """The clip's (width, height) and its range for swscale ("pc" when tagged full range, else "tv")."""
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "stream=width,height,color_range", "-of", "default=noprint_wrappers=1", str(source)],
-                           capture_output=True, text=True, timeout=60, check=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=True)
     fields = dict(line.split("=", 1) for line in probe.stdout.strip().splitlines() if "=" in line)
     full = fields.get("color_range", "").strip().lower() in ("pc", "jpeg", "full")
     return (int(fields["width"]), int(fields["height"])), "pc" if full else "tv"

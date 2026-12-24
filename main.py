@@ -11101,7 +11101,7 @@ def main(argv=None) -> int:
                 env=environment,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 **worker_deadline.launch_options(),
             )
             threading.Thread(target=monitor_worker, args=(worker_proc, attempt, limits, result_path, started_at),

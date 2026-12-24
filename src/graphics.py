@@ -1050,8 +1050,8 @@ def move_plate(im: Image.Image, plate: TextPlate, alpha: float, move: Move) -> I
 def shuttered(im: Image.Image, ratio: float) -> Image.Image:
     """The bare map `im` as a camera's open shutter sees it while the zoom grows by `ratio` over two frames: the mean of
     SHUTTER_COPIES copies scaled about the centre across SHUTTER_ANGLE of a frame. A fast zoom's coast stepped by up to
-    40 px a frame and read as separate pictures. Names, globe and marks are drawn on it after, sharp; a slow frame is
-    returned as it is."""
+    40 px a frame and read as separate pictures. The frame's own names, globe and marks are drawn on it after, sharp (a
+    map with a name in its base is not blurred at all); a slow frame is returned as it is."""
     import cv2
     import numpy as np
     rate = abs(math.log(max(1e-6, ratio))) / 2                       # the zoom's log step a frame
@@ -7454,7 +7454,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             if not held:
                 ground_at.clear()
                 ground_at[zoom] = im.copy()
-            if shutter:
+            if shutter and all(lab["mask"] is not None for lab in plan[i]):   # a name in the base would blur with it
                 im = shuttered(im, zooms[min(i + 1, n - 1)] / zooms[max(0, i - 1)])
             for lab in plan[i]:
                 if lab["mask"] is not None:
@@ -7871,10 +7871,13 @@ def sampled_at(im: Image.Image, box: Sequence[float], out: Sequence[int],
 
 
 def land_depth(mask: Image.Image) -> Image.Image:
-    """For each pixel of a land `mask` (L), its distance to the land's edge in the mask's px, 0 off it (mode F)."""
+    """For each pixel of a land `mask` (L), its distance to the land's edge in the mask's px, 0 off it (mode F); no
+    deeper than the mask is long: one that is all land has no edge to measure from, and OpenCV answers with the largest
+    float, which a resampling turns into NaN and a drawing into black."""
     import cv2
     import numpy as np
-    return Image.fromarray(cv2.distanceTransform((np.asarray(mask) > 0).astype(np.uint8), cv2.DIST_L2, 5))
+    depth = cv2.distanceTransform((np.asarray(mask) > 0).astype(np.uint8), cv2.DIST_L2, 5)
+    return Image.fromarray(np.minimum(depth, float(max(depth.shape))).astype(np.float32))
 
 
 def transient_ground(lab: dict[str, Any], size: tuple[int, int], width: int) -> "GroundCalm | None":
@@ -14401,7 +14404,7 @@ class _JoinedPlate:
 FIGURE_SETTLE = 0.6         # s: a number card arrives over this (no count-up): its fade, rise and scale end together
 FIGURE_SETTLE_FROM = 1.03   # the size its figure and unit settle from, as one group (STAT_ARRIVAL "settle")
 STAT_ARRIVAL = "settle"     # "settle": every row fades in rising STAT_RISE px, the quantity from FIGURE_SETTLE_FROM;
-STAT_ARRIVALS = ("settle", "fade")   # "fade": every row fades in where it stands
+#                             "fade": every row fades in where it stands
 STAT_RISE = 14.0            # px
 DASH_EM, DASH_BEARING = 0.5, 0.08   # the range's en dash: a gold rule this wide, with these side bearings (em)
 
@@ -15487,13 +15490,13 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
 
     last: list[Image.Image] = []
     def compose(t: float) -> Image.Image:
-        im = art(t)
+        im = art(t).convert("RGB")         # each word is then composited in its own box, not over the whole frame twice
         for _name, plate, t_in, t_out, dim in timed:
             a = _ease((t - t_in) / 0.45)
             if a <= 0:
                 continue
             fade = _ease((t - t_out) / 0.4) if dim is not None and t_out is not None else 0.0
-            im = (plate if dim is None else plate.stepped(dim, fade)).draw(im, a, S(12) * (1 - a))
+            im = draw_plate(im, plate if dim is None else plate.stepped(dim, fade), a, S(12) * (1 - a))
         return im
 
     def frames():

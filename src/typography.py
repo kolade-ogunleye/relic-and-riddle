@@ -1411,8 +1411,8 @@ class TextPlate:
         q.xy = (self.xy[0] + ix, self.xy[1] + iy)
         q._overlays, q._moving, q._glyph_masks = {}, {}, None
         fx, fy = dx - ix, dy - iy
-        if self.empty or (abs(fx) < STILL and abs(fy) < STILL):
-            return q
+        if self.empty or (abs(fx) < STILL and abs(fy) < STILL and getattr(self, "backing", None) is None):
+            return q                           # (a held plate is moved by the drawing, with its words)
         import numpy as np
         q._of = (self, Move(dx, dy))
         got, at = self.moving("text").at(Move(dx, dy))
@@ -1493,21 +1493,6 @@ class TextPlate:
         mode = im.mode
         rgba = im.convert("RGBA")
         rgba.paste(self._layer(self._crop(rgba, dy), self.halo, alpha), (self.origin[0], self.origin[1] + dy))
-        return rgba if mode == "RGBA" else rgba.convert(mode)
-
-    def draw_halo(self, im: Image.Image, alpha: float = 1.0, dy: float = 0) -> Image.Image:
-        """Only the element's ink halo (for text whose glyphs change frame to frame, as a count-up's digits: the
-        halo of the final value, drawn under each frame's figure)."""
-        if self.empty or alpha <= 0 or self.halo <= 0 or self.halo_mask is None:
-            return im
-        from .brand import INK
-        mode = im.mode
-        rgba = im.convert("RGBA")
-        base = self._crop(rgba, dy)
-        ink = Image.new("RGBA", base.size, INK + (255,))
-        q = self._halo_q
-        ink.putalpha(self.halo_mask.point(lambda v: q(v * self.halo * alpha)))
-        rgba.paste(Image.alpha_composite(base, ink), (self.origin[0], self.origin[1] + round(dy)))
         return rgba if mode == "RGBA" else rgba.convert(mode)
 
     def measure(self, im: Image.Image) -> Optional[float]:

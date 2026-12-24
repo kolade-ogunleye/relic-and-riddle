@@ -49,7 +49,8 @@ Note 1: the 1.95 px is Richat's range, read against a photograph; on a flat grou
   delivered. The return to full ends 0.4 s before the cut or stays behind it (`restore_at`); a clip drawn at normal speed
   whose beat would cut the return is drawn again for that beat (`graphic_timing.restore_cut`, main's existing redraw).
 - Maps: names ride their exact map point; the calm behind a name comes in over 8 frames; the globe turns in 0.02 degree
-  steps; the site's plate rises by parts of a pixel; a 180-degree shutter on fast zooms only.
+  steps; the site's plate rises by parts of a pixel; a 180-degree shutter on fast zooms only,
+  and not on a map with a neighbour's name in its base, which it would blur.
 - Scale drawing: no push over the words, no squash. Section: its 2 % drift, the same fault, is gone too.
 - Route: a supersampled head, an arrow that grows, a journey that sets off and arrives gently.
 - Design cards, end card, loop card, then-and-now, photo callouts: the same rules. In a callout the words keep one fixed
@@ -61,7 +62,7 @@ Identical to the byte, with identical contrast records, for number cards, timeli
 end cards in both orientations, for Gol Gumbaz's map in both, and for the other maps, the route, the hook card and the
 then-and-now in 9:16 (their 16:9 was not compared). Exceptions:
 
-1. Scale drawings: 421 to 2,786 of 2,073,600 pixels differ by 1 level (2 at most). The old push ended at a scale of
+1. Scale drawings: 421 to 3,786 of 2,073,600 pixels differ by 1 level (2 at most; the most is a length lying in 16:9). The old push ended at a scale of
    0.99999, not 1, on the file's last frame, so that frame was itself resampled. One graded ratio of the 16:9 height
    drawing moves from 8.89 to 8.91.
 2. Callouts (switched off in production): the still is identical; the recorded lowest ratios of a label move by at most
@@ -91,7 +92,7 @@ not as exact ratios. Encoding is not in them.
 | Number cards (6 clips) | 34-80 | 13-21 |
 | Timelines (6) | 6-19 | 4-17 |
 | Scale drawings (4) | 62-108 | 21-100 |
-| Section 9:16 | 58 | 52 |
+| Section 9:16 / 16:9, two runs each, interleaved | 51-55 / 49-51 | 15-17 / 17-18 |
 | Chapter, myth, quote (6) | 6-24 | 6-17 |
 | Photo callouts 9:16 | 134 | 117 |
 | Locator, synthetic (planning included) | 73-131 | 70 |
@@ -108,8 +109,21 @@ ruler ticks (they appear, they do not move); the trail behind the section's lant
 photo split of the then-and-now wipe (under the divider) and its fast frames (over 8 px each); the seas' names, the globe
 and the credits (they only fade).
 
+## After the review (fix round 1)
+
+- F1: a name's field on a crop that is all land drew black bars beside it (OpenCV's largest float became NaN). The depth
+  is capped, and a RuntimeWarning raised in `src/graphics.py` now fails a test run (`pytest.ini`).
+- F2: SYRIA on Derinkuyu, a name in the map's base, keeps all its edges (0.80 of them under the shutter).
+- F3: a plate shifted by whole pixels takes its held plate along.
+- F4: a check for each of the 11 mutations that survived the review.
+- F5, F6: `moving_text.py` is a source of the design cards' cache; `draw_halo` and an unread constant are gone.
+- The section draws in about a third of the base's time: each word is composited in its own box, not over the whole frame.
+
+For the design lane, not done here: let a map name's calm travel with it, clipped to its country. MEXICO on Monte Albán
+would then hold from the first frame.
+
 ## Tests
 
-`tests/test_rc90_motion.py` renders each graphic type and measures its frames, in both orientations, as designed and at
-the fastest build where a build speed applies. On 5618fc53, 59 of its 62 tests fail; the three that pass there guard the
-resting frame.
+`tests/test_rc90_motion.py` renders each graphic type and measures its frames, in both orientations (callouts in 9:16),
+and the number cards, timelines and schedules at the fastest build too. As first written,
+59 of its 62 tests failed on 5618fc53; the three that passed there guard the resting frame.

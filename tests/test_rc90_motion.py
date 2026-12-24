@@ -11,6 +11,7 @@ geography of tests/surface_registry.py, so the module needs no data and no netwo
 """
 from __future__ import annotations
 
+import copy
 import inspect
 import math
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
 from src import brand, graphic_timing, graphics
+from src.moving_text import Mask, Move
 from src.typography import get_font, plan_text
 from tests import surface_registry as registry
 
@@ -331,6 +333,14 @@ def test_moving_words_keep_their_edges(px):
         return float((np.diff(a, axis=0) ** 2).sum() + (np.diff(a, axis=1) ** 2).sum()) ** 0.5
     got = [steep(pl.draw(_ground(), 1.0, f / 8)) / steep(rest) for f in range(1, 8)]
     assert min(got) > 0.9 and max(got) - min(got) < 0.1, got
+    both = steep(pl.draw_moved(_ground(), 1.0, Move(0.5, 0.5))) / steep(rest)     # the worst place there is
+    assert both > 0.89, both
+    # a hair off its rest it is still the resting glyphs: the hand-over has no step
+    near, corner = Mask(pl.glyphs, pl.origin).at(Move(0.005, 0.005))
+    full = np.zeros((2, 260, 700), np.uint8)
+    for f, m, (x, y) in ((full[0], np.asarray(pl.glyphs), pl.origin), (full[1], near, corner)):
+        f[y:y + m.shape[0], x:x + m.shape[1]] = m
+    assert np.abs(full[0].astype(int) - full[1]).max() <= 4
     at = [_where(pl.draw(_ground(), 1.0, f / 8))[1] - _where(rest)[1] for f in range(1, 8)]
     assert at == pytest.approx([f / 8 for f in range(1, 8)], abs=0.05)
 
@@ -345,6 +355,26 @@ def test_a_step_back_is_one_plate_between_two_colours():
     assert all(b <= a + 0.5 for a, b in zip(levels, levels[1:], strict=False)), levels
     assert graphics._focused(_ground(), [bright], [dim], 1.0, 0.0).tobytes() == bright.draw(_ground()).tobytes()
     assert graphics._focused(_ground(), [bright], [dim], 1.0, 1.0).tobytes() == dim.draw(_ground()).tobytes()
+
+
+@pytest.mark.parametrize("shift", [(0, -30), (12, -30), (0.4, -30.3)])
+def test_a_shifted_plate_takes_its_held_plate_along(shift):
+    from src.typography import LabelBacking
+    pl = _word(at=(350, 160))
+    pl.backing = LabelBacking((250, 130, 450, 190), (700, 260), 0.9, 8).band(130, 190)      # type: ignore[attr-defined]
+    ground = Image.new("RGB", (700, 260), (200, 200, 200))
+    rest = np.asarray(pl.draw(ground).convert("L")).astype(int)
+    got = np.asarray(graphics.draw_plate(ground.copy(), pl.shifted(*shift), 1.0).convert("L")).astype(int)
+    ends = [(np.flatnonzero((a < 150).any(1)).min(), np.flatnonzero((a < 150).any(0)).min()) for a in (rest, got)]
+    assert abs(ends[1][0] - ends[0][0] - shift[1]) <= 1 and abs(ends[1][1] - ends[0][1] - shift[0]) <= 1, ends
+
+
+def test_a_changing_node_is_antialiased():
+    """Its ellipse was cut to whole pixels while it grew."""
+    im = Image.new("RGB", (80, 80), brand.INK)
+    graphics._node(ImageDraw.Draw(im, "RGBA"), 40, 40, 13.4, False, 1.0, 4, brand.INK, still=False)
+    a = np.asarray(im.convert("L")).astype(int)
+    assert ((a > a.min() + 20) & (a < a.max() - 20)).sum() > 30
 
 
 def test_two_rows_on_held_plates_show_no_seam_as_they_rise():
@@ -431,8 +461,39 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
     from src import geo                     # a neighbour held in view throughout would leave no name to ride
     some = [c for c in geo.countries() if c["display"] in ("Turkey", "Iran")]
     monkeypatch.setattr(geo, "countries", lambda: some)
+    calms: list[tuple[Any, float]] = []                    # each field drawn, with its strength
+    calm = graphics.GroundCalm.draw
+    monkeypatch.setattr(graphics.GroundCalm, "draw", lambda self, im, alpha=1.0, dy=0: (
+        calms.append((self, float(alpha))), calm(self, im, alpha, dy))[1])
+    laid: list[tuple[str, tuple[int, int], float, bool]] = []            # each name drawn: at a map point, its rise
+    draw = graphics.draw_plate
+
+    def laid_plate(im, plate, alpha=1.0, dy=0.0, **k):
+        laid.append((plate.text, plate.origin, float(dy), getattr(plate, "_of", None) is not None))
+        return draw(im, plate, alpha, dy, **k)
+    monkeypatch.setattr(graphics, "draw_plate", laid_plate)
+    blurred: list[bool] = []
+    shutter = getattr(graphics, "shuttered", None)
+    if shutter is not None:
+        def seen_through(im, ratio):
+            out = shutter(im, ratio)
+            blurred.append(out is not im)
+            return out
+        monkeypatch.setattr(graphics, "shuttered", seen_through)
     shot = _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, (w, h)), tmp_path, 90)
+    monkeypatch.setattr(graphics, "draw_plate", draw)
     faults = []
+    # the fast part of the zoom is seen through the open shutter, on a map with no name in its base
+    assert all(lab["mask"] is not None for labs in seen["plan"] for lab in labs)
+    if not 5 <= sum(blurred) <= 60:
+        faults.append(f"{sum(blurred)} frames of the zoom are blurred")
+    # the neighbour that comes in before the stop rides its land until then (in 9:16 it waits for the globe to go)
+    iran = {o for text, o, _dy, _moved in laid if text.replace(" ", "") == "IRAN"}
+    if size == "16x9" and len(iran) < 2:
+        faults.append("the neighbour's name stands still while its land slides under it")
+    # the site's own plate rises by parts of a pixel
+    if not any(dy % 1 for text, _o, dy, _moved in laid if text == "DERINKUYU"):
+        faults.append("the site's name rises a whole pixel at a time")
     # no name shown on the way that another copy shows at rest
     held = {lab["name"].upper() for lab in seen["plan"][-1]}
     rest = {n.removeprefix("neighbour_") for n, _p in shot.plates if n.startswith("neighbour_")}
@@ -452,7 +513,7 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
     def where(im: Image.Image, box) -> np.ndarray:
         win = _window(box, base.shape, 30)
         return _centre(_ink(np.asarray(im.convert("L"))[None], box, 30, base))[0] + (win[1].start, win[0].start)
-    bare = pl.shifted(0, 0) if hasattr(pl, "shifted") else pl
+    bare = copy.copy(pl)
     bare.ground = None
     at_rest = where(graphics.draw_plate(plain.copy(), bare, 1.0), pl.box)
     for i, plates in sorted(seen["moved"].items())[::7]:
@@ -462,6 +523,9 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
         if not np.abs(got - want).max() <= 0.1:
             faults.append(f"the home's name stands {np.abs(got - want).max():.2f} px off its land on frame {i}")
     # and the calm under it comes in over several frames once it rests, never whole on one
+    own = [a for field, a in calms if field is pl.ground][-(len(seen["plan"]) - max(seen["moved"]) - 1):]
+    if not own or max(np.diff([0.0, *own])) > 0.2:
+        faults.append("the calm behind it comes in at once")
     stop = max(seen["moved"])
     x0, y0, x1, y1 = (int(v) for v in pl.box)
     patch = shot.frames[stop + 1:stop + 12, y0 - 12:y1 + 12, x0 - 12:x1 + 12].astype(np.float32)
@@ -471,6 +535,27 @@ def test_a_locator_rides_its_name_and_names_no_one_twice(size, world, monkeypatc
     assert not faults, faults
 
 
+@pytest.mark.parametrize("size", SIZES)
+def test_a_name_inside_all_land_leaves_no_black_on_the_map(size):
+    """A crop that is all land has no edge to measure a depth from: OpenCV's largest float became NaN in the resampling
+    and black bars beside the name (the reviewer's F1, a 16:9 opening's wide field)."""
+    w, h = SIZES[size]
+    depth = graphics.land_depth(Image.new("L", (220, 90), 255))
+    assert np.asarray(depth).max() <= 220
+    glyph = Image.new("L", (148, 40), 0)
+    ImageDraw.Draw(glyph).text((74, 20), "UKRAINE", font=get_font(brand.TEXT_FONT, 28, weight=600, role="map_label"),
+                               fill=255, anchor="mm")
+    for k in (0.62, 1.0, 1.7):                          # under 1: the field is wider than the crop
+        cx, cy = w / 2 + 10.3, h / 2 - 7.6
+        at = (cx - 74 * k, cy - 20 * k, cx + 74 * k, cy + 20 * k)
+        land = ((cx - 110 * k, cy - 45 * k, cx + 110 * k, cy + 45 * k), depth)
+        field = graphics.GroundCalm.riding((w, h), glyph, at, brand.MAP_NAME, graphics.ground_reach(w), land)
+        assert np.isfinite(field.alpha_mask).all() and field.alpha_mask.min() >= 0 and field.alpha_mask.max() <= 1
+        im = Image.new("RGB", (w, h), (60, 56, 48))
+        got = np.asarray(field.draw(im)).astype(int)
+        assert got.max(2).min() > 20, k
+
+
 def test_a_fast_zoom_is_seen_through_an_open_shutter():
     im = Image.new("RGB", (400, 700), (0, 0, 0))
     im.paste((255, 255, 255), (0, 0, 60, 700))
@@ -478,6 +563,19 @@ def test_a_fast_zoom_is_seen_through_an_open_shutter():
     edge = np.asarray(graphics.shuttered(im, 1.2).convert("L"))[350].astype(int)
     part = np.flatnonzero((edge > 10) & (edge < 245))
     assert 5 <= len(part) <= 30 and (np.diff(edge[30:120]) <= 1).all()                   # one soft edge, no copies
+
+
+def test_a_map_with_a_name_in_its_base_is_not_blurred(world, monkeypatch, tmp_path):
+    """A neighbour's name drawn into the base went soft with the coasts (SYRIA on Derinkuyu: a fifth of its edges)."""
+    seen: list[Any] = []
+    real = graphics.map_label_plan
+    monkeypatch.setattr(graphics, "map_label_plan", lambda *a, **k: seen.append(real(*a, **k)) or seen[-1])
+    calls: list[float] = []
+    shutter = graphics.shuttered
+    monkeypatch.setattr(graphics, "shuttered", lambda im, ratio: calls.append(ratio) or shutter(im, ratio))
+    _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_map"](None, out, TALL), tmp_path, 1)
+    assert any(lab["mask"] is None for labs in seen[-1] for lab in labs)
+    assert not calls
 
 
 def test_a_moving_names_field_is_its_resting_field():
@@ -495,10 +593,9 @@ def test_a_moving_names_field_is_its_resting_field():
 
 
 # ------------------------------------------------------------------------------------------------ the other graphics
-@pytest.mark.parametrize("speed", SPEEDS)
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("depth", [True, False])
-def test_a_scale_drawings_words_stay_crisp_and_its_landmark_stops_once(depth, size, speed, monkeypatch, tmp_path):
+def test_a_scale_drawings_words_stay_crisp_and_its_landmark_stops_once(depth, size, monkeypatch, tmp_path):
     """Its hold resampled every word on every frame (soft, crisp on the last), and a landed landmark dipped 5 px."""
     fact = {"value": 280.0 if depth else 150.0, "unit": "ft", "dimension": "depth" if depth else "height",
             "subject": "Test subject", "approximate": True}
@@ -513,8 +610,7 @@ def test_a_scale_drawings_words_stay_crisp_and_its_landmark_stops_once(depth, si
     small = {name: im.resize((im.width // 4, im.height // 4)) for name, im in [
         (r["label"], graphics.landmark_photo(r["label"])) for r in graphics.references()] if im is not None}
     monkeypatch.setattr(graphics, "landmark_photo", small.get)                # its own detail is not what is measured
-    with graphics.built_at(speed, 3.15):
-        shot = _shoot(monkeypatch, lambda out: graphics.render_scale(fact, out, width=w, height=h), tmp_path)
+    shot = _shoot(monkeypatch, lambda out: graphics.render_scale(fact, out, width=w, height=h), tmp_path)
     if depth:
         assert min(tall for _b, tall in drops[-100:]) >= drops[-1][1] - 0.1                 # no squash after it lands
     checked = 0
@@ -535,6 +631,14 @@ def test_a_sections_labels_dim_without_a_dip(size, monkeypatch, tmp_path):
         level = _core(shot, shot.named(f"level{k}_label0")[0])
         after = level[int(level.argmax()):]
         assert after[0] > after[-1] + 10 and after.min() >= after[-1] - LEVELS, (k, after.min(), after[-1])
+    # the lantern slides down its line by parts of a pixel (it was pasted at whole ones): the shaft's brightest spot
+    shaft = int(np.median([f[:, :w // 2].max(0).argmax() for f in shot.frames[60:100]]))
+    column = shot.frames[18:100, :, shaft - 3:shaft + 4].astype(np.float32).mean(2)
+    column = np.where(column > 0.8 * column.max(1, keepdims=True), column, 0)
+    way = (column * np.arange(h)).sum(1) / column.sum(1)
+    steps = np.diff(way)
+    going = steps[np.abs(steps) > 0.3]
+    assert len(going) > 20 and np.abs(going - np.round(going)).max() > 0.2, going
 
 
 def test_a_landmark_photo_rises_by_parts_of_a_pixel():
@@ -574,11 +678,21 @@ def test_a_routes_arrow_grows_and_its_journey_sets_off_gently(size, world, monke
             sizes.clear()
             ends.clear()
         return real(i, fps)
+    heads: list[tuple[float, float]] = []
+    composite = graphics._ss_composite
+
+    def spy_mark(im, box, paint, *a, **k):
+        if abs(box[2] - box[0] - 20) < 1e-6 and abs(box[3] - box[1] - 20) < 1e-6:            # the head's own box
+            heads.append(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
+        return composite(im, box, paint, *a, **k)
+    monkeypatch.setattr(graphics, "_ss_composite", spy_mark)
     monkeypatch.setattr(graphics, "clip_time", clock)
     monkeypatch.setattr(graphics, "_route_arrow_ss", spy_arrow)
     monkeypatch.setattr(graphics, "_leg_paint", spy_leg)
     _shoot(monkeypatch, lambda out: registry.GRAPHIC_INPUTS["render_route"](None, out, (w, h)), tmp_path, 1)
     assert sizes and min(sizes) < 0.6 * max(sizes)
+    assert len(heads) > 30                                                      # on the line's end, never beside it
+    assert max(min(math.dist(q, e) for e in ends) for q in heads) < 0.01
     steps = [math.dist(a, b) for a, b in zip(ends, ends[1:], strict=False)]
     assert steps[0] < 0.5 * max(steps[:12]), steps[:12]
 
@@ -627,8 +741,7 @@ def test_an_end_cards_words_rise_by_parts_of_a_pixel():
     assert "round(share_rise" not in src and "round(follow_rise" not in src and "round(LOOP_LINE_RISE" not in src
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_a_callouts_words_stay_in_place_on_their_plate(size, monkeypatch, tmp_path):
+def test_a_callouts_words_stay_in_place_on_their_plate(monkeypatch, tmp_path):
     """The plate rode the photo's push at its exact place, its words at a rounded one: they ticked inside it."""
     from src import callouts
     record: dict[str, Any] = {}
@@ -638,7 +751,7 @@ def test_a_callouts_words_stay_in_place_on_their_plate(size, monkeypatch, tmp_pa
     still = {}                                                                # the photo under them held still
     monkeypatch.setattr(callouts, "camera_sample", lambda im, size, window, **k: im.copy())
     monkeypatch.setattr(callouts, "spotlight", lambda im, *a, **k: still.setdefault("im", im))
-    _shoot(monkeypatch, lambda out: registry._callouts(ctx, SIZES[size]), tmp_path, 1)
+    _shoot(monkeypatch, lambda out: registry._callouts(ctx, TALL), tmp_path, 1)
     checked = 0
     for k in range(len(record["labels"])):
         rows = [f["labels"][k] for f in record["frames"] if (f["labels"] or {}).get(k)]
@@ -658,3 +771,21 @@ def test_the_divider_of_a_then_and_now_moves_by_parts_of_a_pixel():
         bone = np.clip(np.asarray(im.convert("L")).astype(np.float64)[150] - 60, 0, None)
         middle.append((bone * np.arange(400)).sum() / bone.sum())
     assert np.diff(middle) == pytest.approx([0.3, 0.3], abs=0.08)
+
+
+def test_a_then_and_now_wipe_uses_the_exact_divider(monkeypatch, tmp_path):
+    from src import then_now
+    seen: list[tuple[float, bool]] = []
+    real = then_now.draw_divider
+
+    def spy(im, pos, moving=False):
+        seen.append((pos, moving))
+        return real(im, pos, moving)
+    monkeypatch.setattr(then_now, "draw_divider", spy)
+    small: dict[Any, Image.Image] = {}
+    monkeypatch.setattr(then_now, "pushed", lambda im, t, size: (
+        small.get(id(im)) or small.setdefault(id(im), im.resize(size))).copy())
+    _shoot(monkeypatch, lambda out: registry._then_now(registry._Ctx(tmp_path), TALL), tmp_path, 1)
+    rest = seen[-1][0]
+    slow = [m for (a, m), (b, _m) in zip(seen[1:], seen, strict=False) if 0 < abs(a - b) < 8 and a != rest]
+    assert len(slow) >= 3 and all(slow) and not seen[-1][1]

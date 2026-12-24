@@ -136,4 +136,5 @@ rule. video_composer.py and script_engine.py are imported by many more test file
 - tests/test_fx_type2_2026_12_04.py: a second test holds "kept only if fewer are flagged" through generate_script; it fails
   on base.
 
-ROUND1_TESTS
+Tests on 4b0c7ac6 (pytest -n 2, --dist loadfile): the 45 files above with tests/test_rc88_review_facts.py, 1909 passed
+locally and 1909 with TZ=UTC0. On 13844c84 the new cases of both touched test files fail. Lint ratchet OK, pyright 0 errors.

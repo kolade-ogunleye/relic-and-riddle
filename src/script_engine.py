@@ -2515,7 +2515,7 @@ CAPTION_EDIT_LENGTH_FAULT = "the narration's word count changed"
 CAPTION_EDIT_FIGURE_FAULT = "a figure changed"
 EDIT_DAMAGE = "it damaged a sentence: "
 _RELATIVE = re.compile(r"\b(where|which|who|whose|whom)\b", re.IGNORECASE)
-_SPLICED = {"and", "but", "so", "there", "they", "it", "its", "their", "then"}   # what stood in for a relative word
+_SPLICED = "and|but|so|there|they|it|its|their|then"   # what stands in for a relative word taken out
 
 
 def edit_damage(before: str, after: str, regrouped: bool = False) -> str:
@@ -2535,21 +2535,19 @@ def edit_damage(before: str, after: str, regrouped: bool = False) -> str:
         return sorted(m.group(1).lower() for m in _RELATIVE.finditer(text))
     if regrouped and relatives(before) != relatives(after):
         return f"{EDIT_DAMAGE}a relative word (where, which, who) changed"
-    now = [_norm_words(s).split() for s in _split_sentences(after)]
-    marks = [re.split(r"\s+", s.strip()) for s in _split_sentences(after)]
     for m in _RELATIVE.finditer(before):
         clause = _norm_words(before[m.end():]).split()[:2]
-        for words, raw in zip(now, marks, strict=True):
-            at = next((k for k in range(1, len(words) - 1) if words[k:k + 2] == clause), 0)
-            if len(clause) == 2 and at and f"{m.group(1).lower()} {' '.join(clause)}" not in " ".join(words) and (
-                    words[at - 1] in _SPLICED or len(words) == len(raw) and raw[at - 1].endswith(",")):
-                return f"{EDIT_DAMAGE}\"{m.group(1).lower()} {' '.join(clause)}\" lost its relative word"
+        words = r"\W+".join(map(re.escape, clause))
+        if len(clause) == 2 and not re.search(rf"\b{m.group(1)}\W+{words}\b", after, re.IGNORECASE) and re.search(
+                rf"(?:,|\b(?:{_SPLICED}))\s+{words}\b", after, re.IGNORECASE):
+            return f"{EDIT_DAMAGE}\"{m.group(1).lower()} {' '.join(clause)}\" lost its relative word"
 
     def doubled(text: str) -> set[str]:
         return {m.group(0).lower() for m in re.finditer(r"\b([A-Za-z]+) \1\b", text, re.IGNORECASE)}
     if new := doubled(after) - doubled(before):
         return f"{EDIT_DAMAGE}\"{sorted(new)[0]}\" is doubled"
     old = {tuple(_norm_words(s).split()) for s in _split_sentences(before)}
+    now = [_norm_words(s).split() for s in _split_sentences(after)]
     stopped = next((w for w in now if w and w[-1] in BANNED_ENDINGS and tuple(w) not in old), None)
     return f"{EDIT_DAMAGE}\"{' '.join(stopped[-4:])}\" stops short" if stopped else ""
 

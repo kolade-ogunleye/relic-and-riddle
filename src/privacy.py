@@ -401,7 +401,7 @@ def _get_refinder(w: int, h: int) -> cv2.FaceDetectorYN | None:
 
 
 def _finite(faces: np.ndarray | None) -> list[np.ndarray]:
-    """The detector's rows whose box and score are numbers. On a flat or very small picture YuNet can answer a box of
+    """The detector's rows whose box and score are numbers. In a view of 64 px or less YuNet can answer a box of
     infinite size (rc89, CI: int() of it raised and would have ended a render); such a row names no place to blur."""
     return [f for f in (faces if faces is not None else ()) if np.isfinite([*f[:4], f[-1]]).all()]
 

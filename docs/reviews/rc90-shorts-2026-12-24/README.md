@@ -51,8 +51,8 @@ copy is still being made public.
 5. **Spare copies** are counted and named (video id, upload time) on the episode's Posting page, with a button to
    YouTube Studio. Nothing here deletes a video.
 6. **Slots never wait.** The early upload holds a lock of its own (`short-upload`), never the posting lock or the run's
-   upload lock (`test_an_upload_never_keeps_a_slot_waiting` takes both during an upload). At the slot there are only two
-   short calls, never an upload. Nothing is sent while posting is paused or `Pipeline.hold` exists.
+   upload lock (`test_an_upload_never_keeps_a_slot_waiting` takes both during an upload). At the slot there are a few
+   short calls (four in the usual case: a read, the change, a read, whose channel it is), never an upload. Nothing is sent while posting is paused or `Pipeline.hold` exists.
 7. **Dry run.** Without a key, or on a dry-run service for a run you did not promote, the three requests are built and
    logged, and nothing is sent.
 8. **`tests/test_daemon_wiring.py`:** a thread was recorded before its `start()` had returned, so one that another
@@ -79,7 +79,7 @@ The review of 0ba78abf found four ways to a second public Short and ten smaller 
 | F5 | an edit's echo recorded as posted | only a read records (ruling 4 above) | `test_f5_*` (2) |
 | F6 | a lost mark left the copy private for ever | the mark cannot be lost; one without it is derived by asking Upload-Post for the public flow's key | `test_f6_*` |
 | F7 | an unusual answer left it "sending" | every end of an upload is an outcome; one this process no longer makes is ended | `test_f7_*` (2) |
-| F8 | ten refusals, no notice | the reason at once; stopped after three of the same | `test_f8_*` (3) |
+| F8 | ten refusals, no notice | the reason at once, once; tried again each night (private, so harmless) | `test_f8_*` (2) |
 | F9 | a late release skipped the release gate | the full gate whenever the slot did not check in the same pass | `test_f9_*` |
 | F10 | an earlier version stayed "ready" until the slot | compared and read every 30 minutes; the new one goes up before the slot | `test_f10_*` |
 | F11 | the first comment was the upload's | the one approved at the release | `test_f11_*` |
@@ -90,9 +90,28 @@ The review of 0ba78abf found four ways to a second public Short and ten smaller 
 Also simpler: one try for the first comment, a dry run keeps only its log line, and a long reason is cut to 120
 characters on a screen.
 
+## Independent review, round 2
+
+The second review of 0eae4cc9 ran the real slot (`main.publish_run`) and found that a run could still fall through to the
+public upload. Round 2's tests run that slot too. All of these fail on 0eae4cc9.
+
+| | Fault | Now | Test |
+|---|---|---|---|
+| N1 | a Short public before its Reel, or your "It's on YouTube" before it: the slot uploaded a second one | a run with copies is uploaded in public only after its records and its copies were read (`before_public`), whatever the switch says; any record sends it to 🔎 Check YouTube Short | `test_n1_*` (4) |
+| N2 | a public upload cut off before it was recorded, then the switch on or an upgrade: a second one | outside the slot's own call, every pass first asks Upload-Post for the public flow's key | `test_n2_*` (3) |
+| N3 | "two public" beside an upload that never went up | two only when the other record is published; else ours is the Short | `test_n3_*` |
+| N4 | not public for days, and no notice | every private-first Short not public 3 hours after its Reel is said once, unless a notice covers it; the nightly limit after 3 days | `test_n4_*` (3) |
+| N5, N6 | a public upload nobody recorded read "sending now" for ever, or was missed when only the history knew it | the history is asked too; found, it is recorded as unknown and settled as any other | `test_n5_n6_*` |
+| N7 | the Undo of "It's on YouTube" handed the private upload to the public re-check | the question comes back, and nothing is recorded | `test_n7_*` |
+| N8 | one unreadable video stopped every early upload | each run on its own, one try per half hour | `test_n8_*` |
+| | that Reel's booking could not be cancelled | it can: the record says `early` | `test_a_reel_whose_short_is_public_early_can_still_be_cancelled` |
+
+Simpler: no stop after three refusals, one log line for a dry run, one helper for refusals, shorter lines for spare
+copies, and what you were told is kept in one setting per run instead of on its copies.
+
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 152 tests. Of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 185 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;
@@ -119,5 +138,3 @@ stay. If the label is not echoed, each Short raises the AI-label item.
 - If someone publishes from the command line with no daemon or bot running, a Short that is not public at once waits
   until one runs.
 - An upload whose answer never came is counted as one that may have left a private copy; the page says "may".
-- A Short found public before its Reel is recorded as posted, so that Reel's booking can no longer be cancelled from the
-  bot (its rule for anything already public).

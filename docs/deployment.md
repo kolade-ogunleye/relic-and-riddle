@@ -128,14 +128,15 @@ production voices with ElevenLabs itself. Rules:
     public way for its Short after the switch is turned on.
   - When YouTube does not show the private copy, nothing more is uploaded until you answered 🔎 Check YouTube Short.
   - A private upload that was refused is repeated by itself in the next window. A refusal that is not the daily limit
-    is said at once with its reason, and after the same one three times nothing more is tried until something
-    changes (the episode, another Short that went up, or Post Short now). The rule of 2026-12-19 (a public
+    is said at once with its reason: put the cause right (reconnect YouTube at Upload-Post, say), then tap Post Short
+    now, or leave it to the next night. The rule of 2026-12-19 (a public
     Short is never re-sent on Upload-Post's word) still holds for every public upload and every earlier record.
   - Turned off again, or rolled back to an earlier release: Shorts go up in public at the slot as before, and private
     copies stay private. One already being made public is finished while this release runs. **Before a rollback**, let
     any Short that says "not public yet" or "YouTube has not confirmed it yet" finish, or look in YouTube Studio: an
     earlier release does not know that copy, and its Post Short now would upload another. Back on this release, a copy
     stops for good when an earlier release posted its own; if both are public you are told.
+  - **Do not switch, roll back or upgrade while a Short is uploading.**
   - `scripts/release_gate.py` counts a Short being uploaded or made public as busy (at most 6 hours), so an install,
     and the automatic rollback of one that fails, does not start in the middle of it.
 

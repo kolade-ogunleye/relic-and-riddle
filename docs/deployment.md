@@ -141,7 +141,8 @@ production voices with ElevenLabs itself. Rules:
   - **After changing the switch, restart straight away**, and post nothing from the command line until the restart is
     done: two programs that read the switch differently can each make a Short public.
   - **Before switching it off**, check in YouTube Studio that the copies still waiting are private. With the switch off,
-    nothing is uploaded for an episode whose copy does not read as private.
+    nothing is uploaded for an episode whose waiting copy does not read as private; if YouTube does not show it, 🔎 Check
+    YouTube Short asks you first. A spare copy you deleted does not matter.
   - `scripts/release_gate.py` counts a Short being uploaded or made public as busy (at most 6 hours), so an install,
     and the automatic rollback of one that fails, does not start in the middle of it.
 

@@ -126,9 +126,15 @@ copies, and what you were told is kept in one setting per run instead of on its 
 | R6 | the AI-label notice was dropped with the switch off | kept | `test_r6_*` |
 | R7, R8 | two programs with different switches; a public upload is not "busy" | the steps in `docs/deployment.md` | |
 
+The last small round: with the switch off, a spare copy you deleted stops nothing, and a ready copy YouTube does not
+show waits for your "Not there", which then goes on to the public upload (`test_t1_*`); an upload this process is making
+is never taken for a lost one (`test_t2_*`); an answer that is not the documented record is a Short of unknown outcome,
+with its receipt finished (`test_t3_*`, a fault rc89 had too: the one change to the switched-off path, for such answers
+only); and Upload-Post is asked about a lost upload every 10 minutes at most (`test_t4_*`).
+
 ## Tests
 
-- `tests/test_short_private_first.py` (new): 210 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
+- `tests/test_short_private_first.py` (new): 231 tests. In round 1, of the 65 cases written for round 1's findings, 52 fail on
   0ba78abf, at least one for each of F1 to F14 (its missing names were stubbed so that the file could be collected).
   The other 13 are variants that already held there.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;

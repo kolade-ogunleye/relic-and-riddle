@@ -720,6 +720,8 @@ MEASURE_UNITS = {
     "tons", "ton", "kg", "lbs", "pounds", "pound", "grams", "gram", "g", "ounces", "ounce", "oz",
     # freeze pass C7 (2026-11-04): the metric spellings the scripts use, and areas
     "tonne", "tonnes", "kilometer", "kilometers", "metric", "acres", "acre", "hectares", "hectare",
+    # rc90: the units the writer is given ready figures in (unit_trace) that this list lacked
+    "kilogram", "kilograms", "liter", "liters", "litre", "litres", "gallon", "gallons", "mph",
     # freeze pass U1 (2026-11-04): yields and the metric ton
     "megaton", "megatons", "kiloton", "kilotons", "gigaton", "gigatons", "metric-ton", "metric-tons",
     # Time / Chronology
@@ -2068,6 +2070,8 @@ def reel_line_defect(phrase: Any) -> bool:
         return False   # captype c8 round 10: a one-word hedge above its quantity (BEEN NEARLY / ONE-THIRD LARGER)
     if CAPTION_PHRASE_FIRST and lead_in_row_legal(list(shown), k):
         return False   # captype c8 round 11a: a preposition above its noun phrase, both on screen (lead_in_row_legal)
+    if CAPTION_PHRASE_FIRST and measure_row_legal(list(shown), k):
+        return False   # rc90: a figure above its whole unit, or a hedge above its measure (measure_row_legal)
     return _line_break_defect(shown, k)
 
 
@@ -3210,6 +3214,7 @@ def emphasis_bonds(words: list[dict[str, Any]], emphasis: list[str] | None) -> s
 _R4_MEASURE_UNITS = frozenset(MEASURE_UNITS - {
     "tonne", "tonnes", "kilometer", "kilometers", "metric", "acres", "acre", "hectares", "hectare",
     "megaton", "megatons", "kiloton", "kilotons", "gigaton", "gigatons", "metric-ton", "metric-tons",
+    "kilogram", "kilograms", "liter", "liters", "litre", "litres", "gallon", "gallons", "mph",   # rc90's additions
 })
 
 
@@ -6439,6 +6444,40 @@ def lead_in_row_legal(shown: list[str], k: int) -> bool:
     return not never_end_end(shown[-1])
 
 
+def measure_row_legal(shown: list[str], k: int) -> bool:
+    """rc90: a two-row burst that is a measure too wide for one line, broken where it reads as two pieces: line 1 ends
+    on the figure above its whole unit (OR 2,500 / SQUARE METERS, OR 12,500,000 / KILOMETERS,) or on the hedge above its
+    whole measure (OR ABOUT / 13 CENTIMETERS, APPROXIMATELY / 280 FEET,), and line 2 ends with the unit. One word stands
+    alone on a row only as that hedge or that unit (measure_row_lone: ranked twice as heavy). Everything is on screen
+    at once. The construction builds it only where the measure sets in no other form (caption_construct, tier
+    "measure_rows"): it was cut in time instead (27,000 SQUARE | FEET, APPROXIMATELY 280 | FEET), or left its OR ending
+    the caption before."""
+    if not 1 <= k < len(shown) or any(_ends_clause(w) for w in shown[:-1]):
+        return False
+    head, tail = shown[:k], [_bare(w) for w in shown[k:]]
+
+    def number(w: str) -> bool:
+        return any(c.isdigit() for c in w) or _bare(w) in SPELLED_NUMBERS
+    if len(tail) > 1 and tail[-1] in DIMENSION_WORDS:   # its dimension word goes with it (13 CENTIMETERS ACROSS)
+        tail = tail[:-1]
+    if tail[-1] not in MEASURE_UNITS:
+        return False
+    normal = tuple(_norm(w) for w in head)
+    hedges = (*HEDGE_PHRASES, ("at", "least"), ("at", "most"), ("exceeding",), ("under",))
+    if len(tail) == 1:   # a long figure in digits (never OVER A THOUSAND / YEARS), and a hedged one breaks at its hedge
+        return (k >= 2 and any(c.isdigit() for c in head[-1])
+                and not any(normal[-len(h) - 1:-1] == h for h in hedges))
+    if len(tail) == 2 and tail[0] in AREA_QUALIFIERS:
+        return k >= 2 and number(head[-1])
+    return (any(normal[-len(h):] == h for h in hedges) and number(shown[k])
+            and all(number(w) or w in AREA_QUALIFIERS | {"to", "and", "or"} for w in tail[:-1]))
+
+
+def measure_row_lone(shown: list[str], k: int) -> bool:
+    """Whether a measure_row_legal break leaves one word on a row."""
+    return k == 1 or k == len(shown) - 1
+
+
 def hedge_above_quantity(shown: list[str], k: int) -> bool:
     """Captype c8 round 11a (CI 46889273747): a ROW break before word k that leaves a pure one-word hedge (a hedge of
     CAPTION_HEDGE_WORDS that is no preposition or function word: NEARLY, ROUGHLY, APPROXIMATELY, not ABOUT or OVER)
@@ -6467,6 +6506,17 @@ def dimension_after_measure(raw: list[str], k: int) -> bool:
     return True
 
 
+def dimension_after_pair(raw: list[str], k: int) -> bool:
+    """rc90: whether raw[k] is the dimension word that closes its clause after a measure said in both units (25 MILES,
+    OR 40 KILOMETERS, | ACROSS.): the comma is the pair's own, so it is no preposition left without its object, and may
+    stand as its own burst. Never a bond: the captions cut there."""
+    if not 4 <= k < len(raw) or not raw[k - 1].endswith(",") or not (_ends_clause(raw[k]) or k == len(raw) - 1):
+        return False
+    lo = next((j for j in range(k - 2, max(-1, k - 9), -1) if _norm(raw[j]) == "or"), None)
+    return (_norm(raw[k]) in DIMENSION_WORDS and _bare(raw[k - 1]) in MEASURE_UNITS and lo is not None and lo > 0
+            and _bare(raw[lo - 1]) in MEASURE_UNITS and any(c.isdigit() for w in raw[lo:k] for c in w))
+
+
 def dimension_links(words: list[Any]) -> set[int]:
     """The positions k where a measure's unit (word k) meets its dimension word (word k + 1): one bond."""
     raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
@@ -6477,7 +6527,7 @@ def caption_closed_end(raw: list[str], k: int) -> bool:
     """The ONE closed-word test the caption composer builds with and every caption counter reads (captype c8 round 10,
     re-review R3): word k ends a burst or row on a closed word (never_end_end: NEVER_END and caption_closed, the hedges
     included), unless it is a measure's dimension word (40 KILOMETRES ACROSS)."""
-    return never_end_end(raw[k]) and not dimension_after_measure(raw, k)
+    return never_end_end(raw[k]) and not dimension_after_measure(raw, k) and not dimension_after_pair(raw, k)
 
 
 def caption_closed_word(word: str) -> bool:

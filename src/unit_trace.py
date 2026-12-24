@@ -612,6 +612,32 @@ def with_us(text: str) -> tuple[str, ...]:
     return (text, out + text[last:]) if out else (text,)
 
 
+# What may stand between two units of one quantity and still leave them unjoined: nothing, a comma or an "and", after at
+# most the measure's own "of <noun>" or dimension word ("27,000 square feet of reliefs, 2,500 square meters", "280 feet
+# deep, 85 meters"). Any other words ("30 feet tall, or 9 meters", "10 feet high and 3 meters thick") are read as sense.
+_LOOSE_GAP = re.compile(r"(?:\s+of(?:\s+\w+){1,3}|\s+(?:deep|tall|high|wide|long|thick|across)(?=\s*,))?"
+                        r"(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+)?)", re.IGNORECASE)
+# a bare figure right after a measure, with nothing it counts ("27,000 square feet, 2,500."), never "Within 40 miles, 12
+# temples stand"
+_LOOSE_FIGURE = re.compile(r"\s*,?\s+\d[\d,.]*(?<![,.])(?![\d,.]*\d)(?=\s*(?:[,;.!?]|$|and\b))")
+
+
+def loose_measures(text: str) -> list[str]:
+    """Each place `text` leaves two measures of one sentence without the word that joins them, as written: one quantity
+    in two units with no "or" or bracket between, or a measure with a bare figure right after it. Only what cannot be
+    read as sense (review of rc90: a false find refuses a sound edit, which is worse than a miss)."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+        found = measures(sentence)
+        for a, b in pairwise(found):
+            one = _converts(a, b) and all(_within(x, y, b, a.unit) for x, y in zip(a.ends, b.ends, strict=True))
+            if one and _LOOSE_GAP.fullmatch(sentence[a.end:b.start]):
+                out.append(sentence[a.start:b.end])
+        out += [sentence[m.start:m.end + x.end()] for m in found
+                for x in [_LOOSE_FIGURE.match(sentence[m.end:])] if x]
+    return list(dict.fromkeys(out))
+
+
 @lru_cache(maxsize=1024)
 def in_brackets(text: str) -> str:
     """`text` with each measure said aloud in both units ("about 280 feet, or 85 meters, down") written as print pairs

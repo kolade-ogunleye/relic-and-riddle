@@ -3373,7 +3373,12 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
             return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
-        private = self._post_private_short(run_id)
+        from src.posting_view import short_waits
+        waits = short_waits(self.db, run_id)   # never in public before its Reel, however it was asked for
+        if waits:
+            return f"▶️ Not posted: {html.escape(waits)}"
+        # private first follows a Reel posted here; one that failed, or that you posted by hand, leaves the public way
+        private = self._post_private_short(run_id) if run.get("status") == "published" else None
         if private:
             return private
         if any(p.get("status") == "failed" for p in shorts):   # sent and failed: looked up and settled by you first
@@ -3533,10 +3538,12 @@ class PipelineCoordinator:
             return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
         from src.short_upload import is_missing
         if is_missing(self.db, run_id):   # rc90: you answered for the private copy YouTube does not show
-            self._private_shorts().not_there(run_id)
-            from src.short_upload import switched_on
-            if run.get("status") != "published" and not switched_on():
-                return "▶️ Noted: that copy is not there. The YouTube Short goes up with its Reel."
+            if not self._private_shorts().not_there(run_id):
+                return "▶️ Not noted: another action on this YouTube Short is running. Tap 📤 Not there, post it again."
+            from src.posting_view import short_waits
+            waits = short_waits(self.db, run_id)
+            if waits:
+                return f"▶️ Noted: that copy is not there. {html.escape(waits)}"
             return self.post_youtube_short(run_id)   # private first, or in public with the switch off
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]),
                                                  Path(run["thumbnail_cover_path"]), Path(run["thumbnail_grid_path"]),
@@ -3693,9 +3700,12 @@ class PipelineCoordinator:
         out = self._private_shorts().release(run_id)
         self._after_release(run_id, out, say=False)
         if out["state"] in ("missing", "busy"):
+            posted = (self.db.get_run(run_id) or {}).get("status") == "published"
+            then = ("another private copy is uploaded, and it goes public once the Reel has posted."
+                    if short_upload.switched_on() else "" if posted else "the Short goes up with its Reel.")
             return short_check_screen(self.db, run_id, {"status": "not_found" if out["state"] == "missing" else "busy",
                                                         "asked": True, "complete": True, "private": True,
-                                                        "public_next": not short_upload.switched_on()})
+                                                        "then": then})
         text, rows = posting_episode(self.db, run_id)
         return f"▶️ YouTube shows it again.\n\n{text}", rows
 

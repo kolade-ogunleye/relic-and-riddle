@@ -1738,6 +1738,29 @@ def _short_hold(db, run_id: str) -> str | None:
     return None
 
 
+def short_waits(db, run_id: str) -> str | None:
+    """Why Post Short now waits for this run's Reel, with when that posts, or None. Never for good: a Reel that failed,
+    or one no longer booked (cancelled, because you posted it by hand, say), leaves its Short to you."""
+    status = (db.get_run(run_id) or {}).get("status")
+    reels = [p for p in db.list_scheduled_posts(("pending", "blocked", "posting", "failed", "cancelled", "expired",
+                                                 "published", "unknown"), run_id=run_id) if p["kind"] == "reel"]
+    if status == "published" or db.upload_answer(run_id) == "published":
+        return None
+    by_hand = " Posted the Reel by hand? Cancel its booking on Posting first, then Post Short now."
+    booked = next((p for p in reels if p["status"] in ("pending", "blocked", "posting")), None)
+    if status == "publishing" or (booked and booked["status"] == "posting"):
+        return "Its Reel is being posted now, and the Short follows it."
+    if status == "publish_unknown":
+        return "It is not known yet whether its Reel posted: answer It posted or It didn't post first."
+    if booked and booked["status"] == "blocked":
+        return "Its Reel is held and has not posted; the Short goes up with it." + by_hand
+    if booked:
+        return f"Its Reel has not posted yet; the Short goes up with it: {_when(booked.get('due_at'))}." + by_hand
+    if status == "failed" or reels:
+        return None
+    return "Its Reel has not posted yet; the Short goes up with it."
+
+
 def short_refusal(db, run_id: str) -> str | None:
     """Why Post Short now is not offered for this run now, or None (confirm_short; the stale tap's answer: N3). A Short
     sent before (unknown or failed) is found or settled through 🔎 Check YouTube Short instead."""
@@ -1751,7 +1774,8 @@ def short_refusal(db, run_id: str) -> str | None:
     from .short_upload import is_missing
     if not why and is_missing(db, run_id):   # rc90: your answer first
         why = "YouTube does not show its private copy: tap 🔎 Check YouTube Short first, so it never goes up twice."
-    return why or _short_hold(db, run_id) or (SHORT_SENT_BEFORE if short_unsettled(shorts) else None)
+    return why or short_waits(db, run_id) or _short_hold(db, run_id) or (
+        SHORT_SENT_BEFORE if short_unsettled(shorts) else None)
 
 
 def short_attempts(db, run_id: str) -> list[str]:
@@ -1866,10 +1890,8 @@ def short_check_screen(db, run_id: str, found: dict) -> tuple[str, list[list[dic
     lines += ["", "Look for it in YouTube Studio (Content, Shorts), then say:",
               "✅ <b>It's on YouTube</b>: it is recorded as posted. To keep its link, reply to this message with it.",
               "📤 <b>Not there, post it</b>: "
-              + ("another private copy is uploaded, and it goes public once the Reel has posted."
-                 if found.get("private") and not found.get("public_next") else
-                 "Upload-Post retries it, or it is uploaded once more as a new upload. It goes up on YouTube at "
-                 "once.")]
+              + (found.get("then") or "Upload-Post retries it, or it is uploaded once more as a new upload. "
+                                      "It goes up on YouTube at once.")]
     hold = _short_hold(db, run_id) or (until and f"before {short_limit_time(until)} it fails again; tap 🔎 Check "
                                                  "YouTube Short after then")
     token = None if hold else issue_consent(db, SHORT_REPOST_CONSENT, run_id, _short_repost_binding(db, run_id),

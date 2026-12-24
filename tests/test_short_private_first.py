@@ -1955,7 +1955,7 @@ def test_t1_not_there_before_the_reel_uploads_nothing_in_public(coord, db, servi
         conn.execute("UPDATE short_uploads SET state = 'missing'")
     service.videos.clear()
     off()
-    assert "goes up with its Reel" in coord.repost_youtube_short(RUN) and len(service.uploads) == 1
+    assert "the Short goes up with it" in coord.repost_youtube_short(RUN) and len(service.uploads) == 1
     assert _slot(coord)["status"] == "published" and len(service.public()) == 1
 
 
@@ -2016,3 +2016,102 @@ def test_t4_upload_post_is_asked_about_a_lost_upload_every_ten_minutes_at_most(c
     for minute in range(240, 300):
         coord.release_private_shorts(SLOT + timedelta(minutes=minute))
     assert asked and 5 <= asked.count(f"{RUN}:youtube-short") <= 6 and service.edits == []
+
+
+# ============================================================================= the final check (U1, U2, U4)
+@pytest.fixture
+def typed(coord, db, monkeypatch):
+    """Post Short now typed as a command, and its Yes: what the bot answers."""
+    from src import control
+    monkeypatch.setattr(control, "_promotion_binding", lambda db_, run_id: {
+        "run": run_id, "decision": "approved", "revision": 1, "card": 1, "fingerprint": "f"})
+    handle = _answers(coord, db)
+
+    def ask():
+        text, buttons = handle("ytshort", db.run_key(RUN))
+        yes = [b["callback_data"] for row in buttons for b in row if b.get("callback_data", "").startswith("ytshort:")]
+        return handle("ytshort", yes[0].partition(":")[2])[0] if yes else text
+    return ask
+
+
+@pytest.mark.parametrize("switch", [True, False])
+@pytest.mark.parametrize("reel, says", [
+    ("booked", "goes up with it: Sat 26 Dec 11:00 ABT"), ("held", "Its Reel is held"),
+    ("being posted", "being posted now"), ("not known", "answer It posted or It didn't post first"),
+    ("never booked", "goes up with it.")])
+def test_u1_no_short_goes_up_in_public_before_its_reel(coord, db, service, monkeypatch, typed, switch, reel, says):
+    monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", switch)
+    booking = db.list_scheduled_posts(("pending",), run_id=RUN)[0]["id"]
+    if reel == "held":
+        db.update_scheduled_post(booking, "blocked")
+    elif reel == "never booked":
+        with db._conn() as conn:
+            conn.execute("DELETE FROM scheduled_posts")
+        db.update_run(RUN, "approved")
+    elif reel != "booked":
+        db.update_run(RUN, {"being posted": "publishing", "not known": "publish_unknown"}[reel])
+    text = typed()
+    assert "Short not offered" in text and says in text.replace("&#x27;", "'")
+    assert says in coord.post_youtube_short(RUN).replace("&#x27;", "'")         # and however else it is asked for
+    assert service.uploads == []
+
+
+@pytest.mark.parametrize("switch", [True, False])
+@pytest.mark.parametrize("reel", ["failed", "posted by hand"])
+def test_u1_a_reel_that_failed_or_was_posted_by_hand_leaves_its_short_to_you(
+        coord, db, service, monkeypatch, typed, switch, reel):
+    coord.upload_private_shorts(NIGHT)
+    monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", switch)
+    booking = db.list_scheduled_posts(("pending",), run_id=RUN)[0]["id"]
+    if reel == "failed":
+        db.update_scheduled_post(booking, "failed")
+        db.update_run(RUN, "failed")
+    else:
+        assert "Cancel its booking on Posting first" in typed()
+        coord.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
+        coord.cancel_post(booking)
+    assert "YouTube Short posted" in typed() and len(service.public()) == 1
+    db.update_run(RUN, "approved")                                     # its Reel is posted here after all
+    assert _slot(coord)["status"] == "published"
+    _passes(coord, 1, 24, start=SLOT)
+    assert len(service.public()) == 1 and len(_published(db)) == 1
+
+
+def test_u1_the_same_without_a_private_copy_and_its_reel_posted_later(coord, db, service, off, typed):
+    off()
+    db.update_scheduled_post(db.list_scheduled_posts(("pending",), run_id=RUN)[0]["id"], "failed")
+    db.update_run(RUN, "failed")
+    assert "YouTube Short posted" in typed()
+    assert _slot(coord)["status"] == "published" and len(service.uploads) == 1
+
+
+@pytest.mark.parametrize("posted", [True, False])
+def test_u2_not_there_while_another_action_runs_says_it_was_not_noted(coord, db, service, off, posted):
+    coord.upload_private_shorts(NIGHT)
+    with db._conn() as conn:
+        conn.execute("UPDATE short_uploads SET state = 'missing'")
+    service.videos.clear()
+    off()
+    if posted:
+        db.update_run(RUN, "published")
+    lease = coord.publisher._short_lease(RUN)
+    said = coord.repost_youtube_short(RUN)
+    assert "Not noted: another action" in said and "again" in said
+    assert _states(coord) == ["missing"] and len(service.uploads) == 1
+    coord.publisher._short_release(RUN, lease)
+    assert ("posted" if posted else "Noted") in coord.repost_youtube_short(RUN) and _states(coord) == ["set_aside"]
+
+
+@pytest.mark.parametrize("switch, posted, says", [
+    (False, False, "the Short goes up with its Reel."), (False, True, "It goes up on YouTube at once."),
+    (True, False, "goes public once the Reel has posted."), (True, True, "goes public once the Reel has posted.")])
+def test_u4_the_check_screen_says_when_the_short_goes_up(coord, db, service, monkeypatch, switch, posted, says):
+    coord.upload_private_shorts(NIGHT)
+    with db._conn() as conn:
+        conn.execute("UPDATE short_uploads SET state = 'missing'")
+    service.videos.clear()
+    monkeypatch.setattr(config, "SHORTS_PRIVATE_FIRST", switch)
+    if posted:
+        db.update_run(RUN, "published")
+    text = coord.check_youtube_short(RUN)[0]
+    assert says in text and text.count("goes up") + text.count("goes public") == 1

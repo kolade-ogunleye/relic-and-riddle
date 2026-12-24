@@ -537,12 +537,14 @@ class PrivateShorts:
             log.warning("The YouTube Short of %s could not be checked: %r", run_id, e)
             raise ValueError(f"it could not be checked ({type(e).__name__})") from e
 
-    def not_there(self, run_id: str) -> None:
-        """Your answer "Not there" for the copy YouTube does not show: it no longer stands in the way of another."""
+    def not_there(self, run_id: str) -> bool:
+        """Your answer "Not there" for the copy YouTube does not show: it no longer stands in the way of another. False
+        while another action on the Short runs: nothing was noted."""
         with self.publisher.short_action(run_id) as mine:
             for row in copies(self.db, run_id) if mine else []:
                 if row["state"] == "missing":
                     _move(self.db, row, "not_there", not_there=True, why="you said it is not on YouTube")
+            return mine
 
     # -- which Shorts to upload now
     def _booked(self, now: datetime) -> list[tuple[datetime, str]]:
@@ -968,7 +970,7 @@ class PrivateShorts:
         be read. A ready copy YouTube does not show waits for your answer to 🔎 Check YouTube Short; a spare one it does
         not show was deleted. Not `at_slot` (whose claim is moments old), nor beside a public upload Upload-Post knows
         and nobody recorded: its request id gives the same upload back for 24 hours only."""
-        if not copies(self.db, run_id):
+        if not copies(self.db, run_id) and not _public_records(self.db, run_id):
             return None
         with self.publisher.short_action(run_id) as mine:
             rows, records = copies(self.db, run_id), self.publisher.short_rows(run_id)

@@ -185,6 +185,24 @@ def test_words_that_cannot_go_on_a_story_are_refused_in_plain_words_and_kept(run
     assert "cannot go on the Story" in edit_refusal.blocks(kept)[0]
 
 
+def test_a_figure_is_drawn_with_the_hedge_the_facts_give_it_and_the_reply_says_so(run, db):
+    payload = {**_payload(), "narration_script": "Waves cannot break this wall. It runs for about 900 metres."}
+    db.update_run("review", "pending_approval", script_payload=stamp_as_checked(payload, main.fact_sheet_path("t")))
+    reply = run.edit_copy("review", {"story_1_line1": "900 METRES", "story_1_line2": "OF STONE"})
+    assert reply.startswith("✅") and "the facts give that figure with its hedge" in reply, reply
+    assert "ABOUT 900" in reply
+
+
+def test_a_credit_the_live_frames_already_lack_is_not_the_edit_s_refusal(run, db, monkeypatch):
+    from src import multi_format
+    problem = "story_01_hook.jpg: its photo's credit takes 6 lines"
+    monkeypatch.setattr(multi_format, "story_credit_report", lambda frames: {
+        "credited": [], "problems": [problem] if story_edit.STAGED in str(frames[0]) else []})
+    assert "credit takes 6 lines" in run.edit_copy("review", {"story_1_line1": "NO WAVE BROKE"})
+    monkeypatch.setattr(multi_format, "story_credit_report", lambda frames: {"credited": [], "problems": [problem]})
+    assert run.edit_copy("review", {"story_1_line1": "NO WAVE BROKE"}).startswith("✅")
+
+
 def test_a_line_the_fact_check_refuses_leaves_the_old_set(run, db, monkeypatch):
     before = files(run.run_dir)
     refused = trace_check.Findings("1 untraceable claim(s)",

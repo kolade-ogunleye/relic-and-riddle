@@ -57,8 +57,9 @@ Note 1: the 1.95 px is Richat's range, read against a photograph; on a flat grou
 
 ## Resting frames
 
-Identical to the byte, with identical contrast records, for every number card, timeline, section, route, map, chapter,
-myth, quote, hook, end card and then-and-now rendered here, in both orientations where the graphic has two. Exceptions:
+Identical to the byte, with identical contrast records, for number cards, timelines, sections, chapter, myth, quote and
+end cards in both orientations, for Gol Gumbaz's map in both, and for the other maps, the route, the hook card and the
+then-and-now in 9:16 (their 16:9 was not compared). Exceptions:
 
 1. Scale drawings: 421 to 2,786 of 2,073,600 pixels differ by 1 level (2 at most). The old push ended at a scale of
    0.99999, not 1, on the file's last frame, so that frame was itself resampled. One graded ratio of the 16:9 height
@@ -72,10 +73,9 @@ myth, quote, hook, end card and then-and-now rendered here, in both orientations
   backdrop and with it the contrast records, so it is listed for a decision and not done. The cards now draw in well under
   half their former time, which would pay for it.
 - The order in which a map's names arrive, and slower or capped zooms: design.
-- Two faults seen in passing belong to the layout lane: "10,000–20,000" rests 20 px past the text box in 9:16 and 14 px
+- One fault seen in passing belongs to the layout lane: "10,000–20,000" rests 20 px past the text box in 9:16 and 14 px
   in 16:9, so that pair gets no settle (a group is never scaled out of the box).
 - A map whose only opening name also stands at rest now opens without a name (Great Zimbabwe, until 1.9 s).
-
 - One map's home name comes in later: MEXICO on Monte Albán from 1.30 s, not 0.63 s. The rule is unchanged (every travel
   frame must read at the text gate, as drawn), but the name now stands at its exact place, and on one frame one letter
   there crosses a dark fold of the relief: 3.36:1, where the rounded place read 4.80:1. The other two production maps

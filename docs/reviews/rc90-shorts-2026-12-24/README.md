@@ -98,7 +98,9 @@ characters on a screen.
 - The reviewer's probes ran again on this code. No double in the crash matrix, one public Short in P1, P2, P5, P8 and P9;
   P3 with the change already made keeps the two that the earlier release caused, and says so. Their switch-off probe
   (84 cases, 137 requests) and ours (96 uploads) are both byte-identical to 5618fc53.
-- Counts of the nearest files: see the hand-back.
+- The 70 nearest files, local time and `TZ=UTC0`: 3,162 passed, 1 failed, 1 skipped each time. The failure was one new
+  test that read the real clock: inside the upload window a Short found at night waits for the next audience hour, as
+  ruled. The file now has a clock of its own, and passes at 7 hours of the day, two of them inside the window.
 - Most of the suite imports a touched file (`src/config.py`, `main.py`). The files beyond those 110 are for CI or a
   later run; no result is claimed for them here.
 - Lint ratchet: no new finding. Pyright: 0 errors.

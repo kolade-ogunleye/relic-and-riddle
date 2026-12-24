@@ -31,6 +31,26 @@ LIMIT = {"platform": "youtube", "success": False, "error_code": "youtube_project
                           "Pacific Time (2026-12-27 08:00 UTC)."}
 
 
+CLOCK = datetime(2026, 12, 25, 20, 0, tzinfo=UTC)    # the tests' own "now", outside the upload window
+
+
+class _OneClass(type(datetime)):
+    def __instancecheck__(cls, value):
+        return isinstance(value, datetime)
+
+
+class _Clock(datetime, metaclass=_OneClass):
+    """datetime whose now() is CLOCK: what a Short waits for depends on the hour, a test's result never on the hour
+    it is run at."""
+    @classmethod
+    def now(cls, tz=None):
+        return CLOCK.astimezone(tz) if tz else CLOCK.replace(tzinfo=None)
+
+
+def _now():
+    return CLOCK
+
+
 OURS = "UCfixtureOurChannel00000"
 
 
@@ -132,6 +152,8 @@ def service(monkeypatch):
     monkeypatch.setattr(publisher, "attempted_platforms", lambda *a, **k: ["instagram", "facebook", "youtube-short"])
     monkeypatch.delenv(main.RELEASE_RECEIPT_ENV, raising=False)
     short_upload._CHANNEL.clear()
+    monkeypatch.setattr(short_upload, "datetime", _Clock)
+    monkeypatch.setattr(main, "datetime", _Clock)
     return Service(monkeypatch)
 
 
@@ -458,7 +480,7 @@ def test_a_release_that_fails_repeats_for_the_same_video_with_growing_pauses(coo
     service.edit = (502, {"success": False, "error": "YouTube did not answer.", "error_code": "youtube_unreachable"})
     out = _posted(coord)
     assert out["status"] == "later" and "not public yet: YouTube did not answer" in out["error"]
-    start, tries = datetime.now(UTC), []
+    start, tries = _now(), []
     for minute in range(0, 420):
         before = len(service.edits)
         coord.release_private_shorts(start + timedelta(minutes=minute))
@@ -481,15 +503,15 @@ def test_a_release_that_fails_repeats_for_the_same_video_with_growing_pauses(coo
     (403, {"success": False, "error": "The request cannot be completed because you have exceeded your quota."})])
 def test_a_used_up_allowance_for_changes_is_said_plainly_and_waited_out(coord, service, code, body):
     coord.upload_private_shorts(NIGHT)
-    resets = datetime.now(UTC) + timedelta(hours=9)
+    resets = _now() + timedelta(hours=9)
     service.edit = (code, {**body, "resets_at": resets.isoformat()})
     out = _posted(coord)
     assert "YouTube's daily allowance for changes through Upload-Post is used up" in out["error"]
     assert _copy(coord)["next_at"] == pytest.approx(resets.timestamp())
-    coord.release_private_shorts(datetime.now(UTC) + timedelta(hours=2))
+    coord.release_private_shorts(_now() + timedelta(hours=2))
     assert _needs(coord) == []
     for hours in (3.1, 4, 5):                                          # said after 3 h, though its next try is later
-        coord.release_private_shorts(datetime.now(UTC) + timedelta(hours=hours))
+        coord.release_private_shorts(_now() + timedelta(hours=hours))
     assert len(_needs(coord)) == 1 and len(service.edits) == 1 and "allowance for changes" in _needs(coord)[0][0]
     service.edit = None
     coord.release_private_shorts(resets + timedelta(seconds=1))
@@ -528,7 +550,7 @@ def test_a_first_comment_is_sent_once_whatever_the_answer(coord, service, answer
     _posted(coord)
     service.comment = answer
     for minute in range(0, 120, 5):
-        coord.release_private_shorts(datetime.now(UTC) + timedelta(minutes=minute))
+        coord.release_private_shorts(_now() + timedelta(minutes=minute))
     assert len(service.comments) == sent and _copy(coord)["detail"]["comment_state"] == ends
 
 
@@ -636,7 +658,7 @@ def test_an_upload_never_keeps_a_slot_waiting(coord, service, tmp_path):
     assert seen["slot"] == {"status": "later", "error": "uploading as private now"}
     assert seen["gate"] == ["a YouTube Short is being uploaded"]       # an install waits for it
     assert not [r for r in release_gate.check(str(coord.db.db_path), now=NIGHT) if "Short" in r]
-    coord.release_private_shorts(datetime.now(UTC) + timedelta(minutes=1))
+    coord.release_private_shorts(_now() + timedelta(minutes=1))
     assert len(service.public()) == 1
 
 
@@ -884,7 +906,7 @@ WORKED = (200, {"success": True, "status": {"privacyStatus": "public", "contains
 def _passes(coord, *hours, start=None):
     """Both jobs, at each of these hours from now."""
     for h in hours:
-        at = (start or datetime.now(UTC)) + timedelta(hours=h)
+        at = (start or _now()) + timedelta(hours=h)
         coord.upload_private_shorts(at)
         coord.release_private_shorts(at)
 
@@ -1064,7 +1086,7 @@ def test_f3_a_copy_being_made_public_stops_when_an_earlier_release_posted_its_ow
     service.edit, service.read = (502, {"success": False}), UNREAD
     _posted(coord)
     assert _states(coord) == ["releasing"]
-    now = datetime.now(UTC)
+    now = _now()
     assert "a YouTube Short is being made public" in release_gate.check(str(db.db_path), now=now)   # an install waits
     assert not [r for r in release_gate.check(str(db.db_path), now=now + timedelta(hours=7)) if "Short" in r]
     if applied:
@@ -1150,7 +1172,10 @@ def test_f4_an_upload_not_yet_read_is_not_changed(coord, db, service):
     _passes(coord, 1, 2, start=NIGHT + timedelta(days=1))
     assert len(service.uploads) == 1                                   # nothing else goes up beside an unread copy
     service.read = None
-    coord.release_private_shorts(datetime.now(UTC) + timedelta(days=9))
+    night = NIGHT + timedelta(days=2)
+    coord.release_private_shorts(night)
+    assert _states(coord) == ["private"] and service.public() == []    # seen at night: public at an audience hour
+    coord.release_private_shorts(night + timedelta(hours=9))
     assert len(service.public()) == 1
 
 
@@ -1316,7 +1341,7 @@ def test_f13_a_time_that_cannot_be_meant_never_stops_a_screen_or_a_try(coord, db
     service.edit = (429, {"success": False, "error_code": "youtube_quota_exhausted", "resets_at": value,
                           "retry_after": value})
     _posted(coord)
-    now = datetime.now(UTC).timestamp()
+    now = _now().timestamp()
     assert _states(coord) == ["releasing"] and now < _copy(coord)["next_at"] < now + 2 * 86400 + 60
     assert "allowance for changes" in posting_view.posting_episode(db, RUN)[0]
 

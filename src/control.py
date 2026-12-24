@@ -49,10 +49,24 @@ EDIT_LABELS = (("title", "title"), ("first comment", "first_comment"),
 COPY_BUTTON_LIMIT = 256  # Telegram's copy_text button holds at most this many characters
 
 
-def edit_prompt(payload: Dict[str, Any], run_key: str):
+EDIT_ROOM = 3900         # characters of an Edit card: within Telegram's 4,096-character message limit
+
+
+def story_prompt(stories: str, run_key: str) -> str:
+    """The Story text of Edit text on a card of its own, when the first card cannot hold it (`stories`:
+    story_edit.template). A reply to it is read as a reply to the first: it carries the same [edit run] line."""
+    return ("📱 <b>Edit the Story text</b>\n\n"
+            "Copy the block, change the lines you want and reply to this message. The changed Story is drawn again on "
+            "its own photo; the video, voice, music and cover stay as they are.\n\n"
+            f"<pre><code class=\"language-text\">[edit run {html.escape(run_key)}]\n{html.escape(stories)}"
+            "</code></pre>")
+
+
+def edit_prompt(payload: Dict[str, Any], run_key: str, stories: str = ""):
     """✏️ Edit text: the current copy as a ready-to-edit template in a code block (Telegram offers Copy
     on it), plus one-tap copy buttons for the short fields. Credit lines are left out: an edited
-    caption keeps them automatically. Unchanged fields sent back are ignored."""
+    caption keeps them automatically. Unchanged fields sent back are ignored. `stories`: the drawn Stories' text
+    (story_edit.template), in the block when the message holds it whole; else named as the next card (story_prompt)."""
     from .credits import is_attribution_line, is_hashtag_line
     def own(text):  # the wording only: hashtags and credits are kept for the operator
         kept = [ln for ln in (text or "").splitlines() if not is_attribution_line(ln) and not is_hashtag_line(ln)]
@@ -71,11 +85,16 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             "• Narration and on-screen text are part of the video: use Regenerate for those.")
+             + ("• A changed Story line draws that Story again on its own photo.\n" if stories else "")
+             + "• Narration and the words in the video are part of it: use Regenerate for those.")
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
+    if stories and len(intro) + len(template) + len(stories) + len(trailer) + 2 <= EDIT_ROOM:
+        template += "\n\n" + stories
+    elif stories:
+        trailer = "\n\n📱 The Story text is on the next card." + trailer
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
-    if len(intro) + len(template) + len(trailer) > 3900:  # Telegram's 4,096-character message limit
+    if len(intro) + len(template) + len(trailer) > EDIT_ROOM:
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
         block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
@@ -717,7 +736,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
                "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
-               "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
+               "rvf": "Full caption", "rvy": "Story text",
+               "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
                "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
@@ -4483,8 +4503,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 key += f"@{approval['revision']}"
             setting = f"{EDIT_OPEN_KEY}:{user}" if user else EDIT_OPEN_KEY
             db.set_setting(setting, json.dumps({"run": key, "at": clock.time()}))
-            return edit_prompt(payload, key)
+            from . import story_edit
+            stories = story_edit.template(db.get_run(run_id))
+            prompt = edit_prompt(payload, key, stories)
+            text, buttons = prompt if isinstance(prompt, tuple) else (prompt, None)
+            if not stories or html.escape(stories) in text or send_message is None:
+                return prompt
+            send_message(text, buttons)   # sent here, so the Story card comes after it
+            send_message(story_prompt(stories, key), None)
+            return ""
         if command == "edittext":
+            from . import story_edit
             key, _, text = args.partition(" ")
             fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
                       "caption": "caption"}
@@ -4492,12 +4521,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # this set the title to the whole text (dev, 2026-10-23).
             # After a label's colon, only spaces on the same line: "title:" left blank above "first comment: …"
             # made the title the whole next line (blank fields are ignored instead).
-            parts = re.split(r"(?:^|\n|;\s*)(title|first comment|carousel caption|caption)[ \t]*:[ \t]*",
-                             text.strip(), flags=re.IGNORECASE)
-            changes = {fields[label.lower()]: value.strip().rstrip(";").strip()
+            parts = re.split(rf"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption|{story_edit.LABEL})"
+                             r"[ \t]*:[ \t]*", text.strip(), flags=re.IGNORECASE)
+            changes = {fields.get(label.lower()) or story_edit.field_key(label): value.strip().rstrip(";").strip()
                        for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
+            if odd := story_edit.misread(changes, labelled=len(parts) > 1):   # never taken as a caption
+                return (f"Nothing was changed: “{html.escape(odd)}” is not a Story line I know. Use the labels as the "
+                        "Edit text card has them, like <code>story 1 line 1:</code>. For a caption with those words, "
+                        "start it with <code>caption:</code>.")
             action = (run_actions or {}).get("edit")
             if action is None:
                 return "Editing works while the bot or daemon is running."

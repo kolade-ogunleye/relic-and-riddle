@@ -456,6 +456,9 @@ def review_fingerprint(db, run_id, *, assets=None, run=None, legacy=False):
         raise ValueError("This run has no review video")
     video = Path(run["master_video_path"])
     root = video.parent.resolve()
+    from .story_edit import UNFINISHED, whole
+    if not whole(run):   # fails closed: no delivery, no approval and no post of a half-made Story set (rc90)
+        raise ValueError(UNFINISHED)
     digest = hashlib.sha256(json.dumps(run.get("script_payload") or {}, sort_keys=True).encode())
     if assets is not None:
         assets["copy"] = digest.hexdigest()

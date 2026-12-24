@@ -1416,9 +1416,11 @@ class QualityAuditor:
             "slides_audited": len(slides),
         }
 
-    def audit_story_cards(self, story_dir: Path, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def audit_story_cards(self, story_dir: Path, payload: Optional[Dict[str, Any]] = None,
+                          look: bool = True) -> Dict[str, Any]:
         """Audits generated Story frames for 9:16 aspect ratio, blank cards, UI safe zone violations, and engagement bait,
-        then looks at each frame with its own words (still_vision; informational findings)."""
+        then looks at each frame with its own words (still_vision; informational findings). `look` False: the measured
+        checks only, no model call (an edited Story, src/story_edit.py)."""
         target_dir = story_dir / "stories" if (story_dir / "stories").is_dir() else story_dir
         issues: List[Dict[str, Any]] = []
         score = 100
@@ -1541,9 +1543,10 @@ class QualityAuditor:
             except (ValueError, KeyError, TypeError) as e:
                 issues.append({"type": "story_layout_unreadable", "severity": "minor", "issue": f"stories/layout.json: {e}"})
 
-        from . import still_vision
-        issues.extend(still_vision.findings(cards, "Story frame", [still_vision.story_copy(payload, i) for i in range(len(cards))],
-                                            "story_frame_look", "card"))
+        if look:
+            from . import still_vision
+            words = [still_vision.story_copy(payload, i) for i in range(len(cards))]
+            issues.extend(still_vision.findings(cards, "Story frame", words, "story_frame_look", "card"))
 
         final_score = max(0, min(100, score))
         certified = (final_score == 100 and len([iss for iss in issues if iss.get("severity") in ("critical", "major")]) == 0)

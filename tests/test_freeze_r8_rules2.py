@@ -127,7 +127,9 @@ def test_a_kicker_forced_off_its_ground_falls_back_and_says_so():
 # (no overlay label set to plan); its guards are tests/test_layout_c8_r7.py and _r8.py.
 SET_RENDERERS = [(end_card.frames, "plan_label_set"),
                  (multi_format.MultiFormatGenerator.generate_carousel_sequence, "deck_kicker_step"),
-                 (multi_format.MultiFormatGenerator.generate_story_sequence, "deck_kicker_step"),
+                 # rc90: the run and an edit of a Story's words draw the set through one function, which plans it
+                 (multi_format.MultiFormatGenerator.generate_story_sequence, "_draw_story_set"),
+                 (multi_format.MultiFormatGenerator._draw_story_set, "deck_kicker_step"),
                  (multi_format.redraw_carousel_slide, "kicker_set"), (multi_format.redraw_story_frame, "kicker_set")]
 
 

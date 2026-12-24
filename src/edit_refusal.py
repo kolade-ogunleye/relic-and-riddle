@@ -45,7 +45,9 @@ def claims(findings: Any) -> list[dict[str, str]]:
 
 
 def line(claim: dict[str, str]) -> str:
-    """One refused claim in plain words: “claim” (where): why."""
+    """One refused claim in plain words: “claim” (where): why; a reason with no words to quote: where: why."""
+    if claim.get("claim") == claim.get("where"):
+        return f"{claim['where']}: {clip(claim.get('why') or '', WHY_ROOM)}"
     where = f" ({claim['where']})" if claim.get("where") else ""
     why = f": {clip(claim['why'], WHY_ROOM)}" if claim.get("why") else ""
     return f"“{clip(claim['claim'], CLAIM_ROOM)}”{where}{why}"

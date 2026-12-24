@@ -221,7 +221,10 @@ def draw(generator: Any, run_dir: Path, payload: dict[str, Any], changed: set[in
     reasons = [_no_glyph(n, e.get("text"), e.get("chars")) for n, e in entries.items() if e.get("refused")]
     for n in sorted(changed):
         reasons += _figure_reasons((entries[n].get("figure_withheld") or {}).get("figures"), n)
-    reasons += [_reason("Stories", "", _plain_story_problem(p)) for p in story_credit_report(frames)["problems"]]
+    # a credit the new set loses; one the live set lacks too is the release gate's to hold, not the new words' doing
+    held = story_credit_report([run_dir / "stories" / p.name for p in frames])["problems"]
+    reasons += [_reason("Stories", "", _plain_story_problem(p)) for p in story_credit_report(frames)["problems"]
+                if p not in held]
     if not reasons:
         reasons = _audited(payload, staged, {frames[n - 1].name: n for n in changed})
     if reasons:

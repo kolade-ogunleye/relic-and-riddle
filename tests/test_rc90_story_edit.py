@@ -96,8 +96,12 @@ def files(root):
             for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def slides_of(db, run_id):
+    return db.get_run(run_id)["script_payload"]["story_slides"]
+
+
 def slides(db):
-    return db.get_run("review")["script_payload"]["story_slides"]
+    return slides_of(db, "review")
 
 
 # ------------------------------------------------------------------ the edit
@@ -373,11 +377,11 @@ def test_a_mistyped_story_label_is_never_taken_as_a_caption(run, db, typed):
     assert edits == []
 
 
-def test_the_review_panel_sends_the_story_text_and_takes_it_back(db, tmp_path, monkeypatch, drawn):
+def test_the_panel_sends_the_story_text_takes_it_back_and_approves_only_the_new_set(db, tmp_path, monkeypatch, drawn):
     import shutil
 
     from src import config
-    from tests.test_ui01e_review_panel import a_review, callback_for, caption, deliver, make_bot, tap, typed
+    from tests.test_ui01e_review_panel import a_review, callback_for, caption, deliver, make_bot, rows, tap, typed
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
     bot, wire = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "one")
@@ -386,6 +390,7 @@ def test_the_review_panel_sends_the_story_text_and_takes_it_back(db, tmp_path, m
     payload = {**payload, "story_slides": SLIDES}
     db.update_run("one", "pending_approval", script_payload=payload)
     mid = deliver(bot, db, root, payload, "one")
+    before = rows(wire, mid)
     tap(bot, callback_for(wire, mid, "Edit text"), mid, "edit")
     assert "Story text" in caption(wire, mid)
     texts = []
@@ -394,9 +399,25 @@ def test_the_review_panel_sends_the_story_text_and_takes_it_back(db, tmp_path, m
                         if method == "sendMessage" else api(method, **kw))
     tap(bot, callback_for(wire, mid, "📱 Story text"), mid, "story")
     assert "story 1 line 1: WAVES BROKE" in texts[-1]["data"]["text"]
-    seen = []
-    typed(bot, "story 1 line 1: NO WAVE BROKE", handler=lambda command, args: seen.append((command, args)) or "ok")
-    assert seen and seen[0][0] == "edittext" and seen[0][1].endswith("story 1 line 1: NO WAVE BROKE")
+    # typed back: the edit runs, the panel is delivered again with the new frames, and only that delivery approves
+    old_approve = next(b["callback_data"] for row in before for b in row if b["text"] == "Approve & post")
+    old = {p["sha256"] for p in bot.review.record("one")["pictures"]}
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db, c.telegram_bot, c.multiformat_gen = db, bot, MultiFormatGenerator()
+    c.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
+    c._verify_final_copy = lambda payload, topic, approved=None: None
+    monkeypatch.setattr("src.telegram_state.proven_review_proxy", lambda run: Path(run["master_video_path"]))
+    handler = make_command_handler(db, lambda: None, lambda: "", run_actions={"edit": c.edit_copy})
+    typed(bot, "story 1 line 1: NO WAVE BROKE", handler=handler)
+    assert slides_of(db, "one")[0]["line1"] == "NO WAVE BROKE"
+    record = bot.review.record("one")
+    new = hashlib.sha256((root / "stories" / "story_01_hook.jpg").read_bytes()).hexdigest()
+    assert new in {p["sha256"] for p in record["pictures"]} - old
+    assert record["fingerprint"] == review_fingerprint(db, "one")
+    bot.review.tap({"id": "stale", "data": old_approve, "from": {"id": 7}, "message": {
+        "message_id": mid, "chat": {"id": 100}}}, None)
+    assert db.get_approval("one")["decision"] == "pending"
+    assert tap(bot, callback_for(wire, mid, "Approve & post"), mid, "now") == "approved"
 
 
 # ------------------------------------------------------------------ a headline that says what the narration denies
@@ -427,5 +448,3 @@ def test_one_story_is_no_context_for_the_next():
     old = {"story_slides": SLIDES}
     new = {"story_slides": [dict(SLIDES[0], body="The wall took every storm. It held."), *SLIDES[1:]]}
     assert trace_check.edit_scope(old, new) == [("story", "It held.")]
-
-

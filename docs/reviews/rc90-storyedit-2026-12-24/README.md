@@ -24,16 +24,21 @@ sheet on its own: nothing asked whether a Story says what the narration denies.
    (`trace_check.edit_scope` now reads Stories, each frame on its own). Words that cannot be drawn cost no check. A
    refusal says why, changes nothing, and is kept for the Posts page (`edit_refusal`, `drawn`).
 3. **Redraw.** `MultiFormatGenerator._draw_story_set` is the body of the existing Story function, now called by the run
-   and by the edit. The edit takes each frame's photo from its own layout record. The two frames share one title size
-   and one kicker step, so changing Story 1 can also change the size on Story 2.
+   and by the edit. The edit takes each frame's photo from its own layout record and draws the changed frame at the
+   set's recorded title size and kicker step; the other frame is copied byte for byte. Only when the words do not fit so
+   are both drawn again at one new size, and the owner is told before the new card.
 4. **Swap.** The set is drawn in a folder beside `stories/`; two renames and the database's compare-and-set commit put
    it in place. A journal written first lets `settle` finish or undo a swap a stopped process left, before a review is
-   sent again or its wait resumes. One edit of a run at a time, across processes.
+   sent again or its wait resumes, and only while the review waits. One edit of a run at a time, across processes. The
+   review is read again just before the swap. A set that is not whole binds nothing: no delivery, no approval.
 5. **Binding.** The commit raises the revision and clears the card, as every edit does; the review fingerprint reads the
    new frames, the new delivery shows them, and an older Approve is refused.
 6. **When.** Only while the review waits. Approved, booked and posted episodes are refused, each in its own words. Undo
    approval returns the review to waiting with a new revision, so it is edited like any other (`db.undo_review_decision`).
-7. **Stale findings.** The old frames' findings leave the run's audit record and the measured checks run on the new ones.
+7. **Beside the panel.** The bot answers all updates on one thread, so an edit from the review panel held up every
+   other tap for its minute. A Story edit now runs as a job: the panel answers at once and its Summary button works.
+   A caption edit still runs on that thread, as before.
+8. **Stale findings.** The old frames' findings leave the run's audit record and the measured checks run on the new ones.
    The model look at the frames is not run again: the reply asks the owner to look at them under Pictures.
 
 ### Second part: a headline that says what the narration denies
@@ -44,7 +49,18 @@ and title line, so its prompt now asks it to mark such a line "contradicts" (`SE
 
 The rule is in the prompt and not in `SYSTEM`: every stored fact review is signed under a fingerprint of `SYSTEM`, so
 changing it would unsign booked episodes, and unsign new ones after a rollback. A test pins that fingerprint to
-5618fc53's. Not measured: how often the live model applies it, or refuses a line it should not (that needs paid calls).
+5618fc53's.
+
+**Not measured; needs a live trial (paid calls, not run here).** Each case on both checkers' chain as configured:
+
+1. True contradictions caught: on a whole script, and on an edit, counted apart.
+2. Sound titles, covers and Stories refused.
+3. Lines it must spare: a hook that states a popular myth, a line that corrects it, questions, superlatives, and
+   "nobody knows" over a narration that gives views or estimates.
+4. Rewrites a script costs, with the rule and without it.
+5. Whether the note quotes a sentence the narration really has.
+6. The same verdict when the same copy is checked again.
+7. Any drop in the ordinary findings (figures, names, hedges).
 
 ## Evidence
 
@@ -67,7 +83,7 @@ covers and tiles, both carousel copies, the graphics, and Story 2.
 
 | Result | Runs | What happened |
 |---|---|---|
-| Edited | 5 | 73 to 87 files unchanged; only the Story files and the two records changed. In one, the shared title size also changed Story 2 |
+| Edited | 5 | 73 to 87 files unchanged; only the Story files and the two records changed. In one, Story 2 changed too (before fix round 1) |
 | Refused, correctly | 1 | "73 DAYS / UNDER SIEGE": the facts give the figure as an estimate. Only `edit_refused.json` was added |
 | Refused, wrongly | 1 | The old frame already lacked a credit that fits, and the edit was blamed for it. Fixed: only a credit the new set loses is refused; the release gate holds the rest |
 | Not tried | 1 | Today's figure gate refuses the run's own old words, so there was no "before" in today's design |
@@ -79,11 +95,41 @@ An edit took 50 to 70 seconds here, on a workstation at about 90% load, of which
 **Rollback.** A run edited here was opened with the code of 5618fc53: the same review fingerprint, a current signed fact
 review, two Stories booked and simulated as posted, the edited line on the frame, and the old single-frame redraw works.
 
-**Tests.** `tests/test_rc90_story_edit.py` (37). The edit, review, Story, figure-gate and fact-check files (55 files,
-1,511 tests): local time 1,508 passed, 1 failed, 2 skipped by existing conditions; the failure was two missing rows in the drawn-figure
-inventory, added since, and that test passes. UTC: 1,509 passed, 2 skipped. Not run: the other 408 test files that import a changed
-module, most of them only through `main.py`; the workstation was shared and a full pass would have taken hours.
+**Tests.** `tests/test_rc90_story_edit.py` (122). The nearest 79 files (edit, review, panel, Story, figure gate, fact
+check, jobs), after fix round 1: local time 2,140 passed, 3 skipped; UTC 2,140 passed, 3 skipped. The skips are
+existing conditions. The rest of the suite was not run here: CI covers it.
 
+## Fix round 1 (independent review of c85b8c55)
+
+| | Now | Test (`tests/test_rc90_story_edit.py`) |
+|---|---|---|
+| F1 | A hidden or control character, or more than two accents on a letter, is refused in every field, with where it is | `test_f1_*` |
+| F2 | Any error gives a plain refusal and the buttons back; details go to the log | `test_f2_*` |
+| F3 | A Story set that is not whole is neither delivered nor approved | `test_f3_*` |
+| F4 | Pending and revision are read again under the lock, before the swap | `test_f4_*` |
+| F5 | The small heading meets the figure gate line 1 meets, and gets its hedge | `test_f5_*` |
+| F6 | The rule names both places the narration can be, and spares myths and open questions | `test_f6_*` |
+| F7 | A figure on the other Story is named as that Story's; normally that Story is not judged at all | `test_f7_*` |
+| F8 | Only words that do not fit are called too long | `test_f8_*` |
+| F9 | The other Story stays byte for byte; if both must move, the owner is told first | `test_f9_*` |
+| F10 | The Posts page names fields as the edit card does | `test_f10_*` |
+| F11 | A near-miss label never becomes the caption; a caption that only contains such words saves | `test_f11_*`, `test_a_mistyped_*` |
+| F12 | A half-made swap is left alone once the review is decided | `test_f12_*` |
+| Taps | A Story edit runs beside the panel, one at a time | `test_a_story_edit_runs_beside_*` |
+
+Also fixed: a notice under a full Posts page was cut to its first words, which hid most of a refusal.
+
+**The reviewer's probes, run again:** 85 passed (they record, so their answers were read too). Hidden characters are
+refused in each case; stopped at each step of the swap, one whole set matching the copy is left; a second fault delivers
+nothing; decisions during the check move no file.
+
+**Nine sample runs, 27 small edits:** 20 made, 6 refused, 1 had nothing to change. Files a run: 68 to 93. Only the edited
+Story's files, `script_metadata.json`, `release_report.json` and `edit_refused.json` changed; the other Story changed in
+none (0 of 27; before, 30% to 43% of such edits moved the shared size). The six refusals are the two title lines
+overlapping, now said as such: the layout rule is older than this lane and holds a generated Story too.
+
+Two older runs with a figure today's gate refuses on the other Story are still refused, because their records are from
+before one shared size and the set must be drawn again; the reply names that Story and what to change.
 
 ## Limits
 

@@ -42,26 +42,53 @@ copy is still being made public.
 3. **A failed release repeats** for the same video id: after 1, 2, 4, 8, 15, then every 30 minutes, with no end. After 3
    hours it becomes one Needs-you item. A used-up allowance for changes is said as that, and the next try waits for its
    reset (the item still comes after 3 hours).
-4. **Read back.** A Short counts as public only when a read shows it. If that read gives no answer, the change's own
-   echo of YouTube's record is accepted. The AI declaration is sent again with the change, because Upload-Post echoes the
-   status only for fields sent beside the privacy, and YouTube gives this flag in no other answer. If the echo is missing
-   or false when the Short needs the label: Needs you.
+4. **Read back.** A Short counts as public only when a read shows it public on our own channel (its channel id is
+   compared with the connected channel's). An edit's own answer records nothing: Posting says "Upload-Post says it is
+   public; YouTube has not confirmed it yet", later passes only read, and after 3 hours a notice of its own asks you to
+   look. The AI declaration is sent again with the change, because Upload-Post echoes the status only for fields sent
+   beside the privacy, and YouTube gives this flag in no other answer. If the echo is missing or false when the Short
+   needs the label: Needs you.
 5. **Spare copies** are counted and named (video id, upload time) on the episode's Posting page, with a button to
    YouTube Studio. Nothing here deletes a video.
 6. **Slots never wait.** The early upload holds a lock of its own (`short-upload`), never the posting lock or the run's
    upload lock (`test_an_upload_never_keeps_a_slot_waiting` takes both during an upload). At the slot there are only two
    short calls, never an upload. Nothing is sent while posting is paused or `Pipeline.hold` exists.
-7. **Dry run.** Without a key, or on a dry-run service for a run you did not promote, the three requests are built,
-   logged and kept once, and nothing is sent.
+7. **Dry run.** Without a key, or on a dry-run service for a run you did not promote, the three requests are built and
+   logged, and nothing is sent.
 8. **`tests/test_daemon_wiring.py`:** a thread was recorded before its `start()` had returned, so one that another
    thread was still starting could be joined too early; and the test joined threads it does not name. It now records
    after `start()` and joins only its three loops.
 
 ## Why nothing public goes up twice
 
-Every upload asks for private. One database index allows a single `releasing`, `public` or `missing` copy per run, and
-only that video id is ever made public. The tests end the program, the connection or the answer at each step of the
-upload and of the release, and then count the public videos on a fake channel: always one.
+`src/short_upload.py` opens with its six rules and `MOVES`, the one table of states and what may follow each. Every
+write goes through it, and `test_every_state_and_event_of_the_table` walks all of it. Every upload asks for private. One
+database index allows a single `releasing`, `public` or `missing` copy per run. Before a copy is made public or another
+is uploaded, every known copy is read; one already public is the Short.
+
+## Independent review, round 1
+
+The review of 0ba78abf found four ways to a second public Short and ten smaller faults. Each has tests that fail there.
+
+| | Fault | Now | Test (`tests/test_short_private_first.py`) |
+|---|---|---|---|
+| F1 | "not shown" right after a change counted as gone; one tap uploaded another | never after a change that worked or had no clear answer; three reads in a row otherwise; only your "Not there" uploads again | `test_f1_*` (4) |
+| F2 | switch on after a cut-off public upload: a second one | the mark is written with the claim of the slot (`db.claim_publication(settings=)`); no mark and no copy is the public flow's | `test_f2_*` (2) |
+| F3 | rollback while being made public, then upgrade: a second one | any other record of a Short stops the copy; installs wait while one is being made public | `test_f3_*` |
+| F4 | no read after the upload; a wrong id was recorded | read on our channel before it is ready, before another upload and before a release | `test_f4_*` (6) |
+| F5 | an edit's echo recorded as posted | only a read records (ruling 4 above) | `test_f5_*` (2) |
+| F6 | a lost mark left the copy private for ever | the mark cannot be lost; one without it is derived by asking Upload-Post for the public flow's key | `test_f6_*` |
+| F7 | an unusual answer left it "sending" | every end of an upload is an outcome; one this process no longer makes is ended | `test_f7_*` (2) |
+| F8 | ten refusals, no notice | the reason at once; stopped after three of the same | `test_f8_*` (3) |
+| F9 | a late release skipped the release gate | the full gate whenever the slot did not check in the same pass | `test_f9_*` |
+| F10 | an earlier version stayed "ready" until the slot | compared and read every 30 minutes; the new one goes up before the slot | `test_f10_*` |
+| F11 | the first comment was the upload's | the one approved at the release | `test_f11_*` |
+| F12 | an error left `publish_run` after the Reel posted | nothing raises | `test_f12_*` |
+| F13 | far-off times broke Posting and the next try | a time an answer names counts only within 2 days | `test_f13_*` (2) |
+| F14 | the calls did not check for a recovery copy | they do | `test_f14_*` |
+
+Also simpler: one try for the first comment, a dry run keeps only its log line, and a long reason is cut to 120
+characters on a screen.
 
 ## Tests
 
@@ -83,8 +110,10 @@ stay. If the label is not echoed, each Short raises the AI-label item.
 ## Known limits
 
 - **Rollback while a Short says "not public yet":** an earlier release does not know that copy and could upload another
-  public one. Finish it first, or set it to Public in YouTube Studio (`docs/deployment.md`).
+  public one. Finish it first, or look in YouTube Studio (`docs/deployment.md`). An install does not start meanwhile, for
+  up to 6 hours.
 - If someone publishes from the command line with no daemon or bot running, a Short that is not public at once waits
   until one runs.
-- Upload-Post's "failed" (not the daily limit) and an answer that never came are counted as uploads that may have left
-  a private copy; the page says "may".
+- An upload whose answer never came is counted as one that may have left a private copy; the page says "may".
+- A Short found public before its Reel is recorded as posted, so that Reel's booking can no longer be cancelled from the
+  bot (its rule for anything already public).

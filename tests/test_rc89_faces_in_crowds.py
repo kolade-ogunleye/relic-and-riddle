@@ -347,3 +347,17 @@ def test_a_box_of_infinite_size_names_no_place_and_never_ends_the_check(monkeypa
     assert status.get("complete") is not False
     flat = np.full((64, 64, 3), 120, np.uint8)
     assert privacy.detect_human_faces(flat) == []
+
+
+def test_the_thorough_check_can_be_switched_off(monkeypatch, local):
+    """FACE_THOROUGH_CHECK=false: the first pass alone, over the photo as it is (no brightened look)."""
+    from src import config
+    assert config.FACE_THOROUGH_CHECK is True and privacy.thorough_check()   # on unless a host says otherwise
+    made = _model(monkeypatch)
+    img, at = _crowd(40)
+    monkeypatch.setattr("src.config.FACE_THOROUGH_CHECK", False)
+    monkeypatch.setattr(privacy, "_further_faces", lambda *a: pytest.fail("a further pass ran"))
+    monkeypatch.setattr(privacy, "_full_range", lambda *a: pytest.fail("the photo was brightened"))
+    status = {}
+    found = privacy.detect_human_faces(img, status=status)
+    assert made and 0 < sum(any(_holds(f, p) for f in found) for p in at) < 40 and status["complete"]

@@ -889,6 +889,11 @@ FACE_VERIFY_CLOUD = (os.getenv("FACE_VERIFY_CLOUD") or "false").strip().lower() 
 # tier (the operator confirms the billing; Google is the processor, docs/privacy.md); each call is recorded in llm_usage.
 # Off, or when the call fails, they are blurred and no crop is sent. Never the free-tier key. Off by default.
 FACE_VERIFY_CLOUD_AMBIGUOUS = (os.getenv("FACE_VERIFY_CLOUD_AMBIGUOUS") or "false").strip().lower() in ("true", "1", "yes")
+# The thorough look for faces on this machine (rc89): crowds, small, dim and very large faces. About 3 minutes more on
+# the first run that sees a topic's photos; later runs reuse the answer. false leaves the quick look alone (rc88's),
+# which found 172 of 345 labelled faces where the thorough one finds 325. A photo already looked at thoroughly keeps
+# that answer.
+FACE_THOROUGH_CHECK = (os.getenv("FACE_THOROUGH_CHECK") or "true").strip().lower() in ("true", "1", "yes")
 
 # Narration & Voiceover (edge-tts and Azure Speech)
 VOICE_PREFER = (os.getenv("VOICE_PREFER") or "elevenlabs").strip().lower()  # "elevenlabs" or "azure"

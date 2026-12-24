@@ -65,6 +65,13 @@ def ambiguous_cloud() -> bool:
     return not cloud_verify() and bool(getattr(config, "FACE_VERIFY_CLOUD_AMBIGUOUS", False))
 
 
+def thorough_check() -> bool:
+    """True when the further passes for crowds, small, dim and very large faces run on this machine
+    (FACE_THOROUGH_CHECK, on by default). With verification in the cloud there are none."""
+    from . import config
+    return not cloud_verify() and bool(getattr(config, "FACE_THOROUGH_CHECK", True))
+
+
 def _post_vision(url: str, body: dict, timeout: float, key: str = ""):
     """POST with a short backoff on rate limits and transient errors, so a busy API is not
     mistaken for "no faces found"."""
@@ -132,14 +139,17 @@ def _get_cascade() -> cv2.CascadeClassifier:
 ALGORITHM_VERSION = "v11_likeness"  # v11: every face of a crowd, small and dim ones too (rc89)
 
 
-def _cache_path(path: Path) -> Path:
+def _cache_path(path: Path, quick: bool = False) -> Path:
     """Where the blurred copy of `path` is kept: named by the photo's path and bytes, the algorithm and the verifier.
     Keyed by size and date, a photo rewritten with other content inside the same size and timestamp (a copy that keeps
-    dates) got the old photo's answer, and an untouched one copied afresh was checked again (rc89)."""
+    dates) got the old photo's answer, and an untouched one copied afresh was checked again (rc89).
+    `quick`: the answer of the first pass alone, which is never taken for the thorough one's."""
     from .config import GEMINI_MODEL
     from .lineage import source_key
     # A copy made by one verifier is not the other's answer.
     verifier = GEMINI_MODEL if cloud_verify() else f"local+ambiguous:{GEMINI_MODEL}" if ambiguous_cloud() else "local"
+    if quick:
+        verifier += "+first-pass"
     return CACHE_DIR / f"{path.stem}_{source_key(path, ALGORITHM_VERSION, verifier)}.png"
 
 
@@ -857,7 +867,8 @@ def detect_human_faces(
     # Stage 2: YuNet Neural Face Detection. Each box keeps YuNet's score for the local verdict. On this machine a
     # photo that is not bright is looked at a second time with its brightest parts brought to white (_full_range), as
     # the further passes see it; a box is judged on the picture it was found in.
-    bright = img if cloud else _full_range(img)
+    thorough = thorough_check()
+    bright = _full_range(img) if thorough else img
     yunet_candidates: list[tuple[tuple[int, int, int, int], float | None]] = []
     bright_candidates: list[Proposal] = []
     with _DETECTOR_LOCK:
@@ -919,7 +930,7 @@ def detect_human_faces(
             status["complete"] = False
         if verdict is not False:
             verified_faces.append(b)
-    if yunet_ran and not cloud:
+    if yunet_ran and thorough:
         further, ran = _further_faces(bright, verified_faces, bright_candidates, art_like)
         status["complete"] = status["complete"] and ran   # YuNet failed after the first pass: blurred, not cached
         if ask_ambiguous:
@@ -1135,6 +1146,12 @@ def blur_human_faces(
         return cache_file
     if output_path is None and _no_faces_mark(cache_file).exists():
         return image_path
+    if output_path is None and not thorough_check() and not cloud_verify():   # no thorough answer: the quick look's
+        cache_file = _cache_path(image_path, quick=True)
+        if cache_file.exists():
+            return cache_file
+        if _no_faces_mark(cache_file).exists():
+            return image_path
 
     img = cv2.imread(str(image_path))
     if img is None:

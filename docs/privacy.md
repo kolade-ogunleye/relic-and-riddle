@@ -46,6 +46,10 @@ manuscripts") is not artwork and is checked:
   photo's source record marks it as artwork. The face check itself sends no photo or face crop off the machine
   unless one of the next two settings is on. That holds for the face check only: other checks send photos to AI
   models on every run, on Google's unpaid tier first (see "What leaves the machine besides the face check").
+- **`FACE_THOROUGH_CHECK` (on by default):** the further passes described above, for crowds and for small, dim and
+  very large faces. They add about 3 minutes to the first run that sees a topic's photos. `false` leaves the first
+  pass alone, which misses about half the faces of a crowd; a photo already checked thoroughly keeps that answer, and
+  one checked quickly is checked again once the setting is back on.
 - **`FACE_VERIFY_CLOUD_AMBIGUOUS=true` (with `FACE_VERIFY_CLOUD=false`; off by default):** in an art-like
   photo (its source record names a relief, carving, statue, stained glass, gilding and the like:
   `privacy.looks_like_art`), each face the local check keeps is one it cannot tell from a carved or painted

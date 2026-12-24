@@ -140,3 +140,25 @@ def test_a_copy_that_cannot_be_put_in_place_serves_this_run(one_face, monkeypatc
     _held(monkeypatch)
     out = privacy.blur_human_faces(photo)
     assert out != photo and cv2.imread(str(out)) is not None and not privacy._cache_path(photo).exists()
+
+
+def test_switched_off_a_thorough_answer_is_kept_and_a_quick_one_never_stands_for_it(one_face, monkeypatch, tmp_path):
+    """FACE_THOROUGH_CHECK: off, a photo looked at thoroughly keeps its copy (a paid clip made of it stays valid) or its
+    no-faces mark; one never seen gets the quick look's answer, which is not used once the setting is back on."""
+    def thorough(on):
+        monkeypatch.setattr("src.config.FACE_THOROUGH_CHECK", on)
+    monkeypatch.setattr("src.config.FACE_VERIFY_CLOUD", False)
+    seen, plain = _photo(tmp_path, "seen.png"), _photo(tmp_path, "plain.png", grey=220)
+    thorough(True)
+    copy = privacy.blur_human_faces(seen)
+    assert privacy.blur_human_faces(plain) == plain and one_face == [120, 220]
+    thorough(False)
+    assert privacy.blur_human_faces(seen) == copy and privacy.blur_human_faces(plain) == plain
+    assert one_face == [120, 220]
+    new, empty = _photo(tmp_path, "new.png", grey=130), _photo(tmp_path, "empty.png", grey=230)
+    quick = privacy.blur_human_faces(new)
+    assert privacy.blur_human_faces(new) == quick != new and privacy.blur_human_faces(empty) == empty
+    assert privacy.blur_human_faces(empty) == empty and one_face == [120, 220, 130, 230]
+    thorough(True)
+    assert privacy.blur_human_faces(new) not in (quick, new) and privacy.blur_human_faces(empty) == empty
+    assert one_face == [120, 220, 130, 230, 130, 230]

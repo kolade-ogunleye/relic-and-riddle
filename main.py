@@ -2190,10 +2190,13 @@ class PipelineCoordinator:
         approved = copy.deepcopy(run["script_payload"])   # the copy as its review checked it (rc87: edit scope)
         payload = dict(run["script_payload"])
         old = {f: payload.get(f, "") for f in changes}
+        from src import publishable
         from src.credits import keep_attribution, keep_hashtags, without_short_lines
+        shortened = bool(publishable.shown_record(self.db, run_id).get(publishable.SHORT_COPY))
         for f in ("caption", "carousel_caption"):  # hashtags (unless replaced) and credits stay
             if f in changes:
-                changes[f] = without_short_lines(changes[f])   # rc91: the one credit line is the pipeline's own
+                if shortened:   # rc91: a short caption's one credit line is the pipeline's own
+                    changes[f] = without_short_lines(changes[f])
                 changes[f] = keep_attribution(old[f], keep_hashtags(old[f], changes[f]))
         # The edit card's template carries every field: what comes back unchanged is not an edit.
         def same(a, b):  # spacing and blank lines are not edits
@@ -6958,7 +6961,9 @@ class PipelineCoordinator:
             if not (record.get(publishable.SHORT_COPY) or {}).get("copy") or not run.get("master_video_path"):
                 return False
             slugs = credits_page.publish_pages([credits_page.update_for(self.db, run)])
-            log.info("Credits page of %s published: %s.", run_id, ", ".join(slugs))
+            log.info("Credits page of %s written: %s.", run_id, ", ".join(slugs))
+            if not config.CREDITS_PAGE_GIT_REMOTE:   # nothing was pushed, so nothing new comes live by waiting
+                wait = 0
             run_dir, until = Path(run["master_video_path"]).parent, time.monotonic() + wait
             while True:
                 if publishable.short_copy_now(record, run_id, run_dir).copy:

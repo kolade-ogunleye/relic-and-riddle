@@ -265,6 +265,22 @@ def test_the_words_of_every_text_name_the_subject(topic, says, lead):
     assert _said(texts["reel.facebook_caption"]).startswith(f"{lead}: {says}" if lead else says)
 
 
+@pytest.mark.parametrize("subject, title, short", [
+    ("The Disappearance of the Amber Room", "The 6-Ton Amber Room That Vanished",
+     "The 6-Ton Amber Room That Vanished: Gilded"),
+    ("The Unfinished Obelisk of Aswan", "Why Aswan Kept Its Giant", "Why Aswan Kept Its Giant: Gilded"),
+    ("The Disappearance of the Amber Room", "The Palace Riddle", "Amber Room. The Palace Riddle: Gilded")])
+def test_the_subjects_name_opens_with_a_capital_and_stands_once(subject, title, short):
+    """Review 2, R2: "the Amber Room. The 6-Ton Amber Room ..." in 3 of 89 real runs."""
+    from src.short_caption import fit, reel_texts, subject_of
+    topic = subject_of({"title": subject})
+    assert topic.name in ("Amber Room", "Unfinished Obelisk of Aswan")
+    texts = fit("Gilded panels lined the walls.\n\nWould you go?\n\n#A #B", ["#A", "#B"], _credit(), PAGE,
+                reel_texts(title), subject=topic).texts
+    assert texts["reel.caption"].startswith(f"{topic.name}: Gilded")
+    assert texts["short.description"].startswith(short) and texts["short.description"].count(topic.name) <= 1
+
+
 def test_photos_whose_records_name_no_one_are_counted_as_photos_with_the_address_everywhere():
     """The trepanation run itself: six photos on 4.0, each with the artist "Unknown"."""
     credit = _credit([photo(n, "Unknown") for n in range(1, 7)])
@@ -744,6 +760,27 @@ def test_approve_publishes_the_page_and_the_daemon_again_while_it_is_not_live(st
     assert coordinator._publish_credits_page("run_stone") is False                    # a dry run publishes nothing
 
 
+@pytest.mark.parametrize("remote_set, waits", [("", False), ("git@example.invalid:x/y.git", True)])
+def test_a_post_made_now_waits_only_for_a_page_that_was_pushed(stone, web, page_on, monkeypatch, remote_set, waits):
+    """Review 2, R3: without a git remote it waited its three minutes for a page nothing would publish."""
+    import main
+    db, *_ = _approved(stone, monkeypatch)
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db, clock = db, [0.0]
+    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", remote_set)
+    monkeypatch.setattr(page_on, "publish_pages", lambda updates: ["stone-city"])
+
+    class Clock:
+        time, monotonic = staticmethod(main.time.time), staticmethod(lambda: clock[0])
+
+        @staticmethod
+        def sleep(seconds):
+            clock[0] += seconds
+    monkeypatch.setattr(main, "time", Clock)
+    assert coordinator._publish_credits_page("run_stone", wait=180) is False
+    assert (clock[0] >= 180) is waits and (clock[0] > 0) is waits
+
+
 def test_a_page_that_cannot_be_published_never_stops_an_approval(stone, page_on, monkeypatch):
     import main
     db, *_ = _approved(stone, monkeypatch)
@@ -857,21 +894,22 @@ def test_a_carousel_names_the_museum_too(stone, web, page_on, monkeypatch):
 
 
 def test_a_stalled_ssh_is_stopped_with_git(stone, page_on, monkeypatch, tmp_path):
-    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes."""
-    import os
+    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes. The
+    stand-in is named by its path: Git for Windows puts its own ssh before the PATH it was given (Windows CI)."""
     import time
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / "ssh").write_text("#!/bin/sh\nsleep 45\n", encoding="utf-8", newline="\n")
+    ran = tmp_path / "ran"
+    (fake / "ssh").write_text(f"#!/bin/sh\n: > '{ran.as_posix()}'\nsleep 45\n", encoding="utf-8", newline="\n")
     (fake / "ssh").chmod(0o755)
-    monkeypatch.setenv("PATH", str(fake) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(page_on, "SSH", f'"{(fake / "ssh").as_posix()}"')
     monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", "ssh://git@example.invalid/x.git")
     monkeypatch.setattr(page_on, "GIT_SECONDS", 5)
     monkeypatch.setattr(page_on, "PUSHES", 1)
     started = time.monotonic()
     with pytest.raises(page_on.PageProblem, match="did not finish"):
         _publish(page_on, stone[0])
-    assert time.monotonic() - started < 30
+    assert time.monotonic() - started < 30 and ran.exists()
 
 
 @pytest.mark.parametrize("bad", ["<![x[", "<![if IE]>", "<!DOCTYPE [<!x", "<![CDATA[", "\x00", "<!-", "<section id='",
@@ -898,6 +936,71 @@ def test_a_page_that_comes_slowly_is_given_up(page_on, monkeypatch):
     with pytest.raises(page_on.PageProblem, match="too slowly"):
         page_on._fetch(BASE + "/st/x")
     assert clock[0] < 60
+
+
+@pytest.fixture
+def slow_server(page_on, monkeypatch):
+    """A real server on this machine: slow_server(mode) answers the page's address in that way. The suite's guard on
+    connections (conftest) is opened for 127.0.0.1 alone, in this fixture alone; any other address stays refused."""
+    import _socket
+    import socket
+    import threading
+    import time
+    sockets, get = [], page_on.requests.get
+    guarded = socket.socket.connect
+
+    def connect(self, address):
+        here = isinstance(address, tuple) and address[0] == "127.0.0.1"
+        return (_socket.socket.connect if here else guarded)(self, address)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    page = b"<p>whole</p>"
+
+    def serve(listener, mode):
+        try:
+            client, _ = listener.accept()
+            sockets.append(client)
+            client.recv(4096)
+            head = b"HTTP/1.1 200 OK\r\n"
+            if mode in ("normal", "late"):
+                time.sleep(1.5 if mode == "late" else 0)
+                client.sendall(head + b"Content-Length: %d\r\n\r\n" % len(page) + page)
+                return
+            start, part = {"headers": (head + b"X-A: ", b"x"), "body": (head + b"Content-Length: 90000\r\n\r\n", b"x"),
+                           "chunked": (head + b"Transfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n")}[mode]
+            client.sendall(start)
+            for _ in range(100):
+                client.sendall(part)
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+    def start(mode):
+        listener = socket.create_server(("127.0.0.1", 0))
+        sockets.append(listener)
+        threading.Thread(target=serve, args=(listener, mode), daemon=True).start()
+        port = listener.getsockname()[1]
+        monkeypatch.setattr(page_on.requests, "get", lambda url, **kw: get(f"http://127.0.0.1:{port}/", **kw))
+    monkeypatch.setattr(page_on, "READ_SECONDS", 1)
+    yield start
+    for one in sockets:
+        one.close()
+
+
+@pytest.mark.parametrize("mode", ["headers", "body", "chunked", "late"])
+def test_no_server_holds_the_reading_past_its_time(slow_server, page_on, mode):
+    """Review 2, R1: with a Content-Length the body came as one part, and slow headers before any part; both took as
+    long as the server liked, and the late page was used."""
+    import time
+    slow_server(mode)
+    started = time.monotonic()
+    with pytest.raises(page_on.PageProblem, match="too slowly"):
+        page_on._fetch(BASE + "/st/x")
+    assert time.monotonic() - started < 3
+
+
+def test_a_page_that_comes_in_time_is_read(slow_server, page_on):
+    slow_server("normal")
+    assert page_on._fetch(BASE + "/st/x") == "<p>whole</p>"
 
 
 def test_a_tiktok_keeps_the_reading_its_envelope_was_made_with(stone, web, page_on, monkeypatch):
@@ -970,3 +1073,28 @@ def test_edit_text_offers_the_whole_caption_and_both_forms_are_made_from_it(ston
     assert again["short_copy"] == posted["short_copy"]
     assert again["copy"]["reel.caption"].split() == posted["copy"]["reel.caption"].split()
     assert _text_to_edit({"copy": {}}, payload) == ""                                # off: as before
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_edit_text_keeps_the_operators_own_photo_line_while_short_captions_are_off(stone, page_on, monkeypatch, on):
+    """Review 2, R4: "📷 Photos: Ann (CC BY 4.0)" was dropped with the feature off."""
+    import main
+    db, _, payload = stone
+    monkeypatch.setattr(config, "CREDITS_PAGE_BASE_URL", BASE if on else "")
+    _send(db, monkeypatch, payload)
+    assert ("short_copy" in publishable.load_record(db, "run_stone")) is on
+    coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coordinator.db, seen = db, []
+
+    class Checked(Exception):
+        pass
+
+    def check(new, topic, approved=None):
+        seen.append(new["caption"])
+        raise Checked
+    monkeypatch.setattr(coordinator, "_verify_final_copy", check, raising=False)
+    coordinator.topic_engine = type("Topics", (), {"get_topic_by_id": staticmethod(db.get_topic_by_id)})
+    own = "📷 Photos: Ann (CC BY 4.0)"
+    with pytest.raises(Checked):
+        coordinator._edit_copy("run_stone", {"caption": f"A new hook.\n\nWould you go?\n\n{own}"}, None)
+    assert (own in seen[0].splitlines()) is not on and "📷 Ann Lee | " in seen[0]

@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -61,6 +62,7 @@ FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live pag
 MAX_BYTES = 4 * 1024 * 1024
 READ_SECONDS = 20                           # the whole reading of a page, however slowly it comes
 GIT_SECONDS = 90
+SSH = "ssh"                                 # git runs it by its shell: a name, or a quoted path
 _CACHE: dict[str, tuple[float, Any]] = {}
 
 
@@ -412,10 +414,34 @@ class Page:
 
 # ---------------------------------------------------------------- the live page
 def _fetch(address: str) -> str:
-    """The page's HTML as the public gets it, within READ_SECONDS. Every hop is https on the address's own host. Raises
-    PageProblem."""
+    """The page's HTML as the public gets it, or PageProblem, within READ_SECONDS whatever the server does. The library
+    limits each wait for the next bytes and never the whole (slow headers, a body that drips), so the reading runs in a
+    thread of its own that is left behind when its time is over: what comes late is never used."""
+    until = time.monotonic() + READ_SECONDS
+    said: list[str | BaseException] = []
+    opened: list[Any] = []
+
+    def read() -> None:
+        try:
+            said.append(_read(address, until, opened))
+        except BaseException as e:  # noqa: BLE001 - raised again by the caller, whose thread it belongs to
+            said.append(e)
+    reader = threading.Thread(target=read, name="credits-page", daemon=True)
+    reader.start()
+    reader.join(READ_SECONDS)
+    if reader.is_alive() or time.monotonic() > until:
+        for answer in opened:   # its connection is closed, so that the thread ends too
+            threading.Thread(target=answer.close, daemon=True).start()
+        raise PageProblem("the credits page came too slowly")
+    if isinstance(said[0], BaseException):
+        raise said[0]
+    return said[0]
+
+
+def _read(address: str, until: float, opened: list[Any]) -> str:
+    """_fetch's reading. Every hop is https on the address's own host. `opened`: the answer, once its body is read."""
     from .url_guard import RefusedURL, follow
-    host, until = urlsplit(address).hostname, time.monotonic() + READ_SECONDS
+    host = urlsplit(address).hostname
 
     def ours(url: str) -> bool:
         parts = urlsplit(url)
@@ -423,11 +449,12 @@ def _fetch(address: str) -> str:
     try:
         answer: Any = follow(address, requests.get, ours, 3, timeout=(5, 15), stream=True,
                              headers={"User-Agent": "Mozilla/5.0 (credits page check)", "Cache-Control": "no-cache"})
+        opened.append(answer)
         try:
             if answer.status_code != 200:
                 raise PageProblem(f"the credits page answered HTTP {answer.status_code}")
             body = b""
-            for chunk in answer.iter_content(65536):   # requests' own timeout is for each part of it
+            for chunk in answer.iter_content(65536):
                 body += chunk
                 if time.monotonic() > until:
                     raise PageProblem("the credits page came too slowly")
@@ -516,7 +543,7 @@ def _git(site: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     key, hosts = config.CREDITS_PAGE_DEPLOY_KEY, config.CREDITS_PAGE_KNOWN_HOSTS
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
+    ssh = [SSH, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
     if key:
         ssh += ["-o", "IdentitiesOnly=yes", "-i", f'"{Path(key).as_posix()}"']

@@ -96,6 +96,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/cover_fit.py` | The cover copy's fit, checked before render with the renderers' own rule (design-freeze cycle 0 round 8, lander ruling on the floors): a YouTube or Reel... |
 | `src/cover_selector.py` | Which cover style a Reel goes out in: the fixed style while cover selection is frozen (QF-82, 2026-11-11). |
 | `src/credits.py` | Licence and review tracking for fetched scene images. |
+| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, pushed to a shared site, read back over HTTPS. |
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
@@ -215,6 +216,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/short_upload.py` | The YouTube Short, private first (rc90, SHORTS_PRIVATE_FIRST): uploaded early as private, made public once its Reel has posted. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
+| `src/short_caption.py` | A post's caption at the length the platforms recommend, with one credit line (rc91): whole sentences of the reviewed caption only. |
 | `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |
 | `src/slowdown.py` | Why a run is slower than usual right now, in plain words, for its progress card: the free model retrying, the billed key standing in, Telegram's flood control. |
 | `src/sound_plan.py` | Sound that follows the story. |

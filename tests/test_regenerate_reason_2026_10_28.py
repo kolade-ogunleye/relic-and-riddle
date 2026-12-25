@@ -184,7 +184,7 @@ def test_the_auto_approve_flag_records_a_blocked_run_as_blocked_at_the_gate(db, 
     run = db.get_run(run_id)
     assert why and run["status"] == "failed" and run["error"].startswith("Blocked at the release gate, not approved")
     assert "visual_checks" in run["error"] and db.get_approval(run_id)["decision"] == "pending" and topics == ["failed"]
-    assert "Blocked at the release gate" in alerts[0]
+    assert "Its checks stopped it" in alerts[0] and "visual_checks" in alerts[0]   # rc92: said in plain words
     assert c._blocked_at_gate(run_id, {"checks": [{"name": "x", "status": "pass"}]}, True, "flag") is None
 
 

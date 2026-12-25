@@ -165,7 +165,7 @@ def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db
     monkeypatch.setattr(telegram_images, "exclusive", real_lock)
     wizard.cancel("100", "7")
 
-    def fetch(topic_record, spec, share_alike, assets_dir):
+    def fetch(topic_record, spec, assets_dir):
         assert topic_record["id"] == key and assets_dir == assets
         directory = assets_dir / key
         directory.mkdir(exist_ok=True)

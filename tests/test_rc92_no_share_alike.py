@@ -60,8 +60,9 @@ def test_nine_photos_are_counted_without_the_share_alike_ones(pool, tmp_path):
     assert not asset_pipeline.pool_readiness("stone", tmp_path / "assets")["ready"]
     held = image_review.rights_held_back(credits.pool_images(folder / "credits.json"))
     assert held == {"share-alike": 4}
-    words = image_review.readiness_text(credits.pool_images(folder / "credits.json"))
-    assert "4 pictures have a licence we no longer use" in words and "8 of 9 usable" in words
+    photos = credits.pool_images(folder / "credits.json")
+    assert image_review.readiness(photos)["usable"] == 8
+    assert "4 pictures have a licence we no longer use" in image_review.readiness_text(photos)
     assert image_review.rights_held_text({"share-alike": 1, "author unknown": 2}) == (
         "1 picture has a licence we no longer use, 2 held back for rights (author unknown)")
     with pytest.raises(MissingAssetsError):

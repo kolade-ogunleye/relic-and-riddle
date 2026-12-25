@@ -130,8 +130,8 @@ _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff")
 
 
 def root_photo(path: Path | str) -> Path:
-    """The photograph a prepared copy was made from: its lineage sidecars (lineage.record_derived: an upscale, a face
-    blur, a text crop) followed back to the first file without one, while each source is still on disk. A prepared
+    """The photograph a prepared copy was made from: its lineage sidecars (lineage.record_derived: an upscale, a colour
+    balance, a text crop) followed back to the first file without one, while each source is still on disk. A prepared
     copy is cropped or retouched, so its hashes drift from the original's; the original is what another run's
     planner sees (assets/<topic>/...), so the ledger compares originals."""
     from .lineage import sidecar

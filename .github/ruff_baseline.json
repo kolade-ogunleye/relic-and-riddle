@@ -9,7 +9,7 @@
    "UP017": 1
   },
   "main.py": {
-   "B905": 6,
+   "B905": 5,
    "E501": 222,
    "E702": 2,
    "E731": 2,
@@ -321,7 +321,7 @@
   },
   "src/config.py": {
    "E402": 2,
-   "E501": 19,
+   "E501": 16,
    "UP006": 3,
    "UP015": 1,
    "UP035": 1,
@@ -677,14 +677,6 @@
    "UP006": 45,
    "UP035": 2,
    "UP045": 4
-  },
-  "src/privacy.py": {
-   "B905": 2,
-   "E401": 2,
-   "E501": 4,
-   "UP006": 17,
-   "UP035": 2,
-   "UP045": 8
   },
   "src/probe.py": {
    "B007": 1,
@@ -1172,12 +1164,6 @@
    "E501": 12,
    "E731": 1
   },
-  "tests/test_concurrency.py": {
-   "E501": 3
-  },
-  "tests/test_concurrency_safety.py": {
-   "E702": 1
-  },
   "tests/test_control.py": {
    "E501": 36,
    "F401": 1,
@@ -1490,7 +1476,7 @@
   },
   "tests/test_integrity_gates.py": {
    "E401": 1,
-   "E501": 11,
+   "E501": 10,
    "UP017": 1
   },
   "tests/test_landmarks_2026_11_02.py": {
@@ -1626,7 +1612,7 @@
    "E501": 1
   },
   "tests/test_operator_navigation.py": {
-   "E501": 13,
+   "E501": 12,
    "E731": 1,
    "E741": 1,
    "UP031": 1
@@ -1713,12 +1699,6 @@
   "tests/test_prevoice_lines_2026_10_28.py": {
    "E501": 5,
    "E702": 1
-  },
-  "tests/test_privacy.py": {
-   "W293": 4
-  },
-  "tests/test_privacy_blur_2026_10_28.py": {
-   "E501": 3
   },
   "tests/test_production_reset.py": {
    "E501": 19
@@ -1900,9 +1880,6 @@
   },
   "tests/test_qf47_dry_run_docs.py": {
    "E501": 1
-  },
-  "tests/test_qf50_local_face_verify.py": {
-   "E501": 4
   },
   "tests/test_qf52_crop_floor.py": {
    "B905": 1,

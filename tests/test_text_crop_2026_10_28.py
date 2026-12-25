@@ -191,14 +191,15 @@ def test_an_older_verdict_stands_when_the_new_look_cannot_run(monkeypatch, tmp_p
     assert kept == [photos[0], photos[2]]
 
 
-def test_a_cropped_copy_keeps_its_credit_and_artwork_record(tmp_path):
-    # The credit and the privacy step's artwork check follow the copy's lineage back to the original's record.
+def test_a_cropped_copy_keeps_its_credit_record(tmp_path):
+    # The credit follows the copy's lineage back to the original's record.
     src = _photo(tmp_path / "14_commons.jpg")
     (tmp_path / "credits.json").write_text(json.dumps({"images": [{"file": "14_commons.jpg", "title": "Engraving of a skull",
                                                                     "year": 1700}]}), encoding="utf-8")
     out = beat_images.crop_text_band(src, "bottom", [880, 330, 940, 600])
-    from src import privacy
-    assert privacy.is_artwork(out)
+    from src import scene_planner
+    scene_planner._folder_credits.cache_clear()
+    assert scene_planner._photo_entry(out)["title"] == "Engraving of a skull"
 
 
 def test_a_cropped_copy_resolves_its_rights_in_the_provenance_ledger(monkeypatch, tmp_path):

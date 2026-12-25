@@ -49,7 +49,7 @@ def test_a_clip_is_not_reused_when_its_photo_changed_or_left_the_plan(monkeypatc
 
 
 def test_a_clip_moves_the_same_picture_under_a_new_name(monkeypatch, tmp_path):
-    # rc89: a new face detector writes a photo's blurred copy under a new name. The clip paid for the old copy is
+    # rc89: a photo's prepared copy can come back under a new name. The clip paid for the old copy is
     # placed when no pixel changed, never when one did, nor on a copy made from another file (its credit differs).
     from src.lineage import record_derived
     monkeypatch.setattr(motion, "animatable", lambda p: True)
@@ -57,11 +57,11 @@ def test_a_clip_moves_the_same_picture_under_a_new_name(monkeypatch, tmp_path):
     for p in (photo, twin):
         p.write_bytes(b"the same photo")
     copies = {}
-    for name, source, body in (("old", photo, b"blurred"), ("new", photo, b"blurred"),
-                               ("more", photo, b"one more face"), ("theirs", twin, b"blurred")):
+    for name, source, body in (("old", photo, b"prepared"), ("new", photo, b"prepared"),
+                               ("more", photo, b"other pixels"), ("theirs", twin, b"prepared")):
         copies[name] = tmp_path / f"07_{name}.png"
         copies[name].write_bytes(body)
-        record_derived(copies[name], [source], "face_blur")
+        record_derived(copies[name], [source], "colour_balance")
     clip = tmp_path / "motion_01.mp4"
     clip.write_bytes(b"paid clip")
     memo = {str(copies["old"]): (clip, "kling")}

@@ -20,8 +20,8 @@ modification time. A run folder, or an intermediate, that is a link or junction 
 Production lost the scene clips of 49 of 51 runs, a booked one among them, to the pre-run purge, which removed them
 from every run folder older than 7 days whatever its state, without saying which (2026-11-09).
 
-Prepared-image caches (cache/upscaled, privacy, text_crop, colour_balance) are freed only by the command, never during
-a run: an entry no run folder's provenance or lineage names, unchanged for CACHE_RETENTION_DAYS.
+Prepared-image caches (CACHE_DIRS) are freed only by the command, never during a run: an entry no run folder's
+provenance or lineage names, unchanged for CACHE_RETENTION_DAYS.
 
 Every removal is logged by run and written to <output>/retention_log.jsonl.
 
@@ -74,6 +74,8 @@ SCRATCH_DIRS = ("motion", "parallax", "qa_frames", "stage_cache", "audit")
 # Never freed, whatever their name (checked last, so a future allowlist entry cannot reach them).
 KEPT_SUFFIXES = (".mp4", ".composition.json", ".srt", ".vtt", ".ass", ".json", ".jsonl", ".mp3", ".wav", ".jpg",
                  ".png")
+# privacy: the face-blurred copies releases until rc90 made. Nothing writes there now; a copy that a kept run, a booked
+# carousel or a paid clip still uses stays, the rest is freed like any other entry.
 CACHE_DIRS = ("upscaled", "privacy", "text_crop", "colour_balance")
 LOG_NAME = "retention_log.jsonl"
 
@@ -297,8 +299,8 @@ def _paths_in(value, found: set[str]) -> None:
 
 
 def referenced_files(output_dir: Path) -> set[str] | None:
-    """Every file a run folder's provenance, lineage or carousel plan names (resolved, case-folded), the lineage
-    records' own sources included: a cache entry named here belongs to a kept run and is never freed (a carousel
+    """Every file a run folder's provenance, carousel plan or motion clips' lineage names (resolved, case-folded), the
+    lineage records' own sources included: a cache entry named here belongs to a kept run and is never freed (a carousel
     plan's photos are drawn at its slot, days after the run: QF-81). None when a run folder is a link or junction:
     what it references cannot be read without following it (see _is_dir), so no cache entry can be called unused."""
     found: set[str] = set()
@@ -313,6 +315,9 @@ def referenced_files(output_dir: Path) -> set[str] | None:
         if _linked(run_dir):
             return None
         ledgers += [run_dir / "provenance.json", run_dir / "carousel_plan.json"]
+        # a run that stopped before its provenance: without the still a paid clip was made from, the clip is bought again
+        clips = run_dir / "motion"
+        ledgers += [f for f in (_files(clips) if not _linked(clips) else []) if f.name.endswith(".lineage.json")]
     for ledger in ledgers:
         try:
             _paths_in(json.loads(ledger.read_text(encoding="utf-8")), found)

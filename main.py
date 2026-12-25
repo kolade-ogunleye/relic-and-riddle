@@ -47,7 +47,7 @@ from src.control import clip_words, is_paused, make_command_handler, ping_health
 from src.control import (MANUAL_QUEUE_KEY, queue_manual_run, queue_wait_reason, startable_manual_run, queued_run_id,
                          queued_run_ids, queued_wait_text, remove_manual_run)
 from src.run_cost import run_context, stage_context, submit_with_context
-from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
+from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, then_now, worker_deadline
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
 from src.topic_proposer import origin_note as topic_origin_note
@@ -1780,7 +1780,6 @@ class PipelineCoordinator:
                 scene_media, _ = ensure_all(scene_media)
                 scene_media = colour_balance.balance_all(scene_media)   # a gentle cast and exposure balance
                 hero_img = prepared_still(hero_img)
-                *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img])
 
                 # Inherit or load verified graphics data into payload
                 self._inherit_graphics_data(tid, parent_run_id, payload)
@@ -4370,7 +4369,7 @@ class PipelineCoordinator:
             too_long_or_short = duration_problem(vo_dur)
             if too_long_or_short:
                 raise RuntimeError(too_long_or_short)
-            # Image preparation (upscaling, face privacy) needs neither music nor the bed, so it runs
+            # Image preparation (upscaling, colour balance) needs neither music nor the bed, so it runs
             # while they are made. It starts only once the voiceover has passed, as before.
             prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-prep")
             with stage_context("media"):
@@ -4544,12 +4543,11 @@ class PipelineCoordinator:
 
     @staticmethod
     def _prepare_images(scene_media, hero_img, run_dir=None):
-        """Upscales low-resolution stills and de-identifies living faces (hero is one of the scenes)."""
+        """Upscales low-resolution stills and balances their colour (hero is one of the scenes)."""
         t0 = time.perf_counter()
         scene_media, low_res = ensure_all(scene_media)
         scene_media = colour_balance.balance_all(scene_media)   # a gentle cast and exposure balance (2026-10-29)
         hero_img = prepared_still(hero_img)
-        *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img])
         if run_dir is not None:
             StageTimer(run_dir).record("image_prep", time.perf_counter() - t0)
         return scene_media, hero_img, low_res
@@ -4590,7 +4588,7 @@ class PipelineCoordinator:
                 try:
                     self.telegram_bot.update_progress_card(
                         self.progress_msg_id, 2, 5, topic["title"], run_id,
-                        "Scoring music & sound bed; photos being upscaled and privacy-checked")
+                        "Scoring music & sound bed; photos being prepared")
                 except Exception:
                     pass
             # The sound plan first: its dominant mood chooses the music (QF-84; never a default mood).
@@ -5251,7 +5249,7 @@ class PipelineCoordinator:
 
     def _picture_side_media(self, topic, run_dir, beats, beat_credits):
         """(reserve stills, found photos' credit records) the check before the voice found for a line
-        (prevoice_lines.SIDE_FILE), prepared like the render's own (text and edge screen, upscale, faces); a found
+        (prevoice_lines.SIDE_FILE), prepared like the render's own (text and edge screen, prepared_still); a found
         photo is filed under the beat that says its line. ([], []) when none; never raises."""
         from src import prevoice_lines as pl
         side = pl.load_side(run_dir)
@@ -5263,12 +5261,12 @@ class PipelineCoordinator:
             stills = [topic_dir / n for n in side.get("reserve") or [] if (topic_dir / n).is_file() and n not in turned]
             if stills:
                 stills = beat_images.without_burned_in_text(stills, topic.get("title", ""), 0)
-                stills = [Path(p) for p in privacy.anonymize_all([prepared_still(p) for p in stills])]
+                stills = [prepared_still(p) for p in stills]
             have = {c.get("title") for c in beat_credits}
             found = [dict(c) for c in side.get("found") or [] if isinstance(c, dict) and c.get("file")
                      and Path(c["file"]).is_file() and c.get("title") not in have]
-            for cred, safe in zip(found, privacy.anonymize_all([prepared_still(Path(c["file"])) for c in found])):
-                cred["upscaled"] = str(safe)
+            for cred in found:
+                cred["upscaled"] = str(prepared_still(Path(cred["file"])))
                 cred["beat"] = beat_of_line(beats, cred.get("line") or "") or cred.get("beat")
             if stills or found:
                 log.info("Pictures: %d photo(s) found before the voice for its lines (%d reserve, %d searched).",
@@ -5279,9 +5277,9 @@ class PipelineCoordinator:
             return [], []
 
     def _reserve_stills(self, topic, beats, candidates) -> List[Path]:
-        """The pool's context shots beyond the usual cap, prepared like the others (text and edge screen, upscale,
-        faces), as many as the photo beats the candidates' distinct stills cannot cover (still_shortfall): offered
-        only where a picture would otherwise repeat (scene_planner.no_repeats). Never raises: none on a failure."""
+        """The pool's context shots beyond the usual cap, prepared like the others (text and edge screen,
+        prepared_still), as many as the photo beats the candidates' distinct stills cannot cover (still_shortfall):
+        offered only where a picture would otherwise repeat (scene_planner.no_repeats). Never raises (none then)."""
         from src.scene_planner import still_shortfall
         try:
             short = still_shortfall(len(beats), candidates)
@@ -5294,10 +5292,10 @@ class PipelineCoordinator:
             if not reserve:
                 return []
             reserve = beat_images.without_burned_in_text(reserve, topic.get("title", ""), 0)
-            reserve = privacy.anonymize_all([prepared_still(p) for p in reserve])
+            reserve = [prepared_still(p) for p in reserve]
             log.info("Pictures: %d photo beat(s) short; %d context photo(s) held in reserve against a repeat: %s.",
                      short, len(reserve), ", ".join(Path(p).name for p in reserve))
-            return [Path(p) for p in reserve]
+            return reserve
         except Exception as e:  # the reserve is a saving, never a new way for a run to fail
             log.warning("Reserve photos not prepared (%s); a short pool repeats or holds pictures instead.", e)
             return []
@@ -5518,9 +5516,8 @@ class PipelineCoordinator:
                                 vo_path, bed_path, words, vo_dur, auto_approve, dry_run, previous_status,
                                 prepared=None, bed_for_cuts=None):
         tid = topic["id"]
-        # 6. Source quality: upscale stills too small for a sharp 1080x1920 crop (local Real-ESRGAN),
-        # then de-identify living human faces before rendering. Usually already done in the
-        # background while the music bed was made (`prepared`).
+        # 6. Source quality: upscale stills too small for a sharp 1080x1920 crop (local Real-ESRGAN)
+        # and balance their colour. Usually already done in the background while the music bed was made (`prepared`).
         timer, t0 = StageTimer(run_dir), time.perf_counter()
         if prepared is not None:
             scene_media, hero_img, low_res = prepared.result()
@@ -5692,9 +5689,8 @@ class PipelineCoordinator:
         self._early_scale_check(payload, topic, run_dir, hero_img, art, words)
         timer.record("stills_graphics_sourcing", time.perf_counter() - t0)
 
-        upscaled_beats = [prepared_still(path) for path in beat_paths]
-        for cred, safe in zip(beat_credits, privacy.anonymize_all(upscaled_beats)):
-            cred["upscaled"] = str(safe)
+        for cred, path in zip(beat_credits, beat_paths):
+            cred["upscaled"] = str(prepared_still(path))
         # The channel's own animated graphics (map, timeline, scale) as further candidates.
         own_graphics += [g for g in (labelled, then_clip) if g]
         # D-16b: a graphic this run withdrew stays out of a resume's plans (the run folder's record)
@@ -6146,7 +6142,7 @@ class PipelineCoordinator:
                                                      f"kept ({r['kept']})") for r in relandmarked))
             shown_scenes = list(scenes)
             # Beats whose picture doesn't show what is said get their own Commons search when the first
-            # pictures did not cover them (same licence, relevance and privacy steps as the first search).
+            # pictures did not cover them (same licence and relevance steps as the first search).
             gaps = beat_images.mismatched_beats(fix_qa)
             # The re-plan works on the narration's own beats: the findings' beat numbers (the video's) are said in
             # those, and the photos found for a beat are filed under the first line it carried.
@@ -6156,8 +6152,8 @@ class PipelineCoordinator:
                 gap_paths, gap_credits = beat_images.source_gaps(
                     beats, gaps, topic, run_dir / "beat_images", seen={c.get("title") for c in beat_credits},
                     notes=beat_images.picture_issues(fix_qa))
-                for cred, safe in zip(gap_credits, privacy.anonymize_all([prepared_still(p) for p in gap_paths])):
-                    cred["upscaled"] = str(safe)
+                for cred, path in zip(gap_credits, gap_paths):
+                    cred["upscaled"] = str(prepared_still(path))
                 lines_of = original_beats([c["beat"] for c in gap_credits], where, origin)
                 for cred in gap_credits:
                     cred["beat"] = (lines_of.get(cred["beat"]) or [cred["beat"]])[0]
@@ -8986,7 +8982,7 @@ def hold_layout_error(future, run_dir: Path, folder: str, payload: dict[str, Any
 
 def prepared_still(path):
     """A still as the video uses it: upscaled when low-resolution, then gently colour and brightness balanced
-    (src/colour_balance.py). Faces are de-identified after this, by the caller."""
+    (src/colour_balance.py). Nothing else is altered: the people in it are shown as its source published them."""
     return colour_balance.balanced(ensure_resolution(path))
 
 

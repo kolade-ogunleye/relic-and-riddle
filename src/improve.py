@@ -101,14 +101,13 @@ CLASS_PATTERNS: List[Tuple[str, str]] = [
 # video.length (production, Antikythera, 2026-10-24).
 # Ledger audit, 2026-10-28: "...but the image shows..." / "...rather than..." (a picture that does not
 # show what is said) fell to video.other or, with "contradicts", to video.text_mismatch; "a grey patch
-# covering the candle sconce" was filed as video.cover; face-blur circles and repeated narration were
-# video.other; "the on-screen graphic reads '93-104M' while the narration states..." was video.length.
+# covering the candle sconce" was filed as video.cover; repeated narration was video.other; "the on-screen
+# graphic reads '93-104M' while the narration states..." was video.length.
 # text_mismatch now needs on-screen text or a graphic as its subject; a picture against the narration is
 # picture_relevance. A narration repetition is the script's, so it joins the structure check's class.
 _PICTURE = r"(visual|image|picture|photo|background|frame)"
 QA_PATTERNS: List[Tuple[str, str]] = [
     (r"repeats the phrase|repeated phrases?|already (spoken|said)", "script.repetition"),
-    (r"face.(blur|detection)|blur circle", "video.face_blur"),
     (r"placard|signage|text panel|printed text|burned.in text", "video.picture_text"),
     (r"\bplaced|\bplacement|appears (during|too early|too late|away from)|out of sync|desync", "video.timing"),
     (r"\bloops\b|final frame", "video.graphic_motion"),  # the scene audit's motion_loop line (src/video_qa.py)
@@ -323,7 +322,7 @@ def note_problems(problems: List[str], source: str, area: str = "script") -> Non
 def record(db, klass: str, detail: str, source: str, run_id: str | None = None, topic_id: str | None = None,
            attempt: int | None = None) -> bool:
     """Files one finding; the same (run, class, detail) again is not a second occurrence (one run's video
-    check said the same face-blur sentence twice and counted 2: dev, ledger audit 2026-10-28). A card check's
+    check said the same sentence twice and counted 2: dev, ledger audit 2026-10-28). A card check's
     finding is one per rule per attempt (QF-208: a late collection that measured the run again is the same
     observation). Two filers at once add one row (the observation key's unique index). Findings without a run
     (reports) are always filed. Returns whether a row was added."""
@@ -528,8 +527,8 @@ def reclassify_ledger(db) -> int:
     """Re-files rows that the classifiers filed before their fixes, so old misfilings stop leading the
     counts (dev's 63 script.facts rows were all "traced:" passes, from a bug fixed in 54cf7f6; the beat-
     numbered video.beat_N classes; the regex misfilings: ledger audit, 2026-10-28). A row whose finding
-    was never a problem (a passed claim, a beat the re-render repaired) becomes "retired.<class>":
-    kept with its detail, never counted. Only rows of the classifiers' own sources are touched; it is
+    was never a problem (a passed claim, a beat the re-render repaired) or cannot come back (a face blur) becomes
+    "retired.<class>": kept with its detail, never counted. Only rows of the classifiers' own sources are touched; it is
     idempotent and returns how many rows changed."""
     from .models import GOOD_VERDICTS
     ensure_schema(db)
@@ -541,7 +540,9 @@ def reclassify_ledger(db) -> int:
     for r in rows:
         src, klass, detail = r["source"], r["klass"], r["detail"] or ""
         new = None
-        if src == "fact_check" and klass == "script.facts" and detail.split(":")[0] in GOOD_VERDICTS:
+        if klass == "video.face_blur":   # filed until rc90, when faces were blurred: nothing to improve any more
+            new = RETIRED + klass
+        elif src == "fact_check" and klass == "script.facts" and detail.split(":")[0] in GOOD_VERDICTS:
             new = RETIRED + klass
         elif src == "structure" and klass.startswith(("script.", "graphics.")):
             new = classify(detail)
@@ -1240,7 +1241,6 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "video.picture_relevance": "Pictures that don't show what is said",
                  "video.text_mismatch": "On-screen text that differs from the narration",
                  "video.picture_text": "Pictures with printed text (placards, signs)",
-                 "video.face_blur": "Face blurring over artwork",
                  "video.timing": "A picture or graphic at the wrong moment",
                  "pictures.licence_excluded": "Pictures left out by your licence setting",
                  "pictures.short_pool": "Fewer pictures than photo beats",

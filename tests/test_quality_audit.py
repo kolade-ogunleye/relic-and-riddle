@@ -259,7 +259,7 @@ def test_standards_compliance_in_provenance(tmp_path):
     prov_data = json.loads(prov_path.read_text(encoding="utf-8"))
     assert "standards_compliance" not in prov_data
     assert prov_data["self_healing"]["certified"] is False
-    assert prov_data["privacy_and_security"]["face_anonymization"] == "unverified"
+    assert prov_data["privacy_and_security"] == {"exif_stripped": "unverified"}
 
 
 def test_audit_carousel_slides(tmp_path):

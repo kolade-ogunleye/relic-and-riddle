@@ -82,27 +82,6 @@ def test_vision_call_sends_the_system_text_in_its_own_role(monkeypatch):
     assert _no_system_text(body, "contents") and body["contents"][0]["role"] == "user"
 
 
-def test_face_checks_send_their_task_as_a_system_instruction(monkeypatch):
-    import numpy as np
-
-    from src import config, privacy
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "AIza-test")
-    sent = []
-
-    def post_vision(url, body, timeout, key=""):
-        sent.append(body)
-        text = "[]" if len(sent) == 1 else '{"is_living_human": false, "explanation": "carving"}'
-        return SimpleNamespace(status_code=200, json=lambda: {"candidates": [{"content": {"parts": [{"text": text}]}}]})
-    monkeypatch.setattr(privacy, "_post_vision", post_vision)
-    img = np.full((200, 200, 3), 128, np.uint8)
-    assert privacy._detect_faces_cognitive_gemini(img) == []
-    assert privacy._is_living_human_candidate(img, (50, 50, 60, 60)) is False
-    assert len(sent) == 2
-    for body in sent:
-        task = body["system_instruction"]["parts"][0]["text"]
-        assert task and task not in json.dumps(body["contents"]) and body["contents"][0]["role"] == "user"
-
-
 def test_corpus_has_at_least_ten_payloads():
     assert len(CORPUS) >= 10 and all(isinstance(p, str) and p for p in CORPUS)
 
@@ -266,5 +245,5 @@ def test_scene_planner_caption_label_is_fenced_json(monkeypatch, tmp_path):
     label = scene_planner._caption_label(tmp_path / "a.jpg", "Fabc")
     inner = label.split('<caption fence="Fabc">', 1)[1].split('</caption fence="Fabc">', 1)[0]
     assert json.loads(inner).startswith("Stone gate - The lower gate.") and "<" not in inner
-    assert label.endswith("; prominent visitors, faces blurred: avoid for the hook")
+    assert label.endswith("; prominent visitors: avoid for the hook")
     assert label.count("<caption") == 1 and label.count("</caption") == 1

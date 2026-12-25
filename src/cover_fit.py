@@ -14,7 +14,7 @@ functions the renderers call.
   full column only, so it passed copy the real thumbnail refuses (production sample, default brand: 3 of 34). The
   check and the render are now one decision: the same function on the same inputs, at every column the render can
   set the type in. With the hero (`hero`): on the hero itself (its reviewed feature's column), and at the full
-  column (a prepared copy of the hero, colour-balanced or de-identified, carries no reviewed focus). Without it:
+  column (a prepared copy of the hero, upscaled or colour-balanced, carries no reviewed focus). Without it:
   lane B cycle 3 (lander ruling): at the design's standard text column only; a hero that narrows it is met at render
   by the headline chain (youtube_chain_problems / visual_engine.youtube_headline_chain).
 - Reel cover: cover_design._lockup, the lockup every cover style sets, at the badge style's measure and size; a
@@ -71,7 +71,7 @@ def _youtube(copy: dict[str, Any], youtube_title: str, payload: dict[str, Any] |
                                 need_headline, ctx)
         except LayoutError as e:
             why = getattr(e, "reason", None) or str(e)
-        if not why:   # the hero's prepared copy (balanced, de-identified) carries no reviewed focus: the full column
+        if not why:   # the hero's prepared copy (upscaled, balanced) carries no reviewed focus: the full column
             try:
                 why = _headline_why(youtube_thumbnail.render(meta={}, **flat), need_headline, ctx)
             except LayoutError as e:

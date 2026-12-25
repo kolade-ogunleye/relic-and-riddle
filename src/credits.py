@@ -1470,7 +1470,7 @@ def generate_provenance_ledger(
         "schema_version": "2.0.0", "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "run_id": run_dir.name, "topic_id": topic.get("id", ""), "topic_title": topic.get("title", ""),
         "master_video": master, "voiceover": voice, "ambient_bed": bed,
-        "privacy_and_security": {"exif_stripped": "unverified", "face_anonymization": "unverified"},
+        "privacy_and_security": {"exif_stripped": "unverified"},
         "self_healing": self_healing or {"status": "not_run", "certified": False},
         "status": "failed" if issues else "recorded", "issues": issues,
         "assets_count": len(assets), "assets": assets, "license_evidence": evidence_files,

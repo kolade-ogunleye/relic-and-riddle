@@ -38,7 +38,7 @@ def _record(path: Path) -> dict:
 
 
 def full_image(path: Path) -> bool:
-    """Follow checked lineage, so colour/privacy copies retain the constraint."""
+    """Follow checked lineage, so prepared copies retain the constraint."""
     from .lineage import sidecar as lineage_sidecar
     from .lineage import source_chain
 
@@ -50,6 +50,7 @@ def full_image(path: Path) -> bool:
     sources = source_chain(path)
     essential = any(_record(Path(source["path"])) for source in sources if source.get("kind") != "lineage")
     if essential:
+        # face_blur: the copies releases until rc90 made; a run or booking of theirs still shows them
         allowed = {"colour_balance", "face_blur", "reviewed_full_image_enlargement"}
         for source in sources:
             if source.get("kind") == "lineage":
@@ -79,7 +80,7 @@ def reviewed_enlargement(source: Path, derivative: Path, review: str) -> None:
 
 
 def prepared_source(path: Path) -> Path:
-    """Only a direct source selects an approved derivative; never undo privacy edits."""
+    """Only a direct source selects an approved derivative; never replace a copy made from one."""
     path = Path(path)
     approved = _record(path).get("reviewed_enlargement")
     if not approved:

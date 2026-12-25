@@ -87,19 +87,6 @@ def test_gemini_research_ignores_urls_the_model_typed(monkeypatch):
     assert "85 m" in text and sources == []  # no search-returned citation, so no source
 
 
-def test_privacy_vision_key_travels_in_a_header(monkeypatch):
-    import numpy as np
-    from src import privacy
-    monkeypatch.setattr("src.config.GEMINI_API_KEY", "AIza-secret")
-    seen = []
-    def post(url, json=None, timeout=None, headers=None):
-        seen.append((url, headers))
-        return SimpleNamespace(status_code=200, headers={}, json=lambda: {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]})
-    monkeypatch.setattr("requests.post", post)
-    privacy._detect_faces_cognitive_gemini(np.zeros((64, 64, 3), dtype=np.uint8))
-    assert seen and "AIza-secret" not in seen[0][0] and seen[0][1]["x-goog-api-key"] == "AIza-secret"
-
-
 def _draft(**kw):
     from src.models import DraftFact
     base = dict(id="F1", statement="The city reached 85 meters deep.", kind="number", quote_ids=[1], disputed=False, hedge="")

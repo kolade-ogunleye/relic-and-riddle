@@ -111,7 +111,7 @@ def _is_graphic(p: Path) -> bool:
 
 def _photo_record(p: Path) -> Tuple[Optional[Dict[str, Any]], bool]:
     """(credits.json entry, whether any folder on the way had a credits.json) of a sourced photo. A derived copy
-    (text-band crop, privacy blur, upscale) has no credits beside it: its lineage leads back to the original (the
+    (text-band crop, upscale) has no credits beside it: its lineage leads back to the original (the
     planner chose cropped photos blind, audit 2026-10-28)."""
     p = Path(p)
     entry, credited = None, False
@@ -154,8 +154,8 @@ def strong_shot(p: Path) -> bool:
 
 
 def picture_id(p: Path) -> str:
-    """What a picture is, whatever copy of it is placed: the file its lineage starts from (a text-band crop, an
-    upscale or a privacy blur is the same picture as its original; coverage audit 2026-10-28). Clips are their own
+    """What a picture is, whatever copy of it is placed: the file its lineage starts from (a text-band crop or
+    an upscale is the same picture as its original; coverage audit 2026-10-28). Clips are their own
     path."""
     p = Path(p)
     if not is_video(p):
@@ -180,7 +180,7 @@ def _photo_caption(p: Path) -> str:
     return commons.caption(entry) + _CROWDED_NOTE * _crowded(entry)
 
 
-_CROWDED_NOTE = "; prominent visitors, faces blurred: avoid for the hook"
+_CROWDED_NOTE = "; prominent visitors: avoid for the hook"
 
 
 def _crowded(entry: dict[str, Any]) -> bool:

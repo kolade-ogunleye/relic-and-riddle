@@ -480,15 +480,10 @@ def test_a_credit_that_fails_after_the_platform_re_encode_goes_to_the_caption(se
     assert pc.credit_problems(entry, photo, text) == [] and multi_format.story_credit(photo)["share_alike"]
 
 
-def test_the_card_is_drawn_from_the_photo_with_its_faces_blurred(setup, monkeypatch, tmp_path):
-    # rc89: the card drew the pool's own photo, and its visitors would have been posted as they are.
-    from src import multi_format, privacy
+def test_the_card_is_drawn_from_the_photo_as_its_source_published_it(setup, monkeypatch, tmp_path):
+    from src import multi_format
     topic = setup.list_all_topics()[0]["id"]
     photo = tmp_path / "assets" / topic / "01_commons.jpg"
-    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
-    monkeypatch.setattr(privacy, "CACHE_DIR", tmp_path / "privacy")
-    monkeypatch.setattr(privacy, "detect_human_faces", lambda img, status=None, **_: status.update(complete=True)
-                        or [(700, 500, 90, 110)])
     drawn = []
     real = multi_format.MultiFormatGenerator._render_carousel_slide
 
@@ -497,17 +492,11 @@ def test_the_card_is_drawn_from_the_photo_with_its_faces_blurred(setup, monkeypa
         return real(self, archetype, picture, following, *a, **k)
     monkeypatch.setattr(multi_format.MultiFormatGenerator, "_render_carousel_slide", slide)
     entry = pc.render(tmp_path / "card" / "c.jpg", str(photo), OVERLAY, "")
-    assert drawn and all(p.parent == tmp_path / "privacy" for p in drawn)
+    assert drawn and set(drawn) == {photo}
     recipe = entry["recipe"]
     text = pc.with_credit(recipe["credit"], "Text.") if recipe["credit_place"] == "caption" else ""
-    assert entry["problems"] == [] and pc.credit_problems(entry, str(photo), text) == []   # still the photo's credit
-    assert recipe["photo"] == str(photo)                                                   # and its ledger entry
-
-    def broken(*a, **k):
-        raise OSError("no copy")
-    monkeypatch.setattr(privacy, "blur_human_faces", broken)
-    with pytest.raises(OSError):   # no card without the check: make_draft skips the slot and says why
-        pc.render(tmp_path / "card" / "d.jpg", str(photo), OVERLAY, "")
+    assert entry["problems"] == [] and pc.credit_problems(entry, str(photo), text) == []
+    assert recipe["photo"] == str(photo)
 
 
 def _slide(folder, name, photo, archetype="immersive"):

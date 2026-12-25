@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 31,
+  "skipped": 29,
   "runs": [
    "47213321393"
   ]
@@ -1106,14 +1106,6 @@
    "seconds": 0.07,
    "skipped": 0
   },
-  "tests/test_privacy.py": {
-   "seconds": 0.02,
-   "skipped": 0
-  },
-  "tests/test_privacy_blur_2026_10_28.py": {
-   "seconds": 0.73,
-   "skipped": 2
-  },
   "tests/test_production_reset.py": {
    "seconds": 0.12,
    "skipped": 0
@@ -1436,10 +1428,6 @@
   },
   "tests/test_qf49_identifier_scrub.py": {
    "seconds": 1.49,
-   "skipped": 0
-  },
-  "tests/test_qf50_local_face_verify.py": {
-   "seconds": 0.73,
    "skipped": 0
   },
   "tests/test_qf51_config_drift.py": {
@@ -4696,8 +4684,6 @@
   "tests/test_freeze_thennow_2026_11_04.py::test_the_real_colossi_framing",
   "tests/test_integrity_gates.py::test_unesco_evidence_reaches_the_fact_sheet",
   "tests/test_parallax.py::test_depth_map_is_normalised_and_image_sized",
-  "tests/test_privacy_blur_2026_10_28.py::test_amber_room_mirror_box_is_not_blurred_when_the_verifier_refuses",
-  "tests/test_privacy_blur_2026_10_28.py::test_roman_photo_19_head_and_body_boxes_blur_as_soft_heads",
   "tests/test_text_crop_2026_10_28.py::test_trepanation_photo_14_label_is_cropped_away",
   "tests/test_unesco_and_upgrades.py::test_control_discover_command",
   "tests/test_unesco_and_upgrades.py::test_control_discover_umore_and_duplicate_uadd",

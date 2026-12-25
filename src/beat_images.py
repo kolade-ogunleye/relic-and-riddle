@@ -904,7 +904,7 @@ def intrusion_noted(path: Path) -> bool:
     from .lineage import sidecar
     import json as _json
     path = Path(path)
-    for _ in range(6):  # an upscaled or blurred copy is judged by the photo it was made from; an edge crop is clear
+    for _ in range(6):  # an upscaled or balanced copy is judged by the photo it was made from; an edge crop is clear
         try:
             record = _json.loads(sidecar(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):

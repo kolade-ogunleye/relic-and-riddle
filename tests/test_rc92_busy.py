@@ -86,8 +86,6 @@ def _reconfirm(tmp_path):
 
 CALLERS = {
     "research: the article search": (lambda t: free_evidence.find_article("Pavlopetri"), None),
-    "research: every quote": (lambda t: free_evidence.quotes_for({**TOPIC, "sources": [
-        {"url": "https://en.wikipedia.org/wiki/Pavlopetri"}]}, ["pavlopetri"])[0], []),
     "the category search": (lambda t: commons.find_categories("Pavlopetri"), []),
     "the anchor of a widened search": (lambda t: commons.topic_anchor(TOPIC), None),
     "a line's pictures": (_beat_images, []),
@@ -176,6 +174,9 @@ def research(world, net, monkeypatch):
     passed; other evidence gives a model two facts, which alone is "too few"."""
     from src import free_llm
     clock, state = Clock(), SimpleNamespace(answers=99, sheets=0)
+    with world.db._conn() as conn:   # names a subject can be told by
+        for tid, title in ((A, "Pavlopetri"), (B, "Derinkuyu"), ("03_topic", "Sigiriya")):
+            conn.execute("UPDATE topics SET title = ? WHERE id = ?", (title, tid))
     monkeypatch.setattr(commons, "time", clock)
     monkeypatch.setattr(free_evidence, "time", clock)
     monkeypatch.setattr(free_llm, "enabled", lambda: True)
@@ -189,8 +190,8 @@ def research(world, net, monkeypatch):
         long = [s for s in clock.slept if s > 500]
         if commons._searches(params) and len(long) < state.answers:
             return Answer(BUSY)
-        return Answer({"query": {"search": [{"title": f"Topic {i}"} for i in (1, 2, 3)], "pages": {"1": {
-            "title": "Topic 1", "extract": "Topic 1 was built in 1450 by twelve masons in one winter. " * 3}}}})
+        return Answer({"query": {"search": [{"title": str((params or {}).get("srsearch") or "")}], "pages": {
+            "1": {"title": "Pavlopetri", "extract": "Pavlopetri was built in 1450 by twelve men in a winter. " * 3}}}})
     monkeypatch.setattr(commons.requests, "get", get)
 
     def draft(*a, **k):
@@ -213,6 +214,7 @@ def test_the_night_never_marks_a_topic_for_a_search_that_did_not_answer(world, r
     for tid in (A, B):
         assert not fact_sheet.rebuild_refused_recently(tid) and not world.state(tid).failed
     research.answers = 1                                                              # the search answers now: judged
+    commons._search_rests_until.clear()
     main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: rang.append(a)))
     assert research.sheets and fact_sheet.rebuild_refused_recently(A)
 
@@ -230,7 +232,7 @@ def _researching(world, monkeypatch):
             raise engine._starved[topic["id"]]
         made.append(topic["id"])
         return {"status": "simulated", "run_id": run_id, "topic_id": topic["id"]}
-    coordinator = _run(world, monkeypatch, [])
+    coordinator = _run(world, monkeypatch, [], [])
     coordinator._produce_and_publish = produce
     return coordinator, tried, made
 
@@ -253,6 +255,8 @@ def test_a_run_goes_on_with_a_topic_that_needs_no_search(world, research, monkey
         world.pictures(tid)
     world.db.bump_topic(A)
     monkeypatch.setattr(fact_sheet, "_rechecked_cards", lambda *a: None)
+    with world.db._conn() as conn:
+        conn.execute("UPDATE topics SET title = 'Topic 2' WHERE id = ?", (B,))         # as its fact sheet names it
     world.facts(B)
     coordinator, tried, made = _researching(world, monkeypatch)
     coordinator.run_cycle(None, dry_run=True)
@@ -333,8 +337,8 @@ def test_nothing_else_waits_for_it(busy_run, world):
 
 
 def test_after_the_wait_the_run_chooses_from_the_queue_as_it_is_then(busy_run, world, monkeypatch):
-    """The delta review: the choice used the queue from before the wait, so a topic dropped meanwhile was made and a bumped
-    one was not seen."""
+    """The delta review: the choice used the queue from before the wait, so a topic dropped meanwhile was made and a
+    bumped one was not seen."""
     coordinator, made, asked, _ = busy_run(1)
     first, second, third = [t["id"] for t in world.db.ranked_topics()]
     wait = main._wait_for_search

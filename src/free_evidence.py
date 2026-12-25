@@ -65,7 +65,7 @@ _waited_at: float | None = None   # time.monotonic() of this process's last wait
 WAIT_AGAIN_SECONDS = 6 * 3600   # so one run, or one night, waits once, however many topics it asks about
 
 
-def subject_article(query: str) -> Optional[str]:
+def subject_article(query: str) -> str | None:
     """find_article for the subject itself. While the search is too busy its rest (commons.SEARCH_BUSY_REST, 10 minutes)
     is waited out once, and it is asked again; still no answer raises SearchUnanswered."""
     global _waited_at

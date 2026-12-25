@@ -870,7 +870,7 @@ class PipelineCoordinator:
         (`resumed`), or a documentary. A version's and a Re-render's item is the run's own, with the button that asks
         for the same again: the reason and note given stay recorded for that run (improve.operator_feedback)."""
         when = until_words(until)
-        from src.fact_sheet import unanswered
+        from src.fact_sheet import research_hold, unanswered
         slow = ("whose search does not answer just now" if unanswered() and not research_hold() else
                 "which asked us to slow down (HTTP 429)")
         if topic is None:

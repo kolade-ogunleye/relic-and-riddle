@@ -10494,8 +10494,10 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
                 log.info("Fact sheet pre-build stopped at %s: %s", t["id"], e)
                 said = True
                 continue
-            if isinstance(e, fact_sheet.FactStarvedTopicError):   # recorded: not paid for again each night
+            if isinstance(e, fact_sheet.OffSubjectSheetError):   # recorded: not paid for again each night
                 fact_sheet.note_rebuild_refused(t["id"], str(e))
+            elif isinstance(e, fact_sheet.FactStarvedTopicError):
+                fact_sheet.note_rebuild_refused(t["id"], str(e), fact_sheet.STARVED_AGAIN_DAYS)
             log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
             if topic_intake.state(t).kind == topic_intake.FACTS:
                 continue   # rc92: it was not in the queue; it waits, and Queue says why. No message

@@ -664,6 +664,25 @@ def test_a_run_makes_no_search_the_months_complete_one_left_empty_handed(world, 
     assert searched == [A, B]
 
 
+def test_too_few_facts_rests_a_week_and_off_the_subject_two_months(world, monkeypatch):
+    """Review: a night whose pages did not answer kept a topic from being researched for 60 days."""
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    for error, day, again in ((fact_sheet.FactStarvedTopicError, 6, False), (fact_sheet.FactStarvedTopicError, 8, True),
+                              (fact_sheet.OffSubjectSheetError, 8, False)):
+        world.pictures(A)
+
+        def build(topic, _e=error):
+            raise _e("x")
+        monkeypatch.setattr(fact_sheet, "build", build)
+        main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: None))
+        path = fact_sheet._rebuild_refused_path(A)
+        mark = json.loads(path.read_text(encoding="utf-8"))
+        mark["at"] = (datetime.now(UTC) - timedelta(days=day)).isoformat()
+        path.write_text(json.dumps(mark), encoding="utf-8")
+        assert fact_sheet.rebuild_refused_recently(A) is not again
+        path.unlink()
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

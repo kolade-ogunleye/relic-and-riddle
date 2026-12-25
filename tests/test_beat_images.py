@@ -169,14 +169,13 @@ def test_each_beats_search_leaves_its_counts_in_the_run_log(monkeypatch, tmp_pat
         BeatQuery(beat=1, query="Antikythera mechanism fragment", keywords=["antikythera"])]))
     monkeypatch.setattr(beat_images.commons, "search", lambda q, limit, max_wait: ["r1", "r2", "r3"])
     monkeypatch.setattr(beat_images.commons, "candidates", lambda pages, kw, sa: iter([]))   # all share-alike, excluded
-    monkeypatch.setattr(beat_images.config, "BEAT_IMAGES_ALLOW_SHARE_ALIKE", False)
     with caplog.at_level(logging.DEBUG, logger="src.beat_images"):
         paths, credits = beat_images.source(BEATS, TOPIC, tmp_path)
     assert paths == [] and credits == []
     line = next(r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG and "Commons results" in r.getMessage())
     # The queries tried and what each found (a query with few results is widened: commons.search_widened).
     assert line.startswith("Beat 1 'Antikythera mechanism fragment': 3 Commons results ('Antikythera mechanism fragment': 3")
-    assert line.endswith("), 0 usable (share-alike excluded), 0 relevant, 0 verified, 0 set aside by the look, 0 kept.")
+    assert line.endswith("), 0 usable (share-alike left out: 0), 0 relevant, 0 verified, 0 set aside by the look, 0 kept.")
 
 
 def test_a_picture_that_does_not_show_the_subject_is_set_aside_after_a_look(monkeypatch, tmp_path, caplog):
@@ -256,23 +255,17 @@ def test_topic_photos_with_printed_text_are_set_aside_once_and_cached(monkeypatc
     assert beat_images.without_burned_in_text(photos, "Tunguska", minimum=6) == photos  # never below the minimum
 
 
-def test_the_licence_finding_is_filed_only_when_the_licence_was_the_reason(monkeypatch, tmp_path):
-    # Audit 2026-10-28: results can also fail on keyword, size or author; "none usable without share-alike"
-    # was filed for those too. Now only when share-alike files were among them, and how many.
+def test_the_run_log_counts_the_share_alike_results_left_out(monkeypatch, tmp_path, caplog):
+    # Audit 2026-10-28: results can also fail on keyword, size or author. Only share-alike files are counted, and no
+    # finding is filed: the rule is ours, there is nothing to change (rc92).
+    import logging
     monkeypatch.setattr("src.free_llm.ready", lambda: True)
     monkeypatch.setattr(beat_images, "plan_queries", lambda b, t: BeatQueries(items=[
         BeatQuery(beat=1, query="Antikythera mechanism fragment", keywords=["antikythera"])]))
     monkeypatch.setattr(beat_images.commons, "search", lambda q, limit, max_wait: ["r1", "r2", "r3"])
-    monkeypatch.setattr(beat_images.config, "BEAT_IMAGES_ALLOW_SHARE_ALIKE", False)
-    notes = []
-    monkeypatch.setattr("src.improve.note", lambda klass, detail, source=None: notes.append((klass, detail)))
-    share_alike = {False: [], True: ["sa1", "sa2"]}
+    share_alike = {False: [], True: [{"license": "CC BY-SA 4.0"}, {"license": "CC BY-SA 3.0"}, {"license": "CC0"}]}
     monkeypatch.setattr(beat_images.commons, "candidates", lambda pages, kw, sa: iter(share_alike[sa]))
     monkeypatch.setattr(beat_images.commons, "best_first", lambda cands, kw, place: [])
-    beat_images.source(BEATS, TOPIC, tmp_path / "a")
-    assert notes == [("pictures.licence_excluded",
-                      "beat 1: 2 of 3 Commons result(s) usable only with share-alike licences (IMAGES_ALLOW_SHARE_ALIKE is off)")]
-    notes.clear()
-    share_alike[True] = []                                   # excluded for size or keyword, not the licence
-    beat_images.source(BEATS, TOPIC, tmp_path / "b")
-    assert notes == []
+    with caplog.at_level(logging.DEBUG, logger="src.beat_images"):
+        beat_images.source(BEATS, TOPIC, tmp_path / "a")
+    assert "0 usable (share-alike left out: 2)" in caplog.text

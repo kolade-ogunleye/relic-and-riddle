@@ -300,6 +300,13 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
             "rights_short": bool(held) and usable + unchecked < need}
 
 
+def short_by_rule(images: list[dict[str, Any]], need: int = MIN_SCENE_IMAGES) -> bool:
+    """Whether the set has fewer usable photos than a video needs only since share-alike ones are no longer used."""
+    from .credits import rights_gap
+    before = [im for im in images if not rights_gap(im, share_alike=True)]
+    return len(usable_photos(images)) < need <= len(_by_tier(before, CONTEXT_SHOTS_MAX))
+
+
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
     """True when a video can be made from these photos as they are (the rule get_scene_sequence enforces)."""
     return readiness(images, reviewed)["ready"]
@@ -333,6 +340,11 @@ def needs_text(usable: int, need: int = MIN_SCENE_IMAGES) -> str:
 
 def rights_held_text(held: dict[str, int]) -> str:
     """'13 held back for rights (author unknown)'; with several reasons, each counted, most first ("" for none)."""
+    from .credits import SHARE_ALIKE_GAP
+    held = dict(held)
+    if n := held.pop(SHARE_ALIKE_GAP, 0):
+        said = "1 picture has" if n == 1 else f"{n} pictures have"
+        return ", ".join(filter(None, [f"{said} a licence we no longer use", rights_held_text(held)]))
     if not held:
         return ""
     reasons = (next(iter(held)) if len(held) == 1

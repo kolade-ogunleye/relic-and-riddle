@@ -22,8 +22,6 @@ from pathlib import Path
 
 MARK = "# MADE-UP settings for a test run (tests/made_up_env.py); nothing here is real"
 NAME = re.compile(r"^#?\s*([A-Z][A-Z0-9_]*)=(.*)$")
-# Names the code still reads that the template no longer lists (src/env_sync.ALIASES).
-EXTRA = {"BEAT_IMAGES_ALLOW_SHARE_ALIKE": "false"}
 # Settings whose value is one of a few words, a format or a pair that src/config.py checks at import: another
 # valid choice of each. Everything else is derived from the template's own value (wild, below).
 KNOWN = {
@@ -62,8 +60,6 @@ def template(root: Path) -> dict[str, str]:
         m = NAME.match(line)
         if m:
             names.setdefault(m.group(1), m.group(2).split(" #", 1)[0].strip())
-    for name, value in EXTRA.items():
-        names.setdefault(name, value)
     return names
 
 

@@ -10,8 +10,8 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
-from .credits import (PHOTO_SIDECARS, PoolBusy, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
-                      write_contact_sheet)
+from .credits import (PHOTO_SIDECARS, SHARE_ALIKE_REFUSED, PoolBusy, license_allowed, load_credits, names_share_alike,
+                      pool_lock, save_credits, sheet_order, write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -88,6 +88,8 @@ def parse_caption(args):
         rights[key.strip().lower().replace("license", "licence")] = value.strip()
     if not parts[0] or not all(rights.get(k) for k in ("source", "licence", "licence_url", "author")):
         raise ValueError("Include topic | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name")
+    if names_share_alike(rights["licence"]):
+        raise ValueError(SHARE_ALIKE_REFUSED)
     if not license_allowed(rights["licence"]):
         raise ValueError("Use an eligible PD, CC0 or CC BY licence; the image still needs human review")
     if any(urlparse(rights[k]).scheme not in ("http", "https") or not urlparse(rights[k]).netloc for k in ("source", "licence_url")):
@@ -198,7 +200,6 @@ def fetch_images(db, assets_dir, ref):
         if not acquired:
             raise ValueError("An image job is already running for this topic")
         topic_for(db, topic_ref(topic["id"]))
-        from . import config
         from scripts.fetch_commons_images import fetch_topic, reconfirm_held
         spec = _image_queries().get(topic["id"])
         if not spec:
@@ -215,7 +216,7 @@ def fetch_images(db, assets_dir, ref):
             raise ValueError(held)
         try:
             licences = reconfirm_held(topic, Path(assets_dir))   # before the search, and whatever the set's size (rc87)
-            count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
+            count = fetch_topic(topic, spec, assets_dir=Path(assets_dir))
         except commons.RateLimited as e:   # met by this Fetch itself: the same words, with when it ends
             if held := held_words():
                 raise ValueError(held) from e

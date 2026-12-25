@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from .credits import license_allowed
+from .credits import SHARE_ALIKE_REFUSED, license_allowed, names_share_alike
 from .telegram_images import MAX_BYTES, add_image, topic_for, topic_ref
 
 STEPS = ("file", "source", "licence", "licence_url", "author")
@@ -155,8 +155,10 @@ class ImageUpload:
             # can clear (ESA under CC BY-SA 3.0 IGO) is decided with the licence, when the image is added
             from .source_policy import refuse_blocked
             refuse_blocked({"source_url": value, "license": "CC BY-SA 3.0 IGO"})
+        if stage == "licence" and names_share_alike(value):   # typed, or the button of a card an older release sent
+            raise ValueError(SHARE_ALIKE_REFUSED)
         if stage == "licence" and not license_allowed(value):
-            raise ValueError("Supported licences are PD, CC0 and CC BY (CC BY-SA when enabled); approval still requires human review")
+            raise ValueError("Supported licences are PD, CC0 and CC BY; approval still requires human review")
         if stage == "licence" and state["rights"].get("own_work"):
             if value not in OWN_WORK_LICENCES:
                 raise ValueError("For your own photo choose CC0 or CC BY 4.0")

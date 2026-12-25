@@ -264,7 +264,7 @@ def test_the_made_up_env_sets_every_name_of_the_template_to_another_value():
     names = made_up_env.template(ROOT)
     values = made_up_env.made_up(ROOT)
     assert set(values) == set(names) and len(values) > 200
-    assert "FONT_SIZE" in values and "BEAT_IMAGES_ALLOW_SHARE_ALIKE" in values
+    assert "FONT_SIZE" in values
     template_is_not_the_default = {"RELIC_ENVIRONMENT"}   # the template's line shows production's value
     same = sorted(k for k, v in values.items() if v == names[k] and k not in template_is_not_the_default)
     assert not same, same
@@ -292,7 +292,7 @@ def test_the_made_up_env_is_one_the_code_starts_with_and_this_switch_keeps_out(t
 
 
 def test_the_made_up_env_never_replaces_or_removes_a_file_it_did_not_write(tmp_path):
-    (tmp_path / ".env.example").write_text("A=1\n", encoding="utf-8")
+    (tmp_path / ".env.example").write_text("A=1\nB=2\n", encoding="utf-8")
     (tmp_path / ".env").write_text("A=kept\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         made_up_env.write(tmp_path)

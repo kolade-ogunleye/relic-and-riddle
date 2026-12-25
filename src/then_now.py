@@ -26,6 +26,7 @@ from . import brand, commons, config, safe_zones, url_guard
 from .brand import rgba
 from .camera_motion import kenburns
 from .config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
+from . import credits as photo_credits
 from .credits import normalize
 from .encoding import X264_THREADS
 from .graphics import CLIP_SECONDS, TEXT_TOP, get_text_box, record_contrast
@@ -288,7 +289,7 @@ def capture_dated(cand: dict[str, Any]) -> bool:
 
 def _candidates(query: str, keywords: list[str], old: bool) -> list[dict[str, Any]]:
     pages = commons.search(query, limit=40, max_wait=60)
-    found = commons.candidates(pages, keywords, config.BEAT_IMAGES_ALLOW_SHARE_ALIKE,
+    found = commons.candidates(pages, keywords, photo_credits.share_alike_kept(),
                                **({"min_pixels": 400_000, "min_height": 600} if old else {}))
     out = [c for c in found if c.get("year") and ((c["year"] <= OLD_BEFORE) if old else (c["year"] >= NEW_FROM))]
     if not old:

@@ -54,8 +54,8 @@ verify and the run did not use it. The pools are today's, not the ones the runs 
 
 The others came from a line's own search, which already tries open pictures first, or from a pool changed since. A change
 that took share-alike photos only to make up nine was built and taken out again after review: the step that refills a set
-read the whole pool again, and where such photos stayed the order changed for nothing. Whether they are used at all is the
-owner's decision; the plain exclusion is prepared on `claude/rc92-nosharealike`.
+read the whole pool again, and where such photos stayed the order changed for nothing. The owner
+then decided that new videos use none: `docs/reviews/rc92-nosharealike-2026-12-25/README.md`.
 
 ## Posts that are out with the earlier sentence
 

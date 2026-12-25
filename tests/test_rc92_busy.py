@@ -442,7 +442,7 @@ def test_a_busy_category_lookup_is_a_search_cut_short(world, net, monkeypatch):
     monkeypatch.setattr(fetch, "search", lambda *a, **k: [])
     monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
     spec = {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "exclude": ["film"], "museums": False}
-    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, False, assets_dir=world.assets)
+    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, assets_dir=world.assets)
     assert net.asked and commons.search_rest_seconds()
     assert not credits.load_credits(world.assets / "t0").get(SEARCH_COMPLETE) and commons._ANCHORS == {}
 

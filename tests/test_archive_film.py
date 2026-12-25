@@ -41,7 +41,6 @@ def archive(monkeypatch):
             return {"response": {"docs": [{"identifier": k} for k in records]}}
         return records.get(url.rsplit("/", 1)[-1])
     monkeypatch.setattr(archive_film, "_get", get)
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", False)
     monkeypatch.setattr(config, "ARCHIVE_FILM_MAX_MB", 250)
     return queries
 

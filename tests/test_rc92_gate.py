@@ -358,6 +358,92 @@ def test_a_set_you_decided_on_is_never_searched(world, monkeypatch):
     assert ti.due_for_search([world.db.get_topic_by_id(A)]) == []
 
 
+def _share_alike(world, tid, alike, free, by="operator", **fields):
+    """An approved set, searched ten days ago, of `alike` CC BY-SA photos and `free` others."""
+    world.pictures(tid, alike + free, by=by)
+    images = load_credits(world.assets / tid)["images"]
+    for image in images[:alike]:
+        image.update(license="CC BY-SA 4.0", license_url="https://creativecommons.org/licenses/by-sa/4.0/")
+    _edit(world, tid, images=images, pool_fetched_at=(datetime.now(UTC) - timedelta(days=10)).isoformat(), **fields)
+    return world.db.get_topic_by_id(tid)
+
+
+def test_a_set_only_the_share_alike_rule_left_short_is_searched_once_whatever_its_rest(world, monkeypatch):
+    """Review N3 and N4: a set you approved was never searched again, one the review approved only after the month."""
+    yours, reviews = _share_alike(world, A, 5, 6), _share_alike(world, B, 5, 6, by="vision")
+    short = _share_alike(world, C, 2, 3, by="vision")                    # short before the rule too: the month's rest
+    assert ti.due_for_search([yours, reviews, short]) == [yours, reviews]
+    for tid in (A, B):
+        _edit(world, tid, **{ti.SEARCH_COMPLETE: datetime.now(UTC).isoformat(), ti.OPEN_ONLY: True})
+    assert ti.due_for_search([yours, reviews, short]) == []
+    assert ti.due_for_search([yours], now=datetime.now(UTC) + timedelta(days=31)) == [yours]     # then as the others
+    _edit(world, A, reviewed=False)                                      # you took its approval back
+    assert ti.due_for_search([yours], now=datetime.now(UTC) + timedelta(days=31)) == []
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_a_night_adds_found_pictures_to_a_set_you_approved_and_changes_nothing_of_yours(world, monkeypatch, accepted):
+    import numpy as np
+    from PIL import Image
+
+    from scripts import fetch_commons_images as fetch
+    from src.image_review import PhotoVerdict
+    topic = _share_alike(world, A, 5, 6, review_note="Approved by you")
+    before = load_credits(world.assets / A)
+    _night(world, monkeypatch)
+    looked = []
+
+    def verdicts(topic, folder, images, cross_batch=True):
+        looked.extend(im["title"] for im in images)
+        return {i: PhotoVerdict(index=i, shows_topic="yes" if accepted else "no", usable=True, safe=True, reason="x",
+                                quality=4, depiction="original")
+                for i in range(1, len(images) + 1)}
+    monkeypatch.setattr("src.image_review._verdicts", verdicts)
+    found = [{"title": f"File:Found {i}.jpg", "description": "Pavlopetri", "categories": [], "relevance": 2,
+              "license": "CC0", "source_url": f"https://commons.wikimedia.org/wiki/File:Found_{i}.jpg", "artist": "Ann",
+              "download_url": f"https://upload.wikimedia.org/{i}.jpg", "width": 3000, "height": 3000} for i in range(4)]
+    monkeypatch.setattr(fetch, "search", lambda *a, **k: [{"title": "x"}])
+    monkeypatch.setattr(fetch, "search_graded", lambda *a, **k: [])
+    monkeypatch.setattr(fetch, "candidates", lambda pages, *a, **k: [dict(c) for c in found] if pages else [])
+    monkeypatch.setattr(fetch, "best_first", lambda cands, *a, **k: list(cands))
+    monkeypatch.setattr("src.commons.topic_anchor", lambda *a, **k: None)
+    monkeypatch.setattr("src.photo_queries.query_plan", lambda spec: (["Pavlopetri"], ["pavlopetri"], {"qid": "Q1"}))
+    monkeypatch.setattr("src.storyboard.generate_storyboard", lambda *a, **k: None)
+
+    def download(url, dest, **k):
+        pixels = np.random.default_rng(1000 + int(url[-5])).integers(0, 256, (48, 64, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(dest)
+        return 3000, 3000
+    monkeypatch.setattr(fetch, "download_jpeg", download)
+    monkeypatch.setattr(fetch, "stored", lambda dest: dest)
+    monkeypatch.setattr(ap, "_fetch", lambda tid, folder, target=None, **mode: fetch.fetch_topic(
+        topic, {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "museums": False, "exclude": []},
+        **({"target_images": target} if target else {}), assets_dir=folder, **mode) >= 0)
+    assert ti.look_for_pictures([topic]) == [A]
+    after = load_credits(world.assets / A)
+    assert (after["reviewed"], after["reviewed_by"], after["review_note"]) == (True, "operator", "Approved by you")
+    hashes = ("source_sha256", "phash", "dhash", "hash_flat")
+    plain = [{k: v for k, v in im.items() if k not in hashes} for im in after["images"]]
+    assert plain[:11] == [{k: v for k, v in im.items() if k not in hashes} for im in before["images"]]
+    assert len(plain) == 15 and looked == [c["title"] for c in found]                    # only the found ones
+    assert ti.pictures(A).ready is accepted and ti.due_for_search([topic]) == []
+
+
+def test_the_topics_the_rule_emptied_are_named_once_and_quietly(world, monkeypatch):
+    topics = [_share_alike(world, A, 5, 6), _share_alike(world, B, 2, 3), _share_alike(world, C, 2, 9)]
+    sent = []
+
+    def notify(text, section=None, key=None, actions=None):
+        sent.append((text, section))
+        return len(sent) > 1
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    assert ti.say_rule(world.db, notify, topics) == []                                 # not sent: tried again
+    assert ti.say_rule(world.db, notify, topics) == [A] and ti.say_rule(world.db, notify, topics) == []
+    text, section = sent[-1]
+    assert len(sent) == 2 and section == "info" and "1 topic that was ready now waits" in text
+    assert f"{topics[0]['title']}: has 6" in text and topics[1]["title"] not in text and topics[2]["title"] not in text
+
+
 def test_one_waiting_topic_a_night_is_researched_after_the_next_three_and_never_rings(world, monkeypatch):
     for tid in (A, B, C):
         world.pictures(tid)
@@ -398,7 +484,7 @@ def _fetch_pictures(world, monkeypatch, download=None, search=None):
         raise download
     monkeypatch.setattr(fetch, "download_jpeg", refuse)
     spec = {"queries": ["Pavlopetri"], "keywords": ["pavlopetri"], "exclude": ["film"], "museums": False}
-    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, False, assets_dir=world.assets)
+    fetch.fetch_topic({"id": "t0", "title": "Pavlopetri"}, spec, assets_dir=world.assets)
     return load_credits(world.assets / "t0").get(ti.SEARCH_COMPLETE)
 
 

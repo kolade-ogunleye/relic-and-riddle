@@ -512,8 +512,8 @@ def test_17_a_source_that_names_an_author_the_parser_cannot_read_keeps_the_check
     """Review L1: rights_gap called it "author unknown" and the pool dropped the photo; the source names Michael
     Garlick. As before, the photo's rights are not refused for its author, and its credit is held for a person to
     check, with the hold's own words. (Where share-alike photos are accepted: dev refuses them by licence.)"""
-    from src import config, credits
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)
+    from src import credits
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)
     assert credits.named_author(_CORBRIDGE) == "" and credits.rights_gap(_CORBRIDGE) == ""
     for record in (_RED_VIEW, _WELLCOME):                       # names no one: still refused, as (17) made it
         assert credits.rights_gap(record) == "author unknown"

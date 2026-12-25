@@ -157,7 +157,7 @@ def test_the_fetch_script_stops_and_says_so_after_a_429(monkeypatch, capsys):
     monkeypatch.setattr(commons, "_held_until", {})
     searched = []
 
-    def fetch_topic(topic, spec, allow_sa, target_images=8, assets_dir=None, **mode):
+    def fetch_topic(topic, spec, target_images=8, assets_dir=None, **mode):
         searched.append((topic["id"], mode))
         commons._held_until["upload.wikimedia.org"] = commons.time.monotonic() + 900   # its 429, Retry-After 900
         return 3
@@ -400,11 +400,11 @@ def test_the_fetch_script_downloads_at_most_its_cap(monkeypatch, tmp_path, capsy
     monkeypatch.setattr(fetch, "download_jpeg", lambda url, dest, **k: downloads.append(url) or (_ for _ in ()).throw(
         OSError("not a picture")))
     spec = {"queries": ["Temple"], "keywords": ["temple"], "exclude": ["Temple Bar"]}
-    fetch.fetch_topic({"id": "capped", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path,
+    fetch.fetch_topic({"id": "capped", "title": "Temple"}, spec, target_images=8, assets_dir=tmp_path,
                       max_downloads=3)
     assert len(downloads) == 3 and f"{commons.DOWNLOADS_LINE}3" in capsys.readouterr().out
     downloads.clear()
-    fetch.fetch_topic({"id": "reel", "title": "Temple"}, spec, False, target_images=8, assets_dir=tmp_path)
+    fetch.fetch_topic({"id": "reel", "title": "Temple"}, spec, target_images=8, assets_dir=tmp_path)
     assert len(downloads) == 10 and commons.DOWNLOADS_LINE not in capsys.readouterr().out   # the Reel's: no cap
 
 

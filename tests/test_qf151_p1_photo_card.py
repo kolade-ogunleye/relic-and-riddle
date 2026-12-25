@@ -61,6 +61,7 @@ POOL = [("01_commons.jpg", "Fired clay tiles of the lower gallery", "yes", {}),
 
 @pytest.fixture
 def setup(db, monkeypatch, tmp_path):
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)   # its photos are CC BY-SA
     monkeypatch.setattr(config, "FB_PHOTO_CARDS", True)
     monkeypatch.setattr(config, "FB_PHOTO_CARD_DAYS", ["sat", "sun"])
     monkeypatch.setattr(config, "FB_TEXT_POSTS", True)

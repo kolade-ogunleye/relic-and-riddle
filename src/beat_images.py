@@ -598,6 +598,8 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
     paths, credits = [], []
     names = _topic_names(topic)
     held_names, held = _held(topic)
+    from .credits import is_share_alike, share_alike_kept
+    share_alike = share_alike_kept()
     for item in items:
         if late():
             log.info("Picture search stopped at its time budget; %d photo(s) found by then.", len(paths))
@@ -639,8 +641,10 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
                          if not isinstance(r, dict) or (r.get("pageid") or r.get("title")) not in have]
                 results = list(results) + extra
                 tried = list(tried) + [(broad, len(extra))]
-            ranked = commons.best_first(list(commons.candidates(results, keywords, config.BEAT_IMAGES_ALLOW_SHARE_ALIKE)),
+            ranked = commons.best_first(list(commons.candidates(results, keywords, share_alike)),
                                         keywords, near)
+            left_out = 0 if share_alike else sum(
+                1 for c in commons.candidates(results, keywords, True) if is_share_alike(str(c.get("license") or "")))
             relevant, verified, looked_away, in_a_row, off_beat = 0, 0, 0, 0, 0
             museum = []
 
@@ -746,16 +750,9 @@ def _download(items, topic: Dict[str, Any], work_dir: Path, seen: set, prefix: s
             log.debug("Beat %d %r: %d Commons results (%s), %d usable (share-alike %s), %d relevant, %d verified, "
                       "%d set aside by the look, %d kept.",
                       item.beat, item.query[:80], len(results), searches, len(ranked),
-                      "allowed" if config.BEAT_IMAGES_ALLOW_SHARE_ALIKE else "excluded", relevant, verified, looked_away, found)
+                      "allowed" if share_alike else f"left out: {left_out}", relevant, verified, looked_away, found)
             if museum:
                 log.debug("Beat %d: %d museum and archive candidate(s) after Commons kept none.", item.beat, len(museum))
-            # Only when the licence was the reason: results can also fail on keyword, size or author (audit, 2026-10-28)
-            share_alike = 0 if ranked or config.BEAT_IMAGES_ALLOW_SHARE_ALIKE else len(list(
-                commons.candidates(results, keywords, True)))
-            if share_alike:
-                from . import improve  # the operator's lever, filed where the digest will show it
-                improve.note("pictures.licence_excluded", f"beat {item.beat}: {share_alike} of {len(results)} Commons result(s) usable only "
-                             "with share-alike licences (IMAGES_ALLOW_SHARE_ALIKE is off)", source="pictures")
         except (requests.RequestException, OSError, Image.DecompressionBombError) as e:
             log.warning("Beat %d image search failed (%s); continuing.", item.beat, e)
     if credits:  # the same record a topic folder keeps, so the scene planner can caption these too

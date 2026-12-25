@@ -20,7 +20,7 @@ BY_SA, Commons, counts, held, page = source.BY_SA, source.Commons, source.counts
 
 @pytest.fixture(autouse=True)
 def share_alike(monkeypatch):
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # as where the 31 records are held
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)   # as where the 31 records are held
 
 
 def save_set(folder, images, **record):
@@ -76,7 +76,7 @@ def test_r5_the_automatic_fetch_re_confirms_before_its_search(db, searches, monk
     api = Commons(monkeypatch, [page(1)])   # photo 2's page is gone
     seen = []
 
-    def fetch_topic(topic, spec, allow_sa, **kwargs):
+    def fetch_topic(topic, spec, **kwargs):
         seen.append([bool(im.get("license_verified_at")) for im in credits.load_credits(folder)["images"]])
         return 2
 
@@ -149,7 +149,7 @@ def test_r6_the_result_line_in_plain_words(outcome, said):
 def test_r6_the_fetch_result_tells_the_operator_only_when_there_were_held_photos(db, searches, monkeypatch):
     from src import control
     handler = control.make_command_handler(db, lambda: None, lambda extra=None: "", assets_dir=searches)
-    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, spec, allow_sa, **kw: len(
+    monkeypatch.setattr(fetch, "fetch_topic", lambda topic, spec, **kw: len(
         credits.load_credits(kw["assets_dir"] / topic["id"])["images"]))
     folder = save_set(searches / "01_topic", [held(n) for n in range(1, 4)])
     Commons(monkeypatch, [page(1), page(2)])

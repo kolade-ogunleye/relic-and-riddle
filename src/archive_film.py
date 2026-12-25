@@ -51,8 +51,7 @@ COMMUNITY = {"opensource_movies", "opensource", "community_video", "communityvid
 OPEN_URLS = ["http://creativecommons.org/publicdomain/mark/1.0/", "https://creativecommons.org/publicdomain/mark/1.0/",
              "http://creativecommons.org/publicdomain/zero/1.0/", "https://creativecommons.org/publicdomain/zero/1.0/",
              "http://creativecommons.org/licenses/by/4.0/", "https://creativecommons.org/licenses/by/4.0/",
-             "http://creativecommons.org/licenses/by/3.0/", "http://creativecommons.org/licenses/by-sa/4.0/",
-             "http://creativecommons.org/licenses/by-sa/3.0/"]
+             "http://creativecommons.org/licenses/by/3.0/"]
 ASK = {"prelinger": "Prelinger Archives: prelingerclips@gmail.com"}
 PENDING, DECISIONS = "pending", "decisions.json"
 REVERSALS = "reversals.jsonl"   # every undone Use, for the audit: what was approved, when it was reversed

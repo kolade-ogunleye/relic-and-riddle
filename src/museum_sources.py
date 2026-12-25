@@ -206,12 +206,13 @@ def _commons_file(pages: list, download_url: str) -> dict | None:
     """What Commons states for exactly the file at `download_url` among `pages`, read by commons.candidates (its
     licence filter, named author, worldwide basis and excluded sources: one reading for a search and for this), else
     None. The file is a photo a set already holds, so its size is not judged again (it was when it was fetched),
-    CC BY-SA is read as the licence setting has it (credits.license_allowed), as its record is, and the two addresses
+    CC BY-SA is read as credits.license_allowed has it, as its record is, and the two addresses
     are the same file when their scheme, host and path are equal (commons.without_query: the API's address carries a
     query the record's, from Openverse, never had)."""
     from . import commons
+    from .credits import share_alike_kept
     files = [page for page in pages if page.get("title") and page.get("imageinfo")]
-    found = commons.candidates(files, [], allow_sa=config.IMAGES_ALLOW_SHARE_ALIKE, min_pixels=0, min_height=0,
+    found = commons.candidates(files, [], allow_sa=share_alike_kept(), min_pixels=0, min_height=0,
                                min_crop_width=0)
     wanted = commons.without_query(download_url)
     return next((file for file in found if wanted and commons.without_query(file.get("download_url")) == wanted), None)

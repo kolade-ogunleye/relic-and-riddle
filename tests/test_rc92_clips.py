@@ -298,7 +298,7 @@ def test_a_share_alike_clip_is_never_used_and_a_cc_by_clip_is(tmp_path, monkeypa
     folder, film = tmp_path / "assets" / "t" / "footage", _film(tmp_path / "film.mp4")
     record, window = {"id": "x1", "match": "strong", **BY}, (200, 0, 800, 720)
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets")
-    monkeypatch.setattr(config, "IMAGES_ALLOW_SHARE_ALIKE", True)   # the photos' setting changes nothing here
+    monkeypatch.setattr("src.credits.share_alike_kept", lambda: True)   # a run that keeps such photos
     with pytest.raises(clips.Refused, match="A CC BY 4.0, CC0 or public-domain clip can be used"):
         clips.cut(film, {**record, **SA}, folder, 0.0, window, 4.0)
     made = clips.cut(film, record, folder, 0.0, window, 4.0)

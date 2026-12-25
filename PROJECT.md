@@ -77,6 +77,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
 | `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
 | `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |
 | `src/caption_band.py` | Whether a graphic's own text, mark or panel enters the band between the graphics' floor and the captions: from the boxes its record keeps and the words read on the rendered frames, never the picture's brightness (rc89). |
@@ -243,6 +244,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/then_now.py` | "Then and now": an old photograph of the site (1960 or earlier) and a recent one (2000 or later), revealed with a wipe, each labelled with the year its own... |
 | `src/timeline_dense.py` | Five-event timelines retain dates and words inside the existing safe box. |
 | `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
+| `src/topic_intake.py` | The queue's gate (rc92): a topic is made once it has 9 usable, approved pictures and 6 proven facts; what every other one waits for, and the nightly search for its pictures. |
 | `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |
 | `src/topic_proposer.py` | Keeps the topic queue full. |
 | `src/topic_store.py` | Serialize topic-bank mutations and recover interrupted metadata commits. |

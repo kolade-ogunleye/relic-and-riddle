@@ -11,8 +11,12 @@ shows them. `measurements.json` holds every cover's figures.
 
 - The zone is the 3:4 grid's top (y 240) down to 40 px over the type. The type's foot moves from y 1434 to y 1500.
 - The whole photograph is set as large as it goes in that zone, 40 px of ink at each side at least (`upright_place`).
-- Room above the subject: the rows at the photograph's top with no edge in any column (`plain_top`: clear sky, bare
-  paper) may run up above y 240. It measures neighbouring pixels only and makes no claim about the subject.
+- Room above the subject: the rows at the photograph's top with no edge in any column, in brightness or in colour, sharp
+  or soft (`plain_top`: clear sky, bare paper), may run up above y 240. It measures pixels only and makes no claim about
+  the subject.
+- A nearly square photograph runs over the full 1080 px, its foot fading out as a wide one's does, wherever at most 8 %
+  of its height (beyond what is plain at its top and foot) then falls under the type's edge (`edge_to_edge`). See
+  "Blind result".
 - With a reviewed subject box the photograph goes larger, up to twice its pixels, while the whole subject stays in the
   zone; the rest of the photograph runs on to the frame's edges and fades out over the type.
 - No ink sliver: a gap beside or over the photograph is the 40 px margin or nothing.
@@ -63,6 +67,28 @@ record of a title wrapped onto a second line, on the same cover before the chang
 Rounds: 1, the gap to the type was raised from 32 to 40 px and the switch from 1.18 to 1.2; 2, ink slivers over a photograph,
 the wide photographs in the small inset, and a subject high in its frame that left ink over it; 3, a nearly square photograph set
 off centre by a rounding error; 4, nothing found. Twelve photographs were also drawn with a subject box set by eye.
+
+## Blind result, and edge to edge
+
+Three independent raters, 48 pairs: new 6.1 / 6.8 / 6.8 against 4.2 / 4.4 / 3.9; better in 42, worse in 3. The three were
+nearly square photographs (two Pantheon domes, the Amber Room) that had run edge to edge with a soft foot and now stood in
+a frame of ink. `near-square.jpg` shows every pool photograph of that shape where the full width fits, framed over edge to
+edge, whole and in the grid. Edge to edge was better on each at or under 1.2. From 1.2 to 1.25 it was tried too and not
+kept: the photograph is then low enough to leave a black band over it, and the full-width cover from the top is better.
+Of the three, both domes now run edge to edge at the headline lengths they were rated with; the Amber Room under its
+three-line headline does not (16 % of it would leave the tile) and keeps its frame.
+
+## The raters' next step: fit the subject, not the file
+
+All three asked for the empty sky, road, mount or plinth round a subject to be trimmed. The layout is ready for it: with a
+subject box it fits the subject and lets the rest run off (`upright_place`). What is missing is the box:
+- a reviewed box for each photograph a cover may use. `photo_subject.ACCEPT` keeps every detector out, since none passed the
+  gate, and `data/cover_art_direction.json` holds three boxes;
+- a place to set one: a screen in the bot that shows the hero with its cover and lets the reviewer drag or accept a
+  proposed box, bound to the photograph's bytes and kept with its credits. A detector may propose; a person accepts;
+- a check on the drawn cover that the box holds the whole subject, and the cover's re-render when a box changes before
+  approval;
+- for prints on a mount, the print's own edge, which `photo_fitness` finds only on even frames.
 
 ## Weak covers that remain
 

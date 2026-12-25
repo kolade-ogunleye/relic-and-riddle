@@ -826,7 +826,8 @@ UPRIGHT_TOP = 240           # the 3:4 profile grid shows the cover from here (CR
 UPRIGHT_FOOT = 1500         # the type's foot: over the grid tile's own view count, inside the centre square
 UPRIGHT_GAP = 40            # px of INK between the photograph (or its reviewed subject) and the type
 UPRIGHT_SIDE = 40           # px of INK at each side, at least, beside a photograph that does not run off the frame
-PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (at 256 px wide, any channel) is under it
+UPRIGHT_SPILL = 0.08        # of its height: what a photograph run to both edges may lose under the type's soft edge
+PLAIN_EDGE = 10             # 0-255: a row whose largest step between neighbours (256 px wide, any channel) is under it
 PLAIN_LAG, PLAIN_DRIFT = 12, 16   # and a softer one: this much (0-255, any channel) within this many rows
 PLAIN_KEEP = 0.02           # of the height: this much plain field stays inside the grid over the first detail
 
@@ -893,6 +894,20 @@ def upright_place(size, focus_box, foot, room=0.0, enlarge=True):
     return s, round(x), round(y)
 
 
+def edge_to_edge(size, end, room, ground):
+    """(scale, 0, y) of a nearly square photograph run over the cover's full width, its foot fading out over
+    COVER_INK_FADE px to `end` as a wide one's does, or None where that would take more than UPRIGHT_SPILL of its height
+    out of the profile grid (what is plain at its top, `room`, and at its foot, `ground`, may go). The blind raters
+    preferred it to a frame of INK wherever nothing of the picture is lost (2026-12-25)."""
+    sw, sh = size
+    h = 1080 / sw * sh
+    zone = end - UPRIGHT_TOP
+    if h * (1 - room - max(ground, UPRIGHT_SPILL)) > zone:
+        return None
+    y = min(end - h * (1 - ground), UPRIGHT_TOP) if h > zone else end - h
+    return 1080 / sw, 0, round(max(y, UPRIGHT_TOP - room * h))
+
+
 def _upright(source, focus, foot, end, lay):
     """The upright photograph (or a wide one no full-width crop of which is fit) on INK, as upright_place sets it, and
     what a reviewed one runs on to under its subject fading out between `foot` and `end`, above the type."""
@@ -904,13 +919,15 @@ def _upright(source, focus, foot, end, lay):
     sw, sh = src.size
     box = focus["focus_box"] if focus and not essential else None
     room = 0.0 if box else plain_top(src)
-    s, x, y = upright_place((sw, sh), box, foot, room, enlarge=not essential)
+    full = None if box or essential or not upright(src.size) else edge_to_edge(
+        (sw, sh), end, room, plain_top(ImageOps.flip(src)))
+    s, x, y = full or upright_place((sw, sh), box, foot, room, enlarge=not essential)
     photo = src.resize((max(1, round(sw * s)), max(1, round(sh * s))), Image.Resampling.LANCZOS)
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(photo, (x, y))
     shown = [max(0, x), max(0, y), min(1080, x + photo.width), min(end, y + photo.height)]
     if y + photo.height > foot:
-        im = _shade(im, end, 1920, strength=1.0, feather=end - foot, colour=brand.INK)
+        im = _shade(im, end, 1920, strength=1.0, feather=COVER_INK_FADE if full else end - foot, colour=brand.INK)
     if lay is None:
         return im
     mode = "upright" if upright(src.size) else "contain"

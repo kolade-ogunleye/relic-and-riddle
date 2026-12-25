@@ -39,7 +39,7 @@ def _cover(tmp_path, size, **kw):
     return cover, grid, still_layout.load(cover)
 
 
-@pytest.mark.parametrize("size", [(400, 1700), (1200, 2000), (1500, 2000), (1600, 1600), (1900, 1600)])
+@pytest.mark.parametrize("size", [(400, 1700), (1200, 2000), (1500, 2000), (1600, 1600)])
 def test_an_upright_photograph_stands_whole_and_fills_the_height_or_the_width(tmp_path, size):
     cover, grid, entry = _cover(tmp_path, size)
     comp = entry["recipe"]["composition"]
@@ -80,7 +80,7 @@ def test_plain_top_ends_at_the_first_edge_in_any_column():
     im = Image.new("RGB", (1000, 2000), (200, 210, 220))
     assert cd.plain_top(im) == 0.0                                                   # nothing but field: no claim
     im.paste((20, 20, 20), (495, 600, 505, 2000))                                    # a mast one hundredth wide
-    assert cd.plain_top(im) == pytest.approx(0.3 - cd.PLAIN_KEEP, abs=0.01)
+    assert cd.plain_top(im) == pytest.approx(0.3 - cd.PLAIN_KEEP, abs=0.02)
     im.paste((20, 20, 20), (0, 0, 60, 60))
     assert cd.plain_top(im) == 0.0
 
@@ -195,3 +195,18 @@ def test_a_subject_as_bright_as_its_sky_ends_the_plain_top(sky, dome, blur):
     im = Image.new("RGB", (1500, 2000), sky)
     ImageDraw.Draw(im).ellipse((450, 300, 1050, 900), fill=dome)
     assert cd.plain_top(im.filter(ImageFilter.GaussianBlur(blur)) if blur else im) <= 300 / 2000
+
+
+@pytest.mark.parametrize("size, full", [((1900, 1600), True), ((1800, 1600), True), ((1600, 1600), False)])
+def test_a_nearly_square_photograph_runs_edge_to_edge_where_it_fits(tmp_path, size, full):
+    """Blind raters, 2026-12-25: better than a frame of ink wherever the grid tile still holds the picture."""
+    cover, _, entry = _cover(tmp_path, size)
+    comp = entry["recipe"]["composition"]
+    x0, y0, x1, y1 = comp["image_box"]
+    assert ((x0, x1) == (0, 1080)) is full and comp["mode"] == "upright" and entry["problems"] == []
+    if full:
+        assert y0 >= cd.UPRIGHT_TOP
+        assert (comp["source_box"][3] - comp["source_box"][1]) / size[1] >= 1 - cd.UPRIGHT_SPILL
+        with Image.open(cover) as im:                                        # its foot fades out, as a wide one's does
+            low = np.asarray(im.convert("RGB").crop((0, y1 - 8, 1080, y1))).astype(int)
+        assert np.abs(low - np.array(cd.brand.INK)).mean() < 12

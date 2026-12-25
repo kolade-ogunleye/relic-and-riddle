@@ -145,7 +145,8 @@ def test_a_number_cards_text_ends_above_the_caption_gap(card, tmp_path, monkeypa
     # 240 px caption band and the 40 px gap; the ads box's foot was 1058)
     assert bottom == graphics.TEXT_BOTTOM == 1090
     boxes = []
-    monkeypatch.setattr(graphics, "record_contrast", lambda _o, _f, plates, _r=None: boxes.extend(p.box for _n, p in plates))
+    monkeypatch.setattr(graphics, "record_contrast",
+                        lambda _o, _f, plates, _r=None: boxes.extend(p.box for _n, p in plates))
     monkeypatch.setattr(graphics, "_encode", lambda frames, out, n, width=1080, height=1920:
                         [f for _, f in zip(range(n), frames)] and out)
     graphics.render_stat_cards([card], tmp_path / "n.mp4")

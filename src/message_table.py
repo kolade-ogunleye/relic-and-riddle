@@ -51,7 +51,7 @@ TABLE = (
     Kind("fact-starved:", RINGS, 8, "Too few facts, and no other topic started"),
     Kind("fact-starved-next:", WAITS, 16, "Too few facts; the next topic started", "History"),
     Kind("rerender-refused", RINGS, 8, "The run you asked for did not start"),
-    Kind("batch-failed", RINGS, 8, "An episode of the batch failed before it began"),
+    Kind("batch-failed", RINGS, 8, "An episode of the batch failed before it began, or stopped the batch"),
     Kind("preflight", RINGS, 10, "No run could start: a check failed"),
     Kind("research-wait", RINGS, 9, "No video: Wikipedia asked us to wait"),
     Kind("research-wait:", RINGS, 8, "A new version waits for Wikipedia and does not start by itself"),

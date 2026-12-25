@@ -168,3 +168,52 @@ def test_how_late_it_may_start(db, monkeypatch):
     for times, hour in ((["19:00"], 16), (["12:00"], 9), (["09:00"], 21), (["05:00"], 21)):
         monkeypatch.setattr(config, "REEL_POST_TIMES", times)
         assert today.start_until(db, due) == due.replace(hour=hour)
+
+
+# ------------------------------------------------------------------ M1: a batch
+@pytest.fixture
+def batch(db):
+    def notify(text, **k):
+        emoji, title, subject, body = notes.parse(text)
+        notes.post(db, notes.NEEDS if k.get("group") == "needs" else notes.INFO, k["key"], title, body, emoji=emoji,
+                   replace=k.get("replace", False), matter=k.get("matter"))
+
+    def start(n):
+        assert "Producing" in main.reserve_batch(db, n, lambda: "", lambda: None)
+
+    def step(status="failed", error="RuntimeError: no pictures", run_id=None):
+        return main.batch_step(db, status, notify, run_id=run_id, launched=True, error=error)
+    return type("Batch", (), {"start": staticmethod(start), "step": staticmethod(step), "db": db})
+
+
+def test_a_batch_that_stops_rings_once_per_stop_and_never_says_it_goes_on(batch):
+    for _ in range(2):                                        # a second batch that stops the same way rings too
+        batch.start(5)
+        assert not notes.has_open(batch.db, "batch-failed")   # the new batch answers the last one's message
+        assert batch.step() and "goes on" in _rang(batch.db, "batch-failed")["body"]
+        assert batch.step() and _rang(batch.db, "batch-failed") is None   # the same failure again: one matter
+        assert not batch.step()
+        item = _rang(batch.db, "batch-failed")
+        assert item["title"] == "Batch stopped" and "goes on" not in item["body"] and item["count"] == 1
+        assert not item.get("members")
+
+
+def test_a_stop_that_rang_by_itself_leaves_no_goes_on_behind(batch):
+    batch.start(5)
+    assert batch.step() and _rang(batch.db, "batch-failed")
+    assert not batch.step("crashed", None)                    # the crash has its own message, which rings
+    assert not notes.has_open(batch.db, "batch-failed") and notes.has_open(batch.db, "batch-stopped")
+
+
+def test_an_expired_batch_no_longer_goes_on(batch):
+    batch.start(5)
+    assert batch.step()
+    batch.db.set_setting(main.BATCH_STARTED_KEY, (NOW - timedelta(days=2)).isoformat())
+    assert control.end_expired_batch(batch.db) and not notes.has_open(batch.db, "batch-failed")
+
+
+def test_the_last_episode_of_a_batch_that_did_not_begin_rings(batch):
+    batch.start(1)
+    assert not batch.step(error="OSError: no space left")
+    item = _rang(batch.db, "batch-failed")
+    assert item["title"] == "Batch ended" and "no space left" in item["body"]

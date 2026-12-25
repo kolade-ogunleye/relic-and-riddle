@@ -9189,7 +9189,7 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
     # P-03: a new batch is under way: the stopped one's item is answered
-    notifications.resolve(db, "batch-stopped", RESEARCH_WAIT)
+    notifications.resolve(db, "batch-stopped", "batch-failed", RESEARCH_WAIT)
     if replaced:
         log.info("A /produce batch with %d left and no live episode was replaced by /produce %d.", left, n)
     return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
@@ -9397,6 +9397,13 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     if end_expired_batch(db, notify):   # rc84 item 7: an expired batch ends here, its counter cleared, said once
         return False
     remaining = _batch_remaining(db)
+    begun = db.get_setting(BATCH_STARTED_KEY)
+    if remaining <= 0 and launched and not run_id and status in ("failed", "paused"):   # rc92: no run speaks for it
+        why = re.sub(r"^\w+(?:Error|Exception): ", "", str(error or BATCH_STOPS.get(status) or status).strip())[:300]
+        notify(f"⚠️ <b>Batch ended</b>: its last episode did not begin: {html.escape(why)}", group="needs",
+               key="batch-failed", replace=True, matter=f"{begun} ended",
+               buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        return False
     if remaining <= 0 or status in BATCH_WAITS:
         return False
     if not (launched or batch_owns(db, run_id)):
@@ -9415,11 +9422,17 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
         hold = rate_limit_hold() if status == WAITED else None
         after = f" Start it again after {html.escape(until_words(hold))}." if hold else ""
         # a batch a Wikimedia hold stops is one item with the episode's own (rc89: replaced, never beside it)
-        over = {"replace": True, "matter": _day_matter([until_words(hold)])} if status == WAITED and hold else (
-            {"replace": True} if status == WAITED else {})   # rc92: the same matter as the episode's own, so one ring
+        # rc92: the same matter as the episode's own, so one ring; and one ring per batch that stops
+        over = {"replace": True, "matter": _day_matter([until_words(hold)]) if hold else f"{begun} stopped"}
+        if status == WAITED and not hold:
+            over.pop("matter")
+        # what stopped it has rung by itself; an episode with no run to speak for it has not
+        silent = status == "paused" or (status not in BATCH_STOPS and not run_id)
+        if not silent:
+            notifications.resolve(db, "batch-failed")   # "The batch goes on" is no longer true
         notify(f"⚠️ <b>Batch stopped</b>: {why}. {remaining} episode(s) were not started.{after}",
-               group="needs", key=RESEARCH_WAIT if status == WAITED else
-               "batch-failed" if status == "paused" else "batch-stopped", **over,   # the others have rung by themselves
+               group="needs", key=RESEARCH_WAIT if status == WAITED else "batch-failed" if silent else "batch-stopped",
+               **over,
                buttons=[{"text": "📊 Status", "callback_data": "cstat:"}])
         return False
     if status in BATCH_STOPS:
@@ -9446,7 +9459,8 @@ def batch_step(db, status: str | None, notify: Callable[..., Any], run_id: str |
     if failed:
         notify(f"⚠️ <b>Batch episode failed</b>: {label}: {html.escape(reason)}. The batch goes on: the next topic is "
                f"queued ({remaining - 1} more after it); its progress card shows when it starts.", group="runs",
-               key="batch-next" if run_id else "batch-failed")   # a run that failed has rung by itself (fail:<run>)
+               key="batch-next" if run_id else "batch-failed", replace=True,   # one with a run has rung (fail:<run>)
+               matter=f"{begun} {same}")
     else:
         notify(f"🎬 Next episode of the batch is queued ({remaining - 1} more after it); its progress card shows when "
                "it starts.", group="runs", key="batch-next")

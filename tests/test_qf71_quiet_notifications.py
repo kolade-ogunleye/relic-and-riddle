@@ -136,7 +136,8 @@ def test_a_batch_that_stopped_on_its_own_and_a_late_approvals_missed_slot_are_ne
     stopped = []
     main.batch_step(SimpleNamespace(get_setting=settings.get, set_setting=settings.__setitem__), "crashed",
                     lambda text, **k: stopped.append(k), launched=True)   # both launchers' one batch step
-    assert stopped == [{"group": "needs", "key": "batch-stopped",
+    assert stopped == [{"group": "needs", "key": "batch-stopped", "replace": True,   # rc92: over the last stop's
+                        "matter": f"{settings[main.BATCH_STARTED_KEY]} stopped",
                         "buttons": [{"text": "📊 Status", "callback_data": "cstat:"}]}]
 
     from src import worker_deadline

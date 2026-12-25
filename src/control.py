@@ -1027,6 +1027,8 @@ def end_expired_batch(db, notify: Callable[..., Any] | None = None) -> int:
     log.info("A /produce batch older than %d h ended with %d episode(s) not started.", BATCH_MAX_HOURS, left)
     text = batch_ended_notice(left, db.get_setting(BATCH_STARTED_KEY))
     try:
+        from .notifications import resolve
+        resolve(db, "batch-failed")   # "The batch goes on" is no longer true (rc92)
         if notify is not None:
             notify(text, group="runs", section="info", key=BATCH_ENDED_KEY, replace=True)
         else:

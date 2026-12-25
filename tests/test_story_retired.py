@@ -5,6 +5,7 @@ import copy
 import inspect
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -60,6 +61,11 @@ def test_the_writer_is_asked_for_no_story():
     ({"deck": "stories", "surface": "slide 1"}, True), ({"surface": "Story frame 2", "drawn": "x"}, True),
     ({"type": "text_contrast", "issue": "stories/story_01.jpg: low"}, True),
     ({"type": "text_contrast", "issue": "carousel/slide_01.jpg: low"}, False),
+    ({"type": "blank_card", "card": "story_01_hook.jpg"}, True),
+    ({"type": "corrupt_card", "card": "story_2.png"}, True),
+    ({"type": "non_standard_aspect_ratio", "card": "story_02_reveal.jpg"}, True),
+    ({"type": "non_standard_aspect_ratio", "slide": "carousel_slide_02.jpg"}, False),
+    ({"type": "blank_card", "card": "graphic_story_map.mp4"}, False), ({"type": "blank_card", "card": "story"}, False),
     ({"type": "other", "issue": "the story drags"}, False), ({"surface": "cover"}, False), ("story", False)])
 def test_a_finding_about_the_story_pictures_is_told_from_the_rest(row, about):
     assert story_retired.about_story(row) is about
@@ -72,6 +78,61 @@ def test_an_earlier_release_report_is_read_without_its_story_checks():
     assert report["checks"] == checks and story_retired.without_checks(None) is None
     plain = {"status": "pass", "checks": checks[:1]}
     assert story_retired.without_checks(plain) is plain
+
+
+STORY_ROW = {"type": "story_text_too_small", "severity": "major", "card": "story_01_hook.jpg", "issue": "30 px"}
+OTHER_ROW = {"type": "video_check", "severity": "major", "issue": "Image shows a beach", "where": "beat 2"}
+NOTE = {"type": "temporal_desync", "severity": "minor", "issue": "late by 2 s"}
+
+
+@pytest.mark.parametrize("name, rows, left", [
+    ("visual_checks", [STORY_ROW], []), ("visual_checks", [STORY_ROW, OTHER_ROW], [OTHER_ROW]),
+    ("visual_checks", [OTHER_ROW], [OTHER_ROW]),
+    ("drawn_figures", ["stories/story_02_reveal.jpg (figure): '280 FT' is not signed"], []),
+    ("drawn_figures", ["stories/story_02_reveal.jpg (figure): x", "carousel/carousel_slide_02.jpg (stat): y"],
+     ["carousel/carousel_slide_02.jpg (stat): y"]),
+    # what a cut list leaves out is not known, and a word is no proof
+    ("drawn_figures", ["stories/story_02_reveal.jpg: drawn, but no layout record", "and 3 more"], ["and 3 more"]),
+    ("drawn_figures", ["graphics/graphic_story_map.mp4 (figure): 'stories/story_1.jpg'"],
+     ["graphics/graphic_story_map.mp4 (figure): 'stories/story_1.jpg'"]),
+    ("signed_figures_agree", ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (story_slides[1].body)"], []),
+    ("signed_figures_agree", ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (stat_cards[0].value)"],
+     ["'9,600 BCE' (carousel_slides[1].body) and '9500 BCE' (stat_cards[0].value)"])])
+def test_a_shared_check_is_held_only_by_what_is_not_about_a_story(name, rows, left):
+    from src.release import blocking_checks
+    report = {"status": "fail", "checks": [{"name": "facts", "status": "pass"},
+                                           {"name": name, "status": "fail", "detail": rows}]}
+    out = story_retired.without_checks(report)
+    assert [c["name"] for c in blocking_checks(out)] == ([name] if left else [])
+    assert out["status"] == ("fail" if left else "pass")
+    if left:
+        assert out["checks"][1]["detail"] == left
+    assert report["checks"][1]["detail"] == rows                       # the saved report is not touched
+
+
+def test_the_minor_notes_beside_a_story_finding_are_kept():
+    report = {"status": "fail", "checks": [{"name": "visual_checks", "status": "fail", "detail": [STORY_ROW],
+                                            "notes": [NOTE]}]}
+    (check,) = story_retired.without_checks(report)["checks"]
+    assert check == {"name": "visual_checks", "status": "pass", "detail": [NOTE], "minor": True}
+
+
+def test_a_waiting_review_held_by_a_story_finding_alone_can_be_approved(db, tmp_path, monkeypatch):
+    from src import config
+    from tests.test_ui01e_review_panel import a_review, caption, deliver, labels, make_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "old")
+    path = root / "release_report.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    row = next(c for c in report["checks"] if c["name"] == "visual_checks")
+    row.update(status="fail", detail=[STORY_ROW])
+    report["status"] = "fail"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    from src import release
+    release._ui01e_reports[str(root)] = report
+    mid = deliver(bot, db, root, payload, "old")
+    assert labels(fake, mid)[0] == ["Approve & post"] and "30 px" not in caption(fake, mid)
 
 
 # ------------------------------------------------------------------ the bookings still open at the upgrade
@@ -148,6 +209,39 @@ def test_an_ended_story_booking_offers_no_action_and_a_stale_tap_posts_nothing(d
     c.publisher = SimpleNamespace(publish_photos=lambda *a, **k: pytest.fail("a Story was posted"))
     reply = c.retry_post(post)                                               # the button on a card already sent
     assert isinstance(reply, str) and "posted." not in reply and _row(db, post)[0] == status
+
+
+@pytest.mark.parametrize("carousel", [True, False])
+def test_past_story_views_are_in_no_carousel_total(db, carousel):
+    from src import audience, control
+    now = datetime.now(UTC)
+    db.create_run("run_m", db.list_all_topics()[0]["id"])
+    db.update_run("run_m", "published", script_payload={"title": "The harbour wall"})
+    audience.ensure_schema(db)
+    rows = [("instagram_story1", "story", 300)] + ([("instagram_carousel", "1d", 40)] if carousel else [])
+    with db._conn() as conn:
+        for platform, snapshot, views in rows:
+            conn.execute("INSERT INTO audience_metrics (run_id, platform, snapshot, source, metrics_json, fetched_at) "
+                         "VALUES ('run_m', ?, ?, 'instagram-graph', ?, ?)",
+                         (platform, snapshot, json.dumps({"views": views}), now.isoformat()))
+    text, _ = control.analytics_overview(db, now)
+    line = next(x for x in text.split("\n") if "<b>Carousels</b>" in x)
+    assert ("1 of 1 measured, 40 views" in line) if carousel else line.endswith("no data yet"), line
+    page, _ = control.analytics_platform(db, "carousels", now=now)
+    assert "story 1" in page and "300" in page                             # its own row stays, under its own name
+    assert ("1 video measured" in page) is carousel
+
+
+def test_a_past_story_says_its_end_once_and_asks_for_no_check(db, tmp_path):
+    from src import control
+    _booked(db, tmp_path, "pending"), _booked(db, tmp_path, "posting", run_id="cut")
+    assert story_retired.cancel_bookings(db) == 2
+    assert control.posting_episode(db, "old")[0].count(story_retired.REASON) == 1
+    text = control.posting_episode(db, "cut")[0] + control.posting_panel(db)[0]
+    assert "check the platform" not in text and "not known whether it posted" in text
+    # the other posts keep their words: there is something to check and to answer
+    _booked(db, tmp_path, "unknown", run_id="other", kind="carousel")
+    assert "check the platform" in control.posting_episode(db, "other")[0]
 
 
 # ------------------------------------------------------------------ an edit rc90 left half way
@@ -228,3 +322,11 @@ def test_no_module_keeps_a_way_to_draw_or_book_a_story():
         left = [n for n in dir(module) if n.lower().startswith(("story_", "_story", "generate_story"))]
         assert left in ([], ["story_retired"]), (module.__name__, left)
     assert "add_scheduled_post(run_id, \"story\"" not in inspect.getsource(main)
+
+
+def test_the_docs_say_what_a_rollback_does_to_stories_and_list_them_nowhere_else():
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    guide = " ".join((docs / "deployment.md").read_text(encoding="utf-8").split())
+    after = guide.split("After a rollback from rc91 to rc89", 1)[1][:700]
+    assert "Book again" in after and "Retry Reel" in after and "books its Stories again" in after
+    assert "stories" not in (docs / "implementation-status.md").read_text(encoding="utf-8").lower()

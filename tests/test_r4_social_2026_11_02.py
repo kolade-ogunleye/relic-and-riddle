@@ -488,3 +488,12 @@ def test_the_share_line_does_not_end_a_line_on_an_article(tmp_path) -> None:
     lines = [p.text for p in lay.plates["share"]]
     assert " ".join(lines) == share and not any(multi_format.dangles(x) for x in lines[:-1]), lines
     assert not lay.problems()
+
+
+def test_the_ground_energy_the_masthead_is_judged_by_tells_a_flat_ground_from_a_busy_one() -> None:
+    flat, busy = Image.new("RGB", (400, 200), (90, 90, 90)), Image.new("RGB", (400, 200), (90, 90, 90))
+    d = ImageDraw.Draw(busy)
+    for x in range(0, 400, 8):
+        d.line([(x, 0), (x, 200)], fill=(230, 230, 230), width=4)
+    box = (50, 50, 350, 150)
+    assert multi_format.ground_energy(flat, box) == 0 < multi_format.ground_energy(busy, box)

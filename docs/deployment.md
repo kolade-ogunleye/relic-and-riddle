@@ -173,6 +173,12 @@ requeue the topics Queue shows as "its last run is over": rc88 does not know a r
   blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
   `FACE_PRIVACY_ENABLED=false` in `.env` avoids both; rc91 ignores it, so it can be set before the install.
 
+After a rollback from rc91 to rc89, Story images are back for the episodes rc89 or rc90 made. The Story bookings rc91
+cancelled stay cancelled by themselves, but **Book again** or **Retry Reel** on such an episode books its Stories
+again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booking**) when they should not go out. An
+episode rc91 made has no Story pictures and posts without them; its **Re-render** stops at the Story step on rc89, so
+use **Regenerate** there.
+
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API
 folder, protected spool and separate encrypted cache. Desktop sync fallback is

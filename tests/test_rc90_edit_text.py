@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import main
-from src import edit_refusal, fact_sheet, trace_check
+from src import edit_refusal, fact_evidence, fact_sheet, trace_check
 from src.control import make_command_handler
 from src.story_retired import EDIT_REFUSED
 from src.telegram_state import review_fingerprint
@@ -317,3 +317,51 @@ def test_r5_the_panel_says_a_cancelled_edit(db, tmp_path, monkeypatch):
         checkpoint()
     typed(bot, "A new caption.", handler=cancelled)
     assert "Not changed: the edit was cancelled." in caption(wire, mid)
+
+
+# ------------------------------------------------------------------ what an edit is held to, and when it is refused
+def test_the_rules_every_fact_review_is_signed_under_are_unchanged():
+    """Every review of rc89 and rc90 is signed under these rules: another value makes all of them out of date. Change
+    it only with a decision to check every waiting and booked episode again."""
+    assert fact_evidence.review_rules_fingerprint() == (
+        "144d754f7bf329d550b82ffd01b4a560a9b74b4bf93652e16cd75085049f0202")
+
+
+@pytest.mark.parametrize("state, words", [
+    ("approved", "it is approved. If the review still offers Undo approval, tap it, then edit the text."),
+    ("booked", "it is approved and booked to post, so its text stays as it is."),
+    ("posted", "it has been posted, so its text stays as it is.")])
+def test_a_text_that_can_no_longer_be_changed_says_why(run, db, state, words):
+    db.update_approval_decision("review", "approved")
+    db.update_run("review", {"approved": "approved", "booked": "scheduled", "posted": "published"}[state])
+    if state != "approved":
+        db.add_scheduled_post("review", "reel", "2030-01-01T00:00:00+00:00", [])
+    before = files(run.run_dir)
+    assert run.edit_copy("review", {"caption": "New words."}) == f"That run is no longer waiting for review: {words}"
+    assert files(run.run_dir) == before and run.judged == []
+
+
+def test_after_undo_approval_the_waiting_revision_is_edited_like_any_other(run, db):
+    db.update_approval_decision("review", "approved")
+    assert db.undo_review_decision("review", "approved", 202, 600)
+    revision = db.get_approval("review")["revision"]
+    assert run.edit_copy("review", {"caption": "New words."}, expected_revision=revision).startswith("✅")
+    assert db.get_run("review")["script_payload"]["caption"].startswith("New words.")
+
+
+@pytest.mark.parametrize("during", ["approved", "revision"])
+def test_a_review_decided_or_edited_during_the_check_is_not_changed(run, db, monkeypatch, during):
+    passing = trace_check.check
+
+    def meanwhile(payload, sheet, *, only=None):
+        if during == "approved":
+            db.update_approval_decision("review", "approved")
+        else:
+            row = db.get_run("review")["script_payload"]
+            assert db.commit_review_copy("review", db.get_approval("review")["revision"], row)
+        return passing(payload, sheet, only=only)
+    monkeypatch.setattr(trace_check, "check", meanwhile)
+    before = files(run.run_dir)
+    assert run.edit_copy("review", {"caption": "New words."}) == main.EDIT_OVERTAKEN
+    assert files(run.run_dir) == before and run.sent == []
+    assert db.get_run("review")["script_payload"]["caption"] == _payload()["caption"]

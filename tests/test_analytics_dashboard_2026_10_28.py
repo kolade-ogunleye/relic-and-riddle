@@ -131,7 +131,7 @@ def test_the_overview_reads_at_a_glance(production):
     assert "📘 Facebook — 1 video: 339 views" in body
     assert "▶️ YouTube Shorts — 2 videos: 2.1k views" in body
     assert "🎬 YouTube long: no data yet" in body                      # an empty row says so, never zeros
-    assert "Carousels: none of 2 measurable" in body
+    assert "Carousels: no data yet" in body                                # its two rows are past Stories: no carousel
     assert "Most views: Kailasa" in body and "1.4k" in body and "Fewest views: Göbekli" in body
     assert "Watch %: only Kailasa" in body                              # one video with watch data: no ranking
     assert "Data so far: 2 videos. Patterns from 12: 10 more, around" in body and "a week" in body

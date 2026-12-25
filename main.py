@@ -5815,6 +5815,8 @@ class PipelineCoordinator:
             if unused_footage:
                 payload["footage_note"] = "\n".join(n for n in (payload["footage_note"],
                                                                 footage.unused_note(unused_footage)) if n)
+            left_out = footage.left_out_note(run_dir / "footage")   # rc92: a clip never loaded says why too
+            payload["footage_note"] = "\n".join(n for n in (payload["footage_note"], left_out) if n)
             # A reference image of a named subject shown as its exact photo (src/scene_planner._show_reference) is
             # credited like any beat image (reliable depiction, 2026-11-02).
             on_screen = {str(Path(p)) for p in scenes}

@@ -386,7 +386,7 @@ def test_a_run_records_its_unplaced_curated_clip_on_its_payload_and_card(db, mon
     clip_file.write_bytes(b"0")
     clip = {"file": str(clip_file), "id": "PompeiiAndVesuvius", "title": "Pompeii And Vesuvius", "duration": 505.7,
             "provider": "archive.org", "source_url": "https://archive.org/details/PompeiiAndVesuvius",
-            "place_specific": False, "description": "An eruption of Mt Vesuvius"}
+            "place_specific": False, "shows": "real", "description": "An eruption of Mt Vesuvius"}
     _, payload = _make_run(db, monkeypatch, tmp_path, curated_payload, clip=clip)
     recs = payload["footage_unused"]
     assert [r["id"] for r in recs] == ["PompeiiAndVesuvius"] and recs[0]["offered"] is True
@@ -453,8 +453,8 @@ def test_a_curated_clip_is_of_the_site_only_when_its_record_says_so(tmp_path, mo
     assets, work = tmp_path / "assets", tmp_path / "work"
     d = assets / "t" / "footage"
     d.mkdir(parents=True)
-    for name, rec in (("generic", {"title": "G", "license": "Public domain"}),
-                      ("site", {"title": "S", "license": "Public domain", "place_specific": True})):
+    for name, rec in (("generic", {"title": "G", "license": "Public domain", "shows": "real"}),   # rc92: said real
+                      ("site", {"title": "S", "license": "Public domain", "place_specific": True, "shows": "real"})):
         (d / f"{name}.mp4").write_bytes(b"0")
         (d / f"{name}.json").write_text(json.dumps(rec), encoding="utf-8")
     monkeypatch.setattr(footage.config, "ASSETS_DIR", assets)

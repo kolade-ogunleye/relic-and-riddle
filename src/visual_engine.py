@@ -231,7 +231,7 @@ def redraw_cover(path: Path, recipe: Dict[str, Any]) -> Dict[str, Any]:
               "monument": engine._cover_monument}.get(recipe.get("style"), engine._cover_badge)
     lay = still_layout.Layout("cover", (VIDEO_WIDTH, VIDEO_HEIGHT), cover_text_zone(), tight=True)
     engine._figure = recipe.get("figure")
-    engine._illustration = bool(recipe.get("illustration"))
+    engine._illustration = recipe.get("illustration") or ""   # True on a cover drawn before rc92
     engine._reveal = recipe.get("reveal")
     out = render(im, dict(recipe.get("copy") or {}), lay=lay, tight=True).convert("RGB")
     path = Path(path)
@@ -465,8 +465,8 @@ class VisualEngine:
                     copy["tagline"] = fb[1]
             return copy
         copy = settle(copy)
-        from .ai_label import is_ai_picture   # rc87: the AI label's rule, as the video's badge (ai_label.on_screen)
-        self._illustration = is_ai_picture(Path(hero_image_path))
+        from .ai_label import disclosure   # the word the video's badge draws over the same picture (ai_label.on_screen)
+        self._illustration = disclosure(Path(hero_image_path))
 
         with Image.open(hero_image_path) as source:
             self._hero_source = ImageOps.exif_transpose(source).convert("RGBA")
@@ -685,7 +685,7 @@ class VisualEngine:
         return render_cover(im, copy, style, getattr(self, "_text_cy", VIDEO_HEIGHT // 2), lay, tight,
                             source=getattr(self, "_hero_source", None), focus=getattr(self, "_hero_focus", None),
                             figure=getattr(self, "_figure", None),
-                            illustration=bool(getattr(self, "_illustration", False)),
+                            illustration=getattr(self, "_illustration", ""),
                             reveal=getattr(self, "_reveal", None),
                             alternates=getattr(self, "_tagline_alternates", None))
 
@@ -955,12 +955,12 @@ def youtube_render_inputs(script_payload: Dict[str, Any], hero_image_path: Path 
         from .subject_region import placement_focus as reviewed_focus   # layout c8: the reviewed box
         from .image_presentation import full_image
         from .photo_hygiene import clean_hero
-        from .ai_label import is_ai_picture
+        from .ai_label import disclosure
         with Image.open(hero_image_path) as source:
             src = ImageOps.exif_transpose(source).convert("RGBA")
         src.info["essential_full_image"] = full_image(Path(hero_image_path))
         out["source"], out["focus"] = clean_hero(src, reviewed_focus(Path(hero_image_path)))
-        out["illustration"] = is_ai_picture(Path(hero_image_path))   # rc87: the AI label's rule
+        out["illustration"] = disclosure(Path(hero_image_path))   # the video's badge word
     return out
 
 

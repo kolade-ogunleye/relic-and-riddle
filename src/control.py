@@ -5497,6 +5497,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
                     f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
+                    "Add <code>| shows: real</code> when it films the real thing; without it the clip is shown "
+                    "with the word RECONSTRUCTION.\n\n"
                     "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
                     "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])

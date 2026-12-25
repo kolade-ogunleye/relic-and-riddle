@@ -1804,7 +1804,8 @@ def render_cover(im, copy, style, center_y=960, lay=None, tight=False, source=No
 
     `figure` (figure_check, round 3): what the fact sheet says about the copy's hero figure. A conflicted one
     (a range, a disputed value) is lifted out of the headline on every style; the monument draws a figure only
-    when the check lets it stand. `illustration`: the hero is AI-made (ai_label.is_ai_picture), so the window
+    when the check lets it stand. `illustration`: the word a hero that is no real picture carries
+    (ai_label.disclosure), so the window
     carries the on-screen disclosure label (video_composer.RECON_BADGE_LABEL, AI-GENERATED). `reveal` (round 4):
     the script's reveal or takeaway line; a tagline that answers it is dropped (resolving_tagline). `alternates`
     (tagline_alternates): the run's other verified lines a tagline the withheld figure emptied falls back to
@@ -1834,7 +1835,7 @@ def render_cover(im, copy, style, center_y=960, lay=None, tight=False, source=No
         copy = withheld
     out = _render(im, copy, style, lay, tight, source, focus, figure)
     if illustration:
-        out = _provenance(out, lay)
+        out = _provenance(out, lay, illustration)
     if lay is not None:
         lay.meta["grid_proof"] = grid_proof(out, lay)
     return out
@@ -2023,7 +2024,7 @@ def sandwich_fill(copy, focus, source_size, figure=None):
     return round(min(1.0, fw * scale * fh * scale / window), 3) if window else 0.0
 
 
-def _provenance(im, lay):
+def _provenance(im, lay, label=True):
     """The on-screen disclosure over an AI-made hero: the video's wording (video_composer.RECON_BADGE_LABEL,
     AI-GENERATED since rc87) in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's
     tokens: the badge face and weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS
@@ -2038,6 +2039,7 @@ def _provenance(im, lay):
     from .refusal import LayoutError
     from .typography import tracked_width
     from .video_composer import BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
+    label = label if isinstance(label, str) and label else RECON_BADGE_LABEL   # True: a cover drawn before rc92
     comp = (lay.meta.get("composition") if lay is not None else None) or {}
     box = comp.get("image_box") or [84, 560, 996, 1100]
     x0, y1 = max(84, int(box[0]) + PROVENANCE_INSET), min(1460, int(box[3]) - PROVENANCE_INSET)
@@ -2045,7 +2047,7 @@ def _provenance(im, lay):
     fit = None
     for px in PROVENANCE_SIZES:   # in the badge's tokens (face, weight, tracking, plate); one form on every cover
         font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
-        w = tracked_width(RECON_BADGE_LABEL, font, BADGE_TRACK) + 2 * PROVENANCE_PAD[0]
+        w = tracked_width(label, font, BADGE_TRACK) + 2 * PROVENANCE_PAD[0]
         if w <= room:
             fit = (px, font, round(w))
             break
@@ -2056,13 +2058,13 @@ def _provenance(im, lay):
     px, font, w = fit
     plate = (x0, y1 - cap_h_of(font) - 2 * PROVENANCE_PAD[1], x0 + w, y1)
     im = badge_plate(im, plate)
-    im, p = place_text(im, (x0 + PROVENANCE_PAD[0], y1 - PROVENANCE_PAD[1]), RECON_BADGE_LABEL, font,
+    im, p = place_text(im, (x0 + PROVENANCE_PAD[0], y1 - PROVENANCE_PAD[1]), label, font,
                        brand.BONE, anchor="ls", target=5.1, track=BADGE_TRACK, halo_px=0)
     if lay is not None:
         # Kept in the renderer's record, not as a layout element: it sits on the photograph on purpose (the
         # window it labels), which the layout check would otherwise report as an overlap.
         lay.meta.setdefault("plates", {})["provenance"] = [p]
-        lay.meta["provenance"] = {"label": RECON_BADGE_LABEL, "lines": [RECON_BADGE_LABEL], "px": px,
+        lay.meta["provenance"] = {"label": label, "lines": [label], "px": px,
                                   "plate": [round(v) for v in plate], "window": [round(v) for v in box],
                                   "contrast": p.contrast}
     return im

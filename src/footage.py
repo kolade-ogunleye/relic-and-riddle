@@ -129,19 +129,43 @@ def probe(path: Path) -> Dict[str, Any]:
 
 
 FILL = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30"
-# A wide shot (archive film is 4:3 at 640x480) is shown whole, fitted to the width over a blurred, darkened copy of
-# itself: filling the frame cropped a 270 px strip and blew it up four times (Pompeii And Vesuvius, 1950: half a
-# sculpture, soft; 2026-10-28).
-FIT = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:2,eq=brightness=-0.18[bg];"
-       "[0:v]scale=1080:-2:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30")
+# rc92: how much an upright crop may enlarge a hand-picked clip; past it the clip is drawn whole, as a wide window.
+UPRIGHT_ENLARGE_MAX = 1.35
+CLIP_CHANGES = "Shortened, cropped, sound removed."
+WHOLE_CHANGES = "Shortened, sound removed."
+
+# What a clip shows, as its own record states it (rc92): real film, or a reconstruction (by computer or staged).
+REAL, RECONSTRUCTION = "real", "reconstruction"
 
 
-def frame_filter(info: Dict[str, Any]) -> List[str]:
-    """ffmpeg's filter arguments for a 1080x1920 frame: a vertical source fills it; a wide one is fitted whole."""
+def shows(record: Any) -> str:
+    """REAL only where the clip's record says so ("shows": "real"); a record that does not say counts as a
+    RECONSTRUCTION, and is labelled as one while it is on screen."""
+    return REAL if isinstance(record, dict) and record.get("shows") == REAL else RECONSTRUCTION
+
+
+def windowed(info: dict[str, Any]) -> bool:
+    """Whether a source is drawn as a wide window: wider than 4:5 (a fill would crop most of it away), except a
+    hand-picked one (its record states its "segment") whose upright crop enlarges at most UPRIGHT_ENLARGE_MAX."""
     w, h = info.get("width") or 0, info.get("height") or 0
-    if w and h and w / h > 0.8:  # wider than 4:5: a fill would crop most of it away
-        return ["-filter_complex", FIT]
-    return ["-vf", FILL]
+    if not (w and h and w / h > 0.8):
+        return False
+    return not info.get("segment") or max(1080 / w, 1920 / h) > UPRIGHT_ENLARGE_MAX
+
+
+def frame_filter(info: dict[str, Any]) -> list[str]:
+    """ffmpeg's filter arguments for a 1080x1920 frame: an upright source fills it. A wide one is shown whole at the
+    frame's width (filling cropped a 270 px strip of a 640x480 film and blew it up four times, 2026-10-28), on the
+    brand's plain INK ground, as the covers set a photo window, between the corner label and the captions."""
+    if not windowed(info):
+        return ["-vf", FILL]
+    from . import brand
+    from .video_composer import _caption_band_top, recon_badge_geometry
+    height = round(1080 * info["height"] / info["width"] / 2) * 2
+    centre = (recon_badge_geometry(1080, 1920)["box"][3] + _caption_band_top(1080, 1920)) / 2
+    top = max(0, round(centre - height / 2))
+    ink = "0x{:02X}{:02X}{:02X}".format(*brand.INK)
+    return ["-vf", f"scale=1080:{height}:flags=lanczos,pad=1080:1920:0:{top}:color={ink},fps=30"]
 
 
 def frame_filter_bt709(info: dict[str, Any]) -> list[str]:
@@ -151,23 +175,27 @@ def frame_filter_bt709(info: dict[str, Any]) -> list[str]:
 
 
 def make_segment(src: Path, info: Dict[str, Any], out: Path) -> Path:
-    """A muted 1080x1920 H.264 segment from the core b-roll part of the video, plus a poster frame."""
-    dur = info["duration"]
-    if dur < SEGMENT_SECONDS:
+    """A muted 1080x1920 H.264 segment of the video, plus a poster frame. A hand-picked clip (info["segment"], its
+    record's: src/clips.py) is the segment already: all of it. A record without one gives SEGMENT_SECONDS from the
+    core b-roll part."""
+    dur, seconds = info["duration"], SEGMENT_SECONDS
+    if info.get("segment"):
+        start, seconds = 0.0, min(dur, float(info["segment"]["seconds"]))
+    elif dur < SEGMENT_SECONDS:
         raise ValueError(f"too short ({dur:.1f}s)")
     # Target 35% into video to capture core documentary b-roll (skipping intros and outros)
-    if dur * 0.7 >= SEGMENT_SECONDS:
+    elif dur * 0.7 >= SEGMENT_SECONDS:
         start = dur * 0.35
     elif dur * 0.8 >= SEGMENT_SECONDS:
         start = dur * 0.15
     else:
         start = max(0.0, (dur - SEGMENT_SECONDS) / 2)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{start:.2f}", "-t", f"{SEGMENT_SECONDS:.2f}",
-                    "-i", str(src), "-an", *frame_filter_bt709(info),
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{start:.2f}",
+                    "-t", f"{seconds:.2f}", "-i", str(src), "-an", *frame_filter_bt709(info),
                     "-c:v", "libx264", "-preset", "medium", "-crf", "17", *X264_THREADS, *BT709_FLAGS, "-pix_fmt", "yuv420p", str(out)],
                    check=True, timeout=600, capture_output=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{SEGMENT_SECONDS / 2:.2f}", "-i", str(out),
-                    "-frames:v", "1", str(out.with_suffix(".jpg"))], check=True, timeout=60, capture_output=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-protocol_whitelist", "file", "-ss", f"{seconds / 2:.2f}", "-i",
+                    str(out), "-frames:v", "1", str(out.with_suffix(".jpg"))], check=True, timeout=60, capture_output=True)
     return out
 
 
@@ -305,6 +333,70 @@ def undo_upload(folder: Path, token: str) -> str:
                 else "Removed the uploaded clip.")
 
 
+LEFT_OUT = "left_out.json"
+
+
+def left_out_note(work_dir: Path) -> str:
+    """The review card's line for the clips the last ingest left out, and why ("" when none)."""
+    try:
+        left = json.loads((Path(work_dir) / LEFT_OUT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return "🎥 Clip(s) left out: " + "; ".join(f"{r['title']}: {r['why']}" for r in left) if left else ""
+
+
+def share_alike_problem(record: dict[str, Any], run_dir: Path) -> str:
+    """Why a share-alike clip may not go into this run's video, "" when it may or the clip is not share-alike: the
+    whole video is then published under CC BY-SA 4.0, so the setting must allow it and so must the terms of the
+    voice, the music and the sound effects it is mixed with (audio_provenance.share_alike_refusal)."""
+    from .audio_provenance import share_alike_refusal
+    from .credits import is_share_alike, license_allowed
+    licence = str(record.get("license") or "")
+    if not is_share_alike(licence):
+        return ""
+    if not license_allowed(licence):
+        return f"it is {licence}, and share-alike pictures are off (IMAGES_ALLOW_SHARE_ALIKE)"
+    refused = share_alike_refusal(run_dir)
+    return f"it is {licence}, so the whole video would be CC BY-SA 4.0, and {refused}" if refused else ""
+
+
+def segment_problem(record: dict[str, Any], info: dict[str, Any]) -> str:
+    """Why a file is not the segment and window its record states ("" when it is): the uncut original in its place
+    would show the source's logos and title."""
+    try:
+        seconds, window = float(record["segment"]["seconds"]), record["window"]
+        same = abs(info["duration"] - seconds) <= 0.2 and (info["width"], info["height"]) == (window["w"], window["h"])
+    except (KeyError, TypeError, ValueError):
+        return "its record states no whole segment and window"
+    return "" if same else "the file is not the segment and window its record states"
+
+
+def placement_problem(record: dict[str, Any], line: str, seconds: float) -> str:
+    """Why a clip may not stand under `line` for `seconds` ("" when it may): it would freeze on its last frame, or it
+    is a context clip ("match": "context") and the line names neither its place nor its time ("line_names"). A
+    hand-picked clip whose record does not say it shows the subject ("strong") counts as context."""
+    import re
+
+    from .credits import normalize
+    held = float(record.get("seconds") or SEGMENT_SECONDS)
+    if seconds > held + 1 / 30 + 1e-6:
+        return f"it runs {held:g} s, shorter than its line ({seconds:.2f} s)"
+    context = record.get("match") == "context" or (record.get("segment") and record.get("match") != "strong")
+    names = [normalize(str(n)) for n in record.get("line_names") or [] if str(n).strip()]
+    if context and not any(re.search(rf"\b{re.escape(n)}\b", normalize(line)) for n in names):
+        return "a context clip stands only under a line that names its place or time"
+    return ""
+
+
+def clip_record(path: Any) -> dict[str, Any]:
+    """The record beside a prepared clip (footage_NN.json), {} when there is none to read."""
+    try:
+        data = json.loads(Path(path).with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List[Dict[str, Any]]]:
     """Ingests human-curated video clips dropped into assets/<topic_id>/footage/."""
     if not topic_id:
@@ -318,6 +410,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
 
     work_dir.mkdir(parents=True, exist_ok=True)
     clips, credits = [], []
+    left: list[dict[str, str]] = []   # each clip left out, and why, for the review card (left_out_note)
     from .image_rights import effective_basis, rights_held
     for idx, p in enumerate(video_files):
         meta_file = p.with_suffix(".json")
@@ -340,6 +433,11 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         if rights_held(cand):
             log.warning("Curated footage %s skipped: public domain without a worldwide basis.", p.name)
             continue
+        why = share_alike_problem(cand, work_dir.parent)
+        if why:
+            log.warning("Curated footage %s skipped: %s", p.name, why)
+            left.append({"title": str(cand.get("title") or p.stem), "why": why})
+            continue
         derived = effective_basis(cand)
         if derived:
             cand["worldwide_basis"] = derived
@@ -347,9 +445,15 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         final_clip = work_dir / f"footage_{n:02d}.mp4"
         try:
             info = probe(p)
+            if cand.get("segment"):
+                wrong = segment_problem(cand, info)
+                if wrong:
+                    raise ValueError(wrong)
+                info["segment"] = cand["segment"]
             make_segment(p, info, final_clip)
         except Exception as e:
             log.warning("Failed to prepare curated footage %s: %s", p.name, e)
+            left.append({"title": str(cand.get("title") or p.stem), "why": f"it could not be prepared ({e})"})
             continue
         # QF-88: the segment is checked as it is taken in (black, freeze, WCAG 2.3.1 flashing); a clip that fails
         # is not used. One that cannot be measured here is used and logged: the release gate decodes the master it
@@ -364,6 +468,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
             problems, picture_check = [], f"not measured ({str(e)[:160]})"
         if problems:
             log.warning("Curated footage %s not used: %s", p.name, "; ".join(problems))
+            left.append({"title": str(cand.get("title") or p.stem), "why": "; ".join(problems)})
             final_clip.unlink(missing_ok=True)
             final_clip.with_suffix(".jpg").unlink(missing_ok=True)
             continue
@@ -382,6 +487,12 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         cand.update(
             file=str(final_clip),
             check_note="Human curated and approved footage",
+            shows=shows(cand),
+            framing="window" if windowed(info) else "full",
+            seconds=round(min(info.get("duration") or SEGMENT_SECONDS,
+                              float((cand.get("segment") or {}).get("seconds") or SEGMENT_SECONDS)), 3),
+            # what was changed, for the licence's notice: a clip shown whole was not cropped
+            changes=CLIP_CHANGES if cand.get("segment") or not windowed(info) else WHOLE_CHANGES,
             picture_check=picture_check,   # QF-88: read by the release gate's ingest note
             downloaded_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         )
@@ -390,6 +501,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         clips.append(final_clip)
         credits.append(cand)
 
+    (work_dir / LEFT_OUT).write_text(json.dumps(left, indent=1, ensure_ascii=False), encoding="utf-8")
     if credits:
         (work_dir / "credits.json").write_text(json.dumps(credits, indent=1, ensure_ascii=False), encoding="utf-8")
         log.info("Curated Footage: %d clip(s) loaded from assets/%s/footage/.", len(clips), topic_id)
@@ -398,7 +510,8 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
 
 def approved_seconds(topic_id: str) -> list[float]:
     """The seconds each approved clip of the topic can give a video, for a documentary's length plan (doc-adaptive):
-    the one SEGMENT_SECONDS segment get_curated_footage cuts from each source. Only clips it would take are counted:
+    the one segment get_curated_footage takes from each source (its record's length, else SEGMENT_SECONDS). Only clips it
+    would take are counted:
     files in assets/<topic>/footage/ (never pending/: not approved), whose rights record is for their bytes and gives a
     public-domain film its worldwide basis, readable and at least a segment long. Its ingest picture check (black,
     freeze, flashing) runs on the cut segment, so a clip it later refuses is counted here. Footage off: none."""
@@ -424,7 +537,9 @@ def approved_seconds(topic_id: str) -> list[float]:
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             log.info("Footage %s not counted: %s", p.name, e)
             continue
-        if duration >= SEGMENT_SECONDS:
+        if record.get("segment"):
+            out.append(round(duration, 3))
+        elif duration >= SEGMENT_SECONDS:
             out.append(SEGMENT_SECONDS)
     return out
 
@@ -439,10 +554,14 @@ def source(beats: List[Dict[str, Any]], topic: Dict[str, Any], work_dir: Path, p
 
 FOOTAGE_GENERIC = "archival footage related to the topic"   # a clip whose record does not say it shows the site
 FOOTAGE_SITE = "footage of the actual site"
+FOOTAGE_RECONSTRUCTION = "a reconstruction, labelled RECONSTRUCTION on screen"
 
 
 def footage_kind(record: Dict[str, Any]) -> str:
-    """What a curated clip is, in words: FOOTAGE_SITE only when its own record says place_specific true."""
+    """What a curated clip is, in words: footage only when its own record says it shows the real thing (shows), and
+    FOOTAGE_SITE only when it also says place_specific true."""
+    if shows(record or {}) != REAL:
+        return FOOTAGE_RECONSTRUCTION
     return FOOTAGE_SITE if (record or {}).get("place_specific") is True else FOOTAGE_GENERIC
 
 

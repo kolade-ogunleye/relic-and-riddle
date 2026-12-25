@@ -79,7 +79,7 @@ def test_planner_caps_footage_share(tmp_path, monkeypatch):
         c = tmp_path / f"footage_{k:02d}.mp4"
         c.write_bytes(b"0")
         Image.new("RGB", (10, 10)).save(c.with_suffix(".jpg"))
-        c.with_suffix(".json").write_text(json.dumps({"place_specific": k == 0}), encoding="utf-8")
+        c.with_suffix(".json").write_text(json.dumps({"place_specific": k == 0, "shows": "real"}), encoding="utf-8")
         clips.append(c)
     beats = [{"start": i * 3.0, "end": (i + 1) * 3.0, "text": f"b{i}"} for i in range(5)]
     monkeypatch.setattr(scene_planner, "claude_available", lambda: True)

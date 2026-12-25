@@ -296,11 +296,17 @@ def _clip_label(p: Path) -> str:
         meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
+    from .footage import REAL, shows
+    context = "; only under a line that names " + " or ".join(map(str, meta["line_names"])) if (
+        meta.get("match") == "context" and meta.get("line_names")) else ""
+    if shows(meta) != REAL:   # rc92: never offered as footage
+        return ("video clip of a RECONSTRUCTION (computer-made or staged, labelled so on screen): never for a line "
+                f"about what can be seen today{context}; use at most once")
     # Lander ruling (follow-up of freeze c6 opfb): only a clip whose own record says so is "of the actual site"
     if meta.get("place_specific") is True:
-        return "real video footage of the actual site, use at most once"
+        return f"real video footage of the actual site{context}, use at most once"
     return ("archival footage related to the topic, not the actual site: only for atmosphere, never where the "
-            "narration names the place; use at most once")
+            f"narration names the place{context}; use at most once")
 
 
 MAX_GRAPHICS, GRAPHICS_MAX_SHARE = 3, 0.35
@@ -691,6 +697,14 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
         chosen = open_on_scale(chosen, stills, pinned)
 
     _track_footage(trace, before, chosen, "the opening shot is a photograph")
+    # rc92: a clip never freezes past its end, and a context clip stands only under a line that names its place or time
+    from .footage import clip_record, placement_problem
+    before = list(chosen)
+    for k, p in enumerate(chosen):
+        if _is_footage(p) and stills and placement_problem(clip_record(p), beats[k].get("text", ""), durations[k]):
+            chosen[k] = stills[k % len(stills)]
+    _track_footage(trace, before, chosen, "a clip as long as its line, a context clip under a line that names its "
+                                          "place or time")
     # Footage supports the narration, never dominates it (Meta's originality rules): over the
     # cap, the latest footage picks become photos.
     before = list(chosen)
@@ -2026,6 +2040,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     `subject`, located and confirmed by two vision checks (picture_coverage.located_crop), never once the checks
     stopped. (tier, asset) or None; no model call but the located crop's."""
     from . import picture_coverage as pc
+    from .footage import clip_record, placement_problem
     in_use = {picture_id(p) for p in out}
     tiers = set(only) if only is not None else {pc.DETAIL_CROP, pc.ARCHIVE_FILM, pc.MAP}
     if work_dir is not None and "located_crop" in tiers and subject and not stopped:
@@ -2060,7 +2075,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
             c = Path(clip)
             if not (c.stem.startswith("footage_") and is_video(c)) or picture_id(c) in in_use:
                 continue
-            if not words & _clip_words(c):
+            if not words & _clip_words(c) or placement_problem(
+                    clip_record(c), line, float(durations[k]) if k < len(durations) else MAX_BEAT):
                 continue
             trial = list(out)
             trial[k] = c
@@ -2177,7 +2193,7 @@ def no_picture_issues(fit: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen.add(line)
         how = {"held": "the previous related shot is held", "held_over": "the previous related shot is held",
                "graphic": "one of our graphics is shown", "related": "a related photo of what it names is shown",
-               "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "archive film is shown",
+               "detail_crop": "a detail of one of the topic's photos is shown", "archive_film": "a film clip is shown",
                "map": "the locator map is shown", "generated_art": "a labelled reconstruction is shown",
                "stand_in": STAND_IN_NOTE}.get(u.get("fallback"), "its planned photo stayed")
         rows.append({"type": "picture_line", "card": "Pictures", "severity": "info", "beat": u.get("beat"),
@@ -2205,7 +2221,7 @@ def fit_note(report: Dict[str, Any]) -> str:
                "graphic": "one of our graphics is shown instead",
                "related": f"a related photo of what it names is shown instead ({u.get('related', 'a photo')})",
                "detail_crop": f"a detail of one of the topic's photos is shown instead ({u.get('filled_by', 'a crop')})",
-               "archive_film": f"archive film is shown instead ({u.get('filled_by', 'a clip')})",
+               "archive_film": f"a film clip is shown instead ({u.get('filled_by', 'a clip')})",
                "map": "the locator map is shown instead",
                "generated_art": "a labelled illustration is shown instead"}.get(
             u.get("fallback"), f"its planned photo stays: {u.get('picture', 'its photo')}")

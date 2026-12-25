@@ -118,10 +118,13 @@ def beat_tag(asset: Any) -> str:
         info = info if isinstance(info, dict) else {}
         named = " ".join(p for p in (f"\"{_clip(info.get('title'), 70)}\"" if info.get("title") else "",
                                       f"({info['year']})" if info.get("year") else "") if p)
-        parts.append("real archive film" + (f" {named}" if named else ""))
         from . import footage
-        if footage.frame_filter(info) == ["-filter_complex", footage.FIT]:
-            parts.append("a wide shot shown whole, fitted over a blurred, darkened copy of itself")
+        what = ("real archive film" if footage.shows(info) == footage.REAL else
+                "a reconstruction clip (computer-made or staged, not real film), labelled RECONSTRUCTION on "
+                "screen on purpose")
+        parts.append(what + (f" {named}" if named else ""))
+        if info.get("framing") == "window":
+            parts.append("a wide shot shown whole, as a window on the channel's plain dark ground")
         return f" [{'; '.join(parts)}]"
     records, original = _lineage_chain(path)
     if original.stem.startswith("gap_gen_"):

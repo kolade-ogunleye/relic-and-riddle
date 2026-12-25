@@ -34,6 +34,7 @@ from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Set, Tuple
 from PIL import Image, ImageFilter
 
+from .ai_label import LABELS as _LABELS
 from .config import (
     AUDIO_SAMPLE_RATE,
     FONTS_DIR,
@@ -180,7 +181,8 @@ TRANS_DUR = 0.40
 # AI illustrations and AI motion clips alike (operator ruling 2026-12-21, rc87; "AI ILLUSTRATION · NOT A PHOTO" from
 # 2026-11-03, "[ HISTORICAL RECONSTRUCTION ]" before). Which scenes carry it is ai_label.on_screen's rule, the
 # platforms' AI label's. The covers and the YouTube thumbnail draw this same constant.
-RECON_BADGE_LABEL = "AI-GENERATED"
+RECON_BADGE_LABEL = _LABELS["ai"]
+CLIP_BADGE_LABEL = _LABELS["reconstruction"]   # rc92: over a clip not recorded as real; the same badge, no AI claim
 from .brand_system import SPEC as _SPEC   # noqa: E402
 BADGE_WEIGHT = _SPEC["badge.weight"]   # freeze cycle 5 (BOARD-05): the badge role's weight is the token, read here
 
@@ -246,8 +248,8 @@ def scene_timeline(durations: list[float], vo_dur: float,
 
 
 def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_cuts: list[float] | None = None,
-                                   offset_s: float = 0.0, hook_fade_at: float | None = None
-                                   ) -> list[tuple[float, float]]:
+                                   offset_s: float = 0.0, hook_fade_at: float | None = None,
+                                   kind: str = "ai") -> list[tuple[float, float]]:
     """(start, end) caption seconds (video seconds less `offset_s`, the opening hook's) the AI badge is on screen:
     exactly the frames on which an AI-made scene (ai_label.on_screen "ai": an AI illustration, an AI motion clip, a
     copy of either; the platforms' AI-label rule, which fails closed: a scene it cannot trace is held for review,
@@ -262,7 +264,7 @@ def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_c
       transparent), from the first frame after the dissolve starts to the last one before it ends;
     - scene 0 under an opening hook (`hook_fade_at`: when the hook starts to dissolve into it, video seconds), from
       the first frame after that; with no hook, from frame 0.
-    Merged where they touch."""
+    Merged where they touch. `kind`: the verdict labelled, "ai" or (rc92) "reconstruction", for its own word."""
     from .ai_label import on_screen
     n = len(scene_images)
     if not durations or len(durations) != n:
@@ -284,7 +286,7 @@ def reconstruction_badge_intervals(scene_images, durations, vo_dur: float, act_c
 
     out: list[tuple[float, float]] = []
     for i, item in enumerate(scene_images):
-        if on_screen(item)[0] != "ai":
+        if on_screen(item)[0] != kind:
             continue
         start = round((first_frame(i) - 0.5) / fps - offset_s, 4) if first_frame(i) else round(-offset_s, 4)
         end = round((end_frame(i) - 0.5) / fps - offset_s, 4)
@@ -7123,7 +7125,8 @@ def badge_plate(im: Image.Image, box: tuple[int, int, int, int], scale: float = 
     return Image.alpha_composite(base, layer)
 
 
-def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> dict[str, Any]:
+def recon_badge_geometry(width: int, height: int, corner: str = "top_left",
+                         label: str = RECON_BADGE_LABEL) -> dict[str, Any]:
     """Where the AI-reconstruction badge stands on a `width` x `height` frame: its type size (px and libass size),
     the plate's box (x0, y0, x1, y1), the text's position, and each drawn line with its position (`lines`). Bone on
     an INK plate (the badge tokens: BADGE_PAD, BADGE_RADIUS; brand BONE on INK at RECON_PLATE_ALPHA, as the covers
@@ -7144,7 +7147,6 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
     # corner label, in either corner (BADGE_FORM_RULE). rc87: the label (AI-GENERATED) has no separator to break at,
     # so the cycle-6 two-line top-right form (BADGE_ONE_FORM = False) and its line break (badge_lines) are gone
-    label = RECON_BADGE_LABEL
     hb = font.getbbox("H")
     if wide:
         from .graphics import WIDE_TITLE_SAFE
@@ -7263,11 +7265,12 @@ def _frames_ink(clip: Path, t0: float, t1: float, rect: tuple[int, int, int, int
 _FRAMES_INK: dict = {}
 
 
-def badge_corner_free(clip: Path, local: tuple[float, float], corner: str, width: int, height: int) -> str | None:
+def badge_corner_free(clip: Path, local: tuple[float, float], corner: str, width: int, height: int,
+                      label: str = RECON_BADGE_LABEL) -> str | None:
     """Why `corner` is not free over graphic `clip` for its own seconds `local`, None when it is: an element box of
     its record under the plate (grown by RECON_BADGE_CLEAR), or drawn ink over CAPTION_GUARD_INK_SHARE on ANY decoded
     frame of that stretch; only a clip with no decodable video falls back to its poster (badge_corner_occupied)."""
-    geo = recon_badge_geometry(width, height, corner)
+    geo = recon_badge_geometry(width, height, corner, label)
     clear = round(RECON_BADGE_CLEAR * width / (1920 if width > height else 1080))
     x0, y0, x1, y1 = geo["box"]
     rect = (x0 - clear, y0 - clear, x1 + clear, y1 + clear)
@@ -7285,7 +7288,7 @@ def badge_corner_free(clip: Path, local: tuple[float, float], corner: str, width
 
 
 def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[float, float, Path]] | None,
-               width: int, height: int) -> list[dict[str, Any]]:
+               width: int, height: int, label: str = RECON_BADGE_LABEL) -> list[dict[str, Any]]:
     """Freeze cycle 6 round 2 (review B1, B2; RECON_BADGE_RULE): the badge's stretches for each reconstruction
     interval, cut at the graphic clips: {start, end, corner (None: yields), graphic, why}. Over a graphic a corner is
     judged on every decoded frame the badge would cover (badge_corner_free). The badge stands in its place
@@ -7303,7 +7306,7 @@ def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[f
             free = list(RECON_BADGE_CORNERS)
             for ga, _gb, c in over:
                 for cn in list(free):
-                    why = badge_corner_free(c, (a - ga, b - ga), cn, width, height)
+                    why = badge_corner_free(c, (a - ga, b - ga), cn, width, height, label)
                     if why is not None:
                         free.remove(cn)
                         whys.append(f"{cn} over {c.name}: {why}")
@@ -7337,7 +7340,8 @@ def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[f
 
 
 def clear_badge_intervals(intervals: list[tuple[float, float]], scene_images: list[Path], durations: list[float],
-                          width: int, height: int) -> tuple[list[tuple[float, float]], list[dict[str, Any]]]:
+                          width: int, height: int, label: str = RECON_BADGE_LABEL
+                          ) -> tuple[list[tuple[float, float]], list[dict[str, Any]]]:
     """The reconstruction badge's intervals with every stretch over a graphic clip whose badge corner is not free
     taken out, and what was taken out (freeze cycle 5, stream PLATES; panel 6 AD r2: the plate overprinted the top
     of a numbers graphic's figure). The badge is on while an AI-made scene is visible, its crossfades included
@@ -7349,10 +7353,11 @@ def clear_badge_intervals(intervals: list[tuple[float, float]], scene_images: li
     RECON_BADGE_MIN_S or more that starts on a cut; no stretch under it); build_subtitles draws the same plan."""
     if not intervals:
         return list(intervals or []), []
-    geo = recon_badge_geometry(width, height)
+    geo = recon_badge_geometry(width, height, label=label)
     kept: list[tuple[float, float]] = []
     yielded: list[dict[str, Any]] = []
-    for r in badge_plan([tuple(i) for i in intervals], caption_graphic_clips(scene_images, durations), width, height):
+    for r in badge_plan([tuple(i) for i in intervals], caption_graphic_clips(scene_images, durations), width, height,
+                        label):
         if r["corner"] is not None:
             if kept and abs(kept[-1][1] - r["start"]) < 1e-6:
                 kept[-1] = (kept[-1][0], r["end"])
@@ -7949,6 +7954,7 @@ class VideoComposer:
         height: int = VIDEO_HEIGHT,
         margin_v: int | None = None,
         reconstruction_intervals: list[tuple[float, float]] | None = None,
+        clip_intervals: list[tuple[float, float]] | None = None,
         graphic_intervals: list[tuple[float, float]] | None = None,
         first_frame_whole: float | None = None,
         cuts: list[float] | None = None,
@@ -8001,11 +8007,11 @@ class VideoComposer:
         try:
             badge_family = _badge_family()
         except ValueError:
-            if reconstruction_intervals:
+            if reconstruction_intervals or clip_intervals:
                 raise
             badge_family = _brand.BADGE_FONT     # round 3: no badge is drawn, so its unused style names the role's face
-        embedded_badge = (derived_font(badge_family) if badge_family in DERIVED_FAMILIES and reconstruction_intervals
-                          else None)
+        embedded_badge = (derived_font(badge_family) if badge_family in DERIVED_FAMILIES
+                          and (reconstruction_intervals or clip_intervals) else None)
         if is_widescreen:
             eff_margin_v = margin_v if margin_v is not None else round(CAPTION_WIDE_MARGIN_V * height / 1080)
         else:
@@ -8408,8 +8414,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             raise RenderError(f"Caption contrast under {_brand.TEXT_CONTRAST}:1 on the plate: {low[:3]}")
 
         # The AI-reconstruction disclosure (layer 2 plate, layer 3 text) while a reconstruction is on screen
-        if reconstruction_intervals:
-            label = RECON_BADGE_LABEL
+        badge_rows = []
+        for label, intervals in ((RECON_BADGE_LABEL, reconstruction_intervals), (CLIP_BADGE_LABEL, clip_intervals)):
+            if not intervals:
+                continue
             # Bone IBM Plex Mono on an INK plate, top-left: title-safe's corner on 16:9; on 9:16 inside the Reel
             # box below the Reel's top bar, 19 px in from its left edge and 12 px under its top (x 132, y 300 on the
             # organic box; x 84 on the ads box until QF-24). The 9:16 badge was 22px, centred and unplated until the
@@ -8419,15 +8427,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # over a graphic clip (graphic_clips) it stands in the first corner the graphic leaves free
             # (badge_corner_for: its place, then its documented alternative), and where neither is free it yields
             # there; each stretch is recorded (self.last_badge, rates["badge"]). Never an overprint.
-            plan = badge_plan(list(reconstruction_intervals), graphic_clips, width, height)
-            badge_rows = plan
+            plan = badge_plan(list(intervals), graphic_clips, width, height, label)
+            badge_rows += plan
             for r in plan:
                 a, b, corner = r["start"], r["end"], r["corner"]
                 if corner is None:
                     log.warning("the AI badge yields over %s (%.2f-%.2f s): %s", r["graphic"], a, b,
                                 "; ".join(r["why"] or []))
                     continue
-                badge_geo = recon_badge_geometry(width, height, corner)
+                badge_geo = recon_badge_geometry(width, height, corner, label)
                 x0, y0 = badge_geo["box"][:2]
                 plate_w, plate_h = badge_geo["plate"]
                 radius = round(BADGE_RADIUS * (height / 1080 if width > height else 1))
@@ -8758,10 +8766,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # freeze cycle 5 (PLATES): the badge never overprints a neighbouring graphic's drawn elements (recorded)
         recon_intervals, badge_yielded = clear_badge_intervals(recon_intervals, scene_images, caption_durations,
                                                                width, height)
+        # rc92: a clip whose record does not say it is real carries its own word for the whole time it is on screen
+        clip_intervals, clip_yielded = clear_badge_intervals(
+            reconstruction_badge_intervals(scene_images, durations, vo_dur, act_cuts=act_cuts,
+                                           offset_s=caption_offset_s, hook_fade_at=hook_fade_at, kind="reconstruction"),
+            scene_images, caption_durations, width, height, CLIP_BADGE_LABEL)
 
         ass_path = output_mp4_path.parent / (output_mp4_path.stem + "_captions.ass")
         self.build_subtitles(caption_words, ass_path, emphasis=emphasis, width=width, height=height,
-                             reconstruction_intervals=recon_intervals,
+                             reconstruction_intervals=recon_intervals, clip_intervals=clip_intervals,
                              graphic_intervals=caption_graphic_intervals(scene_images, caption_durations),
                              first_frame_whole=CAPTION_FIRST_FRAME_WHOLE_S if height > width else None,
                              cuts=caption_cut_times(caption_durations) if height > width else None,
@@ -8780,7 +8793,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         # measured file as libass knows it, "IBM Plex Mono SmBld").
         # Round 3: checked only when the badge is drawn (recon_intervals, the condition build_subtitles draws and
         # embeds it on): a composition with no reconstruction never draws the badge face.
-        if recon_intervals:
+        if recon_intervals or clip_intervals:
             try:
                 badge_family = _badge_family()
                 badge_extra = [derived_font(badge_family, self.fonts_dir)] if badge_family in DERIVED_FAMILIES else []
@@ -9088,8 +9101,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             manifest["recon_badge_yielded"] = badge_yielded
         # rc87: the scenes whose on-screen AI label could not be decided (always written: a manifest without the key
         # was made before rc87); the release gate holds the video for review on any (release check ai_label_on_screen)
-        from .ai_label import untraced_scenes
+        from .ai_label import on_screen, untraced_scenes
+        from .footage import clip_record
         manifest["ai_label_untraced"] = untraced_scenes(scene_images)
+        # rc92: the clips shown with the word RECONSTRUCTION, and those shorter than their time on screen (a frozen last
+        # frame): the release gate reads both (release.clip_checks)
+        manifest["reconstruction_labelled"] = ([] if clip_yielded else sorted(
+            {Path(p).name for p in scene_images if on_screen(p)[0] == "reconstruction"}))
+        manifest["clips_frozen"] = [
+            Path(p).name for p, d in zip(scene_images, clip_durs, strict=True)
+            if Path(p).stem.startswith("footage_") and is_video(p)
+            and d > float(clip_record(p).get("seconds") or d) + 1.5 / VIDEO_FPS]
         manifest_path = output_mp4_path.with_suffix(".composition.json")
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         size_mb = os.path.getsize(output_mp4_path) / (1024 * 1024)

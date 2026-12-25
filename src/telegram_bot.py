@@ -8172,7 +8172,7 @@ class TelegramApprovalBot:
             for part in parts[1:]:
                 key, _, value = part.partition(':')
                 key = key.strip().lower().replace('license', 'licence')
-                if key in ('source', 'licence', 'licence_url', 'author') and value.strip():
+                if key in ('source', 'licence', 'licence_url', 'author', 'shows') and value.strip():
                     rights[key] = value.strip()
             # Every outcome is said (it failed silently: an unknown topic, a clip over Telegram's 20 MB, a bare
             # caption: review of 2026-10-25).
@@ -8213,12 +8213,17 @@ class TelegramApprovalBot:
                                     'license': rights.get('licence', 'unverified'),
                                     'source_url': rights.get('source', ''),
                                     'license_url': rights.get('licence_url', ''),
+                                    # rc92: only the operator's own word makes a clip real; else it is labelled
+                                    'shows': 'real' if rights.get('shows', '').lower() == 'real' else 'reconstruction',
                                     'uploaded_by': f"telegram:{msg.get('from', {}).get('id', '')}"}
                             status, token = footage.save_upload(footage_dir, staged_path, cand)
                         finally:
                             staged_path.unlink(missing_ok=True)
                         missing = [k for k in ('source', 'licence', 'licence_url') if k not in rights]
                         note = '' if not missing else f"\n⚠️ No {', '.join(missing)} given, so the release gate will hold any video using it. Resend with <code>/footage topic | source: URL | licence: CC BY 4.0 | licence_url: URL</code>."
+                        if cand['shows'] != 'real':
+                            note += ("\nIt is shown with the word RECONSTRUCTION. If it films the real "
+                                     "thing, resend it with <code>| shows: real</code>.")
                         name = f"#{topic['serial']} · {html.escape(topic['title'])}"
                         said = {"saved": f"✅ Video clip saved for <b>{name}</b>.",
                                 "replaced": f"✅ Video clip saved for <b>{name}</b>. It replaced the topic's earlier clip.",

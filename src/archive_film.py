@@ -332,12 +332,13 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
             still = "" if path.with_suffix(".jpg").is_file() else " · no still"
             year = f" · {field(r['year'], 4)}" if r.get("year") else ""
             if not complete(r):   # shown and held: its neighbours stay actionable (TG-G3 review)
-                missing = ", ".join(k for k in REQUIRED if not str(r.get(k) or "").strip())
+                missing = ", ".join(missing_fields(r))
                 lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: its record has no "
                              f"{field(missing, 40)}; it can only be dropped")
                 continue
             lines.append(f"{n}. <b>{field(r['title'], 55)}</b> · {field(r['license'], 30)}{still}\n"
-                         f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}")
+                         f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}\n"
+                         f"{field(clip_words(r), 230)}")
     else:
         lines += ["", "No film is waiting."]
     lines += ["", f"<b>In use</b>: {len(in_use)} clip(s) (muted, at most {int(config.FOOTAGE_MAX_SHARE * 100)}% of a video, credited)"]
@@ -480,9 +481,32 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
 REQUIRED = ("id", "title", "license", "source_url")
 
 
+def missing_fields(record: dict) -> list[str]:
+    """What a pending film's rights record lacks for its card and its attestation; a hand-picked clip (src/clips.py)
+    also needs its maker and its licence's address, which the credits print."""
+    return [k for k in REQUIRED + (("artist", "license_url") if record.get("segment") else ())
+            if not str(record.get(k) or "").strip()]
+
+
 def complete(record: dict) -> bool:
-    """Whether a pending film's rights record has what its card and its attestation need."""
-    return isinstance(record, dict) and all(str(record.get(k) or "").strip() for k in REQUIRED)
+    return isinstance(record, dict) and not missing_fields(record)
+
+
+def clip_words(record: dict) -> str:
+    """What the sheet says of a film beside its rights: real or a reconstruction, the part of the original, what a
+    share-alike licence means, and the checks that could not run or have not (src/clips.py)."""
+    from .credits import is_share_alike
+    from .footage import REAL, shows
+    said = ["real film" if shows(record) == REAL else "not recorded as real: labelled RECONSTRUCTION"]
+    part = record.get("segment")
+    if isinstance(part, dict):
+        said.append(f"{part['start_s']:g} to {part['start_s'] + part['seconds']:g} s of the original")
+        named = " or ".join(map(str, record.get("line_names") or [])) or "nothing yet"
+        said.append("shows the subject" if record.get("match") == "strong" else f"context, under a line naming {named}")
+    if is_share_alike(str(record.get("license") or "")):
+        said.append("the whole video becomes CC BY-SA 4.0")
+    said += [f"not checked: {what}" for what, result in (record.get("checks") or {}).items() if result != "passed"]
+    return " · ".join(said)
 
 
 def _keep_receipt(folder: Path, film_id: str, tx: dict, path: Path, rights: Path, still: Path) -> None:

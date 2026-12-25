@@ -1586,11 +1586,12 @@ def caption_findings(f: Frame, work: Path, fonts_dir: Path | None = None, sample
     else:
         out.append(finding("coverage", "captions", "no narration (words.json) to check the captions against",
                            basis="truth"))
-    from .video_composer import RECON_BADGE_LABEL  # the disclosure's signed wording
+    from .ai_label import LABELS  # the disclosures' signed wording
+    signed = [_norm_words(label) for label in LABELS.values()]
     for ev in ass.events:
-        if ev.style == "ReconBadge" and not ev.drawing and ev.plain and _norm_words(ev.plain) != _norm_words(RECON_BADGE_LABEL):
+        if ev.style == "ReconBadge" and not ev.drawing and ev.plain and _norm_words(ev.plain) not in signed:
             out.append(finding("text_identity", f"{ev.style}@{ev.start:.2f}s", f"the badge reads {ev.plain[:60]!r}; its "
-                               f"wording is {RECON_BADGE_LABEL!r}", basis="pixels+truth"))
+                               f"wording is {' or '.join(map(repr, LABELS.values()))}", basis="pixels+truth"))
     judged = 0
     for ev in sample_events(ass, samples):
         for d in _slow_fades(ev):

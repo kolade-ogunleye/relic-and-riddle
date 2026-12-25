@@ -1,6 +1,7 @@
 """Record audio generation and source evidence without inferring licenses from filenames."""
 
 import json
+import re
 from pathlib import Path
 
 from .credits import license_allowed, sha256_file
@@ -111,6 +112,38 @@ def record_bed(path, music, sfx=None, endings=None):
     with open(path.with_suffix(path.suffix + ".rights.json"), "w", encoding="utf-8", newline="\n") as handle:  # LF: the repository refuses CRLF
         handle.write(json.dumps(record, indent=2))
     return record
+
+
+SHARE_ALIKE_MUSIC = re.compile(r"(?:cc0|pdm|public domain|cc by \d|cc by-sa [2-4])", re.IGNORECASE)
+
+
+def share_alike_refusal(run_dir) -> str:
+    """Why the run's sound may not be published under CC BY-SA 4.0, as a video with a share-alike clip must be, "" when
+    it may: the voice and every sound effect from a provider whose terms are recorded as allowing it
+    (voice_licence.SHARE_ALIKE_CLEARED), each music track under a licence that can go into such a work; the drone and
+    the effects we synthesize are our own. A missing record refuses."""
+    from .audio_engine import LEGACY_VOICEOVER_FILES, VOICEOVER_FILE
+    from .voice_licence import SHARE_ALIKE_CLEARED
+
+    def record(*names):
+        for name in names:
+            try:
+                data = json.loads((Path(run_dir) / (name + ".rights.json")).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            return data if isinstance(data, dict) else {}
+        return {}
+    voice, bed = record(VOICEOVER_FILE, *LEGACY_VOICEOVER_FILES), record("ambient_bed.wav")
+    if not voice or not bed:
+        return f"the {'music' if voice else 'voice'} has no rights record"
+    held = [] if voice.get("provider") in SHARE_ALIKE_CLEARED else [f"the voice ({voice.get('provider')})"]
+    tracks = [s for s in bed.get("sources") or [] if isinstance(s, dict)]
+    if any(s.get("provider") not in SHARE_ALIKE_CLEARED and not SHARE_ALIKE_MUSIC.match(str(s.get("license") or ""))
+           for s in tracks) or (not tracks and bed.get("origin") != "none"):
+        held.append(f"the music ({bed.get('origin')})")
+    if any(e.get("provider") not in SHARE_ALIKE_CLEARED for e in bed.get("sound_effects") or []):
+        held.append("the sound effects")
+    return f"no terms are recorded that let {', '.join(held)} go out under that licence" if held else ""
 
 
 def rebind_rights(path) -> bool:

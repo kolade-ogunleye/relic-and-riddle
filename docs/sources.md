@@ -76,6 +76,19 @@ The table in `src/voice_licence.py` records, per provider and tier, whether a na
 - **Azure Speech:** Microsoft Product Terms, Microsoft Azure, Service Specific Terms, "Text-to-Speech (TTS) Services" (https://www.microsoft.com/licensing/terms/productoffering/MicrosoftAzure/MCA; the section loads only in a browser): "For Customers of the paid tier TTS Service only, Customer may use the audio output of prebuilt neural voices generated using the TTS Service, including for commercial purposes." So the free F0 tier is not licensed. The paid Standard tier S0 is, for prebuilt neural voices only (`NARRATOR_VOICE` is one; a custom voice has other terms), and only when the operator declares it with `AZURE_SPEECH_TIER=S0` after checking the resource in the Azure portal.
 - **edge-tts:** an unofficial client of Microsoft Edge's read-aloud service. No Microsoft page grants output rights for it, so it is never licensed: test runs only.
 
+## Share-alike clips (rc92, 2026-12-25)
+A CC BY-SA film clip binds the whole video, which is then published under CC BY-SA 4.0, its voice, music and sound
+effects included: anyone may reuse them, commercially and apart from the video. What this file records about the sound:
+- **ElevenLabs voice, Azure voice:** commercial use only (section above). Whether the owner may pass a take on under
+  CC BY-SA 4.0 was not read.
+- **Eleven Music, ElevenLabs sound effects:** the music terms forbid building a library from generated tracks
+  (`src/music.py`); a limit of that kind cannot travel with a CC BY-SA work. The effects' terms were not read for this.
+- **Library music:** CC0, public domain, CC BY and CC BY-SA 2.0 to 4.0 can go into such a work; NC and ND cannot.
+- **The drone and the synthesized effects** are our own.
+
+So `SHARE_ALIKE_CLEARED` in `src/voice_licence.py` is empty and a CC BY-SA clip is refused
+(`audio_provenance.share_alike_refusal`). A provider is added there only with the page, the clause and the date, here too.
+
 ## Google Veo 3.1 (Gemini API): retired, not used
 > Removed from the pipeline on 2026-10-20: Google shuts down the Veo 3.1 Preview models on
 > 2026-10-22. Kept as a record of what was checked.

@@ -187,6 +187,7 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
+        checks.extend(share_alike_sound_check(data, master.parent))
         checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
@@ -272,6 +273,7 @@ def write_release_report(run, dry_run=False):
     on_screen = ai_label_on_screen_check(master)
     if on_screen is not None:
         checks.append(on_screen)
+    checks.extend(clip_checks(master))
     status ="fail" if any(c["status"] == "fail" for c in checks) else (
         "needs_review" if any(c["status"] == "needs_review" for c in checks) else "pass")
     # 1.1: the report carries the picture measurement (QF-10); a 1.0 report was written by the gate before it.
@@ -508,12 +510,52 @@ def ai_label_on_screen_check(master: Path) -> dict | None:
         return {"name": "ai_label_on_screen", "status": "needs_review", "detail": held}
     if not untraced:
         return {"name": "ai_label_on_screen", "status": "pass",
-                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to real media."}
+                "detail": "Every scene traces to AI-made media (labelled AI-GENERATED on screen) or to media "
+                          "that is not."}
     return {"name": "ai_label_on_screen", "status": "needs_review",
             "detail": [f"{u.get('scene')}: not shown to be AI-made or real, so it is shown without the AI-GENERATED "
                        f"label ({_untraced_why(str(u.get('scene')), str(u.get('why')))})" if isinstance(u, dict) else
                        f"{u}: not shown to be AI-made or real, so it is shown without the AI-GENERATED label"
                        for u in untraced]}
+
+
+def share_alike_sound_check(data: dict, run_dir: Path) -> list[dict]:
+    """rc92: a video with a CC BY-SA film clip goes out under CC BY-SA 4.0, its sound included: held while no terms are
+    recorded that allow that for its voice, music and sound effects. [] when it shows no such clip."""
+    from .audio_provenance import share_alike_refusal
+    if not any(is_share_alike(a.get("license") or "") and Path(str(a.get("path"))).stem.startswith("footage_")
+               for a in data.get("assets") or []):
+        return []
+    refused = share_alike_refusal(run_dir)
+    return [{"name": "share_alike_sound", "status": "needs_review" if refused else "pass",
+             "detail": f"A CC BY-SA clip is used, and {refused}." if refused else
+             "The voice, the music and the sound effects may be published under CC BY-SA 4.0."}]
+
+
+def clip_checks(master: Path) -> list[dict]:
+    """rc92: a clip whose record does not say it is real carries the word RECONSTRUCTION while it is on screen, and no
+    clip is held past its end. Each unmet one holds the video for review; [] when the video shows no such clip. A
+    master composed before the label (no record of it) shows such a clip unlabelled."""
+    from .ai_label import on_screen
+    try:
+        composition = json.loads(Path(master).with_suffix(".composition.json").read_text(encoding="utf-8"))
+        scenes = [str(s) for s in composition.get("scenes") or []]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []   # composition_inputs fails it
+    out = []
+    rebuilt = sorted({Path(s).name for s in scenes if on_screen(s)[0] == "reconstruction"})
+    if rebuilt:
+        bare = [n for n in rebuilt if n not in (composition.get("reconstruction_labelled") or [])]
+        out.append({"name": "reconstruction_label", "status": "needs_review" if bare else "pass",
+                    "detail": [f"{', '.join(bare)}: not recorded as real film, and shown without the word "
+                               "RECONSTRUCTION. "
+                               + hold_advice.AI_LABEL_RERENDER] if bare
+                    else "Every clip not recorded as real film is labelled RECONSTRUCTION on screen."})
+    if composition.get("clips_frozen"):
+        out.append({"name": "clip_length", "status": "needs_review",
+                    "detail": [f"{', '.join(map(str, composition['clips_frozen']))}: shorter than its time on "
+                               "screen, so its last frame stands still."]})
+    return out
 
 
 def _readable_ledger(ledger: Path) -> dict | None:
@@ -1001,7 +1043,8 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "font_rights": "Font rights", "image_attribution": "Photo credits", "description_attribution": "Photo credits",
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
                 "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
-                "ai_label_on_screen": "On-screen AI label",
+                "ai_label_on_screen": "On-screen AI label", "reconstruction_label": "Reconstruction label",
+                "clip_length": "Clip length", "share_alike_sound": "Share-alike sound",
                 "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed-figures check",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

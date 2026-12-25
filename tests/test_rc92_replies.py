@@ -82,6 +82,39 @@ def test_a_refused_command_stays_to_be_sent_again(rig):
     assert number not in rig.fake.deleted and number in rig.bot.words_left()
 
 
+@pytest.mark.parametrize("typed", [
+    "/ask what is wrong with run 999?", "/queue bump 999", "/queue requeue 999", "/queue drop 999", "/queue undo",
+    "/render 999", "/produce 99", "/ideas research", "/covers 999", "/posts 999", "/photos 1 keep 99",
+    "/photos subject 999 Something I typed", "/footage 999 | source: https://example.org/a | licence: CC BY 4.0"])
+def test_a_command_refused_in_words_stays_too(rig, typed):
+    """Review M2: only a refusal that was raised kept what was typed; most are an answer like any other."""
+    number = rig.say(typed)
+    assert number not in rig.fake.deleted and number in rig.bot.words_left()
+    assert _navigator(rig)[0] > number                         # its answer stands under it
+
+
+def test_a_duplicate_topic_stays_with_what_was_typed_for_it(rig):
+    assert rig.say("/add The Same Topic") in rig.fake.deleted
+    number = rig.say("/add The Same Topic")
+    assert number not in rig.fake.deleted and number in rig.bot.words_left()
+
+
+@pytest.mark.parametrize("typed", [
+    "/queue", "/queue bump 2", "/queue drop 3", "/photos", "/photos 1", "/status", "/ideas", "/accounts", "/help", "/progress",
+    "/analytics", "/reviews", "/reviews history", "/digest", "/music", "/pause", "/issue The label covers the pin", "/ask"])
+def test_a_command_that_was_answered_leaves(rig, typed):
+    number = rig.say(typed)
+    assert number in rig.fake.deleted and number not in rig.bot.words_left()
+
+
+def test_the_words_of_a_refusal_are_read_and_an_outcome_counts_before_them():
+    assert notes.reads_refused(notes.Outcome("All good", done=False))
+    assert not notes.reads_refused(notes.Outcome("⚠️ Nothing was done", done=True))
+    assert not notes.reads_refused("📋 <b>Queue</b> · 3 ready\n\nNothing was made today.")   # its first lines only
+    assert notes.reads_refused("There is no topic 999.") and not notes.reads_refused("There is no other one.", prose=True)
+    assert not notes.reads_refused(None)
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_long_report_stays_until_it_was_saved(rig, fails):
     """/issue, /ask, /add run as a job: the words leave when it is done, never when it failed."""

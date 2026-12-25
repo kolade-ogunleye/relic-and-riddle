@@ -5707,11 +5707,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # The whole caption, rights included: the short form saved a clip the release gate then held
             # (review, 2026-10-25). The copy button fills it in, ready for the URLs.
             form = f"/footage {example} | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name"
-            return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
+            page = ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
                     f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
                     "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
-                    "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",
+                    "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>")
+            if args.strip():   # a caption typed without its video: it stays in the chat, to be copied (rc92)
+                from .notifications import Outcome
+                page = Outcome("⚠️ <b>No video came with that, so nothing was saved.</b>\n\n" + page, done=False)
+            return (page,
                     [[{"text": "📎 Copy the caption", "copy_text": {"text": form}}], [HOME]])
         if command == "queue":
             ref = args.strip().lower()

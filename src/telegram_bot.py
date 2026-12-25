@@ -1949,11 +1949,21 @@ class TelegramApprovalBot:
             reply = handler(command, args)   # what it raises leaves the words where they are
             said = reply[0] if isinstance(reply, tuple) else reply
             taken = (str(said or "").startswith(("✅", "✏️ Your text is in", "▶️ Recorded")) if text else
-                     getattr(said, "done", None) is not False)
+                     not self._refuses(command, args, said))
             if taken:
                 self.drop_words(message_id)
             return reply
         return handle
+
+    @staticmethod
+    def _refuses(command: str, args: str, said: Any) -> bool:
+        """Whether a typed command was refused, also when the refusal is an answer like any other. A page opened by its
+        name alone asks for nothing, so its words are not read."""
+        from .notifications import reads_refused
+        from .telegram_ui import SCREENS
+        if command in SCREENS and not str(args or "").strip() and getattr(said, "done", None) is None:
+            return False
+        return reads_refused(said, prose=command == "ask")
 
     def come_down(self) -> bool:
         """rc92: the reply stands where you type. When another card of the bot (a review, a progress card) or a text of
@@ -8730,8 +8740,8 @@ class TelegramApprovalBot:
         own = not text.startswith('/') and command in ('edittext', 'fbtextset', 'shlive')
         if own or command in SLOW_COMMANDS:   # answered later, by a job: it leaves then, unless it was refused (rc92)
             command_handler = self._settling_words(command_handler, self.keep_words(), own)
-        elif msg.get('message_id') and command in NUDGE_REPLIES:
-            self._delete_soon(msg['message_id'])  # the panel shows what was asked; the chat keeps one panel
+        elif command in NUDGE_REPLIES:   # the same, at once
+            command_handler = self._settling_words(command_handler, self.keep_words(), False)
         if command in NUDGE_REPLIES:
             # Details for a reason card: acknowledged by a nudge; a rejected run's card has done its job.
             try:
@@ -8957,6 +8967,8 @@ class TelegramApprovalBot:
         if reply is None:
             return  # a job the command started owns the panel now
         text, buttons = reply if isinstance(reply, tuple) else (reply, [[DONE_BUTTON]])
+        if not retry and clean_chat() and self._typed_id is not None and self._refuses(command, args, text):
+            self.keep_words()   # rc92: refused in words: it stays too, its answer under it
         from .telegram_ui import SCREENS, parent_of
         parent = parent_of(command) if command in SCREENS and command not in ("dashboard", "cdash") else None
         if command == "analytics" and args.strip():  # a typed sub-screen goes back to the overview, not Status

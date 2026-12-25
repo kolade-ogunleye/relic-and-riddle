@@ -474,6 +474,37 @@ def test_no_idea_search_runs_by_itself_whatever_the_environment_says():
     assert not hasattr(topic_policy, "nightly_proposals")
 
 
+def test_one_press_of_ideas_is_recorded_and_stands_inside_the_monthly_cap(world, monkeypatch):
+    """Review H2: its calls went to the billed key beside the caps and were in no record."""
+    from src import free_llm, gemini, topic_proposer
+    from src.operator_jobs import Refusal
+    monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: world.db)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 1.0)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    monkeypatch.setattr(gemini, "available", lambda: True)
+    monkeypatch.setattr(topic_proposer, "_bank", lambda: {"topics": []})
+    asked = []
+
+    def post(body, **k):
+        asked.append(body)
+        text = "Notes." if body.get("tools") else '{"topics": []}'
+        block = {"type": "text", "text": text, "annotations": [{"type": "url_citation", "url": "https://a.example/x"}]}
+        return {"steps": [{"type": "model_output", "content": [block]}],
+                "usage": {"total_input_tokens": 100_000, "total_output_tokens": 100_000}}
+    monkeypatch.setattr(gemini, "_post", post)
+    monkeypatch.setattr(gemini, "_resolve", lambda url: url)
+    monkeypatch.setattr(free_llm, "_today", lambda: NOW.date())
+    assert topic_proposer.propose(world.db) == [] and len(asked) == 2
+    assert free_llm._paid_spend("heavy") == pytest.approx(0.9)              # two calls: 2 x (0.075 + 0.375)
+    with world.db._conn() as conn:
+        rows = [tuple(r) for r in conn.execute("SELECT task, input_tokens FROM llm_usage")]
+    assert rows == [("paid-fallback:heavy", 100_000)] * 2
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.9)
+    with pytest.raises(Refusal, match="monthly cap for heavy AI tasks is reached"):
+        topic_proposer.propose(world.db)
+    assert len(asked) == 2                                                   # nothing was asked
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Topic was finished in 1450 by twelve masons working through a single winter."

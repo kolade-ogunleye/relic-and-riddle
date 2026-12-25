@@ -27,6 +27,7 @@ import logging
 import random
 import re
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Type, TypeVar
 
@@ -38,6 +39,7 @@ from .llm import (BudgetExceeded, CreditExhausted, LLMError, LLMRefusal, Provide
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
+R = TypeVar("R")
 
 
 class FreeQuotaUnavailable(LLMRefusal):
@@ -365,6 +367,27 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
     PipelineDatabase().record_llm_usage(f"{model} (paid fallback)", tokens_in, tokens_out, 0, cost,
                                         task=f"paid-fallback:{task_class}")
     return result
+
+
+def billed(ask: Callable[[], R], what: str, task_class: str = "heavy") -> R:
+    """A direct call on the billed key (`ask`: gemini.research or gemini.structured, which leave their tokens in
+    gemini.last_usage), inside the class's monthly cap and written to llm_usage as every paid fallback is, also when it
+    fails after it was paid for. FreeQuotaUnavailable, before anything is asked, once the cap is spent or is zero."""
+    from .db import PipelineDatabase
+    spent, cap = _paid_spend(task_class), _paid_cap(task_class)
+    if spent >= cap:
+        raise FreeQuotaUnavailable(f"The ${cap:.2f} monthly cap for {task_class} AI tasks is reached (${spent:.2f} spent). "
+                                   "Nothing was asked; it opens again next month.")
+    gemini._set_usage(0, 0)
+    try:
+        return ask()
+    finally:
+        tokens_in, tokens_out = gemini.last_usage()
+        if tokens_in or tokens_out:
+            price_in, price_out = paid_price(config.GEMINI_MODEL)
+            PipelineDatabase().record_llm_usage(
+                f"{config.GEMINI_MODEL} ({what})", tokens_in, tokens_out, 0,
+                round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6), task=f"paid-fallback:{task_class}")
 
 
 _announced: set = set()  # reasons for using the billed key already said in this process's log

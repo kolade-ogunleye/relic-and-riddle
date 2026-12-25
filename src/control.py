@@ -4551,7 +4551,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return "\n".join(lines)
         if command in ("ideas", "cideas"):
             text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
-                    "already waiting (each has Add/Skip).")
+                    "already waiting (each has Add/Skip).\n\n<i>Research runs only when you press it. One press costs "
+                    "about $0.10, inside the monthly AI limit.</i>")
             started = running_job(db, "topic-research")
             research = ({"text": "🧰 Research running: Jobs", "callback_data": "jobs:"} if started else
                         {"text": "🔬 Research 3 new ideas", "callback_data": "cpropose:"})

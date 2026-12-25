@@ -15,6 +15,8 @@ text is only ever quoted as evidence, never followed as instructions.
 import html
 import logging
 import re
+import threading
+import time
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -71,7 +73,24 @@ def _html(ctype: str) -> bool:
     return "html" in (ctype or "").lower()
 
 
+PAGE_SECONDS = 60   # one page in all: a server that sends a byte now and then passes every single read's timeout
+
+
 def page_text(url: str) -> Optional[str]:
+    """_page_text, given up after PAGE_SECONDS in all (None, as a page that cannot be fetched). The read left behind
+    ends itself at its next piece of the page."""
+    got: list[Optional[str]] = []
+    until = time.monotonic() + PAGE_SECONDS
+    reader = threading.Thread(target=lambda: got.append(_page_text(url, until)), name="cited-page", daemon=True)
+    reader.start()
+    reader.join(PAGE_SECONDS)
+    if reader.is_alive():
+        log.info("Cited page not used: it took longer than %d s.", PAGE_SECONDS)
+        return None
+    return got[0] if got else None
+
+
+def _page_text(url: str, until: float) -> Optional[str]:
     """Visible text of a page (HTTPS only, size-capped). None if it can't be fetched as HTML.
 
     The URL comes from an article's external links, i.e. from whoever edited it (QF-44): redirects are followed by
@@ -94,7 +113,7 @@ def page_text(url: str) -> Optional[str]:
             body = b""
             for chunk in r.iter_content(65536):
                 body += chunk
-                if len(body) > MAX_PAGE_BYTES:
+                if len(body) > MAX_PAGE_BYTES or time.monotonic() > until:
                     break
     except url_guard.RefusedURL as e:
         log.info("Cited page not fetched: %s", e)

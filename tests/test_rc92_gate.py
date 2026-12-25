@@ -671,6 +671,31 @@ def test_only_sentences_that_name_the_subject_come_from_a_declared_page(monkeypa
     assert [q["quote"] for q in quotes] == ["Silbury Hill stands 39 metres high beside the old road."]
 
 
+def test_a_page_that_never_ends_is_given_up(monkeypatch):
+    """Review L5: each read had its limit, the page as a whole had none."""
+    import threading
+    import time
+    end = threading.Event()
+
+    class Drip:
+        status_code, headers = 200, {"Content-Type": "text/html"}
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: None
+        close = lambda self: None
+
+        def iter_content(self, size):
+            while not end.is_set():
+                time.sleep(0.02)
+                yield b"x"
+    monkeypatch.setattr(free_evidence, "PAGE_SECONDS", 0.3)
+    monkeypatch.setattr(free_evidence.url_guard, "follow", lambda *a, **k: Drip())
+    threading.Timer(8, end.set).start()                                 # ends the test where nothing else does
+    started = time.monotonic()
+    free_evidence.page_text("https://slow.example.org/")
+    assert time.monotonic() - started < 5
+    end.set()
+
+
 def test_a_declared_doi_takes_its_journals_tier(monkeypatch):
     work = {"title": "Pavlopetri nanotubes", "doi": "https://doi.org/10.1/x", "type": "article",
             "primary_location": {"source": {"type": "journal", "display_name": "Nature"}},

@@ -52,7 +52,7 @@ def test_bank_lint_is_clean_and_no_region_holds_more_than_40_percent():
     regions = [t["region_group"] for t in BANK["topics"]]
     assert max(regions.count(r) for r in set(regions)) <= 0.4 * len(regions)
     assert {"Sub-Saharan Africa", "Mesoamerica", "Southeast Asia", "Oceania"} <= set(regions)
-    assert BANK["total"] == len(BANK["topics"]) == 84   # 39, and the 45 of rc92
+    assert BANK["total"] == len(BANK["topics"]) == 104   # 39, the 45 of rc92 and the 20 of rc93
 
 
 def test_the_new_topics_cite_their_verified_unesco_record_and_their_hold_is_lifted():

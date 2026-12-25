@@ -28,7 +28,7 @@ Edit text offers the whole stored caption without its credits. Both forms of the
 
 An approval made by an earlier release has no short captions and posts exactly what was approved. After a rollback to
 such a release, a card from this one posts its full credits, since only that form is read. The documentary keeps its
-description credits. Story frames are not part of this.
+description credits.
 
 ## The site
 

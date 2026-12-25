@@ -3506,7 +3506,7 @@ class PipelineCoordinator:
         from src.short_upload import is_missing
         if is_missing(self.db, run_id):   # rc90: you answered for the private copy YouTube does not show
             if not self._private_shorts().not_there(run_id):
-                return "▶️ Not noted: another action on this YouTube Short is running. Tap 📤 Not there, post it again."
+                return "▶️ Not noted: another action on this YouTube Short is running. Tap 🔎 Check YouTube Short again."
             from src.posting_view import short_waits
             waits = short_waits(self.db, run_id)
             if waits:

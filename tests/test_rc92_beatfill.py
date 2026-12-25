@@ -1,0 +1,318 @@
+"""rc92 beatfill (2026-12-25): a line no photo shows gets a checked picture, and the repair rounds converge.
+
+Dev dry run Colossi of Memnon: the line "verses carved onto the statue recorded multiple visits with Emperor Hadrian."
+was planned "abstract", so its beat took a detail crop chosen by detail alone, unseen, in each of three rounds: a
+scan's colour chart (flagged), a crop of the 19th-century photo (passed), then empty ground and a tree (flagged, run
+blocked), because a crop is no candidate and was never pinned. No model and no network: every look is a fake that
+answers what the recorded run's looks answered.
+"""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from src import beat_images, config, scene_planner
+from src import picture_coverage as pc
+from src import prevoice_lines as pl
+
+LINE = "In November 130 AD, verses carved onto the statue recorded multiple visits with Emperor Hadrian."
+BEAT7 = "verses carved onto the statue recorded multiple visits with Emperor Hadrian."
+# The run's photo descriptions (picture_lines.json "photos"), as the check before the voice read them.
+PHOTOS = [
+    {"file": "01_commons.jpg", "text": "Colossi of Memnon R01 - The southern Colossus of Memnon (Luxor, Egypt)"},
+    {"file": "07_commons.jpg", "text": "Theban region, Colossi of Memnon, 19th century pictures, 1870-1888"},
+    {"file": "09_commons.jpg", "text": "Statues of Memnon at Thebes, during the inundation - David Roberts, R.A."},
+    {"file": "08_commons.jpg",
+     "text": "Colosse restauré d' Aménophis III, à Thèbes (Statue vocale ou Colosse de Memnon)"},
+]
+# The run's other sentences, every one answered "abstract" too: none of them names a made mark.
+OTHERS = [
+    "Why did Roman emperors travel to a cracked colossus in Egypt?",
+    "At Luxor, an earthquake in 27 BC shattered the northern figure, collapsing it from the waist up and cracking "
+    "its lower half.",
+    "Following the earthquake, the ruptured lower half was reputed to emit sounds right at dawn.",
+    "Greek geographer Strabo heard the statue make a sound in 20 BC, recording the earliest account.",
+    "Local tradition attributes the reconstruction to Emperor Septimius Severus around 199.",
+    "They gathered at dawn to hear the singing colossus.",
+    "Today, morning light greets the monument in complete silence.",
+]
+
+
+# ------------------------------------------------------------------ A. a made mark on a part of the topic
+def test_the_colossi_line_names_a_made_mark_on_the_statue():
+    assert pl.made_mark(LINE, PHOTOS) == "verses carved onto the statue recorded"
+    assert [s for s in OTHERS if pl.made_mark(s, PHOTOS)] == []
+
+
+@pytest.mark.parametrize("sentence", [
+    "How did ancient builders carve vast figures without seeing them from above?",          # a question
+    "Seen from orbit, the structure looks like a target painted on the desert.",             # a likeness
+    "It was carved in the eighth century under one dynasty.",                                 # a time, not a part
+    "The find overturned long-held assumptions built on the writings of Vitruvius.",         # not a made mark
+    "Verses carved onto the obelisk recorded a visit.",                                        # no photo names it
+])
+def test_numbers_dates_comparisons_and_questions_stay_abstract(sentence):
+    photos = PHOTOS + [{"file": "x.jpg", "text": "the desert plateau, eighth century carvings, the writings"}]
+    assert pl.made_mark(sentence, photos) == ""
+
+
+def test_an_abstract_verdict_naming_a_made_mark_is_planned_as_a_named_subject():
+    v = {"sentence": LINE, "kind": "abstract", "visual": pc.ABSTRACT}
+    got = pl.planned_visual(v, PHOTOS)
+    assert got["visual"] == pc.NAMED_SUBJECT and got["visual_was"] == pc.ABSTRACT
+    assert got["visual_subject"].startswith("verses carved onto the statue") and got["kind"] == "abstract"
+    assert v["visual"] == pc.ABSTRACT                                  # the record itself is not rewritten
+    other = {"sentence": OTHERS[1], "kind": "abstract", "visual": pc.ABSTRACT}
+    assert pl.planned_visual(other, PHOTOS) is other
+    shown = {"sentence": LINE, "kind": "shown", "visual": pc.KIND_OF_THING}
+    assert pl.planned_visual(shown, PHOTOS) is shown                  # only an abstract class is overridden
+
+
+def _record(run: Path, sentences=None, photos=PHOTOS) -> None:
+    run.mkdir(parents=True, exist_ok=True)
+    verdicts = [{"sentence": s, "kind": "abstract", "visual": pc.ABSTRACT} for s in (sentences or [*OTHERS[:4], LINE])]
+    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": verdicts, "photos": photos}), encoding="utf-8")
+
+
+def test_the_render_plans_beat_7_as_a_named_subject(tmp_path):
+    """Before: planned_visual abstract (beat_coverage.json beat 7); after: named subject, on the run's record."""
+    _record(tmp_path)
+    beats = [{"text": OTHERS[3]}, {"text": "recording the earliest account. In November 130 AD,"}, {"text": BEAT7}]
+    assert pc.planned_visuals(tmp_path, beats) == [pc.ABSTRACT, pc.ABSTRACT, pc.NAMED_SUBJECT]
+    _record(tmp_path, photos=[])                                       # no photo names the statue: the model's class
+    assert pc.planned_visuals(tmp_path, beats)[2] == pc.ABSTRACT
+    # every photo refused (a share-alike licence, rc92 licence lane): the topic's own title still names the part
+    assert pc.beat_verdicts(tmp_path, beats, subject="The singing statue of Memnon")[2]["visual"] == pc.NAMED_SUBJECT
+
+
+# ------------------------------------------------------------------ the world: big approved photos, recorded looks
+@pytest.fixture(autouse=True)
+def world(tmp_path, monkeypatch):
+    monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
+    monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
+    monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
+    monkeypatch.setattr(config, "VIDEO_WIDTH", 1920)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1080)
+    monkeypatch.setattr(scene_planner, "_show_reference", lambda *a, **k: None)   # no reference search (network)
+    scene_planner._folder_credits.cache_clear()
+    yield
+    scene_planner._folder_credits.cache_clear()
+
+
+def _topic(folder: Path, names) -> list[Path]:
+    folder.mkdir(parents=True, exist_ok=True)
+    out, images = [], []
+    for i, name in enumerate(names):
+        pixels = np.random.default_rng(i).integers(0, 256, (2400, 3000, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(folder / name, "JPEG")
+        out.append(folder / name)
+        images.append({"file": name, "title": f"File:{name}", "license": "CC0", "source_url": f"https://example.org/{name}",
+                       "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "reason": "the colossi"}})
+    (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": images}), encoding="utf-8")
+    scene_planner._folder_credits.cache_clear()
+    return out
+
+
+def _source(p: Path) -> str:
+    """The photo a crop was cut from (its lineage record), else the picture's own name."""
+    from src.lineage import sidecar
+    try:
+        return Path(json.loads(sidecar(Path(p)).read_text(encoding="utf-8"))["sources"][0]["path"]).name
+    except (OSError, ValueError, KeyError, IndexError):
+        return Path(p).name
+
+
+# What the recorded run's looks said about beat 7's pictures: the planned photo and the crops of 12 (a colour chart)
+# and 06 (empty ground and a tree) do not show the line; the crop of 07 did (the video check passed it in round 2).
+RECORDED = {"07_commons.jpg": False, "12_commons.jpg": False, "06_commons.jpg": False, "crop:07_commons.jpg": True,
+            "crop:12_commons.jpg": False, "crop:06_commons.jpg": False}
+
+
+def _looks(monkeypatch, calls: list):
+    def look(path, query, size=512, ask=None):
+        name = ("crop:" if pc.DETAIL_DIR in Path(path).parts else "") + _source(Path(path))
+        calls.append(name)
+        ok = RECORDED.get(name, True) if query.strip() == BEAT7 else True
+        return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that"}
+    monkeypatch.setattr(beat_images, "picture_look", look)
+
+
+def _beats():
+    lines = ["Why did Roman emperors travel to a cracked colossus in Egypt?", OTHERS[3], BEAT7,
+             "Today, morning light greets the monument in complete silence."]
+    return [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
+
+
+def _plan(tmp_path):
+    """Pool order puts the scan (12) first, then the ground (06), then 07, as the run's crop order did."""
+    pool = _topic(tmp_path / "topic", ["12_commons.jpg", "06_commons.jpg", "07_commons.jpg", "01_commons.jpg",
+                                       "10_commons.jpg"])
+    by = {p.name: p for p in pool}
+    plan = [by["01_commons.jpg"], by["10_commons.jpg"], by["07_commons.jpg"], by["10_commons.jpg"]]
+    return pool, plan
+
+
+# ------------------------------------------------------------------ B. a crop enters the plan only once it is seen
+def test_a_crop_the_look_rejects_is_removed_and_the_next_tried(tmp_path, monkeypatch):
+    """Before: the colour-chart crop of 12 was planned unseen (round 1). After: it and the empty ground are refused,
+    removed, and the crop of 07 that shows the line is planned; three looks, counted against the run's cap."""
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    run = tmp_path / "run"
+    out, report = scene_planner.fit_to_lines(_beats(), list(plan), pool, "Colossi of Memnon", work_dir=run)
+    assert pc.is_detail_crop(out[2]) and _source(out[2]) == "07_commons.jpg"
+    assert report["tiers"] == [{"beat": 3, "tier": pc.DETAIL_CROP, "to": out[2].name, "cascade": True}]
+    assert [c for c in calls if c.startswith("crop:")] == ["crop:12_commons.jpg", "crop:06_commons.jpg",
+                                                           "crop:07_commons.jpg"]
+    left = sorted(p.name for p in (run / pc.DETAIL_DIR).rglob("*.png"))
+    assert left == ["07_commons.png"]                                   # the refused crops are gone with their records
+    assert not list((run / pc.DETAIL_DIR).rglob("12_commons.png.lineage.json"))
+    assert pc._crop_looks(run) == 3
+
+
+def test_no_crop_goes_in_unseen(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "",
+                                       only=(pc.DETAIL_CROP,)) is None                 # no look given
+    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "stopped",
+                                       only=(pc.DETAIL_CROP,), look=lambda p, line: {"fits": True}) is None
+    unseen = scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "",
+                                         only=(pc.DETAIL_CROP,), look=lambda p, line: None)   # the budget is spent
+    assert unseen is None and not list((tmp_path / "run").rglob("*.png"))
+
+
+def test_the_crop_looks_stop_at_the_beats_and_the_runs_caps(tmp_path, monkeypatch):
+    pool, plan = _plan(tmp_path)
+    seen: list = []
+
+    def never(p, line):
+        seen.append(p)
+        return {"fits": False, "reason": "a margin", "cached": False}
+    run = tmp_path / "run"
+    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, run, "",
+                                       only=(pc.DETAIL_CROP,), look=never) is None
+    assert len(seen) == scene_planner.DETAIL_LOOKS and pc._crop_looks(run) == scene_planner.DETAIL_LOOKS
+    for _ in range(3):
+        scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, run, "", only=(pc.DETAIL_CROP,),
+                                    look=never)
+    assert pc._crop_looks(run) == pc.CROP_LOOKS_PER_RUN and len(seen) == pc.CROP_LOOKS_PER_RUN
+    assert not pc.crop_looks_left(run)
+
+
+def test_the_named_beat_takes_a_crop_located_on_the_made_mark_never_one_by_detail(tmp_path, monkeypatch):
+    """Before: beat 7 (abstract) took crops chosen by detail; after: its crop is located on "verses carved onto the
+    statue" and confirmed, or there is none (the illustration, the map, a hold or a stand-in follow)."""
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    run = tmp_path / "run"
+    _record(run, sentences=[_beats()[0]["text"], OTHERS[3], LINE, _beats()[3]["text"]])
+    asked: list = []
+    monkeypatch.setattr(pc, "locate_feature", lambda photo, subject, line="": asked.append(subject) or None)
+    out, report = scene_planner.fit_to_lines(_beats(), list(plan), pool, "Colossi of Memnon", work_dir=run)
+    assert asked and set(asked) == {"verses carved onto the statue recorded"}
+    assert not pc.is_detail_crop(out[2]) and not [c for c in calls if c.startswith("crop:")]
+
+
+# ------------------------------------------------------------------ C/D/E. the repair rounds
+def _round(beats, pictures, flagged, report):
+    tiers = {str(r["to"]): str(r["tier"]) for r in report.get("tiers") or []}
+    return pc.repair_round([b["text"] for b in beats], pictures, flagged, tiers)
+
+
+def test_a_passed_fallback_is_kept_on_its_tier_and_a_reworded_line_is_not(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run")
+    rounds = [_round(beats, out, set(), report)]
+    kept = pc.kept_fallbacks(rounds)
+    assert kept == {BEAT7: {"picture": out[2], "tier": pc.DETAIL_CROP}}
+    calls.clear()
+    again, report2 = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon",
+                                                work_dir=tmp_path / "run", kept=kept)
+    assert again[2] == out[2] and "crop:07_commons.jpg" not in calls and not calls.count("07_commons.jpg")
+    assert report2["kept_fallback"] == [{"beat": 3, "picture": out[2].name, "tier": pc.DETAIL_CROP}]
+    assert {"beat": 3, "tier": pc.DETAIL_CROP, "to": out[2].name, "cascade": True} in report2["tiers"]
+    assert pc.kept_fallbacks([_round(beats, out, {3}, report)]) == {}            # flagged: not kept
+    reworded = [dict(b, text="Visitors carved verses onto the statue.") if i == 2 else b for i, b in enumerate(beats)]
+    fresh, _ = scene_planner.fit_to_lines(reworded, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run",
+                                          kept=kept)
+    assert fresh[2] != out[2] or not pc.is_detail_crop(fresh[2])
+
+
+def test_a_line_flagged_twice_on_one_rung_moves_down_the_cascade(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run")
+    one = _round(beats, out, {3}, report)
+    assert pc.demotions([one]) == {}
+    two = _round(beats, out, {3}, report)
+    demoted = pc.demotions([one, two])
+    assert demoted == {BEAT7: {pc.DETAIL_CROP}}
+    calls.clear()
+    third, report3 = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon",
+                                                work_dir=tmp_path / "run", demoted=demoted)
+    assert not pc.is_detail_crop(third[2]) and not [c for c in calls if c.startswith("crop:")]
+    assert all(r["tier"] != pc.DETAIL_CROP for r in report3["tiers"])
+    exact = [{**r, "tier": pc.EXACT} for r in two]
+    assert pc.demotions([exact, exact]) == {}                               # the exact rung is the withdrawals' job
+
+
+def test_an_unchanged_beat_flagged_after_it_passed_is_recorded_and_the_finding_stands():
+    pics = [Path("01.jpg"), Path("02_commons.png"), Path("01_commons.jpg")]
+    lines = ["a", "the ruptured lower half", "Strabo heard the statue"]
+    r1 = pc.repair_round(lines, pics, {7})
+    r2 = pc.repair_round(lines, pics, {2, 3})
+    assert pc.flagged_unchanged([r1, r2]) == [{"beat": 2, "picture": "02_commons.png", "line": lines[1]},
+                                              {"beat": 3, "picture": "01_commons.jpg", "line": lines[2]}]
+    assert pc.kept_fallbacks([r2]) == {}                                     # flagged: never pinned past the finding
+    assert pc.flagged_unchanged([r1]) == []
+
+
+def test_main_keeps_the_rounds_and_reports_a_flip_without_weakening_the_gate():
+    import inspect
+
+    import main
+    source = inspect.getsource(main.PipelineCoordinator)
+    assert "picture_coverage.repair_round(" in source and "kept=picture_coverage.kept_fallbacks(" in source
+    assert "demoted=picture_coverage.demotions(" in source and '["flagged_unchanged"]' in source
+    assert "fit_mismatches" not in source                                    # a key fit_to_lines never wrote
+
+
+# ------------------------------------------------------------------ the replay: Colossi beat 7, three rounds
+def test_replay_of_the_colossi_beat_7_rounds_converges(tmp_path, monkeypatch):
+    """Recorded: r1 chart crop (flagged), r2 crop of 07 (passed; beats 4 and 5 flagged), r3 crop of 06 (flagged,
+    blocked). Replayed with the same looks: the chart and the ground never enter a plan, the crop of 07 is planned in
+    round 1 and kept, unchanged, in rounds 2 and 3; the video check (faked from the recorded verdicts) never flags
+    beat 7, and the dirt crop is never drawn."""
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    run = tmp_path / "run"
+
+    def video_check(pictures, recorded_extra):
+        flagged = set(recorded_extra)
+        if not RECORDED.get(("crop:" if pc.is_detail_crop(pictures[2]) else "") + _source(pictures[2]), True):
+            flagged.add(3)
+        return flagged
+    rounds: list = []
+    shown = []
+    for extra in (set(), {2}, set()):      # round 2's recorded findings on other beats (4 and 5, here beat 2)
+        out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run,
+                                                 kept=pc.kept_fallbacks(rounds), demoted=pc.demotions(rounds))
+        shown.append(out[2])
+        rounds.append(_round(beats, out, video_check(out, extra), report))
+    assert shown[0] == shown[1] == shown[2] and _source(shown[0]) == "07_commons.jpg"
+    assert [r[2]["flagged"] for r in rounds] == [False, False, False]
+    assert calls.count("crop:06_commons.jpg") == 1 and calls.count("crop:12_commons.jpg") == 1   # round 1 only
+    assert sorted(p.name for p in (run / pc.DETAIL_DIR).rglob("*.png")) == ["07_commons.png"]

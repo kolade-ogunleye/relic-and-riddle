@@ -167,8 +167,11 @@ requeue the topics Queue shows as "its last run is over": rc88 does not know a r
   `python -m src.retention --caches` lists what nothing uses any more.
 - A run made earlier and resumed or rendered again shows its photos unblurred, except in an AI motion clip already
   paid for, which is used again as it is.
+  A paid AI illustration drawn from a blurred photo is bought again when such a run is resumed: up to about $1.12
+  for one run (eight calls). Finish or close paid runs in progress before the install.
 - Before a rollback to rc90 or rc89 keep `tools/yunet.onnx` on the host: their release check and blur need it. They
   blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
+  `FACE_PRIVACY_ENABLED=false` in `.env` avoids both; rc91 ignores it, so it can be set before the install.
 
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API

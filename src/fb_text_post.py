@@ -11,14 +11,14 @@ no share, follow or comment asks on Facebook).
                that is also a carousel day is not used, and a day already holding another non-Reel Facebook feed post
                (a text post or a photo card) is not booked: one a day
   selection    the run whose Reel posts the day before the slot gives the facts: F1 a spare verified, undisputed fact
-               (one its Reel, Stories and carousel did not state) and, when there is one, a second for context; F2 a
+               (one its Reel and carousel did not state) and, when there is one, a second for context; F2 a
                hedged, disputed or revision fact with one or two spare undisputed facts as the evidence. Never a fact
                the content ledger has on Facebook (content_ledger.unused_facts and its gate). Sheet order decides:
                deterministic, topic-agnostic
   copy         written by the script engine's writer from those facts only (_write), then held to the format's
                length and structure, the bait check (Facebook), the truth rules (every number whole from a chosen
                fact with its hedge, a disputed fact never stated without its hedge, a contested question never called
-               settled), originality (no sentence of the run's Reel, Stories or carousel copy word for word, no
+               settled), originality (no sentence of the run's Reel or carousel copy word for word, no
                caption another post on the page carried) and the two fact checks other copy passes
                (trace_check.check and evidence_check). A draft that fails twice is not offered: said once
   review       a Needs-you card with the post word for word, its facts and sources, format and slot; ✅ Approve &
@@ -271,14 +271,11 @@ ON_SCREEN_KEYS = ("stat_cards", "photo_labels", "scale_fact", "timeline", "poll"
 
 
 def run_texts(payload: dict[str, Any]) -> list[str]:
-    """What the run's Reel, Stories and carousel say: the narration, the captions, the first comment, the slides and
+    """What the run's Reel and carousel say: the narration, the captions, the first comment, the slides and
     what its graphics draw on screen (stat cards, photo labels, the scale fact, the timeline, the poll...)."""
     out = [str(payload.get(k) or "") for k in ("narration_script", "caption", "carousel_caption", "first_comment",
                                                "title")]
     out += [" ".join(_strings(payload.get(k))) for k in ON_SCREEN_KEYS if payload.get(k)]
-    for s in payload.get("story_slides") or []:
-        if isinstance(s, dict):
-            out.append(" ".join(str(s.get(k) or "") for k in ("kicker", "line1", "line2", "body")))
     for c in payload.get("carousel_slides") or []:
         if isinstance(c, dict):
             out.append(f"{c.get('heading') or ''}. {c.get('body') or ''}")
@@ -286,7 +283,7 @@ def run_texts(payload: dict[str, Any]) -> list[str]:
 
 
 def run_used(run: dict[str, Any], sheet: dict[str, Any]) -> set[str]:
-    """The fact ids the run's Reel, Stories and carousel state: from its final fact audit or sentence trace
+    """The fact ids the run's Reel and carousel state: from its final fact audit or sentence trace
     (content_ledger.run_facts), else, for a run without them, by word overlap with what it says (a fact two thirds of
     whose content words the run's copy says is counted as used: an over-count, so a spare fact is never one it used)."""
     from .content_ledger import run_facts

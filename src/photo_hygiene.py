@@ -1,9 +1,9 @@
 """Deterministic photo hygiene: caption strips printed along a photograph's edge.
 
 Satellite and archive photographs often carry a provider caption bar ("Copernicus Sentinel data [2023],
-processed by Sentinel Hub/Pierre Markuse", Richat stories, 2026-11-01). The vision screen in beat_images finds
+processed by Sentinel Hub/Pierre Markuse", 2026-11-01). The vision screen in beat_images finds
 these when it runs; when it is off, unavailable, or a photo is kept because a pool is short, the strip went out
-on Stories and covers. This check needs no model: a band along the top or bottom edge whose rows share one flat
+on slides and covers. This check needs no model: a band along the top or bottom edge whose rows share one flat
 background colour, that carries glyph-like marks, and that ends at a clear colour boundary is a caption strip and
 is cropped away. Sky, sea, walls and letterboxing without marks are left alone.
 """

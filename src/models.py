@@ -17,13 +17,6 @@ class ThumbnailCopy(BaseModel):
     tagline: str   # badge below the title
 
 
-class StorySlide(BaseModel):
-    kicker: str
-    line1: str
-    line2: str
-    body: str
-
-
 class Poll(BaseModel):
     question: str
     options: List[str]
@@ -247,7 +240,6 @@ class ScriptCore(BaseModel):
     first_comment: str
     hashtags: List[str]
     thumbnail: ThumbnailCopy
-    story_slides: List[StorySlide]
     poll: Poll
     carousel_slides: List[CarouselSlide]
     sources: List[Source]

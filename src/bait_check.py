@@ -20,7 +20,7 @@ and is always allowed: "What would you have built?" stays; "Tell us in the comme
 
 The pipeline's credit lines (credits.is_attribution_line) and hashtag-only lines are not read: a photo's title or
 an agency's capitals in a credit is not ours to reword. Display lines drawn in capitals by design (cover lines,
-slide headings, Story kickers and title lines) are read with `shouting=False`.
+slide headings) are read with `shouting=False`.
 
 Topic-agnostic: phrasing patterns only, no topic words.
 """

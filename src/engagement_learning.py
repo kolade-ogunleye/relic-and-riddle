@@ -42,7 +42,7 @@ QUESTION_STEERS = {
     "open": "Make the caption's question an open one the viewer can answer from their own experience.",
 }
 SHARED = 0.03      # shares + saves per account reached that count as a full reward
-# The Reel's own rows only: carousel and Story rows carry the run's fields but are other posts (PR review,
+# The Reel's own rows only: carousel (and past Story) rows carry the run's fields but are other posts (PR review,
 # 2026-11-02).
 VIDEO_PLATFORMS = ("instagram", "facebook", "youtube")
 COMMENTED = 0.01   # comments per account reached that count as a full reward

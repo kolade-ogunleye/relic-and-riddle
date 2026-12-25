@@ -396,7 +396,7 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
                        facebook=True, graphics=graphics, strict_match=True)
         except Exception as e:  # noqa: BLE001 - as before QF-81: any failure leaves Facebook the Instagram slides
             # The frames it saved before it stopped (a typography.LayoutError, QF-23, refuses mid-deck) are removed,
-            # so a partial Facebook copy is never installed, audited or credited (main.hold_layout_error's rule).
+            # so a partial Facebook copy is never installed, audited or credited.
             shutil.rmtree(stage / "carousel_fb", ignore_errors=True)
             why = "its text cannot be set whole" if isinstance(e, LayoutError) else "it could not be drawn"
             log.warning("Facebook carousel slides not made (%s); Facebook gets the Instagram slides.", e)

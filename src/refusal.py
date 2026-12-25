@@ -4,8 +4,8 @@ src/refusal.py
 The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface
 as designed, without cutting checked copy, dropping a letter or going under a floor or a gate, raises LayoutError
 (or a subclass naming the particular refusal: typography.TextFitError, font_engine.GlyphRefused,
-design_cards.CardRefused, multi_format.StoryCreditFitError), and every caller records it for that surface alone
-(the stills' hold, main.hold_layout_error; the graphics' make_all; the cards' card_composition; the deep dive's cover
+design_cards.CardRefused), and every caller records it for that surface alone
+(the carousel's hold, carousel_lazy.draw; the graphics' make_all; the cards' card_composition; the deep dive's cover
 job, per surface), never letting one surface's refusal abort its siblings (the round-7 Tunguska job lost its Reel
 cover and grid to the YouTube thumbnail's TextFitError). Its own module so the font engine, which the typography
 module imports, can subclass it too.
@@ -41,8 +41,8 @@ log = logging.getLogger(__name__)
 class LayoutError(ValueError):
     """A card, slide, cover or graphic that cannot be drawn as designed without cutting checked copy (or, in the
     parked freeze work, without dropping a required credit): the surface is refused and held, never delivered
-    shortened (QF-23; freeze panel round 2, F1 and F8). The one refusal type: the stills' hold
-    (main.hold_layout_error), the graphics' (graphics.make_all) and the review card's "Held" list all catch this
+    shortened (QF-23; freeze panel round 2, F1 and F8). The one refusal type: the carousel's hold
+    (carousel_lazy.draw), the graphics' (graphics.make_all) and the review card's "Held" list all catch this
     class, and every more particular refusal subclasses it (TextFitError; the park's BodyFitError; round 8:
     GlyphRefused and CardRefused). `reason`, `code`, `rule` and `surface` are what a caller records."""
 
@@ -89,7 +89,7 @@ class Declined(LayoutError):
 
 class OwnRecordFailed(LayoutError):
     """A surface whose own record fails its own gate after its re-lay (cycle 3, SYS-S1-4: a carousel heading recorded
-    at 1.00 and delivered; a Story "title_1 overlaps title_2" recorded and delivered; timeline gap labels planned at
+    at 1.00 and delivered; a "title_1 overlaps title_2" recorded and delivered; timeline gap labels planned at
     4.09 under 4.5; callout labels whose worst open frame records 3.62): refused, never delivered."""
 
 

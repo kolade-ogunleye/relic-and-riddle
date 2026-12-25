@@ -52,21 +52,10 @@ COPY_BUTTON_LIMIT = 256  # Telegram's copy_text button holds at most this many c
 EDIT_ROOM = 3900         # characters of an Edit card: within Telegram's 4,096-character message limit
 
 
-def story_prompt(stories: str, run_key: str) -> str:
-    """The Story text of Edit text on a card of its own, when the first card cannot hold it (`stories`:
-    story_edit.template). A reply to it is read as a reply to the first: it carries the same [edit run] line."""
-    return ("📱 <b>Edit the Story text</b>\n\n"
-            "Copy the block, change the lines you want and reply to this message. The changed Story is drawn again on "
-            "its own photo; the video, voice, music and cover stay as they are.\n\n"
-            f"<pre><code class=\"language-text\">[edit run {html.escape(run_key)}]\n{html.escape(stories)}"
-            "</code></pre>")
-
-
-def edit_prompt(payload: Dict[str, Any], run_key: str, stories: str = ""):
+def edit_prompt(payload: Dict[str, Any], run_key: str):
     """✏️ Edit text: the current copy as a ready-to-edit template in a code block (Telegram offers Copy
     on it), plus one-tap copy buttons for the short fields. Credit lines are left out: an edited
-    caption keeps them automatically. Unchanged fields sent back are ignored. `stories`: the drawn Stories' text
-    (story_edit.template), in the block when the message holds it whole; else named as the next card (story_prompt)."""
+    caption keeps them automatically. Unchanged fields sent back are ignored."""
     from .credits import is_attribution_line, is_hashtag_line
     def own(text):  # the wording only: hashtags and credits are kept for the operator
         kept = [ln for ln in (text or "").splitlines() if not is_attribution_line(ln) and not is_hashtag_line(ln)]
@@ -85,14 +74,9 @@ def edit_prompt(payload: Dict[str, Any], run_key: str, stories: str = ""):
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
-             + ("• A changed Story line draws that Story again on its own photo.\n" if stories else "")
-             + "• Narration and the words in the video are part of it: use Regenerate for those.")
+             "• Narration and the words in the video are part of it: use Regenerate for those.")
     trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
     template = marker + template
-    if stories and len(intro) + len(template) + len(stories) + len(trailer) + 2 <= EDIT_ROOM:
-        template += "\n\n" + stories
-    elif stories:
-        trailer = "\n\n📱 The Story text is on the next card." + trailer
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > EDIT_ROOM:
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
@@ -592,7 +576,7 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
     doc = documentary_photos(topic_dir.name, images)
     if doc:   # a documentary candidate: what its 16:9 documentary needs at its target length
         lines.append(doc[0].upper() + doc[1:] + ", what its 16:9 documentary needs at its target length.")
-    lines.append("Stories and the carousel use Topic and Kept photos only.")
+    lines.append("The carousel uses Topic and Kept photos only.")
     lines.append("Unchecked photos are looked at before a run. Use Keep to include a Weak photo.")
 
     def _int(v):
@@ -736,8 +720,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                # rc84 item 5: the panels' own taps, now in the log too (review panel, notifications, progress)
                "rva": "Approve & post", "rvr": "Reject", "rvg": "Regenerate", "rvk": "Keep it", "rvs": "Reason",
                "rvn": "Redo without a note", "rvd": "Note done", "rvu": "Undo note", "rve": "Edit text",
-               "rvf": "Full caption", "rvy": "Story text",
-               "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
+               "rvf": "Full caption", "rvc": "Cancel typing", "rvua": "Undo decision", "rvb": "Why it's blocked",
                "rvt": "Review tab", "rvp": "Review page", "rvi": "Review picture", "rvx": "Carousel preview",
                "rvshow": "Show review", "np": "Notifications page", "nall": "Dismiss all info",
                "nundo": "Undo dismiss all", "pstop": "Cancel run?", "pkeep": "Keep making", "pstopok": "Cancel run",
@@ -1506,7 +1489,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         from .posting_view import carousel_outlook, carousel_slot_words, spacing_wait, spacing_words
         outlook = carousel_outlook(db)   # QF-73: the one plan Posting and the daemon's alerts use
         plan = outlook["plan"]
-        names = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
+        names = {"reel": "Reel", "carousel": "Carousel"}
         lines.append("• Upcoming posts:")
         for p in upcoming[:6]:
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
@@ -1781,17 +1764,17 @@ def _audience_line(db: PipelineDatabase, run_id: str) -> str:
 
 # ------------------------------------------------------------------ analytics dashboard
 # The audience as a dashboard (operator, 2026-10-28): an overview across every platform (/analytics), one
-# screen per platform (/analytics ig|fb|yt|ytlong|stories), one per video (/analytics run 14, /analytics 3),
+# screen per platform (/analytics ig|fb|yt|ytlong|carousels), one per video (/analytics run 14, /analytics 3),
 # and a picker (/analytics videos). The numbers come from audience.dashboard(); nothing here calls an API.
 ANALYTICS_PAGE = 5      # videos on one platform page
 PICKER_PAGE = 10        # videos on one page of the picker
 ANALYTICS_BUDGET = 3900  # HTML characters a screen may use: one message, under Telegram's 4096
 ANALYTICS_WORDS = {"ig": "ig", "instagram": "ig", "insta": "ig", "reels": "ig", "fb": "fb", "facebook": "fb",
                    "yt": "yt", "youtube": "yt", "shorts": "yt", "short": "yt", "ytlong": "ytlong", "long": "ytlong",
-                   "documentary": "ytlong", "doc": "ytlong", "stories": "stories", "story": "stories",
-                   "carousel": "stories", "carousels": "stories"}
+                   "documentary": "ytlong", "doc": "ytlong", "carousel": "carousels", "carousels": "carousels",
+                   "stories": "carousels"}   # "stories": the screen's name until 2026-12-24, on older buttons too
 ANALYTICS_USAGE = ("<code>/analytics</code>   <code>/analytics ig</code>   <code>/analytics fb</code>   "
-                   "<code>/analytics yt</code>   <code>/analytics ytlong</code>   <code>/analytics stories</code>   "
+                   "<code>/analytics yt</code>   <code>/analytics ytlong</code>   <code>/analytics carousels</code>   "
                    "<code>/analytics videos</code>   <code>/analytics 3</code>   <code>/analytics run 14</code>   "
                    "<code>/analytics chart</code>")
 SOURCE_NAMES = {"instagram-graph": "Instagram Graph", "facebook-graph": "Facebook Graph", "upload-post": "Upload-Post",
@@ -1844,7 +1827,7 @@ def _measured_text(m: Dict[str, Any], duration_s: Optional[float] = None, full: 
 def _extra_name(platform_label: str) -> str:
     from .audience import PLATFORM_NAMES
     base, _, kind = platform_label.partition("_")
-    kind = re.sub(r"^story(\d+)$", r"story \1", kind)
+    kind = re.sub(r"^story(\d+)$", r"story \1", kind)   # a past Story post's row
     return f"{PLATFORM_NAMES.get(base, base)} {kind}".strip()
 
 
@@ -1938,7 +1921,7 @@ def _analytics_buttons() -> List[List[Dict[str, str]]]:
     from .telegram_ui import button
     return [[button("📸 Instagram", "caplat:ig"), button("📘 Facebook", "caplat:fb")],
             [button("▶️ YouTube Shorts", "caplat:yt"), button("🎬 YouTube long", "caplat:ytlong")],
-            [button("🗂 Stories & carousels", "caplat:stories"), button("🎞 Pick a video", "capick:0")],
+            [button("🗂 Carousels", "caplat:carousels"), button("🎞 Pick a video", "capick:0")],
             # The 7-day views of the last six Reels as one picture (audience_chart, 2026-10-29).
             [button("📊 Chart", "cachart:")]]
 
@@ -1979,8 +1962,7 @@ def analytics_overview(db: PipelineDatabase, now: Optional[datetime] = None, not
     head = title("canalytics", summary=note or None)
     if not videos:
         return _fit([head, "Nothing measured yet. Each published post is measured 1, 3, 7 and 28 days after posting "
-                           "(Instagram, Facebook and YouTube: Reels, Shorts, the long video and carousels), and each "
-                           f"Story {audience.STORY_SNAPSHOT_HOURS} hours after posting, before it expires.",
+                           "(Instagram, Facebook and YouTube: Reels, Shorts, the long video and carousels).",
                      _sources_line(db)]), buttons
 
     def window(days):
@@ -2027,8 +2009,8 @@ def analytics_overview(db: PipelineDatabase, now: Optional[datetime] = None, not
                         + (f" · {unmeasured} without figures" if unmeasured else ""))
     extras = [m for v in month for snaps in v["extras"].values() if (found := audience.latest(snaps)) for m in [found[1]]]
     tried = sum(len(v["extras"]) for v in month)
-    _, story_name, story_icon = audience.EXTRAS
-    rows.append(f"{story_icon} <b>{html.escape(story_name)}</b>: " + (
+    _, extra_name, extra_icon = audience.EXTRAS
+    rows.append(f"{extra_icon} <b>{html.escape(extra_name)}</b>: " + (
         f"{len(extras)} of {tried} measured, {_totals_line(extras)}" if extras else
         f"none of {tried} measurable" if tried else "no data yet"))
     legend = (f"<i>▲ ▼ ≈ the newest video against the platform's own median at the same snapshot; "
@@ -2075,14 +2057,14 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
     now = now or datetime.now(timezone.utc)
     names = _channel_names()
     name, icon = names.get(channel, (channel, "📊"))
-    stories = channel == audience.EXTRAS[0]
-    videos = [v for v in audience.dashboard(db) if (v["extras"] if stories else v["channels"].get(channel))]
+    extras = channel == audience.EXTRAS[0]
+    videos = [v for v in audience.dashboard(db) if (v["extras"] if extras else v["channels"].get(channel))]
     pages = max(1, -(-len(videos) // ANALYTICS_PAGE))
     page = min(max(0, page), pages - 1)
     shown = videos[page * ANALYTICS_PAGE:(page + 1) * ANALYTICS_PAGE]
-    trend = None if stories else audience.trend(videos, channel)
+    trend = None if extras else audience.trend(videos, channel)
     def has_figures(v: dict[str, Any]) -> bool:
-        groups = v["extras"].values() if stories else [v["channels"][channel]]
+        groups = v["extras"].values() if extras else [v["channels"][channel]]
         return any(audience.latest(s) for s in groups)
     measured = sum(1 for v in videos if has_figures(v))
     # QF-223: a post checked without figures is not a measured one
@@ -2090,13 +2072,13 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
                else f"{len(videos)} checked · {measured} measured")
     summary = (f"{counted}, newest first" +
                (f"; page {page + 1} of {pages}" if pages > 1 else "") +
-               ("" if stories else f"\nTrend of the newest: {trend or '—'}" +
+               ("" if extras else f"\nTrend of the newest: {trend or '—'}" +
                 ("" if trend else f" (from {audience.MIN_FOR_TREND} videos at one snapshot)")))
     head = title(icon, name, summary if videos else "No data yet: nothing on this platform has been measured.")
     blocks = [head]
     for n, v in enumerate(shown, page * ANALYTICS_PAGE + 1):
         lines = [f"<b>{n}. {html.escape(label(v['title'], 60))}</b>"]
-        if stories:
+        if extras:
             lines.append(html.escape(_upper(_posted(v, now))))
             for kind, snaps in sorted(v["extras"].items()):
                 snap, m = audience.latest(snaps) or audience.latest(snaps, measured=False)
@@ -2122,7 +2104,7 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
 
 
 def analytics_video(db: PipelineDatabase, ref: str, now: Optional[datetime] = None):
-    """One video on every platform side by side, snapshot by snapshot, then its Stories and carousels."""
+    """One video on every platform side by side, snapshot by snapshot, then its carousels."""
     from . import audience
     from .telegram_ui import title, with_nav
     now = now or datetime.now(timezone.utc)
@@ -2159,11 +2141,11 @@ def analytics_video(db: PipelineDatabase, ref: str, now: Optional[datetime] = No
     else:
         blocks.append("No Reel, Short or long video measured for this post yet.")
     if v["extras"]:
-        story_lines = []
+        extra_lines = []
         for label, snaps in sorted(v["extras"].items()):
             snap, m = audience.latest(snaps) or audience.latest(snaps, measured=False)
-            story_lines.append(f"{html.escape(_extra_name(label))} ({snap}): {html.escape(_measured_text(m))}")
-        blocks.append(f"<b>{audience.EXTRAS[1].replace('&', '&amp;')}</b>\n" + "\n".join(story_lines))
+            extra_lines.append(f"{html.escape(_extra_name(label))} ({snap}): {html.escape(_measured_text(m))}")
+        blocks.append(f"<b>{html.escape(audience.EXTRAS[1])}</b>\n" + "\n".join(extra_lines))
     groups = [(n, v["channels"][k]) for k, n, _ in present] + [(_extra_name(k), s) for k, s in sorted(v["extras"].items())]
     blocks.append("<b>Every snapshot</b>\n" + _details(v, groups, limit=1500))
     jump = [{"text": f"{i} {n}"[:28], "callback_data": f"caplat:{k}"} for k, n, i in present]
@@ -2196,7 +2178,7 @@ def analytics_picker(db: PipelineDatabase, page: int = 0, now: Optional[datetime
 
 
 def analytics_screen(db: PipelineDatabase, args: str = "", now: Optional[datetime] = None):
-    """Typed /analytics and its subcommands: ig|fb|yt|ytlong|stories [page], videos [page], N (the picker's
+    """Typed /analytics and its subcommands: ig|fb|yt|ytlong|carousels [page], videos [page], N (the picker's
     number), run <run key or id>."""
     from . import audience
     raw = (args or "").replace(":", " ").split()
@@ -2401,14 +2383,15 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 SHEET_SHOWN_KEY = "photo_sheet_shown"   # the topic folder whose review sheet the navigator showed last
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
+# ("story": the Story pictures posted until 2026-12-24, src/story_retired.py, in an episode's history only)
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
              "fb_photo": "Facebook photo card",
              "tiktok": "TikTok"}
 
 
 def _channel_kind(channel: str) -> str:
-    """Which booking a publication receipt belongs to: "upload-post:story" is the Stories, ":carousel" the
-    carousel, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
+    """Which booking a publication receipt belongs to: ":carousel" the carousel, "upload-post:story" a past
+    Stories post, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
     for kind in ("story", "carousel", "fb_text", "fb_photo", "tiktok"):
         if str(channel).endswith(":" + kind):
             return kind
@@ -2416,10 +2399,10 @@ def _channel_kind(channel: str) -> str:
 
 
 def _post_links(db: PipelineDatabase, run_id: str, kind: Optional[str] = None) -> str:
-    """The links from a run's publication receipts, one per platform; with `kind`, only that post's own (the
-    Stories line showed the Reel's YouTube link: operator, 2026-10-25)."""
+    """The links from a run's publication receipts, one per platform; with `kind`, only that post's own (another
+    post's line showed the Reel's YouTube link: operator, 2026-10-25)."""
     urls: Dict[str, str] = {}
-    unlinked: List[str] = []  # posted, but the platform gave no link (Facebook gives none for a Page's Stories)
+    unlinked: List[str] = []  # posted, but the platform gave no link
     for pub in db.list_publications(run_id):
         if kind and _channel_kind(pub.get("channel", "")) != kind:
             continue
@@ -2452,7 +2435,7 @@ def _when(iso: Optional[str], ahead: bool = True) -> str:
 
 def _episode_bookings(db: PipelineDatabase) -> List[Tuple[str, List[Dict[str, Any]]]]:
     """Every run with bookings, those with something still to post first (soonest first), then the rest
-    (newest first); each run's bookings in posting order: Reel, Stories, carousel."""
+    (newest first); each run's bookings in posting order: Reel, (past) Stories, carousel."""
     every = db.list_scheduled_posts(("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired",
                                      "blocked", "posting"))
     runs: Dict[str, List[Dict[str, Any]]] = {}
@@ -2576,7 +2559,7 @@ def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | No
     try:
         fingerprint = review_fingerprint(db, run_id)
     except (OSError, ValueError):
-        # A run without its full review set (no cover or Stories): bound to its master's bytes
+        # A run without its full review set (no cover): bound to its master's bytes
         try:
             fingerprint = "master:" + _sha256(Path((db.get_run(run_id) or {}).get("master_video_path") or ""))
         except OSError:
@@ -3002,7 +2985,7 @@ def still_to_post(booked: List[Dict[str, Any]]) -> str:
     """'still to post: 1 Reel, 2 carousels, from 3 episodes': what waits, by kind, at any time."""
     if not booked:
         return "nothing waiting to post"
-    names = {"reel": ("Reel", "Reels"), "story": ("Stories post", "Stories posts"), "carousel": ("carousel", "carousels")}
+    names = {"reel": ("Reel", "Reels"), "carousel": ("carousel", "carousels")}
     counts: Dict[str, int] = {}
     for p in booked:
         counts[p["kind"]] = counts.get(p["kind"], 0) + 1
@@ -4506,34 +4489,24 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 key += f"@{approval['revision']}"
             setting = f"{EDIT_OPEN_KEY}:{user}" if user else EDIT_OPEN_KEY
             db.set_setting(setting, json.dumps({"run": key, "at": clock.time()}))
-            from . import story_edit
-            stories = story_edit.template(db.get_run(run_id))
-            prompt = edit_prompt(payload, key, stories)
-            text, buttons = prompt if isinstance(prompt, tuple) else (prompt, None)
-            if not stories or html.escape(stories) in text or send_message is None:
-                return prompt
-            send_message(text, buttons)   # sent here, so the Story card comes after it
-            send_message(story_prompt(stories, key), None)
-            return ""
+            return edit_prompt(payload, key)
         if command == "edittext":
-            from . import story_edit
+            from . import story_retired
             key, _, text = args.partition(" ")
+            if story_retired.EDIT_LINE.search(text):   # sent back from an earlier release's card: never a caption's words
+                return story_retired.EDIT_REFUSED
             fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
                       "caption": "caption"}
             # Several fields in one reply ("title: X; first comment: Y", or one per line): a reply that did
             # this set the title to the whole text (dev, 2026-10-23).
             # After a label's colon, only spaces on the same line: "title:" left blank above "first comment: …"
             # made the title the whole next line (blank fields are ignored instead).
-            parts = re.split(rf"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption|{story_edit.LABEL})"
-                             r"[ \t]*:[ \t]*", text.strip(), flags=re.IGNORECASE)
-            changes = {fields.get(label.lower()) or story_edit.field_key(label): value.strip().rstrip(";").strip()
+            parts = re.split(r"(?:^|\n|;\s*)[ \t]*(title|first comment|carousel caption|caption)[ \t]*:[ \t]*",
+                             text.strip(), flags=re.IGNORECASE)
+            changes = {fields[label.lower()]: value.strip().rstrip(";").strip()
                        for label, value in zip(parts[1::2], parts[2::2]) if value.strip()}
             if not changes and text.strip():
                 changes = {"caption": text.strip()}  # no label: the whole reply is the caption, as before
-            if odd := story_edit.misread(changes, labelled=len(parts) > 1):   # never taken as a caption
-                return (f"Nothing was changed: “{html.escape(odd)}” is not a Story line I know. Use the labels as the "
-                        "Edit text card has them, like <code>story 1 line 1:</code>. For a caption with those words, "
-                        "start it with <code>caption:</code>.")
             action = (run_actions or {}).get("edit")
             if action is None:
                 return "Editing works while the bot or daemon is running."
@@ -4640,9 +4613,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if send_photo(Path(info["path"]), html.escape(info["caption"]), with_nav([], "canalytics:")):
                 return ""
             return audience_chart_text(db, note="The chart could not be sent; its figures are below.")
-        if command == "caplat":  # caplat:<ig|fb|yt|ytlong|stories>[:<page from 0>]
+        if command == "caplat":  # caplat:<ig|fb|yt|ytlong|carousels>[:<page from 0>]
             channel, _, page = args.partition(":")
-            return analytics_platform(db, channel if channel in ANALYTICS_WORDS.values() else "ig",
+            return analytics_platform(db, ANALYTICS_WORDS.get(channel, "ig"),
                                       int(page) if page.isdigit() else 0)
         if command == "cavideo":
             return analytics_video(db, args)
@@ -5069,7 +5042,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # 5 minutes; its words say what posts, where and when (QF-162)
             buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}:{token}"}]]
             later = posting_plan(db, run_id)["plan"] == "slots"
-            if later:  # on demand (operator, 2026-10-24): the Reel at once, Stories and carousel after it
+            if later:  # on demand (operator, 2026-10-24): the Reel at once, its carousel after it
                 buttons.append([{"text": "⚡ Post now instead",
                                  "callback_data": f"postnow:{db.run_key(run_id)}:{token}"}])
             instead = (f"\n\n⚡ Post now instead: {html.escape(consent_words(db, run_id, now=True) or '')}"
@@ -5202,7 +5175,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .posting_view import confirm_new_version
             text, buttons = confirm_new_version(db, db.resolve_run(args.strip()))
             return text, buttons + [[HOME]]
-        if command == "cancelask":  # cancelling a Reel takes its Stories and carousel with it: it asks first
+        if command == "cancelask":  # cancelling a Reel takes its carousel with it: it asks first
             from .posting_view import confirm_cancel
             try:
                 text, buttons = confirm_cancel(db, int(args.strip()))
@@ -5216,7 +5189,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not run_id:
                 text, buttons = posting_panel(db)
                 return f"🗓 There is no episode {html.escape(number or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
-            posts = db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"), run_id=run_id)
+            posts = [p for p in db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"),
+                                                        run_id=run_id) if p["kind"] != "story"]   # past ones: no retry
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))

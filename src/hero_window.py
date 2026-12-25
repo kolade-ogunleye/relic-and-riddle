@@ -3,8 +3,8 @@ panel seam or a printed banner row.
 
 A source photograph may be several pictures in one file (a multi-panel composite: a row or column where the
 picture steps abruptly across nearly the whole frame) or carry a provider's banner printed along an edge ("Copernicus
-Sentinel data [2023], processed by Sentinel Hub/Pierre Markuse", Richat Story frame 1, y 0-40). Either one inside a
-slide, Story frame, card or cover reads as a rendering fault. The rule is topic-agnostic and sits where every hero
+Sentinel data [2023], processed by Sentinel Hub/Pierre Markuse", a Richat photograph, y 0-40). Either one inside a
+slide, card or cover reads as a rendering fault. The rule is topic-agnostic and sits where every hero
 crop starts: photo_hygiene.without_caption_strip (typography.cover_crop, photo_grade.cover, the cards' toned
 grounds, then-and-now, callouts and the covers' clean_hero all crop from its result), so every window cut from
 the picture lies inside its CLEAN REGION.

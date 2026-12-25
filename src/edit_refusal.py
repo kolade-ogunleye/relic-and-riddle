@@ -98,15 +98,12 @@ def line(claim: dict[str, str]) -> str:
     return f"“{clip(claim['claim'], CLAIM_ROOM)}”{where}{why}"
 
 
-def headline(names: str, count: int, drawn: bool = False) -> str:
-    """The reply's first line, whole in itself (the review panel shows only it, and lists the claims on Posts).
-    `drawn`: refused by the Story's drawing rules (src/story_edit.py), before any fact check."""
-    if drawn:
-        return f"❌ Not changed: the new {names} cannot go on the Story ({count} reason{'s' if count != 1 else ''})."
+def headline(names: str, count: int) -> str:
+    """The reply's first line, whole in itself (the review panel shows only it, and lists the claims on Posts)."""
     return f"❌ Not changed: the new {names} failed the fact check ({count} claim{'s' if count != 1 else ''} refused)."
 
 
-def reply(names: str, found: list[dict[str, str]], room: int = REPLY_ROOM, drawn: bool = False) -> str:
+def reply(names: str, found: list[dict[str, str]], room: int = REPLY_ROOM) -> str:
     """The refusal as the chat says it (HTML): its first line, then each refused claim whole and short; past `room`
     the rest are counted, never cut mid-claim, and said to be kept with the run."""
     lines: list[str] = []
@@ -120,17 +117,16 @@ def reply(names: str, found: list[dict[str, str]], room: int = REPLY_ROOM, drawn
             break
         lines.append(said)
         used += len(said) + 1
-    return "\n".join([headline(names, len(found), drawn)] + lines)
+    return "\n".join([headline(names, len(found))] + lines)
 
 
-def save(run_dir: Path, revision: Any, fields: list[str], found: list[dict[str, str]], summary: str,
-         drawn: bool = False) -> None:
+def save(run_dir: Path, revision: Any, fields: list[str], found: list[dict[str, str]], summary: str) -> None:
     """Kept beside the run, for the review revision it was made on (a later edit's revision does not show it)."""
     from .atomic_files import write_json
     try:
         write_json(Path(run_dir) / EDIT_REFUSED_FILE,
                    {"revision": revision, "fields": list(fields), "at": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "claims": found, "summary": str(summary), **({"drawn": True} if drawn else {})})
+                    "claims": found, "summary": str(summary)})
     except OSError as e:   # the reply still says every claim
         log.warning("The refused edit's claims were not kept with the run: %s", e)
 
@@ -146,17 +142,13 @@ def load(run: dict[str, Any] | None, revision: Any) -> dict[str, Any] | None:
         return None
     if not isinstance(rec, dict) or rec.get("revision") != revision or not claims(rec.get("claims")):
         return None
-    return rec
+    return None if rec.get("drawn") else rec   # rc90's refusals of an edit of the Story pictures, no longer made
 
 
 def blocks(rec: dict[str, Any]) -> list[str]:
     """The review's Posts page blocks for a kept refusal (HTML): what was refused, then one block a claim."""
     found = claims(rec.get("claims"))
     fields = " and ".join(str(f).replace("_", " ") for f in rec.get("fields") or []) or "text"
-    if rec.get("drawn"):
-        head = (f"❌ <b>Edit not applied</b> · {len(found)} reason{'s' if len(found) != 1 else ''}\n"
-                f"The new {html.escape(fields)} cannot go on the Story; nothing was changed.")
-        return [head] + ["• " + html.escape(line(c)) for c in found]
     head = (f"❌ <b>Edit not applied</b> · {len(found)} claim{'s' if len(found) != 1 else ''} refused\n"
             f"The new {html.escape(fields)} failed the fact check; the copy below is unchanged.")
     return [head] + ["• " + html.escape(line(c)) for c in found]

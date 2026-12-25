@@ -91,7 +91,6 @@ class ClaimFactChecker:
     @staticmethod
     def _material(payload: Dict[str, Any]) -> str:
         on_screen = [payload["thumbnail"][k] for k in ("eyebrow", "line1", "line2", "tagline")]
-        on_screen += [f"{s['line1']} {s['line2']}. {s['body']}" for s in payload["story_slides"]]
         on_screen += [f"{c['heading']}: {c['body']}" for c in payload["carousel_slides"]]
         # Animated graphics (src/graphics.py) show these as fact; check them like any on-screen text.
         from .graphics import year_text

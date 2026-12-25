@@ -6,7 +6,7 @@ file's number is not its sheet number, and naming it sent the operator to the wr
 records keep their files (they trace what was used); every operator surface names them here, when it is drawn:
 - a photo of the topic's set (NN_commons.jpg, and a copy of it: its detail crop NN_commons.png, a cached
   NN_commons_<digest>.jpg) is its sheet name, or "one of the topic's photos" where the topic is not known;
-- a file the run made is its plain name (carousel slide 3, Story frame 2, the Reel cover, the map graphic); a
+- a file the run made is its plain name (carousel slide 3, the Reel cover, the map graphic); a
   parenthesis that only gave the file beside its own name ("Carousel slide 1 (carousel_slide_01.jpg)") is dropped;
 - an absolute path never shows (it carries the host's folders and user name): only what it names."""
 from __future__ import annotations
@@ -31,6 +31,7 @@ ABSOLUTE_PATH = re.compile(r"(?:(?<![\w/])[A-Za-z]:[\\/]|(?<![\w:/\\])\\\\[\w.$-
 # The files a run makes, by their plain names (the card's own words for them)
 _RUN_FILES: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     (re.compile(rf"carousel_slide_0*(\d+)\.{IMAGE}", re.I), lambda m: f"carousel slide {m[1]}"),
+    # a Story picture of an earlier release (until 2026-12-24), in a finding kept with its episode
     (re.compile(rf"story_0*(\d+)(?:_[a-z]+)*\.{IMAGE}", re.I), lambda m: f"Story frame {m[1]}"),
     (re.compile(rf"thumbnail_cover\.{IMAGE}", re.I), lambda m: "the Reel cover"),
     (re.compile(rf"thumbnail_variant_([a-z])(?:_[a-z]+)*\.{IMAGE}", re.I), lambda m: f"cover variant {m[1].upper()}"),

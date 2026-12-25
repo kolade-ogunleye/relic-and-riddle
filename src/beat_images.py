@@ -1076,7 +1076,7 @@ CAPTION_STRIP_CROP = "caption_strip_crop"
 def without_caption_strips(photos: list[Path]) -> list[Path]:
     """`photos` with each provider caption bar printed along a top or bottom edge cropped away (photo_hygiene: no
     model, so it holds when the picture screen is off or cannot run; Richat's "Copernicus Sentinel data" bar went
-    out on two Stories, 2026-11-01). The copy is crop_text_band's (lineage, credit and resolution rules kept);
+    out on two posts, 2026-11-01). The copy is crop_text_band's (lineage, credit and resolution rules kept);
     a photo whose strip cannot be cut within those rules stays as it is. Videos and unreadable files are kept."""
     from .photo_hygiene import caption_strip
     out = []

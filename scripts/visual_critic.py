@@ -13,8 +13,8 @@ check   runs the (advisory) check on a render set (a folder this script rendered
         report.json (findings, pass/fail per frame and per class: never a score), timing.json, index.html and
         sheet/*.jpg (half size, <= 300 KB) to the report folder, which may not lie inside the set. Exit code 1 when
         the check fails: advisory, it blocks nothing, and no script or CI job may treat it as a blocker.
-render  draws a render set with this tree's renderers from real run inputs (read-only, network blocked): Story frames
-        and carousel slides from their kept recipes, covers from the freeze-panel catalogue, graphics from their
+render  draws a render set with this tree's renderers from real run inputs (read-only, network blocked):
+        carousel slides from their kept recipes, covers from the freeze-panel catalogue, graphics from their
         recorded inputs, captions (and the reconstruction badge) from real narrations, hook / chapter / myth cards from
         the card tests' signed fields. Every frame gets <frame>.record.json: the renderer's INPUTS as the truth
         ("expect") and its layout record as a hint/cross-check ("elements").
@@ -89,16 +89,15 @@ def cmd_render(a) -> int:
 
     runs = sorted(p for p in (dev / "output").glob("run_*") if p.is_dir())
 
-    # Story frames and carousel slides from their kept recipes (the recipe is the renderer's input)
+    # Carousel slides from their kept recipes (the recipe is the renderer's input)
     from src.multi_format import MultiFormatGenerator
-    from src.visual_critic import RECIPE_FIELDS, story_truth
-    social_runs = [r for r in runs if any(((r / s / "still_layout.json").is_file() and "recipe" in
-                                           (r / s / "still_layout.json").read_text(encoding="utf-8"))
-                                          for s in ("stories", "carousel"))][-a.runs:]
+    from src.visual_critic import RECIPE_FIELDS
+    social_runs = [r for r in runs if (r / "carousel" / "still_layout.json").is_file() and "recipe" in
+                   (r / "carousel" / "still_layout.json").read_text(encoding="utf-8")][-a.runs:]
     for run in social_runs:
         def social(run=run):
             gen = MultiFormatGenerator()
-            for sub, kind in (("stories", "story"), ("carousel", "carousel"), ("carousel_fb", "carousel")):
+            for sub in ("carousel", "carousel_fb"):
                 f = run / sub / "still_layout.json"
                 if not f.is_file():
                     continue
@@ -107,31 +106,24 @@ def cmd_render(a) -> int:
                     if not r or not Path(str(r.get("photo", ""))).is_file():   # a requested frame not drawn: said
                         errors[f"social {run.name} {sub}/{still}"] = "no recipe or its photograph is missing"
                         continue
-                    if kind == "story":
-                        im, lay = gen._render_story_frame(Path(r["photo"]), r["slide"], int(r["index"]), int(r["count"]),
-                                                          r.get("poll") or {}, tight=bool(rec.get("tight")))
-                    else:
-                        if not Path(str(r.get("photo_next", ""))).is_file():
-                            errors[f"social {run.name} {sub}/{still}"] = "the next slide's photograph is missing"
-                            continue
-                        im, lay = gen._render_carousel_slide(
-                            r["archetype"], Path(r["photo"]), Path(r["photo_next"]), r["card"], int(r["index"]),
-                            int(r["total"]), r.get("poll") or {}, r.get("share") or "", bool(r.get("facebook")),
-                            tight=bool(rec.get("tight")), subject=r.get("subject") or "",
-                            heading_frame=int(r.get("heading_frame") or 2))
-                    if kind == "story":
-                        expect = story_truth(r["slide"], int(r["index"]), int(r["count"]), r.get("poll"))
-                    else:
-                        key, names = RECIPE_FIELDS["multi_format.redraw_carousel_slide"]
-                        src = r.get(key) or {}
-                        expect = [{"field": n, "text": src[n], "truth": "recipe"} for n in names
-                                  if isinstance(src.get(n), str) and tokens(src[n])]
+                    if not Path(str(r.get("photo_next", ""))).is_file():
+                        errors[f"social {run.name} {sub}/{still}"] = "the next slide's photograph is missing"
+                        continue
+                    im, lay = gen._render_carousel_slide(
+                        r["archetype"], Path(r["photo"]), Path(r["photo_next"]), r["card"], int(r["index"]),
+                        int(r["total"]), r.get("poll") or {}, r.get("share") or "", bool(r.get("facebook")),
+                        tight=bool(rec.get("tight")), subject=r.get("subject") or "",
+                        heading_frame=int(r.get("heading_frame") or 2))
+                    key, names = RECIPE_FIELDS["multi_format.redraw_carousel_slide"]
+                    src = r.get(key) or {}
+                    expect = [{"field": n, "text": src[n], "truth": "recipe"} for n in names
+                              if isinstance(src.get(n), str) and tokens(src[n])]
                     png = out / "social" / run.name[4:] / f"{sub}_{Path(still).stem}.png"
                     png.parent.mkdir(parents=True, exist_ok=True)
                     im.convert("RGB").save(png)
                     d = lay.to_dict()
                     _record(png.with_suffix(".record.json"), png, "still", d["size"], expect, d["elements"],
-                            "story" if kind == "story" else "carousel", recipe={**r, "kind": kind, "tight": bool(rec.get("tight"))},
+                            "carousel", recipe={**r, "kind": "carousel", "tight": bool(rec.get("tight"))},
                             zone=d["zone"], protected=d["protected"])
         job("social", f"social {run.name}", social)
 

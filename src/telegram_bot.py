@@ -43,7 +43,7 @@ from .db import PipelineDatabase
 from .operator_jobs import failure_words, final_refusal, refusal_of
 from .operator_jobs import said as job_said
 from .ops import SecretMasker
-from .story_edit import LABEL as STORY_LABEL
+from .story_retired import about_story
 
 log = logging.getLogger(__name__)
 
@@ -587,19 +587,12 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def review_stills_caption(n_story: int, n_slides: int, run_dir: Path, *, dry: bool) -> str:
-    """The review album's caption over its Story frames and carousel slides: only the parts that exist (it described
-    a "0-slide carousel"), and a dry run's are a preview, never "posted on approval" (QF-198)."""
-    from .carousel_lazy import planned
-    parts = ([_count(n_story, "Story frame")] if n_story else []) + ([f"the {n_slides}-slide carousel"] if n_slides
-                                                                     else [])
-    drawn = not n_slides and planned(run_dir)   # QF-81: the carousel is drawn when it takes its carousel slot
+def review_stills_caption(n_slides: int, *, dry: bool) -> str:
+    """The review album's caption over its carousel slides: a dry run's are a preview, never "posted on approval"
+    (QF-198)."""
     if dry:
-        return "Dry-run preview · " + " · ".join(parts) + (" · the carousel is drawn only for a real slot" if drawn
-                                                          else "") + ". Nothing is posted."
-    said = "Also posted on approval: " + ", then ".join(parts)
-    return said + ("; the carousel is drawn when it takes its carousel slot (🖼 Preview carousel on the card shows "
-                   "it now)" if drawn else "")
+        return f"Dry-run preview · the {n_slides}-slide carousel. Nothing is posted."
+    return f"Also posted on approval: the {n_slides}-slide carousel"
 
 
 RECEIPT_NAMES = {"instagram": "Instagram Reel", "facebook": "Facebook Reel", "youtube": "YouTube Short",
@@ -814,8 +807,6 @@ def design_card_notes(run_dir: Path) -> List[str]:
 
 def _refusal_effect(where: str) -> str:
     """What a refused field costs on its surface, in the operator's words."""
-    if where.startswith("Story frame"):
-        return "so the frame is left out and the Story posts short"
     if where.startswith("graphic") or where == "photo callouts":
         return "so the graphic is left out of the video"
     if where.startswith("design card"):
@@ -826,7 +817,7 @@ def _refusal_effect(where: str) -> str:
 def glyph_notes(run_dir: Path) -> list[str]:
     """The run's lettering notes (QF-94), from its glyph ledger (font_engine.LEDGER_NAME), each naming the surface it
     was drawn on: a field set in a fallback face because its face has no glyph for some of its characters; a field
-    no bundled face can draw, and what that cost (a Story frame not drawn, a graphic left out); a caption word libass
+    no bundled face can draw, and what that cost (a graphic left out); a caption word libass
     draws in a system face; and one count of the fields an emoji was removed from. A part of a field (a line, a word,
     a fitting trial: `part_of`) is shown with its field, not on its own line."""
     from .font_engine import LEDGER_NAME
@@ -854,7 +845,7 @@ def glyph_notes(run_dir: Path) -> list[str]:
         # Montserrat): the note does not name the face (QF-94b)
         key = ((kind, text.casefold(), where) if kind == "caption_system_face"
                else (kind, text, face, ev.get("fallback"), where))
-        if ev.get("part_of") or key in seen:
+        if ev.get("part_of") or key in seen or about_story(ev):
             continue
         seen.add(key)
         head = where[0].upper() + where[1:]
@@ -871,14 +862,16 @@ def glyph_notes(run_dir: Path) -> list[str]:
     return out
 
 
-LAYOUT_HOLD_NAMES = {"stories": "Story frames", "carousel": "Instagram carousel", "carousel_fb": "Facebook carousel"}
+LAYOUT_HOLD_NAMES = {"carousel": "Instagram carousel", "carousel_fb": "Facebook carousel"}
 
 
 def layout_hold_lines(holds: Any) -> list[str]:
-    """Each surface held for a typography.LayoutError (payload["layout_holds"]: main.hold_layout_error for the
-    decks, graphics.make_all for the graphics; QF-23), as 'Story frames: Checked copy does not fit ...' lines."""
+    """Each surface held for a typography.LayoutError (payload["layout_holds"]: graphics.make_all for the graphics, the
+    cover job for the covers; QF-23), as 'cover: Checked copy does not fit ...' lines."""
     out: list[str] = []
     for h in holds if isinstance(holds, list) else []:
+        if about_story(h):
+            continue
         if isinstance(h, dict) and h.get("deck"):
             deck = str(h["deck"])
             name = LAYOUT_HOLD_NAMES.get(deck) or ("graphic: " + deck.split("/", 1)[1] if deck.startswith("graphics/")
@@ -894,7 +887,7 @@ def figure_hedge_lines(hedges: Any) -> list[str]:
     c3c), as 'cover: OVER 830 SQ MI (copy: 830 SQ MI; signed MORE THAN)' lines."""
     out: list[str] = []
     for h in hedges if isinstance(hedges, list) else []:
-        if isinstance(h, dict) and h.get("surface") and h.get("drawn"):
+        if isinstance(h, dict) and h.get("surface") and h.get("drawn") and not about_story(h):
             signed = h.get("reason", "").partition("hedged (")[2].partition(")")[0]
             out.append(f"{h['surface']}: {h['drawn']} (copy: {h.get('from') or '?'}"
                        + (f"; signed {signed}" if signed else "") + ")")
@@ -1238,10 +1231,9 @@ def _ai_label_line(posted: Any, brief: bool = False) -> str:
         return ""
     from .ai_label import card_line
     text = card_line(posted.get("ai_label"), documentary=bool(posted.get("documentary")),
-                     photos=posted.get("ai_label_photos"), brief=brief,
                      # QF-81: a carousel drawn at its slot is labelled from its slides there (the slot's alert names
-                     # a Facebook hold); the card's assessment holds the Stories only
-                     stills="Stories" if posted.get("carousel_at_slot") else "Stories/carousel")
+                     # a Facebook hold), whatever pictures an earlier release's card assessed
+                     photos=None if posted.get("carousel_at_slot") else posted.get("ai_label_photos"), brief=brief)
     return f"{AI_HEAD} {html.escape(text)}" if text else ""
 
 
@@ -1568,7 +1560,7 @@ def _minutes(seconds: float) -> str:
 # while the pictures were prepared, a reused voiceover having taken 0.08 s (2026-10-24).
 PROGRESS_STEPS = [
     "Script, fact check & voiceover",
-    "Music, photos, Stories & carousel",
+    "Music & photos",
     "Graphics, scene plan, motion & render",
     "Quality checks",
     "Review package",
@@ -2334,8 +2326,7 @@ class TelegramApprovalBot:
         if hasattr(self.db, "set_setting"):
             self.db.set_setting("awaiting_reply", json.dumps(list(value)) if value else "")
 
-    _EDIT_START = re.compile(rf"^\s*(?:title|first comment|carousel caption|caption|{STORY_LABEL})[ \t]*:",
-                             re.IGNORECASE)
+    _EDIT_START = re.compile(r"^\s*(?:title|first comment|carousel caption|caption)[ \t]*:", re.IGNORECASE)
     _EDIT_MARKER = re.compile(r"\[edit run ([0-9]+(?:@[0-9]+)?)\]")
 
     def _open_edit_for(self, text: str, user: str, reply: dict | None) -> Optional[str]:
@@ -2369,7 +2360,7 @@ class TelegramApprovalBot:
 
     def clear_protected(self) -> Set[int]:
         """Messages a clear never removes: the live progress card, and every open review's card with its
-        albums (cover, scene strip, video, Stories and carousel are what Approve publishes; /clear kept
+        albums (cover, scene strip, video and carousel are what Approve publishes; /clear kept
         only the card and deleted its media: 2026-10-23 audit)."""
         from .telegram_state import get
         keep: Set[int] = set()
@@ -3281,7 +3272,8 @@ class TelegramApprovalBot:
         # The look at the stills and the cover (info findings: never a block) was kept but shown nowhere when
         # the gate passed (2026-10-24 review doc said they were on the card; audit 2026-10-25).
         notes = [i for i in ((script_payload.get("self_healing") or {}).get("issues") or [])
-                 if isinstance(i, dict) and str(i.get("severity", "")).lower() == "info" and i.get("issue")]
+                 if isinstance(i, dict) and str(i.get("severity", "")).lower() == "info" and i.get("issue")
+                 and not about_story(i)]
         # The graphic keyword check's notes (info since 2026-12-08) are about the Reel's own graphics, not the stills:
         # listed apart, in the words video_qa wrote for the operator (review of rc-decom1, F1)
         from .video_qa import REEL_GRAPHIC
@@ -3465,8 +3457,6 @@ class TelegramApprovalBot:
                                                     **self._review_window())
         if delivery_revision is None:
             return None
-        from . import story_edit
-        story_edit.settle(self.db, run_id)   # never a card of a half-made Story edit
         from .telegram_state import put, get as get_state_early
         put(self.db, "review-media", run_id, None)
         if not self.is_configured():
@@ -4197,11 +4187,8 @@ class TelegramApprovalBot:
         # operator approves each illustration on the review itself.
         for batch in illustration_review_items(payload, run_dir):
             sent += self._album(batch)
-        from .multi_format import RETIRED_STORY_FRAMES
-        story = [p for p in sorted((run_dir / "stories").glob("story_*.jpg"))
-                 if p.name not in RETIRED_STORY_FRAMES]  # an older run's poll frame is not posted (QF-80)
-        stills = story + sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))
-        caption = review_stills_caption(len(story), len(stills) - len(story), run_dir, dry=dry)
+        stills = sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))
+        caption = review_stills_caption(len(stills), dry=dry)
         for start in range(0, len(stills), 10):
             batch = stills[start:start + 10]
             items = [{"type": "photo", "path": p, "sha256": assets.get(p.relative_to(run_dir).as_posix())} for p in batch]
@@ -4723,7 +4710,7 @@ class TelegramApprovalBot:
         """After the decision and its result, the review card becomes a short receipt (what was approved and
         what happened), and the panel comes to the bottom: the card said "delivery not yet confirmed" long
         after a dry run had finished. The full review stays on record in the run folder and the database."""
-        # One panel (operator, 2026-10-23): the decided review's card and its albums (cover, video, Stories,
+        # One panel (operator, 2026-10-23): the decided review's card and its albums (cover, video,
         # carousel) leave the chat, and the receipt becomes the dashboard's "Last review" line. The receipt
         # sat above the dashboard as a second panel with the review's media still under it.
         appr = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None

@@ -165,14 +165,10 @@ def plant(set_dir: Path, base_report: Path, out: Path, per_class: int = 10, face
         return None
 
     def redraw(r: dict, src: dict):
-        if r.get("kind") == "story":
-            im, _ = gen._render_story_frame(Path(r["photo"]), src, int(r["index"]), int(r["count"]), r.get("poll") or {},
-                                            tight=bool(r.get("tight")))
-        else:
-            im, _ = gen._render_carousel_slide(r["archetype"], Path(r["photo"]), Path(r["photo_next"]), src,
-                                               int(r["index"]), int(r["total"]), r.get("poll") or {}, r.get("share") or "",
-                                               bool(r.get("facebook")), tight=bool(r.get("tight")),
-                                               subject=r.get("subject") or "", heading_frame=int(r.get("heading_frame") or 2))
+        im, _ = gen._render_carousel_slide(r["archetype"], Path(r["photo"]), Path(r["photo_next"]), src,
+                                           int(r["index"]), int(r["total"]), r.get("poll") or {}, r.get("share") or "",
+                                           bool(r.get("facebook")), tight=bool(r.get("tight")),
+                                           subject=r.get("subject") or "", heading_frame=int(r.get("heading_frame") or 2))
         return np.asarray(im.convert("RGB"))
 
     MUTATIONS = ("drop_middle", "drop_first", "drop_last", "change", "transpose", "drop_short_word", "swap_words",
@@ -187,8 +183,7 @@ def plant(set_dir: Path, base_report: Path, out: Path, per_class: int = 10, face
             r = rec.get("recipe")
             if not r:
                 continue
-            key = "slide" if r.get("kind") == "story" else "card"
-            src = dict(r.get(key) or {})
+            src = dict(r.get("card") or {})
             for fd in rec.get("expect") or []:
                 if fd["field"] not in src or src[fd["field"]] != fd["text"]:
                     continue
@@ -251,7 +246,7 @@ def plant(set_dir: Path, base_report: Path, out: Path, per_class: int = 10, face
             break
         img, rec = _load(set_dir / e["frame"]), rec_of(rp)
         h = img.shape[0]
-        zone = rec.get("zone") or (list(safe_zones.safe_box("story", img.shape[1], h)) if h > img.shape[1] else None)
+        zone = rec.get("zone") or (list(safe_zones.safe_box("reel", img.shape[1], h)) if h > img.shape[1] else None)
         if not zone:
             continue
         flds = sorted(_found_fields(e), key=lambda r: r["box"][1])

@@ -63,7 +63,7 @@ API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 PROMPT_VERSION = "engraving-2026-11-13"     # QF-61 round 7: the subject is whole number-free sentences
 CANDIDATE_DIR = "illustration_candidates"
 BUDGET_FILE = "illustration_budget.json"
-ALLOWED_SURFACES = ("beat",)   # never a hook, cover, thumbnail or story slide
+ALLOWED_SURFACES = ("beat",)   # never a hook, cover, thumbnail or carousel slide
 
 # The default image model (2026-11-02). ai.google.dev/gemini-api/docs/image-generation (fetched 2026-11-02): "Gemini 3
 # Pro Image is optimized for professional asset production", the premium choice "for the most complex visual tasks";

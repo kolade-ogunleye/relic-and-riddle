@@ -4,7 +4,7 @@ src/ai_label.py
 Whether a post carries the platforms' AI label, derived from the media it actually publishes (QF-65a).
 
 The label was a setting (config.META_IS_AI_GENERATED, set for the synthetic narration) that no picture could change:
-an AI illustration or an AI motion clip on screen did not force it, and the Stories and carousels sent none at all.
+an AI illustration or an AI motion clip on screen did not force it, and the carousels sent none at all.
 Now every post's flag is derived from the records of the files it shows, and the setting can only add to it:
 
   trace           one file: "ai" (an image_gen illustration, a motion clip, anything a record calls AI-generated),
@@ -12,7 +12,7 @@ Now every post's flag is derived from the records of the files it shows, and the
                   "unknown" (missing file, unreadable record, a clip or picture with no record of where it came from)
   assess_video    a Reel, Short or documentary: the master's scenes (its composition manifest), the picture check's
                   illustrated beats and the cover; on = the setting, or any AI or unknown media (fails closed)
-  assess_photos   a Story frame or carousel slides: the photos each still's record says it shows; facebook_hold
+  assess_photos   carousel slides or a photo card: the photos each still's record says it shows; facebook_hold
                   when they show AI media, or when a still has no record and its run's video is not wholly real
                   (QF-65b, fail closed); a scene whose file or record is gone is verified against the run's
                   provenance.json, bound by sha256 (QF-65d), its rights decided by ledger_rights and recorded
@@ -23,7 +23,7 @@ Now every post's flag is derived from the records of the files it shows, and the
 
 What each platform takes (cited in docs/reviews/quality-fixes-2026-11/QF-65a/README.md): Instagram's is_ai_generated
 (Reels, photos, carousels), Facebook's facebook_is_ai_generated (Reels only), YouTube's containsSyntheticMedia;
-Facebook photo posts and Stories have no AI-label field, so a Facebook photo post showing AI media is not sent
+Facebook photo posts have no AI-label field, so a Facebook photo post showing AI media is not sent
 (MetaPublisher.publish_photos). Topic-agnostic: only file records are read.
 """
 
@@ -107,7 +107,7 @@ def trace(path: Any, credits_needed: bool = True, _seen: frozenset = frozenset()
 def is_ai_picture(path: Any) -> bool:
     """Whether a still is AI-made by its name or its records (trace's "ai"): an image_gen illustration (gap_gen_,
     gen_), a copy whose lineage reaches one, an AI motion clip or anything a record calls AI-generated. Such a still
-    is never a Story frame, a carousel slide or a strong shot (QF-65c). A still that cannot be traced is not one
+    is never a carousel slide or a strong shot (QF-65c). A still that cannot be traced is not one
     here (the label's own fail-closed rule covers it); a trace that raises, or a lineage record on its chain that
     cannot be read (a corrupt copy record: review 1), counts as AI (fails closed)."""
     try:
@@ -195,7 +195,7 @@ def distinct_ai_pictures(paths: Iterable[Any]) -> list[Path]:
 
 
 def no_real_photo_reason(left_out: list[Any], what: str) -> str:
-    """The plain reason a Story or carousel is not made: every picture it could use is AI-made (QF-65c). Each
+    """The plain reason a carousel is not made: every picture it could use is AI-made (QF-65c). Each
     AI picture is counted and named once (distinct_ai_pictures: a hero that is also a scene still, or a copy of
     one, is the same picture)."""
     pictures = distinct_ai_pictures(left_out)
@@ -204,7 +204,7 @@ def no_real_photo_reason(left_out: list[Any], what: str) -> str:
     names = ", ".join(p.name for p in pictures[:2]) + (f" and {len(pictures) - 2} more"
                                                        if len(pictures) > 2 else "")
     return (f"no real photo to draw the {what} on: {len(pictures)} AI-made picture(s) left out ({names}); "
-            "an AI picture is never a Story frame or a carousel slide")
+            "an AI picture is never a carousel slide")
 
 
 def _result(ai: list[str], unknown: list[str], setting: bool) -> dict[str, Any]:
@@ -223,7 +223,7 @@ def _collect(verdicts: Iterable[tuple[str, str]], ai: list[str], unknown: list[s
 
 
 def still_sources(still: Any) -> list[Path] | None:
-    """The pictures a drawn still shows, from its record (still_layout.json beside it): a Story frame's or carousel
+    """The pictures a drawn still shows, from its record (still_layout.json beside it): a carousel
     slide's photo (and a comparison's second one), a cover's hero. None when the still has no record."""
     from . import still_layout
     try:
@@ -277,7 +277,7 @@ def assess_video(master: Any, payload: dict[str, Any] | None, cover: Any = None,
 
 
 def assess_photos(photos: Iterable[Any]) -> dict[str, Any]:
-    """The AI label of a Story frame or a carousel: on when any still shows AI media or cannot be traced. The
+    """The AI label of a carousel or a photo card: on when any still shows AI media or cannot be traced. The
     narration setting does not apply (a photo post has no narration)."""
     ai: list[str] = []
     unknown: list[str] = []
@@ -294,7 +294,7 @@ def assess_photos(photos: Iterable[Any]) -> dict[str, Any]:
 def _record_less_hold(stills: list[Any], decisions: list[dict[str, str]] | None = None) -> list[str]:
     """Why stills with no record (a run made before still records) are kept off Facebook, which has no AI label for
     photo posts (QF-65b; operator decision 2026-11-12: fail closed). Such a still is judged by its run's video (the
-    run folder holding its stories/ or carousel/ folder): the master's scenes, from its composition manifest, and
+    run folder holding its carousel/ folder): the master's scenes, from its composition manifest, and
     the picture check's illustrated beats. It goes to Facebook only when every one of them traces to real media;
     AI media, media that cannot be traced, or no readable video record keep it off. A scene whose own file or
     record is gone (an older run's parallax/ clips) is verified against the run's provenance.json instead
@@ -662,11 +662,11 @@ BRIEF_REASON_MAX = 60
 
 
 def card_line(label: dict[str, Any] | None, documentary: bool = False,
-              photos: dict[str, Any] | None = None, brief: bool = False, stills: str = "Stories/carousel") -> str:
+              photos: dict[str, Any] | None = None, brief: bool = False) -> str:
     """The review card's AI-transparency text (plain; the card escapes it), or "" without an assessment. `brief`: the
     form a full card has room for (whether the label is on, and its first reason); the reply under the card then
-    carries the whole line (telegram_bot._with_publish_lines). `stills`: what `photos` assessed ("Stories" when the
-    carousel is drawn at its slot, QF-81, and labelled from its slides there; never longer than the default)."""
+    carries the whole line (telegram_bot._with_publish_lines). `photos`: the drawn carousel's assessment (one drawn at
+    its slot, QF-81, is labelled from its slides there)."""
     if not isinstance(label, dict):
         return ""
     if brief:
@@ -683,7 +683,7 @@ def card_line(label: dict[str, Any] | None, documentary: bool = False,
             more = len(label.get("reasons") or []) > 1
             text = f"AI label on: {reason}" + ("; more in the reply" if more else "")
         if isinstance(photos, dict) and (photos.get("ai_media") or photos.get("facebook_hold")):
-            text += f"; {stills} kept off Facebook"
+            text += "; carousel kept off Facebook"
         return text
     where = "YouTube" if documentary else "Instagram, Facebook, YouTube"
     if label.get("on"):
@@ -691,11 +691,11 @@ def card_line(label: dict[str, Any] | None, documentary: bool = False,
     else:
         text = "no AI label: no AI picture or clip in this video, and the AI-content setting is off"
     if isinstance(photos, dict) and photos.get("ai_media"):
-        text += (f". {stills}: AI label on Instagram; not posted to Facebook, which has no AI label for "
+        text += (". Carousel: AI label on Instagram; not posted to Facebook, which has no AI label for "
                  f"photos ({_why(dict(photos, unknown_reasons=[]))})")
     elif isinstance(photos, dict) and photos.get("facebook_hold"):   # stills with no record (QF-65b)
-        text += (f". {stills}: AI label on Instagram; not posted to Facebook, which has no AI label for "
+        text += (". Carousel: AI label on Instagram; not posted to Facebook, which has no AI label for "
                  f"photos ({(photos.get('facebook_reasons') or ['a still that cannot be traced'])[0]})")
     elif isinstance(photos, dict) and photos.get("on"):
-        text += f". {stills}: AI label on Instagram (a still cannot be traced)"
+        text += ". Carousel: AI label on Instagram (a still cannot be traced)"
     return text

@@ -994,10 +994,10 @@ def youtube_headline(script_payload: Dict[str, Any]) -> tuple[str, str] | None:
 
 # Lane B cycle 3 (lander ruling under the operator's delegation, 2026-11-19): the YouTube headline is a RANKED CHAIN
 # of the run's signed lines, from lines written as hooks to lines written for other jobs, never a free pick. Interior
-# slide and Story body lines are never candidates. Each must pass the truth / figure gates, read as a headline and
+# slide lines are never candidates. Each must pass the truth / figure gates, read as a headline and
 # complement the video title, then set in the render (the heading gates); the next is tried otherwise, and the
 # thumbnail is refused only when the whole chain fails. The source drawn is recorded (qa.json, the review card).
-YOUTUBE_HEADLINE_CHAIN = ("youtube_headline", "thumbnail", "carousel_cover", "tagline", "story_hook", "eyebrow")
+YOUTUBE_HEADLINE_CHAIN = ("youtube_headline", "thumbnail", "carousel_cover", "tagline", "number_card", "eyebrow")
 YOUTUBE_SURFACE = "YouTube thumbnail"
 # (lander, 2026-11-19 review: the eyebrow is a category line more often than a hook, so it is tried last)
 TITLE_OVERLAP_MAX = 0.5   # a candidate whose content words are more than half the video title's words repeats it
@@ -1012,7 +1012,8 @@ CODE_LABELS = frozenset({"DOCUMENTARY", "DOCUMENTARY INVESTIGATION", "EXPLORE TH
 
 def _chain_lines(script_payload: Dict[str, Any], source: str) -> tuple[str, str]:
     """(line 1, line 2) of one chain source, as signed, in capitals ("", "" when the run has none). A documentary's
-    carousel / Story / tagline / eyebrow sources are its parent Reel's (parent_copy) where it has none of its own."""
+    carousel / tagline / eyebrow sources are its parent Reel's (parent_copy) where it has none of its own; its number
+    cards it inherits (main._inherit_graphics_data)."""
     def clean(t):
         return " ".join(str(t or "").split()).upper()
     parent = script_payload.get("parent_copy") or {}
@@ -1022,8 +1023,6 @@ def _chain_lines(script_payload: Dict[str, Any], source: str) -> tuple[str, str]
             th[k] = (parent.get("thumbnail") or {}).get(k) or ""
     if not script_payload.get("carousel_slides") and parent.get("carousel_slides"):
         script_payload = dict(script_payload, carousel_slides=parent["carousel_slides"])
-    if not script_payload.get("story_slides") and parent.get("story_slides"):
-        script_payload = dict(script_payload, story_slides=parent["story_slides"])
     if source == "youtube_headline":
         return youtube_headline(script_payload) or ("", "")
     if source == "thumbnail":
@@ -1034,16 +1033,16 @@ def _chain_lines(script_payload: Dict[str, Any], source: str) -> tuple[str, str]
         return (clean(slides[0].get("heading")), "") if slides else ("", "")
     if source in ("tagline", "eyebrow"):
         return clean(th.get(source)), ""
-    if source == "story_hook":
-        slides = [s for s in (script_payload.get("story_slides") or []) if isinstance(s, dict)]
-        return (clean(slides[0].get("line1")), clean(slides[0].get("line2"))) if slides else ("", "")
+    if source == "number_card":   # the number the video itself shows, with what it counts
+        cards = [c for c in (script_payload.get("stat_cards") or []) if isinstance(c, dict)]
+        return (clean(cards[0].get("value")), clean(cards[0].get("label"))) if cards else ("", "")
     raise ValueError(source)
 
 
 # The run's EVIDENCE for a headline's figures (lane B cycle 3, lander review: "7,000 RESTING SOULS" passed against
 # the title's own unhedged "7,000-Body" while the narration and the stat card say "approximately 7,000"): the
 # narration, the stat cards and the verified graphics data and fact sheet, never the candidate's own field or other
-# derived copy (titles, captions, cover, carousel, Story, comments).
+# derived copy (titles, captions, cover, carousel, comments).
 EVIDENCE_KEYS = ("narration_script", "acts", "stat_cards", "fact_sheet", "scale_fact", "cross_section", "timeline",
                  "route", "location")
 
@@ -1374,7 +1373,7 @@ def _ordinal_signed(n: int, script_payload: Dict[str, Any]) -> bool:
 
 def _torn_seam(left: str, right: str) -> bool:
     """True when lifting a figure out between `left` and `right` tears the sentence it sat in (lane B c3b: the gate
-    now reads mid-sentence copy, slide bodies and Story lines, where withheld_fragment's edge check never looks): the
+    now reads mid-sentence copy and slide bodies, where withheld_fragment's edge check never looks): the
     word before the cut is a preposition or joiner that governed the figure ("CARVED FROM [900 TONS] OF SALT", "IN
     [900 BC], ..."), or the word after it joins the figure to what follows ("DID [900 TONS] OF BRONZE"), or an
     article is left before a joiner or before nothing. What is left would not read, so it is not drawn."""
@@ -1708,10 +1707,8 @@ DRAWN_FIGURE_PATHS = (
     ("Instagram and Facebook carousel slides", "src.multi_format:MultiFormatGenerator.generate_carousel_sequence",
      "gate", "heading and body of every slide (the colossal stat's figure row is read from the gated body), the poll; "
      "a missing signed hedge drawn where the deck's size decisions hold (c3c)"),
-    ("carousel deck gate", "src.multi_format:gate_deck", "gate", "the deck form of the gate (carousel and Story)"),
+    ("carousel deck gate", "src.multi_format:gate_deck", "gate", "the deck form of the gate"),
     ("carousel closing slide share line", "src.script_engine:share_prompt", "gate", "else the plain line"),
-    ("Story frames", "src.multi_format:MultiFormatGenerator._draw_story_set", "gate",
-     "line1, line2 and body of every frame"),
     ("photo callouts", "src.callouts:make", "gate", "each photo label"),
     ("end card (loop bridge) share line", "src.script_engine:end_card_share", "gate",
      "drawn only when end_card.LOOP_LINE is on; else the fallback line"),
@@ -1742,11 +1739,6 @@ DRAWN_FIGURE_PATHS = (
     ("reader", "src.visual_engine:youtube_headline", "reader", "a chain source, gated in the chain"),
     ("reader", "src.visual_engine:_chain_lines", "reader", "chain sources, gated in the chain"),
     ("reader", "src.visual_engine:documentary_cover_copy", "reader", "gated by the chain / the covers"),
-    ("reader", "src.multi_format:MultiFormatGenerator.generate_story_sequence", "reader",
-     "matches a photo to each slide; _draw_story_set gates"),
-    ("reader", "src.multi_format:MultiFormatGenerator.redraw_story_set", "reader",
-     "counts the slides; _draw_story_set gates"),
-    ("reader", "src.multi_format:redraw_story_frame", "reader", "redraws the gated frame its record holds"),
     ("reader", "src.multi_format:redraw_carousel_slide", "reader", "redraws the gated slide its record holds"),
     ("reader", "src.multi_format:standalone_subject", "reader", "a subject word for the alt text"),
     ("reader", "src.end_card:end_card_record", "reader", "the composition record"),
@@ -1759,10 +1751,8 @@ DRAWN_FIGURE_PATHS = (
 def headline_refused(surface: str, rows: List[Dict[str, Any]], what: str):
     """The refusal (refusal.Declined, rule FIGURE_GATE_RULE) of a surface the gate left with nothing readable."""
     from .refusal import decline
-    refused = decline(surface, FIGURE_GATE_RULE, f"{what} has nothing readable once its unsigned figures are withheld ("
-                      + "; ".join(f"{r['drawn']}: {r['reason']}" for r in rows) + ")")
-    refused.rows = rows   # for a caller that says them in its own words (src/story_edit.py)
-    return refused
+    return decline(surface, FIGURE_GATE_RULE, f"{what} has nothing readable once its unsigned figures are withheld ("
+                   + "; ".join(f"{r['drawn']}: {r['reason']}" for r in rows) + ")")
 
 
 def drawn_text(plates) -> str:

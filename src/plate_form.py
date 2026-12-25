@@ -6,7 +6,7 @@ read by config.plate_form_setting); "base" stays selectable for measurement and 
 its own code path for it (the integration-5 bands, hook plate and myth panel, unchanged).
 
 The block: one rounded INK plate per text block (a carousel's kicker, heading and body one block, its share / CTA line
-and gold rule another; a Story frame's kicker, titles and body one block, its credit another; the hook's claim; the
+and gold rule another; a photo card's credit another; the hook's claim; the
 9:16 myth's kickers, struck lines, fact lines and source), each its lines' ink bounds padded by block.pad_x /
 block.pad_y em (never under block.pad_min), every block of a frame on the column's left edge, widths within
 block.width_snap shared, one gap token between blocks, inside the deliverable's safe box with equal left and right

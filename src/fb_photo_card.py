@@ -21,7 +21,7 @@ receipts are that module's. What is the card's own:
                with fewer than MIN_PHOTOS such photos gets no card (the text lane is separate). The photo is the one
                whose own record (title, description, categories, the vision review's reason) shares the most words
                with the fact: it shows the fact's subject
-  fact         a spare verified, undisputed fact the run's Reel, Stories and carousel did not state and no post on the
+  fact         a spare verified, undisputed fact the run's Reel and carousel did not state and no post on the
                Page stated (fb_text_post's selection; never a belief or legend: a photo shows no myth), with a
                second spare fact as its context
   copy         the writer gives the overlay (one sentence of at most OVERLAY_WORDS words, number-led only with a
@@ -30,9 +30,9 @@ receipts are that module's. What is the card's own:
                go through the two fact checks together
   privacy      the card is drawn from privacy.anonymize_media's copy of the photo: living faces are blurred
   card         drawn by the carousel's immersive slide (multi_format, the system's photo zone, ink ground and type
-               roles: Facebook's copy, the subject in the kicker), the photo's credit set at its foot as a Story
-               frame sets it (multi_format.story_credit: the same lines and licence string; a CC BY-SA photo makes a
-               CC BY-SA card), its contrast measured on the saved JPEG as delivered (still_layout: every line at its
+               roles: Facebook's copy, the subject in the kicker), the photo's credit set at its foot
+               (multi_format.frame_credit: its lines and licence string; a CC BY-SA photo makes a CC BY-SA card), its
+               contrast measured on the saved JPEG as delivered (still_layout: every line at its
                gate, or the card is not offered); its AI label is ai_label.assess_photos' (a real photo: none)
   publish_post MetaPublisher.publish_photos(kind "fb_photo", Facebook only): Upload-Post upload_photos with its
                idempotency key per post, revision and content; a dry-run daemon records the request, sends nothing
@@ -177,11 +177,11 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
 
 
 def credit_complete(photo: Path) -> bool:
-    """The completeness half of multi_format.story_credit_fits (round 4, ruling F4): a photo whose licence asks for a
-    credit has its page and its licence address to give. Whether it sets whole on a Story frame does not apply: a card
-    that cannot carry it on the image carries it as the caption's first lines."""
-    from .multi_format import story_credit
-    credit = story_credit(photo)
+    """Whether a photo whose licence asks for a credit has its page and its licence address to give (round 4, ruling
+    F4). Whether it sets whole on the card is not asked: a card that cannot carry it on the image carries it as the
+    caption's first lines."""
+    from .multi_format import frame_credit
+    credit = frame_credit(photo)
     return not credit["required"] or bool(credit["source"] and credit["license_url"])
 
 
@@ -442,26 +442,26 @@ def _credit_font(cw: int, lines: list[str], width: int, d, most: int):
     lines, each within the column: (font, drawn lines), or None when no size does."""
     from . import brand
     from .brand_system import role_sizes
-    from .multi_format import STORY_CREDIT_LINES, _credit_weight, _credit_wrap
+    from .multi_format import FRAME_CREDIT_LINES, _credit_weight, _credit_wrap
     from .typography import role_font, text_size
     for tier, _size in enumerate(role_sizes("credit", "carousel", cw)):
         font = role_font(brand.DATA_FONT, "credit", "carousel", tier, width=cw, weight=_credit_weight(),
                          surface="photo card credit")
-        drawn = [ln for line in lines for ln in _credit_wrap(d, line, font, width, True)]
-        if len(drawn) <= min(most, STORY_CREDIT_LINES) and all(text_size(d, ln, font)[0] <= width for ln in drawn):
+        drawn = [ln for line in lines for ln in _credit_wrap(d, line, font, width)]
+        if len(drawn) <= min(most, FRAME_CREDIT_LINES) and all(text_size(d, ln, font)[0] <= width for ln in drawn):
             return font, drawn
     return None
 
 
 def _draw_credit(im, lay, credit: dict[str, Any], margin: int, fill=None):
-    """The photo's credit at the foot of the card, as a Story frame draws it (story_credit_plates: each line planned
-    to its target), recorded as the element "photo_credit". Returns the image, or None when the credit does not fit
+    """The photo's credit at the foot of the card (frame_credit_plates: each line planned to its target), recorded as
+    the element "photo_credit". Returns the image, or None when the credit does not fit
     whole under the fact line (it is then the caption's first lines: spec P1 "on the image or the first caption
     line")."""
     from PIL import ImageDraw
 
     from . import brand
-    from .multi_format import STORY_CREDIT_LEADING, STORY_CREDIT_PX, story_credit_plates
+    from .multi_format import FRAME_CREDIT_LEADING, FRAME_CREDIT_PX, frame_credit_plates
     from .still_layout import union
     from .typography import record_contrast
     cw, chh = im.size
@@ -472,7 +472,7 @@ def _draw_credit(im, lay, credit: dict[str, Any], margin: int, fill=None):
     from .brand_system import role_sizes
 
     def lead_of(px: float) -> int:
-        return round(px * STORY_CREDIT_LEADING / STORY_CREDIT_PX)
+        return round(px * FRAME_CREDIT_LEADING / FRAME_CREDIT_PX)
     most = int((zone_foot - above - gap) // lead_of(min(role_sizes("credit", "carousel", cw))))
     fitted = _credit_font(cw, credit["lines"], cw - 2 * margin, d, most)
     if fitted is None:
@@ -483,13 +483,13 @@ def _draw_credit(im, lay, credit: dict[str, Any], margin: int, fill=None):
     if top - above < gap:
         return None
     fill = fill or brand.STONE_LT
-    # round 2: the system's text-ground block (plate_form's opaque INK plate, as the Story frame's credit block)
+    # round 2: the system's text-ground block (plate_form's opaque INK plate)
     # behind the credit's lines, never lighter than the ground it covers
     from . import plate_form
     boxes = [d.textbbox((margin, top + k * lead), ln, font=font, anchor="la") for k, ln in enumerate(drawn)]
     lyr, plate_rec = plate_form.layer(im, [(b, fill, "credit") for b in boxes], form="block", safe=lay.zone)
     im = plate_form.with_block(im, lyr, im)
-    im, plates = story_credit_plates(im, margin, top, lead, drawn, font, fill)
+    im, plates = frame_credit_plates(im, margin, top, lead, drawn, font, fill)
     lay.plates["photo_credit"] = plates
     record_contrast(lay, "photo_credit", plates)
     lay.meta["credit"] = {"lines": credit["lines"], "drawn": drawn, "px": font.size, "fill": list(fill[:3]),
@@ -543,11 +543,11 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
     photo's credit at its foot. Every element's ratio is measured again on the saved JPEG and after a platform
     re-encode (multi_format._delivered_contrast). Returns the record; CardRefused when it has a problem."""
     from . import still_layout
-    from .multi_format import MultiFormatGenerator, _delivered_contrast, story_credit
+    from .multi_format import MultiFormatGenerator, _delivered_contrast, frame_credit
     from .privacy import anonymize_media
     gen = MultiFormatGenerator()
     card = {"heading": "", "body": overlay}
-    credit = story_credit(photo)
+    credit = frame_credit(photo)
     shown = anonymize_media(Path(photo))   # living faces blurred, as in every render; the credit is the photo's
     im, lay, attempts = still_layout.drawn(lambda tight: gen._render_carousel_slide(
         "immersive", shown, shown, card, 1, 2, {}, "", True, tight=tight, subject=subject))
@@ -573,11 +573,11 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
 
 
 def credit_problems(entry: dict[str, Any], photo: str, text: str = "") -> list[str]:
-    """Whether the post carries its photo's credit as the Story credits set it (multi_format.story_credit): the same
+    """Whether the post carries its photo's credit as multi_format.frame_credit writes it: the same
     lines, the licence string word for word, a CC BY-SA photo's card under CC BY-SA (its own licence line), drawn on
     the card (its record) or, where it does not fit there whole, as the first lines of the caption `text`."""
-    from .multi_format import STORY_SHARE_ALIKE, story_credit
-    credit = story_credit(photo)
+    from .multi_format import FRAME_SHARE_ALIKE, frame_credit
+    credit = frame_credit(photo)
     if not credit["required"]:
         return []
     recipe = entry.get("recipe") or {}
@@ -593,10 +593,10 @@ def credit_problems(entry: dict[str, Any], photo: str, text: str = "") -> list[s
         return re.sub(r"[\s·]+", "", s)
     out = []
     if flat(drawn) != flat(" ".join(credit["lines"])):
-        out.append(f"the credit on {where} is not the photo's credit as Stories set it")
+        out.append(f"the credit on {where} is not the photo's credit as its licence asks it")
     if credit["license"] and credit["license"] not in drawn:
         out.append(f"the licence string {credit['license']!r} is not on {where}")
-    if credit["share_alike"] and f"This frame: {STORY_SHARE_ALIKE[0]}" not in drawn:
+    if credit["share_alike"] and f"This frame: {FRAME_SHARE_ALIKE[0]}" not in drawn:
         out.append("a CC BY-SA photo's card is not marked CC BY-SA")
     return out
 

@@ -19,11 +19,11 @@ The written system (the cycle-0 build note C:/tmp/qf-handoff/queue/CYCLE0.build-
 trade-offs; the trade-off order is gates and truth > legibility at feed size on the worst hero > subject visibility >
 one system across surfaces > hierarchy > rhythm > ornament):
 
-Canvas classes. "tall" 1080x1920 (Reel cover and grid tile, Story frames, hook / chapter / myth cards, loop bridge,
+Canvas classes. "tall" 1080x1920 (Reel cover and grid tile, hook / chapter / myth cards, loop bridge,
 9:16 graphics); "carousel" 1440x1800 (IG carousel; drawn in 1080 design px x 4/3); "wide" 1920x1080 (YouTube
 thumbnail, 16:9 end screen and cards and graphics). Safe boxes are src/safe_zones.py's and are never re-declared here.
 
-Type roles (TYPE): display_xl (cover, hook, Story title), display_l (interior heading), display_m (debate / CTA /
+Type roles (TYPE): display_xl (cover, hook), display_l (interior heading), display_m (debate / CTA /
 card title), figure (a stated quantity's numeral), kicker, body, label (a drawing's names), data_label (ruler and
 index figures, units on a drawing), credit, masthead. Each canvas has one size per role and at most one fallback
 tier (TYPE_FALLBACK); a size between tiers chosen to fit a measure is off-system (RUBRIC TY1), and every surface
@@ -36,10 +36,10 @@ reference display face's px (reference_display(): the default brand's display fa
 (tok("type.display_cap"), a brand token, derived from the face's metrics when the brand does not write it, so the face
 sets the reference measure), and a brand is validated when it is configured against the fit corpus (the board's real
 long titles, validate_display: BrandRefused). One refusal type for every renderer: typography.LayoutError (cards'
-CardRefused, the Story's and the covers' TextFitError, the YouTube headline's), recorded by every caller per surface.
+CardRefused, the covers' TextFitError, the YouTube headline's), recorded by every caller per surface.
 
 Heading rules (HEADING, line_end_ok; ONE engine, src/heading.py, round 7): every renderer that breaks a heading or
-a display line sets it there (carousel, Story, Reel cover, YouTube, cards; caption bursts read its never set). One
+a display line sets it there (carousel, Reel cover, YouTube, cards; caption bursts read its never set). One
 line when it fits at the role's tier, else the one fallback tier, else a balanced break (shorter line >= 0.55 of the
 longer); never a size fitted to the measure. No line other than the last ends on LINE_END_NEVER (articles,
 prepositions, of / in / from / near: HARD, the operator's rule; the break goes BEFORE the stop word: THE EYE / OF THE
@@ -48,13 +48,13 @@ three words or more, except (ruling 4) a complete phrase alone on the last row (
 closes with punctuation, a lockup's payoff run) whose break balances >= 0.55 (IMPACT THEORY / DISPROVED); no row of
 function words only (OR, FROM: never, in any last resort); a value never splits from its unit; every copy of a
 heading sets the same form (a surface that cannot hold its floor in the run's ruled form records form_diverges). A cover is
-LOCKED at display_xl (>= 1.08 x display_l): the break and the band give way, never its size. The Story takes one
-title size (the least over its frames, one line a field, never under 106 px). The text band: the body hangs from
-the heading's last baseline by one gap per canvas (band.body_gap), so heading tops take two positions per deck.
+LOCKED at display_xl (>= 1.08 x display_l): the break and the band give way, never its size. The text band: the body
+hangs from the heading's last baseline by one gap per canvas (band.body_gap), so heading tops take two positions
+per deck.
 
 Accent (ACCENT): gold marks the payoff (the accent line of a heading, the figure run, numerals, rules and the
 mark); bone carries everything else. Round 7 (F5, independent of the wrap): a LOCKUP (the carousel cover, the Reel
-cover, the YouTube headline, a Story title: copy that states a payoff) gilds its payoff run on one line or two (the
+cover, the YouTube headline: copy that states a payoff) gilds its payoff run on one line or two (the
 words from the authored line1 / line2 seam, else the engine's seam); an INTERIOR heading (a carousel content slide)
 is never gold but for a stated quantity (ruling 3). Function words that open the accent line stay bone ("THE EYE /
 OF THE SAHARA"); a leading alternative "OR" may stay gold. Body, kickers' words on photographs where gold clashes
@@ -79,7 +79,7 @@ Plates, scrims, halos (PLATE, SCRIM, HALO): shade colour is INK, never pure blac
 above 0.16. Two kinds of soft transition (cycle 0 round 7, panel F8 / F17), never a hard step: a FIELD (a ground's
 ramp across the frame behind content: the end card's and end screen's field) never steps faster than the gate
 scrim.slope_max (0.5 luma / px); a BAND or PLATE EDGE (where a photograph meets the INK band or plate text sits on:
-the carousel text band and split grounds, the Story band, the myth plate, a stat card's band) eases by smoothstep
+the carousel text band and split grounds, the myth plate, a stat card's band) eases by smoothstep
 over a feather that grows with the luma step it crosses, so its steepest point is at most tok("edge.slope_max")
 luma per px at 1080 wide (scaled by the canvas width: 1.5 on the 1440 carousel), edge_feather(). A band edge at the
 field gate would take ~3x the feather and darken the photograph's lower half (subject visibility ranks above
@@ -111,8 +111,8 @@ height, 0.55 cap from the words; one gap to the heading (kicker.gap em). One col
 BC-02 / TY: a deck drew every kicker bone, its pure INK slide's too): the kicker is kicker.colour on every ground,
 the ground answered by its backing, the label halo and then the held INK plate (typography.label_ladder colour_held),
 before the colour gives way to bone or INK type (a palette whose colour misses the kicker gate even on the plate;
-the step drawn is recorded); a set (a deck, a Story, a then-and-now pair) still takes one step. Round 7 (F20): the one kicker on the
-carousel, the Story, the cards (the rule-above retired), the Reel covers (the gold tab retired), the end screen's
+the step drawn is recorded); a set (a deck, a then-and-now pair) still takes one step. Round 7 (F20): the one kicker on the
+carousel, the cards (the rule-above retired), the Reel covers (the gold tab retired), the end screen's
 WATCH NEXT and YouTube (the bone Anton fill line retired; there at the feed floor), the number cards' prefix
 ("EST. OVER": the rule above retired) and then-and-now's THEN / NOW over its year (round 8: the data-face label
 retired), each at the ladder's kicker size.
@@ -186,9 +186,6 @@ GATES: Mapping[str, Any] = MappingProxyType({
     "scrim.levels_floor": 205,        # a levelled ground's output ceiling never under this (park BRIGHT_CEILING)
     # ---- the masthead on a cover the profile grid shows (QF-87): its cap height at 124 px wide, or no masthead
     "masthead.grid_cap": 9,
-    # ---- headings (rulings)
-    "heading.story_one_line_floor": 106,   # round 4 (2): Story one-line-a-field floor, px (multi_format reads it)
-    "heading.story_floor": 120,            # round 3 (3)(1): else (a wrapped Story title; multi_format reads it)
     # ---- figures (truth): a zero label's ink centre is within this share of its cap height of its datum (and
     # 2 px): the panel's 28 px read as 78 ft on a 36 px-per-100-ft ruler (cycle 0 preview panel F11, RUBRIC S1)
     "figure.zero_tol": 0.12,
@@ -259,13 +256,12 @@ SYSTEM_TOKENS: Mapping[str, Any] = MappingProxyType({
                                       # 32 px on the carousel, 28 on the tall and wide canvases)
     # ---- the text band (round 7, F3): the body hangs from the heading's LAST baseline by one gap per canvas
     "band.body_gap": 2.0,             # body em, carousel (48 px body: 96 px baseline to baseline)
-    "band.body_gap_tall": 1.62,       # body em, tall (the Story: 46 px body, 75 px)
     # ---- the cover / YouTube lockup (round 7, F21): line 2's size over line 1's, fixed (never fitted per cover)
     "lockup.line_ratio": 1.0,
     # SYS-B-3 (lane B cycle 2, panel 2 TY): the clear field between two stacked display lines of the YouTube lockup,
     # a share of the lower line's cap: the lockup's line pitch is (1 + this) caps, and the figure row's lowest INK to
-    # the title's cap line (a descender in the unit no longer eats the gap). Scope: the YouTube lockup; the carousel,
-    # the Story and the Reel cover step their display lines at SPEC lead.display (1.13 caps), a separate written value
+    # the title's cap line (a descender in the unit no longer eats the gap). Scope: the YouTube lockup; the carousel
+    # and the Reel cover step their display lines at SPEC lead.display (1.13 caps), a separate written value
     # (one display pitch across surfaces is a SPEC decision, not this token's).
     "lockup.line_gap": 0.18,
     # ---- the 9:16 card block's vertical placement (round 7, F18): its centre as a share of the frame's height,
@@ -356,7 +352,7 @@ SYSTEM_TOKENS: Mapping[str, Any] = MappingProxyType({
     # (then_now.keeps_centre); under it the pair is unfit for that format, recorded and refused
     "thennow.central_keep": 0.95,
     # ---- credits (freeze cycle 4, SYS item 4, panel 5 BC-06: a written SPEC value no renderer read): the credit
-    # role's weight in the data face, read by the end screen's credits line, the Story's photo credit and the cards'
+    # role's weight in the data face, read by the end screen's credits line, the photo card's credit and the cards'
     # citation (each drew a literal 500 until now; the value is unchanged)
     "credit.weight": 500,
 })
@@ -389,7 +385,6 @@ TOKEN_RANGES: Mapping[str, tuple[float, float]] = MappingProxyType({
     "kicker.rule_thick": (0.08, 0.50),    # caps
     "kicker.gap": (0.3, 1.5),             # em
     "band.body_gap": (1.2, 3.0),          # body em
-    "band.body_gap_tall": (1.2, 3.0),     # body em
     "lockup.line_ratio": (1.0, 1.6),
     "lockup.line_gap": (0.10, 0.30),      # of the lower line's cap: never touching, never a paragraph
     "card.tall_centre": (0.30, 0.60),
@@ -467,13 +462,12 @@ SPEC: Mapping[str, Any] = MappingProxyType({
     "badge.weight": 600,              # the badge role (the data face by default)
     # ---- leading (line step, in cap heights for display, in em for text)
     "lead.display": 1.13,             # cap heights from baseline to baseline (heading)
-    "lead.body": 1.36,                # em
     "lead.label": 1.12,               # em
     # ---- heading rules
     "heading.balance_min": 0.55,      # the shorter line's ink width over the longer's
     "heading.cover_over_interior": 1.08,   # the cover heading is at least this x the deck's largest interior one
     # Declared (SYS batch 2, item 7): it binds the CAROUSEL, the one set with a cover and interior headings (the tall
-    # and wide canvases draw no cover beside interiors in one set: one Story title size, one YouTube lockup, so their
+    # and wide canvases draw no cover beside interiors in one set: one YouTube lockup, so their
     # display_xl / display_l pairs, 150 / 138 and 190 / 184 on the ladder, 124 / 120 and 160 / 152 on the fallback,
     # are not a cover-over-interior pair). On the carousel the ladder holds it on both tiers (150 / 138 = 1.087, the
     # deck-wide fallback 150 / 124 = 1.21; the cover is locked at display_xl). Not held where a cover takes its
@@ -501,9 +495,9 @@ SPEC: Mapping[str, Any] = MappingProxyType({
 # Freeze cycle 5 (ledger BOARD-05, one source): no token is written that nothing reads. The nine "not read" values
 # (plate.opaque, plate.panel, credit.track, credit.colour, badge.track, badge.colour, badge.plate, rule.weight,
 # rule.hairline) are REMOVED: the board printed them as system values while the surfaces drew their own (credit.track
-# said 0.04 em, the end screen tracks 0.08). badge.weight, lead.display, lead.body and lead.label are now READ by the
-# renderers that drew the same literals (video_composer's badge, the carousel and Story heading steps, the Story
-# body step, the 9:16 label leading). tests/test_freeze_sys_c4.py refuses a new "not read" entry.
+# said 0.04 em, the end screen tracks 0.08). badge.weight, lead.display and lead.label are now READ by the
+# renderers that drew the same literals (video_composer's badge, the carousel heading steps, the 9:16 label
+# leading). tests/test_freeze_sys_c4.py refuses a new "not read" entry.
 SPEC_DECLARED: Mapping[str, str] = MappingProxyType({
     "heading.cover_over_interior": "declared, SYS batch 2 item 7 (the comment in SPEC)",
     "figure.dash_centre_em": "declared, SYS batch 2 item 7 (the comment in SPEC)",
@@ -538,8 +532,7 @@ TYPE_FALLBACK: Mapping[str, Mapping[str, float]] = MappingProxyType({
 })
 # The figure role's one step ladder (reference display units; freeze SYS-D-1): a stated quantity drawn as a hero
 # figure takes the largest step its surface's measure holds, never a size fitted between steps. Its head is the tall
-# canvas's figure size. Read by youtube_thumbnail.FIGURE_STEPS (each step held at the hero's feed floor) and the
-# Story reveal (multi_format.STORY_FIGURE_STEPS: the largest step whose numeral fits the title measure); declared
+# canvas's figure size. Read by youtube_thumbnail.FIGURE_STEPS (each step held at the hero's feed floor); declared
 # in DEVIATIONS (the role's one size is TYPE's, the steps under it are this ladder's).
 FIGURE_STEPS: tuple[int, ...] = (300, 260, 220, 190, 160)
 # Feed-size floors, canvas px (RUBRIC PL2, rulings): nothing a role draws is smaller.
@@ -647,17 +640,9 @@ DEVIATIONS: Mapping[str, tuple[str, str, tuple, str]] = MappingProxyType({
                            "_grid_enforced)"), (100, 120, 0.8, 92), "B"),
     "carousel stat heading": ("display_m", ("multi_format: the colossal-stat slide's heading, 84 to 52 design px in "
                                "2 px steps through the engine"), (84, 52, 2), "D"),
-    "Story title": ("display_xl", ("multi_format: one size per Story (story_title_px) on the tall display ladder's "
-                    "steps (150, 138, 124, 120, 112; round 8), one line a field down to heading.story_one_line_floor "
-                    "106; a wrapped title never under heading.story_floor 120; below them refused, never drawn; the "
-                    "reveal frame's title at the Story size, its qualifier and unit at display_m's fallback step (96)"),
-                    (150, 106, 120), "D"),
     "YouTube figure": ("figure", ("youtube_thumbnail.FIGURE_STEPS: brand_system.FIGURE_STEPS (round 8: was a fit "
                        "300 -> 160), held at the hero's feed floor; the unit at UNIT_RATIO, at least its line floor"),
                        FIGURE_STEPS, "B"),
-    "Story reveal figure": ("figure", ("multi_format.STORY_FIGURE_STEPS: brand_system.FIGURE_STEPS (cycle 1: was a "
-                            "fit 276 -> 160), the largest step whose numeral fits the title measure"), FIGURE_STEPS,
-                            "D"),
 })
 
 # Every SITE that sets a type size off the ladder (a function of a surface module calling a font loader with a
@@ -773,16 +758,10 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "multi_format:MultiFormatGenerator._masthead_box": "D",   # freeze c5: the masthead's box (its ladder size, read)
     "multi_format:MultiFormatGenerator._render_carousel_slide": "D",
     "multi_format:MultiFormatGenerator._render_debate.with_share": "D",
-    "multi_format:MultiFormatGenerator._render_story_frame": "D",
-    "multi_format:MultiFormatGenerator._render_story_frame.title_plan": "D",
-    "multi_format:MultiFormatGenerator._render_story_frame.title_plan.field_rows": "D",   # lane D c2
     "multi_format:MultiFormatGenerator._rows": "D",
     "multi_format:MultiFormatGenerator._set_heading": "D",
     "multi_format:MultiFormatGenerator._set_heading.measure": "D",
     "multi_format:MultiFormatGenerator._slide_text.place": "D",
-    "multi_format:story_body_lines": "D",
-    "multi_format:story_credit_fit": "D",
-    "multi_format:story_title_px": "D",
     "then_now:kicker_font": "A",        # cycle 0 round 8: the system kicker at the ladder's kicker size
     "then_now:year_font": "A",          # the year in the figure face (ruling 3)
     "timeline_dense:_fits_both_formats": "A",
@@ -896,7 +875,7 @@ LINE_END_WEAK = frozenset(("is", "was", "are", "were", "be", "been", "being", "a
 # rule per deck, not an accident of fit): row 13 of the board prints this line.
 # lander ruling V10 (2026-12-01): the printed rule names every lockup the code gilds, the debate slide's heading
 # included (ACCENT_LOCKUPS; tests pin it against the lockup roles multi_format uses)
-ACCENT_LOCKUPS = ("carousel cover", "debate slide", "Reel cover", "YouTube headline", "Story title")
+ACCENT_LOCKUPS = ("carousel cover", "debate slide", "Reel cover", "YouTube headline")
 ACCENT_RULE = ("accent by archetype: gold marks the payoff run on a LOCKUP (" + ", ".join(ACCENT_LOCKUPS) + ") and a "
                "stated quantity anywhere (stat, CTA figure); an INTERIOR heading is bone")
 
@@ -1062,7 +1041,7 @@ def masthead_shown_on_grid(cap_px: float, canvas_w: int, grid_w: int = 124) -> b
 
 # ---- face-relative display type (cycle 0 round 8, operator ruling 6) -------------------------------------------------
 # Every display size and floor the system writes (TYPE / TYPE_FALLBACK display roles, the cards' ladders, the cover
-# and YouTube lockups, the Story's floors) is in reference-display units: the px the reference display face (Anton,
+# and YouTube lockups) is in reference-display units: the px the reference display face (Anton,
 # the face the ladder was measured on) is set at. A brand's display face resolves them to its own px by its cap
 # height: px = size x (REFERENCE cap / face cap) x tok("type.display_cap"), where type.display_cap is the face's cap
 # height as a share of the reference's at the same size step. A brand may write it (a brand token, like a colour);
@@ -1126,7 +1105,7 @@ def display_px_scale(config=None) -> float:
 
 def display_steps(canvas: str, floor: float = 0.0) -> tuple[float, ...]:
     """Every display size step of `canvas` (TYPE and TYPE_FALLBACK's display roles), largest first, none under
-    `floor`: the size ladder a display line takes (cycle 0 round 8: the Story title's 128 px was a size between
+    `floor`: the size ladder a display line takes (cycle 0 round 8: a title's 128 px was a size between
     steps, panel TY-A-6)."""
     roles = ("display_xl", "display_l", "display_m")
     steps = {float(TYPE[canvas][r]) for r in roles} | {float(TYPE_FALLBACK[canvas][r]) for r in roles}
@@ -1156,14 +1135,13 @@ def px_for_cap(family, cap_px: float, start: int = 8, limit: int = 1000) -> int:
 FIT_SPECS: Mapping[str, tuple[tuple[float, Any, int], ...]] = MappingProxyType({
     # (measure px, floor, lines): a floor is a reference size, or ("cap", px): the least size whose DRAWN cap reaches
     # px (a feed or grid gate on ink, so a face of smaller cap takes a larger size: lander ruling, round 8)
-    "story": ((860, 106, 1), (860, 120, 2)),   # multi_format.STORY_TITLE_W; heading.story_* floors (one line, else two)
     "youtube": ((904, ("cap", 12 * 1920 / 168), 2),),   # youtube_thumbnail: the lockup at the hero's feed floor
     "youtube_title": ((904, ("cap", 7 * 1920 / 168), 2),),   # the figure branch's title at its line floor
     "reel": ((912, ("cap", 9 * 1080 / 124), 2),),   # cover_design: 1080 - 2 x 84; the profile grid's 9 px floor
     "hook_tall": ((687, 104, 3), (735, 104, 3)),   # design_cards.HOOK_MEASURE, else the box column (ruling 3)
     "card_tall": ((687, 84, 3), (735, 84, 3)),     # the 9:16 chapter ladder's floor, the margin then the box column
 })
-LOCKUP_SURFACES = frozenset(("youtube", "reel", "story"))   # a lockup: its payoff run is a phrase (heading, ruling 4)
+LOCKUP_SURFACES = frozenset(("youtube", "reel"))   # a lockup: its payoff run is a phrase (heading, ruling 4)
 FIT_CORPUS_FILE = "type_fit_corpus.json"
 
 
@@ -1263,15 +1241,12 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
     # round 3 (lander ruling F5: every carousel stack draw is a role's font): the unit beside a stat figure, derived
     # from the figure's step (0.42 inline, 0.3 stacked or under it), never under 40 design px; the kicker its token
     # cannot hold whole, QF-23's whole-kicker step (3/4 x its token x the stack's scale, 0.7-0.92, recorded "kicker"
-    # in the slide's shortened list); the Story figure's qualifier and unit pair (story_figure_pair_px: the tall display
-    # ladder's least step), drawn gold or bone with its figure
+    # in the slide's shortened list), drawn gold or bone with its figure
     "figure.unit": ("the stat figure's unit: 0.42 of its step inline, 0.3 stacked or under, 40 design px at least",
                     "carousel", 40 * 4 / 3, 400 * 0.42),
     "kicker.whole_step": ("QF-23's whole-kicker step (3/4 x the kicker token x the stack's scale), recorded",
                           "carousel", TYPE["carousel"]["kicker"] * 3 / 4 * 0.7 * 4 / 3,
                           TYPE["carousel"]["kicker"] * 3 / 4 * 0.92 * 4 / 3),
-    "figure.pair": ("the Story figure's qualifier and unit pair at the tall display ladder's least step", "tall",
-                    TYPE_FALLBACK["tall"]["display_m"] - 0.5, TYPE_FALLBACK["tall"]["display_m"] + 0.5),
     # captype c8 round 8 (lander ruling on round 7: "snap, or declare a thumbnail masthead step with its reason"):
     # declared. The YouTube thumbnail's one masthead size is SYS-B-5's token masthead.youtube_px (48), the step of
     # masthead.fit_ladder(64) at which masthead.hook_ratio_max holds on the worst real hook row (youtube_thumbnail.

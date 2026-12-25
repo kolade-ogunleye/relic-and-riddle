@@ -554,13 +554,12 @@ TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/New_York")
 # abbreviation names another zone (America/Edmonton at UTC-06:00 is "ABT"; tzdata says "CST"), else tzdata's own.
 TIMEZONE_LABEL = os.getenv("TIMEZONE_LABEL", "").strip()
 # Posting slots (daemon only; CLI publishing is immediate). An approved Reel takes the next
-# free day's slot; days alternate between the listed times. Stories follow the Reel; a
+# free day's slot; days alternate between the listed times. A
 # carousel goes out on the listed weekdays at whichever Reel time that day's Reel isn't using.
 # Slots are in the audience's timezone (US Eastern), independent of DEFAULT_TIMEZONE (yours).
 POST_TIMEZONE = os.getenv("POST_TIMEZONE", "America/New_York")
 POST_SCHEDULING = os.getenv("POST_SCHEDULING", "true").lower() in ("true", "1", "yes")
 REEL_POST_TIMES = [t.strip() for t in os.getenv("REEL_POST_TIMES", "12:00,19:00").split(",") if t.strip()]
-STORY_DELAY_MINUTES = int(os.getenv("STORY_DELAY_MINUTES", "45"))
 # Topic bank editorial policy (QF-73). A topic with a "sensitivity" list (deaths, human remains, war, living sacred
 # practice...) is never published within SENSITIVE_TOPIC_GAP_DAYS audience-calendar days (POST_TIMEZONE) of another
 # sensitive topic: 1 keeps at least one clear day between them. Nightly at TOPIC_PROPOSAL_TIME (DEFAULT_TIMEZONE),
@@ -866,7 +865,7 @@ PICTURE_VISION_CHECK = os.getenv("PICTURE_VISION_CHECK", "true").lower() in ("tr
 # A picture check that fails (model overloaded, rate-limited, down) is asked once more after this wait before the
 # picture is left out (operator, 2026-10-27: the gate is enforced, but a good photo is not lost to a blip).
 PICTURE_CHECK_RETRY_SECONDS = max(0.0, float(os.getenv("PICTURE_CHECK_RETRY_SECONDS") or 15))
-# A look at each rendered Story frame and carousel slide (quality step 5, 2026-10-25): findings are shown on
+# A look at each rendered carousel slide (quality step 5, 2026-10-25): findings are shown on
 # the review card and kept in the ledger; they do not block a release until the check is calibrated.
 STILL_VISION_CHECK = os.getenv("STILL_VISION_CHECK", "true").lower() in ("true", "1", "yes")
 # Operator-supplied footage (src/footage.py). Share of runtime footage may take (Meta's originality

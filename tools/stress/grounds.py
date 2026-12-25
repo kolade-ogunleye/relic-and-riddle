@@ -167,7 +167,7 @@ def make(spec: dict, out_dir: Path) -> Path:
 
 
 def credited(paths: list[Path], folder: Path, artist: str = "Stress Test", licence: str = "CC BY 4.0") -> list[Path]:
-    """Copies of `paths` in `folder` with a credits.json beside them (the carousel and Story frames read a photo's
+    """Copies of `paths` in `folder` with a credits.json beside them (the carousel reads a photo's
     credit there; a ground with no credit would be refused for the credit, never stressed for its ground)."""
     folder.mkdir(parents=True, exist_ok=True)
     out, images = [], []

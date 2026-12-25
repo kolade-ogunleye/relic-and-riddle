@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT))
 
 from src import graphics, safe_zones  # noqa: E402
 from src.config import FONTS_DIR  # noqa: E402
-from src.multi_format import MultiFormatGenerator  # noqa: E402
 from src.refusal import collecting  # noqa: E402
 from src.typography import get_font  # noqa: E402
 from src.video_composer import VideoComposer  # noqa: E402
@@ -40,7 +39,7 @@ def overlay(im: Image.Image, kind: str) -> Image.Image:
     layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     small, label = get_font("Montserrat", 26), get_font("Montserrat", 30)
-    if kind in ("reel", "story"):
+    if kind == "reel":
         for p in safe_zones.DELIVERABLES[kind]:
             colour = SHORTS if p == "youtube_shorts" else META
             x0, y0, x1, y1 = safe_zones.PLATFORM_UI[p].box(w, h)
@@ -49,11 +48,11 @@ def overlay(im: Image.Image, kind: str) -> Image.Image:
         bx = safe_zones.safe_box(kind, w, h)
         d.rectangle(bx, outline=(*BOX, 255), width=4)
         d.text((bx[0] + 10, bx[1] + 8), f"{kind} box x {bx[0]}-{bx[2]}  y {bx[1]}-{bx[3]}", font=label, fill=(*BOX, 255))
-        if kind == "reel":
-            gb = graphics.get_text_box(w, h)
-            d.rectangle(gb, outline=(*BOX, 200), width=2)
-            d.text((gb[0] + 10, gb[3] - 40), f"graphics text to y {gb[3]}; captions below", font=small, fill=(*BOX, 230))
-        legend = [("Meta: top 14%, bottom 35%, sides 6%", META)] + ([("YouTube Shorts: top 288, bottom 672, left 48, right 192", SHORTS)] if kind == "reel" else [])
+        gb = graphics.get_text_box(w, h)
+        d.rectangle(gb, outline=(*BOX, 200), width=2)
+        d.text((gb[0] + 10, gb[3] - 40), f"graphics text to y {gb[3]}; captions below", font=small, fill=(*BOX, 230))
+        legend = [("Meta: top 14%, bottom 35%, sides 6%", META),
+                  ("YouTube Shorts: top 288, bottom 672, left 48, right 192", SHORTS)]
         for i, (text, colour) in enumerate(legend):
             d.text((20, h - 60 - 34 * (len(legend) - 1 - i)), text, font=small, fill=(*colour, 255))
     else:  # cover
@@ -93,7 +92,6 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--photos", type=Path, help="the topic's photo folder (for the re-rendered Story frames)")
     args = ap.parse_args()
     run, out = args.run, args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -154,19 +152,6 @@ def main() -> None:
             poster = Image.open(clip.with_suffix(".jpg"))
             overlay(poster, "reel").save(out / f"{kind.replace('_', '-')}-after.jpg", quality=90)
             notes.append(f"{kind} (sample data): bright text pixels outside the graphics box after: {bright_outside(poster, gbox)}.")
-
-        # Stories: the run's frames, then the same copy re-rendered on the topic's photos.
-        for p in sorted((run / "stories").glob("story_*.jpg")):
-            overlay(Image.open(p), "story").save(out / f"{p.stem}-before.jpg", quality=90)
-        photos = sorted(args.photos.glob("*.jpg")) if args.photos else sorted((run / "beat_images").glob("*.jpg"))
-        if photos:
-            slides = MultiFormatGenerator().generate_story_sequence(photos[0], payload, tmp, scene_images=photos)
-            layout = json.loads((tmp / "stories" / "layout.json").read_text(encoding="utf-8"))
-            for p, entry in zip(slides, layout):
-                overlay(Image.open(p), "story").save(out / f"{p.stem}-after.jpg", quality=90)
-            sbox = safe_zones.safe_box("story")
-            notes.append("Stories after: text blocks " + "; ".join(f"{e['frame']} y {e['text_box'][1]}-{e['text_box'][3]}" for e in layout)
-                         + f", all inside the Story box y {sbox[1]}-{sbox[3]} (before, the rule allowed text down to y 1580).")
 
         # The cover: unchanged, shown against the two grid crops.
         cover = run / "thumbnail_cover.jpg"

@@ -17,7 +17,7 @@ its number or span ("11.5", "137-138", "eight to 18"), its scale word ("1.2 MILL
 - `quantity_spans(text)` / `gold_runs(text)`: ruling 8, the gold scope. The number and its unit are gold (the
   figure face's colour); qualifiers (ABOUT, UP TO, EST., OVER ...), dimension words (TALL, DEEP, LONG, ACROSS, AGO)
   and every other word stay bone. One rule on every quantity surface: number cards, stat slides, the scale headline
-  and its on-drawing labels, covers and lockups (src/heading.py), Story reveal frames, hook frames.
+  and its on-drawing labels, covers and lockups (src/heading.py), hook frames.
 - `deck_lead(payload)`: one lead unit per run (the signed scale fact's unit decides; else the narration's).
 
 Topic-agnostic: closed vocabularies of units, count units, hedges and dimension words; no topic names.
@@ -880,8 +880,8 @@ def name_numbers(text: str) -> frozenset:
 
 def names_from(source: str) -> None:
     """Lander ruling 5 (freeze cycle 7 round 3): the run's mixed-case source text (its narration or script) for the
-    all-capitals surfaces drawn after it in this context (headings, covers, cards, the YouTube thumbnail, Story and
-    carousel frames): a number inside a name there is no quantity there either."""
+    all-capitals surfaces drawn after it in this context (headings, covers, cards, the YouTube thumbnail and
+    carousel slides): a number inside a name there is no quantity there either."""
     _NAME_NUMBERS.set(name_numbers(source) if any(c.islower() for c in str(source or "")) else frozenset())
 
 

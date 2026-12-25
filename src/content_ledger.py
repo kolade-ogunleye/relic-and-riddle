@@ -13,7 +13,8 @@ additive migration) holds one row per item a post carried:
 
 A post is (post_key, platform): post_key is "<run_id>:<kind>" for a run's own posts, or a caller's key for a post
 that is not a run's (a Facebook text post, a photo card). Kinds: "reel" (the video on any platform: Facebook,
-Instagram, YouTube Shorts, a TikTok cross-post), "story", "carousel" (the Reel's companions), "fb_text", "fb_photo".
+Instagram, YouTube Shorts, a TikTok cross-post), "carousel" (the Reel's companion), "fb_text", "fb_photo", and "story"
+in the rows of the Story pictures posted until 2026-12-24 (src/story_retired.py), which still count as said and shown.
 
 The gate (check) is consulted wherever a post is planned or booked, and refuses with the reason:
 - a fact already stated on the same platform within CONTENT_FACT_REUSE_DAYS (0 = ever), by a post of a kind in
@@ -22,7 +23,7 @@ The gate (check) is consulted wherever a post is planned or booked, and refuses 
 - a caption identical or near-identical (CAPTION_NEAR_DUPLICATE) to another post's, on any platform. A post's own
   rows (the same post_key: one request's platforms, its booking re-checked, a retry) are never a repeat of it;
 - a hero, cover or card photo another post showed within PHOTO_REUSE_DAYS, on any platform and of any kind. A Reel and
-  its own Stories and carousel are one family (FAMILY_KINDS): they are built on the same photographs by design.
+  its own carousel are one family (FAMILY_KINDS): they are built on the same photographs by design.
 
 Only live rows count: published ones, and booked ones whose booking is still open or has posted (a cancelled,
 failed or expired booking frees what it held) and whose run was not superseded (SUPERSEDED_RUNS: a version sent
@@ -54,7 +55,7 @@ RELEASED_BOOKINGS = ("cancelled", "failed", "expired", "simulated")
 # (simulated: a cancelled booking, or a dry run), so its new version, a later run
 # of the same topic, is never refused by what the superseded version would have said or shown.
 SUPERSEDED_RUNS = ("regenerate", "rejected", "failed", "cancelled", "timeout", "simulated")
-# Fewer words than this after normalization: too short to call a repeat (a one-line Story caption, an emoji)
+# Fewer words than this after normalization: too short to call a repeat (a one-line caption, an emoji)
 CAPTION_MIN_WORDS = 6
 SHINGLE = 3                                        # word n-grams of the near-duplicate measure
 
@@ -336,7 +337,7 @@ def check(db: Any, plan: PostPlan, now: datetime | None = None,
 
     threshold = float(_cfg("CAPTION_NEAR_DUPLICATE", 0.6))
     since = _since(_cfg("CONTENT_CAPTION_REUSE_DAYS", 0), now)
-    # A run's Reel, Stories and carousel are one family (review F1): its carousel caption may paraphrase its Reel's
+    # A run's Reel and carousel are one family (review F1): its carousel caption may paraphrase its Reel's
     # (the dev damascus pair scored 0.67); whether it should is the caption writer's question, not a repeat post's
     # A separate request of the same kind (a TikTok cross-post of the Reel) is held to its own caption.
     captions = [r for r in _live_rows(db, "caption", since=since)
@@ -545,10 +546,10 @@ def carousel_photos(run_dir: Path) -> list[str]:
 
 
 def run_plans(run: dict[str, Any], platforms: list[str], sheet: dict[str, Any] | None = None,
-              kinds: Iterable[str] = FAMILY_KINDS) -> dict[str, PostPlan]:
-    """The plans of a run's Reel and its companions ({kind: PostPlan}) from its records: the facts each states
-    (run_facts), its caption (the Reel's and the carousel's from the script; Stories carry none), its photographs
-    (the cover's hero for the Reel and its Stories, the carousel's card photos)."""
+              kinds: Iterable[str] = ("reel", "carousel")) -> dict[str, PostPlan]:
+    """The plans of a run's Reel and its carousel ({kind: PostPlan}) from its records: the facts each states
+    (run_facts), its caption (from the script), its photographs (the cover's hero for the Reel, the carousel's card
+    photos). Kind "story": a past Story post's rows (backfill), with its Reel's hero and no caption."""
     payload = run.get("script_payload") or {}
     topic_id = run.get("topic_id") or payload.get("topic_id") or ""
     if sheet is None and topic_id:

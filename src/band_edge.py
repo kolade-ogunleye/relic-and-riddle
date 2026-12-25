@@ -238,7 +238,7 @@ def graded(ground: Image.Image, alpha: np.ndarray, colour, full: float | None = 
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGB")
 
 
-# Freeze cycle 5 (stream PLATES, PLATES-15; panel 6: Story gold lines at 4.92-5.18:1, carousel headings and bodies at
+# Freeze cycle 5 (stream PLATES, PLATES-15; panel 6: gold lines at 4.92-5.18:1, carousel headings and bodies at
 # 4.8-5.3 on bright photographs, the Richat closing slide's body under 7:1 once its photograph moved): a text band's
 # depth was solved for the band's own 95th-percentile pixel, while each line is judged on the brightest pixels round
 # ITS glyphs, so a bright patch under one line was answered by that line's halo, raised only to the 4.8 placement
@@ -251,7 +251,7 @@ TEXT_PCT = 97.0     # per glyph-wide slice: the line is judged glyph by glyph on
 TEXT_RING = 4       # px round the line's ink box: a glyph's immediate surround (typography.GLYPH_SURROUND)
 TEXT_SLICE = 0.7    # a slice's width, in the line's height: about one glyph
 # the band is planned this much above the target (as placement plans 4.8 for the 4.5 gate): the band's 8-bit alpha,
-# the glyph's antialiased ink and the composed measure read a planned 7.0 at 6.87-6.97 on the dev Story frames, and
+# the glyph's antialiased ink and the composed measure read a planned 7.0 at 6.87-6.97 on the dev frames, and
 # 1.04 still left 11 of 1,103 dev corpus lines at 6.63-6.98 (a heading's own ring, a stat over the split's fade)
 TEXT_PLAN_MARGIN = 1.10
 

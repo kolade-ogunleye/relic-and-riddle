@@ -940,7 +940,7 @@ def audit_scene_feedback(audit: Optional[Dict[str, Any]]) -> str:
 
 class QualityAuditor:
     """Deterministic release audits: loudness, graphic/narration sync, graphic motion freeze,
-    caption contrast and clearance, plus the carousel, story, thumbnail and policy checks.
+    caption contrast and clearance, plus the carousel, thumbnail and policy checks.
     It reports; it repairs nothing (a defect is fixed by re-running the stage that made it)."""
 
     def __init__(self):
@@ -1417,147 +1417,6 @@ class QualityAuditor:
             "slides_audited": len(slides),
         }
 
-    def audit_story_cards(self, story_dir: Path, payload: Optional[Dict[str, Any]] = None,
-                          look: bool = True) -> Dict[str, Any]:
-        """Audits generated Story frames for 9:16 aspect ratio, blank cards, UI safe zone violations, and engagement bait,
-        then looks at each frame with its own words (still_vision; informational findings). `look` False: the measured
-        checks only, no model call (an edited Story, src/story_edit.py)."""
-        target_dir = story_dir / "stories" if (story_dir / "stories").is_dir() else story_dir
-        issues: List[Dict[str, Any]] = []
-        score = 100
-        cards = sorted(list(target_dir.glob("story_*.jpg")) + list(target_dir.glob("story_*.png")))
-        if not cards:
-            return {
-                "score": 0,
-                "certified": False,
-                "issues": [{"type": "missing_stories", "severity": "critical", "issue": f"No story cards found in {target_dir}"}],
-                "cards_audited": 0,
-            }
-
-        for idx, card_path in enumerate(cards, start=1):
-            try:
-                with Image.open(card_path) as im:
-                    w, h = im.size
-                    if abs((w / h) - (9 / 16)) > 0.05:
-                        issues.append({
-                            "type": "non_standard_aspect_ratio",
-                            "severity": "major",
-                            "issue": f"Story card {idx} ({card_path.name}): non-9:16 aspect ratio ({w}x{h})",
-                            "card": card_path.name,
-                        })
-                        score -= 20
-
-                    gray = im.convert("L")
-                    stat = ImageStat.Stat(gray)
-                    stddev = stat.stddev[0] if stat.stddev else 0.0
-                    if stddev < 1.0:
-                        issues.append({
-                            "type": "blank_card",
-                            "severity": "critical",
-                            "issue": f"Story card {idx} ({card_path.name}): rendered card appears blank/monochrome (stddev={stddev:.1f})",
-                            "card": card_path.name,
-                        })
-                        score -= 30
-
-                    # Margin and clipping check: when layout was measured with font metrics, use its exact records.
-                    # Raw pixel standard deviation is only a fallback for unmeasured cards without layout sidecars
-                    # (production Antikythera 30 Oct: story_01 photo had stddev=69.75 at the edge, blocking release
-                    # despite all text being locked inside the safe zone).
-                    from . import still_layout
-                    layout_entry = still_layout.load(card_path)
-                    if layout_entry is not None:
-                        for prob in (still_layout.check(card_path) or []):
-                            if "text_cut_off" in prob or "leaves its safe zone" in prob:
-                                issues.append({
-                                    "type": "story_margin_encroachment",
-                                    "severity": "major",
-                                    "issue": f"Story card {idx} ({card_path.name}): {prob}",
-                                    "card": card_path.name,
-                                })
-                                score -= 15
-                    else:
-                        mid_top = int(h * 0.20)
-                        mid_bot = int(h * 0.85)
-                        left_strip = gray.crop((0, mid_top, 8, mid_bot))
-                        right_strip = gray.crop((w - 8, mid_top, w, mid_bot))
-                        l_stat = ImageStat.Stat(left_strip)
-                        r_stat = ImageStat.Stat(right_strip)
-                        if l_stat.stddev and l_stat.stddev[0] > 65.0:
-                            issues.append({
-                                "type": "story_margin_encroachment",
-                                "severity": "major",
-                                "issue": f"Story card {idx} ({card_path.name}): graphics or text clipped at left canvas margin",
-                                "card": card_path.name,
-                            })
-                            score -= 15
-                        if r_stat.stddev and r_stat.stddev[0] > 65.0:
-                            issues.append({
-                                "type": "story_margin_encroachment",
-                                "severity": "major",
-                                "issue": f"Story card {idx} ({card_path.name}): graphics or text clipped at right canvas margin",
-                                "card": card_path.name,
-                            })
-                            score -= 15
-            except Exception as e:
-                issues.append({
-                    "type": "corrupt_card",
-                    "severity": "critical",
-                    "issue": f"Story card {idx} ({card_path.name}): failed to load image: {e}",
-                    "card": card_path.name,
-                })
-                score -= 30
-
-        # The text block of each frame (recorded by the renderer) inside the area Meta leaves free on a Story.
-        layout_file = target_dir / "layout.json"
-        if layout_file.is_file():
-            from . import safe_zones
-            try:
-                for entry in json.loads(layout_file.read_text(encoding="utf-8")):
-                    if entry.get("refused"):     # a frame refused, not drawn (QF-94): its reason is on the review card
-                        continue
-                    w, h = entry.get("size") or (1080, 1920)
-                    drawn, source = entry.get("body_drawn"), entry.get("body_source")
-                    budget = entry.get("copy_budget") or {}
-                    if budget.get("over_by"):
-                        issues.append({"type": "story_copy_over_budget", "severity": "minor", "card": entry.get("frame"),
-                                       "issue": f"Story frame {entry.get('frame')}: its copy's ink foot is "
-                                                f"{budget.get('ink_foot')} px, {budget['over_by']} px over the Story "
-                                                f"copy budget ({budget.get('budget')} px): the photograph shows less"})
-                    if source and drawn is not None and (drawn != source or not drawn.rstrip().endswith((".", "!", "?", "’", '"'))):
-                        # A frame's text shortened or ending mid-sentence (a posted Kailasa frame, 2026-10-25).
-                        issues.append({"type": "story_text_incomplete", "severity": "major", "card": entry.get("frame"),
-                                       "issue": f"Story frame {entry.get('frame')}: its text was shortened to fit "
-                                                f"({len(drawn.split())} of {len(source.split())} words): ...{drawn[-60:]}"})
-                        score -= 15
-                    from .multi_format import STORY_BODY_LINES, STORY_BODY_PX
-                    if entry.get("body_px") and (entry["body_px"] < STORY_BODY_PX or (entry.get("body_lines") or 0) > STORY_BODY_LINES):
-                        # Too small to read on a phone, or spilling past its three lines (operator, 2026-10-25).
-                        issues.append({"type": "story_text_too_small", "severity": "major", "card": entry.get("frame"),
-                                       "issue": f"Story frame {entry.get('frame')}: body set at {entry['body_px']} px on "
-                                                f"{entry.get('body_lines')} lines (needs {STORY_BODY_PX} px, at most {STORY_BODY_LINES} lines)"})
-                        score -= 15
-                    if not safe_zones.inside(tuple(entry["text_box"]), safe_zones.safe_box("story", w, h)):
-                        issues.append({"type": "story_text_outside_safe_zone", "severity": "major", "card": entry.get("frame"),
-                                       "issue": f"Story frame {entry.get('frame')}: text block {entry['text_box']} leaves the Story safe area "
-                                                f"{safe_zones.safe_box('story', w, h)}"})
-                        score -= 15
-            except (ValueError, KeyError, TypeError) as e:
-                issues.append({"type": "story_layout_unreadable", "severity": "minor", "issue": f"stories/layout.json: {e}"})
-
-        if look:
-            from . import still_vision
-            words = [still_vision.story_copy(payload, i) for i in range(len(cards))]
-            issues.extend(still_vision.findings(cards, "Story frame", words, "story_frame_look", "card"))
-
-        final_score = max(0, min(100, score))
-        certified = (final_score == 100 and len([iss for iss in issues if iss.get("severity") in ("critical", "major")]) == 0)
-        return {
-            "score": final_score,
-            "certified": certified,
-            "issues": issues,
-            "cards_audited": len(cards),
-        }
-
     def audit_thumbnails(self, cover_path: Optional[Path], grid_path: Optional[Path],
                          payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Audits video cover (9:16) and profile grid thumbnail (1:1) for dimensions, profile crop safety, and contrast,
@@ -1646,8 +1505,8 @@ class QualityAuditor:
 
         # 2. Engagement Bait Linter
         caption = payload.get("caption", "") or payload.get("description", "")
-        story_opts = payload.get("poll", {}).get("options", [])
-        combined_text = f"{caption} {' '.join(str(o) for o in story_opts)}".lower()
+        options = payload.get("poll", {}).get("options", [])
+        combined_text = f"{caption} {' '.join(str(o) for o in options)}".lower()
 
         bait_patterns = [
             r"\b(comment|vote|reply|type)\s+(with\s+)?(yes\b|no\b|a\s+or\s+b|1\s+or\s+2|agree\b)",
@@ -1692,7 +1551,7 @@ class QualityAuditor:
         run_dir: Path,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Audits the master once, plus the carousel, stories, thumbnails and publishing policy.
+        """Audits the master once, plus the carousel, thumbnails and publishing policy.
         Certified only if every audit passes; the score is the lowest of them."""
         final_audit = self.audit_rendered_timeline(
             video_path,
@@ -1710,7 +1569,6 @@ class QualityAuditor:
                  final_audit["score"], final_audit["certified"], len(final_audit["issues"]))
         # Atomic Multi-Asset Audit Integration
         carousel_audit = None
-        story_audit = None
         thumb_audit = None
         policy_audit = None
 
@@ -1720,12 +1578,6 @@ class QualityAuditor:
             target_c = c_dir if c_dir.is_dir() else (run_dir / "carousel")
             if list(target_c.glob("carousel_slide_*.jpg")):
                 carousel_audit = self.audit_carousel_slides(target_c, payload=payload_obj)
-
-        s_dir = kwargs.get("story_dir") or (run_dir / "stories")
-        if s_dir and (s_dir.is_dir() or (run_dir / "stories").is_dir()):
-            target_s = s_dir if s_dir.is_dir() else (run_dir / "stories")
-            if list(target_s.glob("story_*.jpg")) or list(target_s.glob("story_*.png")):
-                story_audit = self.audit_story_cards(target_s, payload=payload_obj)
 
         cov_p = kwargs.get("cover_path") or (run_dir / "thumbnail_cover.jpg")
         grid_p = kwargs.get("grid_path") or (run_dir / "thumbnail_profile_grid.jpg")
@@ -1755,12 +1607,6 @@ class QualityAuditor:
             if not carousel_audit["certified"]:
                 is_atomic_cert = False
 
-        if story_audit:
-            all_issues.extend(story_audit["issues"])
-            scores.append(story_audit["score"])
-            if not story_audit["certified"]:
-                is_atomic_cert = False
-
         if thumb_audit:
             all_issues.extend(thumb_audit["issues"])
             scores.append(thumb_audit["score"])
@@ -1779,7 +1625,7 @@ class QualityAuditor:
             is_atomic_cert = False
 
         atomic_score = min(scores) if scores else 100
-        log.info("Quality audit (every surface: timeline, carousel, Stories, covers, policy, text contrast): "
+        log.info("Quality audit (every surface: timeline, carousel, covers, policy, text contrast): "
                  "score=%d/100, certified=%s, issues=%d", atomic_score, is_atomic_cert, len(all_issues))
 
         return {
@@ -1791,7 +1637,6 @@ class QualityAuditor:
             "atomic_breakdown": {
                 "video": {"score": final_audit["score"], "certified": final_audit["certified"]},
                 "carousel": carousel_audit,
-                "stories": story_audit,
                 "thumbnails": thumb_audit,
                 "policy": policy_audit,
                 "text_contrast": contrast_audit,
@@ -1916,7 +1761,7 @@ def verify_motion_hook_integrity(
 
 # ---------------------------------------------------------------- text contrast on delivered, graded pixels (2026-10-29)
 # Every text element is drawn at a measured contrast (typography.place_text) and its ratio is recorded where it was
-# drawn: in still_layout.json for the Stories, carousel slides and covers, measured again on the saved JPEG, and in
+# drawn: in still_layout.json for the carousel slides and covers, measured again on the saved JPEG, and in
 # <clip>.contrast.json beside each graphic, measured on its last frame through the master's graphic path. The captions
 # are measured here, on the master itself: every frame where captions are on screen, the caption file drawn again as
 # plain white glyphs on black (no pill, outline or halo) for libass's coverage, each letter against its own surround
@@ -2596,12 +2441,12 @@ def caption_unmeasured(captions: Optional[Dict[str, Any]], expect_captions: bool
 
 
 def text_contrast_audit(run_dir: Path, video: Optional[Path] = None, ass_file: Optional[Path] = None) -> Dict[str, Any]:
-    """Every surface's text contrast for the run: stills (Stories, carousel copies, covers), graphics (graded) and
+    """Every surface's text contrast for the run: stills (carousel copies, covers), graphics (graded) and
     the master's captions. {"issues", "captions", "score", "certified"}."""
     from .brand import TEXT_CONTRAST
     run_dir = Path(run_dir)
     found: List[str] = []
-    for folder in (run_dir / "stories", run_dir / "carousel", run_dir / "carousel_fb", run_dir):
+    for folder in (run_dir / "carousel", run_dir / "carousel_fb", run_dir):
         found += still_contrast_problems(folder)
     if (run_dir / "graphics").is_dir():
         found += graphic_contrast_problems(run_dir / "graphics")

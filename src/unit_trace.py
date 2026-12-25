@@ -686,7 +686,7 @@ its "about" included. Never convert or round anything yourself: a measure with n
 - Narration (the voice drops brackets): "about 280 feet, or 85 meters," the first time the main measure is said; that
   measure again, and any lesser one the word range has no room for, in the US figure alone. A figure that needs its
   "about" is told in the body, never in the first sentence, the payoff or the final loop sentence.
-- Captions, slides, stories and the first comment: "about 280 feet (85 m)", or the US figure alone where room is short.
+- Captions, slides and the first comment: "about 280 feet (85 m)", or the US figure alone where room is short.
 - Titles and covers: the US figure alone, with its hedge. A number card: "About 280 ft (85 m)" within its limit, else
   the US figure alone, and only a figure the narration says. A scale comparison: the US figure's number, in ft.
 - A limit keeps the fact's own words on the metric figure: "about 20 feet, or just over 6 meters".

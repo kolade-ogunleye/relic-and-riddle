@@ -1,6 +1,6 @@
 """Where each platform draws its own interface over our pictures, and the box our text and figures must stay
 inside for every deliverable (operator, 2026-10-24: "ensure our visual contents are within each social media
-platform's safe UI"). One statement, read by the caption renderer, the graphics, the Story frames, the covers
+platform's safe UI"). One statement, read by the caption renderer, the graphics, the covers
 and the automated video check, so the numbers cannot drift apart again.
 
 Reference frame 1080x1920 (9:16). Figures and their sources (Reels re-read 2026-11-08, QF-24):
@@ -20,17 +20,13 @@ Reference frame 1080x1920 (9:16). Figures and their sources (Reels re-read 2026-
     static profile.
   Their union is the shared organic Reel rectangle (113, 288)-(848, 1370), approved 2026-11-09
   (decision QF-24/QF-87 layout).
-- Stories (Instagram and Facebook) keep Meta's guide: "leaving roughly 14% of the top, 35% of the bottom, and 6%
-  on each side of your asset free from text, logos, or other key creative elements"
-  (facebook.com/business/ads-guide/video/instagram-story). At 1920 px: 269 top, 672 bottom, 65 each side. The
-  Reel screenshots say nothing about the Story viewer, so its profile is unchanged.
 - Instagram profile grid: 3:4 since January 2025 (the centre 1080x1440 of a 9:16 cover). The older 1:1 crop
   (centre 1080x1080) is kept as the stricter bound for cover text, as it already was.
 - Carousel 4:5 (1440x1800 since 2026-10-28, laid out in 1080-wide design px): shown whole in both feeds; the
   profile grid shows its centre 3:4 (1013x1350 at 1080), so the 80 px side margins the slides keep are enough.
 
 A Reel goes to all three Reel platforms, so its box is the intersection of their safe areas (the largest
-inset on each side); a Story goes to the two Meta surfaces. The 16:9 documentary (YouTube long-form) keeps its
+inset on each side). The 16:9 documentary (YouTube long-form) keeps its
 own broadcast title-safe bounds in graphics.get_text_bounds and is not covered here.
 """
 from __future__ import annotations
@@ -65,17 +61,13 @@ PLATFORM_UI: Dict[str, Inset] = {
     "instagram_reels": Inset(top=245, bottom=418, left=113, right=228),
     "facebook_reels": Inset(top=244, bottom=550, left=113, right=228),
     "youtube_shorts": Inset(top=288, bottom=538, left=65, right=232),
-    "instagram_story": Inset(top=269, bottom=672, left=65, right=65),
-    "facebook_story": Inset(top=269, bottom=672, left=65, right=65),
 }
 
 DELIVERABLES: Dict[str, Tuple[str, ...]] = {
     "reel": ("instagram_reels", "facebook_reels", "youtube_shorts"),
-    "story": ("instagram_story", "facebook_story"),
 }
 
 SOURCES = {
-    "meta": "https://www.facebook.com/business/ads-guide/video/instagram-story",
     "youtube": "https://support.google.com/youtube/answer/16215842",
     "meta_reels_observed": "docs/reviews/quality-fixes-2026-11/QF-24/platform-overlays.json",
 }
@@ -89,12 +81,11 @@ def union(*platforms: str) -> Inset:
 
 
 REEL = union(*DELIVERABLES["reel"])      # Inset(288, 550, 113, 232): x 113..848, y 288..1370 at 1080x1920
-STORY = union(*DELIVERABLES["story"])    # Inset(269, 672, 65, 65):  x 65..1015, y 269..1248
 
 
 def safe_box(kind: str, width: int = REFERENCE_WIDTH, height: int = REFERENCE_HEIGHT) -> Tuple[int, int, int, int]:
-    """The box a deliverable's text and figures must stay inside ("reel" or "story")."""
-    return {"reel": REEL, "story": STORY}[kind].box(width, height)
+    """The box a deliverable's text and figures must stay inside ("reel")."""
+    return {"reel": REEL}[kind].box(width, height)
 
 
 # The 9:16 margin token (design-freeze cycle 0 round 7, panel F19): text set flush to the safe box's edge (the

@@ -16,7 +16,7 @@ GENERAL_SYSTEM = script_engine.SYSTEM_PROMPT.replace(
     "so every factual statement you write must come from the verified facts or research you are given.")
 
 GENERAL_FACTS_ONLY = """Write from the verified facts only. Every factual statement in the narration, caption, title,
-on-screen text, slides, stories and first comment must come from a listed fact. For a disputed fact, keep its hedge
+on-screen text, slides and first comment must come from a listed fact. For a disputed fact, keep its hedge
 and phrase it naturally (for example "physicists calculate that...", "models suggest roughly...", "ranging between X and Y").
 Never begin a sentence with a bare hedge word such as "Estimated," or "Approximately,"; work the hedge into the sentence.
 Do not add details, names, causes, numbers or dates that are not in a fact, and do not derive new figures (no

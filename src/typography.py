@@ -384,7 +384,7 @@ def fit_lines(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont
     if not text:
         return [], font
     name = _font_name(font)
-    ratio = FIT_MIN_RATIO if min_ratio is None else min_ratio  # 1.0: never smaller (Story body, 2026-10-25)
+    ratio = FIT_MIN_RATIO if min_ratio is None else min_ratio  # 1.0: never smaller
     sizes = [font.size] + ([s for s in range(font.size - 2, int(font.size * ratio) - 1, -2)] if name else [])
     for size in sizes:
         f = field_face(text, font if size == font.size else get_font(name, size, role=font_tag(font)))   # one face
@@ -431,7 +431,7 @@ def fit_text(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_wid
              quiet: bool = False, balance: bool = True, role: Optional[str] = None
              ) -> Tuple[List[str], ImageFont.FreeTypeFont, bool]:
     """Text fitted to a box with the font's real metrics (the shaped run: kerning and the default OpenType
-    features, font_engine), so it can never run past the box (still-layout audit, 2026-10-28: a Story body cut at
+    features, font_engine), so it can never run past the box (still-layout audit, 2026-10-28: a body cut at
     "35 meshing", a cover tagline missing). In order: wrap at the design size; step the size down by 2 px to
     `min_size`; where nothing fits, raise TextFitError (QF-23: checked copy is never shortened, no sentence, word or
     qualifier dropped and no ellipsis added; the surface is refused instead). `sentences` is kept for the callers'

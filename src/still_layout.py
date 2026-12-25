@@ -1,6 +1,6 @@
-"""The measured layout of each still (Story frame, Reel cover, carousel slide), checked after it is drawn
+"""The measured layout of each still (Reel cover, carousel slide), checked after it is drawn
 (still-layout audit, 2026-10-28: production Antikythera 1 and Richat 2 were rejected after the vision look
-reported a Story body cut at "35 meshing", a cover whose tagline "MAURITANIA'S BULLSEYE" was missing, and a
+reported a body cut at "35 meshing", a cover whose tagline "MAURITANIA'S BULLSEYE" was missing, and a
 carousel header colliding with what was under it; the look only noted them).
 
 Every renderer records each block of text and each badge it draws as the box PIL measured for it (the real
@@ -13,9 +13,9 @@ redraw that still once with the tighter fit.
 
 Freeze cycle 3 (SYS-S1-4): a still is never delivered against its own record. `problems()` also lists each element
 whose recorded ratio (planned or delivered) is under its gate (the element's own "gate", else brand.TEXT_CONTRAST:
-stress baseline items 22 and 24, a carousel / Story heading recorded at 1.00-1.27 and delivered), and `drawn()`
+stress baseline items 22 and 24, a carousel heading recorded at 1.00-1.27 and delivered), and `drawn()`
 raises refusal.OwnRecordFailed when the tighter fit still has a problem (it used to log and deliver): the caller's
-hold records the refusal for that surface (main.hold_layout_error; the cover job)."""
+hold records the refusal for that surface (carousel_lazy.draw; the cover job)."""
 from __future__ import annotations
 
 import importlib
@@ -56,7 +56,7 @@ class Layout:
         self.protected: List[Dict[str, Any]] = [{"name": n, "box": [int(v) for v in b]} for n, b in (protected or [])]
         self.elements: List[Dict[str, Any]] = []
         self.shortened: List[str] = []
-        self.meta: Dict[str, Any] = {}   # a renderer's own record (the Story frame's layout.json entry)
+        self.meta: Dict[str, Any] = {}   # a renderer's own record
 
     def add(self, name: str, box, zone: Optional[Box] = None) -> Box:
         box = tuple(int(round(v)) for v in box)
@@ -138,9 +138,8 @@ def save(still: Path, layout: Layout, recipe: Dict[str, Any], attempts: int = 1)
              **text_records(layout)}
     # freeze cycle 5 (stream PLATES): the frame's masthead decision (drawn and how, withheld and why, left off by
     # rule) is kept with the still; an undrawn masthead has no element, so its record lived only in memory
-    # (and a Story frame's pointer decision, ruling 2026-11-26: withheld without a tap target, by rule)
     # (layout c8, panel instrument ruling V1: the frame's layout record, the subject box and the text boxes on it)
-    for key in ("masthead", "pointer", "layout_record"):
+    for key in ("masthead", "layout_record"):
         kept = (getattr(layout, "meta", None) or {}).get(key)
         if isinstance(kept, dict):
             entry[key] = dict(kept)

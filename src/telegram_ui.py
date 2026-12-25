@@ -88,8 +88,7 @@ PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                "rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                "rvshow", "rvua",
                "rvx",   # UI-01g: the carousel preview inside the review panel, and its pages
-               "rvf",   # QF-175: Edit text's Full caption
-               "rvy"}   # rc90: Edit text's Story text
+               "rvf"}   # QF-175: Edit text's Full caption
 # The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
 # has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is
 # /reviews history, /chart is /analytics chart). Each draws the screen of its callback key; typed_callback gives

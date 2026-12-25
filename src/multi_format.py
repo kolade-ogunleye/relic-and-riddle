@@ -1,12 +1,10 @@
 """
 src/multi_format.py
 ===================
-Companion assets derived from the Reel's script package, for manual posting:
-1. 2-frame Story sequence (1080x1920): hook and revelation (QF-80). The third frame, the poll's
-   question, is no longer made or posted: its native poll sticker cannot be posted through the API,
-   so the frame went out as a question with nothing to answer it (STORY_FRAMES, RETIRED_STORY_FRAMES).
-2. 7-slide carousel (1440x1800, 4:5): cover, matched-photo fact slides, closing question.
-Stories and carousels are posted on their own schedule (src/post_schedule.py).
+Companion assets derived from the Reel's script package:
+1. 7-slide carousel (1440x1800, 4:5): cover, matched-photo fact slides, closing question, posted on its own schedule
+   (src/post_schedule.py).
+2. companion_posting.json: the Reel's copy as each platform takes it, for posting by hand (write_companion).
 """
 
 import contextlib
@@ -30,28 +28,20 @@ from .brand_system import (
     type_px,
 )
 from .config import VIDEO_HEIGHT, VIDEO_WIDTH
-from .font_engine import GlyphRefused, choose_face, surface
 from .heading import (
     FIGURE as FIGURE_ROLE,
     GOLD_ROLES,
-    Form,
-    field_runs,
     ideal_seam,
-    lockup_fields,
-    set_field,
     set_heading,
 )
 from .typography import (
     font_tag,
-    LayoutError,
     role_font,
     TextFitError,
     cap_height,
     cover_crop,
     drawable,
-    field_font,
     fit_font,
-    fit_line,
     fit_text,
     get_font,
     is_video,
@@ -79,92 +69,6 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# The poll frame's room for the native poll sticker, which the operator places when posting (y range on the
-# 1080x1920 frame). Nothing is drawn there: the frame asks the question and the sticker answers it. It drew its
-# own A and B option boxes and "REPLY WITH A OR B" until 2026-10-29: fake poll controls and a set-reply ask,
-# which the engagement-bait check itself flags ("Reply A").
-POLL_STICKER_ROOM = (1300, 1560)
-
-# The Story sequence that is made, booked and posted (QF-80, 2026-11-09: option 1 of
-# decisions/QF-80-stories-threshold.md): hook and reveal, numbered by their place in the sequence. The poll frame is
-# retired: a frame of that name left by an older run is never booked or posted. Its rendering path (asks_poll below)
-# stays for redrawing an older run's recorded recipe only.
-STORY_FRAMES = ("story_01_hook.jpg", "story_02_reveal.jpg")
-RETIRED_STORY_FRAMES = ("story_03_question.jpg",)
-
-
-def story_posting_frames(paths) -> list[tuple[int, str]]:
-    """The Story frames to post from `paths`, in order, as (part, path): a retired frame is dropped and at most
-    len(STORY_FRAMES) frames remain. Each part is the frame's place in STORY_FRAMES when every frame carries its
-    sequence name (a retried reveal stays part 2, so its idempotency key and its reach, audience <platform>_story2,
-    keep the reveal's number); otherwise the frames are numbered in order."""
-    kept = [str(p) for p in paths if Path(p).name not in RETIRED_STORY_FRAMES][:len(STORY_FRAMES)]
-    if all(Path(p).name in STORY_FRAMES for p in kept):
-        return [(STORY_FRAMES.index(Path(p).name) + 1, p) for p in kept]
-    return list(enumerate(kept, 1))
-
-STORY_BODY_PX = 46      # the Story body's size; never shrunk below it (2026-10-25: 30 px read as ~11 pt; 40 until
-                        # the overhaul of 2026-10-29, which sets it at the critic's measured 46-48 px, ~16 pt)
-STORY_BODY_LINES = 3
-STORY_POINTER = "FULL STORY ON OUR PROFILE"   # the hook frame's pointer to the Reel (lane D cycle 4: no link sticker)
-# Operator reversal, 2026-11-28 (dev run c6 review): the hook frame points to the Reel again. The lander ruling of
-# 2026-11-26 (draw the line only with a tap target the publisher can attach) is withdrawn: the wording names the
-# profile, which the Story's own account header opens, so it promises no link the frame lacks (ruling of lane D
-# cycle 4, OVERNIGHT-DELEGATION 2026-11-12, 02:40: "Story pointer FULL STORY ON OUR PROFILE"). The line is drawn in
-# the block where the design laid it and recorded on the frame (lay.meta["pointer"]: shown).
-
-
-# Round 11b (ruling R10): the pointer's room is built from its drawn token, not the 36 px it was drawn at. Its baseline
-# sits STORY_POINTER_LEAD em of its own size below the body's last baseline, and the frame plans STORY_POINTER_ROOM em
-# for it: the approved 96 and 110 px at 36 px (lane D cycle 4), so 80 and 92 px at the 30 px label token.
-STORY_POINTER_LEAD = 96 / 36
-STORY_POINTER_ROOM = 110 / 36
-
-STORY_BODY_WEIGHT = 600  # Montserrat SemiBold (2026-11-02 round 2: stated, so a default elsewhere cannot thin it)
-STORY_TITLE_W = 860      # the title's measure: three lines at its design size before it shrinks (2026-11-02)
-STORY_TITLE_LINES = 3
-# Freeze lane D cycle 1 (carry-in 1): the reveal's hero figure takes the figure role's size steps (the system's
-# figure ladder: TYPE["tall"]["figure"] 300, then the steps youtube_thumbnail.FIGURE_STEPS declares, held equal by
-# tests), the largest whose numeral fits the title's measure; never a continuous fit (it was fit_font 276 -> 160).
-# The qualifier and the unit are one matched pair on the tall display ladder's least step (story_figure_pair_px:
-# TYPE_FALLBACK["tall"]["display_m"], 96; about 0.3 of the 300 figure, as round 3 designed); the reveal's title takes
-# the Story's one title size (story_title_px), never a share of it under the Story floors (it was 0.66 x: 91 at 138).
-STORY_FIGURE_STEPS = brand_system.FIGURE_STEPS   # SYS-D-1: the system's one figure-step ladder
-STORY_FIGURE_GAP = 18    # qualifier to figure and figure to unit, cap to cap (28 and 22 before round 3)
-STORY_INLINE_GAP = 0.45   # an inline qualifier to its numeral, as a share of the qualifier's cap height (round 4)
-# The poll frame's sticker room sits directly under the question (2026-11-02 round 2: at y 1300-1560 it was half a
-# screen from the words it answers), on a quiet ink panel, nothing drawn in it; recorded per frame in layout.json
-# (`poll_sticker_room`) and as the frame's protected region. Every frame still leaves POLL_STICKER_ROOM empty.
-# Round 3 (2026-11-02): the room is Instagram's default poll footprint (about 760 x 300 on the 1080 frame), centred on
-# the text column, and sits on a feathered ink band built with scrim(), not a hard-edged rectangle (a flat grey box on
-# Richat's grey photo; hard top and bottom edges across Derinkuyu's architecture). The band is full strength across
-# the room, fades over STORY_STICKER_FEATHER px above and below, and is only as deep as the white sticker needs: the
-# band's 95th-percentile luma brought to STORY_STICKER_TARGET (about L* 40). Its box is written to
-# companion_posting.json (story_poll_sticker.position) so the operator places the sticker on it.
-STORY_STICKER_H = 300
-STORY_STICKER_W = 760
-STORY_STICKER_GAP = 36
-STORY_STICKER_FEATHER = 120
-STORY_STICKER_TARGET = 0.37
-def story_qualifier(prefix: str) -> str | None:
-    """A Story title's words before its figure as the hedge the figure is drawn with, or None when they are not one:
-    the system's one hedge list (src/figures.py HEDGES; QF-145, operator ruling 6: "ESTIMATED" is a qualifier), an
-    abbreviation spelled out (HEDGE_DRAWN: "EST." -> "ESTIMATED"). It was a list of its own without ESTIMATED,
-    AN ESTIMATED, AT LEAST or CIRCA, so "ESTIMATED 44 M" stayed a plain title on the reveal."""
-    from .figures import HEDGE_DRAWN, HEDGES
-    p = " ".join((prefix or "").split()).lower()
-    if p and p not in HEDGES and len(p) > 1 and p + "." in HEDGES:   # "APPROX" / "EST" written without the stop
-        p += "."
-    if not p or p not in HEDGES:
-        return None
-    return HEDGE_DRAWN.get(p, p).upper()
-
-
-def story_figure_pair_px() -> int:
-    """The reveal's qualifier and unit size: the tall display ladder's least step (read at call time)."""
-    return round(brand_system.TYPE_FALLBACK["tall"]["display_m"])
-
-
 _RANGE_DASH = re.compile(r"(?<![\w.,-])(\d[\d,]*(?:\.\d+)?)\s*(?:-|\u2014|\s\u2013\s)\s*(\d[\d,]*(?:\.\d+)?)(?![\d-])")
 
 
@@ -183,61 +87,6 @@ def typeset(text: str) -> str:
     return t.replace('"', "\u201d")
 
 
-def story_display(line: str) -> str:
-    """A Story title line as display type: no tilde glyph ("~280" -> "ABOUT 280") and a figure's unit in its
-    short form ("280 FEET DEEP" -> "280 FT DEEP"); the figure itself is never changed."""
-    from .typography import _FIGURE, _figure_ok, _unit
-    line = re.sub(r"~\s*(?=\d)", "ABOUT ", line or "")
-
-    def short(m):
-        info = _unit(m.group("unit"))
-        if not info or not _figure_ok(m) or m.group("sep") == "-":   # "THE 25-MILE" stays an adjective
-            return m.group(0)
-        return f"{m.group('num')}{m.group('plus')} {info[3].upper()}"
-    return " ".join(_FIGURE.sub(short, line).split())
-
-
-def story_figure(line1: str, line2: str):
-    """The reveal frame's hero: {"number", "unit", "qualifier", "title"} when a title line carries a measured
-    figure (a number with its unit), else None. The unit line keeps what the line says of the figure
-    ("FT DEEP"); a qualifier before it ("ABOUT") is kept, never dropped; the other line is the title."""
-    from .cover_design import monument_figure
-    span = _story_span(line1, line2)
-    if span is not None:      # a stated span is the hero whole ("94\u2013104"), never its first number (round 4)
-        return span or None
-    found = monument_figure({"line1": line1, "line2": line2})
-    if not found or not found[1] or found[2] not in ("line1", "line2"):
-        return None
-    number, unit, field, (a, b) = found
-    text = line1 if field == "line1" else line2
-    prefix, suffix = text[:a].strip(), text[b:].strip()
-    qualifier = story_qualifier(prefix) if prefix else ""
-    if qualifier is None:
-        return None   # words before the figure ("THE 144-FOOT DOME") read as a phrase: the frame stays a title
-    return {"number": number, "unit": " ".join(x for x in (unit, suffix) if x), "qualifier": qualifier,
-            "title": line2 if field == "line1" else line1}
-
-
-def _story_span(line1: str, line2: str):
-    """story_figure for a title line that states a span ("94\u2013104 MILLION YEARS OLD", "BETWEEN 8 AND 9 KM WIDE"):
-    the hero dict with the span whole as its number (round 4, 2026-11-02: ranges are shown whole, never rounded to
-    one figure); {} when a line states a span the frame cannot set as its hero (words before it), so the frame stays
-    the two-tone title; None when neither line states a span."""
-    for field, text in (("line1", line1 or ""), ("line2", line2 or "")):
-        for m in _SPAN.finditer(text):
-            lo = m.group("a") or m.group("a2")
-            if float(lo.replace(",", "")) >= float(m.group("b").replace(",", "")):
-                continue
-            prefix, suffix = text[:m.start()].strip(), text[m.end():].strip()
-            qualifier = story_qualifier(prefix) if prefix else ""
-            if qualifier is None:
-                return {}
-            unit = " ".join(m.group("unit").upper().split())
-            return {"number": f"{lo}\u2013{m.group('b')}", "unit": " ".join(x for x in (unit, suffix) if x),
-                    "qualifier": qualifier, "title": line2 if field == "line1" else line1, "span": True}
-    return None
-
-
 def gate_deck(slides: list[dict[str, Any]], poll: dict[str, Any] | None, script_payload: dict[str, Any], surface: str,
               fields: tuple[str, ...] = ("heading", "body"), title: tuple[str, ...] = ("heading",),
               label: str = "slide", hedged: list[dict[str, Any]] | None = None
@@ -246,7 +95,7 @@ def gate_deck(slides: list[dict[str, Any]], poll: dict[str, Any] | None, script_
     visual_engine.gate_drawn), each slide's `fields` in reading order and the poll's question. Each withheld figure is
     recorded on the run's ledger (record_withheld). A slide whose title fields (`title`) or whose body the gate leaves
     with nothing readable has no other candidate in its deck: the deck is refused (refusal.Declined, rule
-    figure_gate.evidence; main.hold_layout_error holds it), never drawn with the figure or without its words.
+    figure_gate.evidence; carousel_lazy.draw holds it), never drawn with the figure or without its words.
     `hedged` (lane B c3c): when given, a figure that lacks only its signed hedge is drawn with it and appended there
     ({"slide": i or None for the poll, "plain": the plain gate's form}); the caller reverts a slide that does not fit
     (revert_hedges) and records the rest (visual_engine.record_hedged)."""
@@ -456,69 +305,6 @@ def slide_withheld(rows: list[dict[str, Any]], surface: str, i: int, label: str 
     return withheld_record([r for r in rows if r["surface"] == f"{surface} {label} {i}"])
 
 
-def story_fields(slide: dict[str, Any], poll: dict[str, Any] | None = None) -> tuple[str, str]:
-    """A Story frame's two title fields as drawn: display typography, the poll's question as the headline when the
-    slide has none (split by the heading engine), and the authored seam repaired by the engine (round 7, F1: a
-    function word closing line 1 opens line 2 instead, in bone: "SEEN FROM" / "SPACE" -> "SEEN" / "FROM SPACE")."""
-    l1, l2 = (typeset(slide.get(k) or "").upper() for k in ("line1", "line2"))
-    if poll and poll.get("question") and not (l1.strip() or l2.strip()):
-        # Round 4 (2026-11-02): the frame's headline is the slide's own lines (fact-checked with the slide) and the
-        # native sticker asks the poll's question; the question is set as the headline only when the slide has
-        # no lines (it duplicated the sticker word for word, and went on screen unchecked).
-        l1, l2 = split_balanced(typeset(poll["question"]).upper())
-    l1, l2 = story_display(l1), story_display(l2)
-    if l1.strip() and l2.strip():
-        l1, l2, _ = lockup_fields(l1, l2)
-    return l1, l2
-
-
-def story_title_rebreak(rows: list, l1: str, l2: str, font, width: float, d) -> tuple[list, dict] | None:
-    """FX-TYPE S2 (Fable pre-read 2026-12-04: WOODEN STAKES / FOUND, a one-word last row at balance 0.38): a Story
-    title whose two fields, each set on its own, leave a lone last row (line_policy lone_last_row: a one-word last row
-    of a heading of three words or more under heading.balance_min) is re-broken as ONE heading by the policy's own
-    re-break (line_policy.lone_last_rebreak, lander ruling R3: no more rows, no higher line rule broken, the evenest),
-    each word keeping its field's colour (field_runs: the payoff gold, its opening function words bone). `rows`:
-    title_plan's (name, y, run, font, fill, dx) rows of the two fields. Returns (rows with y the drawn line's index,
-    record) or None where no lone last row stands or no legal re-break exists (the stacked form stays).
-    Review round 2 (Odessa A HIDDEN LABYRINTH / CARVED / UNDERGROUND): only a stacked plan that already fits (at most
-    STORY_TITLE_LINES rows, each within `width`) is re-broken, into the same number of rows, so the re-break never
-    changes which size or measure the ladder takes; and only where the lone last row is the SHORT one (its ink under
-    the row above's), as R3 ("a single short word") and the panel instrument read it."""
-    from . import line_policy
-    ys = sorted({r[1] for r in rows})
-    drawn = [" ".join(r[2] for r in sorted((r for r in rows if r[1] == y), key=lambda r: r[5])) for y in ys]
-    ink = [d.textlength(t, font=font) for t in drawn]
-    if (len(drawn) < 2 or len(drawn) > STORY_TITLE_LINES or max(ink) > width
-            or len(drawn[-1].split()) != 1 or ink[-1] >= ink[-2]):
-        return None
-    again = line_policy.lone_last_rebreak(drawn, lambda t: d.textlength(t, font=font), width)
-    if again is None or len(again) != len(drawn):
-        return None
-    words = []   # (word, gold, field name) in reading order, each field coloured as field_rows draws it
-    for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
-        for line_runs in field_runs(text, (), gold, lockup=(l1, l2)):
-            for run, role in line_runs:
-                words += [(w, role in GOLD_ROLES, name) for w in run.split()]
-    out, k = [], 0
-    for i, line in enumerate(again):
-        dx, cur = 0, None
-        for _w in line.split():
-            word, gold, name = words[k]
-            k += 1
-            if cur is not None and cur[1] == gold and cur[2] == name:
-                cur[0].append(word)
-                continue
-            if cur is not None:
-                text = " ".join(cur[0])
-                out.append((cur[2], i, text, font, brand.GOLD if cur[1] else brand.BONE, dx))
-                dx += round(d.textlength(text + " ", font=font))
-            cur = ([word], gold, name)
-        if cur is not None:
-            out.append((cur[2], i, " ".join(cur[0]), font, brand.GOLD if cur[1] else brand.BONE, dx))
-    return out, {"ruled": drawn, "rows": list(again),
-                 "rule": "lone_last_row re-broken as one heading (line_policy.lone_last_rebreak, ruling R3)"}
-
-
 ACCENT_RISE_MIN = 2   # px of ink above the cap line that count as an accent's rise (a capital's antialiasing overshoot is 1)
 
 
@@ -531,98 +317,12 @@ def accent_rise(d, text: str, font, at_least: int = ACCENT_RISE_MIN) -> int:
     return rise if rise >= at_least and rise > 0 else 0
 
 
-def story_title_px(slides: list[dict[str, Any]], tight: bool = False, poll: dict[str, Any] | None = None) -> int:
-    """The Story's ONE title size (round 7, F10; ruling FREEZE-PARK round 4 (2)): for each frame, the largest size
-    from the design size (TYPE tall display_xl; tight 124) down to the ruled one-line floor (106) at which every
-    field sets on one line; a frame none of those sets keeps the design size (the engine breaks it there). The Story
-    takes the least over its frames (a reveal frame's figure sets apart and does not vote; its title, drawn at the
-    Story's size since lane D cycle 1, votes as a field): never below 106."""
-    design = 124 if tight else round(brand_system.type_px("display_xl", "tall"))
-    floor = GATES["heading.story_one_line_floor"]
-    # cycle 0 round 8 (panel TY-A-6): the tall canvas's display ladder steps only (150, 138, 124, 120, 112 down to
-    # the floor), never a size between them (the Richat Story drew 128); sizes in reference units (ruling 6)
-    steps = [round(s) for s in brand_system.display_steps("tall", floor) if s <= design]
-    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    sizes = []
-    for i, slide in enumerate(slides):
-        l1, l2 = story_fields(slide, poll)
-        hero = story_figure(l1, l2) if i == 1 else None
-        fields = [t for t in ((hero["title"],) if hero else (l1, l2)) if t.strip()]
-        if not fields:
-            continue
-        one = next((sz for sz in steps
-                    if all(d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')) <= STORY_TITLE_W for t in fields)),
-                   None)
-        sizes.append(one or design)
-    return max(floor, min(sizes)) if sizes else design
-
-
-# The Story's text column starts here, 19 px inside the safe box (2026-10-29: left-aligned). PLATES-14 (freeze c5):
-# moving it to the margin token moved the type over another ground (and the photo window with it): 31 Story elements
-# read lower than base, against ruling N2 (2026-11-26, review 2): kept at 84; PLATES-14 recorded open on the Story.
-STORY_MARGIN = 84
-
-
-def story_body_width() -> int:
-    """The Story text column: the safe box less STORY_MARGIN's inset on each side (912 px at 1080x1920)."""
-    from .safe_zones import safe_box
-    sx0, _, sx1, _ = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
-    inset = STORY_MARGIN - sx0
-    return (sx1 - inset) - (sx0 + inset)
-
-
-def story_window(photo: Path, text_box: tuple[float, float, float, float]) -> tuple[Image.Image, dict[str, Any]]:
-    """(the Story frame's photo ground, its window record). Lane D cycle 2 (panel 2 lead F2, verified: the Richat
-    Story s3 photo's spacecraft sits behind the text column when centred): the window is the deck window rule's
-    (hero_window.deck_window, k = 0: the picture's centre always in view), with the Story's text column as the box
-    that should hold no foreign object, the same rule the carousel applies to its masthead box. Centred, as before,
-    where the centre is clear or the picture leaves no other window. Freeze cycle 5: that window is held to the
-    photo-fitness rule (src/photo_fitness.py; the whole frame is its view): fit, it is drawn as it was; unfit, the
-    fit crop of the photograph that changes least is drawn; the measures are in the record ("fit")."""
-    from .image_presentation import full_image
-    size = (VIDEO_WIDTH, VIDEO_HEIGHT)
-    rec: dict[str, Any] = {"centering": [0.5, 0.5], "text_clear": None}
-    if not full_image(photo):
-        from . import photo_fitness as pf
-        from .hero_window import deck_window
-        clean, _ = pf.load(Path(photo))
-        win = deck_window(clean.size, size, 0, tuple(text_box), clean)
-        rec = {"centering": [round(v, 3) for v in win["centering"]], "text_clear": win["masthead_clear"]}
-        fit = pf.place(photo, pf.Window(size, name="story"), tuple(rec["centering"]), image=clean,
-                       analysis=pf.analysis_of(Path(photo), clean),
-                       fixed=bool(getattr(_render_state, "asked_only", False)))
-        rec["fit"] = {k: v for k, v in fit.items() if k != "window"}
-        if fit["moved"]:
-            return pf.crop(clean, fit["box"], size).convert("RGB"), rec
-    else:
-        from PIL import ImageOps
-        with Image.open(photo) as im:
-            rec["whole_size"] = list(ImageOps.exif_transpose(im).size)
-    return cover_crop(photo, size, tuple(rec["centering"])).convert("RGB"), rec
-
-
-def _story_safe(im: Image.Image):
-    """PLATEFORM: the Story safe box a block keeps inside (None under the shipped form: the band ignores it)."""
-    from . import plate_form
-    from .safe_zones import safe_box
-    return safe_box("story", *im.size) if plate_form.active() != "base" else None
-
-
-def poll_room_box(y0: float, height: int = STORY_STICKER_H) -> tuple[int, int, int, int]:
-    """The poll sticker's room from `y0`: STORY_STICKER_W wide (no wider than the text column), centred on the
-    Story's text column."""
-    col = story_body_width()
-    w = min(STORY_STICKER_W, col)
-    cx = STORY_MARGIN + col / 2
-    return (round(cx - w / 2), round(y0), round(cx + w / 2), round(y0 + height))
-
-
 def scrim(im: Image.Image, y0: float, y1: float, feather: int = 300, target: float = 0.30, cap: float = 0.90,
           floor: float = 0.18, colour=None, pct: float = 95, grade: bool | None = None,
           out: dict | None = None, plain=(), safe=None, shipped: bool = False, band_on=None) -> Image.Image:
     """An ink gradient behind one text band, deep only as far as the band's own brightness needs (its `pct`
     percentile luminance brought toward `target`), fading over `feather` px above and below: never a box and
-    never the whole frame (visual overhaul, 2026-10-29: a 35% shade over every Story and a fixed vignette band
+    never the whole frame (visual overhaul, 2026-10-29: a 35% shade over every frame and a fixed vignette band
     left bright stone at 3:1 and dark photos darker than they needed). Each line's own halo (place_text) does
     the rest, line by line. `feather` is the designed minimum: each edge's feather grows with the luma step it
     crosses (band_edge.feather: the band-edge token, cycle 0 round 7, panel F8), so a bright ground never gets a lid.
@@ -639,7 +339,7 @@ def scrim(im: Image.Image, y0: float, y1: float, feather: int = 300, target: flo
         # frame's blocks from the type's items (box, fill, block tag), inside `safe`, never lighter inside than the
         # band on the same pixels (plate_form.with_block), laid where plate_form.choose says (the band leaves a line
         # under the target, or the block darkens less of the frame), else the band; `band_on`: the image the shipped
-        # band is laid on (a Story frame's credit band under it), so the choice is the whole frame's
+        # band is laid on (a credit band under it), so the choice is the whole frame's
         boxes = [p[0] if len(p) in (2, 3) and hasattr(p[0], "__len__") else p for p in plain]
         got: dict = {}
         banded = scrim(band_on if band_on is not None else im, y0, y1, feather, target, cap, floor, colour, pct,
@@ -656,7 +356,7 @@ def scrim(im: Image.Image, y0: float, y1: float, feather: int = 300, target: flo
         shaded = plate_form.with_block(im, lyr, banded)
         plate_form.choose(im, banded, shaded, plate_form.items_of(plain), rec)
         _render_state.frame_form = rec["laid"]
-        # the frame's shipped ground, where a block is laid: a deck's or Story's kicker survey reads the kicker's
+        # the frame's shipped ground, where a block is laid: a deck's kicker survey reads the kicker's
         # passes on it, so the set's one step is base's (plan_kicker); the drawing itself keeps its block
         _render_state.shipped_image = banded if rec["laid"] != "band" else None
         if out is not None:
@@ -769,17 +469,10 @@ def text_band_record(need: float, strength: float) -> dict[str, Any]:
             "rule": "7:1 target within the base band's darkening (ruling N1): no deeper band, ceiling recorded"}
 
 
-# Ground-aware legibility (round 4, 2026-11-02), measured and fail-closed. A Story's text band is shaded deeper while
-# (a) the texture behind any of its lines is busy (the high-pass RMS of the luma in a ring round the line, on the
-# shaded frame, above GROUND_ENERGY_MAX), or (b) a gold line sits on a ground of its own hue (within GOLD_HUE_SEP
-# degrees of brand.GOLD at a similar chroma, for GOLD_CLASH_SHARE of its ring: hue gives no separation there). The
-# band stays the feathered gradient (never a box: boxes read as caption bars on a Story). A gold line still on a
-# gold ground at the deepest step is set in bone. What was measured and chosen is the frame's `ground` record.
+# Ground-aware legibility (round 4, 2026-11-02), measured: the texture behind a line is busy when the high-pass RMS of
+# the luma in a ring round it is above GROUND_ENERGY_MAX.
 GROUND_ENERGY_MAX = 9.0
 GROUND_RING = 14
-GOLD_HUE_SEP = 25.0
-GOLD_CLASH_SHARE = 0.10
-STORY_SCRIM_STEPS = (0.28, 0.2, 0.13, 0.08)
 
 
 def _ring(im: Image.Image, box, pad: int = GROUND_RING) -> Image.Image:
@@ -838,233 +531,6 @@ def ground_energy(im: Image.Image, box) -> float:
     a = np.asarray(g, dtype=np.float32)
     b = np.asarray(g.filter(ImageFilter.GaussianBlur(6)), dtype=np.float32)
     return round(float(np.sqrt(np.mean((a - b) ** 2))), 2)
-
-
-def gold_clash(im: Image.Image, box, gold=None) -> float:
-    """The share of the ground round `box` whose hue is within GOLD_HUE_SEP degrees of `gold` (brand.GOLD) at a
-    similar chroma (at least half its saturation) and not dark: where gold type has no hue separation."""
-    import colorsys
-
-    import numpy as np
-    gold = gold or brand.GOLD
-    gh, gs, _ = colorsys.rgb_to_hsv(*(c / 255 for c in gold))
-    hsv = np.asarray(_ring(im.convert("RGB"), box).convert("HSV"), dtype=np.float32) / 255.0
-    if not hsv.size:
-        return 0.0
-    dh = np.abs(hsv[..., 0] - gh)
-    dh = np.minimum(dh, 1 - dh) * 360
-    near = (dh <= GOLD_HUE_SEP) & (hsv[..., 1] >= gs * 0.5) & (hsv[..., 2] >= 0.3)
-    return round(float(near.mean()), 3)
-
-
-# Layout c8 round 5 (lander rulings on round 4, revised F4; F3 by an enumerated construction set): the Story's
-# photograph fills the band at the frame's cover scale, with the subject centred in the rows clear of the organic
-# Story controls. The text block and credit stand on an ink zone across the frame. Two constructions, each with
-# two quantised band edges, scored on the subject region's drawn area:
-#   "copy_top":    ink from the frame's top to the band edge (the first of STORY_BAND_TOPS at least
-#                  STORY_ZONE_GAP under the ink's foot), the photograph fading in below it;
-#   "copy_bottom": the copy moved to end at the safe box's foot, ink from the band edge (the first of
-#                  STORY_BAND_BOTTOMS with the copy fitting under it) to the frame's foot, the photograph above.
-# The gates come first (copy inside the Story safe box; copy off the subject: the ink zone spans the frame's width
-# from its edge, so no subject pixel shows beyond the copy); then the larger visible subject area; a tie keeps
-# "copy_top" (the sequence's one text anchor). The band fades to ink at the far platform bar. A copy that fits
-# neither construction's edges takes
-# the ONE ruled fallback: "copy_top" with the edge STORY_ZONE_GAP under the ink's foot ("band_below_block").
-# copy_top's two band edges (round 6, the copy budget): measured on the 18 dev Story frames at the type tokens with
-# the body withheld (r6 budget_base.json; 787 as drawn), the ink's foot is 594-787 on a reveal and 870-943 on a hook
-# (the pointer), so 812 holds every reveal and 970 every hook, each at STORY_ZONE_GAP under its foot (950/1060 before)
-STORY_BAND_TOPS = (812, 970)
-STORY_BAND_BOTTOMS = (600, 470)     # copy_bottom: the band edge over the copy (it ends at the safe box's foot)
-STORY_ZONE_GAP = 24
-STORY_ZONE_FADE = 64       # px of the photograph at the band edge that fade into the ink
-STORY_BAR_TOP = 269        # the organic Story's top bar (= the safe box's top inset)
-STORY_BAR_FOOT = 340       # the organic Story's reply bar (lander assumption, round 4 rulings; to check on a capture)
-STORY_BAR_FADE = 100       # px fading to the bar's ink, inside the photo band
-STORY_BAR_SHARE = 0.10
-
-
-def _story_clear(subj, box) -> bool:
-    """A box clears a trusted subject: at most CLEAR_MAX of the box on it AND at most CLEAR_MAX of the subject's own
-    area under it (panel instrument V3: overlap <= 0.02 of the subject box)."""
-    from . import subject_region as _sr
-    sb = subj.box
-    if sb is None:
-        return True
-    ix = max(0.0, min(box[2], sb[2]) - max(box[0], sb[0]))
-    iy = max(0.0, min(box[3], sb[3]) - max(box[1], sb[1]))
-    s_area = max(1e-9, (sb[2] - sb[0]) * (sb[3] - sb[1]))
-    return _sr.share_of(subj, box) <= _sr.CLEAR_MAX and ix * iy / s_area <= _sr.CLEAR_MAX
-
-
-def _whole_story_subject(rec, size, band):
-    """The drawn bounds of a designated whole image, at native size or smaller."""
-    from . import subject_region as sr
-    x0, y0, x1, y1 = band
-    w, h = size
-    scale = min(1.0, (x1 - x0) / w, (y1 - y0) / h)
-    w, h = max(1, round(w * scale)), max(1, round(h * scale))
-    x, y = x0 + (x1 - x0 - w) // 2, y0 + (y1 - y0 - h) // 2
-    return sr.Subject(rec, (x, y, x + w, y + h))
-
-
-def _story_construction(kind: str, edge: int, full, whole_size, shift: int, bounds=None) -> dict[str, Any]:
-    """Place the subject in the actual open band, then score its drawn area there."""
-    y0, y1 = (edge, VIDEO_HEIGHT - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, edge)
-    band = (0, y0, VIDEO_WIDTH, y1)
-    # the photo-fitness crop bounds the window when it moved it (off a matte or a foreign object)
-    subject = (_whole_story_subject(full.rec, whole_size, band) if whole_size else
-               full.centered_in(band, bounds=bounds))
-    sb = subject.box
-    return {"construction": kind, "edge": int(edge), "bar_fade": True, "text_shift": shift, "subject": subject,
-            "subject_px": int((sb[2] - sb[0]) * (sb[3] - sb[1])) if sb else 0}
-
-
-# U-20 round 2 (lander ruling 4): the photograph's readable floor on the fallback edge. The three real hooks drawn
-# there (Nazca 1796654372/1796698298, Richat 1796358116) keep 574, 574 and 531 px, their subjects whole (review);
-# copy_bottom's 201 px strip did not. 500 sits under the smallest band shown readable.
-STORY_PHOTO_FLOOR = 500
-STORY_INK_FOOT = VIDEO_HEIGHT - STORY_BAR_FOOT - STORY_PHOTO_FLOOR - STORY_ZONE_GAP   # the copy budget (1056)
-
-
-def story_copy_budget(foot: int, has_body: bool, fallback: str | None = None) -> dict[str, Any]:
-    """The Story copy budget record: {"budget", "ink_foot", "body", "over_by"}. U-20 (2026-12-08): the body is
-    always drawn ("drawn", "none" for a frame with none); the band edge moves to hold the copy (story_zone_plan). On
-    the ruled fallback edge (`fallback`) a copy past STORY_INK_FOOT leaves the photograph under STORY_PHOTO_FLOOR,
-    by `over_by` px, which the release check states as a note (video_qa story_copy_over_budget)."""
-    return {"budget": STORY_INK_FOOT, "ink_foot": int(foot), "body": "drawn" if has_body else "none",
-            "over_by": max(0, int(foot) - STORY_INK_FOOT) if fallback else 0}
-
-
-def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit_h: int, foot_top: int | None,
-                    under_top: int) -> dict[str, Any]:
-    """The Story frame's zones: {"mode": "full_bleed" | "zoned", "construction", "band_top", "fallback",
-    "credit_top", "text_shift", "bar_fade", "constructions" (each one's score), "subject", "region", "reason"}.
-    A reviewed region can keep the full frame when the text, credit and organic UI clear it. Otherwise choose
-    the band that shows the largest region at the frame's cover scale."""
-    from . import subject_region as _sr
-    size = (VIDEO_WIDTH, VIDEO_HEIGHT)
-    fit_ = (window or {}).get("fit") or {}
-    whole_size = (window or {}).get("whole_size")
-    full = (_whole_story_subject(_sr.region(photo), whole_size, (0, 0, *size)) if whole_size else
-            _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
-                              box=fit_.get("box") if fit_.get("moved") else None))
-    region = {k: full.rec.get(k) for k in ("source", "confidence", "box")}
-    fit_bounds = full.crop if fit_.get("moved") and not whole_size else None   # FZ-STORY review S2-1
-    out: dict[str, Any] = {"region": region, "fallback": None, "subject": full}
-    organic = (0, STORY_BAR_TOP, VIDEO_WIDTH, VIDEO_HEIGHT - STORY_BAR_FOOT)
-    clear_window = (full.contains_center() and full.box is not None
-                    and _sr.on_region(full.box, organic) >= 1 - STORY_BAR_SHARE)
-    if _sr.trusted(full.rec) and clear_window:
-        tops = ([foot_top] if foot_top is not None else []) + [min(foot_top if foot_top is not None else under_top,
-                                                                   under_top)]
-        credits = [t for t in tops if credit_h and _story_clear(full, (credit_x[0], t - 8, credit_x[1],
-                                                                        t + credit_h + 6))]
-        if _story_clear(full, text_box) and (not credit_h or credits):
-            out.update(mode="full_bleed", band_top=None, credit_top=(credits[0] if credits else None),
-                       reason="trusted subject clear of the text and the credit")
-            return out
-    from .safe_zones import safe_box
-    sx0, sy0, sx1, sy1 = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
-    text_top = text_box[1] + 8
-    ink_foot = (under_top + credit_h + 6) if credit_h else text_box[3]
-    ink_h = ink_foot - text_top
-    cands = []
-    top_edge = next((b for b in STORY_BAND_TOPS if b >= ink_foot + STORY_ZONE_GAP), None)
-    if top_edge is not None:
-        cands.append(_story_construction("copy_top", top_edge, full, whole_size, 0, bounds=fit_bounds))
-    room = sy1 - 10
-    bot_edge = next((b for b in STORY_BAND_BOTTOMS if b + STORY_ZONE_GAP + ink_h <= room), None)
-    if bot_edge is not None:
-        cands.append(_story_construction("copy_bottom", bot_edge, full, whole_size,
-                                         int(bot_edge + STORY_ZONE_GAP - text_top), bounds=fit_bounds))
-    if top_edge is None:   # U-20: scored against copy_bottom, whose 470 edge left a hook's photo a 201 px strip
-        cands.append(dict(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0,
-                                              bounds=fit_bounds), fallback="band_below_block"))
-    pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
-    out["fallback"] = pick.get("fallback")
-    shift = pick["text_shift"]
-    out["subject"] = pick["subject"]
-    out.update(mode="zoned", construction=pick["construction"], band_top=pick["edge"], text_shift=shift,
-               bar_fade=pick["bar_fade"], credit_top=(under_top + shift if credit_h else None),
-               constructions=[{k: c[k] for k in ("construction", "edge", "bar_fade", "subject_px")} for c in cands],
-               reason=("subject region not trusted (" + str(region["source"]) + ")") if not _sr.trusted(full.rec)
-               else "trusted subject outside the clear window" if not clear_window
-               else "trusted subject under the text or the credit")
-    return out
-
-
-def story_zone_ground(photo: Path, zone: dict[str, Any], window: dict) -> Image.Image:
-    """Draw the chosen source window straight into its band, fading to the palette's ink at both edges."""
-    import numpy as np
-    from . import photo_fitness as pf
-    subject = zone["subject"]
-    x0, y0, x1, y1 = map(int, subject.out_box)
-    size = (x1 - x0, y1 - y0)
-    if window.get("whole_size"):
-        from .image_presentation import fit_image
-        with Image.open(photo) as im:
-            pic = fit_image(im, size).convert("RGB")
-    else:
-        clean, _ = pf.load(photo)
-        crop = tuple(v * side for v, side in zip(subject.crop, clean.size * 2, strict=True))
-        pic = pf.crop(clean, crop, size)
-        # The fitter's move flag controls the contrast retry. Record the band crop actually drawn for either fit.
-        window["fit"] = pf.drawn_record(photo, pf.Window(size, name="story"), window["fit"],
-                                        {"box": crop, "moved": window["fit"]["moved"]})
-    y = np.arange(y0, y1, dtype=np.float32)
-
-    def ramp(a: float, b: float) -> np.ndarray:      # 0 at a, 1 at b (smoothstep), either direction
-        t = np.clip((y - a) / (b - a), 0.0, 1.0)
-        return t * t * (3 - 2 * t)
-    e = float(zone["band_top"])
-    top = zone.get("construction", "copy_top") == "copy_top"
-    alpha = ramp(e + STORY_ZONE_FADE, e) if top else ramp(e - STORY_ZONE_FADE, e)
-    bar_y = VIDEO_HEIGHT - STORY_BAR_FOOT if top else STORY_BAR_TOP
-    alpha = np.maximum(alpha, ramp(bar_y - STORY_BAR_FADE if top else bar_y + STORY_BAR_FADE, bar_y))
-    arr = np.asarray(pic, np.float32)
-    ink = np.array(brand.INK2[:3], np.float32)
-    al = alpha[:, None, None]
-    canvas = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), brand.INK2)
-    canvas.paste(Image.fromarray((arr * (1 - al) + ink * al).round().astype(np.uint8)), (x0, y0))
-    return canvas
-
-
-def story_ground(base: Image.Image, d, rows, x: float, top: float, block: float, plain=(), band_on=None):
-    """The Story's text band shaded (scrim) only as deep as its ground needs (GROUND_ENERGY_MAX, GOLD_CLASH_SHARE),
-    trying STORY_SCRIM_STEPS in turn; returns (image, rows, record). A gold row still clashing at the deepest step
-    is set in bone (its fill changed, nothing else)."""
-    def boxes(gold: bool):
-        return [d.textbbox((x + r[6], top + r[1]), r[2], font=r[3], anchor="ls") for r in rows
-                if r[2] and ((r[4] == brand.GOLD) if gold else True)]
-    every, golds = boxes(False), boxes(True)
-    from . import band_edge
-    # PLATES-15: what the lines would need for 7:1 on their own ground (band_edge.text_strength), recorded against the
-    # band's own strength (ruling N1: never a deeper band)
-    need = band_edge.text_strength(base, [(d.textbbox((x + r[6], top + r[1]), r[2], font=r[3], anchor="ls"), r[4])
-                                          for r in rows if r[2]], brand.INK)
-    got: dict = {}
-    from . import plate_form as _pf
-    from .safe_zones import safe_box
-    items = list(every) + list(plain)
-    if _pf.active() != "base":   # PLATEFORM (the block family): the drawn lines with their fills, one block
-        items = [(row_ink_box(d, x + r[6], top + r[1], r[2], r[3], r[5]), tuple(r[4][:3]), "main")
-                 for r in rows if r[2]] + list(plain)
-    for target in STORY_SCRIM_STEPS:
-        shaded = scrim(base, top - 40, top + block + 30, feather=320, target=target, out=got,
-                       plain=items, safe=safe_box("story", *base.size) if _pf.active() != "base" else None,
-                       band_on=band_on)
-        energy = max((ground_energy(shaded, b) for b in every), default=0.0)
-        clash = max((gold_clash(shaded, b) for b in golds), default=0.0)
-        if energy <= GROUND_ENERGY_MAX and clash < GOLD_CLASH_SHARE:
-            break
-    record = {"scrim_target": target, "energy": energy, "gold_clash": clash, "gold_to_bone": False,
-              "text_band": text_band_record(need, got.get("strength", 0.0)),
-              **({"plate_form": got["plate_form"]} if "plate_form" in got else {})}
-    if clash >= GOLD_CLASH_SHARE:
-        rows = [(r[0], r[1], r[2], r[3], brand.BONE if r[4] == brand.GOLD else r[4], r[5], r[6]) for r in rows]
-        record["gold_to_bone"] = True
-        log.info("Story gold line set in bone: its ground is gold (%.0f%% of its ring).", clash * 100)
-    return shaded, rows, record
 
 
 WARM_HUE = (15, 62)      # degrees: ochre, gold and amber grounds, where the brand gold has no hue contrast
@@ -1199,7 +665,7 @@ def finish_kicker(plates, rec: dict, rule, gate: float, target: float, text: str
 
 @contextlib.contextmanager
 def kicker_set(step=None, survey: bool = False):
-    """Draws on this thread with a set's ONE kicker step (cycle 0 round 8 R1: every kicker of a deck or a Story in
+    """Draws on this thread with a set's ONE kicker step (cycle 0 round 8 R1: every kicker of a deck in
     one overlay-label treatment, deck_kicker_step), or with `survey` every step each kicker's ground holds recorded
     (the record's "passes") so the set can choose one. Restored on exit."""
     prev = getattr(_render_state, "kicker_step", None), getattr(_render_state, "kicker_survey", False)
@@ -1212,7 +678,7 @@ def kicker_set(step=None, survey: bool = False):
 
 
 def kicker_records(lays) -> list[dict]:
-    """Every drawn kicker's record across a set of drawn layouts (a deck's slides, a Story's frames)."""
+    """Every drawn kicker's record across a set of drawn layouts (a deck's slides)."""
     out = []
     for lay in lays:
         for rec in ((getattr(lay, "meta", None) or {}).get("kickers") or {}).values():
@@ -1407,17 +873,6 @@ def _fit_kicker(text: str, font, width: float) -> tuple[str, bool]:
     raise TextFitError(text, [text], font, width, 1)
 
 
-def story_body_lines(body: str, asks_poll: bool = False) -> int:
-    """How many lines a Story frame's body takes at its fixed size, as the renderer draws it (the poll frame
-    drops the body's own questions)."""
-    if asks_poll:
-        body = " ".join(s for s in re.split(r"(?<=[.!?])\s+", body) if not s.rstrip().endswith("?"))
-    if not body.strip():
-        return 0
-    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    return len(wrap_text(d, " ".join(body.split()), get_font(brand.TEXT_FONT, STORY_BODY_PX, role='body'), story_body_width()))
-
-
 _AUXILIARY = re.compile(r"^(?:would|will|do|does|did|is|are|was|were|can|could|should|shall|have|has|had|may|might|"
                         r"must)\b", re.IGNORECASE)
 _YES_NO = re.compile(r"^\W*(?:yes|no|yeah|nope|definitely|never)\b", re.IGNORECASE)
@@ -1600,7 +1055,7 @@ def _platform_text_contrast(im: Image.Image, lay) -> dict[str, float]:
 
 
 def _moved_windows(lay) -> list[dict[str, Any]]:
-    """The photo-window records of a drawn slide or Story frame whose window was moved (photo_fitness.place)."""
+    """The photo-window records of a drawn slide whose window was moved (photo_fitness.place)."""
     meta = getattr(lay, "meta", None) or {}
     recs = [w.get("fit") or {} for w in (meta.get("windows") or [])]
     if isinstance(meta.get("window"), dict):
@@ -1609,7 +1064,7 @@ def _moved_windows(lay) -> list[dict[str, Any]]:
 
 
 def _fit_records(lay) -> list[dict[str, Any]]:
-    """The photo-window fit records of a drawn slide or Story frame, in order."""
+    """The photo-window fit records of a drawn slide, in order."""
     meta = getattr(lay, "meta", None) or {}
     recs = [w.get("fit") for w in (meta.get("windows") or []) if isinstance(w.get("fit"), dict)]
     if isinstance(meta.get("window"), dict) and isinstance(meta["window"].get("fit"), dict):
@@ -1619,7 +1074,7 @@ def _fit_records(lay) -> list[dict[str, Any]]:
 
 def keep_text_contrast(draw, im: Image.Image, lay):
     """Review of cycle 5, B3 / B4: a window moved by the photo-fitness rule may not cost the text its legibility.
-    `draw()` draws the same slide or Story frame again; when (im, lay) holds a moved window, the slide is drawn again
+    `draw()` draws the same slide again; when (im, lay) holds a moved window, the slide is drawn again
     with every window as asked (_render_state.asked_only), and each text element is measured on both as delivered
     (_platform_text_contrast). The moved drawing stands unless an element ends under brand.TEXT_CONTRAST lower than
     as asked, or the lowest ratio of the slide falls; then the asked drawing is taken (the order of the brief:
@@ -1693,7 +1148,7 @@ def keep_text_contrast(draw, im: Image.Image, lay):
 
 
 def _holds_text_contrast(draw):
-    """A slide or Story frame renderer whose moved photo window is held to the text's contrast (keep_text_contrast):
+    """A slide renderer whose moved photo window is held to the text's contrast (keep_text_contrast):
     `draw(self, ...)` -> (image, layout)."""
     import functools
 
@@ -1715,796 +1170,70 @@ def _holds_text_contrast(draw):
 # Lane D cycle 4 (AD-04 + PL-ri3-wedge: the Richat slide 3 showed the Apollo 9 photograph's black window wedge down its
 # left edge) found a source's own FRAME (digital black touching the picture's edge) and moved the window off it. Freeze
 # cycle 5: the frame is one measure of the photo-fitness rule (src/photo_fitness.py: matte_mask, MATTE_*), judged
-# together with the subject the move must keep; _fill and story_window ask it.
+# together with the subject the move must keep; _fill asks it.
 
 
 class PhotoMatchFailed(RuntimeError):
     """The carousel's photos could not be matched to its slides (MultiFormatGenerator._match_photos, strict)."""
 
 
-class StoryRecordMissing(RuntimeError):
-    """A Story frame that cannot be drawn again: no record names its photo, or its file is gone (`had_photo`)."""
-
-    def __init__(self, frame: int, had_photo: bool):
-        super().__init__(f"Story frame {frame} has no " + ("photo on this computer" if had_photo else "layout record"))
-        self.frame, self.had_photo = frame, had_photo
-
-
 class NoRealPhotos(RuntimeError):
-    """A Story or carousel has no real photo to be drawn on: every picture it could use is AI-made (QF-65c). It is
+    """A carousel has no real photo to be drawn on: every picture it could use is AI-made (QF-65c). It is
     not made (held with this reason), never padded with an illustration."""
 
 
-class MultiFormatGenerator:
-    def generate_story_sequence(self, hero_img_path: Path, script_payload: dict[str, Any], output_dir: Path,
-                                scene_images: list[Path] = None, lookup=None) -> list[Path]:
-        """Two Story frames, each on its own matched photo: hook and reveal (STORY_FRAMES; QF-80). The script's
-        third slide, the poll's question, is not drawn: the native poll sticker can't be posted through the API.
-        The text and photo credit sit inside the Story safe box. An unreviewed photo has its own band.
-        An AI-made picture (ai_label.is_ai_picture: an illustration, or a copy of one) is never a frame, the hero
-        fallback included; with no real photo left, NoRealPhotos is raised and no frame is drawn (QF-65c).
-        A photo whose credit cannot be set whole and legibly on a frame is not used either (QF-126c,
-        story_credit_fits); with none left, StoryCreditFitError holds the Story. `lookup`: the Commons page-id lookup
-        (credits.short_link_lookup()) for the shortest address of a photo's page, recorded in the run's folder; None
-        uses only the ids already recorded there."""
-        from .ai_label import is_ai_picture, no_real_photo_reason, real_stills
-        from .credits import find_page_ids, source_page_ids
-        out_dir = output_dir / "stories"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        stills, left_out = real_stills([p for p in (scene_images or []) if not is_video(p)])
-        hero_real = bool(hero_img_path) and not is_video(hero_img_path) and not is_ai_picture(hero_img_path)
-        if hero_img_path and not hero_real and not is_video(hero_img_path):
-            left_out.append(hero_img_path)
-        if not stills and not hero_real:
-            raise NoRealPhotos(no_real_photo_reason(left_out, "Story frames"))
-        candidates = list(dict.fromkeys(stills + ([hero_img_path] if hero_real else [])))
-        if lookup is not None:
-            find_page_ids(output_dir, [photo_credit(p) for p in candidates], lookup)
-        pages = source_page_ids(output_dir)
-        creditable = {p for p in candidates if story_credit_fits(p, pages)}
-        if not creditable:
-            raise StoryCreditFitError(len(candidates))
-        if len(creditable) < len(candidates):
-            log.info("Story frames: %d photo(s) left out, their credit too long to set whole on a frame: %s",
-                     len(candidates) - len(creditable), ", ".join(Path(p).name for p in candidates if p not in creditable))
-        stills = [p for p in stills if p in creditable]
-        hero_real = hero_real and hero_img_path in creditable
-        stills = stills or ([hero_img_path] if hero_real else [])
-        slides_data = script_payload["story_slides"][:len(STORY_FRAMES)]
-        # lander ruling 3 (third review, 2026-11-28): the palette's shortfall on INK on the run's record, once per run
-        from . import plate_form as _plate_form
-        _plate_form.record_palette_finding(script_payload)
-        cards = [{"heading": f"{s['line1']} {s['line2']}", "body": s["body"]} for s in slides_data]
-        photos = (self._match_photos(cards, stills) if len(stills) > 1
-                  else [hero_img_path if hero_real else stills[0]] * len(cards))
-        for name in RETIRED_STORY_FRAMES:  # an earlier render's poll frame in this folder is not left beside them
-            (out_dir / name).unlink(missing_ok=True)
-        slides, layout = self._draw_story_set(photos, script_payload, out_dir, pages)
+def write_companion(output_dir: Path, script_payload: dict[str, Any]) -> None:
+    """Writes companion_posting.json: the Reel's copy as each platform takes it, kept with the run and its backup for
+    posting by hand."""
+    hashtags_list = script_payload.get("hashtags") or ["#Archaeology", "#AncientHistory", "#HistoryBuff", "#AncientTechnology"]
+    hashtags_str = " ".join(hashtags_list)
+    from .publishable import run_units
+    units = run_units(script_payload)   # the run's one form per unit (typography.UNIT_FORM_RULE, ruling R11)
+    from .bait_check import strip_bait
+    first_comment = units(strip_bait(script_payload.get("first_comment", ""))[0])
+    title = units(script_payload.get("title", ""))
+    clean_title = re.sub(r"[^\w\s\-\:\,\']", "", title).strip()
+    if len(clean_title) > 60:
+        clean_title = clean_title[:57].rstrip() + "..."
 
-        # Multi-platform publishing manifest with dedicated platform packages
-        hashtags_list = script_payload.get("hashtags") or ["#Archaeology", "#AncientHistory", "#HistoryBuff", "#AncientTechnology"]
-        hashtags_str = " ".join(hashtags_list)
-        from .publishable import run_units
-        units = run_units(script_payload)   # the run's one form per unit (typography.UNIT_FORM_RULE, ruling R11)
-        from .bait_check import strip_bait
-        first_comment = units(strip_bait(script_payload.get("first_comment", ""))[0])
-        title = units(script_payload.get("title", ""))
-        clean_title = re.sub(r"[^\w\s\-\:\,\']", "", title).strip()
-        if len(clean_title) > 60:
-            clean_title = clean_title[:57].rstrip() + "..."
+    # Release additions (2026-12-05): no ask to comment in any text we produce (bait_check), and Facebook's text is
+    # its own, derived from the caption as the publisher derives it (platform_copy), never Instagram's word for word
+    from .platform_copy import FACEBOOK, platform_captions
+    ig_caption = units(strip_bait(script_payload.get("caption", ""))[0])
+    fb_caption = platform_captions(ig_caption, title)[FACEBOOK]
+    yt_desc = f"{title}\n\n{script_payload.get('narration_script', '')}\n\n{first_comment}\n\n{hashtags_str}"
+    yt_tags = [h.lstrip("#").lower() for h in hashtags_list] + ["archaeology", "ancient history", "documentary", "history mysteries"]
 
-        # Release additions (2026-12-05): no ask to comment in any text we produce (bait_check), and Facebook's text is
-        # its own, derived from the caption as the publisher derives it (platform_copy), never Instagram's word for word
-        from .platform_copy import FACEBOOK, platform_captions
-        ig_caption = units(strip_bait(script_payload.get("caption", ""))[0])
-        fb_caption = platform_captions(ig_caption, title)[FACEBOOK]
-        yt_desc = f"{title}\n\n{script_payload.get('narration_script', '')}\n\n{first_comment}\n\n{hashtags_str}"
-        yt_tags = [h.lstrip("#").lower() for h in hashtags_list] + ["archaeology", "ancient history", "documentary", "history mysteries"]
-
-        companion_manifest = {
-            "story_frames": [p.name for p in slides],  # no story_poll_sticker: no frame keeps a room for one (QF-80)
-            # What each frame credits on itself (Stories carry no caption; story_credit, 2026-10-29)
-            "story_credits": {e["frame"]: e["photo_credit"].get("lines", []) for e in layout if "refused" not in e},
-            "first_comment": first_comment,
-            "platforms": {
-                "instagram_reels": {
-                    "caption": ig_caption,
-                    "hashtags": hashtags_list,
-                    "first_comment": first_comment,
-                    "recommended_sound": "Original Audio",
-                },
-                "facebook_reels": {
-                    "caption": fb_caption,
-                    "first_comment": first_comment,
-                    "discussion_prompt": first_comment,
-                },
-                "youtube_shorts": {
-                    "title": clean_title,
-                    "description": yt_desc,
-                    "tags": yt_tags,
-                    "pinned_comment": first_comment,
-                },
+    companion_manifest = {
+        "first_comment": first_comment,
+        "platforms": {
+            "instagram_reels": {
+                "caption": ig_caption,
+                "hashtags": hashtags_list,
+                "first_comment": first_comment,
+                "recommended_sound": "Original Audio",
             },
-            "note": "Multi-platform publishing manifest: the Story frames and their credits, Facebook MSI discussion copy, and YouTube Shorts SEO metadata.",
-        }
+            "facebook_reels": {
+                "caption": fb_caption,
+                "first_comment": first_comment,
+                "discussion_prompt": first_comment,
+            },
+            "youtube_shorts": {
+                "title": clean_title,
+                "description": yt_desc,
+                "tags": yt_tags,
+                "pinned_comment": first_comment,
+            },
+        },
+        "note": ("Multi-platform publishing manifest: the Reel's captions, Facebook MSI discussion copy, and YouTube "
+                 "Shorts SEO metadata."),
+    }
 
-        with open(output_dir / "companion_posting.json", "w", encoding="utf-8") as f:
-            json.dump(companion_manifest, f, indent=2, ensure_ascii=False)
+    with open(output_dir / "companion_posting.json", "w", encoding="utf-8") as f:
+        json.dump(companion_manifest, f, indent=2, ensure_ascii=False)
 
-        log.info("Generated %d Story frames -> %s", len(slides), out_dir)
-        return slides
 
-    def redraw_story_set(self, run_dir: Path, script_payload: dict[str, Any], out_dir: Path,
-                         changed: set[int]) -> tuple[list[Path], list[dict[str, Any]]]:
-        """The run's Story set in `out_dir` with the frames of `changed` (1-based) drawn again from `script_payload`
-        (Edit text, src/story_edit.py), each on the photo its own record names. They are drawn at the set's recorded
-        kicker step and at most its title size (a longer line steps down, as at generation), and every other frame is
-        copied byte for byte; only when a changed frame does not
-        fit so is the whole set drawn again at one new size. The live set is only read. Returns the frames and their
-        layout entries. Raises StoryRecordMissing when a frame has no record of its photo, or it is gone; a
-        LayoutError of the second drawing carries the first's as `first`."""
-        import shutil
-
-        from . import still_layout
-        from .credits import source_page_ids
-        from .font_engine import GlyphRefused
-        live = Path(run_dir) / "stories"
-        names = STORY_FRAMES[:len(script_payload["story_slides"])]
-        records = [still_layout.load(live / name) or {} for name in names]
-        recipes = [r.get("recipe") or {} for r in records]
-        for i, recipe in enumerate(recipes, 1):
-            if not recipe.get("photo") or not Path(recipe["photo"]).is_file():
-                raise StoryRecordMissing(i, bool(recipe.get("photo")))
-        photos = [Path(r["photo"]) for r in recipes]
-        pages = source_page_ids(Path(run_dir))
-        out_dir.mkdir(parents=True, exist_ok=True)
-        sizes = {(r.get("title_px"), tuple(r.get("kicker_step") or ())) for r in recipes}
-        kept = [n for i, n in enumerate(names, 1) if i not in changed]
-        first = None
-        if kept and len(sizes) == 1 and next(iter(sizes))[0]:
-            px, step = next(iter(sizes))
-            try:
-                _, drawn = self._draw_story_set(photos, script_payload, out_dir, pages, changed, px, step or None)
-            except LayoutError as e:
-                if isinstance(e, GlyphRefused) or getattr(e, "rows", None):
-                    raise   # a letter or a figure: no other size helps
-                log.info("The edited Story does not fit at the set's %s px; drawing the set again: %s", px, e)
-                first = e
-            else:
-                live_layout = json.loads((live / "layout.json").read_text(encoding="utf-8"))
-                by_name = {e["frame"]: e for e in [*live_layout, *drawn]}
-                layout = [by_name[n] for n in names]
-                (out_dir / "layout.json").write_text(json.dumps(layout, indent=2), encoding="utf-8")
-                side = still_layout.sidecar(out_dir / names[0])
-                fresh = json.loads(side.read_text(encoding="utf-8")) if side.is_file() else {}
-                for name, record in zip(names, records, strict=True):
-                    if name in kept:
-                        shutil.copyfile(live / name, out_dir / name)
-                        fresh[name] = record
-                side.write_text(json.dumps(fresh, indent=1, ensure_ascii=False), encoding="utf-8")
-                return [out_dir / n for n in names], layout
-        try:
-            return self._draw_story_set(photos, script_payload, out_dir, pages)
-        except LayoutError as e:
-            e.first = first
-            raise
-
-    def _draw_story_set(self, photos: list[Path], script_payload: dict[str, Any], out_dir: Path,
-                        pages: dict[str, int] | None, only: set[int] | None = None, px: int | None = None,
-                        step: tuple | None = None) -> tuple[list[Path], list[dict[str, Any]]]:
-        """The Story's frames drawn as one set (one lead unit, one title size, one kicker step) from the script's
-        slides, one photo each, saved with their records into `out_dir`; returns them and their layout entries.
-        `only`: just these frames (1-based), at the title size `px` and kicker step `step` of the set they join. A
-        frame that cannot be drawn as designed raises its refusal.LayoutError, `frame` its number."""
-        names = list(STORY_FRAMES)
-        slides_data = [s if only is None or i in only else {}
-                       for i, s in enumerate(script_payload["story_slides"][:len(STORY_FRAMES)], 1)]
-        poll: dict[str, Any] = {}  # no frame asks the poll: it would turn the reveal into a question frame
-        # One unit per run: figures in the unit the narration speaks (2026-10-29); matched to photos as written.
-        # Cycle 0 round 8: one lead unit per run (the signed scale fact's system decides; figures.deck_lead).
-        narration = script_payload.get("narration_script") or ""
-        from .figures import deck_lead, names_from
-        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
-        lead = deck_lead(script_payload)
-        slides_data = [{k: (spoken_units(v, narration, lead) if isinstance(v, str) else v) for k, v in s.items()}
-                       for s in slides_data]
-        # Lane B c3b: each frame's two title lines and body through the one pre-draw figure gate
-        # (visual_engine.gate_drawn), as drawn; a frame left with nothing readable holds the Story (gate_deck)
-        # Lane B c3c: a figure that lacks only its signed hedge is drawn with it where the frame holds it at the
-        # Story's own size rules: the Story's one title size unchanged (else every hedged frame takes the plain form)
-        # and the frame drawn without a problem or a shortened field (else that frame takes the plain form)
-        story_hedged: list[dict[str, Any]] = []
-        slides_data, _, story_rows = gate_deck(slides_data, None, script_payload, "Story", ("line1", "line2", "body"),
-                                               ("line1", "line2"), "frame", hedged=story_hedged)
-        layout = []  # each frame's text block, for the audit and the evidence renders
-        title_px = px or story_title_px(slides_data, poll=poll)   # round 7 (F10): one title size per Story
-        if story_hedged and not px and story_title_px(plain_deck(slides_data, story_hedged), poll=poll) != title_px:
-            story_rows += revert_hedges(slides_data, {}, story_hedged, {h["slide"] for h in story_hedged},
-                                        script_payload, "Story", "frame")
-            title_px = story_title_px(slides_data, poll=poll)
-
-        from . import still_layout
-        slides = []
-
-        def draw_frames(kicker_step):
-            """Every frame drawn (not saved) with the Story's kicker step (None: each its own, surveyed)."""
-            done = {}
-            for i, slide in enumerate(slides_data):
-                if not slide:   # not one of `only`
-                    continue
-                try:
-                    with surface(f"Story frame {i + 1}"), kicker_set(kicker_step, survey=kicker_step is None):
-                        done[i] = still_layout.drawn(
-                            lambda tight, i=i, slide=slide: self._render_story_frame(
-                                photos[i], slide, i, len(slides_data), poll, tight=tight, title_px=title_px,
-                                **({"pages": pages} if pages else {})))
-                except GlyphRefused as e:
-                    done[i] = e
-                except LayoutError as e:
-                    e.frame = i + 1   # which frame, for a caller that says it (src/story_edit.py)
-                    raise
-            return done
-
-        # Cycle 0 round 8 (R1, one treatment per set): a Story's kickers are one set, like a deck's
-        # (generate_carousel_sequence): one step that holds on every frame's ground, colour kept where it holds.
-        frames_drawn = draw_frames(step)
-        misfit = {h["slide"] for h in story_hedged if not _hedged_fits(frames_drawn[h["slide"] - 1])}
-        if misfit:
-            story_rows += revert_hedges(slides_data, {}, story_hedged, misfit, script_payload, "Story", "frame")
-            title_px = px or story_title_px(slides_data, poll=poll)
-            frames_drawn = draw_frames(step)
-        from .visual_engine import record_hedged
-        record_hedged(script_payload, story_hedged)
-        story_lays = [v[1] for v in frames_drawn.values() if not isinstance(v, GlyphRefused)]
-        story_step = step if only is not None else deck_kicker_step(story_lays)
-        if only is None and story_step is not None and not kickers_on(story_lays, story_step):
-            frames_drawn = draw_frames(story_step)
-        for i, (slide, name) in enumerate(zip(slides_data, names)):
-            if i not in frames_drawn:
-                continue
-            recipe = {"renderer": "multi_format.redraw_story_frame", "photo": str(photos[i]), "slide": slide,
-                      "index": i, "count": len(slides_data), "poll": poll, "title_px": title_px,
-                      **({"kicker_step": list(story_step)} if story_step else {})}
-            path = out_dir / name
-            got = frames_drawn[i]
-            if isinstance(got, GlyphRefused):
-                e = got
-                # QF-94: a field on this frame (its copy, or its photo's credit) no bundled face can draw: the frame
-                # is refused, never drawn with a letter (or an author's name) missing. The run's glyph ledger
-                # carries the reason to the review card; the other frames go on.
-                log.warning("Story frame %s refused: %s", name, e.reason)
-                path.unlink(missing_ok=True)          # never a frame left over from an earlier render
-                layout.append({"frame": name, "refused": e.reason, "chars": e.missing, "scripts": e.scripts,
-                               "text": e.text})
-                continue
-            base, lay, attempts = got
-            if isinstance(getattr(lay, "meta", None), dict):
-                lay.meta["kicker_set"] = {"step": list(story_step) if story_step else None, "frames": len(slides_data)}
-                held = slide_withheld(story_rows, "Story", i + 1, "frame")
-                if held:   # lane B c3b: the figures the gate withheld from this frame, on its own record
-                    lay.meta["figure_withheld"] = recipe["figure_withheld"] = held
-                hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
-                if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
-                    lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
-            layout.append({**lay.meta, "frame": name})
-            base.save(path, quality=95)
-            _delivered_contrast(lay, path)
-            still_layout.save(path, lay, recipe, attempts)
-            slides.append(path)
-        (out_dir / "layout.json").write_text(json.dumps(layout, indent=2), encoding="utf-8")
-        return slides, layout
-
-    @_holds_text_contrast
-    def _render_story_frame(self, photo: Path, slide: dict[str, Any], i: int, count: int, poll: dict[str, Any],
-                            tight: bool = False, pages: dict[str, int] | None = None, title_px: int | None = None):
-        """One Story frame and its measured layout (visual overhaul, 2026-10-29): a left-aligned editorial column
-        at STORY_MARGIN, a kicker (gold bar, tracked gold capitals), a two-tone Anton title (bone, then gold), the
-        Montserrat body in balanced lines, and on the first frame the pointer to the Reel. Every block is measured
-        with the font's real metrics before anything is drawn and placed inside the Story box (safe_zones.STORY:
-        Meta's 14% top, 35% bottom, 6% sides), on the calmest band of the photo; an adaptive ink gradient sits
-        behind that band only, and each line is drawn at a measured contrast (typography.place_text: >= 4.5:1 on
-        the pixels touching its glyphs), the ratio recorded with its box for the post-draw check (still_layout).
-        `tight`: the second, tighter fit (smaller title and kicker). A photo whose licence asks for attribution is
-        credited at the foot of the box (story_credit), recorded as the `photo_credit` element and in the frame's
-        layout.json entry. `pages`: the run's known Commons page ids (the credit's source address, QF-126c)."""
-        from .safe_zones import safe_box
-        from .still_layout import Layout
-        sx0, sy0, sx1, sy1 = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
-        x = STORY_MARGIN
-        max_w = story_body_width()
-        asks_poll = i == count - 1 and len(poll.get("options", [])) >= 2
-        lay = Layout("story", (VIDEO_WIDTH, VIDEO_HEIGHT), (sx0, sy0, sx1, sy1), tight=tight,
-                     protected=[("poll_sticker_room", (0, POLL_STICKER_ROOM[0], VIDEO_WIDTH, POLL_STICKER_ROOM[1]))]
-                     if asks_poll else None)
-        lay.plates = {}
-        base, window = story_window(photo, (x, sy0, x + max_w, sy1))
-        d = ImageDraw.Draw(base)
-        # The photo's credit, when its licence asks for one (story_credit; 2026-10-29), its measured height reserved
-        # before the text is placed: on a zoned frame both share the ink zone; a full-bleed frame sets it at a safe
-        # anchor clear of its reviewed subject.
-        credit = dict(story_credit(photo, pages))
-        text_floor = sy1
-        from . import plate_form as _pf
-        formed = _pf.active() != "base"   # PLATEFORM: the block family (one form for the frame's text and credit)
-        credit_items: list = []
-        band_on = None
-        c_fill = brand.STONE_LT
-        has_credit = bool(credit["lines"])
-        if has_credit:
-            # at most STORY_CREDIT_LINES lines, never under 22 px; "fits" False when it takes more (QF-126c: the
-            # Story does not choose such a photo; a redraw that meets one draws it whole and the report holds it)
-            setting = story_credit_fit(d, credit["lines"], max_w)
-            c_px, font_c, c_drawn = setting["px"], setting["font"], setting["drawn"]
-            credit["fits"] = setting["fits"]
-            c_lead = _story_credit_lead(c_px)
-            c_bottom = sy1 - 10
-            c_top = c_bottom - len(c_drawn) * c_lead
-            c_w = max(text_size(d, ln, font_c)[0] for ln in c_drawn)
-            text_floor = c_top - STORY_CREDIT_GAP
-        def credit_band(c_top: int) -> None:
-            """The credit's band and record with its first line's top at `c_top` (layout c8: called once the
-            frame's text block is placed, at the anchor subject_region.place chose)."""
-            nonlocal base, d, band_on, credit_items
-            c_bottom = c_top + len(c_drawn) * c_lead
-            backing = (x - 16, c_top - 8, x + c_w + 16, c_bottom + 6)
-            before = _contrast(base, backing, c_fill)
-            # A soft band of ink across the frame, not a box (a feathered rectangle read as a caption bar, 2026-10-29);
-            # each line then gets its own halo if the photo still shows through too brightly.
-            from . import band_edge
-            need_c = band_edge.text_strength(base, [(d.textbbox((x, c_top + k * c_lead), ln, font=font_c, anchor="la"),
-                                                     c_fill) for k, ln in enumerate(c_drawn)], brand.INK)
-            got_c: dict = {}
-            # not graded (ruling N2): the credit's small data face sits in the band's fall-off, and a graded ground there
-            # read 0.05-0.25 lower after the platform re-encode
-            c_items = [(d.textbbox((x, c_top + k * c_lead), ln, font=font_c, anchor="la"), c_fill, "credit")
-                       for k, ln in enumerate(c_drawn)]
-            c_band = scrim(base, c_top - 10, c_bottom + 8, feather=90, target=0.16, cap=0.85, floor=0.0, out=got_c,
-                           grade=False, plain=c_items, shipped=formed)
-            if formed:
-                # the block family (lander ruling 4, review of cycle 6): the credit is a block of the frame's own
-                # family (its left edge, width snap and gap, one choice for the frame, in the frame's record); its
-                # shipped band is what the frame's band is laid on
-                credit_items, band_on = c_items, c_band
-            else:
-                base = c_band
-            credit["text_band"] = text_band_record(need_c, got_c.get("strength", 0.0))
-            d = ImageDraw.Draw(base)
-            credit.update(drawn=c_drawn, px=c_px, backing=list(backing), contrast_unshaded=before,
-                          contrast=_contrast(c_band, backing, c_fill),
-                          complete=all(drawable(line, font_c) == line for line in credit["lines"]))  # no glyph missing
-
-        kicker = typeset(slide["kicker"]).upper()
-        l1, l2 = story_fields(slide, poll if asks_poll else None)
-        body = typeset(slide["body"])
-        if asks_poll:  # one question per frame: the poll's; the body keeps only its context
-            body = " ".join(s for s in re.split(r"(?<=[.!?])\s+", body) if not s.rstrip().endswith("?"))
-
-        # Measured first: the kicker on one line; the title in Anton at its design size on up to STORY_TITLE_LINES
-        # lines of STORY_TITLE_W (2026-11-02: three lines before it shrinks), bone then gold; the body at its fixed
-        # size in balanced lines. The reveal frame with a measured figure is set as the covers' monument instead:
-        # the figure huge in gold, its unit (and what the line says of it) under it, the other line as the title.
-        k_px = 34 if tight else round(type_px("kicker", "tall"))
-        font_k = get_font(brand.TEXT_FONT, k_px, weight=tok("kicker.weight"), role='kicker')
-        while kicker and kicker_width(kicker, font_k) > max_w and font_k.size > 24:
-            font_k = get_font(brand.TEXT_FONT, font_k.size - 2, weight=tok("kicker.weight"), role='kicker')
-        kicker, k_short = _fit_kicker(kicker, font_k, max_w)
-        cap_k = cap_height(font_k)
-        k_gap = kicker_gap(font_k.size)                           # F20: the one kicker gap
-        hero = story_figure(l1, l2) if i == 1 and not asks_poll else None
-        b_step = round(STORY_BODY_PX * brand_system.SPEC["lead.body"])
-        b_gap = round(STORY_BODY_PX * tok("band.body_gap_tall"))  # title's last baseline to the body's first (F3)
-        # captype c8 round 8 (lander ruling on round 7): the pointer is a label at the tall label token (30), tight or
-        # not; it was 36 (32 tight), off the token
-        font_p = get_font(brand.TEXT_FONT, int(brand_system.role_px("label", "tall")), weight=800, role='label')
-        pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
-        p_room = round(STORY_POINTER_ROOM * font_p.size) if pointer else 0
-        sticker = STORY_STICKER_H if asks_poll else 0
-        room = text_floor - (sy0 + 30)                           # the height the whole block may take
-
-        title_w = [STORY_TITLE_W]   # the title's measure; the text column only as the last resort (below)
-
-        def title_step(font, previous: str, line: str) -> int:
-            """Keep the display line gap between the previous row's lowest ink and this row's capitals or accents."""
-            cap = cap_height(font)
-            rise = accent_rise(d, line, font)
-            if not previous:
-                return cap + rise
-            descent = d.textbbox((0, 0), previous, font=font, anchor="ls")[3]
-            # A capital can overshoot by one pixel. A comma or a true descender needs its ink below the baseline.
-            return round(cap * brand_system.SPEC["lead.display"]) + rise + (descent if descent > 1 else 0)
-
-        title_rebreak: dict = {}   # FX-TYPE S2: the last plan's lone-last-row re-break, for the frame's record
-
-        def title_plan(size: int, wrap: bool = True, fig_from: int = 0):
-            """(rows, height) of the title at `size`: rows of (name, baseline offset from the title's top, text,
-            font, fill, x offset). `fig_from`: the reveal figure's first step tried (STORY_FIGURE_STEPS[fig_from:])."""
-            out, y, previous = [], 0, ""
-            title_rebreak.clear()
-            f = get_font(brand.DISPLAY_FONT, size, role='display_xl')
-
-            def field_rows(name: str, text: str, gold: bool) -> None:
-                """One title field set by the engine at the Story's one size: one line, else a valid break (before a
-                stop word, no lone-word row); `gold`: the payoff field, gold but for the function words that open it."""
-                nonlocal y, previous
-                form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
-                                 title_w[0] if wrap else 10 ** 6, size, max_lines=2 if wrap else 1)
-                if form is None and wrap:   # the break gives way before the size (a lone row, recorded), never under
-                    form = set_heading(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
-                                       title_w[0], (size,), max_lines=1, locked_lines=2, balance_min=0.0)
-                if form is None:   # no break at this size: the field on one line (fits() then refuses it)
-                    form = Form(tuple(text.split()), (), size, 0)
-                for line_runs in field_runs(text, form.cuts, gold, lockup=(l1, l2)):
-                    line = " ".join(r for r, _ in line_runs)
-                    y += title_step(f, previous, line)
-                    previous = line
-                    dx = 0
-                    for run, role in line_runs:
-                        out.append((name, y, run, f, brand.GOLD if role in GOLD_ROLES else brand.BONE, dx))
-                        dx += round(d.textlength(run + " ", font=f))
-
-            if hero:
-                # The qualifier and the unit are one matched pair (round 3, 2026-11-02): one face, one size, so three
-                # type tiers no longer stack around one number. Lane D cycle 1: the figure on the figure role's steps
-                # (STORY_FIGURE_STEPS, the largest whose numeral fits the measure; the least when none does, which
-                # fits() refuses), the pair at story_figure_pair_px, the title the Story's one size and a bone field
-                # (the figure is the frame's gold read; a quantity in it keeps the one gold scope, field_runs).
-                # round 3 (F5): the figure and its pair are the figure role's fonts, checked at every draw
-                def fig_font(s):
-                    return role_font(brand.DISPLAY_FONT, "figure", "tall", px=s, surface="story figure")
-                f_fig = next((fig_font(s) for s in STORY_FIGURE_STEPS[fig_from:]
-                              if d.textlength(hero["number"], font=fig_font(s)) <= title_w[0]),
-                             fig_font(STORY_FIGURE_STEPS[-1]))
-                f_unit = role_font(brand.DISPLAY_FONT, "figure", "tall", px=story_figure_pair_px(),
-                                   surface="story figure pair", declared="figure.pair")
-                q_font = f_unit
-                if hero["title"]:
-                    field_rows("title_1", hero["title"], False)
-                # Round 4 (2026-11-02): the qualifier sits inline before the numeral, on its baseline, at the unit's
-                # size ("ABOUT 280"): on a line of its own it read as a one-word headline line. Stacked above the
-                # numeral only when the inline pair is wider than the title's measure.
-                q_w = d.textlength(hero["qualifier"], font=q_font) + round(cap_height(q_font) * STORY_INLINE_GAP) \
-                    if hero["qualifier"] else 0
-                inline = bool(hero["qualifier"]) and q_w + d.textlength(hero["number"], font=f_fig) <= title_w[0]
-                if hero["qualifier"] and not inline:
-                    y += (34 if out else 0) + cap_height(q_font)
-                    out.append(("figure_qualifier", y, hero["qualifier"], q_font, brand.BONE, 0))
-                y += (STORY_FIGURE_GAP if out else 0) + cap_height(f_fig)
-                if inline:
-                    out.append(("figure_qualifier", y, hero["qualifier"], q_font, brand.BONE, 0))
-                out.append(("figure", y, hero["number"], f_fig, figure_colour(), round(q_w) if inline else 0))
-                if hero["unit"]:
-                    y += STORY_FIGURE_GAP + cap_height(f_unit)
-                    # Under the numeral it measures (inline: indented past the qualifier, so "FT DEEP" reads with "280").
-                    # Cycle 0 round 8 (ruling 8): the unit is gold with its number; the dimension word ("DEEP") bone.
-                    # rules2 F5: which unit words are gold is the one gold scope's word (figures.gold_word_indices on
-                    # the whole figure: qualifier, number and unit), never a local split
-                    from .figures import gold_word_indices
-                    lead = (hero["qualifier"].split() if hero["qualifier"] else []) + hero["number"].split()
-                    uw = hero["unit"].split()
-                    gold_set = {i - len(lead) for i in gold_word_indices(lead + uw) if i >= len(lead)}
-                    ux = round(q_w) if inline else 0
-                    for part, is_gold in unit_runs(hero["unit"], gold_set):
-                        out.append(("figure_unit", y, part, f_unit, figure_colour() if is_gold else brand.BONE, ux))
-                        ux += round(d.textlength(part + " ", font=f_unit))
-                return out, y
-            # Round 7 (F1, F10): each field set by the engine at the Story's one size; the second field is the payoff.
-            for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
-                if text:
-                    field_rows(name, text, gold)
-            if l1.strip() and l2.strip():
-                again = story_title_rebreak(out, l1, l2, f, title_w[0], d)
-                if again is not None:
-                    out, ruled = again
-                    title_rebreak.clear()
-                    title_rebreak.update(ruled)
-                    y, previous = 0, ""
-                    for k, (name, _y, run, f_, fill, dx) in enumerate(out):
-                        if dx == 0:
-                            y += title_step(f, previous, " ".join(r[2] for r in out[k:] if r[1] == _y))
-                            previous = " ".join(r[2] for r in out[k:] if r[1] == _y)
-                        out[k] = (name, y, run, f_, fill, dx)
-            return out, y
-
-        def fits(plan) -> bool:
-            rows_, _ = plan
-            texts = {r[1] for r in rows_ if not r[0].startswith("figure")}
-            return (len(texts) <= (2 if hero else STORY_TITLE_LINES)
-                    and all(r[5] + d.textlength(r[2], font=r[3]) <= title_w[0] for r in rows_))
-
-        # Round 7 (F10): ONE title size per Story (story_title_px: the least over its frames, never under the ruled
-        # one-line floor), one line a field at it, else the engine's break at it. Only a block the box cannot hold at
-        # that size steps down further (recorded as story_size_off).
-        story_px = title_px if title_px else story_title_px([slide], tight=tight, poll=poll if asks_poll else None)
-        # Never under the ruled floor (sweep S1: long titles drew at 76-104 px): below it the frame re-breaks at the
-        # floor or is refused (QF-23: TextFitError), never drawn smaller.
-        # Ruling (FREEZE-PARK round 4 (2), round 3 (3)(1)): one line a field down to heading.story_one_line_floor (106);
-        # a title that wraps never under heading.story_floor (120).
-        t_min, wrap_floor = GATES["heading.story_one_line_floor"], GATES["heading.story_floor"]
-        t_size = max(t_min, min(story_px, 124)) if tight else max(t_min, story_px)
-        # round 8 (TY-A-6): a wrapped title takes the tall display ladder's steps too, never a 2 px fit between them
-        trials = [(t_size, False)] + [(round(sz), True) for sz in brand_system.display_steps("tall", wrap_floor)
-                                      if sz <= max(t_size, wrap_floor)]
-        # lane D cycle 2 (lander ruling 4: floors are gates): before anything else gives, one line a field on the
-        # ladder's steps under the Story size, down to the one-line floor (story_size_off, recorded); the wrapped
-        # title is never set under heading.story_floor (the old last resort drew 12 of 144 real frames wrapped at
-        # 106 / 112). A frame no legal form holds is refused (QF-23), never drawn under a floor.
-        trials += [(round(sz), False) for sz in brand_system.display_steps("tall", t_min) if round(sz) < t_size]
-        f_body = get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body')
-        n_body = len(wrap_text(d, " ".join(body.split()), f_body, max_w)) if body.strip() else 0
-
-        def choose(sticker_h: int, lines: int):
-            fixed_ = (cap_k + k_gap if kicker else 0) + p_room + (
-                sticker_h + 2 * STORY_STICKER_GAP if sticker_h else 0)
-            need = (lines - 1) * b_step + b_gap + 12 if lines else 0
-            for size_, wrap_ in trials:
-                # the reveal: the title keeps the Story's size; the figure steps down its own steps first
-                for ff in (range(len(STORY_FIGURE_STEPS)) if hero else (0,)):
-                    plan = title_plan(size_, wrap_, ff)
-                    if fits(plan) and plan[1] + fixed_ + need <= room:
-                        return size_, wrap_, fixed_, ff
-            return None
-        got = choose(sticker, n_body)
-        if got is None and sticker:
-            # The question, the sticker's room under it and the whole body do not fit the box: the sticker goes
-            # to POLL_STICKER_ROOM below the box, as before 2026-11-02, rather than the body being cut.
-            sticker = 0
-            got = choose(0, n_body)
-        got = got or choose(sticker, min(n_body, STORY_BODY_LINES))
-        if got is None and hero:
-            # lane D cycle 1: a reveal whose figure sets on no step within the box is the two-tone title frame,
-            # on the same ladder and floors, before anything is refused
-            hero = None
-            got = choose(sticker, n_body) or choose(sticker, min(n_body, STORY_BODY_LINES))
-        if got is None:
-            # lane D cycle 2 (lander ruling 4), the column step: as operator ruling 3 gives the 9:16 cards the box
-            # column only where the floor would otherwise refuse, a frame no legal form holds on the title's measure
-            # takes one line a field, on the ladder down to the floor, across the Story's text column (story_body_width,
-            # the body's own column) before it is refused. Measured: 8 of the 9 real frames the old last resort drew
-            # wrapped at 106 set on one line here.
-            title_w[0] = max_w
-            # Exhaust the wide single-line settings first. A field that still needs a break gets the same
-            # three-row construction and wrapped-type floor as it did on the narrower title measure.
-            for wide_wrap, floor in ((False, t_min), (True, wrap_floor)):
-                trials[:] = [(round(sz), wide_wrap) for sz in brand_system.display_steps("tall", floor)
-                             if round(sz) <= max(t_size, floor)]
-                got = choose(sticker, n_body) or choose(sticker, min(n_body, STORY_BODY_LINES))
-                if got:
-                    break
-        got = got or (t_min, False, None, 0)   # one line a field at the floor: drawn whole or refused below
-        size, wrap, fixed, fig_from = got
-        if fixed is None:
-            fixed = (cap_k + k_gap if kicker else 0) + p_room + (
-                sticker + 2 * STORY_STICKER_GAP if sticker else 0)
-        if asks_poll and not sticker:
-            lay.meta_room = [0, POLL_STICKER_ROOM[0], VIDEO_WIDTH, POLL_STICKER_ROOM[1]]
-        t_rows, t_height = title_plan(size, wrap, fig_from)
-        s1 = s2 = False
-        if not fits((t_rows, t_height)):   # even the floor does not fit: one line each, whole or refused (QF-23)
-            title_rebreak.clear()   # drawn one line a field: no re-break stands on the record
-            l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
-            l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
-            hero = None
-            b1 = title_step(font_t, "", l1)
-            t_rows = [r for r in (("title_1", b1, l1, font_t, brand.BONE, 0),
-                                  ("title_2", b1 + title_step(font_t, l1, l2), l2, font_t,
-                                   brand.GOLD, 0)) if r[2]]
-            t_height = t_rows[-1][1] if t_rows else 0
-        n_room = max(1, (room - fixed - t_height - b_gap - 16) // b_step + 1)   # 16: the last line's descenders
-        body_lines, font_b, b_short = [], get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body'), False
-        # Never smaller than its design size (operator, 2026-10-25). The script stage keeps each body within three
-        # lines at this size (story_body_lines); a longer one takes more lines while the box has room, and the frame
-        # is refused when it has none (QF-23: TextFitError, never cut at a sentence or a word).
-        if body.strip():
-            body_lines, font_b, b_short = probe_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w, STORY_BODY_LINES,
-                                                   STORY_BODY_PX, quiet=True, weight=STORY_BODY_WEIGHT, role='body')
-            if b_short:
-                body_lines, font_b, b_short = fit_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w,
-                                                       max(STORY_BODY_LINES, n_room), STORY_BODY_PX,
-                                                       weight=STORY_BODY_WEIGHT, role='body')
-        lay.shortened = [n for n, short in (("kicker", k_short), ("title_1", s1), ("title_2", s2), ("body", b_short)) if short]
-
-        def lay_rows(body_lines: list[str]):
-            """(rows, sticker_at, pointer_rec, block, top): the frame's rows with these body lines, baselines relative
-            to the block's top, and the block's top at the sequence's one text anchor."""
-            rows: list[tuple[str, float, str, Any, Any, float, int]] = []   # (name, baseline, text, font, fill, track, dx)
-            y0 = cap_k + k_gap if kicker else 0
-            for name, yy, txt, f, fill, dx in t_rows:
-                rows.append((name, y0 + yy, txt, f, fill, 0, dx))
-            y = y0 + t_height
-            sticker_at = None
-            if sticker:   # the poll sticker's room, directly under the question (2026-11-02 round 2)
-                sticker_at = y + STORY_STICKER_GAP
-                y = sticker_at + sticker + STORY_STICKER_GAP - b_gap + cap_height(font_b)
-            title_base = y
-            for j, line in enumerate(body_lines):
-                y = title_base + b_gap + j * b_step
-                rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
-            pointer_rec = None
-            if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
-                pointer_rec = {"shown": True, "text": STORY_POINTER}
-                y += round(STORY_POINTER_LEAD * font_p.size)   # R10: built from its drawn token
-                # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
-                # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
-                # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the
-                # account header that opens the profile where the Reel posted first (main posts a Story only once its
-                # Reel is published); "IN OUR NEW REEL" promised a link no sticker carried (the Story API posts none)
-                rows.append(("reel_pointer", y, STORY_POINTER, font_p, brand.BONE, font_p.size * 0.11, 0))
-            bottom = max([d.textbbox((x, yy), txt, font=f, anchor="ls")[3] for _, yy, txt, f, _, _, _ in rows]
-                         + ([sticker_at + sticker] if sticker else []))
-            block = bottom
-            # One text anchor across the sequence (round 3, 2026-11-02): every frame's kicker sets at the same top y,
-            # so a tap to the next frame keeps the eye in place (calm_center_y's per-frame choice set the hook 160-340
-            # px lower for no narrative reason). The scrim and each line's measured halo hold the contrast on any photo.
-            cy = sy0 + 40 + block // 2
-            top = max(sy0 + 30, min(cy - block // 2, text_floor - block))   # above the photo credit, when there is one
-            return rows, sticker_at, pointer_rec, block, top
-
-        def ink_foot(block: int, top: int) -> int:
-            """The copy's ink foot on the zoned frame: the text block, then the credit under it at its gap."""
-            return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if has_credit else 8))
-        rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
-        shade_rows, shade_block = rows, block
-        # Layout c8 round 3 (lander ruling L2, the zoned Story): the frame is drawn in SEPARATED ZONES by construction,
-        # an INK zone from the frame's top holding the text block and the credit (inside the Story safe box, at the
-        # sequence's one text anchor) and a PHOTO zone from the band edge to the frame's foot. Full-bleed stays only
-        # where the photograph's subject region is TRUSTED (ruling L1) and the text block and the credit both clear
-        # it (story_zone_plan). Recorded in lay.meta["zones"].
-        zone = story_zone_plan(photo, window, (x - 16, top - 8, x + max_w + 16, top + block + 8),
-                               (x - 16, x + (c_w if has_credit else 0) + 16),
-                               (len(c_drawn) * c_lead) if has_credit else 0,
-                               (sy1 - 10 - len(c_drawn) * c_lead) if has_credit else None,
-                               top + block + STORY_CREDIT_GAP)
-        # U-20 (2026-12-08): the body is always drawn whole. Round 6's budget withheld it past the LOWER band edge
-        # (788 px), which dropped the signed sentence on 5 of 6 real frames; the photo band reflows under the copy
-        # instead (story_zone_plan), recorded (copy_budget).
-        budget = story_copy_budget(ink_foot(block, top), bool(body_lines), zone.get("fallback"))
-        if zone["mode"] == "zoned":
-            base = story_zone_ground(photo, zone, window)
-            d = ImageDraw.Draw(base)
-            top += zone["text_shift"]        # 0 for "copy_top"; "copy_bottom" ends the copy at the safe box's foot
-        if has_credit and zone["mode"] == "zoned":
-            # the credit sits in the ink zone directly under the text block (its "under_block" anchor), by construction
-            # off the photograph: recorded with the zone's subject (the photo zone's), on which it lies 0
-            from . import subject_region as _sr
-            c_top = zone["credit_top"]
-            c_h = len(c_drawn) * c_lead
-            placed = _sr.place("credit", [("under_block", (x - 16, c_top - 8, x + c_w + 16, c_top + c_h + 6))],
-                               zone["subject"], (sx0, sy0, sx1, sy1))
-            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
-            credit["placement"].update(subject=placed["subject"], zone="ink")
-            credit_band(c_top)
-        elif has_credit:
-            # Layout c8 (subject-aware placement by construction): the credit's anchors in order, the foot of the
-            # Story box (its place since 2026-10-29) and directly under the text block; the first clear of the
-            # photograph's subject region is taken, else the kind's ruled fallback (join the text block: under it
-            # at the block gap, one composition, never a second box over the subject). The block itself is laid
-            # as before (text_floor keeps the foot's room), so its text and size never change.
-            from . import subject_region as _sr
-            c_h = len(c_drawn) * c_lead
-            foot_top = sy1 - 10 - c_h
-            under_top = min(foot_top, top + block + STORY_CREDIT_GAP)
-            subj = zone["subject"]
-            anchors = [(name, (x - 16, t - 8, x + c_w + 16, t + c_h + 6))
-                       for name, t in (("foot", foot_top), ("under_block", under_top))]
-            placed = _sr.place("credit", anchors, subj, (sx0, sy0, sx1, sy1))
-            chosen = "under_block" if placed["fallback"] == "join_text_block" else placed["anchor"]
-            c_top = dict((("foot", foot_top), ("under_block", under_top)))[chosen]
-            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
-            credit["placement"].update(anchor=chosen, on_subject=next(r["on_subject"] for r in placed["tried"]
-                                                                       if r["anchor"] == chosen),
-                                       subject=placed["subject"])
-            credit_band(c_top)
-        # Operator decision 2026-11-28 (the Story points to the Reel again): the pointer row is drawn, so the band
-        # is laid for the drawn rows; the withheld-pointer 'ghost' room of 2026-11-26 is gone (opfb stream).
-        extra = [tuple(credit["backing"])] if credit.get("backing") else []
-        if formed:   # the block family: the kicker (drawn apart, above the rows) in the frame's main block, the credit
-            extra = ([(kicker_ink_box(x, top + cap_k, kicker, font_k), tuple(colour_of("kicker.colour")[:3]), "main")]
-                     if kicker else []) + credit_items
-        if zone["mode"] == "zoned":
-            # Layout c8 review F7: the ink zone IS the text's known ground, the palette's ink token in one shade: no
-            # scrim and no block plate on it (a plate of another near-black floated inside the ink in the second
-            # palettes). Recorded in the ground's shape, at step 0.
-            from . import band_edge
-            need = band_edge.text_strength(base, [(d.textbbox((x + r[6], top + r[1]), r[2], font=r[3], anchor="ls"),
-                                                   r[4]) for r in shade_rows if r[2]], brand.INK)
-            ground = {"scrim_target": 0.0, "energy": 0.0, "gold_clash": 0.0, "gold_to_bone": False,
-                      "text_band": text_band_record(need, 0.0), "zone_ground": "ink"}
-            shaded_rows = shade_rows
-        else:
-            base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra,
-                                                     band_on=band_on)
-        rows = shaded_rows
-        lay.ground = ground
-        im = base.convert("RGBA")
-        if sticker:
-            room_box = poll_room_box(top + sticker_at, sticker)
-            im = scrim(im, room_box[1], room_box[3], feather=STORY_STICKER_FEATHER, target=STORY_STICKER_TARGET,
-                       cap=0.9, floor=0.0)
-            lay.protected = [{"name": "poll_sticker_room", "box": [int(v) for v in room_box]}]
-            lay.meta_room = [int(v) for v in room_box]
-        if kicker:
-            im, k_box = draw_kicker(im, x, top + cap_k, kicker, font_k, colour_of("kicker.colour"), lay,
-                                    plates=lay.plates)
-        by_name: dict[str, list] = {}
-        for name, yy, txt, f, fill, track, dx in rows:
-            plate = plan_text(im, (x + dx, top + yy), txt, f, fill, "ls", track=track)
-            im = plate.draw(im)
-            lay.plates.setdefault(name, []).append(plate)
-            by_name.setdefault(name, []).append(plate)
-        # Round 7 (real-runs sweep S2): every line's ratio as finally composed (title_1's ring holds title_2's ink,
-        # drawn after it was planned: 8.37 planned, 7.20 delivered), not as planned
-        for plates_ in by_name.values():
-            for p in plates_:
-                m = p.measure(im)
-                if m is not None:
-                    p.contrast = m
-        for name, plates_ in by_name.items():   # each element one block, in reading order
-            record_contrast(lay, name, plates_)
-        y_end = top + block
-        # The poll frame ends on its question: no option boxes and no "REPLY WITH A OR B" (2026-10-29). The
-        # native sticker, placed by the operator in POLL_STICKER_ROOM, is the only way to answer it.
-        from .still_layout import union
-        ux0, uy0, ux1, uy1 = union([tuple(e["box"]) for e in lay.elements])
-        if has_credit:  # drawn last, recorded as its own element (text_box stays the frame's text block)
-            im, plates = story_credit_plates(im, x, c_top, c_lead, c_drawn, font_c, c_fill)
-            lay.plates["photo_credit"] = plates
-            credit["box"] = list(record_contrast(lay, "photo_credit", plates))
-            # The credit's ratio as drawn: the lowest of its lines on the pixels touching their glyphs.
-            measured = [p.contrast for p in plates if p.contrast is not None]
-            if measured:
-                credit["contrast"] = round(min(measured), 2)
-        base = im.convert("RGB")
-        kickers = (getattr(lay, "meta", None) or {}).get("kickers") if isinstance(getattr(lay, "meta", None), dict) else None
-        from . import line_policy as _lp
-        _story_faults = _lp.drawn_record(body_lines, role="body")
-        if l1 and l2:   # the title's two authored fields: a seam that ends on a function word is on the record too
-            _story_faults = _lp.drawn_record([l1, l2], role="title") + _story_faults
-        # freeze cycle 8 round 2 (captype C4, panel ruling V1): the frame's drawn lines, once per block: the title's
-        # rows as set (runs on one baseline joined), a figure lockup row by row as drawn (round 3, F8), the body with
-        # its kept faults flagged
-        _t = [(n, yy, txt, dx) for n, yy, txt, _f, _fill, dx in t_rows if str(txt).strip()]
-        _story_blocks = []
-        for _role, _keep in (("title", lambda n: not n.startswith("figure")), ("stat", lambda n: n.startswith("figure"))):
-            _rows = [r for r in _t if _keep(r[0])]
-            _ys = sorted({round(r[1]) for r in _rows})
-            _lines = [" ".join(str(r[2]) for r in sorted((r for r in _rows if round(r[1]) == y), key=lambda r: r[3]))
-                      for y in _ys]
-            if _lines:
-                _story_blocks.append(_lp.line_block(_role, _lines))
-        if body_lines:
-            _kept = _lp.fault_lines(_lp.drawn_record(body_lines))
-            _story_blocks.append(_lp.line_block("body", body_lines, [k in _kept for k in range(len(body_lines))]))
-        # round 3 (F8): the kicker and the pointer line are drawn text blocks too (ANCIENT MARVEL, FULL STORY ON OUR
-        # PROFILE), each one line as drawn
-        if kicker:
-            _story_blocks.insert(0, _lp.line_block("kicker", [kicker]))
-        if pointer_rec:
-            _story_blocks.append(_lp.line_block("share", [STORY_POINTER]))
-        lay.meta = {"frame": None, "size": [VIDEO_WIDTH, VIDEO_HEIGHT], "photo_credit": credit,
-                    "line_records": _story_blocks,
-                    **({"kickers": kickers} if kickers else {}),
-                    "body_source": " ".join(body.split()), "body_drawn": " ".join(body_lines),
-                    "body_px": font_b.size, "body_lines": len(body_lines),
-                    "copy_budget": budget,
-                    # freeze cycle 5 (review D2): the line-break violations left in the body lines this frame drew
-                    **({"line_faults": _story_faults} if _story_faults else {}),
-                    **({"title_rebreak": dict(title_rebreak)} if title_rebreak else {}),
-                    "title_px": size, "story_title_px": story_px, "window": window, "title_measure": title_w[0], "story_size_off": size != t_size,
-                    "text_box": [min(ux0, x), uy0, max(ux1, x + max_w), max(uy1, int(y_end))],
-                    "safe_box": [sx0, sy0, sx1, sy1],
-                    **({"poll_sticker_room": getattr(lay, "meta_room", None)} if asks_poll else {}),
-                    "ground": ground,
-                    **({"pointer": pointer_rec} if pointer_rec else {}),
-                    **({"hero_figure": hero["number"]} if hero else {})}
-        lay.meta["zones"] = {k: v for k, v in zone.items() if k != "subject"}
-        try:   # the panel's layout record (ruling V1): the subject region through the frame's photo window
-            from . import subject_region as _sr
-            lay.meta["layout_record"] = _sr.layout_record(zone["subject"], (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements,
-                                                          photo)
-        except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
-            lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
-        return base, lay
-
+class MultiFormatGenerator:
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
     # the profile grid shows the centre 3:4 of it, so cover text stays in the middle. 1440x1800 is Meta's
     # recommended 4:5 feed size and the widest the Graph API takes (operator, 2026-10-28: sharper slides, same
@@ -5737,24 +4466,18 @@ def carousel_credits(slides: list[Path]) -> tuple[list[str], bool]:
     return ([CAROUSEL_SHARE_ALIKE] if share_alike else []) + lines + adapted, readable
 
 
-# ---------------------------------------------------------------- a Story frame's photo credit
-# A Story goes out one frame per request with no caption (publisher.publish_photos: "Stories take none"), so a CC BY
-# or BY-SA photo on a frame was credited nowhere (design review, 2026-10-29). CC licences ask for attribution "in any
-# reasonable manner based on the medium": on a Story that is the frame itself. The frame names the author, the
-# licence and its address, and says it was adapted (each frame crops its photo and sets text on it, as the carousel
-# says); a BY-SA photo makes the frame an adaptation under BY-SA, which it then states, as the slides and the video do.
-STORY_CREDIT_PX = 26        # ~9.5 pt on a phone: small, and read at a glance like a printed photo credit
-STORY_CREDIT_LEADING = 34
-STORY_CREDIT_MIN_PX = 22    # a credit is set smaller before it takes another line
+# ---------------------------------------------------------------- a photo's credit on the picture itself
+# A Facebook photo card (src/fb_photo_card.py) is one picture that is shared and saved without its caption, so it names
+# its photo's author, licence and its address, and says it was adapted (it crops the photo and sets text on it, as the
+# carousel says); a BY-SA photo makes it an adaptation under BY-SA, which it then states, as the slides and the video do.
+FRAME_CREDIT_PX = 26        # ~9.5 pt on a phone: small, and read at a glance like a printed photo credit
+FRAME_CREDIT_LEADING = 34
 # QF-126c: the complete credit (the title, the author, the address of the photo's page, the licence's name and
-# address, the note of changes; a BY-SA frame's own licence) takes three to five lines of the 912 px column: the
-# fewest that hold it at 22 px or more, at most five (measured on the real photo pools, README of
-# docs/reviews/quality-fixes-2026-11/QF-126c). A photo whose credit needs more is not used on a frame.
-STORY_CREDIT_LINES = 5
-STORY_CREDIT_GAP = 28       # between the frame's text block and the credit (the credit's backing fades over 18 px)
-STORY_CREDIT_CONTRAST = 4.5  # WCAG AA for small text, against the pixels under the line
-STORY_ADAPTED = "adapted: cropped, with text added"
-STORY_SHARE_ALIKE = ("CC BY-SA 4.0", "creativecommons.org/licenses/by-sa/4.0")
+# address, the note of changes; a BY-SA picture's own licence) takes at most five lines (measured on the real photo
+# pools, README of docs/reviews/quality-fixes-2026-11/QF-126c).
+FRAME_CREDIT_LINES = 5
+FRAME_ADAPTED = "adapted: cropped, with text added"
+FRAME_SHARE_ALIKE = ("CC BY-SA 4.0", "creativecommons.org/licenses/by-sa/4.0")
 
 
 def _short_url(url: str) -> str:
@@ -5762,7 +4485,7 @@ def _short_url(url: str) -> str:
 
 
 # QF-126c (operator, 2026-11-14: "follow the best practice"): the frame's credit follows Creative Commons' recommended
-# attribution, TASL: the Title (where the record supplies one), the Author, the Source (a frame has no link, so the
+# attribution, TASL: the Title (where the record supplies one), the Author, the Source (a picture has no link, so the
 # address of the photo's page as text, the shortest official one) and the Licence's name and address, with the
 # note of what was changed. CC BY 2.0-3.0 s4(b) ask for the title "if supplied" and the URI the licensor specifies
 # for the work; 4.0 s3(a)(1) for a URI or hyperlink to the material "to the extent reasonably practicable". The
@@ -5771,38 +4494,33 @@ def _short_url(url: str) -> str:
 # namespace and the file's type, which name the page and not the work. The source is the page by its Commons page
 # id when the Commons API gave one for that very page (credits.short_source_url, QF-126b:
 # https://commons.wikimedia.org/?curid=<id>, MediaWiki's own address for a page; never a third party's shortener),
-# else the page's address as recorded; both without the scheme, as a printed address is written. A credit that cannot be set whole and legibly (story_credit_fit:
-# at most STORY_CREDIT_LINES lines of the text column, at STORY_CREDIT_MIN_PX or more) is never cut: the Story does
-# not use that photo (story_credit_fits), and a frame drawn with one anyway is a release problem.
+# else the page's address as recorded; both without the scheme, as a printed address is written.
 _FILE_TITLE = re.compile(r"^\s*File:\s*|\.(?:jpe?g|png|tiff?|webp|gif|svg|tif)\s*$", re.IGNORECASE)
 
 
-def _story_title(entry: dict[str, Any]) -> str:
+def _credit_title(entry: dict[str, Any]) -> str:
     """The photo's title as the frame prints it, whole, "" when the record supplies none."""
     from .credits import sanitise_credit_text
     return sanitise_credit_text(_FILE_TITLE.sub("", _FILE_TITLE.sub("", str(entry.get("title") or ""))))
 
 
-def _story_source(entry: dict[str, Any], pages: dict[str, int] | None) -> str:
+def _credit_source(entry: dict[str, Any]) -> str:
     """The photo's page as the frame prints it: by its Commons page id when one is known, else as recorded; "" when
     the record has no http(s) link. Percent-escapes are written as the letters they stand for (as a browser shows
     the address) unless that would put a space or a control character in it."""
     from urllib.parse import unquote
 
     from .credits import short_source_url
-    url = str(entry.get("source_url") or "")
-    page = (pages or {}).get(url) if not entry.get("pageid") else entry.get("pageid")
-    link = short_source_url({**entry, "pageid": page} if page else entry)
+    link = short_source_url(entry)
     if link == "Unknown":
         return ""
     readable = unquote(link)
     return _short_url(readable if not re.search(r"[\s\x00-\x1f\x7f]", readable) else link)
 
 
-def story_credit(photo, pages: dict[str, int] | None = None) -> dict[str, Any]:
-    """What a Story frame showing `photo` must credit on itself: {"required", "lines", ...}. Public-domain and CC0
-    photos need none, and our own graphics and maps have no credits entry (their map data is public domain).
-    `pages`: {source link: Commons page id} known for the run (credits.source_page_ids)."""
+def frame_credit(photo) -> dict[str, Any]:
+    """What a picture showing `photo` must credit on itself: {"required", "lines", ...}. Public-domain and CC0 photos
+    need none, and our own graphics and maps have no credits entry (their map data is public domain)."""
     from .credits import (
         author_name,
         is_share_alike,
@@ -5816,26 +4534,26 @@ def story_credit(photo, pages: dict[str, int] | None = None) -> dict[str, Any]:
     if not needs_attribution(entry):
         return {"required": False, "reason": "licence asks for no attribution", "license": licence, "lines": []}
     author, share_alike, url = author_name(entry), is_share_alike(licence), _short_url(entry.get("license_url"))
-    title, source = _story_title(entry), _story_source(entry, pages)
+    title, source = _credit_title(entry), _credit_source(entry)
     # An adaptation carries the address of the licence it is under (BY-SA 3.0 s4(b), 4.0 s3(b)): for a BY-SA photo
     # that is BY-SA 4.0, the frame's own, which it states on its own line; the photo's licence and its address are
     # named too (4.0 s3(a)(1)(C)), once when the two are the same address.
-    frame_sa = share_alike and url and licence_link_key("https://" + url) == licence_link_key("https://" + STORY_SHARE_ALIKE[1])
+    frame_sa = share_alike and url and licence_link_key("https://" + url) == licence_link_key("https://" + FRAME_SHARE_ALIKE[1])
     licence_part = licence if (frame_sa or not url) else f"{licence} {url}"
     parts = [f"Photo: “{title}” by {author}" if title else f"Photo: {author}"]
     parts += [source] if source else []
-    parts += [licence_part, STORY_ADAPTED]
+    parts += [licence_part, FRAME_ADAPTED]
     lines = [" · ".join(parts)]
     if share_alike:
-        lines.append(f"This frame: {STORY_SHARE_ALIKE[0]} · {STORY_SHARE_ALIKE[1]}")
+        lines.append(f"This frame: {FRAME_SHARE_ALIKE[0]} · {FRAME_SHARE_ALIKE[1]}")
     return {"required": True, "title": title, "author": author, "license": licence,
             "license_url": entry.get("license_url") or "", "share_alike": share_alike,
             "source_url": entry.get("source_url") or "", "source": source, "lines": lines}
 
 
-def _credit_wrap(d, line: str, font, width: int, break_addresses: bool = False) -> list[str]:
+def _credit_wrap(d, line: str, font, width: int) -> list[str]:
     """A credit line wrapped at its " · " breaks first (so "adapted: cropped, with text added" is never split from
-    itself), and word by word only inside a part that is wider than the line on its own. `break_addresses`: an
+    itself), and word by word only inside a part that is wider than the line on its own. An
     address wider than the line on its own is broken where a printed address may be (QF-126c): after a "/", before
     a "_", "-", "." or "?" (as style guides break a URL)."""
     out: list[str] = []
@@ -5844,7 +4562,7 @@ def _credit_wrap(d, line: str, font, width: int, break_addresses: bool = False) 
             out[-1] = f"{out[-1]} · {part}"
         else:
             for ln in wrap_text(d, part, font, width):
-                out += _break_address(d, ln, font, width) if break_addresses else [ln]
+                out += _break_address(d, ln, font, width)
     return out
 
 
@@ -5871,51 +4589,7 @@ def _credit_weight() -> int:
     return int(_tok("credit.weight"))
 
 
-def story_credit_fit(d, lines: list[str], width: int | None = None, probe: bool = False) -> dict[str, Any]:
-    """How a credit's `lines` are set at the foot of a Story frame: {"px", "font", "drawn", "fits"}. The fewest drawn
-    lines, each within the text column, at any size from STORY_CREDIT_PX down to STORY_CREDIT_MIN_PX (a credit is set
-    smaller before it takes another line), then the largest size that keeps that count; at most STORY_CREDIT_LINES.
-    At the floor otherwise, with "fits" False (QF-126c: never cut, never smaller). GlyphRefused when no bundled face
-    can draw it (QF-94). `probe`: a measurement before any frame is drawn (story_credit_fits), which records no glyph
-    event (font_engine.choose_face): only a frame that is drawn records its fallback or its refusal."""
-    width = width or story_body_width()
-    trials = []
-    # every size with each address whole, then the floor with an address too wide for the line broken across lines
-    sizes = [(c_px, False) for c_px in range(STORY_CREDIT_PX, STORY_CREDIT_MIN_PX - 1, -2)] + [(STORY_CREDIT_MIN_PX, True)]
-    for c_px, broken in sizes:
-        # the credit's lines in one face (QF-94): a fallback face for all of them when one needs it
-        base = get_font(brand.DATA_FONT, c_px, weight=_credit_weight(), role='credit')   # freeze cycle 4: the credit token
-        font_c = choose_face("\n".join(lines), base) if probe else field_font("\n".join(lines), base)
-        if font_c is None:
-            raise GlyphRefused("\n".join(lines), Path(str(base.path)).name, "")
-        c_drawn = [ln for line in lines
-                   for ln in _credit_wrap(d, line if probe else drawable(line, font_c), font_c, width, broken)]
-        whole = all(text_size(d, ln, font_c)[0] <= width for ln in c_drawn)
-        trials.append({"px": c_px, "font": font_c, "drawn": c_drawn, "broken": broken,
-                       "fits": whole and len(c_drawn) <= STORY_CREDIT_LINES})
-    fitting = [t for t in trials if t["fits"]]
-    # every address whole first, then the fewest lines, then the largest size (the trials run from the largest size
-    # down; min keeps the first)
-    chosen = min(fitting, key=lambda t: (t["broken"], len(t["drawn"]))) if fitting else trials[-1]
-    if chosen["fits"]:
-        # the setting is planned as the frame plans it (story_credit_plates), so a setting judged to fit is one the
-        # frame can draw: the probe and the drawing never disagree (QF-126c review 1)
-        # on a band as tall as the credit and its halo (each plate is planned on its own crop), in ink: the halo
-        # search is the frame's to make on its photo; this plans the same glyph masks and measures them
-        lead = _story_credit_lead(chosen["px"])
-        try:
-            story_credit_plates(Image.new("RGB", (VIDEO_WIDTH, lead * len(chosen["drawn"]) + 120), brand.INK),
-                                STORY_MARGIN, 60, lead, chosen["drawn"], chosen["font"], brand.STONE_LT)
-        except (TypeError, ValueError):
-            chosen = dict(chosen, fits=False)
-    return chosen
-
-
-def _story_credit_lead(px: int) -> int:
-    return round(px * STORY_CREDIT_LEADING / STORY_CREDIT_PX)
-
-
-def story_credit_plates(im: Image.Image, x: int, top: int, lead: int, lines: list[str], font, fill):
+def frame_credit_plates(im: Image.Image, x: int, top: int, lead: int, lines: list[str], font, fill):
     """(the image with the credit's `lines` drawn from `top`, their plates). Each line is planned as the graphics
     plan a light face too thin for typography.ring_contrast to read its own interior (graphics._plan_thin): at the
     22 px floor a short line ("by Pinakpani") of IBM Plex Mono 500 has strokes about 2 px wide and no eroded
@@ -5930,33 +4604,6 @@ def story_credit_plates(im: Image.Image, x: int, top: int, lead: int, lines: lis
     return im, plates
 
 
-def story_credit_fits(photo, pages: dict[str, int] | None = None) -> bool:
-    """Whether a Story frame on `photo` can carry the credit its licence asks for whole and legibly (a photo that asks
-    for none always can). A credit no bundled face can draw is left to the frame's own refusal (QF-94: the frame is
-    refused with the reason and the operator decides), as before this check."""
-    credit = story_credit(photo, pages)
-    if not credit["required"]:
-        return True
-    if not (credit["source"] and credit["license_url"]):   # no page or licence address to give: not complete
-        return False
-    try:
-        return story_credit_fit(ImageDraw.Draw(Image.new("RGB", (8, 8))), credit["lines"], probe=True)["fits"]
-    except GlyphRefused:
-        return True
-
-
-class StoryCreditFitError(LayoutError):
-    """No photo the Story frames could use has a credit that can be set whole and legibly on a frame (QF-126c): the
-    Story is held (main.hold_layout_error, the review card's "its text would not fit whole") rather than drawn with
-    a credit cut or set below the type floor."""
-
-    def __init__(self, photos: int):
-        self.photos = photos
-        super().__init__(f"the photo credit of each of its {photos} photo(s) cannot be set whole: more than "
-                         f"{STORY_CREDIT_LINES} lines at {STORY_CREDIT_MIN_PX} px, or no address for its page or "
-                         f"its licence")
-
-
 def _contrast(im: Image.Image, box, text_rgb) -> float:
     """WCAG contrast of `text_rgb` against the bright end (90th-percentile luminance) of the pixels in `box`."""
     import numpy as np
@@ -5964,57 +4611,6 @@ def _contrast(im: Image.Image, box, text_rgb) -> float:
     lin = np.where(region <= 0.03928, region / 12.92, ((region + 0.055) / 1.055) ** 2.4)
     bg = float(np.percentile(lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), 90))
     return round((_rel_luminance(text_rgb) + 0.05) / (bg + 0.05), 2)
-
-
-def story_credit_report(frames: list[Path]) -> dict[str, Any]:
-    """For the release report: {"credited": [{"frame", "lines"}], "problems": [...]}. Every frame whose photo's
-    licence asks for attribution must carry that credit, drawn whole, at the contrast it needs; a frame without its
-    layout record cannot show what it credited, which is a problem too. So is a photo whose credit was withdrawn
-    after the frame was drawn (credits.withdrawn_credit, QF-65e)."""
-    from .credits import source_page_ids, withdrawn_credit
-    from .hold_advice import STORY_REDRAW
-    credited, problems = [], []
-    by_dir: dict[str, dict[str, Any]] = {}
-    for frame in [Path(f) for f in frames]:
-        folder = str(frame.parent)
-        if folder not in by_dir:
-            try:
-                by_dir[folder] = {e.get("frame"): e for e in json.loads((frame.parent / "layout.json").read_text(encoding="utf-8"))}
-            except (OSError, ValueError, AttributeError):
-                by_dir[folder] = {}
-        photo = slide_record(frame).get("photo")
-        drawn = (by_dir[folder].get(frame.name) or {}).get("photo_credit")
-        if not photo or drawn is None:
-            problems.append(f"{frame.name}: no layout record of its photo and credit (drawn before 2026-10-29?)")
-            continue
-        withdrawn = withdrawn_credit(Path(photo))
-        if withdrawn:   # QF-65e: its credit was withdrawn after the frame was drawn; the frame may not post
-            problems.append(f"{frame.name}: its photo may no longer be shown ({withdrawn}{STORY_REDRAW}")
-            continue
-        # The photo's page by its id or by its recorded address (QF-126c): either is its complete credit, so a
-        # frame drawn before an id was found is not held for it.
-        expected = story_credit(photo, source_page_ids(frame.parent.parent))
-        if not expected["required"]:
-            continue
-        if drawn.get("lines") not in (expected["lines"], story_credit(photo)["lines"]):
-            # a frame drawn before its credit took its present form (QF-126c) is drawn again, never posted as it is;
-            # the cause and what is needed first, the lines after, so a notice cut short keeps them (review 1)
-            problems.append(f"{frame.name}: drawn with another credit than its photo needs (an older form{STORY_REDRAW}; "
-                            f"it credits {drawn.get('lines')}, its photo needs {expected['lines']}")
-        elif (drawn.get("fits") is False or len(drawn.get("drawn") or []) > STORY_CREDIT_LINES
-              or int(drawn.get("px") or 0) < STORY_CREDIT_MIN_PX):
-            problems.append(f"{frame.name}: its photo's credit takes {len(drawn.get('drawn') or [])} lines at "
-                            f"{drawn.get('px')} px, more than {STORY_CREDIT_LINES} at {STORY_CREDIT_MIN_PX} px or more "
-                            f"(the frame needs a photo whose credit fits{STORY_REDRAW}")
-        elif not drawn.get("complete"):
-            problems.append(f"{frame.name}: the credit could not be drawn whole (a character the font lacks): "
-                            f"{drawn.get('drawn')}")
-        elif float(drawn.get("contrast") or 0) < STORY_CREDIT_CONTRAST:
-            problems.append(f"{frame.name}: the credit's contrast is {drawn.get('contrast')}:1, "
-                            f"under {STORY_CREDIT_CONTRAST}:1")
-        else:
-            credited.append({"frame": frame.name, "lines": drawn.get("lines")})
-    return {"credited": credited, "problems": problems}
 
 
 ALT_TEXT_MAX = 1000  # Instagram's and Upload-Post's limit per photo
@@ -6394,32 +4990,6 @@ def _font_family(font) -> str:
         return font._rr_family
     base = Path(getattr(font, "path", "") or "").name
     return next((n for n, f in FONT_FILES.items() if f == base), brand.TEXT_FONT)
-
-
-def redraw_story_frame(path: Path, recipe: dict[str, Any]) -> dict[str, Any]:
-    """Draws one Story frame again with the tighter fit, from its kept recipe, in place (still_vision: the
-    look reported its text cut off or overlapping); updates layout.json and the frame's layout record."""
-    from . import still_layout
-    from .credits import source_page_ids
-    gen = MultiFormatGenerator()
-    with kicker_set(recipe.get("kicker_step")):   # the Story's one kicker step (round 8 R1)
-        im, lay = gen._render_story_frame(Path(recipe["photo"]), recipe["slide"], int(recipe["index"]),
-                                          int(recipe["count"]), recipe.get("poll") or {}, tight=True,
-                                          pages=source_page_ids(Path(path).parent.parent),
-                                          title_px=recipe.get("title_px"))
-    im.save(path, quality=95)
-    _delivered_contrast(lay, path)
-    layout_file = Path(path).parent / "layout.json"
-    try:
-        entries = json.loads(layout_file.read_text(encoding="utf-8")) if layout_file.is_file() else []
-    except (OSError, ValueError):
-        entries = []
-    entry = {**lay.meta, "frame": Path(path).name}
-    entries = [entry if e.get("frame") == entry["frame"] else e for e in entries] if any(
-        e.get("frame") == entry["frame"] for e in entries) else entries + [entry]
-    layout_file.write_text(json.dumps(entries, indent=2), encoding="utf-8")
-    prior = still_layout.load(path) or {}
-    return still_layout.save(path, lay, recipe, int(prior.get("attempts", 1)) + 1)
 
 
 SUBJECT_MAX_WORDS = 6

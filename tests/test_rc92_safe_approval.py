@@ -463,7 +463,7 @@ def test_when_the_edits_are_refused_after_a_restart_the_answer_names_resend_and_
     assert c.decision("one") == "pending"
     asked = items(db, "undelivered:one")
     assert len(asked) == 1 and [a["text"] for a in asked[0]["actions"]] == ["Resend for review"]
-    run = db.get_run("one")                                               # what its button leads to, edits still refused
+    run = db.get_run("one")                                               # what its button does, edits still refused
     new = c.bot.send_approval_request(pathlib.Path(run["master_video_path"]), pathlib.Path(run["thumbnail_cover_path"]),
                                       run["script_payload"], "one")
     assert new != c.mid and c.mid in c.fake.deleted and not items(db, "undelivered:one")

@@ -103,9 +103,9 @@ TYPED_SCREENS = {
     "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
 }
 # rc92: every button this release draws or still answers, by its code (the part before ":"). A tap with any other code
-# is an old or unknown button: it does nothing and opens its page (TelegramApprovalBot._old_button). It is never handed
-# on as a typed command: "run:" started a run and "pause:" paused everything. A new code starts with "v2.", which no
-# command does, so a release before this one answers it as unknown after a rollback.
+# is an old or unknown button: it does nothing and opens its page (TelegramApprovalBot._answer_old_button). It is never
+# handed on as a typed command: "run:" started a run and "pause:" paused everything. A new code starts with "v2.", which
+# no command does, so a release before this one answers it as unknown after a rollback.
 # The screens' own codes (taken here, before the typed names join SCREENS; Subject page is only typed), and the actions:
 BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     # the review cards of the layouts before the review panel, a reason, and closing a card

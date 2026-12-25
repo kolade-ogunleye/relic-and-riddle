@@ -519,6 +519,42 @@ def test_a_booking_taken_back_says_so_on_the_same_card(chat, db):
     assert not {UNDO, *DECIDES} & {code for row in c.codes() for code in row}
 
 
+def taken_back(c, db):
+    c.after(4).tap(APPROVE)
+    book(db, "one", 120)
+    c.bot.review.booked("one")
+
+    def cancel(command, args):
+        with db._conn() as conn:
+            conn.execute("UPDATE scheduled_posts SET status='cancelled' WHERE kind='reel'")
+        return "⏹ Booking cancelled."
+    c.after(3).tap(UNDO, handler=cancel)
+
+
+@pytest.mark.parametrize("status", ["posting", "published", "unknown", "blocked", "run published"])
+def test_a_card_taken_back_never_says_nothing_goes_out_once_something_did_or_may(chat, db, status):
+    c = chat("one")
+    taken_back(c, db)
+    assert "Nothing goes out" in caption(c.fake, c.mid)
+    if status == "run published":                                         # posted with no booking: Post for real
+        db.update_run("one", "published")
+    else:                                                                 # booked again, and its time came
+        post = book(db, "one", 60)
+        db.update_scheduled_post(post, status)
+    c.after(100).bot.review.tick(c.now())
+    text = caption(c.fake, c.mid)
+    assert "Nothing goes out" not in text and "Taken back" not in text and c.codes()[1] == [LABEL]
+    assert ("It went out" if status == "run published" else "Posting shows where it stands") in text
+
+
+def test_a_card_taken_back_says_when_another_post_of_it_stays_booked(chat, db):
+    c = chat("one")
+    db.add_scheduled_post("one", "fb_text", (datetime.now(UTC) + timedelta(hours=9)).isoformat(), [])
+    taken_back(c, db)
+    assert "Its Reel does not go out. Posting shows what is still booked." in caption(c.fake, c.mid)
+    assert "Nothing goes out" not in caption(c.fake, c.mid)
+
+
 def test_an_undo_refused_because_the_reel_began_keeps_the_card_approved(chat, db):
     from src.posting_view import NOT_CANCELLED
     c = chat("one")

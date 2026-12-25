@@ -536,15 +536,19 @@ class ReviewPanel:
                        if p["kind"] == "reel"), None)
         due = str(booked["due_at"]) if booked else None
         until, now = self.undo_until(run_id), self.clock()
-        if view.get("back") == run_id and not booked:
+        out = (self.db.get_run(run_id) or {}).get("status") == "published"
+        # A part of it is being posted, went out, may have or is held: neither taken back nor waiting for its Undo
+        begun = not booked and (out or bool(self.db.list_scheduled_posts(
+            ("posting", "published", "unknown", "blocked"), run_id=run_id)))
+        if view.get("back") == run_id and not booked and not begun:
             return ["back", None, None]
-        if until and now < until:
+        if until and now < until and not begun:
             return ["undo", int(until), due]
-        if (not booked and until and now < until + BOOKING_SECONDS
+        if (not booked and not begun and until and now < until + BOOKING_SECONDS
                 and publishable.shown_record(self.db, run_id).get("posting") == "slot"
                 and (self.db.get_run(run_id) or {}).get("status") in ("pending_approval", "approved")):
             return ["booking", None, None]
-        return ["out" if (self.db.get_run(run_id) or {}).get("status") == "published" else "over", None, due]
+        return ["out" if out else "over", None, due]
 
     def _undo_ends(self, until: float, zone: str = " %Z") -> str:
         """When an Undo ends: the time, with its day unless that is today."""
@@ -560,7 +564,9 @@ class ReviewPanel:
         state, until, due = self._stands(view)
         name = _e(self.db.run_name(run_id))
         if state == "back":
-            return [f"↩️ <b>Taken back · {name}</b>", "Nothing goes out. Posting has the next steps."]
+            more = self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)   # a Facebook post stays booked
+            return [f"↩️ <b>Taken back · {name}</b>", "Its Reel does not go out. Posting shows what is still booked."
+                    if more else "Nothing goes out. Posting has the next steps."]
         when, where = due or posted.get("slot"), _where(posted)
         to = f": {where}." if where else "."
         if state == "out":
@@ -600,7 +606,7 @@ class ReviewPanel:
             rows.append([{"text": f"↩️ Undo · until {self._undo_ends(until, '')}", "style": "primary",
                           "callback_data": f"{UNDO}:{key}"}])
         else:
-            rows.append([dead({"booking": "⏳ Booking its time", "back": "Nothing goes out"}.get(state,
+            rows.append([dead({"booking": "⏳ Booking its time", "back": "Undone"}.get(state,
                                                                                              "Undo time is over"))])
         if record.get("covers"):
             rows.append([{"text": "🎨 Covers", "callback_data": f"rvt:{key}:cov"}])

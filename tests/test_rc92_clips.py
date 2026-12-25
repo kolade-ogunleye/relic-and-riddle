@@ -502,3 +502,12 @@ def test_an_original_with_other_pixels_or_a_turned_one_is_refused_in_words(tmp_p
         subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(tmp_path / name)], check=True)
         with pytest.raises(clips.Refused, match=said):
             clips.cut(tmp_path / name, record, tmp_path / "out", 0.0, (0, 0, 1000, 1080), 4.0)
+
+
+@pytest.mark.parametrize("damage", [{"segment": {"seconds": 4}}, {"segment": {"start_s": "a", "seconds": 4}},
+                                    {"segment": {"start_s": 1, "seconds": 4}, "checks": ["x"]}])
+def test_a_damaged_segment_does_not_break_the_film_sheet(tmp_path, damage):
+    """Review L2. Before: one such record made the topic's whole sheet fail."""
+    card = archive_film.card(tmp_path, {"id": "t", "title": "T"}, items=[
+        (_clip(tmp_path, {}), {"id": "x", **BY, **damage}), (_clip(tmp_path, {}, "b.mp4"), {"id": "y", **BY, "title": "B"})])
+    assert "1. <b>Old Temple" in card and "2. <b>B" in card

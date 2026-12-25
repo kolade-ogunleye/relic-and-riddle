@@ -518,10 +518,14 @@ def clip_words(record: dict) -> str:
     said = ["real film" if shows(record) == REAL else "not recorded as real: labelled RECONSTRUCTION"]
     part = record.get("segment")
     if isinstance(part, dict):
-        said.append(f"{part['start_s']:g} to {part['start_s'] + part['seconds']:g} s of the original")
+        at, seconds = part.get("start_s"), part.get("seconds")
+        said.append(f"{at:g} to {at + seconds:g} s of the original" if all(
+            isinstance(x, (int, float)) for x in (at, seconds)) else "which part of the original is not recorded")
         named = " or ".join(map(str, record.get("line_names") or [])) or "nothing yet"
         said.append("shows the subject" if record.get("match") == "strong" else f"context, under a line naming {named}")
-    said += [f"not checked: {what}" for what, result in (record.get("checks") or {}).items() if result != "passed"]
+    checks = record.get("checks")
+    said += [f"not checked: {what}" for what, result in (checks.items() if isinstance(checks, dict) else ())
+             if result != "passed"]
     return " · ".join(said)
 
 

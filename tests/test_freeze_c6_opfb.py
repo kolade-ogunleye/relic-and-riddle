@@ -329,7 +329,7 @@ def test_the_console_reports_a_review_drawing_of_a_blocked_dry_run(tmp_path, cur
 
 
 # ------------------------------------------------------------------------------------------------ follow-up (review)
-def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=False, clip=None):
+def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=False, clip=None, composed=None):
     """The production call (_render_approve_publish) on fixtures, as tests/test_qf81_lazy_carousels.py drives it."""
     import main
     from main import PipelineCoordinator
@@ -352,7 +352,8 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
     if clip:
         monkeypatch.setattr(main.footage, "source", lambda *a, **k: ([clip["file"]], [clip]))
         monkeypatch.setattr(main.footage, "probe", lambda p: {"duration": 6.0})
-    monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="", **k: ([beat_img], [3.0], "n"))
+    monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="", **k: (
+        [beat_img] if composed is None else [Path(clip["file"])], [3.0], "n"))
     monkeypatch.setattr("src.scene_planner.last_footage_trace", lambda: {
         "offered": [str(clip["file"])] if clip else [], "planned": True, "notes": "Opened on the dome.",
         "picked": {}, "replaced": [], "image": {}})
@@ -369,7 +370,8 @@ def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=
         return []
     monkeypatch.setattr(main.graphics, "make_all", graphics_make_all)
     monkeypatch.setattr(coord.multiformat_gen, "generate_carousel_sequence", lambda *a, **k: [])
-    monkeypatch.setattr(coord.video_composer, "compose_video", lambda *a, **k: None)
+    monkeypatch.setattr(coord.video_composer, "compose_video",
+                        lambda scenes, *a, **k: composed.extend(scenes) if composed is not None else None)
     monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: o)
     monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
     db.create_run("fu1", "01_topic")
@@ -394,6 +396,23 @@ def test_a_run_records_its_unplaced_curated_clip_on_its_payload_and_card(db, mon
     assert recs[0]["kind"] == "archival footage related to the topic"
     assert recs[0]["reason"].startswith("the planner returned no placement for it")
     assert "Curated clip(s) not used: Pompeii And Vesuvius" in payload["footage_note"]
+
+
+@pytest.mark.parametrize("seconds, stays", [(2.0, False), (4.0, True)])
+def test_a_run_judges_its_clips_again_on_the_beats_it_composes(db, monkeypatch, tmp_path, curated_payload, seconds,
+                                                               stays):
+    """rc92 review M1, at the production call. Before: a 2 s clip on a line that had grown to 3 s was composed."""
+    import json
+    record = {"title": "Old Temple", "license": "Public domain", "shows": "real", "provider": "archive.org",
+              "source_url": "https://archive.org/details/x", "artist": "Ann", "seconds": seconds}
+    clip_file = tmp_path / "work" / "footage_01.mp4"
+    clip_file.parent.mkdir(parents=True)
+    clip_file.write_bytes(b"0")
+    clip_file.with_suffix(".json").write_text(json.dumps(record), encoding="utf-8")
+    composed = []
+    _, payload = _make_run(db, monkeypatch, tmp_path, curated_payload, clip={**record, "file": str(clip_file)},
+                           composed=composed)
+    assert (clip_file in composed) is stays and bool(payload["footage_credits"]) is stays
 
 
 def test_a_finished_run_seals_the_posters_its_graphics_drew_after_the_plan(db, monkeypatch, tmp_path, curated_payload):

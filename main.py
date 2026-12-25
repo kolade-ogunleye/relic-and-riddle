@@ -5745,6 +5745,13 @@ class PipelineCoordinator:
                     payload["graphic_beats"] = [*(r for r in payload["graphic_beats"] if r.get("attempt") != attempt),
                                                 *split_numbers(origin, [r for r in payload["graphic_beats"]
                                                                         if r.get("attempt") == attempt])]
+                from src.scene_planner import place_clips_again
+                scenes, clips_out = place_clips_again(beats, scenes, durations, scene_media, plan_trace)
+                if clips_out:   # rc92: judged on the beats as they now are; the pictures and credits are the new ones
+                    used_footage = [c for c in used_footage if Path(c["file"]) in scenes]
+                    used, caption = self._credit_caption(tid, caption_base, beat_credits, then_clip, then_credits,
+                                                         used_footage, scenes)
+                    coverage_gate, planned = reel_photo_coverage(scenes, durations), list(scenes)
                 payload["photo_coverage_gate"] = {**coverage_gate, "cuts_moved": hold_moves,
                                                   "holds_repaired": holds_repaired,
                                                   "holds_unrepaired": holds_unrepaired}

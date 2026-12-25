@@ -2463,6 +2463,11 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     def seconds(k: int) -> float:
         return sum(durations[i] for i in run(k)) if keys[k] is not None else 0.0
 
+    def room(k: int, more: float) -> bool:   # a film clip takes no more time than it runs (rc92 review M1)
+        from .footage import SEGMENT_SECONDS, clip_record
+        return not _is_footage(scenes[k]) or durations[k] + more <= float(
+            clip_record(scenes[k]).get("seconds") or SEGMENT_SECONDS) + 1e-6
+
     def spoken(k: int) -> tuple[float, float] | None:
         start, end = float(beats[k].get("start", 0.0)), float(beats[k].get("end", 0.0))
         inside = [w for w in words if start - 1e-6 <= float(w["start"]) < end - 1e-6]
@@ -2481,14 +2486,14 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
         if excess > 1e-6:
             said_end, said_start = spoken(b), spoken(a)
             if (b + 1 < n and said_end and float(beats[b]["end"]) - excess >= said_end[1] + HOLD_CUT_MARGIN
-                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0):
+                    and seconds(b + 1) + excess <= limit + 1e-6 and durations[b] - excess > 0 and room(b + 1, excess)):
                 durations[b] -= excess
                 durations[b + 1] += excess
                 beats[b]["end"] = float(beats[b]["end"]) - excess
                 beats[b + 1]["start"] = float(beats[b + 1]["start"]) - excess
                 moves.append({"beat": b + 1, "cut": "earlier", "seconds": round(excess, 3)})
             elif (a > 0 and said_start and float(beats[a]["start"]) + excess <= said_start[0] - HOLD_CUT_MARGIN
-                  and seconds(a - 1) + excess <= limit + 1e-6 and durations[a] - excess > 0):
+                  and seconds(a - 1) + excess <= limit + 1e-6 and durations[a] - excess > 0 and room(a - 1, excess)):
                 durations[a] -= excess
                 durations[a - 1] += excess
                 beats[a]["start"] = float(beats[a]["start"]) + excess
@@ -2496,6 +2501,30 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
                 moves.append({"beat": a + 1, "cut": "later", "seconds": round(excess, 3)})
         k = b + 1
     return beats, durations, moves
+
+
+def place_clips_again(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float], stills: list[Path],
+                      trace: dict[str, Any] | None = None) -> tuple[list[Path], list[int]]:
+    """The scenes with every film clip judged once more (footage.placement_problem) on the beats the video will have:
+    cuts move and lines join after the plan (rc92 review M1). One that may no longer stand there gives way to a photo
+    not yet shown, else the one shown furthest from it. Returns (scenes, the beats changed, from 0); `trace`
+    (last_footage_trace) records each."""
+    from .footage import clip_record, placement_problem
+    out, changed = [Path(s) for s in scenes], []
+    photos = [Path(s) for s in stills if not is_video(Path(s))]
+    for k, clip in enumerate(out):
+        why = placement_problem(clip_record(clip), str(beats[k].get("text") or ""), float(durations[k])) if (
+            _is_footage(clip)) else ""
+        if not why or not photos:
+            continue
+        shown = [picture_id(s) for s in out]
+        fresh = next((p for p in photos if picture_id(p) not in shown), None)
+        out[k] = fresh or max(photos, key=lambda p: min(abs(k - i) for i, s in enumerate(shown) if s == picture_id(p)))
+        changed.append(k)
+        log.info("Beat %d: the film clip %s gives way to a photo: %s.", k + 1, clip.name, why)
+        if trace is not None:
+            trace.setdefault("replaced", []).append({"file": str(clip), "beat": k + 1, "step": why})
+    return out, changed
 
 
 def _spoken(words: list[dict[str, Any]], start: float, end: float) -> list[int]:

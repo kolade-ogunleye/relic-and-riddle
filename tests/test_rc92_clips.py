@@ -265,6 +265,33 @@ def test_the_planner_keeps_the_placement_rules(tmp_path, monkeypatch):
     assert set(replaced) == {str(named), str(short)} and "names its place" in replaced[str(named)]
 
 
+def test_a_clip_is_placed_again_on_the_beats_the_video_has(tmp_path):
+    """Review M1. Before: a pause moved into the beat beside a still made a 4 s clip stand 4.5 s, and a line joined or
+    cut after the plan was never read again."""
+    stills = []
+    for k in range(3):
+        stills.append(tmp_path / f"s{k}.jpg")
+        Image.new("RGB", (10, 10), (k * 40, 0, 0)).save(stills[-1])
+    record = {**BY, "segment": {"seconds": 4}, "seconds": 4.0, "match": "strong"}
+    clip = _clip(tmp_path / "f", record)
+    limit = config.REEL_PHOTO_HOLD_MAX
+    beats = [{"start": 0.0, "end": limit + .6, "text": "one two"},
+             {"start": limit + .6, "end": limit + 4.5, "text": "three"}]
+    words = [{"word": "one", "start": .2, "dur": .4}, {"word": "two", "start": 1, "dur": .5},
+             {"word": "three", "start": limit + .7, "dur": .4}]
+    _, durations, moves = scene_planner.fit_holds(beats, [stills[0], clip], [limit + .6, 3.9], words)
+    assert durations[1] <= 4.0 and moves == []             # no time is given to a clip that has none left
+
+    trace = {}
+    scenes, changed = scene_planner.place_clips_again(beats, [stills[0], clip], [3.0, 4.5], stills, trace)
+    assert changed == [1] and scenes == [stills[0], stills[1]]
+    assert "shorter than its line" in trace["replaced"][0]["step"]
+    clip.with_suffix(".json").write_text(json.dumps({**record, "match": "context", "line_names": ["Thebes"]}))
+    assert scene_planner.place_clips_again(beats, [stills[0], clip], [3.0, 3.0], stills)[1] == [1]
+    beats[1]["text"] = "At Thebes."
+    assert scene_planner.place_clips_again(beats, [stills[0], clip], [3.0, 3.0], stills) == ([stills[0], clip], [])
+
+
 # ---------------------------------------------------------------- rights
 @needs_ffmpeg
 def test_a_share_alike_clip_is_never_used_and_a_cc_by_clip_is(tmp_path, monkeypatch):

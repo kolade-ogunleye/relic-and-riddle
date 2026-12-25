@@ -346,6 +346,7 @@ review holds about 20 characters fewer than before; what does not fit goes to th
 | M1 | A stop is written over the last failure; a new batch answers the last one's message |
 | M2 | A refusal that is an answer like any other is read by the handler's own word, its sign, or its first lines. When in doubt the command stays |
 | B6 (phone test) | A deleted ring leaves nothing on the lock screen, so the ring line stays until its matters are opened, decided, put away or solved, or a newer ring replaces it. One stands at a time and names the newest and how many others still wait. It is on record, so a restart still takes it away; before Telegram's 48 hours are over it is sent again without a sound, and one that can no longer be deleted becomes "✅ Opened or done". `PUSH_ALERT_SECONDS` is gone |
+| Second round | A daily run that waited is lost by the time it really started, not by its timetable. Only this day's wait still comes; one of another day rings with its own day, also beside today's. A Pause keeps the wait. The waiting line goes whenever the wait ends. A reminder's ring line stands although the review was opened before; a line that Telegram did not delete at once is tried again each minute; `/clear` leaves the line of an open matter |
 | L1 to L4 | The caption without the bot's lines; a changed message is answered; "runs aren't posted"; a long plain text goes in two |
 
 The rings of the forecast do not hold the two new ones (a run without a record, the queue at none): the live bot's

@@ -17,7 +17,7 @@ NOW = datetime.now(UTC)
 def day(db, tmp_path, monkeypatch):
     """The daemon with the real panel behind its messages; the daily run was due ten minutes ago."""
     monkeypatch.setattr(config, "TIMEZONE", "UTC")
-    monkeypatch.setattr("src.today.due_time", lambda db_, now: NOW - timedelta(minutes=10))
+    monkeypatch.setattr("src.today.due_time", lambda db_, now: day.due)
     monkeypatch.setattr("src.today.start_until", lambda db_, due: day.until)
 
     def start(during):
@@ -33,7 +33,7 @@ def day(db, tmp_path, monkeypatch):
         main.PipelineCoordinator().telegram_bot.notify = notify
         day.daemon.jobs.clear()
         return day.daemon
-    day = type("Day", (), {"until": NOW + timedelta(hours=3)})()
+    day = type("Day", (), {"until": NOW + timedelta(hours=3), "due": NOW - timedelta(minutes=10)})()
     day.start, day.db = start, db
     return day
 
@@ -154,10 +154,98 @@ def test_a_wait_outlives_a_restart(day):
     daemon.jobs.clear()
     daemon.run(manual=True)                                   # any run's end, the start, or the 10-minute reconcile
     assert daemon.started()[0]["waited"] is True
-    today.wait(day.db, NOW - timedelta(days=3))               # left behind by a release that did not know it
-    daemon.jobs.clear()
+
+
+def test_a_wait_found_a_day_later_speaks_of_its_own_day(day):
+    due = NOW - timedelta(days=1)
+    day.until = due + timedelta(hours=3)
+    daemon = day.start(None)
+    today.wait(day.db, due)
     daemon.run(manual=True)
-    assert daemon.started() == [] and today.waiting(day.db) is None and not notes.has_key(day.db, "no-video")
+    item = _rang(day.db, "no-video")
+    assert daemon.started() == [] and today.waiting(day.db) is None
+    assert item["title"] == "No video yesterday" and "its turn came too late" in item["body"]
+    assert today.refused_since(day.db, NOW.timestamp() - 60) == ""   # not why today has none
+    assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp())   # nor does it hide today's lost start
+
+
+def test_yesterdays_wait_does_not_hide_todays_lost_start(day):
+    today.wait(day.db, NOW - timedelta(days=1))
+    assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp())
+    today.wait(day.db, NOW - timedelta(minutes=10))
+    assert today.missed_start(day.db, NOW.timestamp() - 1200, NOW.timestamp()) is None   # this day's still comes
+
+
+def test_two_days_without_a_video_stand_in_one_message(day):
+    db, now = day.db, NOW.timestamp()
+    daemon = day.start(None)
+    assert daemon
+    main.say_no_video(db, main.PipelineCoordinator().telegram_bot, "The first reason.", NOW - timedelta(days=1))
+    main.say_no_video(db, main.PipelineCoordinator().telegram_bot, "The second reason.")
+    item = _rang(db, "no-video")
+    assert item["title"] == "No video today" and "The second reason." in item["body"]
+    assert "No video yesterday: The first reason." in item["body"]
+    assert today.no_video(db, now, "Again.", now)[0].endswith("Again.")   # heard: said once
+
+
+def test_the_next_daily_run_does_not_swallow_a_wait_of_the_day_before(day):
+    day.until = NOW - timedelta(hours=20)
+    daemon = day.start(lambda captured: None)
+    today.wait(day.db, NOW - timedelta(days=1))
+    daemon.run(content_format="dual")
+    assert _rang(day.db, "no-video")["title"] == "No video yesterday" and today.waiting(day.db) is None
+
+
+def test_a_run_that_waited_and_was_lost_before_its_record_rings(day):
+    """Second review, 1: due 07:00, started at 10:00 when the other run ended, the power went at 10:02."""
+    due, start = NOW - timedelta(hours=3), NOW.timestamp()
+    seen = []
+
+    def during(captured):
+        seen.append(today.missed_start(day.db, start + 120, start + 1200))
+    daemon = day.start(during)
+    today.wait(day.db, due)
+    _run(day.db, "other", "failed", made=due + timedelta(minutes=5))   # the one it waited for is no run of its own
+    day.due = due
+    daemon.run(content_format="dual", waited=True)
+    assert seen == [due]
+    record = today.missed_start(day.db, start + 9000, start + 9100)    # hours later that is long settled
+    assert record is None
+
+
+def test_a_pause_when_its_turn_comes_keeps_the_wait(day, monkeypatch):
+    daemon = _blocked(day)
+    job = daemon.started()[0]
+    daemon.jobs.clear()
+    monkeypatch.setattr(main, "is_paused", lambda db: True)
+    daemon.run(**job)
+    assert today.waiting(day.db) and notes.has_open(day.db, "daily-skipped")
+    daemon.run(manual=True)                                   # one you asked for ends, still paused
+    assert daemon.started() == [] and today.waiting(day.db)
+    monkeypatch.setattr(main, "is_paused", lambda db: False)
+    daemon.run(manual=True)
+    assert daemon.started() == [job]                          # there is still time
+    daemon.jobs.clear()
+    day.until = NOW - timedelta(minutes=1)
+    daemon.run(manual=True)
+    assert daemon.started() == [] and _rang(day.db, "no-video")   # there is not
+    assert not notes.has_open(day.db, "daily-skipped")
+
+
+def test_the_waits_line_goes_also_when_its_run_fails(day):
+    ended = []
+
+    def during(captured):
+        ended.append(1)
+        if len(ended) == 1:
+            day.daemon.run(content_format="dual")
+            return {"status": "simulated", "run_id": "other"}
+        return {"status": "failed", "error": "OSError: no space left"}
+    daemon = day.start(during)
+    daemon.run(manual=True)
+    assert notes.has_open(day.db, "daily-skipped")
+    daemon.run(**daemon.started()[0])
+    assert _rang(day.db, "no-video") and not notes.has_open(day.db, "daily-skipped")
 
 
 def test_how_late_it_may_start(db, monkeypatch):

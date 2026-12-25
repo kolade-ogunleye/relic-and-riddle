@@ -102,8 +102,8 @@ def _joined_to(beats: list[dict[str, Any]], limit: int, wholes: Mapping[int, tup
                words: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """The beats with a run of short neighbours cut anew into one beat fewer, until they are `limit`: none longer than a
     photo may be held (REEL_PHOTO_HOLD_MAX), never the hook and never a beat that holds a spoken span kept whole (its
-    graphic has that beat to itself). The shortest run that allows it, cut where a sentence or a clause ends if one does;
-    None where no run is left."""
+    graphic has that beat to itself). The shortest run that allows it, cut where a sentence or a clause ends if one
+    does; None where no run is left."""
     beats = [dict(b) for b in beats]
     while len(beats) > limit:
         held = [any(b["word_span"][0] <= k < b["word_span"][1] for k in wholes) for b in beats]

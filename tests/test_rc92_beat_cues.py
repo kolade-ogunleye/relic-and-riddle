@@ -120,8 +120,9 @@ def test_no_cut_falls_inside_a_span_or_before_an_era(text, whole):
 
 
 def test_a_span_is_kept_whole_with_the_photos_there_are(tmp_path, monkeypatch):
-    """Damascus, its own words: "from 62 to 67" kept whole made twelve beats of eleven, and nine photos no longer covered
-    them; cut in two, its number card was lost and nine photos were short again. Three short beats elsewhere become two instead."""
+    """Damascus, its own words: "from 62 to 67" kept whole made twelve beats of eleven, and nine photos no longer
+    covered them; cut in two, its number card was lost and nine photos were short again. Three short beats elsewhere
+    become two instead."""
     import numpy as np
     rows = json.loads((Path(__file__).parent / "fixtures" / "rc92_damascus_words.json").read_text("utf-8"))
     words = [{"word": w, "start": at, "dur": dur} for w, at, dur in rows]

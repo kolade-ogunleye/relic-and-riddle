@@ -16982,8 +16982,8 @@ MEASURED_WORD = {"length": "Long", "width": "Wide", "diameter": "Across"}
 
 
 def _along_after(line: str, size: float) -> str:
-    """The measure along the ground that ends the phrase after the size and its unit ("137 feet long.", "144 feet across,
-    by one estimate"), else "": "falls 180 feet across four levels" and "Long Meg" say none."""
+    """The measure along the ground that ends the phrase after the size and its unit ("137 feet long.", "144 feet
+    across, by one estimate"), else "": "falls 180 feet across four levels" and "Long Meg" say none."""
     words = line.split()
     for k in range(len(words)):
         n = next(iter(beat_cues.numbers([(words[k], 0.0)])), None)
@@ -17001,8 +17001,8 @@ def _along_after(line: str, size: float) -> str:
 def lies(fact: Any, narration: str = "") -> str:
     """What a scale fact measures along the ground ("length", "width", "diameter"), "" for a height or a depth: such a
     measure is never set beside a standing landmark, whose ruler measures heights (operator, 2026-12-25: the Aswan
-    obelisk lying at Liberty's foot). A fact filed as a height or a depth is one unless its subject says otherwise ("Dome
-    diameter"), or the narration does straight after its unit ("144 feet across.")."""
+    obelisk lying at Liberty's foot). A fact filed as a height or a depth is one unless its subject says otherwise
+    ("Dome diameter"), or the narration does straight after its unit ("144 feet across.")."""
     if not isinstance(fact, Mapping):
         return ""
     filed = str(fact.get("dimension") or "height").strip().lower()

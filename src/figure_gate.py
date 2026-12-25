@@ -316,7 +316,7 @@ _AS_EARLY = re.compile(r"\bas (early|late) as\s+(?:(?:the|AD|CE|A\.D\.)\s+)?$", 
 UNSURE_WORDS = 8       # how far before a figure its uncertain word may stand in the same clause
 
 
-_CURRENCY = re.compile(r"(?:\b(?:US|C|A))?[$\u00a3\u20ac\u00a5\u20b9]\s?(?=\d)")     # a sign between a hedge and its digits
+_CURRENCY = re.compile(r"(?:\b(?:US|C|A))?[$\u00a3\u20ac\u00a5\u20b9]\s?(?=\d)")     # between a hedge and its digits
 
 
 def _hedge_read(text: str, disputed: bool = False) -> list[figures.Figure]:
@@ -373,7 +373,8 @@ def bind_hedge(value: str, evidence: list[list[figures.Figure]]) -> str | None:
     bound = f"{hedge.capitalize() if own or hedge.upper() == 'ESTIMATED' else 'About'} {value}"
     if hedge.startswith("AS "):           # a hedge the parser below does not read: it is the signed one, in its words
         return bound
-    return None if any("hedge" in f for source in evidence for f in figure_faults(_CURRENCY.sub("", bound), source)) else bound
+    plain = _CURRENCY.sub("", bound)
+    return None if any("hedge" in f for source in evidence for f in figure_faults(plain, source)) else bound
 
 
 def headline_faults(payload: Mapping[str, Any]) -> list[str]:

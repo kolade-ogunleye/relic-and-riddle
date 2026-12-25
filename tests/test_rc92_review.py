@@ -357,7 +357,8 @@ def test_the_length_cards_words_are_the_narrations(subject, line, label):
     ("Dome diameter", "The dome measures 137 feet.", "diameter"), ("Dome", "The dome is 137 feet across.", "diameter"),
     ("Nave", "The nave is about 137 feet wide.", "width"), ("Wall", "It runs on for 137 feet.", ""),
     ("Shaft", "The shaft falls about 137 feet across four levels.", ""), ("Long Meg", "She stands 137 feet high.", ""),
-    ("Long Barrow", "It is 137 feet from floor to roof.", ""), ("Dome", "It is 137 feet across, by one count.", "diameter"),
+    ("Long Barrow", "It is 137 feet from floor to roof.", ""),
+    ("Dome", "It is 137 feet across, by one count.", "diameter"),
     ("Dome", "It is 137 feet in diameter and still whole.", "diameter"), ("Road", "It took 137 feet long ago.", ""),
     ("Tower", "The tower is 137 feet tall and 20 feet wide.", ""), ("Shaft", "The shaft goes 137 feet down.", "")])
 def test_a_measure_along_the_ground_is_known_whatever_it_was_filed_as(subject, line, kind):

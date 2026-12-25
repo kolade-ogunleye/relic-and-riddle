@@ -630,6 +630,8 @@ class Repost:
         if stored and stored.isdigit():
             keep.add(int(stored))
         keep |= {int(a["id"]) for a in self.layout._due_alerts()}
+        words = getattr(self.bot, "words_left", None)
+        keep |= set(words()) if callable(words) else set()   # rc92: a text the bot could not use stays in the chat
         keep |= set(_json(self.db, STUCK_KEY, []) or [])
         recent = getattr(self.bot, "_recent_ids", {}) or {}
         keep |= {mid for mid, at in recent.items() if now - at < RECENT_SECONDS}

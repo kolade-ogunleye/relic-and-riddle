@@ -134,6 +134,7 @@ DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \
 MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking, before failing closed
 
 
+PROCESS_STARTED = time.time()   # when this process began: a worker's answer goes to the page that asked for it (rc92)
 MISSED_SLOT_GRACE = timedelta(hours=3)
 EXPIRY_NOTICE = "expiry_notice"   # an expired carousel's detail: "owed" from its expiry until its Info notice is "sent"
 # A Reel's own carousel and TikTok cross-post (QF-152), cancelled with it when it does not post. A Facebook text post
@@ -521,8 +522,14 @@ class PipelineCoordinator:
             # P-03: the topic is the item's subject and the reason a sentence of its own ("was not started not
             # approved" read as one line); the item closes once the set is ready (notice_conditions) or the topic runs
             from src.notice_conditions import NOT_READY_ACTIONS, not_ready_text
-            _notice(self, not_ready_text(topic, reason), section="needs", key=f"not-ready:{topic['id']}",
-                    actions=NOT_READY_ACTIONS)
+            said = not_ready_text(topic, reason)
+            _notice(self, said, section="info", key=f"not-ready:{topic['id']}", replace=True, actions=NOT_READY_ACTIONS)
+            answer = getattr(self.telegram_bot, "answer_asked", None)
+            if config.TELEGRAM_CLEAN_CHAT and callable(answer):   # rc92: and on the page where it was asked for
+                from src.telegram_images import topic_ref
+                answer(said, [[{"text": "🖼 Its pictures", "callback_data": f"imagehelp:{topic_ref(topic['id'])}"}],
+                              [{"text": "📋 Queue", "callback_data": "qrefresh:"},
+                               {"text": "🏠 Dashboard", "callback_data": "cdash:"}]], PROCESS_STARTED)
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
         return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}

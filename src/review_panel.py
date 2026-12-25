@@ -1835,6 +1835,14 @@ class ReviewPanel:
             self.draw(view=view)
 
     @_serial
+    def passed_by(self, command: str) -> None:
+        """rc92: a command was typed while this panel waits for words: it says that nothing
+        was sent to it, and waits on."""
+        view = self.view()
+        view["notice"] = f"You sent /{command}. Nothing was sent here; it still waits for your words."
+        self.draw(view=view)
+
+    @_serial
     def say(self, words: str) -> None:
         """A line under the face in view (UI-01g: a screen asked for from this panel could not be opened)."""
         if not self.message():
@@ -1868,6 +1876,7 @@ class ReviewPanel:
             same_prompt = (any(decode(self.db, b.get("callback_data", "")) in {f"rvc:{expected}", f"rvd:{expected}"}
                                for row in keyboard for b in row) if keyboard else caption == self._delivered(view))
             if reply.get("message_id") != message_id or not same_prompt:
+                self.bot.keep_words()   # rc92: words this review does not take stay in the chat
                 self.say("That reply was for an earlier review. Send your text on the current prompt.")
                 return True
         approval = self.db.get_approval(run_id) or {}
@@ -1876,12 +1885,14 @@ class ReviewPanel:
         decision_mid = prompt.get("decided_on", message_id) if purpose == "noted" else message_id
         if (not message_id or approval.get("revision") != revision or approval.get("decision") != expected_decision
                 or approval.get("telegram_message_id") != decision_mid):
+            self.bot.keep_words()
             self._toast_into(view, CHANGED_REVIEW)
             return True
         key = self.db.run_key(run_id)
         from .improve import record_reason
         said = text if len(text) <= 60 else text[:59].rsplit(" ", 1)[0] + "…"
         if purpose == "edit":
+            mid = self.bot.keep_words()   # it leaves once the check has passed; a refused text is not typed again
             if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
                 self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
                 return True
@@ -1890,14 +1901,19 @@ class ReviewPanel:
             self._drop_edit_text()
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
-                self._edit_result(run_id, revision, self._edited(command_handler, f"{key}@{revision} {text}"))
+                reply = self._edited(command_handler, f"{key}@{revision} {text}")
+                if str(reply or "").startswith("✅"):
+                    self.bot.drop_words(mid)
+                self._edit_result(run_id, revision, reply)
             self._later(lambda: self._edit_beside(run_id, revision, check))
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
             if self._no_more_versions(view, run_id, decision):   # rc86 A1: typed, as tapped
+                self.bot.keep_words()
                 return True
             if not self._decide(view, message_id, decision, f"telegram:{prompt['user']}"):
+                self.bot.keep_words()
                 self._toast_into(view, "This review is no longer waiting for a decision.")
                 return True
             record_reason(self.db, run_id, "other", decision, text)

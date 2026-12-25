@@ -55,6 +55,7 @@ of its own for each release. "Card": it stands on the pinned card.
 | a re-render could not start | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
 | a batch stopped after two equal failures | rings / rings / rings | card / card / card | by the approved rule: pinned card; each failed episode has rung |
 | an episode of a batch failed before it began | card / card / card | rings / card / card | no |
+| the topic you asked for has too few pictures | rings / rings / rings | card / card / card | by the approved rule: answered on the page where you asked (step 3), and pinned card |
 | few topics have pictures | rings / card / card | card / card / card | by the approved rule: pinned card, Home and Pictures; a day without a ready topic rings |
 | the next topics need pictures | rings / rings / rings | card / card / card | by the approved rule: pinned card, Pictures and Queue; a day without a ready topic rings |
 | the facts of a topic were not found at night | rings / rings / rings | card / card / card | by the approved rule: pinned card; its run looks again and rings if it stops |
@@ -89,7 +90,7 @@ of its own for each release. "Card": it stands on the pinned card.
 | approved although it was blocked | rings / rings / rings | rings / rings / rings | no |
 | no more new versions | rings / rings / rings | rings / rings / rings | no |
 
-52 fault paths; heard later without an approval: 0.
+53 fault paths; heard later without an approval: 0.
 
 ### How many rings remain
 
@@ -297,3 +298,32 @@ Can wait
 ✅ Posted: Gol Gumbaz
 [ ℹ️ Info (1) ]
 ```
+
+## Step 3: replies where you type
+
+| Rule | Where | Proof |
+|---|---|---|
+| The answer to a typed word, a refusal too, stands under it. When a review, a progress card or a text of yours stands below the navigator, the navigator is sent again as the last message and its old copy goes | `come_down`, `answer_typed` | done, unknown, refused, not understood: one answer, below what was typed, none elsewhere |
+| A command is a command, also while a page waits for words. Its page says that nothing was sent to the one that waits, and so does that one | `_passed_by`, `ReviewPanel.passed_by` | the review's text prompt, a bare /ask |
+| Nothing typed is lost: what the bot cannot use, a refused command, an edit that did not pass, a report that was not saved, and what you sent while it was off stay in the chat until `/clear` | `keep_words`, `_settling_words` | each of them, and the sweep of old messages leaves them |
+| A Render that is refused minutes later, by the run's own process, is answered on the page where you asked, unless you have opened another; it stands on the pinned card either way | `answer_asked` | both cases |
+
+```
+Typed: /photos 999                          Typed: /queue, while the review waits for your text
+🧪 TEST BOT · nothing is posted             🧪 TEST BOT · nothing is posted
+
+🤔 Unknown topic number                     ✋ The review was waiting for your words. Nothing was sent to it.
+Nothing was done.                           It still waits.
+
+                                            📋 Queue · 19 queued …
+```
+
+**A cost:** while a review is open, each typed command sends one message and deletes one. That starts Approve's three
+seconds again, as any message under the review does.
+
+## Unproven until seen on a phone
+
+1. That the first line reads well above every page, and that a ring shows LIVE or TEST on the lock screen.
+2. How the chat moves when the navigator comes down below an open review.
+3. The forecast of the rings: the counts of the live bot 16 days after this release settle it.
+4. The earlier review layouts (clean chat switched off) carry the first line on the video, not on the rich card under it.

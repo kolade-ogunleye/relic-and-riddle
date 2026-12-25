@@ -565,7 +565,7 @@ def resolve_events(db) -> int:
     return sum(notes.close_key(db, key, notes.RESOLVED) for key in gone)
 
 
-NOT_READY_TITLE = "Photos not ready"
+NOT_READY_TITLE = "Not started"
 NOT_READY_ACTIONS = [{"text": "🖼 Pictures", "callback_data": "cimages:"}]
 
 
@@ -573,9 +573,8 @@ def not_ready_text(topic: dict[str, Any], reason: str) -> str:
     """A named topic's "not started" notice (P-03, rc-notehead): its short title is the subject, the reason a
     sentence of its own."""
     from .db import short_title
-    return (f"🖼 <b>{NOT_READY_TITLE}</b> · {html.escape(short_title(topic.get('title') or topic['id']))}\n\n"
-            f"Not started: its photo set is not ready ({html.escape(reason)}). Nothing was made or spent; it stays in "
-            "the queue. Pictures has its photo set.")
+    return (f"⛔ <b>{NOT_READY_TITLE}</b> · {html.escape(short_title(topic.get('title') or topic['id']))}\n\n"
+            f"Its pictures are not ready: {html.escape(reason)}. Nothing was made or spent; it stays in the queue.")
 
 
 def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:

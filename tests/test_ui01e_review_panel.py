@@ -459,7 +459,7 @@ def test_edit_text_is_asked_on_posts_and_the_answer_goes_to_edittext(db, tmp_pat
     typed(bot, "A new caption for the Reel.", 902, handler)
     assert seen[0][:2] == ("edittext", f"{key}@{db.get_approval('ed')['revision']} A new caption for the Reel.")
     assert "✅ Got it: ‘A new caption for the Reel.’" in seen[0][2]          # the panel acknowledged first
-    assert 902 in fake.deleted
+    assert 902 not in fake.deleted and bot.words_left() == [902]   # rc92: a text that was refused is not typed again
     assert "Not changed: the new caption failed the fact check." in caption(fake, mid)   # the result, on Posts
 
 

@@ -1909,7 +1909,131 @@ class TelegramApprovalBot:
                  for c in self.db.list_telegram_cards(topic_id=0, card_kind="layout")]
         return any(n.startswith("progress:") or n == "review" for n in names)
 
+    # ------------------------------------------------------------ typed words, and where they are answered (rc92)
+    WORDS_KEPT = 50   # of the operator's texts the bot could not use, how many are remembered as staying in the chat
+    LEAD_SECONDS = 120.0
+
+    def words_left(self) -> list[int]:
+        """The operator's messages the bot left in the chat because it could not use them; /clear tidies them."""
+        try:
+            value = json.loads(self.db.get_setting("words-left") or "[]")
+        except (AttributeError, TypeError, ValueError):
+            return []
+        return [int(m) for m in value if isinstance(m, int)] if isinstance(value, list) else []
+
+    def keep_words(self, message_id: Any = None) -> int | None:
+        """rc92: nothing typed is lost. The message in hand (or `message_id`) stays in the chat: not deleted once read,
+        and left alone by the gap sweep. Returns its id."""
+        mid = message_id or getattr(self, "_typed_id", None)
+        if type(mid) is not int:
+            return None
+        self._typed_kept = mid
+        with self._panel_lock:
+            left = [m for m in self.words_left() if m != mid] + [mid]
+            self.db.set_setting("words-left", json.dumps(left[-self.WORDS_KEPT:]))
+        return mid
+
+    def drop_words(self, message_id: int | None) -> None:
+        """Words that were taken after all (an edit whose check passed): they leave the chat as any answered text."""
+        if message_id is None:
+            return
+        with self._panel_lock:
+            self.db.set_setting("words-left", json.dumps([m for m in self.words_left() if m != message_id]))
+        self._delete_soon(message_id)
+
+    def _settling_words(self, handler, message_id: int | None, text: bool):
+        """`handler` for what was typed: it leaves the chat once it was answered, and stays when the answer is a
+        refusal or a failure. `text`: your own words or link (not a command), which leave only when the answer says that they
+        were taken."""
+        def handle(command, args):
+            reply = handler(command, args)   # what it raises leaves the words where they are
+            said = reply[0] if isinstance(reply, tuple) else reply
+            taken = (str(said or "").startswith(("✅", "✏️ Your text is in", "▶️ Recorded")) if text else
+                     getattr(said, "done", None) is not False)
+            if taken:
+                self.drop_words(message_id)
+            return reply
+        return handle
+
+    def come_down(self) -> bool:
+        """rc92: the reply stands where you type. When another card of the bot (a review, a progress card) or a text of
+        yours stands below the navigator, the navigator is sent again as the chat's last message and its old copy goes;
+        otherwise it already is the last one and is drawn in place. Only the process that draws the cards does it. The
+        order of the cards is put back by /start and by the daily re-post."""
+        if not clean_chat() or not self.is_configured():
+            return False
+        from .layout_repost import ALIASES_KEY, ALIAS_LIMIT, aliases, chat_scope, seen
+        from .telegram_layout import NOTIFICATIONS, panel_ids, slot_message
+        stored = self.db.get_setting("telegram_dashboard_id")
+        if not (stored and stored.isdigit()) or not self.layout.renders_here():
+            return False
+        old = self._current_panel(int(stored))
+        below = (panel_ids(self.db) - {slot_message(self.db, NOTIFICATIONS)}) | set(self.words_left())
+        if not any(m > old for m in below if m != old):
+            return False
+        try:
+            with self.layout._rebuild_lock, self._dashboard_lock:   # the lock order (telegram_layout)
+                result = self._api("sendMessage", data={
+                    "chat_id": self.chat_id, "text": "⏳ <b>Working…</b>", "parse_mode": "HTML",
+                    "disable_notification": "true", "reply_markup": json.dumps({"inline_keyboard": [[DONE_BUTTON]]})})
+                new = result.get("message_id") if isinstance(result, dict) else None
+                if type(new) is not int or new == old:
+                    return False
+                self.db.set_setting("telegram_dashboard_id", str(new))
+                self.db.set_setting("layout-dashboard-sent", json.dumps(time.time()))
+                known = {**aliases(self.db), old: new}   # a tap on the old copy still finds the navigator
+                kept = list(known.items())[-ALIAS_LIMIT:]
+                self.db.set_setting(ALIASES_KEY, json.dumps({str(k): v for k, v in kept}))
+                self.adopt_copies({"dashboard": new}, {"dashboard": old})
+                self.__dict__.setdefault("_content", {})[new] = ("⏳ <b>Working…</b>", [[DONE_BUTTON]])
+                seen(self.db, new, chat_scope(self))
+            self._delete_soon(old)
+            return True
+        except Exception as e:  # noqa: BLE001 - the answer is drawn in the navigator where it stands
+            log.warning("The navigator could not be brought down: %s", _MASKER.mask(str(e)))
+            return False
+
+    def answer_typed(self, text: str, buttons: list | None = None) -> Any:
+        """The one answer to a typed word: in the navigator, under what was typed. The earlier chat: a message."""
+        if not clean_chat():
+            return self.notify(text, buttons=buttons or [[DONE_BUTTON]], record_alert=False, transient=True,
+                               group="studio")
+        self.come_down()
+        return self.show_dashboard(text, buttons or [[DONE_BUTTON]])
+
+    def _passed_by(self, command: str, user: str, waits_for_file: Any) -> None:
+        """rc92: a command is a command, also while a page waits for your words. That page says that nothing was sent to
+        it, and so does the command's own page (its first drawn screen: _with_lead)."""
+        from .review_panel import INPUT
+        waiting = self._awaiting
+        review = clean_chat() and self.review.armed(user)
+        other = bool(waiting) and waiting[0] != INPUT and waiting[1] > time.time()
+        if command in ("ask", "issue") and not review:
+            return   # its own text; the bare one still waits
+        if review:
+            self.review.passed_by(command)
+        if review or other or waits_for_file:
+            what = ("The review" if review else f"/{waiting[0]}" if other else "The picture upload")
+            left = "It still waits." if review or (waits_for_file and not other) else "Send it again to start over."
+            said = f"✋ {html.escape(str(what))} was waiting for your words. Nothing was sent to it. {left}"
+            self._lead = (said, time.time())
+
+    def _with_lead(self, text: str) -> str:
+        """The page a command draws, led by what _passed_by has to say, once."""
+        lead, at = getattr(self, "_lead", None) or ("", 0.0)
+        if not lead or str(text or "").lstrip().startswith("⏳"):   # "Working…": the page itself comes next
+            return text
+        self._lead = None
+        return f"{lead}\n\n{text}" if time.time() - at < self.LEAD_SECONDS else text
+
     DASHBOARD_ASK_KEY = "dashboard-redraw"   # a dashboard another process asked the renderer to draw (UI-01f)
+
+    def answer_asked(self, text: str, buttons: list, since: float) -> None:
+        """rc92: the answer to something asked on the navigator that another process found out (a Render of a topic
+        whose pictures are not ready): drawn there by the process that draws the cards, unless the operator has used the
+        navigator since (`since`: when the other process began). Its message stands on the pinned card either way."""
+        self.db.set_setting(self.DASHBOARD_ASK_KEY, json.dumps({"text": text, "buttons": buttons, "at": time.time(),
+                                                                "since": since}))
 
     def _ask_renderer_for_dashboard(self, text, buttons) -> None:
         """A process that is not the renderer records the dashboard it would draw; the renderer's tick draws it
@@ -1927,6 +2051,8 @@ class TelegramApprovalBot:
             asked = json.loads(raw)
         except ValueError:
             asked = {}
+        if asked.get("since") and float(getattr(self, "_dashboard_touched", 0) or 0) > float(asked["since"]):
+            return False   # rc92: they have moved on; the pinned card says it
         self.show_dashboard(asked.get("text"), asked.get("buttons"))
         return True
 
@@ -2204,6 +2330,7 @@ class TelegramApprovalBot:
         the Dashboard does, so a screen opened from it goes back to it, never to a screen tapped before (D-04)."""
         self._dashboard_touched = time.time()   # the operator is using the dashboard (its return home waits)
         self._panel_first()                     # before the lock (telegram_layout's lock order)
+        self.come_down()                        # rc92: under what was typed
         stored = self.db.get_setting("telegram_dashboard_id")
         shown = self._current_panel(int(stored)) if stored and stored.isdigit() else None
         media = bool(clean_chat() and shown and self._is_media(shown))
@@ -2234,7 +2361,7 @@ class TelegramApprovalBot:
         """A text screen must not keep an unrelated cover/audio attachment. No screen names an asset by its file or
         a host path (asset_names.operator_text, r5 item 6)."""
         from .telegram_pages import panel as paginate
-        text, buttons = paginate(self.db, operator_text(_MASKER.mask(text)), buttons)
+        text, buttons = paginate(self.db, operator_text(_MASKER.mask(self._with_lead(text))), buttons)
         current = self._current_panel(message_id)
         with self._dashboard_lock:
             stored = self.db.get_setting("telegram_dashboard_id")
@@ -2410,6 +2537,13 @@ class TelegramApprovalBot:
             except Exception as e:
                 log.debug("Could not list reason cards to keep: %s", e)
         return keep
+
+    def _tidy_words(self) -> None:
+        """/clear takes the texts that were left in the chat too."""
+        left = self.words_left()
+        if left:
+            self.delete_messages(left)
+            self.db.set_setting("words-left", "")
 
     def clear_chat(self, below: Optional[int] = None, depth: int = 500) -> int:
         """Removes the bot's messages (and, given a message id, the `depth` messages below it), keeping
@@ -2890,6 +3024,9 @@ class TelegramApprovalBot:
             for field in ("text", "caption"):
                 if isinstance(card, dict) and isinstance(card.get(field), str):
                     card[field] = without_first_line(card[field])
+
+    _typed_id: Any = None      # the message being read (poll thread), and it again once it stays (keep_words)
+    _typed_kept: Any = None
 
     _chat_moved_at = 0.0
 
@@ -7291,7 +7428,8 @@ class TelegramApprovalBot:
         if cq is not None:
             self._say_refusal(cq, self.BUSY_TAP)
         elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
-            self.notify(html.escape(self.BUSY_COMMAND), record_alert=False, transient=True, group="info")
+            self.keep_words(msg.get("message_id"))
+            self.answer_typed(html.escape(self.BUSY_COMMAND))
 
     def _dispatch_tap(self, cq, settled, work) -> bool:
         """A tap's work on the navigation pool; when every slot is busy, the tap is answered so (QF-178). True: the
@@ -7801,6 +7939,7 @@ class TelegramApprovalBot:
             if self._answer_old_button(cq):   # never handed on as a typed command (rc92); no data at all is one too
                 return
             self._audit_tap(cq)
+            self._lead = None   # what a typed command's page had to say is not said on a page opened by a tap
             from .review_panel import REVIEW_ACTIONS
             if action in REVIEW_ACTIONS and clean_chat():
                 self.review.tap(cq, command_handler)
@@ -8169,6 +8308,7 @@ class TelegramApprovalBot:
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
         user_id = str(msg.get('from', {}).get('id', ''))
+        self._typed_id, self._typed_kept = msg.get('message_id'), None
         if (clean_chat() and typed and not typed.startswith('/') and command_handler is not None
                 and (prompt := self.review.waiting_input(user_id))
                 and self.review.typed(typed, command_handler, prompt, msg.get('reply_to_message'))):
@@ -8177,7 +8317,8 @@ class TelegramApprovalBot:
             kind = {"words": "rvtw", "edit": "rvte"}.get(prompt.get("face"), "rvtn")
             decided = f":{(self.db.get_approval(prompt['run']) or {}).get('decision') or ''}" if kind == "rvtw" else ""
             self._audit_typed(msg, f"{kind}:{self.db.run_key(prompt['run'])}{decided}")
-            self._delete_soon(msg.get('message_id'))
+            if self._typed_kept != msg.get('message_id'):   # rc92: words the review could not use stay in the chat
+                self._delete_soon(msg.get('message_id'))
             return
         chat, user = (msg['chat']['id'], msg['from']['id'])
         wizard = self.image_wizard()
@@ -8217,16 +8358,17 @@ class TelegramApprovalBot:
                     self._delete_soon(msg['message_id'])
                 self.show_upload(state, 'The image was already received. Please answer the current prompt.')
             elif text:
-                if msg.get('message_id'):
-                    self._delete_soon(msg['message_id'])
                 try:
                     state = wizard.answer(chat, user, text)
+                    if msg.get('message_id'):
+                        self._delete_soon(msg['message_id'])
                     if state['stage'] == 'complete':
                         self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                     else:
                         self.show_upload(state)
                 except ValueError as exc:
                     from .image_upload import TopicSwitch
+                    self.keep_words()   # rc92: a source or a licence it does not take is not typed again
                     if isinstance(exc, TopicSwitch):   # QF-218: not answered into the open upload
                         self.show_navigation_panel(state['message_id'], *upload_switch_screen(exc))
                     else:
@@ -8272,11 +8414,14 @@ class TelegramApprovalBot:
                 self._leave_unanswered(msg)   # "That was a photo; type the text instead." (UI-01d)
                 return
             if word not in {'/photos', '/footage', '/issue'} and not (msg.get('video') or msg.get('document')):
-                self.show_dashboard("📎 <b>Photo received</b>, but its caption doesn't say what to do with it.\n\n"
+                if caption:
+                    self.keep_words()   # rc92: with the words typed for it
+                self.answer_typed("📎 <b>Photo received</b>, but its caption doesn't say what to do with it.\n\n"
                                     "• Report a problem: caption <code>/issue what is wrong</code>\n"
                                     "• Ask about it: caption <code>/ask your question</code>\n"
-                                    "• Add it to a topic: Pictures → Photo sets → the topic → Upload my image", navigation_buttons(None), fresh=True)
-                self._leave_unanswered(msg, hint=False)   # the dashboard says what to do; the photo leaves (UI-01d)
+                                    "• Add it to a topic: Pictures → Photo sets → the topic → Upload my image", navigation_buttons(None))
+                if not caption:
+                    self._leave_unanswered(msg, hint=False)   # the dashboard says what to do; the photo leaves
                 return
         doc_or_vid = msg.get('video') or msg.get('document')
         caption = (msg.get('caption') or '').strip()
@@ -8421,6 +8566,8 @@ class TelegramApprovalBot:
                 log.info('Ignoring /%s addressed to @%s.', command[:40], addressed[:40])
                 return
             report = command == 'issue' and bool(self._awaiting) and self._awaiting[0] == 'issue'
+            if args.strip() or command not in {'ask', 'issue'}:   # those two, bare, take the wait over and say so
+                self._passed_by(command, user_id, state)
             if not (command in {'ask', 'issue'} and not args.strip()) and not report:
                 # rc86 A20: another command ends a bare /ask or /issue's wait for text. Not an explicit
                 # "/issue <text>" while a bare /issue waits: it is a report of its own, and the prompt stays open
@@ -8462,8 +8609,9 @@ class TelegramApprovalBot:
             args = f'{edit_key} {body}'
             audit_payload = f'/edittext {text[:80]}'
         elif self._EDIT_MARKER.search((reply_to or {}).get('text') or text):
-            self.notify("This edit prompt has closed, so nothing was changed.",
-                        group="studio", record_alert=False, transient=True)
+            self.keep_words()
+            self.answer_typed("✏️ That page no longer waits for your text, so nothing was changed. Your words stay "
+                              "here: open Edit text again and send them there.")
             return
         elif reply_to and (short_key := re.search('\\[Short (\\d+)\\]', reply_to.get('text') or '')):
             # The YouTube Short's link, replied to its check screen (posting_view.short_check_screen): "It's on
@@ -8503,10 +8651,10 @@ class TelegramApprovalBot:
             from .telegram_commands import ALIASES, menu, normalise_command
             public = {entry["command"] for entry in menu()} | set(ALIASES)
             if command not in public:
-                if msg.get('message_id'):
-                    self._delete_soon(msg['message_id'])
-                self.show_dashboard(f"🤔 I don't know <code>/{html.escape(command[:40])}</code>. Help lists every command.",
-                                    [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]], fresh=True)
+                self.keep_words()
+                self.answer_typed(f"🤔 I don't know <code>/{html.escape(command[:40])}</code>. Nothing was done. Help "
+                                  "lists every command.",
+                                  [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]])
                 return
             command, args = normalise_command(command, args)  # an older name or a subcommand, as the handler knows it
         if command in {'start', 'dashboard'}:
@@ -8540,6 +8688,7 @@ class TelegramApprovalBot:
             elif arg_clean in ('all', 'full', 'max', 'entire'):
                 depth = 1000
             self.clear_chat(below=cmd_mid, depth=depth)
+            self._tidy_words()
             from .control import dashboard_text_and_buttons
             from .config import ASSETS_DIR
             next_fn = getattr(self, 'next_run_func', lambda: None)
@@ -8558,7 +8707,7 @@ class TelegramApprovalBot:
             if msg.get('message_id'):
                 self._delete_soon(msg['message_id'])
             text, buttons = self.jobs_view()
-            self.show_dashboard(text, buttons, fresh=True)
+            self.answer_typed(text, buttons)
             return
         if command == 'images':
             verb, _, ref = args.partition(' ')
@@ -8566,7 +8715,15 @@ class TelegramApprovalBot:
                 command, args = ('fetchimages', ref)
         if command == 'music' and args.startswith('fetch '):
             command, args = ('mfetch', args.partition(' ')[2])
-        if msg.get('message_id'):
+        refused = None if command in NUDGE_REPLIES else self._reference_refusal(command_handler, command, args)
+        if refused:   # rc86 A9: a mistyped topic or set number is answered at once; no job is started for it
+            self.keep_words()   # rc92: to be sent again, put right
+            self.answer_typed(f"🤔 {html.escape(refused)}\nNothing was done.")
+            return
+        own = not text.startswith('/') and command in ('edittext', 'fbtextset', 'shlive')
+        if own or command in SLOW_COMMANDS:   # answered later, by a job: it leaves then, unless it was refused (rc92)
+            command_handler = self._settling_words(command_handler, self.keep_words(), own)
+        elif msg.get('message_id') and command in NUDGE_REPLIES:
             self._delete_soon(msg['message_id'])  # the panel shows what was asked; the chat keeps one panel
         if command in NUDGE_REPLIES:
             # Details for a reason card: acknowledged by a nudge; a rejected run's card has done its job.
@@ -8580,20 +8737,11 @@ class TelegramApprovalBot:
             if isinstance(reply, tuple):  # a refusal with buttons (an unrequeueable topic) still says why
                 reply = reply[0]
             if isinstance(reply, str) and reply and clean_chat():
-                self.show_dashboard(reply, [[DONE_BUTTON]])   # a typed reply is a dashboard line (design §10.1)
+                self.answer_typed(reply)   # a typed reply is a dashboard line (design §10.1)
             elif isinstance(reply, str) and reply:
                 self.nudge(reply)
             return
         from .telegram_ui import typed_callback
-        refused = self._reference_refusal(command_handler, command, args)
-        if refused:   # rc86 A9: a mistyped topic or set number is answered at once; no job is started for it
-            target = self._typed_panel()
-            text, buttons = f"🤔 {html.escape(refused)}", [[DONE_BUTTON]]
-            if not target:
-                self.notify(text, buttons=buttons, record_alert=False, group="studio")
-            elif not self.update_navigation_target(target, text, buttons):
-                self.show_dashboard(text, buttons, fresh=True)
-            return
         target = self._typed_panel(typed_callback(command, args))
         if command in SLOW_COMMANDS:
             self.send_chat_action('typing')
@@ -8603,24 +8751,30 @@ class TelegramApprovalBot:
                 self.start_operator_job(JOB_TITLES.get(command, command.replace('_',' ').capitalize()), lambda: command_handler(command, args.strip()), resource=f'{command}:{args.strip()}')
         else:
             self._run_command(command_handler, command, args.strip(), target)
+            if msg.get('message_id') and self._typed_kept != msg['message_id']:
+                self._delete_soon(msg['message_id'])   # answered; one that was refused stays (rc92)
 
     _workers = None
     _cleanup = None
 
-    UNANSWERED = "🤔 Type a command, or use the buttons. Help lists every command."
+    UNANSWERED = ("🤔 I can't use that, so nothing was done. Your words stay here.\nType a command, or use the buttons. "
+                  "Help lists every command.")
     PHOTO_FOR_TEXT = "That was a photo; type the text instead."
     MEDIA_FOR_TEXT = "That wasn't text; type it instead."
 
     def _upload_reply(self, msg: dict[str, Any], text: str, **notify: Any) -> None:
         """The answer to an upload (/photos caption, /footage): the clean chat (UI-01d, design §6.6, §10.1) draws
-        it in the dashboard and deletes the upload once it is read (staged, or refused with what to do); the
-        earlier chat sends it as before."""
+        it in the dashboard, under the upload, which leaves once it was taken; rc92: a refused one stays, with the
+        caption typed for it. The earlier chat sends the answer as before."""
         if not clean_chat():
             group = notify.pop("group", "studio")
             self.notify(text, group=group, **notify)
             return
-        self.show_dashboard(text, navigation_buttons(notify.get("buttons")))
-        if msg.get('message_id'):
+        taken = text.startswith(("🖼 Image saved", "✅", "ℹ️"))
+        if not taken:
+            self.keep_words(msg.get("message_id"))
+        self.answer_typed(text, navigation_buttons(notify.get("buttons")))
+        if taken and msg.get('message_id'):
             self._delete_soon(msg['message_id'])
 
     def _replied_run_key(self, message: dict[str, Any]) -> str | None:
@@ -8679,14 +8833,17 @@ class TelegramApprovalBot:
         return body + (f'\n\n[Replied card]: {quoted[:1200]}' if quoted else '')
 
     def _leave_unanswered(self, msg: dict[str, Any], hint: bool = True, stale: bool = False) -> None:
-        """The clean chat (UI-01d, design §6.6): the operator's messages are never permanent. A message the bot has no
-        use for (plain text that answers nothing, a sticker, a photo nothing asked for, one sent while the bot was
-        off) is deleted once read, and the dashboard says what to do instead of leaving it unanswered."""
+        """The clean chat (UI-01d, design §6.6): a message the bot has no use for (plain text that answers nothing, a
+        sticker, a photo nothing asked for, one sent while the bot was off) is answered in the navigator. rc92: one with
+        words in it stays in the chat (keep_words), so nothing typed is lost; one without is deleted once read."""
         if not clean_chat() or not msg.get('message_id'):
             return
         if not self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
             return
-        self._delete_soon(msg['message_id'])
+        if msg.get("text") or (msg.get("caption") and hint):
+            self.keep_words(msg["message_id"])
+        else:
+            self._delete_soon(msg['message_id'])
         if stale:   # it was not acted on: said in the dashboard, so it never looks handled
             self._stale_dropped = getattr(self, "_stale_dropped", 0) + 1
             n = self._stale_dropped
@@ -8709,8 +8866,8 @@ class TelegramApprovalBot:
             text = (self.PHOTO_FOR_TEXT if media and armed and msg.get('photo') else self.MEDIA_FOR_TEXT if media and armed
                     else self.UNANSWERED)
         try:
-            self.show_dashboard(text, [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]])
-        except Exception as e:  # noqa: BLE001 - the message is gone either way
+            self.answer_typed(text, [[{"text": "❓ Help", "callback_data": "chelp:Everyday"}], [DONE_BUTTON]])
+        except Exception as e:  # noqa: BLE001 - the words stay either way
             log.debug("Dashboard hint not drawn: %s", e)
 
     def _delete_soon(self, message_id) -> None:
@@ -8770,6 +8927,14 @@ class TelegramApprovalBot:
             # for /photos) nor the exception's text. A refusal is not offered a Try again; a temporary one is, with
             # its sentence (fix round 3)
             reply = refusal_screen(e)[0]
+            if not retry and final_refusal(e) and clean_chat() and self._typed_id is not None:
+                # rc92: a typed command that is refused stays, to be sent again put right, its answer under it
+                if token is not None:
+                    _PANEL.reset(token)
+                    token = None
+                self.keep_words()
+                self.answer_typed(f"{reply}\nNothing was done.")
+                return
             if target and retry and not final_refusal(e):
                 why = refusal_of(e)
                 reply = (f"⚠️ Could not open {html.escape(retry[0])}. "

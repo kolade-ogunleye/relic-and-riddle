@@ -29,6 +29,7 @@ APPROVED_QUIET = {
     "updates were not installed": "pinned card (test bot only: production cannot install them)",
     "the facts of a topic were not found at night": "pinned card; its run looks again and rings if it stops",
     "a batch stopped after two equal failures": "pinned card; each failed episode has rung",
+    "the topic you asked for has too few pictures": "answered on the page where you asked (step 3), and pinned card",
     "a tap that only opened a page was lost": "What happened; nothing was changed by it",
     "the bot was off, nothing was missed": "pinned card; what was missed has its own ring",
 }
@@ -319,6 +320,7 @@ FAULTS = {
     "a re-render could not start": told_by_source(r"Re-render not started.*result\.get"),
     "a batch stopped after two equal failures": told_by_source("Batch (production )?stopped"),
     "an episode of a batch failed before it began": told_by_source("Batch episode failed"),
+    "the topic you asked for has too few pictures": told_by_source("key=f.not-ready:"),
     "few topics have pictures": patched(control, "ready_pools", lambda *a, **k: 1, sync),
     "the next topics need pictures": told_by_source("key='photos-not-ready'"),
     "the facts of a topic were not found at night": told_by_source("key=f.fact-sheet:"),

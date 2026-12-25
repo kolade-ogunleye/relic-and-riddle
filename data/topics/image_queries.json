@@ -608,5 +608,510 @@
       {"query": "Easter Island moai visitors", "shot_type": "people-scale"},
       {"query": "Easter Island moai historical photograph", "shot_type": "archival"}
     ]
+  },
+  "great_pyramid_big_void": {
+    "queries": ["Great Pyramid of Giza", "Grand Gallery Great Pyramid", "Queen's Chamber Great Pyramid", "Pyramid of Khufu cross section"],
+    "keywords": ["great pyramid", "khufu", "cheops", "grand gallery", "queen's chamber", "scanpyramids"],
+    "exclude": ["cholula", "mummy", "las vegas", "replica", "scale model"],
+    "commons_categories": ["Great Pyramid of Giza", "Grand Gallery of the Great Pyramid of Giza"],
+    "wikidata_title": "Great Pyramid of Giza",
+    "qid": "Q37200",
+    "languages": ["ar"],
+    "shot_queries": [
+      {"query": "Great Pyramid of Giza exterior", "shot_type": "wide"},
+      {"query": "Great Pyramid Grand Gallery interior", "shot_type": "interior"},
+      {"query": "Great Pyramid Queen's Chamber", "shot_type": "interior"},
+      {"query": "Great Pyramid casing stones entrance", "shot_type": "detail"},
+      {"query": "Great Pyramid tourists climbing", "shot_type": "people-scale"},
+      {"query": "Great Pyramid section engraving", "shot_type": "archival"}
+    ]
+  },
+  "liberty_bell_crack": {
+    "queries": ["Liberty Bell", "Liberty Bell crack", "Independence Hall Philadelphia"],
+    "keywords": ["liberty bell", "independence hall"],
+    "exclude": ["replica", "slot machine", "postage stamp", "commemorative coin", "half dollar", "liberty bell mountain", "normandy", "justice bell", "baseball"],
+    "commons_categories": ["Liberty Bell"],
+    "wikidata_title": "Liberty Bell",
+    "qid": "Q390306",
+    "shot_queries": [
+      {"query": "Liberty Bell Philadelphia front", "shot_type": "wide"},
+      {"query": "Liberty Bell crack close up", "shot_type": "detail"},
+      {"query": "Liberty Bell inscription Pass and Stow", "shot_type": "detail"},
+      {"query": "Liberty Bell Center interior", "shot_type": "interior"},
+      {"query": "Liberty Bell visitors", "shot_type": "people-scale"},
+      {"query": "Liberty Bell on tour photograph", "shot_type": "archival"}
+    ]
+  },
+  "declaration_handprint": {
+    "queries": ["United States Declaration of Independence", "Declaration of Independence engrossed parchment", "Declaration of Independence Stone engraving", "Declaration of Independence National Archives"],
+    "keywords": ["declaration of independence", "national archives", "rotunda for the charters"],
+    "exclude": ["israel", "texas", "ukraine", "lithuania", "philippine", "finland", "haiti", "venezuela", "vietnam", "postage stamp", "commemorative coin", "banknote", "two-dollar"],
+    "commons_categories": ["United States Declaration of Independence"],
+    "wikidata_title": "United States Declaration of Independence",
+    "qid": "Q127912",
+    "shot_queries": [
+      {"query": "Declaration of Independence parchment 1776 original", "shot_type": "detail"},
+      {"query": "Declaration of Independence Stone facsimile 1823", "shot_type": "detail"},
+      {"query": "National Archives rotunda Charters of Freedom", "shot_type": "interior"},
+      {"query": "National Archives Building Washington exterior", "shot_type": "wide"},
+      {"query": "Declaration of Independence visitors National Archives", "shot_type": "people-scale"},
+      {"query": "Declaration of Independence Library of Congress exhibition photograph", "shot_type": "archival"}
+    ]
+  },
+  "great_wall_moon_myth": {
+    "queries": ["Great Wall of China", "Great Wall of China from space", "Great Wall of China radar image", "Earth from the Moon Apollo", "William Stukeley portrait"],
+    "keywords": ["great wall", "earthrise", "earth from the moon", "stukeley", "iss010"],
+    "exclude": ["great wall motors", "hotel", "restaurant", "supercluster", "galaxies", "gorgan", "replica", "metro station", "wingle", "haval"],
+    "commons_categories": ["Great Wall of China", "Great Wall of China from space"],
+    "wikidata_title": "Great Wall of China",
+    "qid": "Q12501",
+    "languages": ["zh"],
+    "shot_queries": [
+      {"query": "Great Wall of China near Beijing", "shot_type": "wide"},
+      {"query": "Great Wall of China satellite image", "shot_type": "wide"},
+      {"query": "Great Wall of China watchtower", "shot_type": "detail"},
+      {"query": "Great Wall of China watchtower interior", "shot_type": "interior"},
+      {"query": "Great Wall of China visitors walking", "shot_type": "people-scale"},
+      {"query": "Great Wall of China old photograph", "shot_type": "archival"}
+    ]
+  },
+  "how_tutankhamun_died": {
+    "queries": ["Tutankhamun", "Tutankhamun mask", "Tutankhamun tomb Harry Burton", "Tutankhamun walking sticks", "Valley of the Kings KV62"],
+    "keywords": ["tutankhamun", "tutankhamen", "tutanchamun", "king tut", "kv62", "valley of the kings"],
+    "exclude": ["mummy of", "mummy's head", "skull", "ct scan", "x-ray", "fetus", "foetus", "replica", "unwrapped", "autopsy"],
+    "commons_categories": ["Tutankhamun", "KV62"],
+    "wikidata_title": "Tutankhamun",
+    "qid": "Q12154",
+    "languages": ["ar"],
+    "shot_queries": [
+      {"query": "Tutankhamun gold mask front", "shot_type": "detail"},
+      {"query": "Valley of the Kings tomb of Tutankhamun entrance", "shot_type": "wide"},
+      {"query": "Tutankhamun burial chamber wall painting", "shot_type": "interior"},
+      {"query": "Tutankhamun golden throne", "shot_type": "detail"},
+      {"query": "Tutankhamun canes staffs", "shot_type": "detail"},
+      {"query": "Howard Carter Tutankhamun tomb", "shot_type": "people-scale"},
+      {"query": "Tutankhamun antechamber 1922 photograph", "shot_type": "archival"}
+    ]
+  },
+  "why_endurance_sank": {
+    "queries": ["Endurance ship 1912", "Endurance Shackleton Frank Hurley", "Ernest Shackleton portrait", "Nimrod ship Antarctic"],
+    "keywords": ["endurance", "shackleton", "nimrod", "imperial trans-antarctic", "frank hurley"],
+    "exclude": ["wreck of", "endurance22", "hms endurance", "a171", "mars rover", "space shuttle", "yacht", "yacht race", "postage stamp"],
+    "commons_categories": ["Endurance (ship, 1912)", "Imperial Trans-Antarctic Expedition"],
+    "wikidata_title": "Endurance (1912 ship)",
+    "qid": "Q911858",
+    "shot_queries": [
+      {"query": "Endurance trapped in the ice Weddell Sea", "shot_type": "wide"},
+      {"query": "Endurance under full sail", "shot_type": "wide"},
+      {"query": "Endurance crushed by ice", "shot_type": "detail"},
+      {"query": "Endurance crew interior Ritz", "shot_type": "interior"},
+      {"query": "Endurance crew Weddell Sea", "shot_type": "people-scale"},
+      {"query": "Endurance at night flash Hurley", "shot_type": "archival"}
+    ]
+  },
+  "dollar_bill_eye": {
+    "queries": ["Great Seal of the United States", "Great Seal reverse pyramid", "one dollar bill reverse", "Continental currency fifty dollars pyramid", "Charles Thomson portrait"],
+    "keywords": ["great seal", "eye of providence", "dollar bill", "one-dollar", "continental currency", "charles thomson", "william barton", "simitiere"],
+    "exclude": ["state seal", "seal of the state", "synagogue", "tattoo", "graffiti", "canada", "australia", "zimbabwe", "seal of the president"],
+    "commons_categories": ["Great Seal of the United States", "Eye of Providence"],
+    "wikidata_title": "Great Seal of the United States",
+    "shot_queries": [
+      {"query": "Great Seal of the United States reverse", "shot_type": "detail"},
+      {"query": "United States one-dollar bill reverse pyramid", "shot_type": "detail"},
+      {"query": "Great Seal first committee design 1776", "shot_type": "archival"},
+      {"query": "William Barton 1782 Great Seal design", "shot_type": "archival"},
+      {"query": "Continental currency 1778 fifty dollars", "shot_type": "archival"},
+      {"query": "Great Seal of the United States press Department of State", "shot_type": "wide"},
+      {"query": "Charles Thomson secretary Continental Congress portrait", "shot_type": "people-scale"},
+      {"query": "Great Seal exhibition Department of State", "shot_type": "interior"}
+    ]
+  },
+  "iron_maiden_nuremberg": {
+    "queries": ["Iron maiden torture", "Eiserne Jungfrau", "Eiserne Jungfrau Nürnberg", "Nuremberg Castle", "Bram Stoker portrait"],
+    "keywords": ["iron maiden", "eiserne jungfrau", "nuremberg castle", "kaiserburg", "burg nurnberg", "bram stoker", "kriminalmuseum"],
+    "exclude": ["concert", "iron maiden (band)", "concert tour", "bruce dickinson", "steve harris", "guitar", "boeing", "airplane", "ed force", "heavy metal"],
+    "commons_categories": ["Iron maiden (torture)"],
+    "wikidata_title": "Iron maiden",
+    "qid": "Q685366",
+    "languages": ["de"],
+    "shot_queries": [
+      {"query": "Iron maiden closed front", "shot_type": "detail"},
+      {"query": "Iron maiden Nuremberg postcard", "shot_type": "archival"},
+      {"query": "Eiserne Jungfrau engraving 19th century", "shot_type": "archival"},
+      {"query": "Nuremberg Castle old town", "shot_type": "wide"},
+      {"query": "Rothenburg medieval crime museum", "shot_type": "interior"},
+      {"query": "Iron maiden museum visitors", "shot_type": "people-scale"}
+    ]
+  },
+  "t_rex_tiny_arms": {
+    "queries": ["Tyrannosaurus", "Tyrannosaurus rex skeleton", "Tyrannosaurus arm bones", "Barnum Brown Tyrannosaurus", "Tyrannosaurus skull"],
+    "keywords": ["tyrannosaurus", "t. rex", "t-rex", "barnum brown"],
+    "exclude": ["toy dinosaur", "costume", "theme park", "jurassic", "lego brick", "balloon", "animatronic"],
+    "commons_categories": ["Tyrannosaurus", "Tyrannosaurus skeletons"],
+    "wikidata_title": "Tyrannosaurus",
+    "qid": "Q14332",
+    "shot_queries": [
+      {"query": "Tyrannosaurus rex mounted skeleton museum", "shot_type": "wide"},
+      {"query": "Tyrannosaurus forelimb", "shot_type": "detail"},
+      {"query": "Tyrannosaurus teeth skull", "shot_type": "detail"},
+      {"query": "Tyrannosaurus museum hall", "shot_type": "interior"},
+      {"query": "Tyrannosaurus skeleton visitors", "shot_type": "people-scale"},
+      {"query": "Tyrannosaurus Osborn 1905 drawing", "shot_type": "archival"}
+    ]
+  },
+  "franklin_basement_bones": {
+    "queries": ["Benjamin Franklin House", "36 Craven Street London", "William Hewson anatomist", "Benjamin Franklin portrait London"],
+    "keywords": ["benjamin franklin house", "craven street", "hewson", "benjamin franklin"],
+    "exclude": ["skull", "bones", "skeleton", "franklin bridge", "parkway", "postage stamp", "banknote", "franklin institute", "hotel"],
+    "commons_categories": ["Benjamin Franklin House", "William Hewson"],
+    "wikidata_title": "Benjamin Franklin House",
+    "qid": "Q4888645",
+    "shot_queries": [
+      {"query": "Craven Street London terrace", "shot_type": "wide"},
+      {"query": "Benjamin Franklin House exterior", "shot_type": "wide"},
+      {"query": "Benjamin Franklin House interior staircase", "shot_type": "interior"},
+      {"query": "Benjamin Franklin House plaque", "shot_type": "detail"},
+      {"query": "Benjamin Franklin portrait 1767", "shot_type": "people-scale"},
+      {"query": "William Hewson engraving", "shot_type": "archival"}
+    ]
+  },
+  "cleopatra_coins": {
+    "queries": ["Cleopatra", "Cleopatra VII coin", "Cleopatra tetradrachm Mark Antony", "Cleopatra bust Berlin", "Cleopatra Alma-Tadema"],
+    "keywords": ["cleopatra", "kleopatra"],
+    "exclude": ["needle", "(film)", "elizabeth taylor", "theda bara", "costume", "opera singer", "mummy", "butterfly", "gonepteryx", "asteroid", "selene"],
+    "commons_categories": ["Cleopatra", "Coins of Cleopatra VII"],
+    "wikidata_title": "Cleopatra",
+    "qid": "Q635",
+    "shot_queries": [
+      {"query": "Cleopatra VII silver tetradrachm obverse", "shot_type": "detail"},
+      {"query": "Cleopatra bronze coin Alexandria", "shot_type": "detail"},
+      {"query": "Cleopatra Mark Antony denarius", "shot_type": "detail"},
+      {"query": "Cleopatra head Altes Museum", "shot_type": "interior"},
+      {"query": "Cleopatra relief Dendera temple", "shot_type": "wide"},
+      {"query": "Cleopatra painting 19th century", "shot_type": "people-scale"},
+      {"query": "Cleopatra engraving", "shot_type": "archival"}
+    ]
+  },
+  "herculaneum_scrolls": {
+    "queries": ["Herculaneum papyri", "Herculaneum papyrus scroll", "Villa of the Papyri", "Piaggio machine papyri", "Herculaneum ruins Vesuvius"],
+    "keywords": ["herculaneum", "ercolano", "villa of the papyri", "villa dei papiri", "piaggio"],
+    "exclude": ["skeleton", "skull", "boat house", "victim", "vespa", "scooter"],
+    "commons_categories": ["Herculaneum papyri", "Villa of the Papyri"],
+    "wikidata_title": "Herculaneum papyri",
+    "qid": "Q5736373",
+    "languages": ["it"],
+    "shot_queries": [
+      {"query": "Herculaneum carbonized scroll", "shot_type": "detail"},
+      {"query": "Herculaneum papyrus fragment engraved", "shot_type": "detail"},
+      {"query": "Herculaneum excavations Vesuvius view", "shot_type": "wide"},
+      {"query": "Herculaneum house interior fresco", "shot_type": "interior"},
+      {"query": "Herculaneum street visitors", "shot_type": "people-scale"},
+      {"query": "Piaggio machine unrolling papyri engraving", "shot_type": "archival"}
+    ]
+  },
+  "winchester_house_ghosts": {
+    "queries": ["Winchester Mystery House", "Winchester House San Jose", "Sarah Winchester"],
+    "keywords": ["winchester mystery house", "winchester house", "sarah winchester", "sarah l. winchester", "winchester mansion"],
+    "exclude": ["cathedral", "rifle model", "virginia", "hampshire", "(film)"],
+    "commons_categories": ["Winchester Mystery House"],
+    "wikidata_title": "Winchester Mystery House",
+    "qid": "Q608039",
+    "shot_queries": [
+      {"query": "Winchester Mystery House front exterior", "shot_type": "wide"},
+      {"query": "Winchester Mystery House aerial", "shot_type": "wide"},
+      {"query": "Winchester Mystery House interior room", "shot_type": "interior"},
+      {"query": "Winchester Mystery House staircase ceiling", "shot_type": "detail"},
+      {"query": "Winchester Mystery House door to nowhere", "shot_type": "detail"},
+      {"query": "Winchester Mystery House tour", "shot_type": "people-scale"},
+      {"query": "Winchester House before 1906 earthquake", "shot_type": "archival"}
+    ]
+  },
+  "brontosaurus_wrong_head": {
+    "queries": ["Brontosaurus", "Brontosaurus Marsh restoration", "Apatosaurus louisae Carnegie", "Camarasaurus skull", "Apatosaurus skull"],
+    "keywords": ["brontosaurus", "apatosaurus", "camarasaurus"],
+    "exclude": ["toy dinosaur", "postage stamp", "sinclair", "playground", "theme park", "lego brick"],
+    "commons_categories": ["Brontosaurus", "Apatosaurus"],
+    "wikidata_title": "Brontosaurus",
+    "qid": "Q3222766",
+    "shot_queries": [
+      {"query": "Brontosaurus skeleton Yale Peabody", "shot_type": "wide"},
+      {"query": "Apatosaurus mounted skeleton museum", "shot_type": "wide"},
+      {"query": "Camarasaurus skull", "shot_type": "detail"},
+      {"query": "Apatosaurus skull Diplodocus-like", "shot_type": "detail"},
+      {"query": "Brontosaurus museum hall American Museum of Natural History", "shot_type": "interior"},
+      {"query": "Brontosaurus mounting museum workers", "shot_type": "people-scale"},
+      {"query": "Brontosaurus excelsus Marsh 1896 drawing", "shot_type": "archival"}
+    ]
+  },
+  "island_of_california": {
+    "queries": ["Island of California", "California as an island map", "California island map 1650", "Kino map passage by land to California", "Baja California satellite"],
+    "keywords": ["island of california", "california as an island", "california", "kino", "californie"],
+    "exclude": ["university", "highway", "state route", "seal of", "channel islands", "santa barbara", "lighthouse"],
+    "commons_categories": ["Island of California", "Eusebio Kino"],
+    "wikidata_title": "Island of California",
+    "qid": "Q844977",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "Island of California 17th century map", "shot_type": "detail"},
+      {"query": "Vinckeboons map California island", "shot_type": "archival"},
+      {"query": "Sanson map California island 1656", "shot_type": "archival"},
+      {"query": "Kino 1705 map California", "shot_type": "archival"},
+      {"query": "Baja California peninsula from space", "shot_type": "wide"},
+      {"query": "Eusebio Kino statue", "shot_type": "people-scale"},
+      {"query": "California island map collection library", "shot_type": "interior"}
+    ]
+  },
+  "pied_piper_hamelin": {
+    "queries": ["Pied Piper of Hamelin", "Rattenfänger von Hameln", "Rattenfängerhaus Hameln", "Pied Piper Kate Greenaway", "Marktkirche Hameln"],
+    "keywords": ["pied piper", "rattenfanger", "hameln", "hamelin"],
+    "exclude": ["sculpture", "skulptur", "graffiti", "street art", "bahnhof", "kraftwerk", "brunnen", "silicon valley", "nuclear"],
+    "commons_categories": ["Pied Piper of Hamelin", "Rattenfängerhaus (Hameln)"],
+    "wikidata_title": "Pied Piper of Hamelin",
+    "qid": "Q111502",
+    "languages": ["de"],
+    "shot_queries": [
+      {"query": "Pied Piper of Hamelin 1592 watercolour Mörsperg", "shot_type": "archival"},
+      {"query": "Pied Piper of Hamelin Kate Greenaway illustration", "shot_type": "archival"},
+      {"query": "Rattenfängerhaus Hameln inscription", "shot_type": "detail"},
+      {"query": "Hameln old town street", "shot_type": "wide"},
+      {"query": "Marktkirche Hameln interior window", "shot_type": "interior"},
+      {"query": "Pied Piper children illustration", "shot_type": "people-scale"}
+    ]
+  },
+  "sphinx_missing_nose": {
+    "queries": ["Great Sphinx of Giza", "Sphinx face Giza", "Norden Sphinx engraving", "Bonaparte before the Sphinx", "Sphinx Giza 19th century photograph"],
+    "keywords": ["sphinx", "sfinx"],
+    "exclude": ["replica", "las vegas", "memphis sphinx", "alabaster", "hawk moth", "naxos", "avenue of", "luxor", "saint petersburg", "alexandria", "belvedere"],
+    "commons_categories": ["Great Sphinx of Giza", "Head of the Great Sphinx of Giza"],
+    "wikidata_title": "Great Sphinx of Giza",
+    "qid": "Q130958",
+    "languages": ["ar"],
+    "shot_queries": [
+      {"query": "Great Sphinx of Giza face close up", "shot_type": "detail"},
+      {"query": "Great Sphinx of Giza profile head", "shot_type": "detail"},
+      {"query": "Great Sphinx of Giza pyramid", "shot_type": "wide"},
+      {"query": "Norden Sphinx 1755 engraving", "shot_type": "archival"},
+      {"query": "Great Sphinx Giza albumen photograph", "shot_type": "archival"},
+      {"query": "Great Sphinx of Giza visitors", "shot_type": "people-scale"},
+      {"query": "Great Sphinx dream stele between paws", "shot_type": "interior"}
+    ]
+  },
+  "moses_michelangelo_horns": {
+    "queries": ["Moses Michelangelo", "Mosè di Michelangelo", "San Pietro in Vincoli tomb Julius II", "horned Moses manuscript"],
+    "keywords": ["moses", "mose", "san pietro in vincoli", "julius ii", "giulio ii"],
+    "exclude": ["replica", "plaster cast", "grandma moses", "robert moses", "franklin bridge", "lake moses", "well of moses", "fountain"],
+    "commons_categories": ["Moses by Michelangelo Buonarroti", "Tomb of Julius II"],
+    "wikidata_title": "Moses (Michelangelo)",
+    "qid": "Q1989744",
+    "languages": ["it"],
+    "shot_queries": [
+      {"query": "Moses Michelangelo head horns", "shot_type": "detail"},
+      {"query": "Moses Michelangelo full statue", "shot_type": "wide"},
+      {"query": "Tomb of Pope Julius II San Pietro in Vincoli", "shot_type": "wide"},
+      {"query": "San Pietro in Vincoli interior", "shot_type": "interior"},
+      {"query": "Moses Michelangelo visitors", "shot_type": "people-scale"},
+      {"query": "Moses horned medieval miniature", "shot_type": "archival"}
+    ]
+  },
+  "empty_animal_mummies": {
+    "queries": ["Egyptian animal mummy", "cat mummy Egypt", "ibis mummy", "crocodile mummy", "Bastet cat bronze"],
+    "keywords": ["cat mummy", "mummified", "animal mummy", "mummy of a cat", "mummy of an ibis", "ibis mummy", "crocodile mummy", "falcon mummy", "bastet", "animal mummies", "mummified cat", "mummified ibis"],
+    "exclude": ["peruvian", "guanche", "bog body", "unwrapped", "skeleton", "bubastis film", "mammoth"],
+    "commons_categories": ["Mummified animals", "Cat mummies of ancient Egypt"],
+    "wikidata_title": "Animal mummy",
+    "qid": "Q2242136",
+    "shot_queries": [
+      {"query": "wrapped cat mummy ancient Egypt museum", "shot_type": "detail"},
+      {"query": "ibis mummy wrapped linen", "shot_type": "detail"},
+      {"query": "crocodile mummy Egypt", "shot_type": "detail"},
+      {"query": "Bastet bronze cat statuette", "shot_type": "detail"},
+      {"query": "animal mummies museum display", "shot_type": "interior"},
+      {"query": "Saqqara animal necropolis Bubasteion", "shot_type": "wide"},
+      {"query": "animal mummies museum visitors", "shot_type": "people-scale"},
+      {"query": "cat mummies excavation photograph", "shot_type": "archival"}
+    ]
+  },
+  "great_molasses_flood": {
+    "queries": ["Great Molasses Flood", "Boston molasses disaster 1919", "molasses tank Commercial Street Boston", "North End Boston 1919"],
+    "keywords": ["molasses", "commercial street", "north end"],
+    "exclude": ["recipe", "gingerbread", "sugar mill", "sugar cane", "syrup", "bottle", "molasses reef", "molasses creek", "cincinnati", "london"],
+    "commons_categories": ["Boston Molasses Disaster"],
+    "wikidata_title": "Great Molasses Flood",
+    "qid": "Q1129089",
+    "shot_queries": [
+      {"query": "Boston molasses disaster wreckage 1919", "shot_type": "wide"},
+      {"query": "molasses disaster elevated railway damage", "shot_type": "detail"},
+      {"query": "molasses disaster firefighters", "shot_type": "people-scale"},
+      {"query": "Boston Post molasses explosion newspaper", "shot_type": "archival"},
+      {"query": "molasses tank ruins January 1919", "shot_type": "archival"},
+      {"query": "molasses disaster damaged building", "shot_type": "interior"}
+    ]
+  },
+  "lincoln_pockets": {
+    "queries": ["Contents of Abraham Lincoln's pockets", "Lincoln wallet Confederate five dollar", "Abraham Lincoln 1865 portrait", "Ford's Theatre 1865", "Richmond ruins April 1865"],
+    "keywords": ["lincoln", "ford's theatre", "ford's theater", "richmond", "confederate"],
+    "exclude": ["deathbed", "autopsy", "bullet", "skull", "blood", "hanging of", "execution", "funeral car", "lincoln memorial", "highway", "lincoln continental", "nebraska", "penny", "monument avenue"],
+    "commons_categories": ["Assassination of Abraham Lincoln", "Ford's Theatre"],
+    "wikidata_title": "Assassination of Abraham Lincoln",
+    "qid": "Q1025404",
+    "shot_queries": [
+      {"query": "Lincoln pocket contents Library of Congress", "shot_type": "detail"},
+      {"query": "Confederate five dollar note 1864", "shot_type": "detail"},
+      {"query": "Ford's Theatre exterior Brady", "shot_type": "wide"},
+      {"query": "Ford's Theatre presidential box", "shot_type": "interior"},
+      {"query": "Abraham Lincoln Gardner portrait February 1865", "shot_type": "people-scale"},
+      {"query": "Richmond Virginia ruins 1865 burned district", "shot_type": "archival"}
+    ]
+  },
+  "hunley_submarine": {
+    "queries": ["H. L. Hunley submarine", "CSS Hunley", "Hunley Conrad Wise Chapman", "USS Housatonic 1861", "Hunley recovery 2000"],
+    "keywords": ["hunley", "housatonic"],
+    "exclude": ["skull", "skeleton", "facial reconstruction", "funeral", "crewmember", "human remains", "railroad"],
+    "commons_categories": ["H. L. Hunley (submarine, 1863)", "USS Housatonic (1861)"],
+    "wikidata_title": "H. L. Hunley (submarine)",
+    "qid": "Q539614",
+    "shot_queries": [
+      {"query": "Hunley submarine painting Chapman 1863", "shot_type": "archival"},
+      {"query": "Hunley cutaway drawing 1900", "shot_type": "archival"},
+      {"query": "USS Housatonic drawing", "shot_type": "archival"},
+      {"query": "Hunley replica Charleston Museum", "shot_type": "wide"},
+      {"query": "Hunley spar torpedo hull", "shot_type": "detail"},
+      {"query": "Hunley conservation tank Warren Lasch", "shot_type": "interior"},
+      {"query": "Hunley raising August 2000", "shot_type": "people-scale"}
+    ]
+  },
+  "washington_crossing_flag": {
+    "queries": ["Washington Crossing the Delaware", "Washington Crossing the Delaware Leutze Metropolitan", "Emanuel Leutze portrait", "Grand Union flag", "Washington Crossing Historic Park"],
+    "keywords": ["crossing the delaware", "washington crossing", "leutze", "grand union flag", "continental colors"],
+    "exclude": ["franklin bridge", "parody", "quarter dollar", "commemorative coin", "postage stamp"],
+    "commons_categories": ["Washington Crossing the Delaware", "Emanuel Leutze"],
+    "wikidata_title": "Washington Crossing the Delaware (1851 paintings)",
+    "qid": "Q509806",
+    "shot_queries": [
+      {"query": "Washington Crossing the Delaware painting full", "shot_type": "wide"},
+      {"query": "Washington Crossing the Delaware detail flag", "shot_type": "detail"},
+      {"query": "Emanuel Leutze portrait", "shot_type": "people-scale"},
+      {"query": "Grand Union flag 1776 print", "shot_type": "archival"},
+      {"query": "Delaware River Washington Crossing park", "shot_type": "wide"},
+      {"query": "Washington Crossing the Delaware Metropolitan Museum gallery", "shot_type": "interior"}
+    ]
+  },
+  "washington_monument_two_tone": {
+    "queries": ["Washington Monument", "Washington Monument unfinished Brady", "Washington Monument capstone 1884", "Washington Monument Highsmith"],
+    "keywords": ["washington monument"],
+    "exclude": ["baltimore", "boonsboro", "richmond", "milwaukee", "philadelphia", "fireworks", "protester", "political rally", "inauguration", "helicopter", "smoke", "march on"],
+    "commons_categories": ["Washington Monument", "Construction of the Washington Monument"],
+    "wikidata_title": "Washington Monument",
+    "qid": "Q178114",
+    "shot_queries": [
+      {"query": "Washington Monument full height", "shot_type": "wide"},
+      {"query": "Washington Monument marble colour change", "shot_type": "detail"},
+      {"query": "Washington Monument stone close up", "shot_type": "detail"},
+      {"query": "Washington Monument interior commemorative stones", "shot_type": "interior"},
+      {"query": "Washington Monument visitors base", "shot_type": "people-scale"},
+      {"query": "Washington Monument unfinished 1860", "shot_type": "archival"}
+    ]
+  },
+  "unfinished_washington_portrait": {
+    "queries": ["Athenaeum Portrait George Washington", "Gilbert Stuart George Washington", "Gilbert Stuart Martha Washington", "Gilbert Stuart self-portrait", "one dollar bill obverse"],
+    "keywords": ["athenaeum", "gilbert stuart", "stuart", "martha washington", "dollar bill", "one-dollar"],
+    "exclude": ["mary stuart", "philadelphia athenaeum", "quarter dollar", "postage stamp", "hotel", "commemorative coin"],
+    "commons_categories": ["The Athenaeum Portrait of George Washington", "Portrait paintings of George Washington by Gilbert Stuart"],
+    "wikidata_title": "Athenaeum Portrait",
+    "qid": "Q28796116",
+    "shot_queries": [
+      {"query": "George Washington Athenaeum portrait unfinished", "shot_type": "detail"},
+      {"query": "Martha Washington Athenaeum portrait unfinished", "shot_type": "detail"},
+      {"query": "United States one-dollar bill front", "shot_type": "detail"},
+      {"query": "National Portrait Gallery Washington Stuart", "shot_type": "interior"},
+      {"query": "Lansdowne portrait George Washington Stuart", "shot_type": "wide"},
+      {"query": "Gilbert Stuart self portrait", "shot_type": "people-scale"},
+      {"query": "Washington engraving after Stuart", "shot_type": "archival"}
+    ]
+  },
+  "abu_simbel_sun": {
+    "queries": ["Abu Simbel temple", "Abu Simbel sanctuary statues", "Abu Simbel hypostyle hall", "Abu Simbel relocation"],
+    "keywords": ["abu simbel", "abu-simbel", "abou simbel"],
+    "exclude": ["airport", "hotel", "replica", "scale model", "postage stamp", "cruise", "small temple of hathor"],
+    "commons_categories": ["Abu Simbel temples", "Great Temple of Abu Simbel"],
+    "wikidata_title": "Abu Simbel",
+    "qid": "Q134140",
+    "languages": ["ar"],
+    "shot_queries": [
+      {"query": "Abu Simbel great temple facade", "shot_type": "wide"},
+      {"query": "Abu Simbel inner sanctuary seated statues", "shot_type": "interior"},
+      {"query": "Abu Simbel great hall Osiride pillars", "shot_type": "interior"},
+      {"query": "Abu Simbel colossus face Ramesses", "shot_type": "detail"},
+      {"query": "Abu Simbel sun festival visitors", "shot_type": "people-scale"},
+      {"query": "Abu Simbel relocation 1960s", "shot_type": "archival"}
+    ]
+  },
+  "el_castillo_water": {
+    "queries": ["El Castillo Chichen Itza", "Pyramid of Kukulcan", "Sacred Cenote Chichen Itza", "Chichen Itza Osario pyramid", "Chichen Itza Catherwood"],
+    "keywords": ["chichen", "kukulcan", "kukulkan", "sacred cenote", "cenote sagrado", "osario"],
+    "exclude": ["hotel", "replica", "souvenir", "skull", "tzompantli", "bones", "airport", "vendor", "iguana"],
+    "commons_categories": ["Chichen Itza - Castillo", "Cenote Sagrado (Chichen Itza)"],
+    "wikidata_title": "El Castillo, Chichen Itza",
+    "qid": "Q1128327",
+    "languages": ["es"],
+    "shot_queries": [
+      {"query": "El Castillo Chichen Itza front", "shot_type": "wide"},
+      {"query": "El Castillo serpent head stairway", "shot_type": "detail"},
+      {"query": "Chichen Itza equinox serpent shadow", "shot_type": "detail"},
+      {"query": "Sacred Cenote Chichen Itza", "shot_type": "wide"},
+      {"query": "El Castillo red jaguar throne interior", "shot_type": "interior"},
+      {"query": "Chichen Itza visitors pyramid", "shot_type": "people-scale"},
+      {"query": "Chichen Itza Catherwood lithograph", "shot_type": "archival"}
+    ]
+  },
+  "pocahontas_grave": {
+    "queries": ["Pocahontas", "Pocahontas engraving Simon van de Passe", "St George's Church Gravesend", "Pocahontas statue Jamestown", "Gravesend Thames old view"],
+    "keywords": ["pocahontas", "matoaka", "gravesend", "rebecca rolfe"],
+    "exclude": ["disney", "(film)", "state park", "costume", "parkway", "arkansas", "iowa", "illinois", "brooklyn", "new york", "postage stamp"],
+    "commons_categories": ["Pocahontas", "St George's Church, Gravesend"],
+    "wikidata_title": "Pocahontas",
+    "qid": "Q193406",
+    "shot_queries": [
+      {"query": "Pocahontas 1616 engraving", "shot_type": "archival"},
+      {"query": "St George's Church Gravesend exterior", "shot_type": "wide"},
+      {"query": "St George's Church Gravesend interior chancel", "shot_type": "interior"},
+      {"query": "Pocahontas memorial Gravesend", "shot_type": "detail"},
+      {"query": "Pocahontas statue Jamestown", "shot_type": "people-scale"},
+      {"query": "Gravesend Kent engraving Thames", "shot_type": "archival"}
+    ]
+  },
+  "shroud_of_turin_image": {
+    "queries": ["Shroud of Turin", "Sindone di Torino", "Secondo Pia Shroud negative", "Turin Cathedral", "Cappella della Sindone"],
+    "keywords": ["shroud", "sindone", "secondo pia", "turin cathedral", "duomo di torino", "santo volto"],
+    "exclude": ["replica", "hologram", "mandylion", "oviedo", "mummy", "graffiti"],
+    "commons_categories": ["Shroud of Turin", "Chapel of the Holy Shroud"],
+    "wikidata_title": "Shroud of Turin",
+    "qid": "Q178331",
+    "languages": ["it"],
+    "shot_queries": [
+      {"query": "Shroud of Turin face negative", "shot_type": "detail"},
+      {"query": "Shroud of Turin full length", "shot_type": "wide"},
+      {"query": "Secondo Pia 1898 photograph shroud", "shot_type": "archival"},
+      {"query": "Turin Cathedral exterior", "shot_type": "wide"},
+      {"query": "Chapel of the Holy Shroud Guarini dome", "shot_type": "interior"},
+      {"query": "Shroud of Turin exposition pilgrims", "shot_type": "people-scale"}
+    ]
+  },
+  "crown_of_thorns_paris": {
+    "queries": ["Crown of Thorns relic Notre-Dame", "Sainte Couronne d'épines", "Holy Thorn Reliquary", "Sainte-Chapelle Paris", "Louis IX Crown of Thorns"],
+    "keywords": ["crown of thorns", "couronne d'epines", "sainte couronne", "holy thorn", "sainte-chapelle", "notre-dame"],
+    "exclude": ["starfish", "acanthaster", "euphorbia", "flowering plant", "milii", "crucifix", "tattoo", "montreal", "strasbourg", "reims", "amiens", "rouen", "crown-of-thorns", "postage stamp"],
+    "commons_categories": ["Crown of Thorns", "Relics of the Crown of Thorns"],
+    "wikidata_title": "Crown of thorns",
+    "qid": "Q1127583",
+    "languages": ["fr"],
+    "shot_queries": [
+      {"query": "Crown of Thorns relic crystal ring", "shot_type": "detail"},
+      {"query": "Holy Thorn Reliquary British Museum", "shot_type": "detail"},
+      {"query": "Sainte-Chapelle upper chapel stained glass", "shot_type": "interior"},
+      {"query": "Notre-Dame de Paris fire April 2019", "shot_type": "wide"},
+      {"query": "Louis IX carrying the Crown of Thorns miniature", "shot_type": "people-scale"},
+      {"query": "Crown of Thorns reliquary 19th century engraving", "shot_type": "archival"}
+    ]
   }
 }

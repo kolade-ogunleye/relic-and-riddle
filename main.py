@@ -616,7 +616,7 @@ class PipelineCoordinator:
             if waiting and not ranked:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
-            ranked, intake = topic_intake.choose(ranked)
+            ranked, intake = topic_intake.choose(topic_intake.for_today(ranked, held_out))
             from src.fact_sheet import unanswered
             not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run
 
@@ -642,9 +642,9 @@ class PipelineCoordinator:
                                 "production was paused while the daily run waited for Commons; nothing was made")}
                         held_out.clear()   # the queue as it is now: a topic may have been dropped, bumped or added
                         asked = set(notifications.version_waits(self.db).values())
-                        ranked, intake = topic_intake.choose([
+                        ranked, intake = topic_intake.choose(topic_intake.for_today([
                             t for t in self.db.ranked_topics(held_out=held_out)
-                            if not (t["id"] in asked and t.get("status") == "in_production")])
+                            if not (t["id"] in asked and t.get("status") == "in_production")], held_out))
                         ranked, waits = last(ranked)
                         skipped.clear()
                         topic = first_ready(ranked, skipped=skipped)
@@ -10657,7 +10657,7 @@ def _wait_for_search(owner, rests: datetime) -> None:
 def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     """The next n topics production would pick (queued first) that have approved images, then up to `waiting` more
     whose pictures are ready and whose facts are not proven yet (rc92: the topics in the queue go first, so nothing
-    would ever research these)."""
+    would ever research these), those whose day is near first. A topic kept for its planned day is not among the n."""
     from src import topic_intake
     from src.visual_engine import MissingAssetsError, VisualEngine
     out, ve = [], VisualEngine()
@@ -10667,7 +10667,7 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
         return []
     ordered, intake = topic_intake.choose(ranked)
     for t in ordered:
-        if t["status"] not in ("queued", "failed"):
+        if t["status"] not in ("queued", "failed") or (s := intake.get(t["id"])) and s.kind == topic_intake.DATED:
             continue
         try:
             ve.get_scene_sequence(t)
@@ -10679,7 +10679,13 @@ def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:
     taken = {t["id"] for t in out}
     unproven = [t for t in ordered if (s := intake.get(t["id"])) and s.kind == topic_intake.FACTS and not s.failed
                 and t["id"] not in taken]
-    return out + unproven[:waiting]
+    from src import anniversaries
+    day, span = anniversaries.today(), topic_intake.ANNIVERSARY_DAYS
+
+    def day_near(t: dict) -> int:
+        soon = anniversaries.near(t, day, span)
+        return span + 1 if soon is None else soon
+    return out + sorted(unproven, key=day_near)[:waiting]
 
 
 def research_wait_words(db, run: dict[str, Any]) -> str | None:
@@ -10699,16 +10705,24 @@ def version_wait_items(db, topic_id: str) -> list[str]:
             and (db.get_run(k.partition(":")[2]) or {}).get("topic_id") == topic_id]
 
 
-def prebuild_sheets(db: PipelineDatabase, bot) -> None:
-    """The nightly pass's fact sheets for the next three topics production would pick. rc89: while Wikimedia holds us
+def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
+    """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
+    (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
+    rc89: while Wikimedia holds us
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
     from src import topic_intake
+    from src.asset_pipeline import documentary_step_fits
     from src.commons import RateLimited
     from src.free_evidence import SearchUnanswered
     said = False
-    for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
+    waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
+    for t in prebuild_candidates(db, 3, waiting=waiting):
+        # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
+        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+            log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
+            break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
             if not said:
                 log.info("Fact sheet pre-build skipped: Wikimedia asked us to slow down until %s UTC.",
@@ -12031,6 +12045,7 @@ def main(argv=None) -> int:
         def _prebuild_fact_sheets():
             from src import topic_intake
             from src.asset_pipeline import documentary_refresh_pick, documentary_space_notice, ensure_pool
+            sheets = None
             try:   # rc88 R2: the documentary's intake skips on a full disk, said once until it has room
                 documentary_space_notice(coordinator.db, bot.notify)
             except Exception as e:  # noqa: BLE001 - a notice never stops the nightly pass
@@ -12044,12 +12059,17 @@ def main(argv=None) -> int:
                     ensure_pool(t, refresh=True, documentary=t["id"] == documentary)
                 topic_intake.say_rule(coordinator.db, bot.notify, ranked)   # once, before the first search changes it
                 # rc92: then a few waiting topics. One still short is said on Queue, never in a message
-                topic_intake.look_for_pictures([t for t in ranked if t["id"] in intake and not intake[t["id"]].ready])
+                ready = sum(s.ready for s in intake.values())
+                fill = topic_intake.filling(ready)   # few topics are ready: a larger share of the waiting ones tonight
+                if fill:
+                    sheets = min(topic_intake.FILL_SHEETS, topic_intake.FILL_UNTIL - ready)
+                topic_intake.look_for_pictures(
+                    [t for t in ranked if t["id"] in intake and not intake[t["id"]].ready], fill=fill)
             except QueueEmpty as e:
                 log.info("Nightly photo pool preparation: %s", e)
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
-            prebuild_sheets(coordinator.db, bot)
+            prebuild_sheets(coordinator.db, bot, sheets)
             if POST_SCHEDULING and not args.dry_run:
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 

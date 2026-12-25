@@ -496,8 +496,11 @@ class PipelineDatabase:
         4. Interleaves diverse themes: prioritizes candidates from a DIFFERENT sub_theme
            to avoid viewer fatigue from consecutive similar topics.
         5. Within eligible candidates, ranks by:
-           - An operator's Bump (priority), then a verified anniversary 7-14 days ahead (src/anniversaries.py)
+           - An operator's Bump (priority), then a planned day or a verified anniversary close ahead
+             (src/anniversaries.py); a topic still kept for its planned day comes last
            - Status ('queued' over stale 'in_production')
+           - Another region than the Reels before and after the slot it would take (topic_policy.regions_beside; rc92:
+             thirteen topics of one country joined at once)
            - Virality Potential Score (highest VPS first)
            - Times published (least published first)
            - Insertion order (rowid ASC)
@@ -522,6 +525,8 @@ class PipelineDatabase:
             ORDER BY updated_at DESC
             LIMIT 1
             """).fetchone()
+            from .topic_policy import regions_beside
+            beside = regions_beside(conn, now)
             # Dry runs that reached a simulated publish. Nothing went out, so the topic returns to the queue
             # unpublished, and it came first again: validation remade the same topic run after run
             # (dev, 2026-10-23). A rehearsed topic now waits behind those not yet made.
@@ -566,14 +571,15 @@ class PipelineDatabase:
             # Theme diversity: 0 if different theme from last run, 1 if same theme
             cur_theme = (t.get("sub_theme") or "").lower().strip()
             theme_clash = 1 if (last_theme and cur_theme == last_theme and len(candidates) > 1) else 0
+            region_clash = int(str(t.get("region_group") or "").casefold() in beside)
             status_prio = 0 if t.get("status") == "queued" else 1
             vps = calculate_vps(t)
             times_pub = t.get("times_published", 0)
             priority = t.get("priority", 0)
             # An operator's Bump (priority) still comes first; then a flagged anniversary; then topics not yet
             # rehearsed in a dry run.
-            return (-priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash, status_prio, -vps,
-                    times_pub)
+            return (-priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash, region_clash,
+                    status_prio, -vps, times_pub)
 
         return sorted(candidates, key=candidate_sort_key)
 

@@ -22,7 +22,9 @@ log = logging.getLogger(__name__)
 IN = "in"
 FACTS, APPROVE, UNMEASURED = "facts", "approve", "unmeasured"
 SHORT, RIGHTS, IDENTITY, UNREADABLE = "short", "rights", "identity", "unreadable"
-KINDS = {FACTS: "facts not proven yet", APPROVE: "waiting for approval", UNMEASURED: "pictures not looked for yet",
+DATED = "dated"
+KINDS = {DATED: "kept for their day", FACTS: "facts not proven yet", APPROVE: "waiting for approval",
+         UNMEASURED: "pictures not looked for yet",
          SHORT: "too few pictures", RIGHTS: "pictures held back for rights", IDENTITY: "subject page not confirmed",
          UNREADABLE: "picture record unreadable"}
 
@@ -33,7 +35,13 @@ LOW_QUEUE_OVER = 6   # and it is said until this many are ready: a count that go
 SEARCHES_PER_NIGHT = 4
 REVIEWS_PER_NIGHT = 2   # and sets with unchecked pictures shown to the model, apart from the searches
 SHEETS_PER_NIGHT = 1   # the free model quota falls through to the billed key: one more fact sheet a night, no more
-ANNIVERSARY_DAYS = 30   # a topic whose own anniversary is this near is looked for first
+# While fewer than FILL_UNTIL topics are ready (two Reels a day need a week of topics: cadence.TWO_FROM) a night does
+# more, one after the other as before (docs/reviews/rc92-topics-2026-12-25). A sheet took 4 to 7 minutes and cost
+# $0.025 to $0.05 at December's prices when the free quota was used up, a set's pictures 5 to 20 minutes.
+FILL_UNTIL = 14
+FILL_SEARCHES, FILL_REVIEWS, FILL_SHEETS = 8, 4, 5
+SHEET_SECONDS = 10 * 60   # a waiting topic's sheet starts only if this fits before the daily run
+ANNIVERSARY_DAYS = 30   # a topic whose own anniversary, or planned day, is this near is looked for first
 SEARCH_AGAIN_DAYS = 30   # a complete search that left a topic short is not made again before
 
 
@@ -53,7 +61,7 @@ class Intake:
 
     @property
     def pictures_ready(self) -> bool:
-        return self.kind in (IN, FACTS)
+        return self.kind in (IN, FACTS, DATED)
 
 
 # ------------------------------------------------------------------ pictures
@@ -197,9 +205,11 @@ def authority(sheet: dict[str, Any]) -> str:
 
 
 def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | None = None) -> Intake:
-    """Whether `topic` is in the queue, or what it waits for. `seen`: its pictures(), when already known (the screens'
-    kept count). Never raises."""
+    """Whether `topic` is in the queue, or what it waits for: a topic planned for a day is ready and kept for it until
+    the day is near (anniversaries.kept_for). `seen`: its pictures(), when already known (the screens' kept count).
+    Never raises."""
     from . import fact_sheet, topic_subject
+    from .anniversaries import MONTHS, kept_for
     seen = seen or pictures(topic["id"], assets_dir)
     if not seen.ready:
         return seen
@@ -207,6 +217,9 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
         sheet = sheet_on_file(topic)
         if sheet and len(sheet.get("facts") or []) >= fact_sheet.MIN_VERIFIED_FACTS and not topic_subject.off_subject(
                 sheet, topic, fact_sheet.MIN_VERIFIED_FACTS):
+            if (day := kept_for(topic)) is not None:
+                return replace(seen, kind=DATED, authority=authority(sheet),
+                               why=f"Ready: kept for {day.day} {MONTHS[day.month - 1]} ({topic['season']['why']})")
             return replace(seen, authority=authority(sheet))
         if fact_sheet.rebuild_refused_recently(topic["id"]):
             return replace(seen, kind=FACTS, failed=True,
@@ -218,23 +231,45 @@ def state(topic: dict[str, Any], assets_dir: Path | None = None, seen: Intake | 
 
 # ------------------------------------------------------------------ choosing
 
-_RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTITY: 7, UNREADABLE: 9}
+_RANK = {IN: 1, FACTS: 2, APPROVE: 3, UNMEASURED: 4, SHORT: 5, RIGHTS: 6, IDENTITY: 7, UNREADABLE: 9, DATED: 10}
 
 
 def in_order(topics: Sequence[dict[str, Any]], states: dict[str, Intake]) -> list[dict[str, Any]]:
     """The topics as the next episode is chosen from them, production's order kept inside each group: those you
     bumped; those in the queue; those whose pictures are ready and whose facts the run can research (one whose research
     failed after them: it costs one research, the topics below cost a picture search each); then the waiting ones, the
-    most hopeful first. Every topic stays in the list, so a day is never lost to the gate: with nothing in
+    most hopeful first; last those kept for a planned day that is not near (anniversaries.kept_for), whatever they
+    wait for (the daily run takes none of these: for_today). Every topic stays in the list, so a day is never lost to
+    the gate: with nothing in
     the queue the run looks for pictures as it did before the gate."""
+    from .anniversaries import kept_for, today
+    day = today()
+
     def group(t: dict[str, Any]) -> float:
         s = states.get(t["id"])
         if (t.get("priority") or 0) > 0:
             return 0
+        if kept_for(t, day):
+            return _RANK[DATED]
         if s is None:   # not known: as a topic never looked at
             return _RANK[UNMEASURED]
         return 2.5 if s.failed else _RANK[s.kind]
     return sorted(topics, key=group)
+
+
+def for_today(topics: Sequence[dict[str, Any]], held_out: list[Any] | None = None) -> list[dict[str, Any]]:
+    """The topics the daily run may take: all but those kept for a planned day that is not near. Each of those is added
+    to `held_out` with its reason (db.ranked_topics' form), so a day with nothing else to make says why. A topic
+    planned for February was otherwise made in January, whenever only sensitive topics were left and the day before had
+    one (docs/reviews/rc92-topics-2026-12-25)."""
+    from .anniversaries import MONTHS, kept_for, today
+    now, out = today(), []
+    for t in topics:
+        if (day := kept_for(t, now)) is None:
+            out.append(t)
+        elif held_out is not None:
+            held_out.append((t, f"kept for {day.day} {MONTHS[day.month - 1]}"))
+    return out
 
 
 def states(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None) -> dict[str, Intake]:
@@ -272,14 +307,15 @@ def _never(at: datetime | None) -> datetime:
 
 def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None
                    ) -> list[dict[str, Any]]:
-    """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary
-    within 30 days, then never looked for, then the longest ago (an attempt cut short counts as one, so a topic whose
-    search never ends does not take every night's place). A topic left short by a complete search waits
-    SEARCH_AGAIN_DAYS, except once for the share-alike rule (rule_search_due); one whose subject page is not confirmed,
-    or whose set you decided on, waits for you. A set you approved that is short only by that rule is looked for as
-    the others are (what you approved is not touched: asset_pipeline._ensure_pool)."""
+    """The waiting topics whose pictures may be looked for now, in the night's order: bumped, then an anniversary or a
+    planned day within 30 days, the nearest first, then never looked for (those kept for a later day last), then the
+    longest ago (an attempt cut short counts as one, so a topic whose search never ends does not take every night's
+    place). A topic left short by a complete search waits SEARCH_AGAIN_DAYS, except once for the share-alike rule
+    (rule_search_due); one whose subject page is not confirmed, or whose set you decided on, waits for you. A set
+    you approved that is short only by that rule is looked for as the others are (what you approved is not touched:
+    asset_pipeline._ensure_pool)."""
     from .image_review import short_by_rule
-    from .anniversaries import today, upcoming
+    from .anniversaries import kept_for, near, today
     now = now or datetime.now(UTC)
     day = today()
     rows = []
@@ -298,7 +334,9 @@ def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = N
         done = last_complete_search(credits)
         if done is not None and now - done < timedelta(days=SEARCH_AGAIN_DAYS) and not rule_search_due(credits):
             continue
-        rows.append(((-(t.get("priority") or 0), not upcoming(t, day, lead=(0, ANNIVERSARY_DAYS)), done is not None,
+        soon = near(t, day, ANNIVERSARY_DAYS)
+        rows.append(((-(t.get("priority") or 0), ANNIVERSARY_DAYS + 1 if soon is None else soon,
+                      soon is None and kept_for(t, day) is not None, done is not None,
                       _never(_when(credits.get("pool_fetched_at")))), t))
     return [t for _, t in sorted(rows, key=lambda row: row[0])]
 
@@ -339,11 +377,17 @@ def say_rule(db: Any, notify: Any, topics: Sequence[dict[str, Any]], assets_dir:
     return [t["id"] for t, _ in dropped]
 
 
+def filling(ready: int) -> bool:
+    """Whether so few topics are ready that the night does its larger share (FILL_*)."""
+    return ready < FILL_UNTIL
+
+
 def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None,
-                      now: datetime | None = None) -> list[str]:
+                      now: datetime | None = None, fill: bool = False) -> list[str]:
     """The nightly pass for waiting topics, in one line, never two at once: sets that only lack a review get it (no
-    model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, another
-    two each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics; none starts
+    model is asked about a photo already judged, and at most REVIEWS_PER_NIGHT sets have new ones to judge, others
+    each night), then pictures are looked for (due_for_search) for at most SEARCHES_PER_NIGHT topics (`fill`: few
+    topics are ready, so FILL_REVIEWS and FILL_SEARCHES); none starts
     while Wikimedia asks for a pause, while its search is too busy, or when it could not end before the
     daily run. A set you decided on is left to you (but see due_for_search). One topic that fails is logged and the
     night goes on.
@@ -355,15 +399,16 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
     review_seconds = ap.TARGET_POOL * ap.REVIEW_SECONDS_PER_PHOTO
     search_seconds = config.PHOTO_POOL_FETCH_PASSES * (ap.FETCH_TIMEOUT + review_seconds)
     worked: list[str] = []
+    reviews, searches = (FILL_REVIEWS, FILL_SEARCHES) if fill else (REVIEWS_PER_NIGHT, SEARCHES_PER_NIGHT)
     judged, unchecked = [], []
     for t in topics:
         seen = pictures(t["id"], assets_dir)
         if seen.kind == APPROVE and _record(t["id"], assets_dir).get("reviewed_by") != "operator":
             (judged if seen.have >= seen.need else unchecked).append(t)
     if unchecked:   # sets whose review keeps failing take turns: none stands before the others every night
-        turn = (now or datetime.now(UTC)).toordinal() * REVIEWS_PER_NIGHT % len(unchecked)
-        unchecked = (unchecked[turn:] + unchecked[:turn])[:REVIEWS_PER_NIGHT]
-        if not ap.documentary_step_fits(REVIEWS_PER_NIGHT * review_seconds, now):
+        turn = (now or datetime.now(UTC)).toordinal() * reviews % len(unchecked)
+        unchecked = (unchecked[turn:] + unchecked[:turn])[:reviews]
+        if not ap.documentary_step_fits(reviews * review_seconds, now):
             unchecked = []
     for t in judged + unchecked:
         try:
@@ -371,7 +416,7 @@ def look_for_pictures(topics: Sequence[dict[str, Any]], assets_dir: Path | None 
             worked.append(t["id"])
         except Exception as e:  # noqa: BLE001 - one set's failure never ends the night
             log.warning("Waiting topic %s: its review failed: %s", t["id"], e)
-    left = SEARCHES_PER_NIGHT
+    left = searches
     for t in due_for_search(topics, assets_dir, now):
         if left <= 0 or ap.rate_limit_hold() or ap.search_rests() or not ap.documentary_step_fits(search_seconds, now):
             break

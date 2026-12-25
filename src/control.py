@@ -1438,10 +1438,24 @@ def render_offer(db: PipelineDatabase, assets_dir: Path | None = None) -> tuple[
     return None, False
 
 
+def offer_day(offer: dict[str, Any]) -> str:
+    """The planned day an offered topic is still kept for ("22 Feb"), said before one tap makes it early, or ""."""
+    day = anniversaries.kept_for(offer)
+    return f"{day.day} {anniversaries.MONTHS[day.month - 1][:3]}" if day else ""
+
+
+def offer_button(offer: dict[str, Any], number: int | None, words: str) -> dict[str, str]:
+    """The one-tap Render of an offered topic; `words`: "⚡ Render" or "🎬 Make"."""
+    day, what = offer_day(offer), f"{words} #{number}" if number else words
+    return {"text": f"{what} · for {day}" if day else f"{what} now",
+            "callback_data": f"qrender:{topic_ref(offer['id'])}"}
+
+
 def offer_line(offer: dict[str, Any], serial: int | None, assets_dir: Path | None = None) -> str:
-    """The screens' line for a Render offer that is not the next topic, saying when its new photos are checked
-    first (a "pending" set, as the queue's label)."""
+    """The screens' line for a Render offer that is not the next topic, or is kept for its day, saying when its new
+    photos are checked first (a "pending" set, as the queue's label)."""
     first = "" if _counted(offer, assets_dir) else " · its new photos get their check first"
+    first += f" · planned for {day}: Render now makes it early" if (day := offer_day(offer)) else ""
     return f"⚡ Ready to render: <b>{f'{serial}. ' if serial else ''}{html.escape(offer['title'])}</b>{first}"
 
 
@@ -1522,8 +1536,8 @@ def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
     except Exception as e:  # noqa: BLE001 - said without the button
         log.debug("No topic to offer: %s", e)
         offer, number = {}, 0
-    return ([{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
-            if number else []) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+    return ([offer_button(offer, number, "🎬 Make")] if number else []) + [
+        {"text": "📋 Queue", "callback_data": "qrefresh:"}]
 
 
 def no_offer_words(held: int) -> str:
@@ -3055,7 +3069,8 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
-        if offer and offer["id"] != next_t["id"]:   # Render now names the first topic whose photos are ready
+        if offer and (offer["id"] != next_t["id"] or offer_day(offer)):
+            # Render now names the first topic whose photos are ready
             lines.append(offer_line(offer, offer_serial, assets_dir))
         elif offer_counting and states is not None:   # (the queue line says it when the queued sets are counted)
             lines.append(f"🖼 Render: {COUNTING_POOLS}")
@@ -3113,9 +3128,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     # The button names the topic it starts by its number (QF-173): the first whose photos are ready (render_offer); an
     # empty queue, or one without a ready set, has no Render
     render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
-                  {"text": f"⚡ Render #{offer_serial} now" if offer_serial else "⚡ Render now",
-                   "callback_data": f"qrender:{topic_ref(offer['id'])}"}
-                  if offer else None)
+                  offer_button(offer, offer_serial, "⚡ Render") if offer else None)
     # One action per topic: when the offered topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
     same_topic = bool(late and offer and not active and late.get("topic_id") == offer.get("id"))
@@ -3727,9 +3740,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             else:   # as on the dashboard: the first topic whose photos are ready (render_offer), by its number
                 offer, offer_counting = render_offer(db, assets_dir)
                 if offer:
-                    buttons.append({"text": f"⚡ Render #{topic_serial.get(offer['id'], sn)} now",
-                                    "callback_data": f"qrender:{topic_ref(offer['id'])}"})
-                    if offer["id"] != next_t["id"]:
+                    buttons.append(offer_button(offer, topic_serial.get(offer["id"], sn), "⚡ Render"))
+                    if offer["id"] != next_t["id"] or offer_day(offer):
                         lines.append(offer_line(offer, topic_serial.get(offer["id"]), assets_dir) + "\n")
                 elif offer_counting:   # Refresh shows the Render once the sets are counted
                     lines.append(f"🖼 <i>Render: {COUNTING_POOLS}</i>\n")
@@ -4802,7 +4814,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             number = next((i for i, t in enumerate(db.list_all_topics(), 1) if offer and t["id"] == offer["id"]), None)
             # rc92: the way out stands beside the fault
             way_out = ([{"text": "▶️ Resume", "callback_data": "cresume:"}] if is_paused(db) else
-                       [{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
+                       [offer_button(offer, number, "🎬 Make")]
                        if offer and number and not db.get_active_progress() else [])
             return status_text(db, next_run(), voice_quota()), ([way_out] if way_out else []) + [
                 [{"text": "📈 Audience", "callback_data": "canalytics:"}, {"text": "🔗 Accounts", "callback_data": "caccounts:"}],

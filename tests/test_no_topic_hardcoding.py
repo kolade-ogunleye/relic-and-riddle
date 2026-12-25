@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Capitalised words in topic titles and places that are ordinary English, not a topic's own name.
+# "liberty", "washington" and "george" are words of the size comparisons (the Statue of Liberty, Mount Rushmore).
 GENERIC = set("""
 acoustic amber analog ancient anomaly british byzantine carbon catacombs cathedral caves century computer
 concrete dancing desert detector disappearance earthquake event gallery golden granite great greek haven
@@ -20,6 +21,9 @@ headquarters healing hypogeum isles kitty lesser library lighthouse lines manusc
 mountains museum mystery nanotubes nuclear obelisk oblast operation outer palace peninsula plague plain
 plateau quarries region roman sanctuary shipwreck singing skull snake steel structure sunken surgery temple
 thermal trepanation under underground unfinished unsolved vanishing weapon whispering
+animal archives beneath bones broke church coins crack crossing crown declaration empty flood george grave harbor
+history house island kings liberty monument national natural north portrait pyramid scrolls shroud space states
+statues theatre united valley washington water wrong
 """.split())
 
 

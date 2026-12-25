@@ -75,13 +75,29 @@ def spoken_wholes(words: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
 SPAN_BEAT_MOST = 1.2   # s: a beat may run this much past MAX_BEAT to end after a whole it holds, else it ends before it
 
 
-def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, Any]]:
+def segment_beats(words: list[dict[str, Any]], total: float, most: int | None = None) -> list[dict[str, Any]]:
     """Groups timed words into beats; each beat runs until the next beat starts. "word_span": the beat's words as
     [first, end) offsets into `words` (the voiceover's word timeline), which places a beat in its own sentence
-    (picture_coverage.beat_sentences)."""
-    beats: List[Dict[str, Any]] = []
-    current: List[Dict[str, Any]] = []
+    (picture_coverage.beat_sentences).
+    `most`: how many beats have a picture each. Keeping a spoken span whole may cost a beat; past `most` it does not,
+    and the span is cut as the grid falls (its graphic then gives way), so no photo is asked for that is not there."""
     wholes = spoken_wholes(words)
+    beats = _segmented(words, total, wholes)
+    if most is None or len(beats) <= most:
+        return beats
+    limit, kept = max(most, len(_segmented(words, total, {}))), {}
+    for span in sorted(set(wholes.values())):
+        tried = {**kept, **{k: v for k, v in wholes.items() if v == span}}
+        if len(_segmented(words, total, tried)) <= limit:
+            kept = tried
+    return _segmented(words, total, kept)
+
+
+def _segmented(words: list[dict[str, Any]], total: float, wholes: Mapping[int, tuple[int, int]]
+               ) -> list[dict[str, Any]]:
+    """segment_beats with the phrases `wholes` never cut in two."""
+    beats: list[dict[str, Any]] = []
+    current: list[dict[str, Any]] = []
     waiting = 0                   # a whole this beat waits for: its last word
     for i, w in enumerate(words):
         if i in wholes and wholes[i][0] == i and current and i > waiting:

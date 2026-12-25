@@ -118,6 +118,22 @@ def test_no_cut_falls_inside_a_span_or_before_an_era(text, whole):
         assert " ".join(b["text"] for b in beats) == text and max(b["end"] - b["start"] for b in beats) < 7.0
 
 
+def test_a_span_kept_whole_never_asks_for_a_photo_that_is_not_there():
+    """Damascus: "from 62 to 67" kept whole made twelve beats of eleven, and its nine photos no longer covered them."""
+    text = ("spacing refined the microstructure of Damascus steel, boosting its mechanical strength. By one estimate, "
+            "Rockwell hardness measurements taken from historical Damascus steel ranged from 62 to 67. Although imported "
+            "steel was forged into swords within Damascus, there")
+    starts = [0, .59, 1.11, 1.19, 2.05, 2.18, 2.72, 3.72, 4.26, 4.46, 4.99, 5.94, 6.12, 6.44, 7.4, 7.9, 8.35, 8.89, 9.29,
+              9.54, 10.11, 10.64, 11.1, 11.56, 11.76, 12.41, 12.53, 13.75, 14.07, 14.53, 14.9, 15.09, 15.55, 15.75,
+              16.2, 16.49, 17.58]                                   # as the voice said it
+    words = [{"word": w, "start": at, "dur": 0.2} for w, at in zip(text.split(), starts, strict=True)]
+    whole, grid = scene_planner.segment_beats(words, 17.9), len(scene_planner._segmented(words, 17.9, {}))
+    assert len(whole) == grid + 1 and any("from 62 to 67." in b["text"] for b in whole)
+    short = scene_planner.segment_beats(words, 17.9, most=grid)
+    assert len(short) == grid and " ".join(b["text"] for b in short) == text
+    assert scene_planner.segment_beats(words, 17.9, most=grid + 1) == whole
+
+
 def test_the_planner_gives_a_graphic_no_beat_that_cannot_carry_it(monkeypatch, tmp_path):
     clip = tmp_path / "graphic_numbers.mp4"
     monkeypatch.setattr(graphic_match, "_declaration",

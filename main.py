@@ -5465,12 +5465,14 @@ class PipelineCoordinator:
         design_candidates = card_composition.make_all(
             payload, run_dir / "graphics" / "design_cards", photo=hero_img,
             width=config.VIDEO_WIDTH, height=config.VIDEO_HEIGHT, words=words)
-        beats = card_composition.card_cuts(segment_beats(words, vo_dur), design_candidates, words)
+        from src.scene_planner import picture_id, script_asks_for_graphics
+        from src.typography import is_video
+        distinct = {picture_id(path) for path in scene_media if not is_video(Path(path))}
+        # a spoken span is kept in one beat where that needs no photo the topic does not have
+        spare = len(distinct) + (1 if script_asks_for_graphics(payload) else 0)
+        beats = card_composition.card_cuts(segment_beats(words, vo_dur, most=spare), design_candidates, words)
         if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
             from src.image_review import required_photos
-            from src.scene_planner import picture_id, script_asks_for_graphics
-            from src.typography import is_video
-            distinct = {picture_id(path) for path in scene_media if not is_video(Path(path))}
             # Photo beats: the narration's beats less the one a graphic takes when the script asks for one.
             photo_beats = [{}] * max(0, len(beats) - (1 if script_asks_for_graphics(payload) else 0))
             if len(distinct) < required_photos(photo_beats) and host_state.exists(ASSETS_DIR / tid / "credits.json"):

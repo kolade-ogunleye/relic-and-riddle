@@ -129,19 +129,20 @@ def _pictures(topic_id: str, assets_dir: Path | None) -> Intake:
 
 
 def release_hold(topic_id: str, assets_dir: Path | None = None) -> None:
-    """A topic's subject page was set: its picture search is no longer held for one, and has not been made yet, so the
-    next nightly check makes it. Its record is left as it is when it cannot be written; Fetch then clears the hold."""
+    """A topic's subject page was set: its picture search is no longer held for one, and has not been made for this
+    page yet, so the next nightly check or run makes it. Its record is left as it is when it cannot be written; Fetch then clears the hold."""
     from . import asset_pipeline
     from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, pool_lock, save_credits
     folder = Path(assets_dir or asset_pipeline.ASSETS_DIR) / topic_id
     try:
-        if not _record(topic_id, assets_dir).get("fetch_held"):
+        if not {"fetch_held", "pool_fetched_at", SEARCH_COMPLETE} & set(_record(topic_id, assets_dir)):
             return
         with pool_lock(folder, wait=5):
             credits = load_credits(folder, include_missing=True)
-            if credits.pop("fetch_held", None):
-                credits[SEARCH_COMPLETE] = ""
-                save_credits(folder, credits)
+            credits.pop("fetch_held", None)
+            credits.pop("pool_fetch_added", None)
+            credits[SEARCH_COMPLETE] = ""
+            save_credits(folder, credits)
     except (PoolBusy, *PHOTO_RECORD_ERRORS) as e:
         log.warning("The held picture search of %s was not released: %s", topic_id, e)
 

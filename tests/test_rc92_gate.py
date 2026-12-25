@@ -645,6 +645,25 @@ def test_no_search_is_dated_the_year_one(world, monkeypatch):
     assert ti.last_complete_search({ti.SEARCH_COMPLETE: "0001-01-01T00:00:00+00:00"}) == ti.LONG_AGO
 
 
+def test_a_run_makes_no_search_the_months_complete_one_left_empty_handed(world, monkeypatch):
+    """Review: the month's rest held at night only, so on each day without a ready topic every short set was searched
+    again. Named, or after its subject page is set, a topic is searched as before."""
+    two_days = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    for tid in (A, B, C):
+        _edit(world, tid, images=[], pool_fetched_at=two_days, pool_fetch_added=0, **{ti.SEARCH_COMPLETE: two_days})
+    searched = []
+    coordinator = _run(world, monkeypatch, [], searched)
+    with pytest.raises(QueueEmpty):
+        coordinator.run_cycle(None, dry_run=True)
+    assert searched == []
+    coordinator.run_cycle(A, dry_run=True, named=True)
+    assert searched == [A]
+    ti.release_hold(B)
+    with pytest.raises(QueueEmpty):
+        coordinator.run_cycle(None, dry_run=True)
+    assert searched == [A, B]
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

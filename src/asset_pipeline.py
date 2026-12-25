@@ -6,6 +6,8 @@ it is short, then have the vision review approve it on merit (src/image_review.p
 own approval or rejection always stands. Used before each run and nightly for the next topics.
 """
 
+import contextlib
+import contextvars
 import logging
 import shutil
 import subprocess
@@ -318,6 +320,20 @@ def fetched_recently(credits: dict, now=None) -> bool:
     return fetched is not None and (now or datetime.now(UTC)) - fetched < timedelta(days=config.PHOTO_POOL_REFRESH_DAYS)
 
 
+_choosing: contextvars.ContextVar = contextvars.ContextVar("choosing_the_next_topic", default=False)
+
+
+@contextlib.contextmanager
+def choosing():
+    """While production chooses its next topic: a set the month's search left empty-handed is not searched again
+    (searched_empty_recently). A topic asked for by name is, as before."""
+    token = _choosing.set(True)
+    try:
+        yield
+    finally:
+        _choosing.reset(token)
+
+
 def searched_empty_recently(credits: dict, now=None) -> bool:
     """The last recorded search added no photo and is younger than PHOTO_POOL_RETRY_HOURS: it is not made again before
     then (production 2026-12-18: each run start and the daily run searched every thin topic again). A stamp in the
@@ -326,6 +342,10 @@ def searched_empty_recently(credits: dict, now=None) -> bool:
     fetched, added = _fetched_at(credits), credits.get("pool_fetch_added")
     if type(added) is not int or added != 0 or fetched is None:
         return False
+    if _choosing.get() and (ended := _fetched_at(credits, "pool_search_complete_at")) is not None:
+        from .topic_intake import SEARCH_AGAIN_DAYS
+        if timedelta(0) <= (now or datetime.now(UTC)) - ended < timedelta(days=SEARCH_AGAIN_DAYS):
+            return True   # rc92: this month's search ran to its end, and the last one added nothing
     return timedelta(0) <= (now or datetime.now(UTC)) - fetched < timedelta(hours=config.PHOTO_POOL_RETRY_HOURS)
 
 

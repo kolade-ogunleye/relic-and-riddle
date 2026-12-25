@@ -606,7 +606,7 @@ class PipelineCoordinator:
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
-            from src.asset_pipeline import first_ready
+            from src.asset_pipeline import choosing, first_ready
             skipped = []
             # rc92: the topics in the queue (src/topic_intake) before those that wait. Every topic stays in the list, the
             # most hopeful first, so with none in the queue the run looks for pictures now, as it did before the gate.
@@ -626,7 +626,8 @@ class PipelineCoordinator:
                 ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
                 log.info("Wikimedia holds us until %s UTC: %d of %d topics need research and go last.",
                          hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
-            topic = first_ready(ranked, skipped=skipped)
+            with choosing():
+                topic = first_ready(ranked, skipped=skipped)
             # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28).
             # rc92: only of a topic that was in the queue or that you bumped; what a waiting one needs is on Queue
             failed = [(t, why) for t, why in skipped if t["id"] not in intake or intake[t["id"]].ready

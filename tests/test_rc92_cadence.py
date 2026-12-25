@@ -98,6 +98,16 @@ def test_your_switch_holds_one_a_day_and_nothing_else(sim):
     assert "v2.reels:" in str(handler("cslots", "")[1])
 
 
+def test_up_to_two_tapped_while_two_a_day_is_on_changes_nothing(sim):
+    cadence.check(sim.db, sim._say)
+    sim.pool = {f"t{i:02d}" for i in range(10)}   # enough to go on, too few to begin
+    handler = control.make_command_handler(sim.db, lambda: None, lambda *a: "")
+    text, _ = handler("v2.reelset", "2")
+    assert cadence.two(sim.db) and "Now: <b>two</b>" in text
+    cadence.check(sim.db, sim._say)
+    assert cadence.two(sim.db) and len(sim.said) == 1
+
+
 def test_posting_times_too_close_for_two_reels_keep_one_a_day(sim, monkeypatch):
     monkeypatch.setattr(config, "REEL_POST_TIMES", ["12:00", "13:00"])
     cadence.check(sim.db, sim._say)

@@ -60,15 +60,23 @@ def _today(now: datetime) -> date:
     return now.astimezone(zone()).date()
 
 
+def _change(db: Any, **fields: Any) -> None:
+    """Writes these fields of the state over what it holds now, so a tap and the nightly count never undo each other."""
+    db.set_setting(STATE, json.dumps({**_setting(db, STATE), **fields}))
+
+
 # ------------------------------------------------------------------ one or two
 def two(source: Any) -> bool:
     return _setting(source, STATE).get("two") is True
 
 
 def set_allowed(db: Any, most: str) -> None:
-    """Your switch. One a day holds at once; up to two takes effect at the next nightly count."""
-    if most in ("1", "2"):
-        db.set_setting(STATE, json.dumps({**_setting(db, STATE), "allowed": int(most), "two": False}))
+    """Your switch. One a day holds at once; up to two takes effect at the next nightly count, and changes nothing
+    while two a day is on."""
+    if most == "1":
+        _change(db, allowed=1, two=False)
+    elif most == "2":
+        _change(db, allowed=2)
 
 
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:

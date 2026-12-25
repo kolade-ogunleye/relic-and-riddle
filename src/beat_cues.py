@@ -1,0 +1,328 @@
+"""
+src/beat_cues.py
+================
+When a graphic's figures and dates come in: on the word that says them (rc92, graphics redesign release A).
+
+A graphic is on screen for one beat of the narration. Its beat's words and their times (words.json, carried on the
+beat: scene_planner.segment_beats) decide what it may show and when:
+
+  - only what its own beat says: a number card whose figure is not said there is left out, a timeline needs two of its
+    dates said there, a scale or a section its figures, a map its place;
+  - a figure or date starts LEAD_S before its spoken word and is fully in ENTER_S later (a place name may lead);
+  - a figure whose word falls in the beat's last LATE_S is not shown there: the beat keeps its photograph;
+  - every word is read once at the reading pace and the last one rests (graphic_timing.reading_end), else the beat
+    keeps its photograph too.
+
+plan() decides it from the graphic's declared spec, before the picture plan (graphic_match.on_beat: a beat that cannot
+carry a graphic never gets it) and again when the graphic is drawn for its beat (graphics.draw_for_beats). A plan that
+holds is made current() while the graphic is drawn: the renderers read their items' starts and the clip's length from
+it. No topic names, no plans of the script: numbers, years and their words only.
+"""
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import math
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from . import graphic_timing
+from .narrative_hedges import _MULTIPLES, _SCALES, _SMALL
+
+LEAD_S = 0.10          # s: a figure starts to show this long before its spoken word
+ENTER_S = 0.25         # s: and is fully in this long after it starts (the rule's ceiling is 0.3)
+LATE_S = 1.2           # s: a figure said in the beat's last LATE_S is not shown (the last word's rest)
+WORD_SAID_BY = 1.0     # s: a spelled number's words are one number while each follows the last within this
+_ERA_BC = re.compile(r"^b\.?\s?c", re.IGNORECASE)
+_ERA_AD = re.compile(r"^(?:a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
+_MANY = {"millennium": 1000, "millennia": 1000}
+_ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+            "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
+            "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18, "nineteenth": 19, "twentieth": 20}
+_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)(st|nd|rd|th|m|bn|k)?(?![\d])", re.IGNORECASE)
+_SUFFIX = {"m": 1e6, "bn": 1e9, "k": 1e3}
+
+
+@dataclass(frozen=True)
+class Said:
+    """One number of a text: its value ("17th": an ordinal, told apart), when it starts to be said and, for a year,
+    its era ("BC", "AD" or "")."""
+    value: float
+    at: float
+    ordinal: bool = False
+    era: str = ""
+
+
+@dataclass(frozen=True)
+class Beat:
+    """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, and the few words said
+    after its cut (an era that closes a year: "400 | BCE")."""
+    seconds: float
+    words: tuple[tuple[str, float], ...] = ()
+    after: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, beat: Mapping[str, Any]) -> Beat | None:
+        """The beat of a scene plan (segment_beats' "words"), or None where it carries no word times."""
+        said = beat.get("words")
+        if not said:
+            return None
+        start = float(beat["start"])
+        return cls(float(beat["end"]) - start, tuple((str(w), float(t) - start) for w, t in said),
+                   tuple(beat.get("after") or ()))
+
+    @classmethod
+    def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float) -> Beat:
+        """The beat of `seconds` from `start` of a narration's words (words.json)."""
+        end = start + seconds
+        inside = [w for w in words if start - 1e-3 <= float(w["start"]) < end - 1e-3]
+        rest = [str(w["word"]) for w in words if float(w["start"]) >= end - 1e-3][:2]
+        return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside), tuple(rest))
+
+
+def _pieces(words: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
+    """The words with a hyphen, dash or slash between them split ("144-foot", "94–104M"), punctuation off."""
+    out = []
+    for word, at in words:
+        for part in re.split(r"[-‐-―/]", word):
+            part = part.strip(" \t\n\"'‘’“”()[]?!;:")
+            if part.rstrip("."):
+                out.append((part, at))
+    return out
+
+
+def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> list[Said]:
+    """Every number the words say, in order: in digits ("2,670", "144-foot", "10 million", "17th") or spelled ("two
+    thousand", "seventy-three"), a year with its era. A lone "one" is no number ("by one estimate")."""
+    toks = _pieces(words)
+    n = len(toks)
+    toks += [(p, math.inf) for p, _ in _pieces([(w, 0.0) for w in after])]
+    out: list[Said] = []
+
+    def era(j: int) -> str:
+        nxt = " ".join(t for t, _ in toks[j:j + 2])
+        return "BC" if _ERA_BC.match(nxt) else "AD" if _ERA_AD.match(nxt) else ""
+    i = 0
+    while i < n:
+        word, at = toks[i]
+        low = word.lower().rstrip(".,")
+        m = _NUMBER.fullmatch(low) or _NUMBER.match(low)
+        if m and m.start() == 0:
+            value, suffix = float(m.group(1).replace(",", "")), (m.group(2) or "").lower()
+            j = i + 1
+            while j < n and toks[j][0].lower().strip(".,") in _SCALES:
+                value *= _SCALES[toks[j][0].lower().strip(".,")]
+                j += 1
+            value *= _SUFFIX.get(suffix, 1.0)
+            before = toks[i - 1][0].lower().rstrip(".,") if i else ""
+            e = era(j) or ("AD" if before in ("ad", "a.d", "ce") else "")
+            out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e))
+            i = j
+            continue
+        if low in _ORDINAL and i + 1 < len(toks) and (low != "second" or _is_century(toks, i)):
+            out.append(Said(float(_ORDINAL[low]), at, True))
+            i += 1
+            continue
+        if low in _SMALL or low in _SCALES:
+            total, current, j, last = 0.0, 0.0, i, at
+            while j < n:
+                w = toks[j][0].lower().rstrip(".,")
+                if toks[j][1] - last > WORD_SAID_BY:
+                    break
+                if w in _SMALL:
+                    current += _SMALL[w]
+                elif w in _SCALES or w in _MANY:
+                    size = _SCALES.get(w) or _MANY[w]
+                    current = max(current, 1.0) * size
+                    if size >= 1000:
+                        total, current = total + current, 0.0
+                elif not (w == "and" and j > i and j + 1 < n and toks[j + 1][0].lower().rstrip(".,") in _SMALL
+                          and toks[j - 1][0].lower().rstrip(".,") in _SCALES):
+                    break
+                last, j = toks[j][1], j + 1
+            if not (j == i + 1 and low == "one"):
+                out.append(Said(total + current, at, era=era(j)))
+            i = max(j, i + 1)
+            continue
+        i += 1
+    return out
+
+
+def _is_century(toks: Sequence[tuple[str, float]], i: int) -> bool:
+    return any(t.lower().startswith("centur") for t, _ in toks[i + 1:i + 5])
+
+
+def _vague(text: str) -> set[str]:
+    """The quantity words of a text that has no number ("Thousands", "Dozens of")."""
+    return {w for w in re.findall(r"[a-z]+", text.lower()) if w in _MULTIPLES}
+
+
+def said_at(text: str, beat: Beat) -> float | None:
+    """When the beat first says the quantity `text` shows (a card's value): every number of it said in the beat, in
+    any form, a bracketed conversion apart; a quantity in words ("Thousands") by the same word. None: not said."""
+    shown = numbers([(w, 0.0) for w in re.sub(r"\([^)]*\)", " ", text).split()])
+    said = numbers(beat.words, beat.after)
+    if not shown:
+        vague = _vague(text)
+        return next((at for w, at in beat.words if vague and vague & _vague(w)), None)
+    times = []
+    for want in shown:
+        got = [s.at for s in said if s.ordinal == want.ordinal and not (s.era and want.era and s.era != want.era)
+               and math.isclose(s.value, want.value, rel_tol=1e-9)]
+        if not got:
+            return None
+        times.append(min(got))
+    return min(times)
+
+
+def year_said_at(year: int, beat: Beat) -> float | None:
+    """When the beat says the year: its number, with BC said for a year before Christ, never a plain quantity of the
+    same size for an early year ("73 days" is no AD 73). None: not said."""
+    for s in numbers(beat.words, beat.after):
+        if s.ordinal or not math.isclose(s.value, abs(year)):
+            continue
+        if (year < 0) != (s.era == "BC"):
+            continue
+        if 0 < year < 1000 and s.era != "AD":
+            continue
+        return s.at
+    return None
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a graphic shows on its beat: `items` the indices of its cards or events shown (None: all of it), `starts`
+    when each comes in (s on the beat's clock; empty: names lead, its own design), or `why` the beat cannot carry it."""
+    beat: Beat
+    items: tuple[int, ...] | None = None
+    starts: tuple[float, ...] = ()
+    why: str = ""
+    shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
+
+    @property
+    def holds(self) -> bool:
+        return not self.why
+
+
+def _start(at: float) -> float:
+    return max(0.0, at - LEAD_S)
+
+
+def _reading(rows: Sequence[tuple[str, float]]) -> dict[str, Any]:
+    return graphic_timing.record("plan", [graphic_timing.item("", text, start, start + ENTER_S)
+                                          for text, start in rows])
+
+
+def _judged(beat: Beat, items: tuple[int, ...] | None, starts: tuple[float, ...], rec: Mapping[str, Any],
+            shift: float = 0.0) -> Plan:
+    """The plan of figures cued at `starts` whose words are `rec`'s (graphic_timing.record): it holds, or why not."""
+    if starts and max(starts) > beat.seconds - LATE_S - LEAD_S + 1e-6:
+        return Plan(beat, why=f"its figure is said {max(starts) + LEAD_S:.2f} s into a {beat.seconds:.2f} s beat, "
+                              f"inside its last {LATE_S:g} s")
+    need = graphic_timing.reading_end(rec)
+    if need > beat.seconds + graphic_timing.FRAME_TOLERANCE_S:
+        return Plan(beat, why=f"its words are read by {need:.2f} s, after the {beat.seconds:.2f} s beat")
+    return Plan(beat, items, starts, shift=shift)
+
+
+def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = None) -> Plan:
+    """What the graphic of `kind` ("numbers", "timeline", "scale", "cross-section", "route", "map"), drawn from `spec`
+    (its payload field; a map's place), shows on `beat`. `drawn`: its designed clip's timing record, whose words a
+    scale or a section is read by (a number card's and a timeline's are their spec's own)."""
+    if kind == "numbers":
+        cued = sorted((at, k) for k, c in enumerate(spec or ())
+                      if (at := said_at(str(c.get("value") or ""), beat)) is not None)
+        if not cued:
+            return Plan(beat, why="its figure is not said in the beat")
+        order = tuple(k for _, k in cued[:2])
+        starts = tuple(_start(at) for at, _ in cued[:2])
+        return _judged(beat, order, starts, _reading([(f"{spec[k].get('value')} {spec[k].get('label')}", s)
+                                                      for k, s in zip(order, starts, strict=True)]))
+    if kind == "timeline":
+        cued = [(at, k) for k, e in enumerate(spec or ()) if (at := year_said_at(int(e["year"]), beat)) is not None]
+        if len(cued) < 2:
+            return Plan(beat, why="its beat does not say two of its dates")
+        if cued != sorted(cued):      # said out of their order: a line that builds the other way reads wrong
+            return Plan(beat, why="its dates are not said in their order")
+        starts = tuple(_start(at) for at, _ in cued)
+        rows = [(f"{abs(int(spec[k]['year']))} BC {spec[k].get('label')}", s)
+                for (_, k), s in zip(cued, starts, strict=True)]
+        rows += [("ABOUT 1,000 YEARS LATER", s) for s in starts[1:]]
+        return _judged(beat, tuple(k for _, k in cued), starts, _reading(rows))
+    if kind in ("scale", "cross-section"):
+        if not drawn:
+            return Plan(beat, why="its designed clip has no record of its words")
+        said = numbers(beat.words, beat.after)
+        times = []
+        for value in _measures(kind, spec):      # in the unit it leads with: "85 metres" is no cue for a drawn 280 FEET
+            got = [s.at for s in said if not s.ordinal and s.value in (value, float(round(value)))]
+            if not got:
+                return Plan(beat, why="a figure it draws is not said in the beat")
+            times.append(min(got))
+        if not times:
+            return Plan(beat, why="it states no figure")
+        start = _start(min(times))
+        shift = start - figure_at(drawn)
+        return _judged(beat, None, (start,), shifted(drawn, shift), shift)
+    if kind == "map":
+        rows = [(str(spec.get("label") or ""), 0.0), (str(spec.get("region") or spec.get("city") or "") + ", "
+                                                    + str(spec.get("country") or ""), 0.0)]
+        return _judged(beat, None, (), _reading(rows))
+    return Plan(beat)
+
+
+def _measures(kind: str, spec: Any) -> list[float]:
+    if not isinstance(spec, Mapping):
+        return []
+    if kind == "scale":
+        return [float(spec["value"])] if spec.get("value") else []
+    levels = [float(lv["depth_ft"]) for lv in spec.get("levels") or [] if lv.get("depth_ft")]
+    return list(dict.fromkeys([*levels, *([float(spec["total_depth_ft"])] if spec.get("total_depth_ft") else [])]))
+
+
+def figure_at(rec: Mapping[str, Any]) -> float:
+    """When a drawing's first stated figure comes in on its design clock (its axis' own figures are no statement)."""
+    return min((float(r["start"]) for r in rec["items"] if re.search(r"\d", str(r["text"]))
+                and not str(r["name"]).startswith("ruler")), default=0.0)
+
+
+def shifted(rec: Mapping[str, Any], shift: float) -> dict[str, Any]:
+    """A drawing's timing record with its design clock moved by `shift` (its subject's name, which leads, stays)."""
+    rows = []
+    for r in rec["items"]:
+        at = max(0.0, float(r["start"]) + (0.0 if r["name"] == "subject" else shift))
+        rows.append({**r, "start": at, "land": at + ENTER_S})
+    return graphic_timing.record(str(rec.get("kind") or ""), rows)
+
+
+_CURRENT: contextvars.ContextVar[Plan | None] = contextvars.ContextVar("beat_cues_plan", default=None)
+
+
+def current() -> Plan | None:
+    """The plan the graphic being drawn is drawn for; None: its designed clip (the poster, the documentary)."""
+    return _CURRENT.get()
+
+
+@contextlib.contextmanager
+def drawing(plan_: Plan | None) -> Iterator[None]:
+    """The renderers called inside draw for `plan_`: its beat's exact length, its items on their words."""
+    token = _CURRENT.set(plan_)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
+
+
+
+def landings(plan_: Plan, rec: Mapping[str, Any] | None) -> list[dict[str, float]]:
+    """How a drawn clip's figures met their words, for the run's record: per cue, when its word is said, when the
+    clip starts to show the figure and when it is fully in (s in the beat)."""
+    rows = [(float(r["start"]), float(r["land"])) for r in (rec or {}).get("items") or () if not r.get("ambient")]
+    out = []
+    for cue in plan_.starts:
+        if rows:
+            start, land = min(rows, key=lambda r: abs(r[0] - cue))
+            out.append({"cue": round(cue, 3), "start": round(start, 3), "in": round(land, 3)})
+    return out

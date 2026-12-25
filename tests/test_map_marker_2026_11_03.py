@@ -146,7 +146,7 @@ def test_leader_length_and_ends() -> None:
 def _map(monkeypatch, tmp_path, style, place=PLACE, size=(1080, 1920)):
     monkeypatch.setattr(graphics, "MAP_MARKER_STYLE", style)
     out = tmp_path / f"m_{style}.mp4"
-    st = _render_fast(monkeypatch, lambda: graphics.render_map(place, out, width=size[0], height=size[1]))
+    st = _render_fast(monkeypatch, lambda: graphics.render_locator(place, out, width=size[0], height=size[1]))
     st["layout"] = json.loads(Path(str(out) + ".layout.json").read_text(encoding="utf-8"))
     return st
 

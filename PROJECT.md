@@ -129,7 +129,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphic_repair.py` | A repair pass never re-renders a span it could not change: each flagged span checked against the next plan, the loop stopped and the review card told (D-16). |
-| `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and the build retimed (drawn faster, never past SPEED_MAX) or the beat lengthened when the reading does not fit (FX-MOTION F01). |
+| `src/graphic_timing.py` | A graphic's words read on its beat: each graphic's text timing recorded beside its clip, and whether the beat reads it (FX-MOTION F01); a route alone is still drawn faster on a short beat. |
+| `src/beat_cues.py` | rc92: what a graphic shows on its beat and when: only figures and dates the beat says, each 0.1 s before its word, in within 0.3 s; a beat that says them too late, or is too short to read them, keeps its photograph. `graphics.draw_for_beats` draws each at its beat's exact length. |
+| `src/calm_place.py` | rc92: the calmest of up to three places for a graphic's words. |
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
 | `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
 | `src/heading.py` | The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). |

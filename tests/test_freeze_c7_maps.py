@@ -361,7 +361,7 @@ def _map(tmp_path, place, size, name="m", monkeypatch=None):
     monkeypatch.setattr(graphics, "_encode", encode)
     out = tmp_path / f"{name}.mp4"
     with refusal.collecting() as omitted, graphics.poster_only():
-        made = graphics.render_map(place, out, width=size[0], height=size[1])
+        made = graphics.render_locator(place, out, width=size[0], height=size[1])
     assert made
     rec = json.loads((tmp_path / f"{name}.mp4.contrast.json").read_text(encoding="utf-8"))
     lay = json.loads((tmp_path / f"{name}.mp4.layout.json").read_text(encoding="utf-8"))
@@ -584,7 +584,7 @@ def test_r2_the_home_name_is_essential_on_a_map_of_more_than_one_country(tmp_pat
     token = graphics._LABEL_BOOST.set({"country": (float("inf"), 4.0, "video_platform", 4)})
     try:
         with refusal.collecting(), graphics.poster_only(), pytest.raises(refusal.LayoutError) as e:
-            graphics.render_map({"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}, tmp_path / "m.mp4",
+            graphics.render_locator({"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}, tmp_path / "m.mp4",
                                 1080, 1920)
     finally:
         graphics._LABEL_BOOST.reset(token)
@@ -639,7 +639,7 @@ def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):
     token = graphics._LABEL_BOOST.set({f"water_{n}": (float("inf"), 3.9, "video_platform", 4, None) for n in drawn})
     try:
         with refusal.collecting() as om2, graphics.poster_only():
-            graphics.render_map(place, tmp_path / "held.mp4", 1080, 1920)
+            graphics.render_locator(place, tmp_path / "held.mp4", 1080, 1920)
     finally:
         graphics._LABEL_BOOST.reset(token)
     rows2 = {o["omitted"]: o for o in om2}
@@ -713,7 +713,7 @@ def test_r3_a_home_unnamed_beside_named_neighbours_declines(tmp_path, monkeypatc
     monkeypatch.setattr(graphics, "country_name_place", lambda *a, **k: None)
     place = {"lat": 42.0, "lon": 12.0, "label": "Old Town", "country": "Microland", "approximate": False}
     with refusal.collecting(), graphics.poster_only(), pytest.raises(refusal.LayoutError) as e:
-        graphics.render_map(place, tmp_path / "m.mp4", 1080, 1920)
+        graphics.render_locator(place, tmp_path / "m.mp4", 1080, 1920)
     assert getattr(e.value, "code", "") == "map_home_label_refused", e.value
 
 

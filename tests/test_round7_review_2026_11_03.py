@@ -105,7 +105,7 @@ def test_a_name_by_a_third_country_is_never_chosen() -> None:
 def test_great_zimbabwe_names_zimbabwe_on_9x16(tmp_path, monkeypatch, style) -> None:
     monkeypatch.setattr(graphics, "MAP_MARKER_STYLE", style)
     place = {"lat": -20.2675, "lon": 30.9338, "country": "Zimbabwe", "label": "Great Zimbabwe", "approximate": False}
-    st = _render_fast(monkeypatch, lambda: graphics.render_map(place, tmp_path / "z.mp4"))
+    st = _render_fast(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "z.mp4"))
     country = dict(st["plates"]).get("country")
     assert country is not None and country.text == "ZIMBABWE"
     home = graphics.geo.find_country("Zimbabwe")

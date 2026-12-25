@@ -205,7 +205,7 @@ def _locator(tmp_path, monkeypatch, key, size):
             calls.clear()
             return inner(frames, *a, **k)
         monkeypatch.setattr(graphics, "_encode", delivered)
-        return graphics.render_map(FRAMING_PLACES[key], out, width=size[0], height=size[1])
+        return graphics.render_locator(FRAMING_PLACES[key], out, width=size[0], height=size[1])
     st = _render(monkeypatch, job, fps=1)
     st["layout"] = json.loads(Path(str(out) + ".layout.json").read_text(encoding="utf-8"))
     st["dots"] = calls
@@ -336,7 +336,7 @@ def test_a_tiny_home_is_never_held_out(tmp_path, monkeypatch):
     got = _spy_loops(monkeypatch)
     out = tmp_path / "monaco.mp4"
     place = {"label": "Monte Carlo", "country": "Monaco", "lat": 43.7396, "lon": 7.4276}
-    _render(monkeypatch, lambda: graphics.render_map(place, out, width=1080, height=1920), fps=1)
+    _render(monkeypatch, lambda: graphics.render_locator(place, out, width=1080, height=1920), fps=1)
     lay = json.loads(Path(str(out) + ".layout.json").read_text(encoding="utf-8"))
     assert lay["home"] and "monaco" in lay["home"].lower()
     assert got and not any("monaco" in lp.name.lower() for _s, loops, _b in got for lp in loops)

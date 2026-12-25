@@ -1316,10 +1316,14 @@ class TextPlate:
         vals = [v for v in vals if v is not None]
         return min(vals) if vals else None
 
-    def _layer(self, base: Image.Image, halo: float, alpha: float = 1.0, glyphs: bool = True) -> Image.Image:
+    def _layer(self, base: Image.Image, halo: float, alpha: float = 1.0, glyphs: bool = True,
+               part: str = "") -> Image.Image:
         """The element composed over `base` (an RGBA crop at the plate's origin); `glyphs` False: without the
-        glyphs' fill (a stroke is still drawn, filling their place in its own colour)."""
+        glyphs' fill (a stroke is still drawn, filling their place in its own colour). `part`: only what lies under
+        the letters ("under": halo and shadow) or only the letters ("ink"): draw_set."""
         out = base
+        if part == "ink":
+            return Image.alpha_composite(out, self._overlay("text", base.size, alpha))
         if halo > 0 and self.halo_mask is not None:
             from .brand import INK
             ink = Image.new("RGBA", base.size, INK + (255,))
@@ -1328,6 +1332,8 @@ class TextPlate:
             out = Image.alpha_composite(out, ink)
         if self.shadow:
             out = Image.alpha_composite(out, self._overlay("shadow", base.size, alpha))
+        if part == "under":
+            return out
         if not glyphs and not self.stroke:
             return out
         return Image.alpha_composite(out, self._overlay("stroke" if not glyphs else "text", base.size, alpha))
@@ -1449,34 +1455,36 @@ class TextPlate:
             masks[kind] = Mask(src, self.origin, soft=kind in ("halo", "shadow"))
         return masks[kind]
 
-    def draw_moved(self, im: Image.Image, alpha: float, move: "Move") -> Image.Image:
+    def draw_moved(self, im: Image.Image, alpha: float, move: "Move", part: str = "") -> Image.Image:
         """draw() with the element moved by any fraction of a pixel and scaled (moving_text.Move): its held plate, halo,
         shadow, stroke and glyphs under one transform of their resting pixels, on `im` itself (changed in place and
-        returned). A Move of nothing is draw()."""
+        returned). A Move of nothing is draw(). `part`: "under" (the plate, halo and shadow) or "ink" (the letters)."""
         from .moving_text import lay
         if self.empty or alpha <= 0:
             return im
         of = getattr(self, "_of", None)
         if of is not None:
             from dataclasses import replace
-            return of[0].draw_moved(im, alpha, replace(move, dx=move.dx + of[1].dx, dy=move.dy + of[1].dy))
+            return of[0].draw_moved(im, alpha, replace(move, dx=move.dx + of[1].dx, dy=move.dy + of[1].dy), part)
         if move.still:
-            return self.draw(im, alpha)
+            return self.draw(im, alpha, part=part)
+        under, ink = part != "ink", part != "under"
         backing = getattr(self, "backing", None)
-        if backing is not None:
+        if backing is not None and under:
             im = backing.draw_moved(im, alpha, move)
-        if self.halo > 0 and self.halo_mask is not None:
+        if self.halo > 0 and self.halo_mask is not None and under:
             from .brand import INK
             lay(im, INK, *self.moving("halo").at(move), self.halo * alpha)
-        if self.shadow:
+        if self.shadow and under:
             lay(im, (0, 0, 0) if self.light else (255, 255, 255), *self.moving("shadow").at(move), alpha)
-        if self.stroke:
+        if self.stroke and ink:
             lay(im, self.stroke_fill if self.stroke_fill is not None else self.fill, *self.moving("stroke").at(move),
                 alpha)
-        lay(im, self.fill, *self.moving("text").at(move), alpha)
+        if ink:
+            lay(im, self.fill, *self.moving("text").at(move), alpha)
         return im
 
-    def draw(self, im: Image.Image, alpha: float = 1.0, dy: float = 0) -> Image.Image:
+    def draw(self, im: Image.Image, alpha: float = 1.0, dy: float = 0, part: str = "") -> Image.Image:
         """`im` with the element composited (its halo at the solved strength), faded by `alpha`, moved `dy` px (a
         fraction through draw_moved). A label on a held plate (plan_label) draws its share of the plate first, at the
         same `alpha` and `dy`: the plate fades and rises with the label's own motion curve (operator ruling 2,
@@ -1485,14 +1493,15 @@ class TextPlate:
             return im
         if getattr(self, "_of", None) is not None or not whole_px(dy):
             from .moving_text import Move
-            return self.draw_moved(im.copy(), alpha, Move(dy=dy))
+            return self.draw_moved(im.copy(), alpha, Move(dy=dy), part)
         dy = round(dy)
         backing = getattr(self, "backing", None)
-        if backing is not None:
+        if backing is not None and part != "ink":
             im = backing.draw(im, alpha, dy)
         mode = im.mode
         rgba = im.convert("RGBA")
-        rgba.paste(self._layer(self._crop(rgba, dy), self.halo, alpha), (self.origin[0], self.origin[1] + dy))
+        rgba.paste(self._layer(self._crop(rgba, dy), self.halo, alpha, part=part),
+                   (self.origin[0], self.origin[1] + dy))
         return rgba if mode == "RGBA" else rgba.convert(mode)
 
     def measure(self, im: Image.Image) -> Optional[float]:

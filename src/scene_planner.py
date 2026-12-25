@@ -13,6 +13,7 @@ The result is one (image, duration) per beat for the video composer.
 import json
 import re
 from collections import Counter
+from collections.abc import Mapping
 import logging
 import threading
 import time
@@ -63,6 +64,10 @@ def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, A
         beats[-2]["end"], beats[-2]["text"] = beats[-1]["end"], beats[-2]["text"] + " " + beats[-1]["text"]
         beats[-2]["word_span"] = [beats[-2]["word_span"][0], beats[-1]["word_span"][1]]
         beats.pop()
+    for b in beats:   # the beat's words and their times, and the two after it: what a graphic is cued by (beat_cues)
+        first, end = b["word_span"]
+        b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
+        b["after"] = [w["word"] for w in words[end:end + 2]]
     return beats
 
 
@@ -347,7 +352,7 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
             if at in locked:
                 # A chapter's authored start cannot move. The locator may use
                 # another actual naming beat, never overwrite the heading.
-                candidates = [(graphic_match.score(g, b.get("text", "")), i)
+                candidates = [(graphic_match.on_beat(g, b), i)
                               for i, b in enumerate(beats) if i > at and i not in locked]   # never before its words
                 candidates.sort(key=lambda item: (-item[0], item[1]))
                 at = (candidates[0][1] if candidates and candidates[0][0] >= graphic_match.THRESHOLD else None)
@@ -355,7 +360,7 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
                 locked[at] = g
                 placed.add(gi)
             break
-    pairs = sorted(((graphic_match.score(g, b.get("text", "")), idx, gi)
+    pairs = sorted(((graphic_match.on_beat(g, b), idx, gi)
                     for gi, g in enumerate(graphics) if Path(g).stem.startswith("graphic_") and gi not in placed
                     for idx, b in enumerate(beats) if idx > 0
                     and (not card_composition.is_card(g) or card_composition.matches(g, b))), reverse=True)
@@ -376,7 +381,8 @@ def lock_narrative_graphics(beats: List[Dict[str, Any]], graphics: List[Path]) -
     if len(beats) > 1 and 1 not in locked:
         for gi, g in enumerate(graphics):
             if (gi not in placed and not card_composition.is_card(g) and Path(g).stem.startswith("graphic_")
-                    and graphic_match.score(g, beats[0].get("text", "")) >= graphic_match.THRESHOLD):
+                    and graphic_match.score(g, beats[0].get("text", "")) >= graphic_match.THRESHOLD
+                    and graphic_match.carries(g, beats[1])):
                 locked[1] = g
                 break
     return locked
@@ -389,7 +395,9 @@ def map_beat(beats: List[Dict[str, Any]], graphic: Path) -> Optional[int]:
     beat names the place, or there is no beat after the hook."""
     if len(beats) < 2:
         return None
-    scored = [(graphic_match.score(graphic, b.get("text", "")), -idx) for idx, b in enumerate(beats)]
+    scored = [(graphic_match.on_beat(graphic, b), -idx) for idx, b in enumerate(beats)]
+    if beats[1].get("words"):      # a beat that does not say the place never takes the map: none follows the hook
+        scored = scored[1:]
     best, neg = max(scored)
     if best < graphic_match.THRESHOLD:
         return None
@@ -400,12 +408,12 @@ def _is_map(p: Path) -> bool:
     return Path(p).stem.startswith("graphic_") and graphic_match.kind_of(p) == "map"
 
 
-def keep_if_it_matches(pick: Path, text: str, fallback: Path) -> Path:
+def keep_if_it_matches(pick: Path, beat: Mapping[str, Any], fallback: Path) -> Path:
     """An original graphic stays only on a beat that says what it shows; one that declares nothing
     to judge it by stays as chosen."""
     if not Path(pick).stem.startswith("graphic_") or not graphic_match.judgeable(pick):
         return pick
-    return pick if graphic_match.score(pick, text) >= graphic_match.THRESHOLD else fallback
+    return pick if graphic_match.on_beat(pick, beat) else fallback
 
 
 STORYBOARD_NOTES = "approved storyboard (matched by narration)"
@@ -672,7 +680,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     if stills:
         for k in range(len(chosen)):
             if k not in locked and (not pinned or k not in pinned) and k < len(beats):
-                chosen[k] = keep_if_it_matches(Path(chosen[k]), beats[k].get("text", ""), stills[k % len(stills)])
+                chosen[k] = keep_if_it_matches(Path(chosen[k]), beats[k], stills[k % len(stills)])
 
     # Verified pinned beats from a previous pass are preserved unconditionally
     if pinned:
@@ -927,7 +935,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             graphic = next((g for g in pool if _is_graphic(Path(g)) and Path(g).stem.startswith("graphic_")
                             and picture_id(Path(g)) not in in_use
                             and graphic_match.judgeable(Path(g))  # one that declares nothing is never "what the line says"
-                            and graphic_match.score(Path(g), line) >= graphic_match.THRESHOLD), None)
+                            and graphic_match.on_beat(Path(g), beats[k])), None)
             if graphic is not None:
                 trial = list(out)
                 trial[k] = Path(graphic)
@@ -983,12 +991,12 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 # one located on the named feature and confirmed (operator refinement): never one chosen by detail.
                 filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
                                        only=("located_crop", "archive_film") if named else None,
-                                       subject=" ".join(_subject_terms(line, topic)))
+                                       subject=" ".join(_subject_terms(line, topic)), beat=beats[k])
                 if filled is None and named:
                     if _illustrate(k, line, out, durations, report, ictx, pick, entry, visual_of, tiered):
                         continue
                     filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
-                                           only=("map",))
+                                           only=("map",), beat=beats[k])
                 if filled is not None:
                     tier, asset = filled
                     out[k], entry["fallback"] = asset, tier
@@ -1008,7 +1016,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 for g in ([] if report["stopped"] else pool):
                     if (_is_graphic(Path(g)) and Path(g).stem.startswith("graphic_")
                             and picture_id(Path(g)) not in in_use
-                            and graphic_match.judgeable(Path(g))):   # it shows real declared content
+                            and graphic_match.judgeable(Path(g))   # it shows real declared content
+                            and graphic_match.carries(Path(g), beats[k])):
                         trial = list(out)
                         trial[k] = Path(g)
                         if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
@@ -2017,7 +2026,8 @@ def _crop_hold_ok(out: list[Path], durations: list[float], k: int, photo: Path) 
 
 def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
                   crop_regions: dict[str, list], work_dir: Path | None, stopped: str,
-                  only: tuple[str, ...] | None = None, subject: str = "") -> tuple[str, Path] | None:
+                  only: tuple[str, ...] | None = None, subject: str = "",
+                  beat: Mapping[str, Any] | None = None) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
@@ -2068,7 +2078,7 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
                 return pc.ARCHIVE_FILM, c
     for g in (pool if pc.MAP in tiers else []):
         gp = Path(g)
-        if not _is_map(gp) or picture_id(gp) in in_use or graphic_match.score(gp, line) < graphic_match.THRESHOLD:
+        if not _is_map(gp) or picture_id(gp) in in_use or not graphic_match.on_beat(gp, beat or {"text": line}):
             continue
         trial = list(out)
         trial[k] = gp
@@ -2757,7 +2767,8 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
             continue
-        short = graphic_timing.short_by(clip, durations[k])
+        cued = beats[k].get("words") and graphic_match.kind_of(clip) != "route"    # its beat carries it as it is
+        short = 0.0 if cued else graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
         start = float(beats[k]["start"])

@@ -29,7 +29,7 @@ SIZES = [(1080, 1920), (1920, 1080)]
 
 def _map(monkeypatch, tmp_path, place, size, name="m") -> dict:
     w, h = size
-    _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / f"{name}.mp4", width=w, height=h), fps=1)
+    _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / f"{name}.mp4", width=w, height=h), fps=1)
     return json.loads((tmp_path / f"{name}.mp4.layout.json").read_text(encoding="utf-8"))
 
 

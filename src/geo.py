@@ -19,7 +19,7 @@ import json
 import logging
 import math
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -497,6 +497,20 @@ def is_region_fallback(place: dict[str, Any]) -> bool:
         return place["matched"] == "region"
     region = str(place.get("region") or "").strip().lower()
     return bool(place.get("approximate")) and bool(region) and str(place.get("label") or "").strip().lower() == region
+
+
+def place_kind(place: Mapping[str, Any]) -> str:
+    """What the place on a map is: "point" (the site, or its city), "area" (the topic's whole region) or "unknown" (no
+    coordinates, or nothing says what they are of): an unknown place gets no map."""
+    try:
+        lat, lon = float(place["lat"]), float(place["lon"])
+    except (KeyError, TypeError, ValueError):
+        return "unknown"
+    if not (math.isfinite(lat) and math.isfinite(lon) and abs(lat) <= 90 and abs(lon) <= 360):
+        return "unknown"
+    if place.get("matched") not in ("name", "city", "region") and not isinstance(place.get("approximate"), bool):
+        return "unknown"
+    return "area" if is_region_fallback(dict(place)) or place.get("extent") else "point"
 
 
 _PIP_CACHE: "dict[int, tuple[list[list[Ring]], int, list[Any]]]" = {}
@@ -1301,12 +1315,18 @@ def polar_polygons(lon0: float, lat0: float, radius: float) -> list[tuple[Countr
     pole = lo_y <= -90.0 or hi_y >= 90.0
     if not pole:
         half = math.degrees(math.asin(min(1.0, math.sin(math.radians(radius)) / max(1e-9, math.cos(math.radians(lat0))))))
+    # rc92: a country round the point opposite the site (Chile's, from Xi'an) is a ring round the whole azimuthal view,
+    # which a fill turns into land on every sea; it is on the far side of the world, never in the cap
+    far_lon, far_lat = (lon0 + 360.0) % 360.0 - 180.0, -lat0
     first: list[tuple[Country, list[Ring]]] = []
     last: list[tuple[Country, list[Ring]]] = []
     for ci, c in enumerate(cs):
         for pi, poly in enumerate(c["polygons"]):
             e = ext[ci][pi]
             if e[3] < lo_y or e[1] > hi_y:
+                continue
+            if (e[0] <= far_lon <= e[2] and e[1] <= far_lat <= e[3] and radius < 150.0
+                    and point_in_polygons(far_lon, far_lat, [poly[:1]])):
                 continue
             if not pole and half < 90.0:
                 d0 = (e[0] - lon0 + 180.0) % 360.0 - 180.0

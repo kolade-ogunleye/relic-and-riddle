@@ -255,7 +255,7 @@ def test_a_polar_render_is_drawn_polar_and_never_fades_past_a_pole(site, size, t
     w, h = size
     place = {"lat": lat, "lon": lon, "country": country, "label": site.title(), "approximate": False}
     with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=w, height=h), fps=1)
+        st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=w, height=h), fps=1)
     assert "polar (azimuthal equidistant)" in caplog.text
     assert "runs past the" not in caplog.text                                  # pole_fade never runs
     last = np.asarray(st["frames"][-1]).astype(float)
@@ -287,7 +287,7 @@ def test_pitcairn_takes_its_island_from_the_10m_data_for_that_view_only(monkeypa
     place = {"lat": -25.066, "lon": -130.1015, "country": "Pitcairn Islands", "label": "Adamstown",
              "approximate": False}
     with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4"), fps=1)
+        st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4"), fps=1)
     assert len(home["polygons"]) == n0                                        # the 1:50m data untouched
     lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))
     assert lay["span_close"] < 1.0                                            # framed on Pitcairn itself
@@ -302,7 +302,7 @@ def test_without_the_10m_data_pitcairn_is_marked_on_the_open_sea(monkeypatch, tm
         place = {"lat": -25.066, "lon": -130.1015, "country": "Pitcairn Islands", "label": "Adamstown",
                  "approximate": False}
         with caplog.at_level(logging.INFO, logger=graphics.log.name):
-            _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=1920, height=1080),
+            _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=1920, height=1080),
                     fps=1)
         assert "marked on the open sea" in caplog.text
         lay = json.loads((tmp_path / "m.mp4.layout.json").read_text(encoding="utf-8"))

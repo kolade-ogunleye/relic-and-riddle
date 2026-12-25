@@ -8,12 +8,16 @@ matches when it says those terms as whole words: substring checks fired on "air"
 """
 
 import json
+import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict, Iterable
 
 from .lineage import sidecar
 from .unesco import _distinctive, _fold
+
+log = logging.getLogger(__name__)
 
 # Weighted so one shared figure or place name is enough, but one common word is not.
 THRESHOLD = 2
@@ -112,6 +116,29 @@ def terms(path: Path) -> Dict[str, int]:
 def score(path: Path, text: str) -> int:
     said = tokens(text)
     return sum(w for t, w in terms(path).items() if t in said)
+
+
+def on_beat(path: Path, beat: Mapping[str, Any]) -> int:
+    """score() of the graphic on a beat of the scene plan, 0 where the beat cannot carry it (carries)."""
+    said = score(path, str(beat.get("text") or ""))
+    return said if said >= THRESHOLD and carries(path, beat) else 0
+
+
+def carries(path: Path, beat: Mapping[str, Any]) -> bool:
+    """Whether the beat says what the graphic shows, in time for it to be read (beat_cues.plan). A beat with no word
+    times (the documentary's cuts) and a graphic that declares no spec are not judged here: True."""
+    from . import beat_cues, graphic_timing
+    cut, inputs = beat_cues.Beat.of(beat), _declaration(path)
+    kind = inputs.get("builder")
+    if cut is None or not kind:
+        return True
+    if kind == "map" and score(path, str(beat.get("text") or "")) < THRESHOLD:
+        return False
+    spec = inputs.get("place") if kind == "map" else (inputs.get("payload") or {}).get(SPEC_KEYS.get(kind, ""))
+    plan = beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
+    if not plan.holds:
+        log.info("%s is not for the beat %r: %s.", Path(path).name, str(beat.get("text") or "")[:60], plan.why)
+    return plan.holds
 
 
 def judgeable(path: Path) -> bool:

@@ -456,7 +456,7 @@ def test_locate_records_which_name_it_matched(monkeypatch, tmp_path) -> None:
 @pytest.mark.parametrize("size", FORMATS)
 def test_locator_draws_its_words_in_both_orientations(tmp_path, monkeypatch, fake_geo, size) -> None:
     place = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey"}
-    st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=size[0], height=size[1]))
+    st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4", width=size[0], height=size[1]))
     rows = dict(st["plates"])
     # lander ruling, 2026-12-08: the map's scale bar is removed (no figures, no .scale.json)
     assert not any(n.startswith("scale") for n in rows) and not (tmp_path / "m.mp4.scale.json").exists()
@@ -480,7 +480,7 @@ def test_locator_draws_its_words_in_both_orientations(tmp_path, monkeypatch, fak
 def test_a_region_fallback_is_drawn_as_an_area_and_says_so(tmp_path, monkeypatch, fake_geo) -> None:
     place = {"lat": 38.6, "lon": 34.8, "label": "Cappadocia", "country": "Turkey", "approximate": True,
              "matched": "region"}
-    st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4"))
+    st = _render(monkeypatch, lambda: graphics.render_locator(place, tmp_path / "m.mp4"))
     rows = dict(st["plates"])
     assert rows["approx"].text == "APPROX. LOCATION"
     arr = np.asarray(st["frames"][-1])

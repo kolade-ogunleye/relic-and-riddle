@@ -173,6 +173,9 @@ requeue the topics Queue shows as "its last run is over": rc88 does not know a r
   blur faces again in what they make. Resuming there a run made by rc91 can buy its motion clip again (one clip).
   `FACE_PRIVACY_ENABLED=false` in `.env` avoids both; rc91 ignores it, so it can be set before the install.
 
+After a rollback from rc92 to rc91 or rc89, post rc92's episodes as they are and do not render them again there: the
+covers' profile-grid file is 3:4 since rc92, and the older quality audit, which runs at a render, takes only a square one.
+
 After a rollback from rc91 to rc89, Story images are back for the episodes rc89 or rc90 made. The Story bookings rc91
 cancelled stay cancelled by themselves, but **Book again** or **Retry Reel** on such an episode books its Stories
 again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booking**) when they should not go out. An

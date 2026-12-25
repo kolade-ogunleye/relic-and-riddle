@@ -103,6 +103,28 @@ def test_a_faster_build_is_drawn_at_its_speed_and_cut_frame_for_frame(mods, monk
     assert seen == [(1.63, 3.2), (1.0, 0.0)] and graphics._CLIP_CLOCK.get() == (1.0, 0.0)
 
 
+def test_a_graphic_its_beat_carries_is_drawn_for_that_beat_with_only_what_it_says(mods, monkeypatch, tmp_path):
+    """rc92: production draws each graphic for its beat (graphics.draw_for_beats, beat_cues.plan); so does the board."""
+    bb = mods["board_beats"]
+    from src import beat_cues, graphics
+    line = "The city stood here for ages. It lasted for 73 days before the whole city fell to the army. All ran then"
+    words = [{"word": w, "start": round(k * 0.4, 2), "dur": 0.3} for k, w in enumerate(line.split())]
+    cards = [{"value": "9", "label": "Gates"}, {"value": "73 days", "label": "Siege"}]
+    lineage = json.dumps({"settings": {"inputs": {"builder": "numbers", "payload": {"stat_cards": cards}}}})
+    run = _run(tmp_path, "run_n_1792000001", ["s1.jpg", "graphic_numbers.mp4", "s3.jpg"], [2.4, 7.2, 8.4],
+               coverage=[2.4, 4.8, 1.2])
+    (run / "words.json").write_text(json.dumps(words), encoding="utf-8")
+    clip = run / "graphics" / "graphic_numbers.mp4"
+    Path(f"{clip}.lineage.json").write_text(lineage, encoding="utf-8")
+    cues = bb.replan(run, 1, clip)["cues"]
+    word_at = next(w["start"] for w in words if w["word"] == "73") - 2.4
+    assert cues.items == (1,) and cues.starts == (pytest.approx(word_at - beat_cues.NUMBER_IN_S, abs=0.02),)
+    seen = []
+    monkeypatch.setattr(graphics, "render_stat_cards", lambda shown, *a, **k: seen.append((shown, beat_cues.current())))
+    bb._draw_one({"run": run.name, "stem": "n"}, "number", tmp_path / "w", tmp_path, plan=cues)
+    assert seen == [([cards[1]], cues)]
+
+
 def test_a_short_graphic_keeps_the_cut_after_it_in_the_planners_replay(mods, tmp_path):
     """rc85: fit_graphic_beats never moves the cut after a graphic (it used to move it later, into the next beat);
     here the line before ends at the graphic's cut, so nothing moves and the shortfall is recorded "kept"."""

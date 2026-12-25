@@ -511,8 +511,7 @@ def main() -> None:
         out = work / f"{kind}_{run.name}_{tag}.mp4"
         with using(0.0):
             if kind == "map":
-                made = graphics.render_map(inp["place"], out, width=w, height=h,
-                                           narration=p.get("narration_script") or "")
+                made = graphics.render_map(inp["place"], out, width=w, height=h)
             elif kind == "numbers":
                 made = graphics.render_stat_cards(p["stat_cards"], out, stat_photo(run), width=w, height=h,
                                                   narration=p.get("narration_script") or "")

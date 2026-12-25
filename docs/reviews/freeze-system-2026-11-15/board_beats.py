@@ -55,16 +55,17 @@ def composer_clip_durs(durations: list[float], vo_dur: float) -> list[float]:
     return [e - s for s, e in zip(starts, ends, strict=True)]
 
 
-# the composer's graphic branch as this cut reproduces it (FX-MOTION round 3): the clip as drawn (a graphic whose beat
-# needs a faster build is DRAWN faster: main.py's graphics.retime_for_beats, graphics.built_at), read for its beat,
+# the composer's graphic branch as this cut reproduces it (rc92): the clip as drawn for its beat (main.py's
+# graphics.draw_for_beats: at the beat's length, each figure on its word, beat_cues.plan; one the beat cannot carry as
+# designed, its build as fast as its reading needs, graphics.built_at), read for its beat,
 # its last frame held, taken at the delivery rate, trimmed to the beat; the fit recorded (graphic_timing.fit)
 COMPOSER_MARKS = ('input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]', "[{i}:v]tpad=stop_mode=clone:stop=-1",
                   "graphic_timing.fit(rec, clip_dur + graphic_timing.FRAME_TOLERANCE_S)", 'rec.get("built_speed")', "trim=duration={clip_dur:.9f}",
                   "clip_durs = [end - start for start, end in zip(starts, ends)]")
 # main.py's planner order: the cut before a graphic moves earlier first (fit_graphic_beats), then a held still's (fit_holds, 9:16);
-# then each graphic whose beat needs it is drawn faster and shown in its place (retime_for_beats, before the render)
+# then each graphic is drawn for its beat and shown in its place (draw_for_beats, before the render)
 PLANNER_MARKS = ("fit_graphic_beats(beats, scenes, durations, words)", "fit_holds(beats, scenes, durations, words)",
-                 "graphics.retime_for_beats(", "compose_video(render_scenes")
+                 "graphics.draw_for_beats(", "compose_video(render_scenes")
 
 
 class ComposerRuleChanged(RuntimeError):
@@ -157,7 +158,16 @@ def run_beats(run: Path) -> dict[str, Any] | None:
     return {"run": run.name, "scenes": scenes, "seconds": seconds, "lines": lines, "source": source,
             "clip_durs": composer_clip_durs(seconds, total), "total": total, "words": words,
             "scene_paths": list(rec.get("scenes") or {}),
-            "beats": [{"start": s, "end": s + d, "text": ln} for s, d, ln in zip(starts, seconds, lines, strict=True)]}
+            "beats": [_worded({"start": s, "end": s + d, "text": ln}, words, k)
+                      for k, (s, d, ln) in enumerate(zip(starts, seconds, lines, strict=True))]}
+
+
+def _worded(beat: dict[str, Any], words: list[dict[str, Any]], index: int) -> dict[str, Any]:
+    """The beat with the words segment_beats gives it (their times, the few after, its sentence before, the hook)."""
+    from src.beat_cues import Beat
+    cut = Beat.cut(words, beat["start"], beat["end"] - beat["start"], second=index == 1)
+    return {**beat, "words": [(w, t + beat["start"]) for w, t in cut.words], "after": list(cut.after),
+            "before": list(cut.before), "hook": cut.hook}
 
 
 def replan(run: Path, index: int, clip: Path) -> dict[str, Any]:
@@ -171,9 +181,25 @@ def replan(run: Path, index: int, clip: Path) -> dict[str, Any]:
     beats, durations, words = rb["beats"], list(rb["seconds"]), rb["words"]
     beats, durations, gmoves = fit_graphic_beats(beats, scenes, durations, words)
     beats, durations, hmoves = fit_holds(beats, scenes, durations, words)
+    clip_durs = composer_clip_durs(durations, rb["total"])
     return {"planned_s": round(rb["seconds"][index], 3), "beat_s": round(durations[index], 3),
-            "clip_dur": round(composer_clip_durs(durations, rb["total"])[index], 6),
+            "clip_dur": round(clip_durs[index], 6), "cues": _cue_plan(run, index, clip, sum(clip_durs[:index]),
+                                                                      clip_durs[index], words),
             "moves": [*gmoves, *hmoves]}
+
+
+def _cue_plan(run: Path, index: int, clip: Path, start: float, seconds: float, words: list[dict[str, Any]]) -> Any:
+    """What the case's graphic shows on the beat (beat_cues.plan, as graphics.draw_for_beats asks it), or None for a
+    graphic that declares no spec, a route, or a beat that cannot carry it: those are drawn as designed."""
+    from src import beat_cues, graphic_match, graphic_timing
+    said = graphic_match._declaration(clip)
+    kind = said.get("builder")
+    if not kind or kind == "route":
+        return None
+    spec = said.get("place") if kind == "map" else (said.get("payload") or {}).get(graphic_match.SPEC_KEYS.get(kind, ""))
+    plan = beat_cues.plan(kind, spec, beat_cues.Beat.cut(words, start, seconds, second=index == 1),
+                          graphic_timing.read(clip))
+    return plan if plan.holds else None
 
 
 def shipped_beats(dev: Path) -> list[dict[str, Any]]:
@@ -294,18 +320,19 @@ def drawn_path(name: str, run: Path, work: Path) -> Path:
     return Path(work) / f"ground_{BEAT_KINDS[name]}_{run.name}.mp4"
 
 
-def _draw_one(case: dict[str, Any], name: str, work: Path, dev: Path, clock: tuple[float, float] = (1.0, 0.0)):
-    """(frames, the renderer's timing record or None); `clock`: (speed, settle_s), drawn under production's
-    graphics.built_at, as main.py's graphics.retime_for_beats draws a graphic whose beat needs a faster build."""
+def _draw_one(case: dict[str, Any], name: str, work: Path, dev: Path, clock: tuple[float, float] = (1.0, 0.0),
+              plan: Any = None):
+    """(frames, the renderer's timing record or None), as main.py's graphics.draw_for_beats draws it: `plan` (a
+    beat_cues.Plan), for its beat; else as designed, `clock` (speed, settle_s) under graphics.built_at."""
     import board_evidence as be
 
-    from src import graphic_timing, graphics
+    from src import beat_cues, graphic_timing, graphics
     run = Path(dev) / "output" / case["run"]
     Path(work).mkdir(parents=True, exist_ok=True)
     side = Path(str(drawn_path(name, run, work)) + graphic_timing.TIMING_SIDECAR)
     side.unlink(missing_ok=True)   # never a previous draw's record
     surface = f"beat_{case['stem']} (row 12)"
-    with graphics.built_at(*clock):
+    with graphics.built_at(*clock), beat_cues.drawing(plan):
         if name == "route":
             frames = be.guarded(surface, _route_frames, run, (1080, 1920), Path(work))
         else:
@@ -349,11 +376,24 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     side.unlink(missing_ok=True)
     if timing is not None:
         side.write_text(json.dumps(timing), encoding="utf-8", newline="\n")
+    from src.lineage import sidecar
+    declared = Path(dev) / "output" / case["run"] / "graphics" / f"graphic_{BEAT_KINDS[name]}.mp4.lineage.json"
+    sidecar(plan_clip).unlink(missing_ok=True)
+    if name != "route" and declared.is_file():      # what it was drawn from: the planner cues it by its own words
+        sidecar(plan_clip).write_bytes(declared.read_bytes())
     plan = replan(beat_run, case["index"], plan_clip)
     fitted = graphic_timing.fit(timing, plan["clip_dur"] + graphic_timing.FRAME_TOLERANCE_S)   # as the composer fits
     speed, settle = float(fitted.get("speed") or 1.0), float((timing or {}).get("settle_s") or 0.0)
-    drawn, drawn_note = 1.0, None
-    if speed > 1.0 + 1e-9:   # drawn again with its build at the fitted speed, as production does (retime_for_beats)
+    drawn, drawn_note, cues = 1.0, None, plan.pop("cues")
+    if cues is not None:     # drawn for its beat: at its length, each figure on its word (draw_for_beats)
+        own, own_timing = _draw_one(case, name, Path(work), Path(dev), plan=cues)
+        if own:
+            frames, timing = own, own_timing
+            fitted = graphic_timing.fit(timing, plan["clip_dur"] + graphic_timing.FRAME_TOLERANCE_S)
+            drawn_note = "graphics.draw_for_beats: drawn for its beat, each figure on its word"
+        else:
+            drawn_note = "the draw for its beat drew nothing: the clip as designed is cut, as production ships it"
+    elif speed > 1.0 + 1e-9:   # the beat cannot carry it: as designed at the speed its reading needs
         fast, _t = _draw_one(case, name, Path(work), Path(dev), (speed, settle))
         if fast:
             frames, drawn = fast, speed
@@ -459,10 +499,10 @@ def beat_timing(seq) -> list[tuple]:
                  " (re-derived; the run's master was cut by the retired crossfade rule)")))
     rows.append(("cut by this tree's composer", r["shown_frames"], f"{r['clip_dur']:.3f}",
                  "compose_video clip_durs (frame grid); its filter chain run on an index clip (composer_indices); "
-                 "a faster build drawn at its speed (graphics.built_at, as retime_for_beats)"))
+                 "drawn for its beat, or as designed at the speed its reading needs (graphics.draw_for_beats)"))
     rows.append(("composer decision", "-", "-", _timing_txt(r) + " (graphic_timing.fit on the renderer's record)"))
     rows.append(("drawn at", "-", f"x{float(r.get('drawn_speed') or 1.0):.2f}",
-                 r.get("drawn_note") or "graphics.built_at, as retime_for_beats draws it"))
+                 r.get("drawn_note") or "graphics.built_at, as draw_for_beats draws what its beat cannot carry"))
     for k in ("speed", "settle_s", "reading_end_s", "hold_s", "short_s"):
         if k in tm:
             rows.append((f"  {k}", "-", str(tm[k]), "graphic_timing.fit"))

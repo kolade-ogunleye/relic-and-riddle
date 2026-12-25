@@ -900,6 +900,71 @@ def test_a_page_that_comes_slowly_is_given_up(page_on, monkeypatch):
     assert clock[0] < 60
 
 
+@pytest.fixture
+def slow_server(page_on, monkeypatch):
+    """A real server on this machine: slow_server(mode) answers the page's address in that way. The suite's guard on
+    connections (conftest) is opened for 127.0.0.1 alone, in this fixture alone; any other address stays refused."""
+    import _socket
+    import socket
+    import threading
+    import time
+    sockets, get = [], page_on.requests.get
+    guarded = socket.socket.connect
+
+    def connect(self, address):
+        here = isinstance(address, tuple) and address[0] == "127.0.0.1"
+        return (_socket.socket.connect if here else guarded)(self, address)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    page = b"<p>whole</p>"
+
+    def serve(listener, mode):
+        try:
+            client, _ = listener.accept()
+            sockets.append(client)
+            client.recv(4096)
+            head = b"HTTP/1.1 200 OK\r\n"
+            if mode in ("normal", "late"):
+                time.sleep(1.5 if mode == "late" else 0)
+                client.sendall(head + b"Content-Length: %d\r\n\r\n" % len(page) + page)
+                return
+            start, part = {"headers": (head + b"X-A: ", b"x"), "body": (head + b"Content-Length: 90000\r\n\r\n", b"x"),
+                           "chunked": (head + b"Transfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n")}[mode]
+            client.sendall(start)
+            for _ in range(100):
+                client.sendall(part)
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+    def start(mode):
+        listener = socket.create_server(("127.0.0.1", 0))
+        sockets.append(listener)
+        threading.Thread(target=serve, args=(listener, mode), daemon=True).start()
+        port = listener.getsockname()[1]
+        monkeypatch.setattr(page_on.requests, "get", lambda url, **kw: get(f"http://127.0.0.1:{port}/", **kw))
+    monkeypatch.setattr(page_on, "READ_SECONDS", 1)
+    yield start
+    for one in sockets:
+        one.close()
+
+
+@pytest.mark.parametrize("mode", ["headers", "body", "chunked", "late"])
+def test_no_server_holds_the_reading_past_its_time(slow_server, page_on, mode):
+    """Review 2, R1: with a Content-Length the body came as one part, and slow headers before any part; both took as
+    long as the server liked, and the late page was used."""
+    import time
+    slow_server(mode)
+    started = time.monotonic()
+    with pytest.raises(page_on.PageProblem, match="too slowly"):
+        page_on._fetch(BASE + "/st/x")
+    assert time.monotonic() - started < 3
+
+
+def test_a_page_that_comes_in_time_is_read(slow_server, page_on):
+    slow_server("normal")
+    assert page_on._fetch(BASE + "/st/x") == "<p>whole</p>"
+
+
 def test_a_tiktok_keeps_the_reading_its_envelope_was_made_with(stone, web, page_on, monkeypatch):
     """F5c (test C): the page was asked again, and gone since the envelope the TikTok was refused."""
     monkeypatch.setattr(config, "TIKTOK_POSTS", True, raising=False)

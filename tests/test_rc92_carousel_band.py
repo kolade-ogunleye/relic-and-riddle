@@ -84,7 +84,7 @@ def test_the_zone_window_for_any_shape():
     rng = random.Random(2)
     for _ in range(4000):
         W, H = rng.randint(400, 6000), rng.randint(400, 6000)
-        t = rng.choice((0.0, rng.random() * 0.5))
+        t = rng.choice((0.0, rng.random() * 0.9))
         top, foot = rng.choice((0, 151)), rng.choice((747, 943, 1067, 1247))
         k_top = top + 32 if top else 180
         form, (s, x, y), (x0, y0, x1, y1) = GEN.zone_window((W, H), t, (0, top, 1440, foot), k_top, PX)
@@ -92,7 +92,7 @@ def test_the_zone_window_for_any_shape():
             assert x <= 0.5 and x + s * W >= 1439.5 and y <= top + 0.5 and y + s * H >= foot - 0.5   # no gap
             assert top - y <= max(t, GEN.TOP_LOSS) * s * H + 0.5               # what is plain at its top, or a tenth
             assert s * W * (1 - GEN.SIDE_LOSS) <= 1441
-            assert s * H * (1 - GEN.ZONE_LOSS - t) * GEN.ZONE_FULL <= foot - top + 1
+            assert s * H * max(0.01, 1 - GEN.ZONE_LOSS - t) * GEN.ZONE_FULL <= foot - top + 1
         elif form == "upright":
             assert y0 == k_top and y1 == foot and s * W < GEN.ZONE_FULL * 1440
             assert y0 - y == pytest.approx(t * s * H, abs=1)                    # what is plain, and no more

@@ -2628,9 +2628,9 @@ class MultiFormatGenerator:
         if cut <= cls.ZONE_LOSS:
             top = min(cut, max(plain, min(cls.TOP_LOSS, cut - cls.FOOT_LOSS)))
             return "fill", (s, x0 + (cw - s * W) / 2, y0 - top * s * h), tuple(zone)
-        k = (y1 - k_top) / ((1 - cls.ZONE_LOSS - plain) * h)
+        k = (y1 - k_top) / (max(0.01, 1 - cls.ZONE_LOSS - plain) * h)
         if k * W >= cls.ZONE_FULL * cw:
-            return "fill", (s, x0, min(y0, k_top - plain * s * h)), tuple(zone)
+            return "fill", (s, x0, max(y1 - s * h, min(y0, k_top - plain * s * h))), tuple(zone)
         x = x0 + (cw - k * W) / 2
         return "upright", (k, x, k_top - plain * k * h), (round(x), k_top, round(x + k * W), y1)
 

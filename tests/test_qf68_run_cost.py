@@ -1195,7 +1195,7 @@ def test_carousel_draws_bind_run_id(db, tmp_path, monkeypatch):
     coord._spacing_holds = lambda post, run, slot: False
     coord._post_photos = lambda post, run, kind: "ok"
     monkeypatch.setattr(main.post_schedule, "carousel_reel", lambda d_, p: (None, now - timedelta(hours=50)))
-    monkeypatch.setattr(main.post_schedule, "first_carousel_slot", lambda reel_at, now=None: now)
+    monkeypatch.setattr(main.post_schedule, "first_carousel_slot", lambda reel_at, now=None, **k: now)
     monkeypatch.setattr(main.post_schedule, "carousel_time", lambda _d: now)
     monkeypatch.setattr(main.post_schedule, "carousel_expired", lambda _s, _r: False)
     monkeypatch.setattr(main.post_schedule, "fmt", lambda dt: "today")

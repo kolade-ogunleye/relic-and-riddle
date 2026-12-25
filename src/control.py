@@ -3118,9 +3118,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     """'next free Reel slot Wed 28 Oct 17:00 MDT · still to post: 3 carousels, from 3 episodes'. The slot is the
     first one with no Reel in it; what waits is counted apart, by kind: "next Reel slot ... 3 episode(s) booked"
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
-    from . import post_schedule
+    from . import cadence, post_schedule
     try:
-        taken = post_schedule.booked_reel_days(booked)
+        taken = cadence.taken(db, booked)
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
     except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)
@@ -5156,6 +5156,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "cslots":  # the coming week's slots, booked or free (review, 2026-10-25)
             from .posting_view import slots_screen
             text, buttons = slots_screen(db, int(args) if args.strip().isdigit() else 0)
+            return text, buttons + [[{"text": "🎬 Reels a day", "callback_data": "v2.reels:"}], [HOME]]
+        if command in ("v2.reels", "v2.reelset"):   # rc92: one Reel a day, or up to two
+            from . import cadence
+            if command == "v2.reelset":
+                cadence.set_allowed(db, args.strip())
+            text, buttons = cadence.screen(db)
             return text, buttons + [[HOME]]
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now

@@ -334,7 +334,7 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     "reason": spacing's words, "why": what keeps it from a slot (why_words), "lost": a slot it lost is named,
     "earliest": its planned slot or None (none before its deadline), "deadline", "state": its Reel's, "unconfirmed":
     spacing waits for an unconfirmed publication, "override": Post anyway was chosen}."""
-    from . import config
+    from . import cadence, config
     from .topic_policy import TOO_CLOSE, UNCONFIRMED, _day
     now = now or datetime.now(UTC)
     overrides, ahead = set(overrides), set(ahead)
@@ -364,10 +364,9 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     day = min(max(now - SLOT_GRACE, reels[p["id"]][1] + post_schedule.carousel_gap()) for p in waiting
               ).astimezone(post_schedule.tz()).date()
     last = max(deadlines.values()).astimezone(post_schedule.tz()).date()
-    while day <= last:
-        slot = post_schedule.carousel_time(day)
-        day += timedelta(days=1)
-        if not slot or slot + SLOT_GRACE <= now or taken == slot.date().isoformat():
+    slots = cadence.carousel_slots(db)
+    for slot in [s for n in range((last - day).days + 1) for s in slots(day + timedelta(days=n))]:
+        if slot + SLOT_GRACE <= now or post_schedule.carousel_taken(taken, slot):
             continue
         eligible = []
         feed_day = (slot.astimezone(post_schedule.tz()).date() in feed
@@ -2039,7 +2038,7 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         elif start <= day < start + timedelta(days=7):
             bookings.setdefault(day, []).append((due, p))
     outlook = carousel_outlook(db, now)
-    plan = {slot.date(): pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7, outlook=outlook).items()}
+    plan = {slot: pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7, outlook=outlook).items()}
     waiting = {p["id"]: p for p in db.list_scheduled_posts(("waiting",))}
     lines = ["🗓 <b>Slots</b> · " + ("the next 7 days" if week == 0 else f"week of {start.strftime('%a %d %b')}"),
              "<i>Your time, the audience's (US Eastern) in brackets.</i>"]
@@ -2047,7 +2046,8 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         lines.append(PAUSED_LINE)
     if unreadable:
         lines += ["", *unreadable]
-    free = 0
+    from . import cadence
+    two, carousel_slots, free = cadence.two(db), cadence.carousel_slots(db), 0
     for i in range(7):
         day = start + timedelta(days=i)
         reel_at = post_schedule.reel_time(day)
@@ -2055,22 +2055,24 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
         dated = bookings.get(day, [])
         kinds = {p["kind"] for _, p in dated}
         rows = []   # (time, line): the day's slots in time order
-        if "reel" not in kinds:
-            if reel_at < now:
-                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · <i>passed</i>"))
+        held = [when for when, p in dated if p["kind"] == "reel"]
+        for at in post_schedule.day_slots(day) if two else [] if held else [reel_at]:
+            if any(abs(at - when) < post_schedule.APART for when in held):
+                continue
+            if at < now:
+                rows.append((at, f"  🎬 Reel {_clock(at)} · <i>passed</i>"))
             elif "reel" in undated_kinds:
-                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · no readable booking"))
+                rows.append((at, f"  🎬 Reel {_clock(at)} · no readable booking"))
             else:
                 free += 1
-                rows.append((reel_at, f"  🎬 Reel {_clock(reel_at)} · <b>free</b>"))
+                rows.append((at, f"  🎬 Reel {_clock(at)} · <b>free</b>"))
         for when, booked in dated:
             kind = booked["kind"]
             state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
             label = html.escape(db.run_label(booked["run_id"]))
             rows.append((when, f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}"))
-        car = post_schedule.carousel_time(day)
-        if car:
-            taken = waiting.get(plan.get(day))
+        for car in carousel_slots(day):
+            taken = waiting.get(plan.get(car))
             if taken:
                 rows.append((car, f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}"
                                   + _reach(slot=car)))

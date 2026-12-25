@@ -390,7 +390,7 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     it books (topic_policy.next_safe_slot over the booked days, the slot main books; None unless Approve books one),
     "closes": when the review closes}, the times as ISO strings; plus "scheduling_hold" when Approve cannot post or
     book this sensitive topic yet (another sensitive publication too close or unconfirmed, QF-73)."""
-    from . import config, post_schedule
+    from . import cadence, config, post_schedule
     from .topic_policy import SensitiveSpacingError, next_safe_slot
     now = now or datetime.now(UTC)
     posting = posting if posting in POSTINGS else "now"
@@ -398,7 +398,7 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     note = ""
     if posting == "slot" and config.POST_SCHEDULING:
         booked = db.list_scheduled_posts(("pending",))
-        taken = post_schedule.booked_reel_days(booked)   # an unreadable Reel holds only itself (Q3): a note, not a hold
+        taken = cadence.taken(db, booked, topic_id)   # an unreadable Reel holds only itself (Q3): a note, not a hold
         note = post_schedule.unreadable_note(booked)
         try:
             slot = (next_safe_slot(db, topic_id, now, taken, run_id=run_id) if hasattr(db, "topic_problem")
@@ -412,7 +412,8 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     reason = ""
     if slot and topic_id and hasattr(db, "get_topic_by_id"):   # why a slot days out (its anniversary): the card says so
         from .anniversaries import slot_reason
-        reason = slot_reason(db.get_topic_by_id(topic_id), datetime.fromisoformat(slot))
+        reason = slot_reason(db.get_topic_by_id(topic_id), datetime.fromisoformat(slot)) or cadence.second_words(
+            db, topic_id, datetime.fromisoformat(slot))
     seconds = window_seconds if window_seconds is not None else config.APPROVAL_TIMEOUT_SECONDS
     return {"posting": "slot" if slot or (hold and posting == "slot") else ("now" if posting == "slot" else posting),
             "slot": slot, "closes": (now + timedelta(seconds=int(seconds))).isoformat(),

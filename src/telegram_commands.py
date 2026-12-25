@@ -117,6 +117,8 @@ def normalise_command(command, args):
         return "history", rest
     elif command == "posts" and first == "slots":
         return "cslots", rest
+    elif command == "posts" and first == "reels":   # /posts reels · /posts reels 1
+        return ("v2.reelset" if rest else "v2.reels"), rest
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "photos":

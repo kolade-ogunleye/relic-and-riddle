@@ -37,13 +37,32 @@ def reel_time(day: date) -> datetime:
     return datetime.combine(day, times[day.toordinal() % len(times)], tz())
 
 
-def next_reel_slot(now: datetime, taken_days: Iterable[date] = ()) -> datetime:
-    """The first day (from today) with no Reel booked whose slot is still ahead."""
-    taken = set(taken_days)
+# rc92 (src/cadence.py): with two Reels a day, a set of taken days holds this mark and the moments taken, no days.
+TWO_A_DAY = "two a day"
+APART = timedelta(hours=2)   # two Reels of one day are at least this far apart: closer REEL_POST_TIMES hold one a day
+
+
+def day_slots(day: date) -> list[datetime]:
+    """The Reel slots of a day that may hold two: the first and the last of REEL_POST_TIMES."""
+    first, last = (datetime.combine(day, t, tz()) for t in (min(_times()), max(_times())))
+    return [first, last] if last - first >= APART else [reel_time(day)]
+
+
+def free_slot(day: date, now: datetime, taken: Iterable[Any]) -> datetime | None:
+    """The Reel slot `day` still offers: its one slot (reel_time), or with two a day (TWO_A_DAY in `taken`) the
+    earlier one no Reel holds. None when it is taken or no longer ahead."""
+    taken = set(taken)
+    held = [t for t in taken if isinstance(t, datetime)]
+    return next((slot for slot in (day_slots(day) if TWO_A_DAY in taken else [reel_time(day)])
+                 if day not in taken and slot >= now + LEAD and all(abs(slot - t) >= APART for t in held)), None)
+
+
+def next_reel_slot(now: datetime, taken_days: Iterable[Any] = ()) -> datetime:
+    """The first free Reel slot (free_slot) from today on."""
     day = now.astimezone(tz()).date()
     while True:
-        slot = reel_time(day)
-        if day not in taken and slot >= now + LEAD:
+        slot = free_slot(day, now, taken_days)
+        if slot:
             return slot
         day += timedelta(days=1)
 
@@ -68,6 +87,27 @@ def carousel_time(day: date) -> Optional[datetime]:
     return datetime.combine(day, times[(day.toordinal() + 1) % len(times)], tz())
 
 
+def carousel_pair(day: date) -> list[datetime]:
+    """The two carousel slots of a carousel day whose two Reel times hold a Reel each: half the time between the Reels
+    before each of them (12:00 and 19:00: 08:30 and 15:30), so a carousel is never beside a Reel."""
+    if WEEKDAYS[day.weekday()] not in config.CAROUSEL_DAYS:
+        return []
+    slots = day_slots(day)
+    half = (slots[-1] - slots[0]) / 2
+    return [s for s in (slot - half for slot in slots) if s.date() == day] if half else [carousel_time(day)]
+
+
+def carousel_mark(slot: datetime) -> str:
+    """What the setting carousel_posted_on holds once a carousel took `slot`: its day, or, of two, its time too."""
+    return slot.date().isoformat() if slot == carousel_time(slot.date()) else slot.strftime("%Y-%m-%d %H:%M")
+
+
+def carousel_taken(mark: str | None, slot: datetime) -> bool:
+    """Whether `mark` (carousel_mark) says that this slot, or a later one of its day, was taken."""
+    day = slot.date().isoformat()
+    return mark == day or bool(mark and mark.startswith(day + " ") and mark >= carousel_mark(slot))
+
+
 def carousel_platforms(day: date | str) -> tuple[str, ...]:
     """The platforms a carousel posted on `day` goes to: the one answer for the slot loop (read at the slot), every
     screen, receipt and notice before it, and the Facebook text posts and photo cards, which keep off the days a
@@ -75,9 +115,13 @@ def carousel_platforms(day: date | str) -> tuple[str, ...]:
     () on a day that is not in CAROUSEL_DAYS; Instagram alone on a carousel day that is not in
     FACEBOOK_CAROUSEL_DAYS; both on the others, and on every carousel day while that setting is unset. Read from
     the settings each time: a booking keeps no platform of its own, so a change of the setting (a restart) applies
-    to every carousel still waiting, and nothing is booked again or moved."""
+    to every carousel still waiting, and nothing is booked again or moved. A day's second carousel (carousel_pair)
+    goes to Instagram alone: Facebook takes one non-Reel feed post a day."""
     if isinstance(day, datetime):
-        day = day.astimezone(tz()).date()
+        at = day.astimezone(tz())
+        day = at.date()
+        if at in carousel_pair(day)[1:]:
+            return tuple(p for p in CAROUSEL_PLATFORMS if p != "facebook")
     name = day if isinstance(day, str) else WEEKDAYS[day.weekday()]
     if name not in config.CAROUSEL_DAYS:
         return ()
@@ -247,16 +291,18 @@ def carousel_expired(slot: datetime, reel_at: datetime) -> bool:
     return slot > carousel_deadline(reel_at)
 
 
-def first_carousel_slot(reel_at: datetime, now: Optional[datetime] = None) -> Optional[datetime]:
+def first_carousel_slot(reel_at: datetime, now: Optional[datetime] = None,
+                        slots: Any = lambda day: [carousel_time(day)]) -> Optional[datetime]:
     """The first carousel slot not before now that a carousel whose Reel is out at reel_at may take, or None when
-    its deadline has passed (only when booked late: a carousel booked again days after the Reel)."""
+    its deadline has passed (only when booked late: a carousel booked again days after the Reel). `slots`: a day's
+    carousel slots (cadence.carousel_slots)."""
     now = now or datetime.now(timezone.utc)
     start = max(now, reel_at + carousel_gap())
     day, last = start.astimezone(tz()).date(), carousel_deadline(reel_at).astimezone(tz()).date()
     while day <= last:
-        slot = carousel_time(day)
-        if slot and slot >= now and carousel_may_take(slot, reel_at):
-            return slot
+        for slot in slots(day):
+            if slot and slot >= now and carousel_may_take(slot, reel_at):
+                return slot
         day += timedelta(days=1)
     return None
 

@@ -277,11 +277,46 @@ def located_crop(photo: Path, out_dir: Path, used: Sequence[Box], aspect: float,
         return None
     if not confirm(out, subject):
         log.info("Located crop of %s does not show %r on a second look; not used.", Path(photo).name, subject)
-        out.unlink(missing_ok=True)
-        from .lineage import sidecar
-        sidecar(out).unlink(missing_ok=True)
+        discard_crop(out)
         return None
     return out, box
+
+
+# The looks at crops chosen by detail alone (rc92, src/scene_planner._cascade_fill): new calls a run may make, over all
+# its repair rounds and re-plans (a cached look is free). One light picture-line call each (~1,560 tokens in, ~110 out).
+CROP_LOOKS_PER_RUN = 6
+CROP_LOOKS_FILE = "looks.json"   # under the run's DETAIL_DIR
+
+
+def _crop_looks(run_dir: Path) -> int:
+    try:
+        n = json.loads((Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE).read_text(encoding="utf-8")).get("looks")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return n if isinstance(n, int) and n >= 0 else 0
+
+
+def crop_looks_left(run_dir: Path) -> bool:
+    """Whether the run may still make a new look at a detail crop (CROP_LOOKS_PER_RUN)."""
+    return _crop_looks(run_dir) < CROP_LOOKS_PER_RUN
+
+
+def count_crop_look(run_dir: Path) -> None:
+    """Counts one new look at a detail crop against the run's cap. A count that cannot be written is logged; the
+    cap then holds within this plan only (DETAIL_LOOKS a beat)."""
+    from .atomic_files import write_json
+    try:
+        (Path(run_dir) / DETAIL_DIR).mkdir(parents=True, exist_ok=True)
+        write_json(Path(run_dir) / DETAIL_DIR / CROP_LOOKS_FILE, {"looks": _crop_looks(run_dir) + 1})
+    except (OSError, ValueError, TypeError) as e:
+        log.warning("Detail-crop look not counted (%s).", e)
+
+
+def discard_crop(crop: Path) -> None:
+    """Removes a crop a look rejected, and its lineage record."""
+    from .lineage import sidecar
+    Path(crop).unlink(missing_ok=True)
+    sidecar(Path(crop)).unlink(missing_ok=True)
 
 
 def is_detail_crop(p: Path) -> bool:
@@ -313,20 +348,25 @@ def _norm(text: str) -> str:
     return " ".join("".join(c.lower() if c.isalnum() else " " for c in str(text or "")).split())
 
 
-def beat_verdicts(run_dir: Path | None, beats: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+def beat_verdicts(run_dir: Path | None, beats: list[dict[str, Any]], subject: str = "") -> list[dict[str, Any] | None]:
     """Each beat's verdict from the check before the voice (prevoice_lines.RECORD_FILE): the verdict of the sentence
     that carries the beat's words (the sentence the beat starts in), with its planned visual class and whether it
-    is a protected line ("protected", prevoice_lines.protect); None when unknown."""
+    is a protected line ("protected", prevoice_lines.protect); None when unknown. An abstract verdict whose sentence
+    names a made mark on a part of the topic its photos show is planned as a named subject (rc92,
+    prevoice_lines.planned_visual, judged against the record's own photo descriptions and the topic's `subject`,
+    so a line whose own photo was refused (its licence) and left the descriptions is still found)."""
     if run_dir is None:
         return [None] * len(beats)
     try:
-        from .prevoice_lines import RECORD_FILE
+        from .prevoice_lines import RECORD_FILE, planned_visual
         record = json.loads((Path(run_dir) / RECORD_FILE).read_text(encoding="utf-8"))
         verdicts = [v for v in record.get("verdicts") or [] if isinstance(v, dict)]
+        photos = [p for p in record.get("photos") or [] if isinstance(p, dict)]
     except (OSError, ValueError, AttributeError):
         return [None] * len(beats)
     # A placement is only ever made by placed_verdicts (word position); one in the record itself is dropped.
-    verdicts = [{k: x for k, x in v.items() if k != PLACEMENT_KEY} if PLACEMENT_KEY in v else v for v in verdicts]
+    verdicts = [planned_visual({k: x for k, x in v.items() if k != PLACEMENT_KEY} if PLACEMENT_KEY in v else v, photos,
+                               subject) for v in verdicts]
     sentences = [(_norm(v.get("sentence")), v) for v in verdicts]
     out: list[dict[str, Any] | None] = []
     for b in beats:
@@ -513,6 +553,58 @@ def coverage(beats: list[dict[str, Any]], scenes: list[Path], fit: dict[str, Any
                 row["stand_in_names"] = list(said)
         out.append(row)
     return out
+
+
+# ------------------------------------------------------------------ repair rounds (rc92)
+# Colossi of Memnon (2026-12-25): beat 7's line no photo showed took a new detail crop in each of three rounds; the
+# second passed the video check and was replaced in the third (only pictures among the candidates were pinned), and the
+# third failed. A round's record lets the next keep what passed and leave a rung that failed twice.
+def line_key(text: Any) -> str:
+    """A narration line as the rounds compare it: its words, whitespace folded."""
+    return " ".join(str(text or "").split())
+
+
+def repair_round(lines: Sequence[Any], pictures: Sequence[Path], flagged: Any,
+                 tiers: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """One rendered round, per beat of its video: {"beat", "line", "picture" (path), "tier", "flagged"}. `flagged`:
+    the beat numbers (1-based) the video check or the audit found at fault; `tiers`: {picture name: tier} the fit check
+    recorded (its "tiers" rows), a picture it did not record being EXACT."""
+    bad = {int(b) for b in flagged or [] if isinstance(b, int) or str(b).isdigit()}
+    return [{"beat": i, "line": line_key(line), "picture": str(p), "tier": (tiers or {}).get(Path(p).name, EXACT),
+             "flagged": i in bad} for i, (line, p) in enumerate(zip(lines, pictures, strict=False), 1)]
+
+
+def kept_fallbacks(rounds: Sequence[list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """{line: {"picture", "tier"}} for the next round: each lower-tier still of the last round the checks did not
+    flag, kept on its tier for the beat that says that very line (a reworded line is not kept)."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in (rounds[-1] if rounds else []):
+        if not r["flagged"] and r["tier"] in LOWER_TIERS and r["line"] and Path(r["picture"]).is_file():
+            out[r["line"]] = {"picture": Path(r["picture"]), "tier": r["tier"]}
+    return out
+
+
+def demotions(rounds: Sequence[list[dict[str, Any]]]) -> dict[str, set[str]]:
+    """{line: tiers} a line may no longer be filled from: a lower tier its beat was flagged on in two rounds running
+    (any picture), so the next fill moves down the cascade instead of drawing again on the same rung."""
+    out: dict[str, set[str]] = {}
+    for before, now in zip(rounds, rounds[1:], strict=False):
+        failed = {(r["line"], r["tier"]) for r in before if r["flagged"] and r["tier"] in LOWER_TIERS}
+        for r in now:
+            if r["flagged"] and (r["line"], r["tier"]) in failed:
+                out.setdefault(r["line"], set()).add(r["tier"])
+    return out
+
+
+def flagged_unchanged(rounds: Sequence[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The beats of the last round flagged with the very picture under the very line the round before passed: the
+    check judged an unchanged beat differently. Recorded for the operator and the measurement; the finding stands
+    (rc92 E: the conservative rule, no gate is weakened)."""
+    if len(rounds) < 2:
+        return []
+    passed = {(r["line"], r["picture"]) for r in rounds[-2] if not r["flagged"]}
+    return [{"beat": r["beat"], "picture": Path(r["picture"]).name, "line": r["line"]}
+            for r in rounds[-1] if r["flagged"] and (r["line"], r["picture"]) in passed]
 
 
 def summary(rows: list[dict[str, Any]]) -> dict[str, int]:

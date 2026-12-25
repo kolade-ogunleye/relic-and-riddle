@@ -153,7 +153,8 @@ def _beats(*lines):
 
 
 def test_a_detail_crop_of_a_strong_approved_photo_fills_the_beat_before_a_held_shot(tmp_path, monkeypatch):
-    _judge(monkeypatch)
+    # the crop's own look (rc92) passes it: a detail of the topic's photo shows the line
+    _judge(monkeypatch, wrong=lambda name, line: "modern" in line.lower() and not name.endswith(".png"))
     topic = tmp_path / "topic"
     hook = _photo(topic, "01_commons.jpg", (3000, 2400), noise=True)
     _approved(topic, "01_commons.jpg")

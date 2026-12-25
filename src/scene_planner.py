@@ -751,7 +751,9 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                  cancel=None, max_calls: Optional[int] = None, swaps: Optional[int] = None,
                  reserve: Optional[List[Path]] = None,
                  topic: Optional[Dict[str, Any]] = None,
-                 work_dir: Optional[Path] = None) -> Tuple[List[Path], Dict[str, Any]]:
+                 work_dir: Path | None = None,
+                 kept: dict[str, dict[str, Any]] | None = None,
+                 demoted: dict[str, set] | None = None) -> tuple[list[Path], dict[str, Any]]:
     """Each photo beat's picture judged against its own line before the render (render audit 2026-10-28), with a
     bounded repair. Returns (scenes, report).
 
@@ -786,7 +788,13 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
 
     Verdicts are cached by photo hash and line (src/beat_images.py): a resumed or re-rendered run makes no new
     call. New calls are serial (the free tier's rule) and stop at `max_calls`; a check that cannot run stops the
-    rest (the light model is down: each further try would wait out its retry) and the plan is kept."""
+    rest (the light model is down: each further try would wait out its retry) and the plan is kept.
+
+    Repair rounds (rc92, src/picture_coverage.repair_round): `kept` {line: {"picture", "tier"}} are the lower-tier
+    beats the last video check passed; a beat saying that very line keeps that picture on that tier, with no look
+    (report["kept_fallback"]). `demoted` {line: tiers} are the rungs a line was flagged on in two rounds running: its
+    beat is not filled from them again and goes on down the cascade. A detail crop enters the plan only once a look
+    says it shows its line (_cascade_fill)."""
     from . import beat_images
     out = [Path(p) for p in scenes]
     report: Dict[str, Any] = {"judged": 0, "cached": 0, "swapped": [], "graphic": [], "held": [], "related": [],
@@ -809,9 +817,13 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     # The illustration tier and the per-line plan (2026-11-02): each beat's planned visual class and protected flag
     # from the check before the voice, the run's fact sheet and its per-run call budget.
     ictx = _illustration_context(beats, topic, work_dir, durations, pool)
-    from .picture_coverage import ABSTRACT, NAMED_SUBJECT, STAND_IN
+    from .picture_coverage import ABSTRACT, GRAPHIC, LOWER_TIERS, NAMED_SUBJECT, SAME_KIND, STAND_IN, line_key
     visual_of = [((v or {}).get("visual") or (b.get("visual") if isinstance(b, dict) else None))
                  for v, b in zip(ictx["verdicts"], beats)]
+    # what a named subject's crop is located on: the made mark the plan found in its line (rc92), else its names
+    mark_of = [str((v or {}).get("visual_subject") or "") for v in ictx["verdicts"]]
+    kept = {line_key(t): r for t, r in (kept or {}).items() if isinstance(r, dict) and r.get("tier") in LOWER_TIERS}
+    demoted = {line_key(t): set(r) for t, r in (demoted or {}).items()}
 
     def tiered(k: int, tier: str, to: Path, cascade: bool = True) -> None:
         report["tiers"] = [r for r in report["tiers"] if r.get("beat") != k + 1] + [
@@ -873,9 +885,27 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
     try:
         for k in range(1, min(len(out), len(beats))):
             line = (beats[k].get("text") or "").strip()
+            keep = kept.get(line_key(line)) if line else None
+            if keep is not None and still(Path(keep["picture"])):
+                # rc92 (Colossi of Memnon r2 -> r3): the last video check passed this lower-tier picture under this
+                # very line; it stays as it is, on its tier, never drawn again (a new crop failed where it had passed).
+                out[k] = Path(keep["picture"])
+                tiered(k, str(keep["tier"]), out[k])
+                box = _crop_box(out[k])
+                if box is not None:
+                    crop_regions.setdefault(picture_id(out[k]), []).append(box)
+                report.setdefault("kept_fallback", []).append({"beat": k + 1, "picture": out[k].name,
+                                                               "tier": keep["tier"]})
+                report["unshown"].append({"beat": k + 1, "line": line, "picture": out[k].name,
+                                          "reason": "passed by the last video check", "fallback": keep["tier"],
+                                          "filled_by": out[k].name})
+                log.info("Beat %d: %s kept on the %s tier (the last video check passed it).", k + 1, out[k].name,
+                         keep["tier"])
+                continue
             pick = out[k]
             if not line or not still(pick):
                 continue
+            skip = demoted.get(line_key(line), set())
             first = verdict(pick, line)
             if first is None:
                 if report["stopped"]:
@@ -963,7 +993,8 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                          and picture_id(Path(p)) not in in_use]
             # A same-kind photo under a named subject would need an on-screen "COMPARABLE EXAMPLE" label, which the
             # composer does not draw: not used for a named subject (2026-11-02, illustration panel).
-            related = related_shot(line, spare_all, cache) if visual_of[k] != NAMED_SUBJECT else None
+            related = (related_shot(line, spare_all, cache)
+                       if visual_of[k] != NAMED_SUBJECT and SAME_KIND not in skip else None)
             if related is not None:
                 out[k], entry["fallback"], entry["related"] = related, "related", related.name
                 report["related"].append({"beat": k + 1, "from": pick.name, "to": related.name})
@@ -983,12 +1014,13 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                 # one located on the named feature and confirmed (operator refinement): never one chosen by detail.
                 filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
                                        only=("located_crop", "archive_film") if named else None,
-                                       subject=" ".join(_subject_terms(line, topic)))
+                                       subject=mark_of[k] or " ".join(_subject_terms(line, topic)),
+                                       look=guarded(k), skip=skip)
                 if filled is None and named:
                     if _illustrate(k, line, out, durations, report, ictx, pick, entry, visual_of, tiered):
                         continue
                     filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
-                                           only=("map",))
+                                           only=("map",), skip=skip)
                 if filled is not None:
                     tier, asset = filled
                     out[k], entry["fallback"] = asset, tier
@@ -1001,7 +1033,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                     continue
             # A named subject goes map, then held shot (follow-up review, 2026-11-02): a graphic not matched to that
             # very thing is never put between them.
-            if (holds or cascade_on) and not named:
+            if (holds or cascade_on) and not named and GRAPHIC not in skip:
                 filler = None
                 # Never once the checks stopped (their budget, or the model down): what the graphic says would go
                 # unjudged against the line; the shot is held, as before.
@@ -1730,7 +1762,8 @@ def _illustration_context(beats: list[dict[str, Any]], topic: dict[str, Any] | N
     voice (visual class, protected), the script record and fact sheet (the spec's source), the per-run budget (run
     folder only: never a shared topic folder), the cap on illustrated beats and the frame's shape."""
     from .picture_coverage import beat_verdicts, placed_verdicts
-    verdicts = beat_verdicts(work_dir, beats)
+    # the topic's title too names its parts (rc92): a photo refused for its licence leaves the descriptions
+    verdicts = beat_verdicts(work_dir, beats, subject=str((topic or {}).get("title") or ""))
     # The reconstruction exception's verdict: the beat's OWN sentence, placed by word position (never by text).
     ctx: dict[str, Any] = {"verdicts": verdicts, "placed": placed_verdicts(work_dir, beats), "enabled": False}
     if not getattr(config, "GENERATIVE_GAP_FILLING", True) or work_dir is None:
@@ -1959,6 +1992,21 @@ def _reference_photos(pool: list[Path]) -> list[dict[str, Any]]:
 
 
 DETAIL_TRIES = 4   # strong photos tried for a detail crop per beat (each is a local crop, no call)
+DETAIL_LOOKS = 3   # looks at detail crops per beat (rc92): one light picture-line call each, within the run's budget
+#                    and picture_coverage.CROP_LOOKS_PER_RUN
+
+
+def _crop_box(p: Path) -> tuple | None:
+    """The region a detail crop was cut from (its lineage record's box), None for any other picture."""
+    from . import picture_coverage as pc
+    from .lineage import sidecar
+    if not pc.is_detail_crop(Path(p)):
+        return None
+    try:
+        box = json.loads(sidecar(Path(p)).read_text(encoding="utf-8")).get("settings", {}).get("box")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return tuple(float(x) for x in box) if isinstance(box, list) and len(box) == 4 else None
 
 
 def _approved_strong(p: Path) -> bool:
@@ -2017,17 +2065,27 @@ def _crop_hold_ok(out: list[Path], durations: list[float], k: int, photo: Path) 
 
 def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
                   crop_regions: dict[str, list], work_dir: Path | None, stopped: str,
-                  only: tuple[str, ...] | None = None, subject: str = "") -> tuple[str, Path] | None:
+                  only: tuple[str, ...] | None = None, subject: str = "", look=None,
+                  skip: set | None = None) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
     names what the line names (within FOOTAGE_MAX_SHARE), the locator map when the line names its place (within the
     graphics caps). `only`: just these tiers; "located_crop" (a named subject's): a crop around the named feature
     `subject`, located and confirmed by two vision checks (picture_coverage.located_crop), never once the checks
-    stopped. (tier, asset) or None; no model call but the located crop's."""
+    stopped. `skip`: tiers this line may not be filled from (picture_coverage.repair_round's demotions).
+
+    A detail crop chosen by detail alone enters the plan only once `look(crop, line)` (fit_to_lines' own picture-line
+    look: its cache, its call budget, its stop) says it shows the line (rc92, Colossi of Memnon: a scan's colour
+    chart, then empty ground, were planned unseen). A crop the look rejects is removed and the next photo tried, at
+    most DETAIL_LOOKS looks a beat; no look (none given, the checks stopped, the budget spent) means no crop.
+    (tier, asset) or None; no model call but the crops' looks."""
     from . import picture_coverage as pc
     in_use = {picture_id(p) for p in out}
     tiers = set(only) if only is not None else {pc.DETAIL_CROP, pc.ARCHIVE_FILM, pc.MAP}
+    if pc.DETAIL_CROP in (skip or ()):
+        tiers -= {pc.DETAIL_CROP, "located_crop"}
+    tiers -= set(skip or ())
     if work_dir is not None and "located_crop" in tiers and subject and not stopped:
         strong = [Path(p) for p in pool if not is_video(Path(p)) and Path(p).is_file()
                   and not pc.is_detail_crop(Path(p)) and _approved_strong(Path(p))
@@ -2041,19 +2099,33 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
             if got is not None:
                 crop_regions.setdefault(pid, []).append(got[1])
                 return pc.DETAIL_CROP, got[0]
-    if work_dir is not None and pc.DETAIL_CROP in tiers:
+    if work_dir is not None and pc.DETAIL_CROP in tiers and look is not None and not stopped:
         strong = [Path(p) for p in pool if not is_video(Path(p)) and Path(p).is_file()
                   and not pc.is_detail_crop(Path(p)) and _approved_strong(Path(p))
                   and _crop_allowed(crop_regions, Path(p)) and _crop_hold_ok(out, durations, k, Path(p))]
         strong.sort(key=lambda p: (picture_id(p) in in_use, len(crop_regions.get(picture_id(p), []))))
         aspect = config.VIDEO_WIDTH / config.VIDEO_HEIGHT
+        looks = 0
         for src in strong[:DETAIL_TRIES]:
+            if looks >= DETAIL_LOOKS or not pc.crop_looks_left(Path(work_dir)):
+                break
             pid = picture_id(src)
             got = pc.detail_crop(src, Path(work_dir), crop_regions.get(pid, []), aspect,
                                  min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)))
-            if got is not None:
+            if got is None:
+                continue
+            looks += 1
+            seen = look(got[0], line)
+            if seen and not seen.get("cached"):
+                pc.count_crop_look(Path(work_dir))
+            if seen and seen.get("fits"):
                 crop_regions.setdefault(pid, []).append(got[1])
                 return pc.DETAIL_CROP, got[0]
+            pc.discard_crop(got[0])
+            log.info("Beat %d: detail crop of %s %s; not used.", k + 1, src.name,
+                     f"does not show its line ({seen.get('reason')})" if seen else "could not be looked at")
+            if seen is None:   # the checks stopped or the budget is spent: no crop goes in unseen
+                break
     words = subject_words(line) if pc.ARCHIVE_FILM in tiers else set()
     if words:
         for clip in pool:

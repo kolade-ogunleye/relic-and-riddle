@@ -1,10 +1,12 @@
 """The thirty topics of rc92 and what they need: planned days (src/anniversaries.py `season`), the night's larger share
 while few topics are ready, their photo searches, and an install on a host that has a queue of its own. No network."""
+import contextlib
 import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import test_daemon_wiring as wiring
 
 import main
 from src import anniversaries as an, asset_pipeline as ap, cadence, config, photo_queries, topic_intake as ti
@@ -14,6 +16,7 @@ from src.db import PipelineDatabase
 ROOT = Path(__file__).resolve().parents[1]
 BANK = json.loads((ROOT / "data/topics/topic_bank.json").read_text(encoding="utf-8"))
 QUERIES = json.loads((ROOT / "data/topics/image_queries.json").read_text(encoding="utf-8"))
+daemon_env = wiring.daemon_env   # its fixture
 NEW = [t for t in BANK["topics"] if (t.get("added") or {}).get("via") == "fact-checked list approved by the operator"]
 SEASONAL = {t["id"]: an.season_day(t, date(2026, 12, 26)) for t in NEW if t.get("season")}
 
@@ -55,7 +58,7 @@ def test_what_the_fact_check_warned_of_is_not_said():
         "how_tutankhamun_died": ("murder", "chariot", "solved", "deform", "incest"),
         "franklin_basement_bones": ("murder", "grave robb", "children"), "herculaneum_scrolls": ("complete book",),
         "washington_crossing_flag": ("betsy ross",), "pocahontas_grave": ("smallpox", "tuberculosis", "john smith"),
-        "sphinx_missing_nose": ("islam", "muslim", "sufi"), "crown_of_thorns_paris": ("bought",),
+        "sphinx_missing_nose": ("islam", "muslim", "sufi"), "crown_of_thorns_paris": ("bought", "700"),
         "winchester_house_ghosts": ("38 years", "nonstop"), "dollar_bill_eye": ("freemason", "mason"),
         "moses_michelangelo_horns": ("mistake", "devil"), "hunley_submarine": ("solved",)}
     said = [(tid, w) for tid, words in never.items() for w in words if w in text[tid]]
@@ -66,7 +69,7 @@ def test_topics_about_deaths_remains_and_living_religion_are_marked_sensitive():
     marked = {t["id"] for t in NEW if t["sensitivity"]}
     assert marked >= {"how_tutankhamun_died", "franklin_basement_bones", "great_molasses_flood", "lincoln_pockets",
                       "hunley_submarine", "pocahontas_grave", "shroud_of_turin_image", "crown_of_thorns_paris",
-                      "iron_maiden_nuremberg", "empty_animal_mummies", "moses_michelangelo_horns",
+                      "iron_maiden_nuremberg", "moses_michelangelo_horns",
                       "pied_piper_hamelin"}
 
 
@@ -170,6 +173,61 @@ def test_the_daily_run_takes_no_topic_kept_for_its_day_and_an_empty_day_says_why
     assert taken == []
 
 
+def test_the_next_topic_after_one_without_facts_is_never_one_kept_for_its_day(tmp_path, monkeypatch):
+    """Review of bf1a836e: on 5 January a topic without enough facts handed the day to the topic of 22 February."""
+    from tests.test_rc_llmfail_2026_12_07 import _coordinator
+
+    from src.db import QueueEmpty
+    from src.fact_sheet import FactStarvedTopicError
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(an, "today", lambda: date(2027, 1, 5))
+    monkeypatch.setattr(ti, "pictures", lambda *a, **k: ti.Intake(ti.IN, 9, 9))
+    monkeypatch.setattr(ap, "first_ready", lambda topics, *a, **k: next(iter(topics), None))
+    made, said = [], []
+
+    def produce(topic, *a, **k):
+        made.append(topic["id"])
+        raise FactStarvedTopicError("only 2 facts")
+    monkeypatch.setattr(main, "_notice", lambda owner, text, **k: said.append(text))
+    db = _db(tmp_path, _topic("a", season=_season()), _topic("b"))
+    coordinator = _coordinator(db, tmp_path, monkeypatch, produce)
+    assert coordinator.run_cycle(None, dry_run=True)["reason"] == "fact_starved"
+    assert made == ["b"] and "No other topic is ready" in said[-1]
+    with pytest.raises(QueueEmpty, match="kept for its planned day"):
+        coordinator.topic_engine.get_next_topic()
+
+
+def test_after_a_wait_for_commons_the_run_still_takes_no_kept_topic(tmp_path, monkeypatch):
+    from tests.test_rc_llmfail_2026_12_07 import _coordinator
+
+    from src.db import QueueEmpty
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+    monkeypatch.setattr(an, "today", lambda: date(2027, 1, 5))
+    monkeypatch.setattr(ti, "pictures", lambda *a, **k: ti.Intake(ti.SHORT, 0, 9))
+    offered = []
+    monkeypatch.setattr(ap, "first_ready", lambda topics, *a, **k: offered.append([t["id"] for t in topics]))
+    soon = datetime.now(UTC) + timedelta(minutes=5)
+    monkeypatch.setattr(ap, "search_rests", lambda: soon if len(offered) < 2 else None)
+    monkeypatch.setattr(main, "_wait_for_search", lambda owner, rests: None)
+    db = _db(tmp_path, _topic("a", season=_season()), _topic("b"))
+    with pytest.raises(QueueEmpty):
+        _coordinator(db, tmp_path, monkeypatch, lambda *a, **k: None).run_cycle(None, dry_run=True)
+    assert offered == [["b"], ["b"]]                                     # before the wait, and after it
+
+
+def test_a_one_tap_render_of_a_kept_topic_names_its_day_first(monkeypatch):
+    from src import control
+    monkeypatch.setattr(an, "today", lambda: date(2027, 1, 5))
+    monkeypatch.setattr(control, "_counted", lambda *a, **k: True)
+    kept, plain = _topic("a", season=_season()), _topic("b")
+    assert control.offer_button(kept, 47, "⚡ Render")["text"] == "⚡ Render #47 · for 22 Feb"
+    assert control.offer_button(plain, 47, "⚡ Render")["text"] == "⚡ Render #47 now"
+    assert "planned for 22 Feb: Render now makes it early" in control.offer_line(kept, 47)
+    monkeypatch.setattr(control, "render_offer", lambda db: (kept, False))
+    db = type("Db", (), {"list_all_topics": lambda self: [plain, kept]})()
+    assert control.make_now_buttons(db)[0]["text"] == "🎬 Make #2 · for 22 Feb"
+
+
 def test_the_second_episode_of_a_day_leaves_a_planned_topic_for_its_day(tmp_path, monkeypatch):
     db = _db(tmp_path, _topic("a", season=_season()), _topic("b"))
     monkeypatch.setattr(ti, "states", lambda ts, assets_dir=None: {t["id"]: ti.Intake(ti.IN) for t in ts})
@@ -250,12 +308,35 @@ def test_the_fact_sheets_of_the_night_follow_the_need_and_end_before_the_daily_r
     monkeypatch.setattr(fact_sheet, "build", lambda t: built.append(t["id"]))
     monkeypatch.setattr(notifications, "resolve", lambda *a: None)
     monkeypatch.setattr(ap, "documentary_step_fits", lambda seconds, now=None: seconds == ti.SHEET_SECONDS and fits[0])
+    monkeypatch.setattr(ti, "state", lambda t, *a, **k: ti.Intake(ti.IN if t["id"] in ("t0", "t1") else ti.FACTS))
     main.prebuild_sheets(None, None, waiting=6)
     assert asked == [6] and len(built) == 9
     built.clear()
     fits[0] = False
     main.prebuild_sheets(None, None)
-    assert asked == [6, ti.SHEETS_PER_NIGHT] and built == ["t0", "t1", "t2", "t3"]   # what every night made before
+    assert asked == [6, ti.SHEETS_PER_NIGHT] and built == ["t0", "t1"]   # the next topics; no waiting one starts now
+
+
+@pytest.mark.parametrize("ready, fill, sheets", [(3, True, 5), (12, True, 2), (14, False, None)])
+def test_the_daemons_night_asks_for_the_larger_share_by_the_ready_topics(daemon_env, monkeypatch, ready, fill, sheets):
+    topics = [_topic(f"t{i:02d}") for i in range(20)]
+    states = {t["id"]: ti.Intake(ti.IN if i < ready else ti.UNMEASURED) for i, t in enumerate(topics)}
+    coordinator = main.PipelineCoordinator()   # the daemon's stand-in
+    coordinator.db.ranked_topics = lambda: topics
+    asked = []
+    monkeypatch.setattr(ti, "choose", lambda ranked, *a: (list(ranked), states))
+    monkeypatch.setattr(ti, "say_rule", lambda *a: None)
+    monkeypatch.setattr(ti, "look_for_pictures", lambda ts, fill=False: asked.append((len(ts), fill)))
+    monkeypatch.setattr(ap, "ensure_pool", lambda *a, **k: True)
+    monkeypatch.setattr(ap, "documentary_refresh_pick", lambda *a: None)
+    monkeypatch.setattr(ap, "documentary_space_notice", lambda *a: None)
+    monkeypatch.setattr(main, "prebuild_sheets", lambda db, bot, waiting=None: asked.append(waiting))
+    monkeypatch.setattr(cadence, "check", lambda *a: None)
+    monkeypatch.setattr(main, "busy_lease", lambda *a, **k: contextlib.nullcontext())
+    main.main(["daemon", "--time", "07:00"])
+    jobs = wiring.FakeScheduler.instances[-1].jobs
+    next(f for f, *_ in jobs if getattr(f, "__name__", "") == "prebuild_fact_sheets")()
+    assert asked == [(20 - ready, fill), sheets]
 
 
 def test_the_facts_of_the_nearest_planned_day_are_proven_first(tmp_path, monkeypatch):

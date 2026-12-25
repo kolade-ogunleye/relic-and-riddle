@@ -1916,7 +1916,7 @@
       "id": "great_wall_moon_myth",
       "title": "The Great Wall and the View from Space",
       "sub_theme": "Myth Put to the Test",
-      "hook": "Why did people believe the Great Wall was visible from the Moon?",
+      "hook": "Is the Great Wall of China really visible from the Moon?",
       "location": {
         "name": "Great Wall of China",
         "city": "",
@@ -1975,9 +1975,11 @@
         "country": "Egypt"
       },
       "key_facts": [
-        "Tutankhamun died in the ninth year of his reign, around 1324 BC, at about 19.",
-        "A 2010 study of royal DNA suggested that malaria and a bone disorder contributed to his death.",
-        "Other researchers have proposed sickle cell disease, or a leg fracture combined with malaria.",
+        "The cause of Tutankhamun's death is still unknown.",
+        "He died in the ninth year of his reign, around 1324 BC, at about 19.",
+        "A 2010 study found signs of malaria and of a bone disease, and took the two together as the most likely cause.",
+        "The same study added that a sudden leg fracture could have made the malaria deadly.",
+        "A later paper points to sickle cell disease, and to a leg injury that ruptured his spleen.",
         "Howard Carter found his intact tomb in the Valley of the Kings in 1922."
       ],
       "meta_categories": [
@@ -2027,10 +2029,10 @@
       },
       "key_facts": [
         "Before sailing, Shackleton wrote to his wife that Endurance was not as strong as his old ship Nimrod.",
+        "In the same letter he still thought that she would \"go through ice all right\".",
         "Endurance was caught by the ice in January 1915 and sank on 21 November 1915.",
-        "A 2025 study found that her engine room was the weakest part of the hull and lacked beams against the ice.",
-        "That study blames the crushed hull and torn keel, not the loss of the rudder, the usual explanation.",
-        "The wreck was found in 2022."
+        "A 2025 study blames the crushed hull and the torn keel: her engine room had no beams against the ice.",
+        "The usual explanation, repeated by the historian of the wreck Mensun Bound in 2022, is that the ice tore away the rudder."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -2170,7 +2172,7 @@
       "id": "t_rex_tiny_arms",
       "title": "Why T. rex Had Tiny Arms",
       "sub_theme": "Fossil Riddle",
-      "hook": "What did Tyrannosaurus rex do with its tiny arms?",
+      "hook": "Why did Tyrannosaurus rex have such tiny arms?",
       "location": {
         "name": "Montana",
         "city": "",
@@ -2178,11 +2180,11 @@
         "country": "United States"
       },
       "key_facts": [
-        "Tyrannosaurus rex could measure 45 feet from snout to tail, but its arms were only about 3 feet long.",
-        "Its arms were about 30 percent of the length of its legs; in people it is about 66 percent.",
-        "One idea is that short arms were less at risk when several animals fed together.",
+        "Nobody knows for sure: the question has puzzled scientists for more than a century.",
         "A 2026 study of meat-eating dinosaurs links shorter arms to stronger skulls, which took over the attack.",
-        "The question has puzzled scientists for more than a century."
+        "Another idea is that short arms were less at risk of a bite when several animals fed together.",
+        "Tyrannosaurus rex could measure 45 feet from snout to tail, but its arms were only about 3 feet long.",
+        "Its arms were about 30 percent of the length of its legs; in people it is about 66 percent."
       ],
       "meta_categories": [
         "Science & Tech",
@@ -2230,7 +2232,7 @@
       "key_facts": [
         "More than 1,200 pieces of bone were found in a pit one metre wide and one metre deep.",
         "The human bones come from at least 15 people and carry marks of surgical instruments.",
-        "William Hewson, the son-in-law of Franklin's landlady, ran an anatomy school in the house.",
+        "They are the remnants of an anatomy school that William Hewson, the son-in-law of Franklin's landlady, ran in the house.",
         "Turtle bones and mercury from the pit match an experiment Hewson showed the Royal Society in 1770.",
         "Hewson died in 1774, aged 34, of an infection caught during a dissection."
       ],
@@ -2281,9 +2283,9 @@
         "country": "Egypt"
       },
       "key_facts": [
+        "One scholar suggests that these portraits stress strength because she wanted to appear as Antony's equal.",
         "Her coins vary in quality but always show strong features, with a marked nose.",
         "The coins issued with Mark Antony in the last five or six years of her reign show the strongest profile.",
-        "One scholar suggests that these portraits stress strength because she wanted to appear as Antony's equal.",
         "Plutarch wrote that her beauty was not beyond compare, but that her presence was irresistible.",
         "Another ancient writer, Dio, did call her a woman of surpassing beauty."
       ],
@@ -2377,10 +2379,11 @@
         "country": "United States"
       },
       "key_facts": [
+        "Her biographer Mary Jo Ignoffo found no record that she ever went to the local gatherings of Spiritualists.",
+        "Ignoffo says family and health, not a psychic, brought her to California, and that the house was her canvas as a designer.",
         "Sarah Winchester bought a two-story farmhouse in 1886 and enlarged it for more than three decades.",
         "The mansion grew to roughly 160 rooms and 24,000 square feet.",
-        "Her biographer Mary Jo Ignoffo says family and health, not a psychic, brought her to California.",
-        "Winchester would not speak to the press, and the press began to invent stories.",
+        "She would not speak to the press, and the press began to invent stories.",
         "The 1906 earthquake ruined upper floors, and stairs and doors were left cut off rather than rebuilt."
       ],
       "meta_categories": [
@@ -2429,7 +2432,7 @@
       },
       "key_facts": [
         "No skull was found connected to the neck of the Carnegie Museum's Apatosaurus, a close relative.",
-        "From 1934 to 1979 that skeleton wore a head now regarded as belonging to Camarasaurus.",
+        "Experts then took Apatosaurus for a closer relative of Camarasaurus, and from 1934 to 1979 it wore that dinosaur's kind of head.",
         "Yale's Brontosaurus had a head made mostly of plaster, after a Camarasaurus-like jaw.",
         "In 1978 two scientists showed that the skull of Apatosaurus was like that of Diplodocus.",
         "On 20 October 1979 the Carnegie Museum changed the head in a ceremony."
@@ -2474,11 +2477,12 @@
         "country": "Mexico"
       },
       "key_facts": [
-        "The myth began with an account of 1620 by the friar Antonio de la Ascensión, who had travelled with a Spanish expedition.",
-        "Many later maps then drew California as an island.",
+        "A crew sent by Hernán Cortés landed on Baja California in 1533 and took it for an island.",
+        "Maps of the later 1500s showed it joined to the mainland.",
+        "A friar on a Spanish voyage, Antonio de la Ascensión, revived the island in an account of 1620.",
+        "Most mapmakers worked far away, in Amsterdam, Paris, London and Venice, while Spain kept its own maps secret.",
         "The Jesuit Eusebio Kino found a passage there by land between 1698 and 1701, and his map was printed in Paris in 1705.",
-        "In 1747 the king of Spain decreed that California is not an island.",
-        "Stanford holds images of nearly 750 maps from one collection of California as an island."
+        "In 1747 the king of Spain decreed that California is not an island."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -2496,8 +2500,8 @@
           "url": "https://static-prod.lib.princeton.edu/visual_materials/maps/websites/pacific/pacific-ocean/pacific-ocean-maps.html"
         },
         {
-          "title": "Stanford University Libraries: California as an island",
-          "url": "https://purl.stanford.edu/zb871zd0767"
+          "title": "Pomona College Magazine: the island of California",
+          "url": "https://magazine.pomona.edu/2014/spring/the-island-of-california/"
         },
         {
           "title": "California Map Society: Kino 1705",
@@ -2524,7 +2528,7 @@
         "country": "Germany"
       },
       "key_facts": [
-        "The town dates the loss of 130 children to 26 June 1284.",
+        "Later records date the loss of 130 children to 26 June 1284.",
         "The first known evidence was a church window of about 1300, now lost.",
         "Early texts do not mention rats: they were added to the story later.",
         "The Hamelin museum finds it most plausible that young people left to settle in the east.",
@@ -2572,7 +2576,7 @@
         "country": "Egypt"
       },
       "key_facts": [
-        "Frederic Louis Norden travelled in Egypt in 1737, and his book of 1755 shows the Sphinx without a nose.",
+        "Frederic Louis Norden's travel book of 1755 already shows the Sphinx without a nose.",
         "Napoleon's troops came to Egypt only in the late 1790s.",
         "The historian al-Maqrizi blamed one man of the 14th century, offended that people worshipped the statue.",
         "Marks of tools suggest that the nose was broken off on purpose.",
@@ -2670,10 +2674,10 @@
       },
       "key_facts": [
         "Scans of more than 800 animal mummies by a Manchester team found that about a third held no animal remains.",
-        "Another third held only parts of an animal.",
+        "The workshops probably could not keep up with the demand and filled the gap with other materials.",
         "The researchers suggest that nest material or eggshells linked to the animals still counted as an offering.",
-        "One cat-shaped mummy in Chicago holds no cat at all, and a conservator there calls it an elaborate fake.",
-        "Up to 70 million animals were wrapped and buried in underground catacombs."
+        "Another third held only parts of an animal.",
+        "One cat-shaped mummy in Chicago holds no cat at all, and a conservator there calls it an elaborate fake."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -2700,9 +2704,7 @@
         }
       ],
       "region_group": "North Africa",
-      "sensitivity": [
-        "Animal remains"
-      ],
+      "sensitivity": [],
       "added": {
         "by": "topic catalogue",
         "via": "fact-checked list approved by the operator",
@@ -2722,9 +2724,9 @@
       },
       "key_facts": [
         "On 15 January 1919 a storage tank burst in Boston's North End and released more than 2 million gallons of molasses.",
-        "The first wave was about 25 feet high.",
+        "The first wave was about 25 feet high, and by one estimate it moved at about 35 miles per hour.",
+        "Once it spread in the winter air the molasses cooled and grew much thicker, which made the rescue harder.",
         "The flood killed 21 people and injured 150.",
-        "By one estimate the wave moved at about 35 miles per hour.",
         "It damaged the elevated railway and flattened buildings."
       ],
       "meta_categories": [
@@ -2813,10 +2815,11 @@
       },
       "key_facts": [
         "His wallet held a five-dollar Confederate note on 14 April 1865.",
-        "Ten days earlier, on 4 April 1865, he had visited Richmond, the fallen Confederate capital.",
+        "He had got the note in Richmond earlier that month, North Dakota's state historical society says.",
+        "He visited Richmond, the fallen Confederate capital, on 4 April 1865.",
         "He also had two pairs of spectacles, a lens polisher and newspaper clippings, several of them favourable to him.",
         "The objects were given to his son, Robert Todd Lincoln, after his death.",
-        "The Library of Congress says only that the note may have been a keepsake."
+        "No one is sure why he kept the note."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -2838,8 +2841,12 @@
           "url": "https://www.nps.gov/rich/learn/historyculture/lincvisit.htm"
         },
         {
-          "title": "Library of Congress exhibition: Artifacts of Tragedy",
-          "url": "https://www.loc.gov/exhibitions/treasures-from-the-library-of-congress/about-this-exhibition/memorialization-and-commemoration/artifacts-of-tragedy/"
+          "title": "State Historical Society of North Dakota: a note of the same series",
+          "url": "https://www.history.nd.gov/lincoln/image7.html"
+        },
+        {
+          "title": "America's Story, archived by the American Institute in Taiwan: Lincoln's pockets",
+          "url": "https://web-archive-2017.ait.org.tw/zhtw/American_Story/category/page/aa/presidents/lincoln/pocket_2.htm"
         }
       ],
       "region_group": "North America",
@@ -2897,17 +2904,18 @@
       "sub_theme": "Naval Mystery",
       "hook": "Why did the first submarine to sink a warship never come home?",
       "location": {
-        "name": "Charleston Harbor",
+        "name": "Off Charleston",
         "city": "Charleston",
         "region": "South Carolina",
         "country": "United States"
       },
       "key_facts": [
-        "On 17 February 1864 the Hunley sank the USS Housatonic, the first enemy ship sunk by a submarine in combat.",
+        "On 17 February 1864 the Hunley sank the USS Housatonic off Charleston, the first enemy ship sunk by a submarine in combat.",
         "The Hunley had a crew of eight, and none of them came back.",
-        "The wreck was found in April 1995 and raised on 8 August 2000.",
+        "Why it was lost was a mystery for more than 150 years.",
         "A 2017 study argues that the blast of its own 135-pound torpedo killed the crew.",
-        "Others hold that the crew ran out of air or drowned, and the question is still open."
+        "An older idea is that the crew ran out of air; the author of the study found that implausible.",
+        "The wreck was found in April 1995, some four miles from the shore, and raised on 8 August 2000."
       ],
       "meta_categories": [
         "History & Philosophy",
@@ -3104,10 +3112,11 @@
         "country": "United States"
       },
       "key_facts": [
-        "Gilbert Stuart kept the unfinished portrait and used it to make his copies.",
+        "Gilbert Stuart left the portrait unfinished on purpose and used it as his model for copies to sell.",
         "He made and sold dozens of copies.",
         "Martha Washington asked for it many times and never got it.",
-        "An engraving of it is the face on the one-dollar bill."
+        "An engraving of it is the face on the one-dollar bill.",
+        "The sitting was in 1796, while Washington was president."
       ],
       "meta_categories": [
         "History & Philosophy"
@@ -3122,6 +3131,10 @@
         {
           "title": "George Washington's Mount Vernon: Gilbert Stuart",
           "url": "https://www.mountvernon.org/library/digitalhistory/digital-encyclopedia/article/gilbert-stuart-1755-1828"
+        },
+        {
+          "title": "Art & Object: why the Athenaeum portrait was never finished",
+          "url": "https://www.artandobject.com/news/why-iconic-athenaeum-portrait-washington-was-never-finished"
         },
         {
           "title": "National Portrait Gallery: George Washington, the Athenaeum portrait",
@@ -3267,8 +3280,12 @@
       ],
       "sources": [
         {
-          "title": "Karst detection beneath El Castillo (University of South Florida library)",
-          "url": "https://digitalcommons.usf.edu/kip_articles/3080"
+          "title": "Scientific Reports (2018): karst detection beneath El Castillo",
+          "url": "https://www.nature.com/articles/s41598-018-33888-9"
+        },
+        {
+          "title": "The same study at the University of South Florida library",
+          "url": "https://digitalcommons.usf.edu/kip_articles/3082"
         },
         {
           "title": "Geofísica Internacional (2017): the interior of El Castillo",
@@ -3365,10 +3382,11 @@
         "country": "Italy"
       },
       "key_facts": [
+        "How the image formed is still not settled.",
         "In 1988 three laboratories dated the linen to between 1260 and 1390.",
-        "Researchers have been able neither to dismiss the shroud entirely nor to prove that it is authentic.",
-        "Scientific study of the cloth began with the photograph Secondo Pia took in 1898.",
-        "Italian researchers spent five years testing ultraviolet lasers on linen to imitate the colour of the image.",
+        "Italian researchers used ultraviolet lasers and came close to the colour of the image on a few square centimetres of linen.",
+        "To colour the whole cloth in that way would take more power than any ultraviolet source has, their leader says.",
+        "The first photograph, by Secondo Pia in 1898, began the scientific study of the cloth.",
         "The Vatican takes no official position on whether the shroud is authentic."
       ],
       "meta_categories": [
@@ -3419,9 +3437,9 @@
       },
       "key_facts": [
         "What is kept in Paris is a ring of rushes without any trace of thorns.",
-        "Its thorns were separated from the ring and given away as relics by Louis IX and later kings.",
+        "Sixty or seventy thorns were apparently given away by Louis IX and later kings as relics.",
+        "They may already have been kept apart from the ring when it came to Paris.",
         "Louis IX carried the relic, which many Christians venerate, into Paris on 19 August 1239.",
-        "More than 700 thorns venerated as relics have been counted.",
         "It was saved from the fire at Notre-Dame in 2019."
       ],
       "meta_categories": [

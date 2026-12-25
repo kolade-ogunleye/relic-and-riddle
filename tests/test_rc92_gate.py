@@ -42,6 +42,7 @@ def world(db, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "ASSETS_DIR", assets)
     monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
     monkeypatch.setattr(ap, "_held_until", None)
+    monkeypatch.setattr(ap, "documentary_step_fits", lambda seconds, now=None: True)   # the night, whatever the clock
     monkeypatch.setattr(ap, "_fetch_rate_limited", False)
     monkeypatch.setattr(ap, "_search_rests_until", None)
     monkeypatch.setattr(commons, "_search_rests_until", {})

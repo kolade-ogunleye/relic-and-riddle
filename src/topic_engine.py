@@ -17,9 +17,14 @@ class TopicEngine:
         self.db = db or PipelineDatabase()
 
     def get_next_topic(self) -> Dict[str, Any]:
-        """The topic the next episode is chosen from first (topic_intake.in_order): one in the queue when there is one."""
+        """The topic the next episode is chosen from first (topic_intake.in_order): one in the queue when there is one,
+        never one kept for its planned day (topic_intake.for_today). Raises QueueEmpty when no other is left."""
         from . import topic_intake
-        return topic_intake.choose(self.db.ranked_topics())[0][0]
+        from .db import QueueEmpty
+        today = topic_intake.for_today(self.db.ranked_topics())
+        if not today:
+            raise QueueEmpty("Every topic left is kept for its planned day.")
+        return topic_intake.choose(today)[0][0]
 
     def get_topic_by_id(self, topic_id: str) -> Optional[Dict[str, Any]]:
         return self.db.get_topic_by_id(topic_id)

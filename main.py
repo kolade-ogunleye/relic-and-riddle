@@ -10707,7 +10707,7 @@ def version_wait_items(db, topic_id: str) -> list[str]:
 
 def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> None:
     """The nightly pass's fact sheets for the next three topics production would pick, and for `waiting` more
-    (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), a larger share only as far as it ends before the daily run.
+    (prebuild_candidates; topic_intake.SHEETS_PER_NIGHT), none of which starts unless it ends before the daily run.
     rc89: while Wikimedia holds us
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
@@ -10718,8 +10718,9 @@ def prebuild_sheets(db: PipelineDatabase, bot, waiting: int | None = None) -> No
     from src.free_evidence import SearchUnanswered
     said = False
     waiting = topic_intake.SHEETS_PER_NIGHT if waiting is None else waiting
-    for i, t in enumerate(prebuild_candidates(db, 3, waiting=waiting)):
-        if i > 3 and not documentary_step_fits(topic_intake.SHEET_SECONDS):
+    for t in prebuild_candidates(db, 3, waiting=waiting):
+        # a waiting topic's sheet can wait; one of the next topics is what the run itself would research
+        if topic_intake.state(t).kind == topic_intake.FACTS and not documentary_step_fits(topic_intake.SHEET_SECONDS):
             log.info("Fact sheet pre-build stopped before %s: the daily run is near.", t["id"])
             break
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):

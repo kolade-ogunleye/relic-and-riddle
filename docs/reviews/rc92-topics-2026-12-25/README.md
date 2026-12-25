@@ -14,10 +14,10 @@ planned day. No live search, model call or bot was used.
 
 ## The topics
 
-Each entry has 4 or 5 facts, at least two sources and no Wikipedia. I opened the sources and read the facts there today.
-Five sources refused an automatic reader and rest on today's fact check instead: Nature's two papers (the void, the
-Shroud), the National Portrait Gallery, the British Museum, and the Library of Congress exhibition. The last one is
-the only source of "may have been a keepsake" (Lincoln's Confederate note).
+Each entry has 4 to 6 facts, at least two sources and no Wikipedia. I opened the sources and read the facts there today.
+Five sources refused an automatic reader and rest on today's fact check instead: three papers of the Nature group (the
+void, the Shroud, El Castillo), the National Portrait Gallery and the British Museum. No fact rests on one of them alone.
+The El Castillo paper was read in the abstract the University of South Florida keeps.
 
 Differences from the list, found in the sources:
 
@@ -25,7 +25,7 @@ Differences from the list, found in the sources:
 |---|---|---|---|
 | Lincoln's pockets | eight newspaper clippings | nine (Library of Congress blog) | no number |
 | Molasses Flood | 35 miles an hour | Scientific American 55 km/h; ScienceDaily prints 15 m/s as "11 miles per hour", which is wrong | "by one estimate about 35" |
-| Hunley | the Navy finds the blast unlikely | the Navy's pages could not be opened | the 2017 study, others' view, "still open"; no Navy claim |
+| Hunley | the Navy finds the blast unlikely | the Navy's pages could not be opened | the 2017 study "argues"; no Navy claim |
 | El Castillo | nobody has entered the cavity | not found in a source read | left out |
 
 ### Openings reworded
@@ -36,11 +36,11 @@ An opening holds at most 12 words and may not start on a label. Seven approved r
 |---|---|---|
 | Big Void | What did cosmic rays find above the Great Pyramid's Grand Gallery? | 16 words |
 | Liberty Bell | What silenced the Liberty Bell, if not its famous wide gap? | 14 words |
-| Great Wall | Why did people believe the Great Wall was visible from the Moon? | 17 words |
+| Great Wall | Is the Great Wall of China really visible from the Moon? | 17 words; no source read says why people believed it |
 | Tutankhamun | Was it malaria, a broken leg or something else that killed Tutankhamun? | 15 words; "about 19" is in the facts |
 | Endurance | Did Shackleton know his ship was weak before the ice crushed her? | 13 words |
 | Dollar bill | Who put a pyramid and an eye on America's Great Seal? | 13 words |
-| T. rex | What did Tyrannosaurus rex do with its tiny arms? | label; "T." ended the sentence |
+| T. rex | Why did Tyrannosaurus rex have such tiny arms? | the sources answer why they shrank, not what they did |
 | Franklin | Why were human bones buried under Benjamin Franklin's home in London? | 15 words |
 | Cleopatra | Why does Cleopatra look so unlike the legend on her own coins? | 15 words |
 | Herculaneum | What is written in the burned scrolls that nobody has opened? | 14 words |
@@ -57,6 +57,24 @@ An opening holds at most 12 words and may not start on a label. Seven approved r
 | El Castillo | Does hidden water lie beneath the great Maya pyramid at Chichén Itzá? | 16 words; the water is an interpretation |
 | Pocahontas | Where was Pocahontas buried, and why is the exact spot lost? | 13 words |
 | Shroud | How did the faint image on the Shroud of Turin form? | starts with "If"; takes no side |
+
+### After the independent review of bf1a836e
+
+- The facts must answer the opening. Code cannot judge that, so the bank's lint does not check it: **all thirty were read again
+  for it by eye.** Besides the reviewer's list, four changed: the Great Wall's opening, and a fact in Franklin, Brontosaurus and the
+  animal mummies.
+- California: the 1620 account revived the island, it did not begin it (Cortés's crew took it for one in 1533).
+- Endurance: the letter's other half ("go through ice all right"). Mensun Bound's view is taken from the Polar Record paper,
+  which cites his 2022 book: the NPR page, as I could read it, does not name him.
+- Tutankhamun: the cause is unknown; the broken leg is in the 2010 study itself.
+- The Shroud's laser tests, the Crown's "apparently", Winchester's Spiritualist gatherings and the cooling molasses each
+  follow the source named in the review. "More than 700" thorns, Norden's 1737, "drowned" and "keepsake" are gone.
+- Lincoln: a North Dakota state museum page says he got the note in Richmond; an archived Library of Congress children's page
+  says nobody is sure why.
+- El Castillo: one of the library's two entries for the study is marked "withdrawn". The other, for the same 2018 paper, is
+  not, and is cited now.
+- The animal mummies are no longer marked sensitive. The code's rule names harm to animals, not remains; the entry tells of
+  bundles without an animal, and the figure of 70 million is gone.
 
 ## Photo searches
 
@@ -91,6 +109,8 @@ All three Washington topics were wanted for 22 February. They are a week apart i
   of the anniversaries: a Reel made ahead leaves the slot of its own day empty.
 - Before those days the daily run never takes the topic, even when it is ready. Queue says "Ready: kept for 22 February".
   It does not count as ready for two Reels a day or for the low-queue warning. Your Bump overrides it.
+- After a topic without enough facts, the next one is chosen by the same rule (the review found that way round it).
+- A one-tap Render of a kept topic says so first: "⚡ Render #47 · for 22 Feb".
 - A planned day that was missed waits for the next year.
 - **The first version let a kept topic be made when nothing else could be, and the simulation then made six of them in
   January.** Now that day stays empty, and the message says which topic is kept.
@@ -169,7 +189,7 @@ the plan: they wait for their day.
 
 - **Time.** On 24 December four sets took 5 to 20 minutes each; a sheet took 4 to 7. Eight sets and five sheets are 1 to 3
   hours of the four between 03:00 and 07:00. A search starts only if its worst case (100 minutes) ends before the daily
-  run, and now a sheet only if 10 minutes do. A slow night does fewer.
+  run, and a waiting topic's sheet only if 10 minutes do. A slow night does fewer.
 - **Commons.** One request at a time, as before. The first "too busy" answer or pause ends the night's searches. At most
   about 260 search requests on a full night if every set needs one pass.
 - **Order.** The nearest planned day first (within 30 days), then the others, those planned for later last.
@@ -200,8 +220,8 @@ over them. Production's caps and free quota were not read.
   suggestion called `great_molasses_flood_1919` in October; it is not in the list of 21 December.
 - The daily run still tries topic after topic until one is ready, as before. With more topics that could be a longer
   morning; the "too busy" rule and the 35-minute wait limit it.
-- Rollback: the thirty rows stay in the database and an older release would make them without their dates and searches.
-  Drop them on Queue if that happens.
+- Rollback: drop the thirty on Queue **first** (`docs/deployment.md`). An older release would make them without their dates
+  and searches.
 
 ## Not proven
 

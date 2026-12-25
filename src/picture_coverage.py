@@ -296,9 +296,51 @@ def _crop_looks(run_dir: Path) -> int:
     return n if isinstance(n, int) and n >= 0 else 0
 
 
-def crop_looks_left(run_dir: Path) -> bool:
-    """Whether the run may still make a new look at a detail crop (CROP_LOOKS_PER_RUN)."""
-    return _crop_looks(run_dir) < CROP_LOOKS_PER_RUN
+def crop_looks_left(run_dir: Path, need: int = 1) -> bool:
+    """Whether the run may still make `need` new looks at crops (CROP_LOOKS_PER_RUN)."""
+    return _crop_looks(run_dir) + need <= CROP_LOOKS_PER_RUN
+
+
+# What the detail-crop tier claims (rc92 review 1): a recognisable part of the topic, not that it shows the line (the
+# whole photo already failed that). Its own cache key, beside the picture-line verdicts (beat_images' fit cache).
+CROP_QUESTION_KEY = "crop-tier v1|"
+
+
+def crop_question(subject: str) -> str:
+    return (f"This is a close-up cut from a photo for a short documentary about {subject or 'history'}. Is its main "
+            f"content a recognisable part of {subject or 'the subject'} itself (its stone, carving, figure, wall or "
+            "structure)? Answer shows_subject false when most of it is a scan's margin or border, a colour chart or "
+            "calibration strip, bare ground, sand, sky, water, plants or trees, a modern obstruction (a post, wire, "
+            "fence, vehicle) or a blur. Judge the picture itself.")
+
+
+def crop_look(crop: Path, subject: str, cache: dict[str, Any], run_dir: Path) -> dict[str, Any] | None:
+    """{"fits", "reason", "cached"} for a detail crop against crop_question, from `cache` when known (free, whatever
+    the cap); else one light look counted against the run's cap: None when the cap is spent, {"failed": True} when the
+    model could not look (never cached; the caller skips the crop, the check goes on)."""
+    from . import beat_images
+    from .credits import sha256_file
+    digest = sha256_file(Path(crop))
+    if not digest:
+        return {"failed": True}
+    key = beat_images.fit_key(digest, CROP_QUESTION_KEY + (subject or ""))
+    hit = cache.get(key)
+    if isinstance(hit, dict) and "fits" in hit:
+        return {"fits": bool(hit["fits"]), "reason": str(hit.get("reason") or ""), "cached": True}
+    if not crop_looks_left(run_dir):
+        return None
+    count_crop_look(run_dir)
+    try:
+        look = beat_images.picture_look(Path(crop), subject, ask=crop_question(subject))
+    except (OSError, ValueError):
+        return {"failed": True}
+    if not look.get("checked"):
+        return {"failed": True}
+    reason = str(look.get("reason") or "")
+    if not look.get("invalid"):
+        cache[key] = {"fits": bool(look["shows"]), "reason": reason, "file": Path(crop).name, "line": "crop tier",
+                      "v": beat_images.FIT_VERSION}
+    return {"fits": bool(look["shows"]), "reason": reason, "cached": False}
 
 
 def count_crop_look(run_dir: Path) -> None:
@@ -490,11 +532,11 @@ def placed_verdicts(run_dir: Path | None, beats: list[dict[str, Any]]) -> list[d
     return out
 
 
-def planned_visuals(run_dir: Path, beats: list[dict[str, Any]]) -> list[str | None]:
+def planned_visuals(run_dir: Path, beats: list[dict[str, Any]], subject: str = "") -> list[str | None]:
     """Each beat's planned visual class from the check before the voice (prevoice_lines.RECORD_FILE's verdicts):
     the class of the sentence that carries the beat's words (the sentence the beat starts in), None when unknown."""
     out: list[str | None] = []
-    for v in beat_verdicts(run_dir, beats):
+    for v in beat_verdicts(run_dir, beats, subject):
         vis = (v or {}).get("visual")
         out.append(vis if vis in VISUAL_CLASSES else None)
     return out
@@ -564,22 +606,30 @@ def line_key(text: Any) -> str:
     return " ".join(str(text or "").split())
 
 
-def repair_round(lines: Sequence[Any], pictures: Sequence[Path], flagged: Any,
-                 tiers: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """One rendered round, per beat of its video: {"beat", "line", "picture" (path), "tier", "flagged"}. `flagged`:
-    the beat numbers (1-based) the video check or the audit found at fault; `tiers`: {picture name: tier} the fit check
-    recorded (its "tiers" rows), a picture it did not record being EXACT."""
+def repair_round(beats: Sequence[dict[str, Any]], pictures: Sequence[Path], flagged: Any,
+                 fit: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """One rendered round, per beat of its video: {"beat", "line", "picture" (path), "tier", "flagged"}. The tier is
+    the coverage record's (coverage: the fit check's row for that beat when it names that picture, else what the
+    picture is), never read by file name alone (a crop carries its photograph's name). `flagged`: the beat numbers
+    (1-based) the video check or the audit found at fault."""
     bad = {int(b) for b in flagged or [] if isinstance(b, int) or str(b).isdigit()}
-    return [{"beat": i, "line": line_key(line), "picture": str(p), "tier": (tiers or {}).get(Path(p).name, EXACT),
-             "flagged": i in bad} for i, (line, p) in enumerate(zip(lines, pictures, strict=False), 1)]
+    rows = coverage([dict(b) for b in beats], [Path(p) for p in pictures], fit)
+    return [{"beat": r["beat"], "line": line_key(r["line"]), "picture": str(p), "tier": r["tier"],
+             "flagged": r["beat"] in bad} for r, p in zip(rows, pictures, strict=False)]
+
+
+# Only these are kept between rounds (rc92 review 2): a stand-in, an illustration, film, a map or a graphic carries
+# declarations and caps of its own, and is placed again by its own rules.
+KEPT_TIERS = (SAME_KIND, DETAIL_CROP)
 
 
 def kept_fallbacks(rounds: Sequence[list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
-    """{line: {"picture", "tier"}} for the next round: each lower-tier still of the last round the checks did not
-    flag, kept on its tier for the beat that says that very line (a reworded line is not kept)."""
+    """{line: {"picture", "tier"}} for the next round: each same-kind photo or detail crop of the last round the
+    checks did not flag, kept on its tier for the beat that says that very line (a reworded line is not kept;
+    scene_planner._place_kept decides whether it can stand)."""
     out: dict[str, dict[str, Any]] = {}
     for r in (rounds[-1] if rounds else []):
-        if not r["flagged"] and r["tier"] in LOWER_TIERS and r["line"] and Path(r["picture"]).is_file():
+        if not r["flagged"] and r["tier"] in KEPT_TIERS and r["line"] and Path(r["picture"]).is_file():
             out[r["line"]] = {"picture": Path(r["picture"]), "tier": r["tier"]}
     return out
 
@@ -616,10 +666,10 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def write(run_dir: Path, beats: list[dict[str, Any]], scenes: list[Path],
-          fit: dict[str, Any] | None) -> dict[str, Any]:
+          fit: dict[str, Any] | None, subject: str = "") -> dict[str, Any]:
     """Records the beats' coverage in run_dir/COVERAGE_FILE and returns it ({"beats", "summary"}). Never raises:
     a record that cannot be written is logged and still returned."""
-    rows = coverage(beats, scenes, fit, planned_visuals(run_dir, beats))
+    rows = coverage(beats, scenes, fit, planned_visuals(run_dir, beats, subject))   # the plan's class (rc92)
     record = {"tiers": list(TIERS), "beats": rows, "summary": summary(rows)}
     try:
         from .atomic_files import write_json

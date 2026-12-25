@@ -88,16 +88,18 @@ def test_the_render_plans_beat_7_as_a_named_subject(tmp_path):
 
 
 # ------------------------------------------------------------------ the world: big approved photos, recorded looks
-@pytest.fixture(autouse=True)
-def world(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True, params=["reel", "documentary"])
+def world(request, tmp_path, monkeypatch):
+    """Every test of the cascade runs as a Reel (9:16, where its plan gates apply) and as a documentary (16:9)."""
     monkeypatch.setattr(beat_images, "FIT_CACHE_FILE", tmp_path / "cache" / "picture_fit.json")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", True)
     monkeypatch.setattr(config, "GENERATIVE_GAP_FILLING", False, raising=False)
-    monkeypatch.setattr(config, "VIDEO_WIDTH", 1920)
-    monkeypatch.setattr(config, "VIDEO_HEIGHT", 1080)
+    w, h = (1080, 1920) if request.param == "reel" else (1920, 1080)
+    monkeypatch.setattr(config, "VIDEO_WIDTH", w)
+    monkeypatch.setattr(config, "VIDEO_HEIGHT", h)
     monkeypatch.setattr(scene_planner, "_show_reference", lambda *a, **k: None)   # no reference search (network)
     scene_planner._folder_credits.cache_clear()
-    yield
+    yield request.param
     scene_planner._folder_credits.cache_clear()
 
 
@@ -108,7 +110,8 @@ def _topic(folder: Path, names) -> list[Path]:
         pixels = np.random.default_rng(i).integers(0, 256, (2400, 3000, 3), dtype=np.uint8)
         Image.fromarray(pixels).save(folder / name, "JPEG")
         out.append(folder / name)
-        images.append({"file": name, "title": f"File:{name}", "license": "CC0", "source_url": f"https://example.org/{name}",
+        images.append({"file": name, "title": f"File:{name}", "license": "CC0",
+                       "source_url": f"https://example.org/{name}",
                        "vision_review": {"shows_topic": "yes", "usable": True, "safe": True, "reason": "the colossi"}})
     (folder / "credits.json").write_text(json.dumps({"reviewed": True, "images": images}), encoding="utf-8")
     scene_planner._folder_credits.cache_clear()
@@ -124,17 +127,27 @@ def _source(p: Path) -> str:
         return Path(p).name
 
 
-# What the recorded run's looks said about beat 7's pictures: the planned photo and the crops of 12 (a colour chart)
-# and 06 (empty ground and a tree) do not show the line; the crop of 07 did (the video check passed it in round 2).
-RECORDED = {"07_commons.jpg": False, "12_commons.jpg": False, "06_commons.jpg": False, "crop:07_commons.jpg": True,
-            "crop:12_commons.jpg": False, "crop:06_commons.jpg": False}
+# The recorded run: the pre-render look refused photo 07 for beat 7's line; the crops of 12 (a colour chart) and 06
+# (empty ground and a tree) were flagged by the video check, the crop of 07 (the statue's base) passed it. The crop
+# tier's own question ("a recognisable part of the topic?") is faked to answer as those pictures show.
+LINE_LOOK = {"07_commons.jpg": False, "12_commons.jpg": False, "06_commons.jpg": False}
+CROP_LOOK = {"12_commons.jpg": False, "06_commons.jpg": False, "07_commons.jpg": True}
+UNSHOWN = {BEAT7, BEAT7.replace("verses", "names")}
 
 
-def _looks(monkeypatch, calls: list):
+def _looks(monkeypatch, calls: list, crop=None, fail=()):
+    crop = CROP_LOOK if crop is None else crop
+
     def look(path, query, size=512, ask=None):
-        name = ("crop:" if pc.DETAIL_DIR in Path(path).parts else "") + _source(Path(path))
+        is_crop = pc.DETAIL_DIR in Path(path).parts
+        name = ("crop:" if is_crop else "") + _source(Path(path))
         calls.append(name)
-        ok = RECORDED.get(name, True) if query.strip() == BEAT7 else True
+        if is_crop and _source(Path(path)) in fail:
+            return {"checked": False, "shows": False, "burned_in_text": False, "reason": "unavailable"}
+        if is_crop and ask and "close-up" in ask:
+            ok = crop.get(_source(Path(path)), True)
+        else:
+            ok = LINE_LOOK.get(name, True) if query.strip() in UNSHOWN else True
         return {"checked": True, "shows": ok, "burned_in_text": False, "reason": "shows it" if ok else "not that"}
     monkeypatch.setattr(beat_images, "picture_look", look)
 
@@ -145,19 +158,23 @@ def _beats():
     return [{"start": 4.0 * i, "end": 4.0 * (i + 1), "text": t} for i, t in enumerate(lines)]
 
 
-def _plan(tmp_path):
+def _plan(tmp_path, extra=()):
     """Pool order puts the scan (12) first, then the ground (06), then 07, as the run's crop order did."""
     pool = _topic(tmp_path / "topic", ["12_commons.jpg", "06_commons.jpg", "07_commons.jpg", "01_commons.jpg",
-                                       "10_commons.jpg"])
+                                       "10_commons.jpg", "04_commons.jpg", *extra])
     by = {p.name: p for p in pool}
-    plan = [by["01_commons.jpg"], by["10_commons.jpg"], by["07_commons.jpg"], by["10_commons.jpg"]]
+    plan = [by["01_commons.jpg"], by["10_commons.jpg"], by["07_commons.jpg"], by["04_commons.jpg"]]
     return pool, plan
 
 
-# ------------------------------------------------------------------ B. a crop enters the plan only once it is seen
-def test_a_crop_the_look_rejects_is_removed_and_the_next_tried(tmp_path, monkeypatch):
-    """Before: the colour-chart crop of 12 was planned unseen (round 1). After: it and the empty ground are refused,
-    removed, and the crop of 07 that shows the line is planned; three looks, counted against the run's cap."""
+def _crops(run: Path) -> list[str]:
+    return sorted(_source(p) for p in (run / pc.DETAIL_DIR).rglob("*.png"))
+
+
+# ------------------------------------------------------------------ B. the crop tier's own look ranks the crops
+def test_the_crop_look_passes_a_part_of_the_topic_over_a_chart_and_bare_ground(tmp_path, monkeypatch):
+    """Before: the colour-chart crop of 12 was planned unseen (round 1). After: it and the empty ground are refused by
+    the crop's own question and removed; the crop of 07 (a part of the statue) is planned. Three looks, all counted."""
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
@@ -167,46 +184,69 @@ def test_a_crop_the_look_rejects_is_removed_and_the_next_tried(tmp_path, monkeyp
     assert report["tiers"] == [{"beat": 3, "tier": pc.DETAIL_CROP, "to": out[2].name, "cascade": True}]
     assert [c for c in calls if c.startswith("crop:")] == ["crop:12_commons.jpg", "crop:06_commons.jpg",
                                                            "crop:07_commons.jpg"]
-    left = sorted(p.name for p in (run / pc.DETAIL_DIR).rglob("*.png"))
-    assert left == ["07_commons.png"]                                   # the refused crops are gone with their records
-    assert not list((run / pc.DETAIL_DIR).rglob("12_commons.png.lineage.json"))
-    assert pc._crop_looks(run) == 3
+    assert _crops(run) == ["07_commons.jpg"] and pc._crop_looks(run) == 3 == report["crop_looks"]
+    assert report["stopped"] == ""
+    assert [r["answer"] for r in report["crop_check"]] == ["no", "no", "yes"]       # the run's own record of the looks
+    assert {k: report["crop_summary"][k] for k in ("new_looks", "yes", "no", "no answer", "cap_used")} == {
+        "new_looks": 3, "yes": 1, "no": 2, "no answer": 0, "cap_used": 3}
+    assert report["crop_summary"]["beats"] == [{"beat": 3, "crop": out[2].name, "looked": 3, "passed": True}]
 
 
-def test_no_crop_goes_in_unseen(tmp_path, monkeypatch):
+def test_with_no_crop_passing_or_no_look_today_s_crop_stands(tmp_path, monkeypatch):
+    """A run that finishes today never stops for this lane: when every crop is refused, the model cannot look, the
+    checks stopped or the run's cap is spent, the first crop by detail (today's) is planned, as before."""
+    calls: list = []
+    _looks(monkeypatch, calls, crop={})
+    pool, plan = _plan(tmp_path)
+    base = dict(out=list(plan), pool=pool, durations=[4.0] * 4, crop_regions={}, only=(pc.DETAIL_CROP,))
+
+    def fill(run, stopped="", look=None):
+        return scene_planner._cascade_fill(2, BEAT7, base["out"], pool, base["durations"], {}, run, stopped,
+                                           only=(pc.DETAIL_CROP,), look=look)
+    def refused(c):
+        return {"fits": False, "reason": "bare ground", "cached": False}
+    for i, (stopped, look) in enumerate([("", refused), ("", None), ("stopped", refused), ("", lambda c: None),
+                                         ("", lambda c: {"failed": True})]):
+        got = fill(tmp_path / f"run{i}", stopped, look)
+        assert got is not None and got[0] == pc.DETAIL_CROP and _source(got[1]) == "12_commons.jpg"
+        assert _crops(tmp_path / f"run{i}") == ["12_commons.jpg"]          # the others tried are removed
+
+
+def test_a_failed_crop_look_skips_the_crop_never_the_check(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls, fail={"12_commons.jpg"})
+    pool, plan = _plan(tmp_path)
+    beats = _beats() + [{"start": 16.0, "end": 20.0, "text": BEAT7.replace("verses", "names")}]
+    out, report = scene_planner.fit_to_lines(beats, list(plan) + [plan[2]], pool, "Colossi of Memnon",
+                                             work_dir=tmp_path / "run")
+    assert report["stopped"] == "" and pc.is_detail_crop(out[2])
+    assert len(report["tiers"]) == 2                                      # the later beat was judged and filled too
+    assert report["crop_check"][0]["answer"] == "no answer" and report["crop_summary"]["no answer"] >= 1
+
+
+def test_the_cap_counts_new_looks_only_and_a_cached_yes_survives_it(tmp_path, monkeypatch):
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
-    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "",
-                                       only=(pc.DETAIL_CROP,)) is None                 # no look given
-    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "stopped",
-                                       only=(pc.DETAIL_CROP,), look=lambda p, line: {"fits": True}) is None
-    unseen = scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "run", "",
-                                         only=(pc.DETAIL_CROP,), look=lambda p, line: None)   # the budget is spent
-    assert unseen is None and not list((tmp_path / "run").rglob("*.png"))
-
-
-def test_the_crop_looks_stop_at_the_beats_and_the_runs_caps(tmp_path, monkeypatch):
-    pool, plan = _plan(tmp_path)
-    seen: list = []
-
-    def never(p, line):
-        seen.append(p)
-        return {"fits": False, "reason": "a margin", "cached": False}
     run = tmp_path / "run"
-    assert scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, run, "",
-                                       only=(pc.DETAIL_CROP,), look=never) is None
-    assert len(seen) == scene_planner.DETAIL_LOOKS and pc._crop_looks(run) == scene_planner.DETAIL_LOOKS
-    for _ in range(3):
-        scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, run, "", only=(pc.DETAIL_CROP,),
-                                    look=never)
-    assert pc._crop_looks(run) == pc.CROP_LOOKS_PER_RUN and len(seen) == pc.CROP_LOOKS_PER_RUN
-    assert not pc.crop_looks_left(run)
+    first, _ = scene_planner.fit_to_lines(_beats(), list(plan), pool, "Colossi of Memnon", work_dir=run)
+    (run / pc.DETAIL_DIR / pc.CROP_LOOKS_FILE).write_text('{"looks": 6}', encoding="utf-8")   # the cap is spent
+    calls.clear()
+    again, report = scene_planner.fit_to_lines(_beats(), list(plan), pool, "Colossi of Memnon", work_dir=run)
+    assert _source(again[2]) == "07_commons.jpg" and not [c for c in calls if c.startswith("crop:")]
+    assert pc._crop_looks(run) == 6 and not report.get("crop_looks")
+    seen: list = []
+    def never(c):
+        seen.append(c)
+        return {"fits": False, "reason": "a margin", "cached": False}
+    scene_planner._cascade_fill(2, BEAT7, list(plan), pool, [4.0] * 4, {}, tmp_path / "r2", "",
+                                only=(pc.DETAIL_CROP,), look=never)
+    assert len(seen) == scene_planner.DETAIL_LOOKS                         # the beat's own cap
 
 
-def test_the_named_beat_takes_a_crop_located_on_the_made_mark_never_one_by_detail(tmp_path, monkeypatch):
-    """Before: beat 7 (abstract) took crops chosen by detail; after: its crop is located on "verses carved onto the
-    statue" and confirmed, or there is none (the illustration, the map, a hold or a stand-in follow)."""
+def test_the_named_beat_takes_a_crop_located_on_the_made_mark_within_the_cap(tmp_path, monkeypatch):
+    """With A, beat 7 first tries a crop located on "verses carved onto the statue" and confirmed, its calls counted in
+    the run's cap of crop looks; none found, the cascade goes on as for its own class (the crop the look ranks)."""
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
@@ -216,66 +256,116 @@ def test_the_named_beat_takes_a_crop_located_on_the_made_mark_never_one_by_detai
     monkeypatch.setattr(pc, "locate_feature", lambda photo, subject, line="": asked.append(subject) or None)
     out, report = scene_planner.fit_to_lines(_beats(), list(plan), pool, "Colossi of Memnon", work_dir=run)
     assert asked and set(asked) == {"verses carved onto the statue recorded"}
-    assert not pc.is_detail_crop(out[2]) and not [c for c in calls if c.startswith("crop:")]
+    assert len(asked) == scene_planner.LOCATE_TRIES and pc._crop_looks(run) == len(asked) + 3
+    assert pc.is_detail_crop(out[2]) and _source(out[2]) == "07_commons.jpg"
 
 
 # ------------------------------------------------------------------ C/D/E. the repair rounds
 def _round(beats, pictures, flagged, report):
-    tiers = {str(r["to"]): str(r["tier"]) for r in report.get("tiers") or []}
-    return pc.repair_round([b["text"] for b in beats], pictures, flagged, tiers)
+    return pc.repair_round(beats, pictures, flagged, report)
 
 
-def test_a_passed_fallback_is_kept_on_its_tier_and_a_reworded_line_is_not(tmp_path, monkeypatch):
+def test_a_passed_crop_is_kept_reserved_and_declared_and_a_reworded_line_is_not(tmp_path, monkeypatch):
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
     beats = _beats()
-    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run")
-    rounds = [_round(beats, out, set(), report)]
-    kept = pc.kept_fallbacks(rounds)
+    run = tmp_path / "run"
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run)
+    kept = pc.kept_fallbacks([_round(beats, out, set(), report)])
     assert kept == {BEAT7: {"picture": out[2], "tier": pc.DETAIL_CROP}}
     calls.clear()
-    again, report2 = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon",
-                                                work_dir=tmp_path / "run", kept=kept)
-    assert again[2] == out[2] and "crop:07_commons.jpg" not in calls and not calls.count("07_commons.jpg")
+    again, report2 = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run, kept=kept)
+    assert again[2] == out[2] and not [c for c in calls if "07_commons" in c]
     assert report2["kept_fallback"] == [{"beat": 3, "picture": out[2].name, "tier": pc.DETAIL_CROP}]
-    assert {"beat": 3, "tier": pc.DETAIL_CROP, "to": out[2].name, "cascade": True} in report2["tiers"]
+    assert pc.coverage(beats, again, report2)[2]["tier"] == pc.DETAIL_CROP
     assert pc.kept_fallbacks([_round(beats, out, {3}, report)]) == {}            # flagged: not kept
     reworded = [dict(b, text="Visitors carved verses onto the statue.") if i == 2 else b for i, b in enumerate(beats)]
-    fresh, _ = scene_planner.fit_to_lines(reworded, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run",
-                                          kept=kept)
-    assert fresh[2] != out[2] or not pc.is_detail_crop(fresh[2])
+    fresh, _ = scene_planner.fit_to_lines(reworded, list(plan), pool, "Colossi of Memnon", work_dir=run, kept=kept)
+    assert fresh[2] != out[2]
 
 
-def test_a_line_flagged_twice_on_one_rung_moves_down_the_cascade(tmp_path, monkeypatch):
+def test_a_kept_crop_is_dropped_when_its_photo_is_withdrawn_or_shown_beside_it(tmp_path, monkeypatch, world):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    run = tmp_path / "run"
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run)
+    kept = pc.kept_fallbacks([_round(beats, out, set(), report)])
+    withdrawn = [p for p in pool if p.name != "07_commons.jpg"]
+    plan2 = [p if p.name != "07_commons.jpg" else withdrawn[1] for p in plan]
+    got, _ = scene_planner.fit_to_lines(beats, plan2, withdrawn, "Colossi of Memnon", work_dir=run, kept=kept)
+    assert got[2] != out[2]                                               # its photograph is no longer offered
+    by = {p.name: p for p in pool}
+    beside = [plan[0], plan[1], plan[2], by["07_commons.jpg"]]            # the re-plan shows its photo on beat 4
+    got, rep = scene_planner.fit_to_lines(beats, beside, pool, "Colossi of Memnon", work_dir=run, kept=kept)
+    assert got[2] != out[2] and not rep.get("kept_fallback")             # never two beats of one photograph
+
+
+def test_a_kept_same_kind_photo_keeps_its_declaration(tmp_path, monkeypatch):
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    rows = [{"beat": 3, "line": pc.line_key(BEAT7), "picture": str(pool[0]), "tier": pc.SAME_KIND, "flagged": False}]
+    calls: list = []
+    _looks(monkeypatch, calls)
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run",
+                                             kept=pc.kept_fallbacks([rows]))
+    assert out[2] == pool[0] and report["related"] == [{"beat": 3, "from": plan[2].name, "to": pool[0].name}]
+    assert pc.coverage(beats, out, report)[2]["tier"] == pc.SAME_KIND
+    for tier in (pc.STAND_IN, pc.RECONSTRUCTION, pc.GRAPHIC):            # their declarations are their own rules'
+        assert pc.kept_fallbacks([[{**rows[0], "tier": tier}]]) == {}
+
+
+def test_tiers_are_read_per_beat_never_by_a_crop_s_shared_name(tmp_path, monkeypatch):
+    """A crop is saved under its photograph's stem: the photo judged right on another beat is never read as a crop."""
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
     beats = _beats()
     out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=tmp_path / "run")
+    crop = out[2]
+    twin = tmp_path / "prepared" / crop.name                                  # a photo with the crop's own name
+    twin.parent.mkdir()
+    Image.new("RGB", (64, 64)).save(twin)
+    pictures = [out[0], out[1], out[2], twin]
+    rows = _round(beats, pictures, set(), {**report, "fits": [4]})
+    assert [r["tier"] for r in rows][2:] == [pc.DETAIL_CROP, pc.EXACT]
+
+
+def test_a_line_flagged_twice_moves_down_only_when_a_lower_rung_exists(tmp_path, monkeypatch, world):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    beats = _beats()
+    run = tmp_path / "run"
+    out, report = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run)
     one = _round(beats, out, {3}, report)
     assert pc.demotions([one]) == {}
-    two = _round(beats, out, {3}, report)
-    demoted = pc.demotions([one, two])
+    demoted = pc.demotions([one, one])
     assert demoted == {BEAT7: {pc.DETAIL_CROP}}
-    calls.clear()
-    third, report3 = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon",
-                                                work_dir=tmp_path / "run", demoted=demoted)
-    assert not pc.is_detail_crop(third[2]) and not [c for c in calls if c.startswith("crop:")]
-    assert all(r["tier"] != pc.DETAIL_CROP for r in report3["tiers"])
-    exact = [{**r, "tier": pc.EXACT} for r in two]
+    stays, _ = scene_planner.fit_to_lines(beats, list(plan), pool, "Colossi of Memnon", work_dir=run, demoted=demoted)
+    assert pc.is_detail_crop(stays[2])                                    # nothing below: the crop stays
+    graphic = tmp_path / "graphic_scale.mp4"
+    graphic.write_bytes(b"clip")
+    Image.new("RGB", (48, 48)).save(graphic.with_suffix(".jpg"))
+    monkeypatch.setattr(scene_planner.graphic_match, "judgeable", lambda g: True)
+    monkeypatch.setattr(scene_planner.graphic_match, "score", lambda g, line: 0.0)
+    moved, report3 = scene_planner.fit_to_lines(beats, list(plan), [*pool, graphic], "Colossi of Memnon",
+                                                work_dir=run, demoted=demoted)
+    assert moved[2] == graphic and all(r["tier"] != pc.DETAIL_CROP for r in report3["tiers"])
+    exact = [{**r, "tier": pc.EXACT} for r in one]
     assert pc.demotions([exact, exact]) == {}                               # the exact rung is the withdrawals' job
 
 
 def test_an_unchanged_beat_flagged_after_it_passed_is_recorded_and_the_finding_stands():
     pics = [Path("01.jpg"), Path("02_commons.png"), Path("01_commons.jpg")]
-    lines = ["a", "the ruptured lower half", "Strabo heard the statue"]
-    r1 = pc.repair_round(lines, pics, {7})
-    r2 = pc.repair_round(lines, pics, {2, 3})
-    assert pc.flagged_unchanged([r1, r2]) == [{"beat": 2, "picture": "02_commons.png", "line": lines[1]},
-                                              {"beat": 3, "picture": "01_commons.jpg", "line": lines[2]}]
-    assert pc.kept_fallbacks([r2]) == {}                                     # flagged: never pinned past the finding
-    assert pc.flagged_unchanged([r1]) == []
+    beats = [{"text": t} for t in ("a", "the ruptured lower half", "Strabo heard the statue")]
+    r1 = pc.repair_round(beats, pics, {7}, {"fits": [1, 2, 3]})
+    r2 = pc.repair_round(beats, pics, {2, 3}, {"fits": [1, 2, 3]})
+    assert pc.flagged_unchanged([r1, r2]) == [{"beat": 2, "picture": "02_commons.png", "line": beats[1]["text"]},
+                                              {"beat": 3, "picture": "01_commons.jpg", "line": beats[2]["text"]}]
+    assert pc.kept_fallbacks([r2]) == {} and pc.flagged_unchanged([r1]) == []
 
 
 def test_main_keeps_the_rounds_and_reports_a_flip_without_weakening_the_gate():
@@ -283,17 +373,19 @@ def test_main_keeps_the_rounds_and_reports_a_flip_without_weakening_the_gate():
 
     import main
     source = inspect.getsource(main.PipelineCoordinator)
-    assert "picture_coverage.repair_round(" in source and "kept=picture_coverage.kept_fallbacks(" in source
-    assert "demoted=picture_coverage.demotions(" in source and '["flagged_unchanged"]' in source
-    assert "fit_mismatches" not in source                                    # a key fit_to_lines never wrote
+    assert "picture_coverage.repair_round(beats, planned, disqualified_beats, fit_report)" in source
+    assert "kept=picture_coverage.kept_fallbacks(" in source and "demoted=picture_coverage.demotions(" in source
+    assert '["flagged_unchanged"]' in source and "fit_mismatches" not in source
+    assert 'picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))' in source
+    assert '"crop_summary", "crop_check")}' in source                     # the run's record keeps the crop looks
 
 
 # ------------------------------------------------------------------ the replay: Colossi beat 7, three rounds
 def test_replay_of_the_colossi_beat_7_rounds_converges(tmp_path, monkeypatch):
     """Recorded: r1 chart crop (flagged), r2 crop of 07 (passed; beats 4 and 5 flagged), r3 crop of 06 (flagged,
-    blocked). Replayed with the same looks: the chart and the ground never enter a plan, the crop of 07 is planned in
-    round 1 and kept, unchanged, in rounds 2 and 3; the video check (faked from the recorded verdicts) never flags
-    beat 7, and the dirt crop is never drawn."""
+    blocked). Replayed: the chart and the ground are refused by the crop's own look, the crop of 07 is planned in
+    round 1 and kept, unchanged, in rounds 2 and 3; the video check (faked from the recorded findings) never flags
+    beat 7, and no crop is drawn again."""
     calls: list = []
     _looks(monkeypatch, calls)
     pool, plan = _plan(tmp_path)
@@ -302,7 +394,7 @@ def test_replay_of_the_colossi_beat_7_rounds_converges(tmp_path, monkeypatch):
 
     def video_check(pictures, recorded_extra):
         flagged = set(recorded_extra)
-        if not RECORDED.get(("crop:" if pc.is_detail_crop(pictures[2]) else "") + _source(pictures[2]), True):
+        if pc.is_detail_crop(pictures[2]) and _source(pictures[2]) in ("12_commons.jpg", "06_commons.jpg"):
             flagged.add(3)
         return flagged
     rounds: list = []
@@ -315,4 +407,4 @@ def test_replay_of_the_colossi_beat_7_rounds_converges(tmp_path, monkeypatch):
     assert shown[0] == shown[1] == shown[2] and _source(shown[0]) == "07_commons.jpg"
     assert [r[2]["flagged"] for r in rounds] == [False, False, False]
     assert calls.count("crop:06_commons.jpg") == 1 and calls.count("crop:12_commons.jpg") == 1   # round 1 only
-    assert sorted(p.name for p in (run / pc.DETAIL_DIR).rglob("*.png")) == ["07_commons.png"]
+    assert _crops(run) == ["07_commons.jpg"]

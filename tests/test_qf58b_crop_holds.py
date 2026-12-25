@@ -14,11 +14,6 @@ from src import beat_images, config, scene_planner
 from src import picture_coverage as pc
 
 MODERN_LINE = "Today, bridges crack within decades across modern highways."
-# The crop's own look (rc92: no crop enters the plan unseen) says yes: these tests are about the hold limits.
-
-
-def SEES(crop, line):
-    return {"fits": True, "reason": "shows it"}
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +63,7 @@ def test_a_crop_beside_the_opening_photo_is_not_planned_past_six_seconds(tmp_pat
     out = list(pool)                       # beat 2 (k=1) is the line no photo shows; every photo is in use
     durations = [4.5] * 4
     got = scene_planner._cascade_fill(1, MODERN_LINE, out, pool, durations, {}, tmp_path / "run", "",
-                                      only=(pc.DETAIL_CROP,), look=SEES)
+                                      only=(pc.DETAIL_CROP,))
     assert got is not None and got[0] == pc.DETAIL_CROP
     source = scene_planner.picture_id(got[1])
     assert source not in {scene_planner.picture_id(out[0]), scene_planner.picture_id(out[2])}
@@ -82,7 +77,7 @@ def test_a_crop_beside_its_photograph_stays_when_the_joined_hold_is_within_six_s
     out = list(pool)
     durations = [3.0] * 4                  # 3 + 3 s: one 6 s hold, within the limit
     got = scene_planner._cascade_fill(1, MODERN_LINE, out, pool, durations, {}, tmp_path / "run", "",
-                                      only=(pc.DETAIL_CROP,), look=SEES)
+                                      only=(pc.DETAIL_CROP,))
     assert got is not None and scene_planner.picture_id(got[1]) == scene_planner.picture_id(pool[0])
 
 
@@ -99,7 +94,7 @@ def test_a_crop_of_the_next_beats_photograph_counts_its_hold_too(tmp_path):
 def test_when_every_source_is_beside_itself_past_the_limit_no_crop_is_planned(tmp_path):
     pool = approved_pool(tmp_path / "topic", 1)
     got = scene_planner._cascade_fill(1, MODERN_LINE, [pool[0], pool[0]], pool, [4.5, 4.5], {}, tmp_path / "run",
-                                      "", only=(pc.DETAIL_CROP,), look=SEES)
+                                      "", only=(pc.DETAIL_CROP,))
     assert got is None
 
 
@@ -108,13 +103,13 @@ def test_a_landscape_video_keeps_its_crop_choice(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "VIDEO_HEIGHT", 1080)
     pool = approved_pool(tmp_path / "topic", 4)
     got = scene_planner._cascade_fill(1, MODERN_LINE, list(pool), pool, [4.5] * 4, {}, tmp_path / "run", "",
-                                      only=(pc.DETAIL_CROP,), look=SEES)
+                                      only=(pc.DETAIL_CROP,))
     assert got is not None and scene_planner.picture_id(got[1]) == scene_planner.picture_id(pool[0])
 
 
 def test_the_planner_fills_a_beat_after_the_opening_without_a_long_hold(tmp_path, monkeypatch):
     def look(path, query, size=512, ask=None):
-        bad = "modern" in query.lower() and pc.DETAIL_DIR not in Path(path).parts   # its crop shows the line
+        bad = "modern" in query.lower()
         return {"checked": True, "shows": not bad, "burned_in_text": False, "reason": "not that" if bad else "it"}
     monkeypatch.setattr(beat_images, "picture_look", look)
     pool = approved_pool(tmp_path / "topic", 3)

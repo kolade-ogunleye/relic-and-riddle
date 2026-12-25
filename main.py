@@ -5788,11 +5788,12 @@ class PipelineCoordinator:
                              f"beats: {len(held['merged'])} held over two or more lines, {len(held['repeats'])} repeated, "
                              f"{len(reserve_used)} reserve context photo(s) used", source="scene_plan")
             payload["picture_fit"] = {k: fit_report.get(k) for k in ("judged", "cached", "swapped", "graphic", "generated", "held",
-                                                                      "unshown", "stopped", "stand_in")}
+                                                                      "unshown", "stopped", "stand_in",
+                                                                      "crop_summary", "crop_check")}
             # Which cascade tier filled each beat (src/picture_coverage.py), in the run folder for the video check and
             # the operator; a beat a lower tier covered is a warning there, not a blocker (video_qa.coverage_severity).
             from src import picture_coverage
-            coverage = picture_coverage.write(run_dir, beats, scenes, fit_report)
+            coverage = picture_coverage.write(run_dir, beats, scenes, fit_report, subject=topic.get("title", ""))
             payload["beat_coverage"] = {"file": picture_coverage.COVERAGE_FILE, "summary": coverage["summary"]}
             used_graphics = [p.stem.replace("graphic_", "") for p in own_graphics if p in scenes]
             payload["graphics_note"] = ("🗺 Original graphics in this video: " + ", ".join(used_graphics)) if used_graphics else ""
@@ -6072,9 +6073,7 @@ class PipelineCoordinator:
                                   | {f.beat for f in scene_findings})
             # rc92: the round as rendered, so the next keeps its passed lower-tier pictures (a detail crop is no
             # candidate: it was drawn again, and failed, where it had passed) and leaves a rung failed twice
-            repair_rounds.append(picture_coverage.repair_round(
-                [b.get("text") for b in beats], planned, disqualified_beats,
-                {str(r.get("to")): str(r.get("tier")) for r in fit_report.get("tiers") or [] if isinstance(r, dict)}))
+            repair_rounds.append(picture_coverage.repair_round(beats, planned, disqualified_beats, fit_report))
             again = picture_coverage.flagged_unchanged(repair_rounds)
             if again:   # the finding stands (the conservative rule); said, and counted for the measurement
                 payload["self_healing_actions"][-1]["flagged_unchanged"] = again

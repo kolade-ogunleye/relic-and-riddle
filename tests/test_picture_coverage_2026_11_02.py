@@ -153,8 +153,7 @@ def _beats(*lines):
 
 
 def test_a_detail_crop_of_a_strong_approved_photo_fills_the_beat_before_a_held_shot(tmp_path, monkeypatch):
-    # the crop's own look (rc92) passes it: a detail of the topic's photo shows the line
-    _judge(monkeypatch, wrong=lambda name, line: "modern" in line.lower() and not name.endswith(".png"))
+    _judge(monkeypatch)
     topic = tmp_path / "topic"
     hook = _photo(topic, "01_commons.jpg", (3000, 2400), noise=True)
     _approved(topic, "01_commons.jpg")
@@ -290,7 +289,7 @@ def test_a_warning_does_not_block_the_release_gate():
 
 def test_main_grades_the_video_check_with_the_coverage_record():
     src = Path(main.__file__).read_text(encoding="utf-8")
-    assert "picture_coverage.write(run_dir, beats, scenes, fit_report)" in src
+    assert "picture_coverage.write(run_dir, beats, scenes, fit_report, subject=" in src
     assert "coverage_severity(payload[\"video_check\"][\"issues\"]" in src
 
 

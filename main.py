@@ -7030,11 +7030,13 @@ class PipelineCoordinator:
     CREDITS_PAGE_WAIT = 180            # seconds a post made at once waits for the page it just published
     CREDITS_PAGE_AGAIN = 30 * 60       # a page that is not live is published again after this long, a few times
     CREDITS_PAGE_TRIES = 6
+    _credits_page_failed = ""          # why the last publishing failed, in plain words; "" when it did not
 
     def _publish_credits_page(self, run_id: str, wait: float = 0) -> bool:
         """Publishes an approved run's credits page and says whether it is live and complete (asked for `wait` seconds).
         Whatever goes wrong is logged and costs nothing: the post then carries its full credits."""
         from src import credits_page, publishable
+        self._credits_page_failed = ""
         try:
             if not credits_page.enabled() or self.db.get_setting("run_mode:" + run_id) == "dry_run":
                 return False
@@ -7055,6 +7057,7 @@ class PipelineCoordinator:
                 credits_page.forget(str(record[publishable.SHORT_COPY].get("address")))
         except Exception as e:  # noqa: BLE001 - an approval and a post never fail for the page
             log.warning("The credits page of %s could not be published: %s", run_id, e)
+            self._credits_page_failed = str(e) if isinstance(e, credits_page.PageProblem) else type(e).__name__
             return False
 
     def follow_credits(self, now: datetime | None = None) -> None:
@@ -7085,8 +7088,9 @@ class PipelineCoordinator:
             if not live and state["tries"] > 2 and not state.get("said"):
                 state["said"] = True
                 _notice(self, f"⚠️ <b>Credits page not live</b> for {html.escape(self.db.run_label(run_id))}: "
-                        f"{html.escape(found.why[:300])}\n\nIts posts go out with their full credits until the page is "
-                        "live; nothing is held. It is tried again by itself.", section="needs", key=item, run=run_id,
+                        f"{html.escape((self._credits_page_failed or found.why)[:300])}\n\nIts posts go out with "
+                        "their full credits until the page is live; nothing is held. It is tried again by itself.",
+                        section="needs", key=item, run=run_id,
                         actions=self._episode_action(run_id))
             self.db.set_setting(key, json.dumps(state))
 
@@ -8935,8 +8939,8 @@ def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | 
     why = credits_page.setup_problem()
     if action == "status":
         print(f"Short captions are {'off: ' + why if why else 'on, at ' + credits_page.address_of('')}")
-        print("The pages are pushed to a git remote." if config.CREDITS_PAGE_GIT_REMOTE else
-              "No git remote is set: files are written and nothing is pushed.")
+        print(credits_page.token_report() if config.CREDITS_PAGE_GIT_REMOTE else
+              "CREDITS_PAGE_GIT_REMOTE is empty: files are written and nothing is published.")
         return 0
     if push and (why or not config.CREDITS_PAGE_GIT_REMOTE):
         print(f"Nothing was pushed: {why or 'CREDITS_PAGE_GIT_REMOTE is empty'}.")
@@ -10942,11 +10946,12 @@ def main(argv=None) -> int:
     facts_p.add_argument("--force", action="store_true", help="Rebuild even if a fresh sheet exists")
     credits_p = sub.add_parser("credits-pages", help="The public credits pages of past episodes")
     credits_p.add_argument("action", choices=("backfill", "status", "share-alike"),
-                           help="backfill: pages for past episodes; status: whether short captions are on, or why not; "
+                           help="backfill: pages for past episodes; status: whether short captions are on, or why not, "
+                                "and whether the token works and when it ends; "
                                 "share-alike: the booked posts a rollback to rc91 or rc89 would refuse")
     credits_p.add_argument("run_ids", nargs="*", help="only these runs (default: every run that has posted)")
     credits_p.add_argument("--out", type=Path, help="the folder to write the site into (required without --push)")
-    credits_p.add_argument("--push", action="store_true", help="publish to the configured git remote")
+    credits_p.add_argument("--push", action="store_true", help="publish to the GitHub repository of the settings")
     policy_p = sub.add_parser("policy", help="Check for new Meta policy changes now (web-searched, sourced)")
     policy_p.add_argument("--telegram", action="store_true", help="Also send the digest to Telegram")
     update_p = sub.add_parser("update", help="Check pinned packages for updates and known vulnerabilities")
@@ -11804,6 +11809,13 @@ def main(argv=None) -> int:
 
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
+
+        def credits_token_check():   # nothing while no credits page is set up; one notice 14 days before the end
+            from src import credits_page
+            credits_page.notify_token(coordinator.db, bot)
+
+        scheduler.add_job(credits_token_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(UTC))
 
         def monetised_names_check():
             # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and

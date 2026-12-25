@@ -98,7 +98,8 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/cover_fit.py` | The cover copy's fit, checked before render with the renderers' own rule (design-freeze cycle 0 round 8, lander ruling on the floors): a YouTube or Reel... |
 | `src/cover_selector.py` | Which cover style a Reel goes out in: the fixed style while cover selection is frozen (QF-82, 2026-11-11). |
 | `src/credits.py` | Licence and review tracking for fetched scene images. |
-| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, pushed to a shared site, read back over HTTPS. |
+| `src/credits_page.py` | The public credits page of each episode, which lets its captions carry one short credit line (rc91): made from the run's ledger, published to a shared site, read back over HTTPS. |
+| `src/github_branch.py` | This channel's section of that site's branch, read and written through GitHub's API with one token (rc92): one commit a publishing, never forced, no git. |
 | `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
 | `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
 | `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |

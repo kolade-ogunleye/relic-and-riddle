@@ -6,7 +6,6 @@ are kept here as tests."""
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -457,77 +456,6 @@ def test_another_version_joins_the_page_and_a_posted_one_stays(page_on, stone):
     assert page_on.version_id("run_stone") in shown and page_on.version_id("run_two") in shown
 
 
-# ------------------------------------------------------------------------------------------------ the push
-def _git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8").stdout
-
-
-@pytest.fixture
-def remote(tmp_path, page_on, monkeypatch):
-    """The shared site: a bare repository whose publishing branch holds another channel and the root index."""
-    bare, seed = tmp_path / "site.git", tmp_path / "seed"
-    _git("init", "--quiet", "--bare", str(bare))
-    _git("init", "--quiet", "-b", "pages", str(seed))
-    (seed / "other-channel").mkdir()
-    (seed / "index.html").write_text("root, kept by hand", encoding="utf-8")
-    (seed / "other-channel" / "index.html").write_text("theirs", encoding="utf-8")
-    _commit(seed, "seed")
-    _git("push", "--quiet", str(bare), "pages", cwd=seed)
-    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", bare.as_posix())
-    monkeypatch.setattr(page_on.time, "sleep", lambda s: None)
-    return bare, seed
-
-
-def _commit(tree, message):
-    _git("add", "--all", cwd=tree)
-    _git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", message, cwd=tree)
-
-
-def _on(bare, path):
-    return _git("--git-dir", str(bare), "show", f"pages:{path}")
-
-
-def test_a_push_touches_this_channels_section_only_under_a_neutral_name(remote, page_on, stone):
-    bare, _ = remote
-    slug, = _publish(page_on, stone[0])
-    assert slug == "stone-city"
-    changed = _git("--git-dir", str(bare), "show", "--name-only", "--format=%an <%ae>|%cn <%ce>", "pages").split()
-    assert all(p.startswith("st/") for p in changed if "/" in p and "|" not in p)
-    who = _git("--git-dir", str(bare), "log", "-1", "--format=%an %ae %cn %ce", "pages").strip()
-    assert who == " ".join([config.CREDITS_PAGE_COMMIT_NAME, config.CREDITS_PAGE_COMMIT_EMAIL] * 2)
-    assert _on(bare, "index.html") == "root, kept by hand" and _on(bare, "other-channel/index.html") == "theirs"
-    before = _git("--git-dir", str(bare), "rev-parse", "pages")
-    _publish(page_on, stone[0])                                                       # nothing new: no commit
-    assert _git("--git-dir", str(bare), "rev-parse", "pages") == before
-
-
-def test_a_push_another_channel_overtook_is_made_again_never_forced(remote, page_on, stone, monkeypatch):
-    bare, seed = remote
-    git, overtaken = page_on._git, []
-
-    def racing(site, *args):
-        if args[0] == "push" and not overtaken:
-            overtaken.append(True)
-            (seed / "other-channel" / "new.html").write_text("theirs, just now", encoding="utf-8")
-            _commit(seed, "theirs")
-            _git("push", "--quiet", str(bare), "pages", cwd=seed)
-        assert "--force" not in args or args[0] == "checkout"
-        return git(site, *args)
-    monkeypatch.setattr(page_on, "_git", racing)
-    _publish(page_on, stone[0])
-    assert overtaken and _on(bare, "other-channel/new.html") == "theirs, just now"     # theirs is kept
-    assert "Ann Lee" in _on(bare, "st/stone-city/index.html")
-
-
-def test_no_key_path_in_what_a_failed_push_says(page_on, stone, monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", (tmp_path / "nowhere.git").as_posix())
-    monkeypatch.setattr(config, "CREDITS_PAGE_DEPLOY_KEY", str(tmp_path / "secret_key"))
-    monkeypatch.setattr(page_on.time, "sleep", lambda s: None)
-    with pytest.raises(page_on.PageProblem) as said:
-        _publish(page_on, stone[0])
-    assert "secret_key" not in str(said.value)
-
-
 # ------------------------------------------------------------------------------------------------ the live check
 class _Answer:
     def __init__(self, status=200, body=b"", location=""):
@@ -762,7 +690,7 @@ def test_approve_publishes_the_page_and_the_daemon_again_while_it_is_not_live(st
 
 @pytest.mark.parametrize("remote_set, waits", [("", False), ("git@example.invalid:x/y.git", True)])
 def test_a_post_made_now_waits_only_for_a_page_that_was_pushed(stone, web, page_on, monkeypatch, remote_set, waits):
-    """Review 2, R3: without a git remote it waited its three minutes for a page nothing would publish."""
+    """Review 2, R3: without a remote it waited its three minutes for a page nothing would publish."""
     import main
     db, *_ = _approved(stone, monkeypatch)
     coordinator = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
@@ -824,22 +752,6 @@ def test_an_edit_sent_back_with_the_short_line_is_stored_without_it():
     assert without_short_lines(old) == old and credit_line_problems(old.splitlines()[-1]) == []
 
 
-def test_backfill_writes_files_and_pushes_only_when_told(stone, remote, page_on, tmp_path, monkeypatch, capsys):
-    import main
-    db, bare = stone[0], remote[0]
-    db.record_publication("stone_city", "run_stone", "upload-post", "published", {})
-    out = tmp_path / "written"
-    assert main.credits_pages_command(db, "backfill", [], None, False) == 1            # says where, or --push
-    assert main.credits_pages_command(db, "backfill", [], out, False) == 0
-    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
-        "st/index.html", "st/stone-city/credits.json", "st/stone-city/index.html"]
-    with pytest.raises(subprocess.CalledProcessError):
-        _on(bare, "st/index.html")
-    assert main.credits_pages_command(db, "backfill", ["run_stone"], None, True) == 0
-    assert "Ann Lee" in _on(bare, "st/stone-city/index.html")
-    capsys.readouterr()
-
-
 @pytest.mark.parametrize("name, value", [
     ("CREDITS_PAGE_BASE_URL", "http://credits.example.org"), ("CREDITS_PAGE_BASE_URL", "https://x.example/?a=b"),
     ("CREDITS_PAGE_CHANNEL_SLUG", ""), ("CREDITS_PAGE_CHANNEL_SLUG", "../other"), ("CREDITS_PAGE_CHANNEL_NAME", ""),
@@ -892,25 +804,6 @@ def test_a_carousel_names_the_museum_too(stone, web, page_on, monkeypatch):
     _serve(web, page_on)
     assert post() == "published"
     assert all("National Park Service (Public domain, cropped)" in t for t in sent[-1].by_platform.values())
-
-
-def test_a_stalled_ssh_is_stopped_with_git(stone, page_on, monkeypatch, tmp_path):
-    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes. The
-    stand-in is named by its path: Git for Windows puts its own ssh before the PATH it was given (Windows CI)."""
-    import time
-    fake = tmp_path / "bin"
-    fake.mkdir()
-    ran = tmp_path / "ran"
-    (fake / "ssh").write_text(f"#!/bin/sh\n: > '{ran.as_posix()}'\nsleep 45\n", encoding="utf-8", newline="\n")
-    (fake / "ssh").chmod(0o755)
-    monkeypatch.setattr(page_on, "SSH", f'"{(fake / "ssh").as_posix()}"')
-    monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", "ssh://git@example.invalid/x.git")
-    monkeypatch.setattr(page_on, "GIT_SECONDS", 5)
-    monkeypatch.setattr(page_on, "PUSHES", 1)
-    started = time.monotonic()
-    with pytest.raises(page_on.PageProblem, match="did not finish"):
-        _publish(page_on, stone[0])
-    assert time.monotonic() - started < 30 and ran.exists()
 
 
 @pytest.mark.parametrize("bad", ["<![x[", "<![if IE]>", "<!DOCTYPE [<!x", "<![CDATA[", "\x00", "<!-", "<section id='",
@@ -1032,13 +925,6 @@ def test_a_private_short_never_waits_for_the_page(stone, web, page_on, monkeypat
         page_on._CACHE.clear()
     now = _envelope(db, run_dir, payload)
     assert now["credits"]["form"] == "full" and form_uploaded(now, content_of(short)) is None
-
-
-def test_a_lock_git_left_behind_stops_no_later_page(remote, stone, page_on):
-    """F7 (test K)."""
-    _publish(page_on, stone[0])
-    (Path(config.CREDITS_SITE_DIR) / ".git" / "index.lock").write_text("", encoding="utf-8")
-    assert _publish(page_on, stone[0]) == ["stone-city"]
 
 
 def test_marks_that_turn_the_text_round_do_not_reach_the_page(page_on, tmp_path):

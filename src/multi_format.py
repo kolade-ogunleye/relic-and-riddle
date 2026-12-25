@@ -1301,13 +1301,13 @@ class MultiFormatGenerator:
         return (mx - px(16), px(header) - px(16), mx + _mh.group_width(size) + px(16), base + px(16))
 
     @classmethod
-    def photo_window(cls, archetype: str, facebook: bool = False, second: bool = False):
+    def photo_window(cls, archetype: str, facebook: bool = False, second: bool = False, pair=None):
         """The photo-fitness Window (src/photo_fitness.py) of a slide's photograph: its size on the canvas, the part
         of it that shows clear of the text stack and the fade, and the masthead's box where the picture runs under
-        it. `second`: a comparison slide's lower photograph. The pickers (deck_photo_guard) and the renderer
-        (_fill) ask the same question of the same window."""
+        it. A comparison slide's is one of its two windows (_pair_windows of the photographs `pair`; one over the
+        other when they are not given), `second` the right or lower one's. The pickers (deck_photo_guard) and the
+        renderer (_fill) ask the same question of the same window."""
         from . import photo_fitness as pf
-        from .brand_system import tok
         cw, chh = cls.CAROUSEL_SIZE
         px = cls._px(cw)
         box = cls._masthead_box(cw, facebook, archetype, inset=facebook and archetype == "cover")
@@ -1319,13 +1319,28 @@ class MultiFormatGenerator:
                              name=f"carousel {archetype}")
         ph = px(cls.band_first(archetype, facebook))
         if archetype == "comparison":
-            gutter = px(tok("plate.gutter"))
-            half = (ph + px(40) - gutter) // 2
-            if second:
-                low = ph + px(150) - half - gutter
-                return pf.Window((cw, low), view=(0, 0, cw, max(1, ph - half - gutter)), name="carousel comparison 2")
-            return pf.Window((cw, half), protected=prot, name="carousel comparison 1")
+            # the pair starts under the masthead, so neither window has its box to keep clear
+            win = cls._pair_windows(pair, min(int(box[3]), ph // 3) if prot else 0, ph, cw, px)[int(second)]
+            return pf.Window((win[2] - win[0], win[3] - win[1]), name=f"carousel comparison {1 + second}")
         return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=prot, name=f"carousel {archetype}")
+
+    @classmethod
+    def _pair_windows(cls, pair, p_top: int, ph: int, cw: int, px):
+        """The two windows of a comparison slide's band, `p_top` to `ph`, on an ink gutter: side by side for upright or
+        square photographs (their mean shape PAIR_BESIDE at most), else, or without the photographs, one over the
+        other."""
+        from .brand_system import tok
+        g = px(tok("plate.gutter"))
+        shapes = []
+        for q in pair or ():
+            with Image.open(q) as pic:
+                w, h = ImageOps.exif_transpose(pic).size
+            shapes.append(w / h)
+        if shapes and (shapes[0] * shapes[1]) ** 0.5 <= cls.PAIR_BESIDE:
+            half = (cw - g) // 2
+            return (0, p_top, half, ph), (half + g, p_top, cw, ph)
+        mid = (p_top + ph - g) // 2
+        return (0, p_top, cw, mid), (0, mid + g, cw, ph)
 
     @staticmethod
     def _fill(photo: Path, size: tuple[int, int], top: bool = True, view=None) -> Image.Image:
@@ -1609,9 +1624,11 @@ class MultiFormatGenerator:
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
     # The photo band's least height: a two-line deck's kicker line. The band ends at the stack's top wherever that lies
-    # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both.
-    SPLIT_PHOTO_H = 799     # one less than the even share: rounded, 800 took a pixel, and a stat's number a step
-    SPLIT_PHOTO_H_FB = 706
+    # lower (_zone_edge). Per copy, as the text line is; under one line LF1 had one height for both. The fractions make
+    # the text's room under it (key_line less this, each rounded) 488 design px at 1080 and at 1440: with whole numbers
+    # one size or the other lost or gained a pixel, and a stack that just fits took another type step there.
+    SPLIT_PHOTO_H = 799.6
+    SPLIT_PHOTO_H_FB = 706.6
 
     # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
     # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
@@ -1620,7 +1637,7 @@ class MultiFormatGenerator:
     SPLIT_PHOTO_H_FB_LADDER = 592
 
     @classmethod
-    def band_first(cls, archetype: str, facebook: bool) -> int:
+    def band_first(cls, archetype: str, facebook: bool) -> float:
         """The least photo band (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, on Facebook SPLIT_PHOTO_H_FB, or
         SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
         if not facebook:
@@ -2477,7 +2494,8 @@ class MultiFormatGenerator:
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
     ZONE_LOSS = 0.37         # of a photograph's height: a crop that fills the band takes no more, else it is drawn
                              # whole (about a third: a square one still fills a two-line slide's band)
-    SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides: past it a panorama is drawn whole
+    SIDE_LOSS = 0.45         # of a wide one's width, evenly from both sides, at most: a panorama leaves ink above it
+    WHOLE_FROM = 4.0         # a picture this many times as wide as high is one long thing (a chisel): never cut
     FOOT_LOSS, TOP_LOSS = 0.20, 0.10   # that loss: its foot first, then its top, at most this much, the rest its foot
     SKY_EDGE, SKY_DRIFT = 16, 40   # plain_top for the band: soft cloud over a subject is plain too (more cut a top)
     ZONE_FULL = 0.88         # an upright one that comes this near the full width once its foot is given up fills it
@@ -2621,7 +2639,8 @@ class MultiFormatGenerator:
         at its foot; a wide one's evenly at its sides. Where that would take more than ZONE_LOSS of its height, all that
         is plain at its top goes and ZONE_LOSS at its foot, and what remains, its first detail at `k_top`, fills the
         zone where it comes to ZONE_FULL of the width at the zone's height; else it stands so in the middle: "upright".
-        "whole": a panorama that would lose more than SIDE_LOSS of its width. Measured on the 119 labelled subjects
+        "wide": a panorama that would lose more than SIDE_LOSS of its width to fill it loses that much and stands on the
+        text; from WHOLE_FROM on "whole", its full width. Measured on the 119 labelled subjects
         (docs/reviews/rc92-covers-2026-12-25/carousel.md): the crop centred on the median subject had cut the top of 87
         of them, the Colossi's heads with it."""
         W, h = size
@@ -2630,8 +2649,10 @@ class MultiFormatGenerator:
         s = max(cw / W, H / h)
         cut = 1 - H / (s * h)
         if 1 - cw / (s * W) > cls.SIDE_LOSS:
-            k = cw / W
-            return "whole", (k, x0, y1 - k * h), (x0, round(y1 - k * h), x1, y1)
+            whole = W >= cls.WHOLE_FROM * h
+            k = cw / (W if whole else (1 - cls.SIDE_LOSS) * W)
+            return ("whole" if whole else "wide",
+                    (k, x0 + (cw - k * W) / 2, y1 - k * h), (x0, round(y1 - k * h), x1, y1))
         if cut <= cls.ZONE_LOSS:
             top = min(cut, max(plain, min(cls.TOP_LOSS, cut - cls.FOOT_LOSS)))
             return "fill", (s, x0 + (cw - s * W) / 2, y0 - top * s * h), tuple(zone)
@@ -2647,7 +2668,6 @@ class MultiFormatGenerator:
         grows with the luma step, so a bright ground is no lid), the same for one photo or two, ending where the
         single photo's does; two photographs are two windows on an INK gutter of tok("plate.gutter") design px (an
         8 px gutter between two pictures of one subject read as a seam inside one composite picture)."""
-        from .brand_system import tok
         px = self._px(cw)
         if ph is None:
             ph = px(self.SPLIT_PHOTO_H)
@@ -2678,25 +2698,14 @@ class MultiFormatGenerator:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:
                 _render_state.held_subject = held[0]
-                if place(photo, zone, held) in ("whole", "upright"):
+                if place(photo, zone, held) in ("whole", "wide", "upright"):
                     fade = 40                   # it keeps what is left of its foot: the short edge of a two-photo slide
         else:
             # Two photographs fill two windows on an ink gutter (operator ruling, 2026-12-25): upright or square ones
             # side by side, their tops kept; wide ones one over the other over the full width, each subject-held in its
             # window as before (layout c8 round 5), the lower one's clear of the band's fade
             fade = 40
-            g = px(tok("plate.gutter"))
-            shapes = []
-            for q in (photo, photo2):
-                with Image.open(q) as pic:
-                    w, h = ImageOps.exif_transpose(pic).size
-                shapes.append(w / h)
-            if (shapes[0] * shapes[1]) ** 0.5 <= self.PAIR_BESIDE:
-                half = (cw - g) // 2
-                wins = ((0, p_top, half, ph), (half + g, p_top, cw, ph))
-            else:
-                mid = (p_top + ph - g) // 2
-                wins = ((0, p_top, cw, mid), (0, mid + g, cw, ph))
+            wins = self._pair_windows((photo, photo2), p_top, ph, cw, px)
             for q, win in zip((photo, photo2), wins, strict=True):
                 size = (win[2] - win[0], win[3] - win[1])
                 keep = (*win[:3], win[3] - (px(fade) if win[3] == ph else 0))
@@ -4410,7 +4419,7 @@ def deck_photo_guard(cards: list[dict[str, Any]], chosen: list[Path], stills: li
         allow = k >= len(cards) or present_line(cards[k])
         used = {pid(p) for j, p in enumerate(out) if j != k}
         spare = [s for s in stills if pid(s) not in used and pid(s) != pid(out[k])
-                 and (allow or not modern.get(pid(s))) and not _slide_unfit(cards, k, s)]
+                 and (allow or not modern.get(pid(s))) and not _slide_unfit(cards, k, s, out[(k + 1) % len(out)])]
         if not spare:   # kept as chosen: the choice's "unfit" names the measures (its reason stands)
             kept_unfit[k] = bad
             continue
@@ -4428,11 +4437,12 @@ def deck_photo_guard(cards: list[dict[str, Any]], chosen: list[Path], stills: li
     return out, choice
 
 
-def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
+def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path, beside: Path | None = None) -> list[str]:
     """Why `photo` is unfit for slide k's window on either copy (photo_fitness problems; [] when it is fit, when the
     slide draws no photograph of its own or when the photo cannot be read: the renderer decides then). Judged on the
-    window as asked (the ladder's order: another photograph before another crop of this one); a structure under the
-    masthead counts only when no window of the photograph clears it (the deck window rule moves it first)."""
+    window as asked, a comparison slide's as it stands with `beside`, the next slide's photograph (the ladder's order:
+    another photograph before another crop of this one); a structure under the masthead counts only
+    when no window of the photograph clears it (the deck window rule moves it first)."""
     from . import photo_fitness as pf
     from .image_presentation import full_image
     if k >= len(cards):
@@ -4445,7 +4455,7 @@ def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
             return []
         out: list[str] = []
         for facebook in (False, True):
-            window = MultiFormatGenerator.photo_window(archetype, facebook)
+            window = MultiFormatGenerator.photo_window(archetype, facebook, pair=beside and (photo, beside))
             rec = pf.place(Path(photo), window, fixed=True)        # the window as asked: the plain centred fit
             bad = [p for p in rec["problems"] if p != "protected"]
             if "protected" in rec["problems"]:
@@ -4464,7 +4474,7 @@ def _slide_unfit(cards: list[dict[str, Any]], k: int, photo: Path) -> list[str]:
 
 def _deck_fits(cards: list[dict[str, Any]], photos: list[Path]) -> list[list[str]]:
     """_slide_unfit for each slide's chosen photograph."""
-    return [_slide_unfit(cards, k, p) for k, p in enumerate(photos)]
+    return [_slide_unfit(cards, k, p, photos[(k + 1) % len(photos)]) for k, p in enumerate(photos)]
 
 
 # ---------------------------------------------------------------- what a posted slide shows

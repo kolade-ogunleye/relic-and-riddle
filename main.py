@@ -8315,7 +8315,8 @@ class PipelineCoordinator:
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
                     in_use=self._photo_in_use(run_id),
-                    approved=run.get("status") in ("approved", "scheduled", "published"))
+                    approved=run.get("status") in ("approved", "scheduled", "publishing", "publish_unknown",
+                                                   "published"))
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:

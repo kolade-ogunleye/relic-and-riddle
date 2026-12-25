@@ -455,22 +455,27 @@ def test_an_edit_telegram_refuses_leaves_it_approved_and_is_drawn_later(chat, mo
 def test_when_the_edits_are_refused_after_a_restart_the_answer_names_resend_and_it_works(chat, monkeypatch, db):
     c = chat("one")
     db.set_setting(review_panel.APPROVE_NUMBER, "abc123")                 # the bot started again
-    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
     refuse(c, monkeypatch, RuntimeError("Telegram editMessageMedia failed: HTTP 400 Bad Request"), "editMessageMedia")
     old = c.data(APPROVE)
     for _ in range(3):
         assert c.after(20).tap(old) == review_panel.NOT_YET_REFUSED
     assert c.decision("one") == "pending"
-    asked = items(db, "undelivered:one")
+    asked = items(db, "redraw-refused:one")
     assert len(asked) == 1 and [a["text"] for a in asked[0]["actions"]] == ["Resend for review"]
     run = db.get_run("one")                                               # what its button does, edits still refused
     new = c.bot.send_approval_request(pathlib.Path(run["master_video_path"]), pathlib.Path(run["thumbnail_cover_path"]),
                                       run["script_payload"], "one")
-    assert new != c.mid and c.mid in c.fake.deleted and not items(db, "undelivered:one")
+    assert new != c.mid and c.mid in c.fake.deleted and not items(db, "redraw-refused:one")
     assert c.after(4).tap(old, mid=c.mid) == review_panel.CHANGED_REVIEW and c.decision("one") == "pending"
-    c.after(4).tap(c.data(APPROVE, new), mid=new)
+    # the edits are still refused: a second Resend leaves a working Approve too, and the first one's is dead
+    first = c.data(APPROVE, new)
+    third = c.bot.send_approval_request(pathlib.Path(run["master_video_path"]),
+                                        pathlib.Path(run["thumbnail_cover_path"]), run["script_payload"], "one")
+    assert third != new and new in c.fake.deleted
+    assert c.after(4).tap(first, mid=new) == review_panel.CHANGED_REVIEW and c.decision("one") == "pending"
+    c.after(4).tap(c.data(APPROVE, third), mid=third)
     assert c.decision("one") == "approved"
-    assert real
 
 
 def test_the_item_that_asks_for_a_resend_closes_when_the_card_can_be_drawn_again(chat, monkeypatch, db):
@@ -478,12 +483,40 @@ def test_the_item_that_asks_for_a_resend_closes_when_the_card_can_be_drawn_again
     db.set_setting(review_panel.APPROVE_NUMBER, "abc123")
     real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
     c.after(20).tap(APPROVE)
-    assert items(db, "undelivered:one")
+    assert items(db, "redraw-refused:one")
     monkeypatch.setattr(c.bot, "_api", real)
     c.bot.review.tick(c.now())
-    assert not items(db, "undelivered:one")
+    assert not items(db, "redraw-refused:one")
     c.after(4).tap(APPROVE)
     assert c.decision("one") == "approved"
+
+
+def test_a_refused_redraw_does_not_end_the_runs_wait_and_its_batch_goes_on(chat, monkeypatch, db):
+    """The card is in the chat: the wait goes on to the approval, and the batch counts no failure."""
+    import main
+    c = chat("one")
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")
+    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    assert c.after(20).tap(APPROVE) == review_panel.NOT_YET_REFUSED and items(db, "redraw-refused:one")
+    assert not c.bot.review_undelivered("one")
+    c.bot.background_polling, polls = True, []
+
+    def next_poll(seconds):
+        polls.append(seconds)
+        if len(polls) == 2:                                               # Telegram takes the edits again
+            monkeypatch.setattr(c.bot, "_api", real)
+            c.bot.review.tick(c.now())
+            c.after(4).tap(APPROVE)
+        assert len(polls) < 5
+    monkeypatch.setattr(telegram_bot.time, "sleep", next_poll)
+    outcome = c.bot.wait_for_decision("one", timeout_seconds=600)
+    assert outcome == "approved" and len(polls) == 2                      # base: "undelivered", before any poll
+    assert not items(db, "redraw-refused:one")
+    db.set_setting(main.BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+    db.set_setting("produce_remaining", "3")
+    said = []
+    assert main.batch_step(db, outcome, lambda text, **kw: said.append(text), run_id="one", launched=True) is True
+    assert not any("failed" in text for text in said) and not db.get_setting(main.BATCH_FAILURES_KEY)
 
 
 def test_an_edit_whose_answer_was_lost_is_replaced_by_the_approved_card(chat, monkeypatch, db):
@@ -565,13 +598,14 @@ def taken_back(c, db):
     c.after(3).tap(UNDO, handler=cancel)
 
 
-@pytest.mark.parametrize("status", ["posting", "published", "unknown", "blocked", "run published"])
+@pytest.mark.parametrize("status", ["posting", "published", "unknown", "blocked", "run published",
+                                    "run publishing", "run publish_unknown"])
 def test_a_card_taken_back_never_says_nothing_goes_out_once_something_did_or_may(chat, db, status):
     c = chat("one")
     taken_back(c, db)
     assert "Nothing goes out" in caption(c.fake, c.mid)
-    if status == "run published":                                         # posted with no booking: Post for real
-        db.update_run("one", "published")
+    if status.startswith("run "):                                         # with no booking: Post for real
+        db.update_run("one", status[4:])
     else:                                                                 # booked again, and its time came
         post = book(db, "one", 60)
         db.update_scheduled_post(post, status)

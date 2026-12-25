@@ -538,10 +538,12 @@ class ReviewPanel:
                        if p["kind"] == "reel"), None)
         due = str(booked["due_at"]) if booked else None
         until, now = self.undo_until(run_id), self.clock()
-        out = (self.db.get_run(run_id) or {}).get("status") == "published"
+        status = (self.db.get_run(run_id) or {}).get("status")
+        out = status == "published"
         # A part of it is being posted, went out, may have or is held: neither taken back nor waiting for its Undo
-        begun = not booked and (out or bool(self.db.list_scheduled_posts(
-            ("posting", "published", "unknown", "blocked"), run_id=run_id)))
+        begun = not booked and (status in ("published", "publishing", "publish_unknown")
+                                or bool(self.db.list_scheduled_posts(("posting", "published", "unknown", "blocked"),
+                                                                     run_id=run_id)))
         if view.get("back") == run_id and not booked and not begun:
             return ["back", None, None]
         if until and now < until and not begun:
@@ -692,11 +694,13 @@ class ReviewPanel:
                 drawn = self.draw(view={**view, "notice": why})
                 if not drawn and why == NOT_YET_AWAY and self.message() == mid and self._may_draw():
                     # Its Approve keeps the old number while Telegram refuses the edit, so no tap on it can count:
-                    # the way on is a new card. Its item says so once, with the button (closed when a card is drawn)
-                    if not view.get("refused"):
-                        self._save({**self.view(), "refused": True})
+                    # the way on is a new card. Its item says so once, with the button (closed when a card is drawn).
+                    # The card is in the chat, so the item is not "undelivered:", which would end the run's wait
+                    from .notifications import has_open
+                    self._save({**self.view(), "refused": True})
+                    if not has_open(self.db, f"redraw-refused:{run_id}"):
                         self._later(lambda: self.bot._review_undelivered(
-                            run_id, "Telegram refuses to redraw the review card."))
+                            run_id, "Telegram refuses to redraw the review card.", key="redraw-refused"))
                     return NOT_YET_REFUSED, None
             return why, None
         if not self._decide(view, int(mid), "approved", by):
@@ -785,11 +789,13 @@ class ReviewPanel:
         if not view or view.get("run") == run_id or old:
             view = self._summary_view(view, run_id)
         shown, before = self.message(), self.view()
-        if not self.draw(view=view) and not (before.get("refused") and before.get("run") == run_id
-                                             and shown == self.message() and self._replace_uncertain(shown, view)):
+        if not self.draw(view=view):
             # This card's edits were refused already and its answer asked for this Resend (NOT_YET_REFUSED): a new card
-            # takes its place. Any other refused delivery changes nothing in the chat, and is tried again
-            raise RuntimeError("Telegram did not acknowledge the review panel.")
+            # takes its place. Any other refused delivery changes nothing in the chat, and is said with a Resend
+            if not (before.get("refused") and before.get("run") == run_id and shown == self.message()
+                    and self._replace_uncertain(shown, view)):
+                raise RuntimeError("Telegram did not acknowledge the review panel.")
+            self._save({**self.view(), "refused": True})   # until an edit is accepted, a Resend is a new card
         self._kick()
         return self.message()
 

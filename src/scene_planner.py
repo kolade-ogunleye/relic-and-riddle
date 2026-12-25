@@ -10,6 +10,7 @@ Matches pictures to what is being said.
 The result is one (image, duration) per beat for the video composer.
 """
 
+import itertools
 import json
 import re
 from collections import Counter
@@ -79,18 +80,62 @@ def segment_beats(words: list[dict[str, Any]], total: float, most: int | None = 
     """Groups timed words into beats; each beat runs until the next beat starts. "word_span": the beat's words as
     [first, end) offsets into `words` (the voiceover's word timeline), which places a beat in its own sentence
     (picture_coverage.beat_sentences).
-    `most`: how many beats have a picture each. Keeping a spoken span whole may cost a beat; past `most` it does not,
-    and the span is cut as the grid falls (its graphic then gives way), so no photo is asked for that is not there."""
+    `most`: how many beats have a picture each. Keeping a spoken span whole may cost a beat; past `most` short beats
+    elsewhere are cut anew into one fewer for it, else the span is cut as the grid falls (its graphic then gives way),
+    so no photo is asked for that is not there."""
     wholes = spoken_wholes(words)
     beats = _segmented(words, total, wholes)
     if most is None or len(beats) <= most:
         return beats
     limit, kept = max(most, len(_segmented(words, total, {}))), {}
+    joined = _joined_to(beats, limit, wholes, words)
+    if joined is not None:
+        return _worded(joined, words)
     for span in sorted(set(wholes.values())):
         tried = {**kept, **{k: v for k, v in wholes.items() if v == span}}
         if len(_segmented(words, total, tried)) <= limit:
             kept = tried
     return _segmented(words, total, kept)
+
+
+def _joined_to(beats: list[dict[str, Any]], limit: int, wholes: Mapping[int, tuple[int, int]],
+               words: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The beats with a run of short neighbours cut anew into one beat fewer, until they are `limit`: none longer than a
+    photo may be held (REEL_PHOTO_HOLD_MAX), never the hook and never a beat that holds a spoken span kept whole (its
+    graphic has that beat to itself). The shortest run that allows it, cut where a sentence or a clause ends if one does;
+    None where no run is left."""
+    beats = [dict(b) for b in beats]
+    while len(beats) > limit:
+        held = [any(b["word_span"][0] <= k < b["word_span"][1] for k in wholes) for b in beats]
+        best: tuple[float, int, int, tuple[int, ...]] | None = None
+        for size in range(2, 5):
+            for k in range(1, len(beats) - size + 1):
+                run = beats[k:k + size]
+                start, end = run[0]["start"], run[-1]["end"]
+                if any(held[k:k + size]) or end - start > (size - 1) * config.REEL_PHOTO_HOLD_MAX:
+                    continue
+                inside = range(run[0]["word_span"][0] + 1, run[-1]["word_span"][1])
+                for cuts in itertools.combinations(inside, size - 2):
+                    times = [start, *(float(words[c]["start"]) for c in cuts), end]
+                    lengths = [b - a for a, b in itertools.pairwise(times)]
+                    if max(lengths) > config.REEL_PHOTO_HOLD_MAX:
+                        continue
+                    ends = [str(words[c - 1]["word"]) for c in cuts]
+                    price = max(lengths) - min(lengths) - sum(1.5 if e[-1:] in ".!?" else 0.8 if e[-1:] in ",;:" else
+                                                              -0.8 if len(e) < 4 else 0.0 for e in ends)
+                    if best is None or price < best[0]:
+                        best = (price, k, size, cuts)
+            if best is not None:
+                break
+        if best is None:
+            return None
+        _price, k, size, cuts = best
+        edges = [beats[k]["word_span"][0], *cuts, beats[k + size - 1]["word_span"][1]]
+        times = [beats[k]["start"], *(words[c]["start"] for c in cuts), beats[k + size - 1]["end"]]
+        beats[k:k + size] = [{**beats[k], "start": times[n], "end": times[n + 1], "word_span": [a, b],
+                              "text": " ".join(str(w["word"]) for w in words[a:b])}
+                             for n, (a, b) in enumerate(itertools.pairwise(edges))]
+    return beats
 
 
 def _segmented(words: list[dict[str, Any]], total: float, wholes: Mapping[int, tuple[int, int]]
@@ -131,7 +176,13 @@ def _segmented(words: list[dict[str, Any]], total: float, wholes: Mapping[int, t
         beats[-2]["end"], beats[-2]["text"] = beats[-1]["end"], beats[-2]["text"] + " " + beats[-1]["text"]
         beats[-2]["word_span"] = [beats[-2]["word_span"][0], beats[-1]["word_span"][1]]
         beats.pop()
-    for b in beats:   # the beat's words and their times, and the two after it: what a graphic is cued by (beat_cues)
+    return _worded(beats, words)
+
+
+def _worded(beats: list[dict[str, Any]], words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The beats with what a graphic is cued by (beat_cues): each one's words and times, the few after it, its sentence
+    before it, and for the second the hook."""
+    for b in beats:
         first, end = b["word_span"]
         b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
         b["after"] = [w["word"] for w in words[end:end + AFTER_WORDS]]

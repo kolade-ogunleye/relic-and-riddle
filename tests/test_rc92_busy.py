@@ -285,3 +285,13 @@ def test_with_a_limit_of_zero_the_ideas_screen_and_the_button_say_it_is_switched
     monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)
     text, _ = control.make_command_handler(db, lambda: None, lambda **kw: "")("cideas", "")
     assert "One press costs about $0.10" in text
+
+
+@pytest.mark.parametrize("key, title", [("photos-moved-back", "Topics moved back: too few photos for every line"),
+                                        ("photos-not-ready", "Photo sets not ready")])
+def test_an_item_of_an_earlier_release_that_nothing_sends_any_more_closes_itself(db, key, title):
+    from src import notice_conditions, notifications
+    notifications.post(db, notifications.INFO, key, title, "x", emoji="🖼")
+    assert notifications.has_open(db, key)
+    notice_conditions.sync(db)
+    assert not notifications.has_open(db, key)

@@ -8,8 +8,6 @@ same shape as commons.candidates() so ranking, the vision review and the credits
     museum records. Search: /public/collection/v1.1/search (v1 was retired on 2026-10-01).
   - NASA Image and Video Library: images credited to NASA (US government works); items crediting
     another party are skipped, since NASA notes third-party material may be copyrighted.
-  - Smithsonian Open Access: media whose usage is CC0. Needs a free api.data.gov key
-    (SMITHSONIAN_API_KEY); without one the public DEMO_KEY allows only a few calls an hour.
 
 Further sources (2026-11-02), each off by default (config MUSEUM_*_ENABLED) because their API parameters could not
 be checked against the official documentation from the development container; every one is marked UNVERIFIED where
@@ -49,7 +47,6 @@ log = logging.getLogger(__name__)
 
 MET = "https://collectionapi.metmuseum.org/public/collection"
 NASA = "https://images-api.nasa.gov"
-SI = "https://api.si.edu/openaccess/api/v1.0/search"
 OPENVERSE = "https://api.openverse.org/v1/images/"
 PAUSE = 1.0
 _last_request = 0.0
@@ -103,8 +100,7 @@ def bot_challenge(r: requests.Response) -> bool:
         return False
 
 
-def _get(url: str, params: Optional[dict] = None, timeout: float = 30, headers: Optional[dict] = None,
-         item: bool = False) -> Optional[dict]:
+def _get(url: str, params: Optional[dict] = None, timeout: float = 30, item: bool = False) -> Optional[dict]:
     """The JSON answer, or None. A failed request is noted for the asking source (_note); `item` marks a per-object
     request (one of many in a search), which fails the source only OBJECT_FAILURES times in a row."""
     global _last_request
@@ -114,7 +110,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 30, headers: 
         time.sleep(wait)
     _last_request = time.monotonic()
     try:
-        r = requests.get(url, params=params, headers={**HEADERS, **(headers or {})}, timeout=timeout)
+        r = requests.get(url, params=params, headers=dict(HEADERS), timeout=timeout)
         if bot_challenge(r):
             log.info("%s answered with a bot challenge (HTTP %s); not asked again for now.", url.split("/")[2],
                      r.status_code)
@@ -189,37 +185,6 @@ def nasa_search(query: str, limit: int = 12) -> List[Dict]:
                                   third_party=False, credit=credit, scope="NASA factual-use permission; no endorsement"),
             description=html.unescape(d.get("description") or "")[:400], categories=(d.get("keywords") or [])[:10],
             year=int(d["date_created"][:4]) if (d.get("date_created") or "")[:4].isdigit() else None, provider="nasa"))
-    return out
-
-
-def smithsonian_search(query: str, limit: int = 12) -> List[Dict]:
-    from . import config
-    key = config.SMITHSONIAN_API_KEY or "DEMO_KEY"
-    # The key goes in the X-Api-Key header (api.data.gov accepts it there), never in the URL or logs.
-    found = _get(SI, {"q": f"{query} AND online_media_type:Images", "rows": limit}, headers={"X-Api-Key": key})
-    out = []
-    for row in ((found or {}).get("response") or {}).get("rows", []):
-        content = row.get("content") or {}
-        dnr = content.get("descriptiveNonRepeating") or {}
-        for m in ((dnr.get("online_media") or {}).get("media") or []):
-            if (m.get("usage") or {}).get("access") != "CC0":
-                continue
-            resources = m.get("resources") or []
-            # The delivery service's own JPEG first (`content`, served by ids.si.edu itself). The "High-resolution"
-            # downloads redirect to the Open Access bucket and are the archival originals, a TIFF listed first:
-            # every one was refused at the redirect, and 5 of 8 measured were 63-185 MB, over the download cap
-            # (2026-12-21; `content` was 1,500-4,000 px and 0.3-3.6 MB, present on 25 of 25 CC0 media).
-            best = m.get("content") or next(
-                (r.get("url") for r in resources if "High-resolution JPEG" in (r.get("label") or "")), None)
-            if not best:
-                continue
-            notes = " ".join(n.get("content", "") for n in (content.get("freetext") or {}).get("notes", [])[:2])
-            out.append(_candidate(
-                title=f"{row.get('title', 'Object')} (Smithsonian {dnr.get('unit_code', '')})", download_url=best,
-                source_url=dnr.get("record_link") or dnr.get("guid", ""), artist=dnr.get("data_source") or "Smithsonian",
-                license="CC0", license_url="https://creativecommons.org/publicdomain/zero/1.0/",
-                description=notes[:400], provider="smithsonian"))
-            break  # one image per object
     return out
 
 
@@ -557,9 +522,8 @@ def reconfirm_openverse(records: list) -> dict:
     return outcome
 
 
-SOURCES = {"met": met_search, "nasa": nasa_search, "smithsonian": smithsonian_search,
-           "openverse": openverse_search}
-BASE_SOURCES = ("met", "nasa", "smithsonian")   # the topic pool's sources before 2026-11-02
+SOURCES = {"met": met_search, "nasa": nasa_search, "openverse": openverse_search}
+BASE_SOURCES = ("met", "nasa")   # the topic pool's sources before 2026-11-02
 
 
 def extra_sources() -> tuple:
@@ -681,8 +645,7 @@ def search_all(query: str, keywords: list[str], sources: tuple | None = None) ->
 # Production Derinkuyu, 2026-10-29: three lines (livestock and food supplies; sections sealed in the Arab-Byzantine
 # wars; the 1923 population exchange) had no Commons photo, and went on screen over unrelated pictures. Before a
 # line is given up on, the museums and archives with free, documented open-access APIs are asked too: The Met (CC0
-# objects, no key), NASA (its own works, no key) and the Smithsonian (CC0 media, with an api.data.gov key only: the
-# public DEMO_KEY is for trying the API, not for a pipeline). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
+# objects, no key) and NASA (its own works, no key). Every result passes credits.license_allowed again when it is read (a licence setting changed since it was
 # cached counts), and the caller looks at each picture as it looks at a Commons one.
 CACHE_FILE = config.BASE_DIR / "cache" / "museum_search.json"
 CACHE_DAYS = 14          # a museum's open-access set changes slowly; a fortnight-old answer is still good
@@ -691,11 +654,8 @@ _cache_lock = threading.Lock()
 
 
 def line_sources() -> tuple:
-    """The sources a line search asks, in order: those that need a key only with one configured."""
-    names = ["met", "nasa"]
-    if config.SMITHSONIAN_API_KEY:
-        names.append("smithsonian")
-    return tuple(names) + extra_sources()
+    """The sources a line search asks, in order."""
+    return ("met", "nasa") + extra_sources()
 
 
 def _cache_key(name: str, query: str, limit: int) -> str:

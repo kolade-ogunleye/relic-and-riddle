@@ -9638,17 +9638,6 @@ def busy_lease(db: PipelineDatabase, job: str):
             log.debug("Could not clear the %s lease: %s", job, e)
 
 
-def leases_held(db: PipelineDatabase) -> list[str]:
-    """The daemon jobs holding a busy_lease now (their names); an unreadable database counts as busy."""
-    try:
-        with db._conn() as conn:
-            rows = conn.execute("SELECT key FROM settings WHERE key LIKE 'busy:%' AND COALESCE(value, '') != ''")
-            return [r[0][len("busy:"):] for r in rows]
-    except Exception as e:  # noqa: BLE001 - unknown is busy: a key never changes under a job it cannot see
-        log.debug("Lease check failed: %s", e)
-        return ["unknown"]
-
-
 PRODUCTION_LEASE = "the production run"   # scripts/release_gate.py names it too
 
 
@@ -11537,19 +11526,6 @@ def main(argv=None) -> int:
                 log.warning("The credits pages could not be followed: %s", e)
 
         scheduler.add_job(follow_credits, "interval", minutes=6, max_instances=1, coalesce=True)
-
-        def pick_up_credentials():
-            # A key the operator adds to .env is used without a restart where the code reads it at each use
-            # (operator, 2026-10-28: production's restart needs an administrator). Said once, by name only.
-            from src.env_sync import pick_up_credentials as take
-            # QF-77: a changed (rotated) key waits for the daemon's next idle moment: no run, no daemon job leased
-            taken = take(idle=lambda: not run_lock.locked() and not leases_held(coordinator.db))
-            if taken:
-                log.info("Credential(s) taken in from .env without a restart: %s", ", ".join(taken))
-                bot.notify("🔑 Now in use, no restart needed: " + ", ".join(f"<code>{k}</code>" for k in taken)
-                           + ". The next photo search uses it.", record_alert=False, group="info")
-
-        scheduler.add_job(pick_up_credentials, "interval", minutes=2, max_instances=1, coalesce=True)
 
         def watch_deployer():  # a release about to install is announced before the bot goes quiet for it
             try:

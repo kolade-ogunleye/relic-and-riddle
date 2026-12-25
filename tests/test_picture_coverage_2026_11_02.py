@@ -336,9 +336,9 @@ def test_the_selection_uses_the_gate_and_says_it():
 
 # ------------------------------------------------------------------ 5. further open-access sources
 def _replies(monkeypatch, mapping, seen=None):
-    def get(url, params=None, timeout=30, headers=None):
+    def get(url, params=None, timeout=30):
         if seen is not None:
-            seen.append((url, params, headers))
+            seen.append((url, params))
         for key, value in mapping.items():
             if key in url:
                 return value
@@ -367,7 +367,6 @@ def test_openverse_takes_open_licences_on_allowed_hosts_only(monkeypatch):
 
 def test_the_further_sources_are_off_until_enabled(monkeypatch):
     assert config.MUSEUM_OPENVERSE_ENABLED is False
-    monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
     assert ms.line_sources() == ("met", "nasa")
     asked = []
     for name in ms.SOURCES:

@@ -304,9 +304,9 @@ GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 # monthly cap in USD (0 = never): light = photo review and sound plan; heavy = writing and fact checks.
 PAID_FALLBACK_LIGHT_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_LIGHT_MONTHLY_USD") or 0)
 PAID_FALLBACK_HEAVY_MONTHLY_USD = float(os.getenv("PAID_FALLBACK_HEAVY_MONTHLY_USD") or 0)
-SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()  # api.data.gov key (free); masked in logs
-# The key of a photo source removed in rc92 (Europeana): nothing uses it. Read only so that a log line never shows it
-# while an environment's .env still holds it (ops.SecretMasker).
+# The keys of photo sources removed in rc92 (the Smithsonian, Europeana): nothing uses them. Read only so that a log
+# line never shows one while an environment's .env still holds it (ops.SecretMasker).
+SMITHSONIAN_API_KEY = (os.getenv("SMITHSONIAN_API_KEY") or "").strip()
 EUROPEANA_API_KEY = (os.getenv("EUROPEANA_API_KEY") or "").strip()
 # Archive film is often a whole reel (Prelinger's "Father Nile (Egypt)", 1931: 86 MB); only a 6 s segment is kept
 ARCHIVE_FILM_MAX_MB = max(20, int(os.getenv("ARCHIVE_FILM_MAX_MB") or 250))

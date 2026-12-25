@@ -5,7 +5,7 @@ QF-77 (rescoped 2026-12-01): provider and ops watchdogs. Every HTTP call is a st
 (temporary files with fake values only).
 1. the Upload-Post probe in the live pre-flight: reachable, auth-failed or unreachable, said plainly;
 2. the weekly Gemini model-id check: a retired or unknown id is one operator notice, not one per check;
-3. env_sync takes a changed key at the next idle moment, never while a run or a daemon job holds a lease;
+3. (gone in rc92: keys taken from .env while the daemon runs; only two removed photo sources had such a key);
 4. the narrator provider-change flag: a publication from before `voice_provider` is never "unknown -> provider".
 """
 import types
@@ -13,7 +13,7 @@ import types
 import pytest
 import requests
 
-from src import config, env_sync, provider_watch
+from src import config, provider_watch
 
 # ------------------------------------------------------------------ 1. Upload-Post probe
 
@@ -314,98 +314,6 @@ def test_the_daemon_schedules_the_model_check_weekly():
     block = source[at:at + 900]
     assert "provider_watch.notify_models(coordinator.db, bot)" in block
     assert "scheduler.add_job(weekly_model_check, CronTrigger(day_of_week=" in block
-
-
-# ------------------------------------------------------------------ 3. env_sync at the next idle lease
-
-KEY = env_sync.LIVE_CREDENTIALS[0]
-
-
-@pytest.fixture
-def env_file(tmp_path, monkeypatch):
-    """A temporary .env with fake values; the running key came from a .env (ENV_FILE_KEYS) as old-fake."""
-    path = tmp_path / ".env"
-    path.write_text(f"{KEY}=new-fake-value\n", encoding="utf-8")
-    monkeypatch.setattr(config, KEY, "old-fake-value")
-    monkeypatch.setattr(config, "ENV_FILE_KEYS", {KEY})
-    monkeypatch.setenv(KEY, "old-fake-value")
-    return path
-
-
-def test_a_changed_key_waits_while_a_run_holds_the_lease(env_file):
-    assert env_sync.pick_up_credentials(env_file, idle=lambda: False) == []
-    assert getattr(config, KEY) == "old-fake-value"
-
-
-def test_a_changed_key_is_applied_at_idle(env_file):
-    import os
-    assert env_sync.pick_up_credentials(env_file, idle=lambda: True) == [KEY]
-    assert getattr(config, KEY) == "new-fake-value" and os.environ[KEY] == "new-fake-value"
-
-
-def test_a_deferred_key_is_applied_at_the_first_idle_check_after(env_file):
-    busy = [True, True, False]
-    seen = []
-    for state in busy:
-        seen.append(env_sync.pick_up_credentials(env_file, idle=lambda s=state: not s))
-        if state:
-            assert getattr(config, KEY) == "old-fake-value"
-    assert seen == [[], [], [KEY]] and getattr(config, KEY) == "new-fake-value"
-    assert env_sync.pick_up_credentials(env_file, idle=lambda: True) == []   # once taken, nothing more to do
-
-
-def test_without_an_idle_check_a_changed_key_waits_and_a_failing_check_is_busy(env_file):
-    assert env_sync.pick_up_credentials(env_file) == []
-
-    def broken():
-        raise RuntimeError("db locked")
-    assert env_sync.pick_up_credentials(env_file, idle=broken) == []
-    assert getattr(config, KEY) == "old-fake-value"
-
-
-def test_an_empty_key_is_still_taken_at_once(env_file, monkeypatch):
-    monkeypatch.setattr(config, KEY, "")
-    assert env_sync.pick_up_credentials(env_file, idle=lambda: False) == [KEY]
-    assert getattr(config, KEY) == "new-fake-value"
-
-
-def test_a_key_from_the_real_environment_is_never_replaced(env_file, monkeypatch):
-    monkeypatch.setattr(config, "ENV_FILE_KEYS", set())
-    assert env_sync.pick_up_credentials(env_file, idle=lambda: True) == []
-    assert getattr(config, KEY) == "old-fake-value"
-
-
-def test_a_duplicated_key_reads_as_start_up_reads_it_with_no_flip_flop(tmp_path, monkeypatch):
-    import os
-    path = tmp_path / ".env"
-    path.write_text(f"{KEY}=fake-first\n{KEY}=fake-second\n", encoding="utf-8")
-    at_start = config.read_env_file(path)[KEY]          # what the daemon started with (the first line counts)
-    assert at_start == "fake-first"
-    monkeypatch.setattr(config, KEY, at_start)
-    monkeypatch.setattr(config, "ENV_FILE_KEYS", {KEY})
-    monkeypatch.setenv(KEY, at_start)
-    for _ in range(3):   # idle ticks: nothing to take, no "Now in use" notice
-        assert env_sync.pick_up_credentials(path, idle=lambda: True) == []
-    assert getattr(config, KEY) == "fake-first" and os.environ[KEY] == "fake-first"
-
-
-def test_leases_held_reads_the_daemon_leases(db):
-    import main
-    assert main.leases_held(db) == []
-    with main.busy_lease(db, main.PRODUCTION_LEASE):
-        assert main.leases_held(db) == [main.PRODUCTION_LEASE]
-    assert main.leases_held(db) == []
-    assert main.leases_held(types.SimpleNamespace()) == ["unknown"]   # unreadable: busy
-
-
-def test_the_daemon_passes_the_idle_check():
-    import inspect
-
-    import main
-    source = inspect.getsource(main)
-    at = source.index("def pick_up_credentials():")
-    block = source[at:at + 700]
-    assert "take(idle=lambda: not run_lock.locked() and not leases_held(coordinator.db))" in block
 
 
 # ------------------------------------------------------------------ 4. provider-change review flag

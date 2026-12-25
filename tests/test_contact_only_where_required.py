@@ -35,7 +35,7 @@ def test_other_hosts_get_no_contact(commons, url):
 
 def test_museum_sources_send_no_contact(monkeypatch):
     from src import commons, museum_sources
-    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Smithsonian, Openverse
+    assert museum_sources.HEADERS == commons.PLAIN_HEADERS   # Met, NASA, Openverse
     sent = {}
 
     class Reply:
@@ -51,8 +51,8 @@ def test_museum_sources_send_no_contact(monkeypatch):
 
     monkeypatch.setattr(museum_sources.requests, "get", fake_get)
     monkeypatch.setattr(museum_sources, "PAUSE", 0)
-    museum_sources._get("https://api.si.edu/openaccess/api/v1.0/search", headers={"X-Api-Key": "k"})
-    assert sent["headers"]["User-Agent"] == commons.PLAIN_HEADERS["User-Agent"] and sent["headers"]["X-Api-Key"] == "k"
+    museum_sources._get("https://collectionapi.metmuseum.org/x")
+    assert sent["headers"]["User-Agent"] == commons.PLAIN_HEADERS["User-Agent"]
 
 
 def test_archive_org_gets_no_contact():

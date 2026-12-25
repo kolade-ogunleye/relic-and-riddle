@@ -578,10 +578,10 @@
    "UP035": 3
   },
   "src/museum_sources.py": {
-   "E501": 6,
-   "UP006": 13,
+   "E501": 5,
+   "UP006": 11,
    "UP035": 2,
-   "UP045": 5
+   "UP045": 4
   },
   "src/music.py": {
    "E501": 5,
@@ -1577,8 +1577,7 @@
    "E501": 8
   },
   "tests/test_museum_sources.py": {
-   "E501": 1,
-   "E731": 2
+   "E731": 1
   },
   "tests/test_music.py": {
    "E501": 1

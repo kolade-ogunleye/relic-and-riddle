@@ -241,11 +241,6 @@ def test_a_failed_museum_is_not_cached_and_rests(tmp_path, monkeypatch):
     assert not (tmp_path / "m.json").exists()
 
 
-def test_line_sources_need_their_keys(monkeypatch):
-    monkeypatch.setattr(config, "SMITHSONIAN_API_KEY", "")
-    assert museum_sources.line_sources() == ("met", "nasa")   # no DEMO_KEY in a pipeline
-
-
 def _search_world(tmp_path, monkeypatch, commons_found):
     monkeypatch.setattr(beat_images.commons, "search_widened", lambda q, anchor, kw, limit=30, max_wait=60: ([], [(q, 0)]))
     monkeypatch.setattr(beat_images.commons, "candidates", lambda results, kws, sa: iter(list(commons_found)))

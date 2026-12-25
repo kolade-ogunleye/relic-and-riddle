@@ -872,8 +872,8 @@ class PipelineCoordinator:
         silent = bool(unanswered()) and not research_hold()
         if topic is None:
             head = "No video yet: Wikipedia " + ("does not answer" if silent else "asked us to wait")
-            what = ((f"Every topic that is ready needs its facts from Wikipedia, whose search does not answer just now. "
-                     f"We wait until <b>{when}</b>. " if silent else
+            what = (("Every topic that is ready needs its facts from Wikipedia, whose search does not answer just "
+                     f"now. We wait until <b>{when}</b>. " if silent else
                      f"Wikipedia asked us to wait until <b>{when}</b>, and every topic that is ready needs its facts "
                      "from there. ") + "Nothing was made or spent.")
             then = "The next daily run after that makes it, or start one from Queue then."
@@ -10469,7 +10469,8 @@ def said_by_its_run(db, since: float) -> bool:
     """Whether a run was made since `since` whose own message tells how it ended. A topic set aside for too few facts is
     none: its message only says that the next topic starts."""
     from src import today
-    return any(not notifications.has_key(db, f"fact-starved-next:{run['run_id']}") for run in today.runs_since(db, since))
+    return any(not notifications.has_key(db, f"fact-starved-next:{run['run_id']}")
+               for run in today.runs_since(db, since))
 
 
 def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> None:
@@ -10480,7 +10481,8 @@ def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> 
         db = coordinator.db
         if said_by_its_run(db, since) or (daily and is_paused(db)):
             return
-        why = re.sub(r"^\w+(?:Error|Exception): ", "", why.strip())[:300] or "It ended before it began, with no reason given."
+        why = re.sub(r"^\w+(?:Error|Exception): ", "", why.strip())[:300]
+        why = why or "It ended before it began, with no reason given."
         why = why[:1].upper() + why[1:]
         from src import today
         if not today.refused_since(db, since):
@@ -11626,8 +11628,8 @@ def main(argv=None) -> int:
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
                 if status in (None, "failed", "paused") and not batch and not resume:
-                    say_run_not_begun(coordinator, bot, not manual, str(result.get("error") or result.get("reason") or ""),
-                                      run_started)
+                    why = str(result.get("error") or result.get("reason") or "")
+                    say_run_not_begun(coordinator, bot, not manual, why, run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)

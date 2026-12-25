@@ -103,7 +103,8 @@ def missed_start(db, since: float, until: float) -> datetime | None:
     bot off, or shortly before it went off, and there is neither a run begun since nor a start on record that was
     refused (each of those has its own message), nor another video of that day, nor does it still wait for its turn."""
     due = missed_between(db, since - PREPARING.total_seconds(), until)
-    if due is None or waiting(db) or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) or made_on(db, due):
+    if due is None or waiting(db) or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) \
+            or made_on(db, due):
         return None
     return due
 

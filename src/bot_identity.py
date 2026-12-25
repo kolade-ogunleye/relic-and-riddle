@@ -42,8 +42,8 @@ def tag(token: str | None) -> str:
 
 
 def first_line(token: str | None, posts: bool) -> str:
-    """A card's first line (HTML): "🔴 <b>LIVE BOT</b> · posts for real". `posts`: whether this bot's runs post by themselves; when they do not, one still goes out by Post for
-    real, so the line says no more than that."""
+    """A card's first line (HTML): "🔴 <b>LIVE BOT</b> · posts for real". `posts`: whether this bot's runs post by
+    themselves; when they do not, Post for real still sends one, so the line says no more than that."""
     icon, _, name = tag(token).partition(" ")
     says = "posts for real" if posts else "runs aren't posted"
     return f"{icon} <b>{name} BOT</b> · {says}" if name else ""

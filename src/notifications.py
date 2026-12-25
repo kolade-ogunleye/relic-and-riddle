@@ -1136,8 +1136,9 @@ class Outcome(str):
 # How an answer that did nothing reads: by its sign, or by what its first lines say
 _REFUSED_SIGNS = ("⚠️", "🤔", "❌", "✋", "⛔")
 _REFUSED_WORDS = re.compile(
-    r"\b(nothing (was|to|restored)\b|not (added|started|found|set|offered|posted|re-rendered|back in|a view)\b|unknown\b"
-    r"|no longer\b|does not exist|is not valid|there is no\b|can(?:no|')t\b|could ?n[o']t\b|only works? while|works while|need the bot"
+    r"\b(nothing (was|to|restored)\b|not (added|started|found|set|offered|posted|re-rendered|back in|a view)\b"
+    r"|unknown\b|no longer\b|does not exist|is not valid|there is no\b|can(?:no|')t\b|could ?n[o']t\b"
+    r"|only works? while|works while|need the bot"
     r"|usage:|already (queued|running|in progress)|no unqueued)", re.IGNORECASE)
 
 

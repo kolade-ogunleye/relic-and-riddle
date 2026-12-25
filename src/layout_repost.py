@@ -761,8 +761,8 @@ class Repost:
         same_day = show(due.timestamp(), "%Y%m%d") == show(now, "%Y%m%d")
         day = "today" if same_day else f"on {show(due.timestamp(), '%A')}"
         notes.say(self.bot.notify, f"⛔ <b>No video {day}</b>\n\n{off[:1].upper() + off[1:]}. It was due at "
-                  f"{show(due.timestamp(), '%H:%M %Z')}, and nothing was made.", group="needs", key="no-video", replace=True,
-                  matter=show(due.timestamp(), "%Y-%m-%d"), actions=make_now_buttons(self.db))
+                  f"{show(due.timestamp(), '%H:%M %Z')}, and nothing was made.", group="needs", key="no-video",
+                  replace=True, matter=show(due.timestamp(), "%Y-%m-%d"), actions=make_now_buttons(self.db))
 
     def _look_for_a_lost_start(self, since: float, now: float) -> None:
         """The timetable against what is on record (rc92): a daily run that got lost is the message, and it rings."""
@@ -808,8 +808,9 @@ class Repost:
                                 f"{_managed_words(managed, since) if managed else ''} {OUTAGE_STILL}")
             self.db.set_setting(STOPPED_KEY, "")
             return
-        # rc92: a daily run that got lost has rung by itself (_look_for_a_lost_start), so "Back online" only waits. A bot
-        # with no timetable on record cannot tell, so an outage asks for a look as before. A post that was due meanwhile
+        # rc92: a daily run that got lost has rung by itself (_look_for_a_lost_start), so "Back online" only waits.
+        # A bot with no timetable on record cannot tell, so an outage asks for a look as
+        # before. A post that was due meanwhile
         # is the posting's own message (_reschedule).
         from . import today
         known = today.due_time(self.db, now) is not None

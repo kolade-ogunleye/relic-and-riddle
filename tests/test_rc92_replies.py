@@ -100,8 +100,10 @@ def test_a_duplicate_topic_stays_with_what_was_typed_for_it(rig):
 
 
 @pytest.mark.parametrize("typed", [
-    "/queue", "/queue bump 2", "/queue drop 3", "/photos", "/photos 1", "/status", "/ideas", "/accounts", "/help", "/progress",
-    "/analytics", "/reviews", "/reviews history", "/digest", "/music", "/pause", "/issue The label covers the pin", "/ask"])
+    "/queue", "/queue bump 2", "/queue drop 3", "/photos", "/photos 1", "/status", "/ideas", "/accounts", "/help",
+    "/progress", "/analytics",
+    "/reviews", "/reviews history", "/digest", "/music", "/pause", "/issue The label covers the pin",
+    "/ask"])
 def test_a_command_that_was_answered_leaves(rig, typed):
     number = rig.say(typed)
     assert number in rig.fake.deleted and number not in rig.bot.words_left()
@@ -111,7 +113,8 @@ def test_the_words_of_a_refusal_are_read_and_an_outcome_counts_before_them():
     assert notes.reads_refused(notes.Outcome("All good", done=False))
     assert not notes.reads_refused(notes.Outcome("⚠️ Nothing was done", done=True))
     assert not notes.reads_refused("📋 <b>Queue</b> · 3 ready\n\nNothing was made today.")   # its first lines only
-    assert notes.reads_refused("There is no topic 999.") and not notes.reads_refused("There is no other one.", prose=True)
+    assert notes.reads_refused("There is no topic 999.")
+    assert not notes.reads_refused("There is no other one.", prose=True)
     assert not notes.reads_refused(None)
 
 
@@ -225,7 +228,8 @@ def test_full_caption_is_one_text_to_copy(rig):
     """One tap on the code block copies the caption, and only it."""
     tap(rig.bot, f"rve:{rig.key}", rig.review)
     tap(rig.bot, f"rvf:{rig.key}", rig.review)
-    sent = next(d["text"] for d in reversed(list(rig.fake.messages.values())) if "Current caption" in str(d.get("text")))
+    sent = next(d["text"] for d in reversed(list(rig.fake.messages.values()))
+                if "Current caption" in str(d.get("text")))
     assert sent.count("<pre>") == 1 and sent.endswith("</pre>") and "BOT" not in sent.partition("<pre>")[2]
 
 

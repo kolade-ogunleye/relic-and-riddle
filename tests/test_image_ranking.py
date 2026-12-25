@@ -142,7 +142,7 @@ def test_share_alike_only_fills_what_open_licences_cannot(monkeypatch, tmp_path)
     assert two == ["CC BY 4.0", "CC BY-SA 4.0"]                         # BY-SA only fills the gap
 
 
-# ------------------------------------------------------------------ rc92: The Met is asked for what Commons leaves short
+# ------------------------------------------------------------------ rc92: The Met, for what Commons leaves short
 def _met_fetch(monkeypatch, tmp_path, open_photos, sa_photos, target, met=4, essential=None, name="t"):
     """A fetch over `open_photos` CC BY and `sa_photos` CC BY-SA photos on Commons and `met` objects at The Met for each
     search it is asked. Returns (titles in the set, the searches The Met was asked, in order with Commons' own)."""

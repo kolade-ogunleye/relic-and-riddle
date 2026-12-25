@@ -90,6 +90,77 @@ def test_openalex_scholarly_evidence_synthesis(monkeypatch):
 
 
 
+# OpenAlex's refusal as it was answered on 24 December 2026, word for word
+OPENALEX_REFUSAL = {"error": "Rate limit exceeded", "message": (
+    "Anonymous search is temporarily rate-limited while the search cluster is under elevated load. Please retry in "
+    "34s, or use a free API key for uninterrupted access: https://openalex.org/rest-api."), "retryAfter": 34}
+OPENALEX_WORK = {"title": "The Antikythera mechanism", "doi": "https://doi.org/10.1/a", "type": "article",
+                 "primary_location": {"source": {"type": "journal", "display_name": "Nature"}},
+                 "abstract_inverted_index": {"The": [0], "Antikythera": [1], "mechanism": [2], "had": [3],
+                                             "thirty": [4], "gears.": [5]}}
+
+
+@pytest.fixture
+def openalex(monkeypatch):
+    """OpenAlex's stand-in: each question takes the next (status, body, headers); the clock moves only by sleeping."""
+    from types import SimpleNamespace
+
+    import requests
+
+    from src import free_evidence
+    state = SimpleNamespace(answers=[], asked=[], slept=[], now=1000.0)
+
+    def get(url, **kwargs):
+        state.asked.append(url)
+        status, body, headers = state.answers.pop(0)
+        return SimpleNamespace(status_code=status, headers=headers, json=lambda: body)
+
+    def sleep(seconds):
+        state.slept.append(seconds)
+        state.now += seconds
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(free_evidence, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: state.now))
+    monkeypatch.setattr(free_evidence, "_openalex_held_until", 0.0)
+    return state
+
+
+@pytest.mark.parametrize("body, headers", [(OPENALEX_REFUSAL, {}), ({}, {"Retry-After": "34"})])
+def test_openalex_is_asked_once_more_after_the_wait_it_names(openalex, caplog, body, headers):
+    from src.free_evidence import fetch_openalex_scholarly_evidence
+    openalex.answers = [(429, body, headers), (200, {"results": [OPENALEX_WORK]}, {})]
+    with caplog.at_level("INFO", logger="src.free_evidence"):
+        quotes, _ = fetch_openalex_scholarly_evidence("Antikythera mechanism")
+    assert [q["tier"] for q in quotes] == [1] and openalex.slept == [35] and len(openalex.asked) == 2
+    assert "HTTP 429" in caplog.text and "34 s" in caplog.text
+
+
+def test_an_openalex_refusal_is_logged_and_its_wait_respected(openalex, caplog):
+    from src.free_evidence import fetch_openalex_scholarly_evidence
+    openalex.answers = [(429, {}, {"Retry-After": "7200"})]
+    with caplog.at_level("WARNING", logger="src.free_evidence"):
+        assert fetch_openalex_scholarly_evidence("Antikythera mechanism") == ([], [])
+    assert "OpenAlex refused a search (HTTP 429)" in caplog.text and "7200 s" in caplog.text
+    openalex.now += 7199                                              # another sheet of this process, inside the wait
+    assert fetch_openalex_scholarly_evidence("Roman concrete") == ([], []) and len(openalex.asked) == 1
+    openalex.now += 2
+    openalex.answers = [(200, {"results": [OPENALEX_WORK]}, {})]
+    assert fetch_openalex_scholarly_evidence("Antikythera mechanism")[0] and openalex.slept == []
+
+
+def test_openalex_refused_twice_or_without_a_wait_rests_and_another_error_is_logged(openalex, caplog):
+    from src.free_evidence import fetch_openalex_scholarly_evidence
+    openalex.answers = [(429, OPENALEX_REFUSAL, {}), (429, OPENALEX_REFUSAL, {})]
+    assert fetch_openalex_scholarly_evidence("a") == ([], []) and len(openalex.asked) == 2   # never a third time
+    openalex.now += 601                                               # at least ten minutes' rest (hold_seconds)
+    openalex.answers = [(503, {}, {})]
+    assert fetch_openalex_scholarly_evidence("b") == ([], []) and len(openalex.asked) == 3   # no wait named: not again
+    openalex.now += 601
+    openalex.answers = [(500, {}, {})]
+    with caplog.at_level("WARNING", logger="src.free_evidence"):
+        assert fetch_openalex_scholarly_evidence("c") == ([], [])
+    assert "OpenAlex answered HTTP 500" in caplog.text
+
+
 def test_interactive_calls_wait_briefly_and_never_bill_on_a_timeout(monkeypatch):
     from src import config, free_llm
     monkeypatch.setattr(config, "SCRIPT_ENGINE", "free", raising=False)

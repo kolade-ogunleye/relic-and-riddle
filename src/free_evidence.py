@@ -15,8 +15,9 @@ text is only ever quoted as evidence, never followed as instructions.
 import html
 import logging
 import re
+import time
 from typing import List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -118,6 +119,55 @@ def _topic_words(text: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 3 and w not in STOPWORDS}
 
 
+OPENALEX_WORKS = "https://api.openalex.org/works"
+OPENALEX_MAX_WAIT = 90   # seconds a sheet waits out a refusal, once; a longer wait ends the question for this process
+_openalex_held_until = 0.0   # time.monotonic() before which OpenAlex is asked nothing
+
+
+def _openalex_wait(r: requests.Response) -> int | None:
+    """The wait a refusal asks for, in seconds: its Retry-After, or the `retryAfter` its answer carries (24 December
+    2026: HTTP 429, "Anonymous search is temporarily rate-limited ... Please retry in 34s"); None when it names none."""
+    asked: object = r.headers.get("Retry-After", "")
+    if not str(asked).strip().isdigit():
+        try:
+            answer = r.json()
+            asked = answer.get("retryAfter") if isinstance(answer, dict) else None
+        except ValueError:
+            asked = None
+    text = str(asked if asked is not None else "").strip()
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 9 else None
+
+
+def _openalex_works(query: str, max_works: int) -> list[dict]:
+    """The works OpenAlex answers for `query`; [] when it does not answer, which is logged. A refusal for load (429,
+    503) is asked once more after the wait it names, when that is at most OPENALEX_MAX_WAIT; otherwise, or refused
+    again, nothing is asked of it by this process until the wait is over (commons.hold_seconds: at least 10 minutes)."""
+    global _openalex_held_until
+    if time.monotonic() < _openalex_held_until:
+        log.info("OpenAlex not asked: it asked us to slow down, and its wait is not over.")
+        return []
+    url = f"{OPENALEX_WORKS}?search={quote(query)}&per-page={max_works}"
+    headers = dict(PLAIN_HEADERS)   # no contact: OpenAlex does not require one
+    r = requests.get(url, headers=headers, timeout=8)
+    if r.status_code in (429, 503):
+        wait = _openalex_wait(r)
+        if wait is not None and wait <= OPENALEX_MAX_WAIT:
+            log.info("OpenAlex refused a search (HTTP %d); asked once more after the %d s it named.", r.status_code,
+                     wait)
+            time.sleep(wait + 1)
+            r = requests.get(url, headers=headers, timeout=8)
+    if r.status_code in (429, 503):
+        hold = commons.hold_seconds(_openalex_wait(r) or "", "OpenAlex")
+        _openalex_held_until = time.monotonic() + hold
+        log.warning("OpenAlex refused a search (HTTP %d): no scholarly evidence for this sheet, and nothing more is "
+                    "asked of it for %d s.", r.status_code, hold)
+        return []
+    if r.status_code != 200:
+        log.warning("OpenAlex answered HTTP %d: no scholarly evidence for this sheet.", r.status_code)
+        return []
+    return r.json().get("results", [])
+
+
 def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[List[dict], List[dict]]:
     """Abstract sentences from scholarly works about the topic (open OpenAlex API).
 
@@ -125,31 +175,26 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     journal; other venues (trade magazines, repositories, preprints) are tier 3 and never
     labelled peer-reviewed. Works that share no meaningful word with the topic are skipped:
     search relevance alone returns unrelated papers."""
-    import urllib.parse
-    url = f"https://api.openalex.org/works?search={urllib.parse.quote(query)}&per-page={max_works}"
-    headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
     wanted = _topic_words(query)
     quotes, sources = [], []
     try:
-        r = requests.get(url, headers=headers, timeout=8)
-        if r.status_code == 200:
-            for w in r.json().get("results", []):
-                title = w.get("title") or ""
-                doi = w.get("doi") or ""
-                abstract_inverted = w.get("abstract_inverted_index") or {}
-                word_pos = sorted((p, word) for word, positions in abstract_inverted.items() for p in positions)
-                abstract_text = " ".join(word for _, word in word_pos)
-                if not doi or not abstract_text or not (wanted & _topic_words(title + " " + abstract_text)):
-                    continue
-                venue = ((w.get("primary_location") or {}).get("source") or {})
-                journal = w.get("type") in ("article", "review") and venue.get("type") == "journal"
-                label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
-                         else f"Scholarly work: {title}")
-                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
-                for s in sents[:3]:
-                    quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
-                                   "fetch": FETCH_OPENALEX})
-                sources.append({"title": label, "url": doi})
+        for w in _openalex_works(query, max_works):
+            title = w.get("title") or ""
+            doi = w.get("doi") or ""
+            abstract_inverted = w.get("abstract_inverted_index") or {}
+            word_pos = sorted((p, word) for word, positions in abstract_inverted.items() for p in positions)
+            abstract_text = " ".join(word for _, word in word_pos)
+            if not doi or not abstract_text or not (wanted & _topic_words(title + " " + abstract_text)):
+                continue
+            venue = ((w.get("primary_location") or {}).get("source") or {})
+            journal = w.get("type") in ("article", "review") and venue.get("type") == "journal"
+            label = (f"Peer-reviewed journal article ({venue.get('display_name')}): {title}" if journal
+                     else f"Scholarly work: {title}")
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abstract_text) if len(s.strip()) >= 30]
+            for s in sents[:3]:
+                quotes.append({"url": doi, "title": label, "quote": s, "tier": 1 if journal else 3,
+                               "fetch": FETCH_OPENALEX})
+            sources.append({"title": label, "url": doi})
     except Exception as e:
         log.warning("OpenAlex scholarly evidence lookup failed: %s", e)
     return quotes, sources

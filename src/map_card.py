@@ -354,7 +354,7 @@ class Ground:
         x0, y0, per = self.window(1.0, pins[0])
         rest = (x0, y0, x0 + width * per, y0 + height * per)
         every = frozenset(str(c.get("display") or "") for c in geo.countries())
-        token = g._RELIEF_CTX.set(g.ReliefContext(base_per_px=self.per, marker=self.site, frame_width=width))
+        token = g._RELIEF_CTX.set(g.ReliefContext(base_per_px=self.per, frame_width=width))
         try:
             lit = mix(cast("tuple[int, int, int]", brand.HOME_TINT), cast("tuple[int, int, int]", brand.GOLD), HOME_LIT)
             base = g.relief_base(lat, lon, bw, bh, kx, max(0.2, math.cos(math.radians(lat))), home, self.project, rest,

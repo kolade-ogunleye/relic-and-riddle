@@ -814,6 +814,8 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_plan": "A",                # QF-138 (lane A c1): sized by its callers, measured and drawn here
     "graphics:_plan_thin": "A",
     "graphics:ruler_label": "A",          # QF-138 (lane A c1): sized by its callers, measured and drawn here
+    "map_card:_plates": "A",              # rc92: sized by plate_words and set_title, drawn here
+    "number_card:render": "A",            # rc92: sized by _faces and set_line, drawn here
     # FX-MOTION round 4 (the Reel's compact scale): the landmark's legend row, sized by its caller at the drawing's
     # stated-quantity size (SCALE_RULER_PX, 28 on 9:16, the size of every other figure on the drawing), drawn here
     "graphics:slide_legend": "A",

@@ -311,7 +311,7 @@ def test_a_small_unnamed_border_loop_waits_for_the_frame_to_hold_it(tmp_path, mo
     assert wide, "the 16:9 opening's wide base was drawn without the small-loop rule"
     (ww, wh), loops, _base = wide[-1]
     assert loops and not [lp for lp in loops if "baykonur" in lp.name.lower()]
-    lp = min(loops, key=lambda lp: lp.area)
+    lp = min((lp for lp in loops if lp.name and lp.area >= 12), key=lambda lp: lp.area)      # a real land's, no sliver
     sx, sy = w / ww, h / wh                                   # the first frame shows the whole wide base
     assert lp.area * sx * sy < graphics.SMALL_LOOP_SHARE * w * h
     x0, y0 = int(lp.origin[0] * sx), int(lp.origin[1] * sy)
@@ -320,7 +320,8 @@ def test_a_small_unnamed_border_loop_waits_for_the_frame_to_hold_it(tmp_path, mo
     assert arr.size and (np.abs(arr - np.array(brand.MAP_BORDER)).max(axis=2) <= 10).sum() <= 2
     # and the rule draws it on a frame that holds it
     big = Image.new("RGB", (w, h), (0, 0, 0))
-    view = (lp.origin[0] - 20, lp.origin[1] - 20, lp.origin[0] + 60, lp.origin[1] + 60 * h / w)
+    across = max(lp.sprite.width, lp.sprite.height * w / h) + 8
+    view = (lp.origin[0] - 4, lp.origin[1] - 4, lp.origin[0] - 4 + across, lp.origin[1] - 4 + across * h / w)
     graphics.deferred_loops_on(big, [lp], view, w, h)
     assert big.getbbox() is not None
 

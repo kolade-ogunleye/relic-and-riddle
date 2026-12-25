@@ -440,6 +440,16 @@ def test_words_with_no_open_sea_beside_the_pin_stand_on_the_maps_own_plate(monke
     assert (plate[0] + plate[2]) / 2 == pytest.approx(layout["anchor"][0], abs=2)
 
 
+def test_a_sea_as_the_place_is_named_once_and_says_where_it_is(monkeypatch, tmp_path):
+    """Weddell Sea: named on its plate and again on its water, and nothing said where on Earth it is."""
+    monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "_encode", lambda images, path, *a, **k: list(images) and path)
+    with graphics.resting_only(), graphics.poster_only(), beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(4.0))):
+        graphics.render_map(place("Weddell Sea", -68.74, -52.33, "Antarctica"), tmp_path / "graphic_map.mp4")
+    layout = json.loads((tmp_path / "graphic_map.mp4.layout.json").read_text("utf-8"))
+    assert "Weddell Sea" not in layout["water"] and layout["line"] == "Off Antarctica"
+
+
 def test_a_view_of_little_but_sea_opens_to_a_coast_people_know():
     """Antikythera: its own sliver in an empty sea."""
     with geo.detail_view():

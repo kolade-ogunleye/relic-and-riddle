@@ -784,10 +784,11 @@ class ReviewPanel:
         view = self.view()
         if not view or view.get("run") == run_id or old:
             view = self._summary_view(view, run_id)
-        shown = self.message()
-        if not self.draw(view=view) and not (old and shown and shown == self.message()
-                                             and self._replace_uncertain(shown, view)):
-            # A Resend whose edit Telegram refuses is a new card in place of the old one (rc92): that is what it is for
+        shown, before = self.message(), self.view()
+        if not self.draw(view=view) and not (before.get("refused") and before.get("run") == run_id
+                                             and shown == self.message() and self._replace_uncertain(shown, view)):
+            # This card's edits were refused already and its answer asked for this Resend (NOT_YET_REFUSED): a new card
+            # takes its place. Any other refused delivery changes nothing in the chat, and is tried again
             raise RuntimeError("Telegram did not acknowledge the review panel.")
         self._kick()
         return self.message()

@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from src import beat_cues as bc
-from src import calm_place, figure_gate, figures, graphic_match, graphics, scene_planner
+from src import calm_place, figure_gate, figures, graphic_match, graphics, scene_planner, span_card
 from src import graphic_timing as gt
 from src.typography import get_font, plan_text
 
@@ -91,6 +91,29 @@ def test_a_timeline_shows_only_the_dates_its_beat_says():
     assert "two of its dates" in bc.plan("timeline", EVENTS, beat("listed in 1994 by the body", 5.0)).why
 
 
+def test_a_span_is_said_in_one_sentence_and_loses_its_labels_before_its_beat():
+    two = "The war ended in 1944. In 1994 the site was listed by the body"
+    apart = [{"year": 1944, "label": "Ends"}, EVENTS[2]]
+    assert "two sentences" in bc.plan("timeline", apart, beat(two, 6.0)).why
+    long = [{**e, "label": "The first of the great many lines is cut"} for e in EVENTS[:2]]
+    text = "from 500 B.C. to 500 AD. They drew"
+    assert bc.plan("timeline", long, beat(text, 4.4)).brief and not bc.plan("timeline", long, beat(text, 9.0)).brief
+
+
+@pytest.mark.parametrize(("text", "whole"), [
+    ("lines were scraped here by hand long ago between 500 BC and 500 AD. Then", "between 500 BC and 500 AD."),
+    ("surveys of the walls and terraces record between 2,670 and 2,672 relief panels", "between 2,670 and 2,672"),
+    ("the desert engineers built their ice houses as early as 400 BCE to store ice", "400 BCE"),
+    ("it was used by many people from around 4000 B.C. to 2500 B.C. Inside is", "from around 4000 B.C. to 2500 B.C."),
+])
+def test_no_cut_falls_inside_a_span_or_before_an_era(text, whole):
+    for step in (0.30, 0.36, 0.42, 0.5):
+        words = said(text, step=step)
+        beats = scene_planner.segment_beats(words, words[-1]["start"] + step)
+        assert sum(whole in b["text"] for b in beats) == 1, (step, [b["text"] for b in beats])
+        assert " ".join(b["text"] for b in beats) == text and max(b["end"] - b["start"] for b in beats) < 7.0
+
+
 def test_the_planner_gives_a_graphic_no_beat_that_cannot_carry_it(monkeypatch, tmp_path):
     clip = tmp_path / "graphic_numbers.mp4"
     monkeypatch.setattr(graphic_match, "_declaration",
@@ -125,29 +148,27 @@ def test_a_clip_is_drawn_at_its_beats_exact_length():
     assert graphics.clip_frames() == 180
     with bc.drawing(bc.Plan(bc.Beat(3.7), (0,), (0.5,))):
         assert graphics.clip_frames() == 111 and graphics.clip_seconds() == 3.7
-        assert graphics.figure_start(0) == 0.5
         begin, land = graphics.entrance_span(0.5, 0.6)
         assert begin == 0.5 and land - begin <= 0.3 + 1e-9
         assert graphics.drift_scale(3.6) > graphics.drift_scale(3.5)                       # never frozen
-        sched = graphics.reveal_schedule(1, 6.0)
-        assert sched.at == [0.5] and sched.restore >= graphics.NEVER
 
 
-def test_one_statement_is_gold():
-    assert graphics.stepped_back_fill() == graphics.figure_fill()
-    with bc.drawing(bc.Plan(bc.Beat(4.0), (0, 1), (0.5, 1.5))):
-        assert graphics.stepped_back_fill() == graphics.brand.BONE
-        sched = graphics.reveal_schedule(2, 6.0)
-        assert sched.focus(0, 1.4) == 0 and sched.focus(0, 3.9) == pytest.approx(1.0)      # and it stays so
-
-
-def test_the_photograph_leads_until_the_figure():
-    bare, dark = Image.new("RGB", (8, 8), (200, 200, 200)), Image.new("RGB", (8, 8), (20, 20, 20))
-    with bc.drawing(bc.Plan(bc.Beat(4.0), (0,), (1.5,))):
-        lead = graphics.LeadIn(bare, dark)
-        assert lead(0.0).getpixel((0, 0)) == (200, 200, 200)
-        assert lead(1.5 + bc.ENTER_S).getpixel((0, 0)) == (20, 20, 20)
-    assert graphics.LeadIn(bare, dark)(0.0) is dark
+def test_a_span_of_time_is_one_bar_and_one_gold_statement(tmp_path, monkeypatch):
+    frames = []
+    monkeypatch.setattr(graphics, "_encode", lambda it, out, n, **k: (frames.extend(it), out)[1])
+    monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "VIDEO_FPS", 10)
+    monkeypatch.setattr(span_card, "VIDEO_FPS", 10)
+    out = tmp_path / "graphic_timeline.mp4"
+    with bc.drawing(bc.Plan(bc.Beat(4.0), (0, 1), (0.5, 1.8))):
+        graphics.render_timeline(EVENTS[:2], out)
+    rows = json.loads((tmp_path / "graphic_timeline.mp4.contrast.json").read_text("utf-8"))["elements"]
+    text = {r["name"]: r["text"] for r in rows}
+    assert text["year0"] == "c. 500 BC" and text["year1"] == "c. AD 500" and text["gap1"] == "ABOUT 1,000 YEARS"
+    assert next(r for r in rows if r["name"] == "gap1")["derived"]["years"] == 1000
+    assert all(r["drawn"] >= graphics.brand.TEXT_CONTRAST for r in rows) and len(frames) == 40
+    starts = {i["name"]: i["start"] for i in gt.read(out)["items"]}
+    assert starts["year0"] == 0.5 and starts["year1"] == starts["gap1"] == 1.8
 
 
 def test_no_shadow_greys_another_lines_letters():

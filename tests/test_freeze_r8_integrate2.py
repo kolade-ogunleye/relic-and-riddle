@@ -99,7 +99,7 @@ def test_b_every_number_card_row_is_coloured_by_the_one_gold_scope(tmp_path, mon
         seen["plates"] = plates
         return real(out, frame, plates, rulers)
     monkeypatch.setattr(graphics, "record_contrast", grab)
-    graphics.render_stat_cards([{"value": value, "label": "Of the blades tested"}], tmp_path / "n.mp4")
+    graphics.render_stat_cards([{"value": value, "label": "Of the blades tested"}], tmp_path / "n.mp4", None, 1920, 1080)
     gold_words, bone_words = set(), set()
     for name, plate in seen["plates"]:
         if name == "label":

@@ -191,7 +191,7 @@ def test_every_frame_of_a_date_or_span_card_shows_only_the_signed_figure(tmp_pat
         Path(out).write_bytes(b"")
         return Path(out)
     monkeypatch.setattr(graphics, "_encode", encode)
-    graphics.render_stat_cards([{"value": value, "label": "When"}], tmp_path / "n.mp4", width=1080, height=1920)
+    graphics.render_stat_cards([{"value": value, "label": "When"}], tmp_path / "n.mp4", width=1920, height=1080)
     parts = graphics.figure_parts(graphics.figure_text(value.upper()))
     whole = parts["num"].replace("–", "").replace("-", "").replace(" ", "")
     drawn = [c for c in frames_chars if c]

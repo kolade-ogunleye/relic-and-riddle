@@ -25,7 +25,7 @@ import contextvars
 import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import graphic_timing
@@ -36,6 +36,7 @@ ENTER_S = 0.25         # s: and is fully in this long after it starts (the rule'
 LATE_S = 1.2           # s: a figure said in the beat's last LATE_S is not shown (the last word's rest)
 WORD_SAID_BY = 1.0     # s: a spelled number's words are one number while each follows the last within this
 _ERA_BC = re.compile(r"^b\.?\s?c", re.IGNORECASE)
+_ERA = re.compile(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
 _ERA_AD = re.compile(r"^(?:a\.?\s?d|c\.?\s?e)\b", re.IGNORECASE)
 _MANY = {"millennium": 1000, "millennia": 1000}
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
@@ -191,6 +192,92 @@ def year_said_at(year: int, beat: Beat) -> float | None:
     return None
 
 
+def _name_words(text: str) -> list[tuple[str, str]]:
+    """(as written, folded) for each word, its punctuation and a possessive off."""
+    from .unesco import _fold as fold
+    out = []
+    for word in re.split(r"[\s,;/()]+", text):
+        plain = re.sub(r"['\u2019]s$", "", word.strip(".:!?\"'\u2018\u2019\u201c\u201d-\u2013\u2014"))
+        if plain:
+            out.append((plain, re.sub(r"[^a-z0-9]", "", fold(plain))))
+    return out
+
+
+def _same_name(a: str, b: str) -> bool:
+    """The same name in another spelling: equal, or one letter more, less or other in a name of five or more (Odessa,
+    Odesa); never an adjective of it (America, American) nor a plural."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 5 or (a[0], a[-1]) != (b[0], b[-1]) or abs(len(a) - len(b)) > 1:
+        return False
+    k = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
+    return a[k + 1:] == b[k + 1:] or a[k + 1:] == b[k:] or a[k:] == b[k + 1:]
+
+
+_PLACED = frozenset("in at near within across inside beneath under from to into outside around on onto through over "
+                    "above below beyond toward towards between".split())
+_AFTER = frozenset("is was were are has had have lies lay stands stood sits rises rose and or but with by for as at in "
+                   "on to from of the a an that which who where when while until before after during near under over "
+                   "began became remains remained fell itself today now endured".split())
+
+
+def _stands_as_place(text: str, heard: Sequence[tuple[str, str]], j: int, n: int) -> bool:
+    """Whether words j to j + n of the text name a place, not a thing called after it ("historical Damascus
+    steel"): they end a phrase, or a verb or a small word follows, or a word of place or a pause comes before them."""
+    follows = heard[j + n][0] if j + n < len(heard) else ""
+    if not follows or follows[:1].isupper() or follows[:1].isdigit() or follows.lower() in _AFTER:
+        return True
+    raw = [w for w in re.split(r"[\s/()]+", text) if re.search(r"\w", w)]
+    if len(raw) == len(heard):
+        if re.search(r"[,;:.!?]$|['\u2019]s$", raw[j + n - 1]) or j == 0 or re.search(r"[,;:.!?]$", raw[j - 1]):
+            return True
+    before = [w[1] for w in heard[max(0, j - 2):j] if w[1] not in ("the", "a", "an")]
+    return not before or before[-1] in _PLACED or re.search(r"(?:ing|ed)$", follows) is not None
+
+
+def name_said(name: str, text: str) -> str | None:
+    """The part of the place's `name` the text says, in the text's own spelling: all of it, or its longest run of words
+    that holds a word of its own ("Damascus" of "Damascus Old City", never "underground city" alone). None: not said."""
+    from .unesco import GENERIC_WORDS
+    own, heard = _name_words(name), _name_words(text)
+    article = 1 if own and own[0][1] in ("the", "a") else 0
+    best: tuple[int, int, int] | None = None            # (words, first in the name, first in the text)
+    for i in range(article, len(own)):
+        for j in range(len(heard)):
+            n = 0
+            while i + n < len(own) and j + n < len(heard) and _same_name(own[i + n][1], heard[j + n][1]):
+                n += 1
+            run = list(zip(own[i:i + n], heard[j:j + n], strict=True))
+            telling = any(yours[0][:1].isupper() and w[1] not in GENERIC_WORDS
+                          and (len(w[1]) > 3 or n == len(own) - article) for w, yours in run)
+            if n and telling and (best is None or n > best[0]) and _stands_as_place(text, heard, j, n):
+                best = (n, i, j)
+    if best is None:
+        return None
+    n, i, j = best
+    said = [mine if mine_f == yours_f else yours for (mine, mine_f), (yours, yours_f)
+            in zip(own[i:i + n], heard[j:j + n], strict=True)]
+    if n == len(own) - article and all(x == y[0] for x, y in zip(said, own[i:i + n], strict=True)):
+        return name
+    return " ".join([w for w, _f in own[:article]] * (n == len(own) - article) + said)
+
+
+def place_said(place: Mapping[str, Any], text: str) -> dict[str, str] | None:
+    """What of the topic's place the text names: {"name", "level": "site", "city", "region" or "country"}, the
+    narrowest it says. None: none of it; a map would then show a place nobody spoke of."""
+    from .geo import ALIASES
+    for level, key in (("site", "label"), ("city", "city"), ("region", "region"), ("country", "country")):
+        whole = str(place.get(key) or "")
+        for part in [whole] if key == "label" else re.split(r"\s*[/,]\s*", whole):
+            low = part.strip().lower()
+            forms = {part, ALIASES.get(low, ""), *(k for k, v in ALIASES.items() if v in (low, ALIASES.get(low)))}
+            for form in sorted(filter(str.strip, forms), key=lambda f: f != part):
+                said = name_said(form, text)
+                if said:
+                    return {"name": said if form is part else part, "level": level}
+    return None
+
+
 @dataclass(frozen=True)
 class Plan:
     """What a graphic shows on its beat: `items` the indices of its cards or events shown (None: all of it), `starts`
@@ -199,6 +286,8 @@ class Plan:
     items: tuple[int, ...] | None = None
     starts: tuple[float, ...] = ()
     why: str = ""
+    brief: bool = False    # a span whose dates' labels the beat has no time to read: the dates and the interval alone
+    place: Mapping[str, str] | None = None     # a map's: what of its place the beat names (place_said)
     shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
 
     @property
@@ -236,21 +325,30 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
                       if (at := said_at(str(c.get("value") or ""), beat)) is not None)
         if not cued:
             return Plan(beat, why="its figure is not said in the beat")
-        order = tuple(k for _, k in cued[:2])
-        starts = tuple(_start(at) for at, _ in cued[:2])
-        return _judged(beat, order, starts, _reading([(f"{spec[k].get('value')} {spec[k].get('label')}", s)
-                                                      for k, s in zip(order, starts, strict=True)]))
+        # one figure a beat: the first said that the beat carries
+        plans = [_judged(beat, (k,), (_start(at),), _reading([(f"{spec[k].get('value')} {spec[k].get('label')}",
+                                                               _start(at))])) for at, k in cued]
+        return next((p for p in plans if p.holds), plans[0])
     if kind == "timeline":
         cued = [(at, k) for k, e in enumerate(spec or ()) if (at := year_said_at(int(e["year"]), beat)) is not None]
         if len(cued) < 2:
             return Plan(beat, why="its beat does not say two of its dates")
         if cued != sorted(cued):      # said out of their order: a line that builds the other way reads wrong
             return Plan(beat, why="its dates are not said in their order")
+        cued = cued[:2]                        # one bar between two dates, said in one sentence
+        between = [w for w, at in beat.words if cued[0][0] <= at < cued[1][0]]
+        if any(w.rstrip("\"')\u201d")[-1:] in ".!?" and not _ERA.match(w.strip("(,")) for w in between):
+            return Plan(beat, why="its two dates are said in two sentences")
         starts = tuple(_start(at) for at, _ in cued)
         rows = [(f"{abs(int(spec[k]['year']))} BC {spec[k].get('label')}", s)
                 for (_, k), s in zip(cued, starts, strict=True)]
-        rows += [("ABOUT 1,000 YEARS LATER", s) for s in starts[1:]]
-        return _judged(beat, tuple(k for _, k in cued), starts, _reading(rows))
+        interval = [("ABOUT 1,000 YEARS", starts[1])]
+        which = tuple(k for _, k in cued)
+        full = _judged(beat, which, starts, _reading(rows + interval))
+        if full.holds:
+            return full
+        bare = [(row.rsplit(" BC ", 1)[0] + " BC", s) for row, s in rows]
+        return replace(_judged(beat, which, starts, _reading(bare + interval)), brief=True)
     if kind in ("scale", "cross-section"):
         if not drawn:
             return Plan(beat, why="its designed clip has no record of its words")
@@ -269,9 +367,12 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
     if kind == "map":
         if not spec:
             return Plan(beat, why="its place is not known")
-        rows = [(str(spec.get("label") or ""), 0.0), (str(spec.get("region") or spec.get("city") or "") + ", "
-                                                    + str(spec.get("country") or ""), 0.0)]
-        return _judged(beat, None, (), _reading(rows))
+        said = place_said(spec, " ".join(w for w, _t in beat.words))
+        if said is None:
+            return Plan(beat, why="its beat does not name the place")
+        under = () if said["level"] == "country" else ("region", "country")
+        parts = [said["name"], *(str(spec.get(key) or "") for key in under)]
+        return replace(_judged(beat, None, (), _reading([(p, 0.0) for p in parts])), place=said)
     return Plan(beat)
 
 

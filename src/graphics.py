@@ -809,49 +809,6 @@ def moved_s(dur: float) -> float:
     return max(dur, min(dur, ENTRANCE_MIN_S) * max(1.0, _CLIP_CLOCK.get()[0]))
 
 
-NEVER = 1e9               # a restore no clip reaches: on its beat an earlier figure stays stepped back
-
-
-def restore_time(at: float) -> float:
-    """When the stepped-back items come back to full: at `at` on the designed clip, whose last frame is the poster;
-    never on a beat (one gold statement a frame: the figure being said)."""
-    return at if beat_cues.current() is None else NEVER
-
-
-def figure_start(k: int) -> float:
-    """When the k-th figure comes in: on its spoken word (beat_cues.current), else the design's stagger."""
-    plan = beat_cues.current()
-    return count_start(k) if plan is None else plan.starts[k]
-
-
-def stepped_back_fill() -> tuple[int, int, int]:
-    """The colour of a figure or date that is no longer the one being said: bone on its beat, where one statement is
-    gold; the figure's gold on the designed clip, whose last frame holds them all."""
-    return figure_fill() if beat_cues.current() is None else brand.BONE
-
-
-LEAD_IN_S = (0.35, 0.45)   # s: the words' darkening begins this long before the first figure, and takes this long
-
-
-class LeadIn:
-    """A photograph's ground until its first figure is said: the picture itself from the first frame, its darkening
-    (`ground`) coming in just before the words. The designed clip starts on the darkened ground."""
-
-    def __init__(self, bare: Image.Image, ground: Image.Image) -> None:
-        plan = beat_cues.current()
-        self.bare, self.ground = bare, ground
-        self.at = None if plan is None or not plan.starts else plan.starts[0] - LEAD_IN_S[0]
-        self.share, self.image = 1.0, ground
-
-    def __call__(self, t: float) -> Image.Image:
-        share = 1.0 if self.at is None else _ease((t - self.at) / LEAD_IN_S[1])
-        if share != self.share:
-            self.share = share
-            self.image = (self.ground if share >= 1 else self.bare if share <= 0
-                          else Image.blend(self.bare, self.ground, share))
-        return self.image
-
-
 def camera_spans(n: int, wide: float, close: float, travel: float, fps: int) -> list[float]:
     """The locator's span (degrees across the frame) on each of `n` frames (round 3, 2026-11-02): eased in and
     out in log space over `travel` seconds, so each halving of the view takes the same time (a cubic ease-out on
@@ -8954,19 +8911,12 @@ def write_reveal_timing(out: Path, kind: str, plates: Sequence[tuple[str, Any]],
         at = float(sched.at[int(m.group(1))])
         items.append(gt.item(name, pl.text, *entrance_span(at, REVEAL_APPEAR_S)))
     back = any(sched.focus(k, sched.restore) > 0 for k in range(len(sched.at)))
-    back = back and sched.restore < NEVER
     gt.write(out, kind, items, restore=(sched.restore, sched.restore + RESTORE_S) if back else None)
 
 
 def reveal_schedule(count: int, clip: float) -> RevealSchedule:
-    """On its beat, each date on its spoken word (beat_cues.current). The designed clip:
-    landings spread over 2.5-66 % of the clip (0.15-4.0 s of 6 s; round 4: from 8 %, an empty plate for half a
+    """Landings spread over 2.5-66 % of the clip (0.15-4.0 s of 6 s; round 4: from 8 %, an empty plate for half a
     second), the restore at 76 % so the last frame holds."""
-    plan = beat_cues.current()
-    if plan is not None:
-        if len(plan.starts) != count:
-            raise LayoutError(f"timeline declined: {count} dates drawn for {len(plan.starts)} said")
-        return RevealSchedule(list(plan.starts), NEVER)
     if count < 2:
         return RevealSchedule([REVEAL_FIRST * clip], 0.5 * clip)
     step = (0.66 - REVEAL_FIRST) * clip / (count - 1)
@@ -8990,23 +8940,21 @@ class GroundDrift:
     half-pixel steps of round 4 review 7 are gone); only a repeated scale reuses the last image, and a flat ground
     (no photo) is not resampled at all. Each call returns a copy the caller may draw on."""
 
-    def __init__(self, ground: Image.Image, bare: Image.Image | None = None) -> None:
-        self.lead = LeadIn(bare or ground, ground)
+    def __init__(self, ground: Image.Image) -> None:
         ex = ground.getextrema()
         ex = ex if isinstance(ex[0], tuple) else (ex,)
         self.ground, self.flat = ground, all(lo == hi for lo, hi in ex)
         self.q: float | None = None
-        self.shown = self.img = ground
+        self.img = ground
 
     def step(self, t: float) -> float:
         return drift_scale(t)
 
     def __call__(self, t: float) -> Image.Image:
-        ground = self.lead(t)
-        q = 1.0 if self.flat and ground is self.ground else self.step(t)
-        if q != self.q or ground is not self.shown:
-            self.q, self.shown = q, ground
-            self.img = _pushed_in(ground, q) if q != 1.0 else ground
+        q = 1.0 if self.flat else self.step(t)
+        if q != self.q:
+            self.q = q
+            self.img = _pushed_in(self.ground, q) if q != 1.0 else self.ground
         return self.img.copy()
 
 
@@ -9076,14 +9024,6 @@ def timeline_backdrop(photo: Path | None, width: int, height: int) -> Image.Imag
     im = cover(Path(photo), (width, height)).filter(ImageFilter.GaussianBlur(34))   # graded as a bare photo (QF-86)
     im = ImageEnhance.Color(im).enhance(0.25)
     return Image.blend(im, Image.new("RGB", (width, height), brand.INK), 0.84).convert("RGB")
-
-
-def timeline_photo(photo: Path | None, width: int, height: int) -> Image.Image | None:
-    """The photograph a timeline opens on until its first date is said (LeadIn); None without one."""
-    if beat_cues.current() is None or not (photo and Path(photo).exists()):
-        return None
-    from .photo_grade import cover
-    return cover(Path(photo), (width, height)).convert("RGB")
 
 
 def _break_glyph(d: ImageDraw.ImageDraw, x: float, y: float, along_x: bool, size: float, fill, width: float,
@@ -9354,6 +9294,9 @@ def render_timeline(events: list[dict[str, Any]], out: Path, width: int = VIDEO_
         return None
     if width > height:
         return _render_timeline_wide(events, out, width, height, photo)
+    if beat_cues.current() is not None:     # on its beat of a Reel: the span between the two dates it says
+        from . import span_card
+        return span_card.render(events, out, photo, width, height)
     return with_box_column(lambda: _render_timeline_tall(events, out, width, height, photo), "Timeline 9:16")
 
 
@@ -9651,7 +9594,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
                                         track=tall_track(en["font"].size))
                               for r, ln in zip(en["rows"], en["lines"])]
         # F13 (ruling 3): a year is a stated quantity: gold when its event steps back (stone before)
-        en["dim_year"] = [_twin(ground, pl, stepped_back_fill()) for pl in en["year_plates"]]
+        en["dim_year"] = [_twin(ground, pl, figure_fill()) for pl in en["year_plates"]]
         en["dim_labels"] = [_twin(ground, pl, brand.STONE_LT) for pl in en["label_plates"]]
         plates += [(f"year{k}" if j == len(en["year_plates"]) - 1 else f"year{k}_circa", pl)
                    for j, pl in enumerate(en["year_plates"])] + [(f"label{k}", p) for p in en["label_plates"]]
@@ -9741,7 +9684,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
                            [m for _, m in marks], 36 * u, 4 * u)
     spine_col = spine_colour(ground, marks_nt[0][1])
 
-    drift = GroundDrift(ground, timeline_photo(photo, width, height))
+    drift = GroundDrift(ground)
 
     def frames():
         for i in range(n):
@@ -10873,7 +10816,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
         en["label_plates"] = [plan_text(ground, (X(tx + 2), Y(top + cap_y + 28 + cap_l + step * j)), ln, f_lab, brand.BONE,
                                         "ls", track=track) for j, ln in enumerate(b["lines"])]
         # F13 (ruling 3): a year is a stated quantity: gold when its event steps back (stone before)
-        en["dim_year"] = [_twin(ground, pl, stepped_back_fill()) for pl in en["year_plates"]]
+        en["dim_year"] = [_twin(ground, pl, figure_fill()) for pl in en["year_plates"]]
         en["dim_labels"] = [_twin(ground, pl, brand.STONE_LT) for pl in en["label_plates"]]
         plates += [(f"year{k}" if j == len(en["year_plates"]) - 1 else f"year{k}_circa", pl)
                    for j, pl in enumerate(en["year_plates"])] + [(f"label{k}", pl) for pl in en["label_plates"]]
@@ -14295,13 +14238,9 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
 
 def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
                       narration: str = "", lead: str | None = None) -> Path | None:
-    """1-2 headline figures counting up to their value, each with its label (visual overhaul, 2026-10-29).
-    9:16: left-aligned on the text margin over the photo itself (pushing in), an adaptive ink gradient behind the
-    block; the figure in gold Anton with its digits on fixed cells, right-aligned so they roll in place, its unit
-    in bone beside it, the pair fitted inside the graphics box (safe_zones.graphics_box: clear of Shorts' icon
-    column and the caption band); a bracketed figure ("(85 m)") in gold figures under the label, counting with
-    it. Every line is drawn at a measured contrast, re-measured on the graded last frame (<clip>.contrast.json).
-    `narration`: the run's narration, whose units the figures are drawn in (typography.spoken_units)."""
+    """The run's headline figure with its label. On a Reel one figure and one plain line over the photograph
+    (src/number_card.py); the documentary's 16:9 card up to two of them side by side. `narration`: the run's narration,
+    whose units the figures are drawn in (typography.spoken_units)."""
     # One unit per run: a figure in the other system is drawn in the unit the voice speaks (2026-10-29).
     # cycle 0 round 8: the run's one lead unit (figures.deck_lead: the signed scale fact's) decides a length's lead,
     # as on every other surface; only signed pairs convert (typography.spoken_units)
@@ -14309,83 +14248,14 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     names_from(" ".join([narration] + [str(c.get("value") or "") for c in cards]))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     if width > height:   # round 11b-2 (R11): the 16:9 card converts its own figures, once, with the run's narration
         return _render_stat_cards_landscape(cards, out, photo, width, height, narration=narration, lead=lead)
-    cards = [dict(c, value=spoken_scale(figure_text(spoken_units(str(c.get("value") or ""), narration, lead)),
-                                        narration),
-                  label=spoken_units(str(c.get("label") or ""), narration, lead)) for c in cards[:2]]
     if not cards:
         return None
-    n = clip_frames()
-    top, bottom = get_text_bounds(width, height)
-    x_text = inset_x0(width, height)                     # the shared inset edge (was M, 84)
-    text_w = get_text_box(width, height)[2] - x_text - 4
-    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    floor = label_floor(width, height)                   # cycle 0 round 7 (F16): no word under the 9:16 floor
-    # Measured first: both cards between the bounds (the lower one ending on the graphics box's bottom at most),
-    # the type stepped down together when they do not fit.
-    for scale in (1.0, 0.9, 0.8, 0.7, 0.6):
-        num_px = round((380 if len(cards) == 1 else 230) * scale)
-        try:
-            plans = [_stat_layout(probe, c, num_px, text_w, scale, word_floor=floor) for c in cards]
-            if len(plans) > 1:   # one figure size for both (round 3): a smaller second figure implied a ranking
-                # QF-24: measured at the shared size it is drawn at. The fit was tested on the two cards' own
-                # (larger) sizes, so the pair could step down a whole scale, kickers and labels too, where the drawn
-                # pair fitted; the narrower organic box made that more frequent.
-                size = min(p["figure_px"] for p in plans)
-                plans = [_stat_layout(probe, c, size, text_w, scale, num_min=size,
-                                      word_floor=floor) for c in cards]
-        except TextFitError:
-            if scale == 0.6:
-                raise
-            continue
-        gap = 90
-        total = sum(p["height"] for p in plans) + gap * (len(plans) - 1)
-        if total <= bottom - top:
-            break
-    # cycle 0 round 8 (panel consensus 7, MO-4: the Amber card's stack sat about 60 px off the caption plate's axis
-    # below it, two centred stacks on two axes): the card block is centred on the 9:16 caption axis (tall_axis_x, the
-    # organic Reel box's centre the caption plate and FOLLOW use), never left of the text inset
-    block_w = max(p["width"] for p in plans)
-    x_block = max(x_text, round(tall_axis_x(width, height) - block_w / 2))
-    if photo and Path(photo).exists():
-        from .photo_grade import cover
-        bg = cover(Path(photo), (width, height))   # the photo graded as the master grades it bare (QF-86)
-    else:
-        bg = Image.new("RGB", (width, height), brand.SEA)
-    # rc92: the block in the middle of its box, at its top or at its foot, where the photograph is calmest
-    from .calm_place import calmest
-    places = [max(top, (top + bottom) // 2 - total // 2), top, max(top, bottom - total)]
-    at, unrest = calmest(bg, [(x_block, y_, x_block + block_w, y_ + total) for y_ in places])
-    log.info("Number card: set at y %d of %s (unrest %s).", places[at], places, unrest)
-    y = places[at]
-    for p in plans:
-        p["y0"] = y - p["top"]
-        p["x0"] = x_block
-        y += p["height"] + gap
-    from .multi_format import scrim
-    y0b, y1b = plans[0]["y0"] + plans[0]["top"] - 40, plans[-1]["y0"] + plans[-1]["bottom"] + 40
-    block = (x_text, y0b, x_text + text_w, y1b)
-    target = stat_scrim_target(bg, block)    # the scrim's depth read on the photo itself, before the hue gate: the
-    bare = bg.convert("RGB")
-    bg = stat_hue_gate(bg, y0b, y1b, block)  # gate adds separation by hue, it never buys a lighter scrim (the
-    bg = scrim(bg, y0b, y1b, feather=380, target=target).convert("RGB")   # stepped-back stone figure needs it)
-    return _stat_clip(cards, plans, bg, out, n, width, height, bare)
-
-
-def stat_scrim_target(bg: Image.Image, box: tuple[float, float, float, float]) -> float:
-    """The 9:16 number card's scrim target (multi_format.scrim brings the block's band toward it; lower is deeper):
-    0.24 as before, deepened to 0.16 behind a bright warm block (gold or ochre tuff, sandstone), where the gold
-    figure separates from its ground by luminance alone (round 3, 2026-11-02): scaled by how bright the block is
-    and how much of it lies in the gold's hues."""
-    import numpy as np
-    x0, y0, x1, y1 = (int(max(0, v)) for v in box)
-    crop = bg.convert("RGB").crop((x0, y0, max(x0 + 1, min(bg.width, x1)), max(y0 + 1, min(bg.height, y1))))
-    hsv = np.asarray(crop.convert("HSV"), dtype=np.float32) / 255.0
-    rgb = np.asarray(crop, dtype=np.float32) / 255.0
-    lum = float((rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean()) if rgb.size else 0.0
-    hue = hsv[..., 0] * 360.0
-    warm = float(((hue >= 15) & (hue <= 62) & (hsv[..., 1] > 0.25)).mean()) if hsv.size else 0.0
-    bright = float(np.clip((lum - 0.25) / 0.3, 0.0, 1.0))
-    return round(0.24 - 0.08 * warm * bright, 3)
+    from . import number_card
+    card = cards[0]                      # one figure, one line (rc92): the other card's has its own beat
+    return number_card.render({"value": spoken_scale(figure_text(spoken_units(str(card.get("value") or ""), narration,
+                                                                              lead)), narration),
+                               "label": spoken_units(str(card.get("label") or ""), narration, lead)}, out, photo, width,
+                              height)
 
 
 _SCALE_WORDS = ((1_000_000_000, "BILLION"), (1_000_000, "MILLION"))
@@ -14410,47 +14280,6 @@ def spoken_scale(value: str, narration: str) -> str:
                     return f"{head} {word if value.isupper() else word.lower()}"
         return raw
     return re.sub(r"(?<![\d.])\d{1,3}(?:,\d{3}){2,}(?![\d.,])", short, value)
-
-
-STAT_GROUND_SAT = 0.18   # round 4 review: the gated band's mean saturation (the warm measure counts pixels over 0.25)
-STAT_GATE_MAX = 0.85     # never fully grey: the photo keeps a trace of its colour
-
-
-def stat_hue_gate(bg: Image.Image, y0: float, y1: float, box: tuple[float, float, float, float],
-                  amount: float = 0.4, feather: int = 220) -> Image.Image:
-    """Gold-on-gold (round 4, 2026-11-02): behind a bright warm block (the same warm x bright measure as
-    stat_scrim_target), the band from y0 to y1 loses `amount` of its saturation, feathered, so the gold figure
-    separates by hue as well as by luminance; any other ground is returned unchanged."""
-    import numpy as np
-    from PIL import ImageEnhance
-    x0, by0, x1, by1 = (int(max(0, v)) for v in box)
-    crop = bg.convert("RGB").crop((x0, by0, max(x0 + 1, min(bg.width, x1)), max(by0 + 1, min(bg.height, by1))))
-    hsv = np.asarray(crop.convert("HSV"), dtype=np.float32) / 255.0
-    rgb = np.asarray(crop, dtype=np.float32) / 255.0
-    lum = float((rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean()) if rgb.size else 0.0
-    hue = hsv[..., 0] * 360.0
-    warm = float(((hue >= 15) & (hue <= 62) & (hsv[..., 1] > 0.25)).mean()) if hsv.size else 0.0
-    bright = float(np.clip((lum - 0.25) / 0.3, 0.0, 1.0))
-    if warm * bright < 0.25:
-        return bg
-    # Round 4 review (2026-11-02): a fixed 40 % left an ochre band at about 0.35 saturation, still "warm" to
-    # stat_scrim_target, so the scrim deepened as if the gate had not run and the two looked the same. The amount
-    # is now solved from the band's own saturation: down to STAT_GROUND_SAT (under the warm measure's 0.25), so
-    # the gold separates by hue as well as by the scrim's luminance (render_stat_cards reads the scrim's depth on
-    # the photo before this gate).
-    def band_sat(keep: float) -> float:
-        return float(np.asarray(ImageEnhance.Color(crop).enhance(keep).convert("HSV"))[..., 1].mean()) / 255.0
-    lo, hi = amount, STAT_GATE_MAX              # the least amount that brings the band to STAT_GROUND_SAT
-    if band_sat(1 - lo) > STAT_GROUND_SAT:
-        for _ in range(7):
-            mid = (lo + hi) / 2
-            lo, hi = (lo, mid) if band_sat(1 - mid) <= STAT_GROUND_SAT else (mid, hi)
-        amount = hi
-    grey = ImageEnhance.Color(bg.convert("RGB")).enhance(1 - amount)
-    ys = np.arange(bg.height, dtype=np.float32)
-    w = np.clip(np.minimum((ys - (y0 - feather)) / feather, ((y1 + feather) - ys) / feather), 0, 1)
-    mask = Image.fromarray((np.repeat(w[:, None], bg.width, axis=1) * 255).astype(np.uint8), "L")
-    return Image.composite(grey, bg.convert("RGB"), mask)
 
 
 def stat_backdrop_wide(photo: Path | None, width: int, height: int) -> Image.Image:
@@ -14602,7 +14431,7 @@ STAT_RESTORE = 0.76   # lane A c4: the stepped-back card back to full at this sh
 
 
 def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Image.Image, out: Path, n: int,
-               width: int, height: int, bare: Image.Image | None = None) -> Path | None:
+               width: int, height: int) -> Path | None:
     """The number cards' clip (both orientations): each line planned on the resting frame at a measured contrast
     (a figure one plate per character, recorded as one), the push-in. Round 4 (2026-11-02): no count-up, so no
     frame shows a figure the fact sheet does not (the quantised count drew "800,000 TONS" and a false "63–70" on
@@ -14646,7 +14475,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
                         r["plates"].append(plan_text(rest, (x + w / 2, yy), c, r["font"], figure_fill(), "ms",
                                                      halo_px=25))
                     x += w
-                r["fill"], r["dim_fill"] = figure_fill(), stepped_back_fill()
+                r["fill"], r["dim_fill"] = figure_fill(), figure_fill()
             elif any(not g for _t, g in r.get("runs") or ()) and any(g for _t, g in r.get("runs") or ()):
                 # ruling 8 (SYS-R8 integration): a unit or conversion row with a bone word in it (a dimension word,
                 # a bracketed qualifier) is drawn run by run, its quantity gold and its words bone (stat_row_runs);
@@ -14657,7 +14486,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
                         lead = probe.textlength(run[:len(run) - len(run.lstrip())], font=r["font"])
                         r["plates"].append(plan_text(rest, (x + lead, yy), run.strip(), r["font"],
                                                      figure_fill() if gold else brand.BONE, "ls"))
-                        dims.append(stepped_back_fill() if gold else brand.STONE_LT)
+                        dims.append(figure_fill() if gold else brand.STONE_LT)
                     x += probe.textlength(run, font=r["font"])
                 r["dim_fill"] = r["fill"]
                 r["twins"] = [_twin(rest, pl, f) for pl, f in zip(r["plates"], dims)] if p["dims"] else []
@@ -14672,7 +14501,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
                                          track=r.get("track", 0))]
                 # a conversion and a unit stay gold (the quantity never steps back; ruling 8: one treatment for both
                 # twin cards' number and unit, MG-4)
-                r["dim_fill"] = (stepped_back_fill() if r["kind"] in ("count", "unit") and fill != brand.BONE
+                r["dim_fill"] = (figure_fill() if r["kind"] in ("count", "unit") and fill != brand.BONE
                                  else brand.STONE_LT)
             r["twins"] = [_twin(rest, pl, r["dim_fill"]) for pl in r["plates"]] if p["dims"] else []
             shown = r["plates"]       # lane A c4: the held last frame draws every card at full (STAT_RESTORE)
@@ -14682,19 +14511,18 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
                 plates += [(r["name"], pl) for pl in shown]
     last: list[Image.Image] = []
     scale_from = stat_group_scale(plans, get_text_box(width, height))
-    restore = restore_time(STAT_RESTORE * CLIP_SECONDS)
-    ground = LeadIn(bare or bg, bg)
+    restore = STAT_RESTORE * CLIP_SECONDS
 
     def frames():
         for i in range(n):
             t = clip_time(i)
-            im = _card_ground(ground(t), push_in(delivered_time(t), clip_seconds()))  # a slow push: never static
+            im = _card_ground(bg, push_in(delivered_time(t), clip_seconds()))  # a slow push: never static
             words: list[tuple[Any, float, Move]] = []
             for k, p in enumerate(plans):
-                start = figure_start(k)
+                start = count_start(k)
                 if t <= entrance_span(start, FIGURE_SETTLE)[0]:
                     continue
-                dim = (_ease((t - figure_start(k + 1)) / moved_s(0.4)) * (1 - _ease((t - restore) / RESTORE_S))
+                dim = (_ease((t - count_start(k + 1)) / moved_s(0.4)) * (1 - _ease((t - restore) / RESTORE_S))
                        if p["dims"] else 0.0)
                 for r in p["rows"]:
                     a, move = stat_move(p, r["kind"], t, start, scale_from)
@@ -14713,9 +14541,9 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
         record_contrast(out, last[0], plates)
         from . import graphic_timing as gt   # FX-MOTION F01: each card's words with it, its figure settling last
         card_of = [sum(1 for c in card_from if c <= j) - 1 for j in range(len(plates))]
-        gt.write(out, "numbers", [gt.item(name, pl.text, *entrance_span(figure_start(card_of[j]), FIGURE_SETTLE))
+        gt.write(out, "numbers", [gt.item(name, pl.text, *entrance_span(count_start(card_of[j]), FIGURE_SETTLE))
                                   for j, (name, pl) in enumerate(plates) if not getattr(pl, "empty", False)],
-                 restore=(restore, restore + RESTORE_S) if two and restore < NEVER else None)
+                 restore=(restore, restore + RESTORE_S) if two else None)
     return result
 
 
@@ -17284,6 +17112,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                         Path(__file__).with_name("brand.py"), Path(__file__).with_name("camera_motion.py"),
                         Path(__file__).with_name("beat_cues.py"), Path(__file__).with_name("calm_place.py"),
                         Path(__file__).with_name("map_card.py"), Path(__file__).with_name("map_layers.py"),
+                        Path(__file__).with_name("number_card.py"), Path(__file__).with_name("span_card.py"),
                         Path(__file__).with_name("raster.py"),
                         Path(__file__).with_name("moving_text.py"),
                         *[FONTS_DIR / filename for filename in bundled_font_files()]]

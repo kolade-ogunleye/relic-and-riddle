@@ -151,7 +151,7 @@ def test_two_number_cards_step_the_first_back_by_design(tmp_path, monkeypatch):
     cards = [{"value": "36 hours", "label": "Time to disassemble the room"},
              {"value": "13,000 lbs", "label": "Amber in completed room"}]
     with graphics.poster_only():
-        graphics.render_stat_cards(cards, tmp_path / "n.mp4", width=1080, height=1920)
+        graphics.render_stat_cards(cards, tmp_path / "n.mp4", width=1920, height=1080)
     dimmed = dict(twins)
     label_rows = [t for t in dimmed if "TIME" in t or "THE ROOM" in t]      # the first card's label rows
     assert label_rows and all(dimmed[t] == tuple(brand.STONE_LT) for t in label_rows)

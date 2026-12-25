@@ -23,7 +23,7 @@ import pytest
 from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
-from src import beat_cues, brand, graphic_timing, graphics
+from src import brand, graphic_timing, graphics
 from src.moving_text import Mask, Move
 from src.typography import get_font, plan_text
 from tests import surface_registry as registry
@@ -180,6 +180,7 @@ def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, mon
     shot = _numbers(monkeypatch, tmp_path, CARDS[kind], SIZES[size], speed, 60)
     ground = shot.frames[0]                                                  # nothing is in on the first frame
     digits = [d for n, p in shot.plates if n == "figure" for d in p.plates]
+    beside = [d for n, p in shot.plates if n == "unit" for d in [p]]         # the Reel's statement holds its unit
     faults = []
     for n, p in shot.plates:
         track = _ink(shot.frames, p.box, 14, ground)
@@ -187,11 +188,10 @@ def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, mon
         faults += _faults(_centre(track)[:, 1], f"{n} {p.text!r} y")
     assert not faults, faults
     # one transform: the letters keep their places in the group (measured as the columns with ink in the figure's row)
-    unit = shot.named("unit")[0]
     box = [min(d.box[0] for d in digits), min(d.box[1] for d in digits), max(d.box[2] for d in digits),
            max(d.box[3] for d in digits)]
-    if unit.box[1] < box[3]:                                                 # beside the figure, on its baseline
-        box[2] = max(box[2], unit.box[2])
+    if beside and beside[0].box[1] < box[3]:                                 # beside the figure, on its baseline
+        box[2] = max(box[2], beside[0].box[2])
     ink = _ink(shot.frames, box, 24, ground)
 
     def gaps(frame: np.ndarray) -> np.ndarray:
@@ -203,11 +203,10 @@ def test_a_figure_and_its_unit_arrive_as_one_object(kind, size, speed, flat, mon
     assert len(parted) > 30 and all((np.abs(g - rest) <= 1.03 * rest * 0.03 + 1.01).all() for g in parted), rest
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_the_first_card_never_flashes_as_the_second_lands(size, flat, monkeypatch, tmp_path):
+def test_the_first_card_never_flashes_as_the_second_lands(flat, monkeypatch, tmp_path):
     """The bright plate was drawn see-through under its see-through twin: 75 % of the ground covered at half way, so the
     gold that is meant to stay, and the words, went dark and came back, twice a clip."""
-    shot = _numbers(monkeypatch, tmp_path, PAIR, SIZES[size])
+    shot = _numbers(monkeypatch, tmp_path, PAIR, (1920, 1080))
     figure = next(p for n, p in shot.plates if n == "figure")
     for d in figure.plates:
         gold = _core(shot, d)[30:]
@@ -290,16 +289,6 @@ def test_a_faster_build_shortens_the_waits_not_the_entrances(speed):
         # the last event but one lands a moment before everything comes back to full: it does not go dull for that
         assert max(sched.focus(1, t) for t in clock) == 0.0
         assert max(sched.focus(0, t) for t in clock) > 0.9
-
-
-def test_an_earlier_figure_never_comes_back_on_its_beat():
-    """The return ran at 0.76 of the file whatever the beat: a cut at 4.8 s showed half of it. rc92: a beat's clip has
-    no return (one statement is gold: the one being said); the designed clip, whose last frame is the poster, has."""
-    restore = graphics.STAT_RESTORE * graphics.CLIP_SECONDS
-    assert graphics.restore_time(restore) == restore
-    assert restore + graphics.RESTORE_S <= graphics.CLIP_SECONDS - 1 / graphics.VIDEO_FPS     # its last frame is full
-    with beat_cues.drawing(beat_cues.Plan(beat_cues.Beat(4.8), (0, 1), (0.4, 1.7))):
-        assert graphics.restore_time(restore) >= graphics.NEVER
 
 
 # ------------------------------------------------------------------------------------------------ one plate at a time

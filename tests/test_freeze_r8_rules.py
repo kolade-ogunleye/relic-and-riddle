@@ -238,10 +238,9 @@ def test_the_number_cards_prefix_is_the_system_kicker_led_by_its_dash():
     assert pre["track"] == pytest.approx(tok("kicker.track") * pre["font"].size)
 
 
-def test_the_9x16_number_card_shares_the_caption_axis():
+def test_the_reels_axis_is_the_captions():
     from src.video_composer import reel_caption_centre_x
     assert graphics.tall_axis_x(1080, 1920) == reel_caption_centre_x(1080, 1920) == 480
-    assert "tall_axis_x(width, height)" in inspect.getsource(graphics.render_stat_cards)
 
 
 

@@ -225,8 +225,7 @@ def render(events, out, width, height, photo, layout):
                       for part, plate in enumerate(year_plates))
         plates.extend((f"label{index}", plate) for plate in label_plates)
         originals = [*year_plates, *label_plates]
-        twins = [g._twin(ground, plate, g.brand.STONE if g.beat_cues.current() is None else g.brand.BONE)
-                 for plate in year_plates]
+        twins = [g._twin(ground, plate, g.brand.STONE) for plate in year_plates]
         twins += [g._twin(ground, plate, g.brand.STONE_LT) for plate in label_plates]
         entries.append((top + cap / 2, originals, twins))
         if index >= len(layout["spans"]) or not layout["spans"][index]:
@@ -257,7 +256,7 @@ def render(events, out, width, height, photo, layout):
                              [(node, 16 * unit, bool(event.get("approximate"))) for node, event in zip(nodes, events)],
                              4 * unit, [position for _, position in marks], 36 * unit, 4 * unit)
     colour = g.spine_colour(ground, marks_nt[0][1])
-    drift = g.GroundDrift(ground, g.timeline_photo(photo, width, height))
+    drift = g.GroundDrift(ground)
     schedule = g.reveal_schedule(len(events), g.CLIP_SECONDS)
     count = g.clip_frames()
     last_frame = []

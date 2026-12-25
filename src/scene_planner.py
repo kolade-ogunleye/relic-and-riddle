@@ -37,19 +37,67 @@ SYSTEM = """You are a documentary film editor. Choose the best picture for each 
 Some candidates are the channel's own animated graphics (a locator map, a timeline, a scale comparison). Use each at most once, on the beat it fits: the map where the place is introduced, the timeline where the dates are told, the scale graphic where the size is stated. They add information the photos can't, so use the ones that fit; don't open the video with one unless no photo makes a stronger hook."""
 
 
+SPAN_OPENERS = ("between", "from", "around", "about", "roughly", "nearly")
+
+
+def spoken_wholes(words: list[dict[str, Any]]) -> dict[int, tuple[int, int]]:
+    """The words no cut goes between (rc92): a number with its era ("400 BCE") and a span whole ("between 500 BC and
+    500 AD", "2,670 to 2,672"), each word but the last of such a phrase -> (its first word, its last). A graphic shows
+    only what its own beat says, so a span cut in two could never be shown."""
+    from .beat_cues import numbers
+    text = [str(w["word"]) for w in words]
+    n = len(text)
+    is_number = [bool(re.search(r"\d", t)) and bool(numbers([(t, 0.0)])) for t in text]
+    era = [bool(re.match(r"(?:b\.?\s?c(?:\.?\s?e)?|a\.?\s?d|c\.?\s?e)\b", t.strip("(,"), re.IGNORECASE)) for t in text]
+    plain = [t.lower().strip(".,;:()") for t in text]
+    out: dict[int, tuple[int, int]] = {}
+    for i in range(n):
+        if not is_number[i] or text[i].rstrip()[-1:] in ".!?" and not (i + 1 < n and era[i + 1]):
+            continue
+        first, last = (i - 1 if i and era[i - 1] else i), (i + 1 if i + 1 < n and era[i + 1] else i)
+        between = "between" in plain[max(0, first - 3):first]
+        far = next((j for j in range(last + 1, min(n, last + 6)) if is_number[j]), None)
+        joined = far is not None and any(p in ("to", "until", "through") or (p == "and" and between)
+                                         for p in plain[last + 1:far]) \
+            and not any(t.rstrip()[-1:] in ".!?;" and not era[last + 1 + k] for k, t in enumerate(text[last + 1:far]))
+        if joined and far is not None:
+            while first > max(0, i - 3) and plain[first - 1] in SPAN_OPENERS:
+                first -= 1
+            last = far + 1 if far + 1 < n and era[far + 1] else far
+        for k in range(first, last):
+            out.setdefault(k, (first, last))
+    return out
+
+
+SPAN_BEAT_MOST = 1.2   # s: a beat may run this much past MAX_BEAT to end after a whole it holds, else it ends before it
+
+
 def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, Any]]:
     """Groups timed words into beats; each beat runs until the next beat starts. "word_span": the beat's words as
     [first, end) offsets into `words` (the voiceover's word timeline), which places a beat in its own sentence
     (picture_coverage.beat_sentences)."""
     beats: List[Dict[str, Any]] = []
     current: List[Dict[str, Any]] = []
+    wholes = spoken_wholes(words)
+    waiting = 0                   # a whole this beat waits for: its last word
     for i, w in enumerate(words):
+        if i in wholes and wholes[i][0] == i and current and i > waiting:
+            # the phrase does not fit in what is left of the beat: the beat ends before it, where it is long enough
+            last_ = words[wholes[i][1]]
+            if (last_["start"] + last_["dur"] - current[0]["start"] > MAX_BEAT + SPAN_BEAT_MOST
+                    and w["start"] - current[0]["start"] >= MIN_BEAT):
+                beats.append({"start": current[0]["start"], "text": " ".join(x["word"] for x in current),
+                              "word_span": [i - len(current), i]})
+                current = []
+            waiting = wholes[i][1]
         current.append(w)
         start = current[0]["start"]
         end = w["start"] + w["dur"]
         length = end - start
         pause = w["word"].rstrip()[-1:] in ".!?;:,—–"
         last = i == len(words) - 1
+        if i in wholes and not last:
+            continue
         if last or (length >= MIN_BEAT and pause and length >= TARGET_BEAT * 0.8) or length >= MAX_BEAT:
             beats.append({"start": start, "text": " ".join(x["word"] for x in current),
                           "word_span": [i + 1 - len(current), i + 1]})

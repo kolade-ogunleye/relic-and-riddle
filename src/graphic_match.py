@@ -121,6 +121,8 @@ def score(path: Path, text: str) -> int:
 def on_beat(path: Path, beat: Mapping[str, Any]) -> int:
     """score() of the graphic on a beat of the scene plan, 0 where the beat cannot carry it (carries)."""
     said = score(path, str(beat.get("text") or ""))
+    if beat.get("words") and _declaration(path).get("builder") == "map":      # a map is judged by the place itself
+        return max(said, THRESHOLD) if carries(path, beat) else 0
     return said if said >= THRESHOLD and carries(path, beat) else 0
 
 
@@ -132,8 +134,6 @@ def carries(path: Path, beat: Mapping[str, Any]) -> bool:
     kind = inputs.get("builder")
     if cut is None or not kind:
         return True
-    if kind == "map" and score(path, str(beat.get("text") or "")) < THRESHOLD:
-        return False
     spec = inputs.get("place") if kind == "map" else (inputs.get("payload") or {}).get(SPEC_KEYS.get(kind, ""))
     plan = beat_cues.plan(kind, spec, cut, graphic_timing.read(path))
     if not plan.holds:

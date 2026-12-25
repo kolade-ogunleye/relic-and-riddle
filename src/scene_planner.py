@@ -1015,7 +1015,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
             # A same-kind photo under a named subject would need an on-screen "COMPARABLE EXAMPLE" label, which the
             # composer does not draw: not used for a named subject (2026-11-02, illustration panel).
             if skip and not _lower_rung(k, line, out, pool, durations, crop_regions, work_dir,
-                                        named=visual_of[k] == NAMED_SUBJECT, skip=skip):
+                                        named=visual_of[k] == NAMED_SUBJECT, skip=skip, beat=beats[k]):
                 skip = set()   # rc92 review 3: nothing below the failed rung; it is drawn on again, never left bare
             related = (related_shot(line, spare_all, cache)
                        if visual_of[k] != NAMED_SUBJECT and SAME_KIND not in skip else None)
@@ -1040,12 +1040,12 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                        only=("located_crop", "archive_film") if named else (
                                            MARKED_TIERS if mark_of[k] else None),
                                        subject=mark_of[k] or " ".join(_subject_terms(line, topic)),
-                                       look=crop_looks_for(k), skip=skip)
+                                       look=crop_looks_for(k), skip=skip, beat=beats[k])
                 if filled is None and named:
                     if _illustrate(k, line, out, durations, report, ictx, pick, entry, visual_of, tiered):
                         continue
                     filled = _cascade_fill(k, line, out, pool, durations, crop_regions, work_dir, report["stopped"],
-                                           only=("map",), skip=skip)
+                                           only=("map",), skip=skip, beat=beats[k])
                 if filled is not None:
                     tier, asset = filled
                     out[k], entry["fallback"] = asset, tier
@@ -2092,22 +2092,25 @@ def _place_kept(kept: dict[str, dict[str, Any]], beats: list[dict[str, Any]], ou
 
 
 def _lower_rung(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
-                crop_regions: dict[str, list], work_dir: Path | None, named: bool, skip: set) -> bool:
+                crop_regions: dict[str, list], work_dir: Path | None, named: bool, skip: set,
+                beat: dict[str, Any] | None = None) -> bool:
     """Whether a tier other than the failed ones (`skip`) could fill beat k (0-based) now, judged with no call:
     archive film or the map (_cascade_fill), or, for a line that names no particular thing, one of our graphics
-    within the caps. A demotion applies only then (rc92 review 3)."""
+    within the caps that its beat carries (graphic_match.carries, where the graphics lane has it). A demotion applies
+    only then (rc92 review 3)."""
     from . import picture_coverage as pc
     trial_regions = {k2: list(v) for k2, v in crop_regions.items()}
     lower = tuple(t for t in (pc.ARCHIVE_FILM, pc.MAP) if t not in skip)
     if lower and _cascade_fill(k, line, list(out), pool, durations, trial_regions, work_dir, "",
-                               only=lower) is not None:
+                               only=lower, beat=beat) is not None:
         return True
     if named or pc.GRAPHIC in skip:
         return False
     in_use = {picture_id(p) for p in out}
+    carries = getattr(graphic_match, "carries", None)
     for g in pool:
         if (_is_graphic(Path(g)) and Path(g).stem.startswith("graphic_") and picture_id(Path(g)) not in in_use
-                and graphic_match.judgeable(Path(g))):
+                and graphic_match.judgeable(Path(g)) and (carries is None or carries(Path(g), beat or {}))):
             trial = list(out)
             trial[k] = Path(g)
             if _graphics_count(trial) <= MAX_GRAPHICS and _graphics_share(trial, durations) <= GRAPHICS_MAX_SHARE:
@@ -2174,14 +2177,15 @@ def _crop_hold_ok(out: list[Path], durations: list[float], k: int, photo: Path) 
 def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
                   crop_regions: dict[str, list], work_dir: Path | None, stopped: str,
                   only: tuple[str, ...] | None = None, subject: str = "", look=None,
-                  skip: set | None = None) -> tuple[str, Path] | None:
+                  skip: set | None = None, beat: dict[str, Any] | None = None) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
     names what the line names (within FOOTAGE_MAX_SHARE), the locator map when the line names its place (within the
     graphics caps). `only`: just these tiers; "located_crop" (a named subject's): a crop around the named feature
     `subject`, located and confirmed by two vision checks (picture_coverage.located_crop), never once the checks
-    stopped. `skip`: tiers this line may not be filled from (picture_coverage.repair_round's demotions).
+    stopped. `skip`: tiers this line may not be filled from (picture_coverage.repair_round's demotions). `beat`: the
+    beat itself (its word times), for the graphics lane's checks of what it carries.
 
     A detail crop is ranked by `look(crop)` (rc92: fit_to_lines' crop look, picture_coverage.crop_look: is it a
     recognisable part of the topic, not a scan's margin, a colour chart, bare ground, plants or an obstruction): the

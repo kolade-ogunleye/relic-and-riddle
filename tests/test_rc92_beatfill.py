@@ -435,3 +435,20 @@ def test_a_line_flagged_twice_on_the_graphic_is_not_moved_to_that_same_graphic(t
     again, _ = scene_planner.fit_to_lines(beats, list(plan), [*pool, g], "Colossi of Memnon",
                                           work_dir=tmp_path / "run", demoted={BEAT7: {pc.GRAPHIC}})
     assert again[2] == g
+
+
+def test_a_graphic_its_beat_does_not_carry_is_no_rung_below(tmp_path, monkeypatch):
+    """With rc92-graphics' carries (merged), a graphic the beat cannot carry never counts as the next rung: the crop
+    stays. The beat itself reaches the check and the cascade (beat=)."""
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    seen: list = []
+    g = _graphic(tmp_path, monkeypatch, carries=lambda g, b: seen.append(b.get("text")) or False)
+    beats = _beats()
+    out, _ = scene_planner.fit_to_lines(beats, list(plan), [*pool, g], "Colossi of Memnon", work_dir=tmp_path / "run",
+                                        demoted={BEAT7: {pc.DETAIL_CROP}})
+    assert pc.is_detail_crop(out[2]) and BEAT7 in seen
+    import inspect
+    assert "beat" in inspect.signature(scene_planner._cascade_fill).parameters
+    assert "beat" in inspect.signature(scene_planner._lower_rung).parameters

@@ -1,0 +1,808 @@
+"""Ideas (rc93): what is proven before it is offered, Add all with its Undo, Keep the queue full, and the pages. The
+picture records, the sheets, the bank, the settings and the queue's own gate are real; the models, the search for
+pictures and the network are stand-ins."""
+import json
+import os
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_r3_fixes_b import _photo_set
+
+from src import (
+    asset_pipeline as ap,
+    cadence,
+    config,
+    control,
+    fact_sheet,
+    free_llm,
+    idea_pool as pool,
+    ideas,
+    notifications,
+    topic_intake,
+    topic_policy,
+    topic_proposer as tp,
+)
+from src.control import make_command_handler
+from src.llm import ProviderUnavailable
+from src.models import ProposedLocation, Source
+from src.operator_jobs import Refusal
+
+ROOT = Path(__file__).resolve().parents[1]
+LIST = json.loads((ROOT / "data/topics/ideas.json").read_text(encoding="utf-8"))["ideas"]
+NAMES = ["Amber Kettle", "Brass Lantern", "Copper Whistle", "Dented Helmet", "Ebony Flute", "Fossil Drum",
+         "Gilded Saddle", "Hollow Anchor", "Ivory Compass", "Jade Trumpet", "Knotted Banner", "Leaden Sundial",
+         "Marble Ladder", "Nickel Bridge", "Onyx Chariot", "Painted Windmill"]
+SLUG = "amber_kettle"
+
+
+def _raises(error):
+    def fail(*_a, **_k):
+        raise error
+    return fail
+
+
+def _idea(name, n=1, **change):
+    return {"n": n, "title": name, "opening": f"How did 40 smiths make the {name}?", "why": "Nobody expects it",
+            "field": "objects", "region": "Oceania", "sensitive": [], "photos": 12, "source": "A museum",
+            "state": "unchecked", **change}
+
+
+def _record(name, **change):
+    return {"slug": tp._slugify(name), "title": name, "sub_theme": "Crafts",
+            "hook": f"How did 40 smiths make the {name}?",
+            "location": {"name": "Site", "city": "", "region": "", "country": "Fiji"}, "hashtags": ["#a"],
+            "key_facts": [f"The {name} took {n} years." for n in range(10, 16)], "image_queries": [name],
+            "image_keywords": [name.lower()], "why_it_works": "Nobody expects it", "region_group": "Oceania",
+            "sources": [{"title": name, "url": "https://museum.example/a"},
+                        {"title": name, "url": "https://uni.example/b"}],
+            "answer": "By 40 hands.", "sensitivity": [], **change}
+
+
+@pytest.fixture
+def world(db, tmp_path, monkeypatch):
+    assets, sheets, catalogue = tmp_path / "assets", tmp_path / "sheets", tmp_path / "ideas.json"
+    for folder in (assets, sheets):
+        folder.mkdir()
+    for module in (control, ap, config):
+        monkeypatch.setattr(module, "ASSETS_DIR", assets)
+    monkeypatch.setattr(fact_sheet, "SHEETS_DIR", sheets)
+    monkeypatch.setattr(tp, "BANK", db.topic_bank_file)
+    monkeypatch.setattr(tp, "QUERIES", tmp_path / "image_queries.json")
+    (tmp_path / "image_queries.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ideas, "CATALOGUE", catalogue)
+    monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(ap, "rate_limit_hold", lambda *a, **k: None)
+    monkeypatch.setattr(ap, "search_rests", lambda *a, **k: False)
+    monkeypatch.setattr(ap, "documentary_step_fits", lambda seconds, now=None: True)
+    monkeypatch.setattr(cadence, "_too_dear", lambda *a, **k: "")
+    monkeypatch.setattr(tp, "photo_spec", lambda record: {"queries": record["image_queries"], "keywords": ["x"]})
+    w = SimpleNamespace(db=db, assets=assets, sheets=sheets, said=[], calls=[], monkeypatch=monkeypatch)
+
+    def listed(*entries):
+        catalogue.write_text(json.dumps({"ideas": list(entries)}), encoding="utf-8")
+        ideas._read.cache_clear()
+    w.listed = listed
+    listed()
+
+    def sheet(name, sites=("museum.example", "uni.example"), n=6):
+        slug = tp._slugify(name)
+        facts = [{"id": f"F{i}", "statement": f"The {name} took {10 + i} years.", "kind": "event", "hedge": "",
+                  "disputed": False, "evidence": [{"url": f"https://{sites[i % len(sites)]}/{slug}", "tier": 2,
+                                                   "quote": f"The {name} took {10 + i} years, probably.",
+                                                   "fetch": "declared"}]} for i in range(n)]
+        (sheets / f"{slug}.json").write_text(json.dumps({
+            "topic_id": slug, "built_at": datetime.now(UTC).isoformat(), "rules_version": fact_sheet.RULES_VERSION,
+            "facts": facts, "dropped": [], "sources": [{"title": name, "url": f"https://{s}/{slug}"} for s in sites]}),
+            encoding="utf-8")
+    w.sheet = sheet
+
+    def passed(*names, stage="ready", **change):
+        """Ideas that passed every check, as the night files them."""
+        store = tp.pending(db)
+        for name in names:
+            record = _record(name, stage=stage, **change)
+            sheet(name)
+            _photo_set(assets / record["slug"], 9)
+            seen = topic_intake.sheet_on_file(tp.bank_topic(record))
+            record["proof"] = {"by": "second", "weak": [], "facts": 6, "sites": ["a", "b"], "pictures": 9,
+                               "saw": pool._digest(seen, record)}
+            store[record["slug"]] = record
+        db.set_setting(tp.PENDING_KEY, json.dumps(store))
+    w.passed = passed
+    w.notify = lambda text, **k: w.said.append((k.get("key"), k.get("group"), text, k.get("actions")))
+    w.tap = make_command_handler(db, lambda: None, lambda: "", propose_topics=lambda **k: w.calls.append(k) or "")
+    w.ready = lambda: {r["title"] for r in pool.ready(db)}
+    w.edit = lambda slug, **fields: db.set_setting(tp.PENDING_KEY, json.dumps(
+        {k: v | (fields if k == slug else {}) for k, v in tp.pending(db).items()}))
+    return w
+
+
+def _data(buttons, start):
+    return next((b["callback_data"] for row in buttons for b in row if b["callback_data"].startswith(start)), None)
+
+
+def _press(w, buttons, start):
+    command, _, args = _data(buttons, start).partition(":")
+    return w.tap(command, args)
+
+
+def _bank_ids(db):
+    return [t["id"] for t in ideas.bank_topics() if not t["id"].endswith("_topic")]
+
+
+# ------------------------------------------------------------------ the shipped list
+def test_the_list_ships_only_what_a_card_needs_and_nothing_private_or_known():
+    from src.script_engine import hook_problems
+    bank = json.loads((ROOT / "data/topics/topic_bank.json").read_text(encoding="utf-8"))["topics"]
+    offered = [i for i in LIST if i["state"] != "dropped"]
+    assert len(offered) > 400 and len({i["n"] for i in LIST}) == len(LIST) == len({i["title"] for i in LIST})
+    keys = {"n", "title", "opening", "why", "field", "region", "sensitive", "photos", "photos_unsure", "score",
+            "source", "state"}
+    for i in offered:
+        assert set(i) <= keys and i["state"] in ideas.STATES and i["field"] in ideas.FIELDS and i["photos"] >= 9, i
+        assert not hook_problems(i["opening"]) and i["opening"].endswith("?"), i["title"]
+        assert not pool.title_problem(i["title"]) and len(i["why"]) <= 80, i["title"]
+        assert not tp.near_duplicate(i["title"], [t["title"] for t in bank]), i["title"]
+    assert all(set(i) == {"n", "title", "state", "why"} for i in LIST if i["state"] == "dropped")
+    text = (ROOT / "data/topics/ideas.json").read_text(encoding="utf-8").lower()
+    assert not [w for w in ("c:/", "c:\\", "/tmp", "/users/", "operator", "rate-limited", "timed out") if w in text]
+
+
+# ------------------------------------------------------------------ each criterion alone
+def _banked(w):
+    w.passed("Kettle of Amber")
+    tp.add_many(w.db, ["kettle_of_amber"])
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda w: w.sheet("Amber Kettle", n=5),
+    lambda w: w.sheet("Amber Kettle", sites=("en.wikipedia.org",)),
+    lambda w: w.sheet("Amber Kettle", sites=("museum.example",)),
+    lambda w: w.sheet("Amber Kettle", sites=("en.wikipedia.org", "www.reddit.com")),
+    lambda w: w.sheet("Amber Kettle", n=7),                                              # not what the check saw
+    lambda w: _photo_set(w.assets / SLUG, 8),
+    lambda w: _photo_set(w.assets / SLUG, 9, unchecked=1),
+    _banked,
+    lambda w: w.edit(SLUG, proof={}),                                                    # no second check
+    lambda w: w.edit(SLUG, answer=""),
+    lambda w: w.edit(SLUG, answer="Other words than the second check saw."),
+    lambda w: w.edit(SLUG, sensitivity=["deaths"]),
+    lambda w: w.edit(SLUG, doubt="Two museums differ"),
+    lambda w: w.edit(SLUG, hook="The Amber Kettle is a very old kettle."),
+    lambda w: w.edit(SLUG, title="Amber Kettle, and what became of it in the long years after the war"),
+    lambda w: w.edit(SLUG, stage="short"),
+    lambda w: w.edit(SLUG, stage=None),
+    lambda w: ideas.decide(w.db, "Amber Kettle", ideas.NOT_FOR_US),
+    lambda w: w.listed({"n": 1, "title": "The Amber Kettle", "state": "dropped", "why": "x"}),
+])
+def test_each_criterion_alone_keeps_an_idea_out_of_add_all_and_of_auto_fill(world, spoil):
+    world.passed("Amber Kettle", "Brass Lantern")
+    assert world.ready() == {"Amber Kettle", "Brass Lantern"}
+    spoil(world)
+    assert world.ready() == {"Brass Lantern"}
+    pool.set_auto(world.db, True)
+    pool.fill(world.db, world.notify)
+    assert "brass_lantern" in _bank_ids(world.db) and SLUG not in _bank_ids(world.db)
+
+
+def test_wikipedia_may_be_one_of_the_two_sources(world):
+    world.passed("Amber Kettle")
+    world.sheet("Amber Kettle", sites=("en.wikipedia.org", "museum.example"))
+    assert pool.facts_problem(topic_intake.sheet_on_file(tp.bank_topic(_record("Amber Kettle")))) == ""
+
+
+# ------------------------------------------------------------------ Add all, Undo, two taps
+def test_add_all_puts_every_passed_idea_in_the_queue_ready_and_undo_takes_them_back(world):
+    world.passed(*NAMES[:3])
+    text, buttons = world.tap("cideas", "")
+    assert "<b>3 ideas passed every check</b>" in text and buttons[0][0]["text"] == "➕ Add all 3"
+    said, after = _press(world, buttons, "v2.ideaall:")
+    assert "Added 3 topics" in said and len(_bank_ids(world.db)) == 3 and not world.ready()
+    assert all(topic_intake.state(world.db.get_topic_by_id(i)).ready for i in _bank_ids(world.db))
+    assert "passed every check, added in Telegram" in str(world.db.get_topic_by_id(SLUG)["added"])
+    assert after[0][0]["text"].startswith("↩️ Undo · until ")
+    said, _ = _press(world, after, "v2.ideaundo:")
+    assert "3 topics are out of the queue again" in said and not _bank_ids(world.db)
+    assert world.db.get_topic_by_id(SLUG) is None and world.ready() == set(NAMES[:3])
+    world.db._seed_topics_from_json()
+    assert world.db.get_topic_by_id(SLUG) is None   # and a restart does not bring them back
+
+
+def test_a_second_tap_on_add_adds_nothing_more(world):
+    world.passed(*NAMES[:14])
+    _, buttons = world.tap("cideas", "")
+    best = _data(buttons, "v2.ideabest:").partition(":")[2]
+    said = [world.tap("v2.ideabest", best)[0] for _ in range(2)]
+    assert len(_bank_ids(world.db)) == 10 and all("Added 10 topics" in s for s in said)
+
+
+def test_two_taps_at_once_add_each_idea_once(world):
+    world.passed(*NAMES[:4])
+    offered, got = pool.token(pool.ready(world.db)), []
+    threads = [threading.Thread(target=lambda: got.append(pool.add_ready(world.db, offered))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(len(g or []) for g in got) == [0, 4]
+    assert len(_bank_ids(world.db)) == len(set(_bank_ids(world.db))) == 4
+
+
+def test_a_list_that_changed_since_the_button_was_drawn_adds_nothing(world):
+    world.passed(*NAMES[:2])
+    _, buttons = world.tap("cideas", "")
+    world.passed(NAMES[2])
+    said, _ = _press(world, buttons, "v2.ideaall:")
+    assert "The list has changed since. Nothing was added." in said and not _bank_ids(world.db)
+
+
+def test_undo_leaves_a_topic_that_was_touched_and_says_so(world):
+    world.passed(*NAMES[:4])
+    pool.add_ready(world.db, pool.token(pool.ready(world.db)))
+    name = pool.additions(world.db)[-1]["token"]
+    world.db.bump_topic(SLUG)
+    world.db.create_run("r1", "brass_lantern")
+    world.db.record_topic_status("copper_whistle", "in_production")
+    assert pool.undo(world.db, name) == (1, 3)
+    assert set(_bank_ids(world.db)) == {SLUG, "brass_lantern", "copper_whistle"}
+
+
+def test_undo_ends_after_ten_minutes(world):
+    world.passed("Amber Kettle")
+    pool.add_ready(world.db, pool.token(pool.ready(world.db)))
+    name, later = pool.additions(world.db)[-1]["token"], datetime.now(UTC) + timedelta(minutes=11)
+    assert pool.undo(world.db, name, later) is None and _bank_ids(world.db) == [SLUG]
+    assert "Too late to undo" in world.tap("v2.ideaundo", "gone")[0]
+
+
+def test_a_stop_in_the_middle_of_add_all_leaves_a_whole_addition_that_can_be_undone(world):
+    """The process ends after the bank was written, before the database and the waiting list were."""
+    from src import topic_store
+    world.passed(*NAMES[:3])
+    commit = topic_store.commit
+
+    def stop(*a):
+        commit(*a)
+        raise KeyboardInterrupt
+    world.monkeypatch.setattr(topic_store, "commit", stop)
+    with pytest.raises(KeyboardInterrupt):
+        pool.add_ready(world.db, pool.token(pool.ready(world.db)))
+    world.monkeypatch.setattr(topic_store, "commit", commit)
+    world.db._seed_topics_from_json()                       # the next start
+    assert len(_bank_ids(world.db)) == 3 and not world.ready()
+    assert pool.undo(world.db, pool.additions(world.db)[-1]["token"]) == (3, 0) and len(world.ready()) == 3
+
+
+# ------------------------------------------------------------------ the list
+def test_the_list_shows_ten_a_page_and_a_number_leaves_one_out_of_add_all(world):
+    world.passed(*NAMES[:12])
+    text, buttons = world.tap("v2.idealist", "0")
+    assert "12 to add · page 1 of 2" in text and text.count("How did 40 smiths") == 10
+    args = _data(buttons, "v2.idealeave:").removeprefix("v2.idealeave:")
+    for _ in range(2):                                      # a second tap changes nothing back
+        text, buttons = world.tap("v2.idealeave", args)
+    assert "11 to add · 1 left out" in text and "<s>" in text and len(world.ready()) == 11
+    assert "1 more you left out" in world.tap("cideas", "")[0]
+    pool.set_auto(world.db, True)
+    pool.fill(world.db, world.notify)
+    assert len(_bank_ids(world.db)) == 10 and len(world.ready()) == 1     # never the one left out
+    world.tap("v2.idealeave", args[:-1] + "0")
+    assert len(world.ready()) == 2
+
+
+# ------------------------------------------------------------------ Keep the queue full
+def test_keep_the_queue_full_is_off_until_you_turn_it_on(world):
+    world.passed(*NAMES[:3])
+    assert pool.fill(world.db, world.notify) == [] and not _bank_ids(world.db)
+    _, buttons = world.tap("cideas", "")
+    assert buttons[-1][0]["text"] == "🔁 Keep the queue full: Off"
+    for _ in range(2):                                      # the button says which way, so two taps leave it on
+        _press(world, buttons, "v2.ideafill:")
+    assert pool.auto(world.db)
+    assert pool.fill(world.db, world.notify) and len(_bank_ids(world.db)) == 3
+    key, _, text, actions = world.said[-1]
+    assert key.startswith("ideas-added:") and "Added 3 topics</b>: " in text and "Amber Kettle" in text
+    assert actions[0]["callback_data"].startswith("v2.ideaundo:")
+    from src.message_table import NOTED, find
+    assert find(key).where == NOTED                         # one line in What happened: no ring
+
+
+def test_keep_the_queue_full_never_adds_more_than_ten_a_day_nor_past_its_mark(world):
+    now = datetime(2026, 12, 28, 18, tzinfo=UTC)
+    pool.set_auto(world.db, True)
+    world.passed(*NAMES)
+    assert len(pool.fill(world.db, world.notify, now)) == 10
+    assert pool.fill(world.db, world.notify, now) == []                                      # the same day
+    assert len(pool.fill(world.db, world.notify, now + timedelta(days=1))) == 4   # 14 are ready then: enough
+    assert pool.fill(world.db, world.notify, now + timedelta(days=2)) == []
+    world.monkeypatch.setattr(cadence, "two", lambda db: True)                               # two a day: up to 30
+    assert len(pool.fill(world.db, world.notify, now + timedelta(days=3))) == 2
+
+
+def test_a_stop_in_the_middle_of_a_fill_never_lets_more_in_that_day(world):
+    now = datetime(2026, 12, 28, 18, tzinfo=UTC)
+    pool.set_auto(world.db, True)
+    world.passed(*NAMES)
+    add_many = tp.add_many
+    world.monkeypatch.setattr(tp, "add_many", _raises(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        pool.fill(world.db, world.notify, now)
+    world.monkeypatch.setattr(tp, "add_many", add_many)
+    assert pool.fill(world.db, world.notify, now) == []
+
+
+def test_the_line_in_what_happened_offers_undo_while_it_can(world):
+    pool.set_auto(world.db, True)
+    world.passed("Amber Kettle")
+    pool.fill(world.db, world.notify)
+    key, _, _, actions = world.said[-1]
+    notifications.post(world.db, notifications.INFO, key, "Added 1 topic", actions=actions)
+    item = notifications.recent(world.db, limit=1)[0]
+    _, buttons = control._what_happened(world.db, item)
+    assert "1 topic is out of the queue again" in _press(world, buttons, "v2.ideaundo:")[0]
+    assert not _data(control._what_happened(world.db, item)[1], "v2.ideaundo:")
+
+
+# ------------------------------------------------------------------ proving one
+@pytest.fixture
+def prover(world):
+    """The steps' outside: the look-up, the research, the second model and the picture search."""
+    w = world
+    w.paid = []
+    w.monkeypatch.setattr(tp, "look_up", lambda idea: w.paid.append("look") or _record(idea["title"]))
+    w.facts_found, w.sites = 6, ("museum.example", "uni.example")
+
+    def build(topic, least=6, **_k):
+        w.paid.append("facts")
+        if w.facts_found < least:
+            raise fact_sheet.FactStarvedTopicError("few")
+        w.sheet(topic["title"], w.sites, w.facts_found)
+    w.monkeypatch.setattr(fact_sheet, "build", build)
+    w.monkeypatch.setattr(fact_sheet, "research_hold", lambda: None)
+    w.verdicts = []
+
+    def second(_record, sheet, _news):
+        w.paid.append("check")
+        change = w.verdicts.pop(0) if w.verdicts else {}
+        good = {"in_source": True, "too_certain": False, "correction": ""}
+        facts = [pool.FactVerdict(id=f["id"], **(good | change.get("facts", {}).get(f["id"], {})))
+                 for f in sheet["facts"]]
+        whole = {"answers": True, "answer_correction": "", "question_correction": "", "contradicted": "",
+                 "weak_sites": [], "title_fits": True, "sensitivity": [], "doubt": ""} | change
+        return pool.IdeaVerdict(**(whole | {"facts": facts})), "news", "second-model"
+    w.monkeypatch.setattr(pool, "_ask_second", second)
+    w.found = 9
+
+    def ensure_pool(topic, assets_dir=None, beats=None, refresh=False, documentary=False):
+        w.paid.append("pictures")
+        _photo_set(w.assets / topic["id"], w.found)
+        return w.found >= 9
+    w.monkeypatch.setattr(ap, "ensure_pool", ensure_pool)
+    return w
+
+
+def test_an_idea_that_passes_every_step_is_ready_and_nothing_is_in_the_bank(prover):
+    assert pool.prove(prover.db, _idea("Amber Kettle", score=70)) == ("ready", "")
+    assert prover.paid == ["look", "facts", "check", "pictures"] and prover.ready() == {"Amber Kettle"}
+    record = tp.pending(prover.db)[SLUG]
+    assert record["proof"]["by"] == "second-model" and record["region_group"] == "Oceania" and record["score"] == 70
+    assert not _bank_ids(prover.db) and not pool.proving(prover.db)
+
+
+def test_a_restart_goes_on_at_the_step_it_stopped_and_pays_for_nothing_twice(prover):
+    second = pool._ask_second
+    prover.monkeypatch.setattr(pool, "_ask_second", _raises(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        pool.prove(prover.db, _idea("Amber Kettle"))
+    assert prover.paid == ["look", "facts"] and pool.proving(prover.db)[SLUG]["step"] == "check"
+    prover.monkeypatch.setattr(pool, "_ask_second", second)
+    assert pool.prove(prover.db, pool.candidates(prover.db)[0])[0] == "ready"
+    assert prover.paid == ["look", "facts", "check", "pictures"]
+
+
+def test_a_fault_the_second_check_can_mend_is_mended_and_checked_once_more(prover):
+    mended = "The Amber Kettle probably took 10 years."
+    prover.verdicts = [{"facts": {"F0": {"too_certain": True, "correction": mended}},
+                        "answer_correction": "Probably by 40 hands."}, {}]
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "ready"
+    record = tp.pending(prover.db)[SLUG]
+    assert prover.paid.count("check") == 2 and record["proof"]["corrected"]
+    assert record["answer"] == "Probably by 40 hands." and record["key_facts"][0] == mended
+    fact = topic_intake.sheet_on_file(tp.bank_topic(record))["facts"][0]
+    assert fact["disputed"] and fact["hedge"] == mended      # the writer reads the same words
+
+
+def test_a_correction_never_brings_a_number_its_quotes_lack(prover):
+    prover.facts_found = 7
+    prover.verdicts = [{"facts": {"F0": {"in_source": False, "correction": "The Amber Kettle took 99 years."}}}, {}]
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "ready"
+    facts = topic_intake.sheet_on_file(tp.bank_topic(tp.pending(prover.db)[SLUG]))["facts"]
+    assert [f["id"] for f in facts] == ["F1", "F2", "F3", "F4", "F5", "F6"] and "99" not in json.dumps(facts)
+
+
+@pytest.mark.parametrize("fault", [{"answers": False}, {"contradicted": "A 2025 study, https://x.example"},
+                                   {"title_fits": False}, {"facts": {"F1": {"too_certain": True}}}])
+def test_a_second_fault_drops_the_idea_with_its_reason_and_it_is_not_offered_again(prover, fault):
+    prover.facts_found = 8
+    prover.verdicts = [fault, {"facts": {"F2": {"in_source": False}}} if "facts" in fault else fault]
+    prover.listed(_idea("Amber Kettle"))
+    outcome, why = pool.prove(prover.db, _idea("Amber Kettle"))
+    assert outcome == "dropped" and why.startswith("The second check still found: ")
+    assert not prover.ready() and ideas.left(prover.db) == []
+    assert "Not proven" in ideas.decided(prover.db)["Amber Kettle"]["why"]
+    assert SLUG not in json.loads(tp.QUERIES.read_text(encoding="utf-8"))
+
+
+def test_a_site_the_second_check_calls_weak_does_not_count(prover):
+    prover.verdicts = [{"weak_sites": ["uni.example"]}]
+    outcome, why = pool.prove(prover.db, _idea("Amber Kettle"))
+    assert outcome == "dropped" and "After the second check" in why
+
+
+@pytest.mark.parametrize("change", [{"doubt": "Two museums give two makers."}, {"sensitivity": ["deaths"]}])
+def test_a_doubt_and_a_sensitive_idea_wait_for_your_word_and_only_there(prover, change):
+    prover.verdicts = [change]
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "decide" and not prover.ready()
+    text, buttons = prover.tap("cideas", "")
+    assert "1 waits for your word: sensitive, or in doubt" in text and _data(buttons, "cprop:")
+    text, buttons = prover.tap("cprop", "")
+    assert "Your word is needed" in text and "6 facts from 2 sites" in text
+    said, _ = _press(prover, buttons, "ptadd:")
+    assert "Added <b>Amber Kettle</b>" in said and "Nothing waits for your word" in said
+    assert _bank_ids(prover.db) == [SLUG] and "Nothing waits" in prover.tap("ptadd", f"0:{SLUG}")[0]
+
+
+@pytest.mark.parametrize("facts", [4, 5])
+def test_four_or_five_facts_wait_for_the_short_reel(prover, facts):
+    prover.facts_found = facts
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "short" and not prover.ready()
+    assert "1 waits for the short Reel: 4 or 5 proven facts" in prover.tap("cideas", "")[0]
+    pool.set_auto(prover.db, True)
+    assert pool.fill(prover.db, prover.notify) == []
+
+
+def test_three_facts_and_wikipedia_alone_are_dropped(prover):
+    prover.facts_found = 3
+    assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "dropped"
+    prover.facts_found, prover.sites = 6, ("en.wikipedia.org",)
+    assert pool.prove(prover.db, _idea("Brass Lantern")) == ("dropped", "Wikipedia is its only source.")
+
+
+def test_too_few_pictures_rest_ninety_days_or_until_a_new_source_then_only_they_are_looked_for(prover):
+    prover.found = 5
+    idea = _idea("Amber Kettle")
+    prover.listed(idea)
+    assert pool.prove(prover.db, idea)[0] == "aside" and pool.candidates(prover.db) == []
+    work = pool.proving(prover.db)[SLUG]
+    assert pool.resting(work) and not pool.resting(work, datetime.now(UTC) + timedelta(days=91))
+    prover.monkeypatch.setattr(pool, "_sources", lambda: ["commons", "met", "new"])
+    assert not pool.resting(work) and len(pool.candidates(prover.db)) == 1
+    prover.found, prover.paid[:] = 9, []
+    assert pool.prove(prover.db, pool.candidates(prover.db)[0])[0] == "ready" and prover.paid == ["pictures"]
+
+
+@pytest.mark.parametrize("error", [ProviderUnavailable("busy"), fact_sheet.ResearchHeld(datetime.now(UTC))])
+def test_an_outage_or_wikimedias_pause_leaves_the_idea_where_it_stood(prover, error):
+    prover.monkeypatch.setattr(fact_sheet, "build", _raises(error))
+    for _ in range(5):
+        assert pool.prove(prover.db, _idea("Amber Kettle"))[0] == "later"
+    assert pool.proving(prover.db)[SLUG]["tries"] == 0 and not ideas.decided(prover.db)
+
+
+def test_a_step_that_fails_three_times_drops_the_idea(prover):
+    prover.monkeypatch.setattr(fact_sheet, "build", _raises(TypeError("x")))
+    assert [pool.prove(prover.db, _idea("Amber Kettle"))[0] for _ in range(3)] == ["later", "later", "dropped"]
+
+
+# ------------------------------------------------------------------ the second model
+def test_the_second_check_never_runs_on_the_model_that_writes(monkeypatch):
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+    monkeypatch.setattr(config, "FREE_WRITER_MODEL", "a")
+    monkeypatch.setattr(config, "GEMINI_MODEL", "b")
+    for same in ("a", "b", ""):
+        monkeypatch.setattr(config, "FREE_CHECKER_MODEL", same)
+        with pytest.raises(pool.NoSecondModel):
+            pool.second_model()
+    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "c")
+    assert pool.second_model() == "c"
+
+
+def test_the_second_check_reads_the_quotes_and_searches_with_its_own_model(world, monkeypatch):
+    from src import gemini
+    asked = []
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+    monkeypatch.setattr(config, "FREE_CHECKER_MODEL", "checker")
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
+    monkeypatch.setattr(gemini, "research", lambda s, p, model="": asked.append((model, p)) or ("a 2025 paper", []))
+
+    def structured(_system, prompt, _schema, role="writer", **_k):
+        asked.append((role, prompt))
+        return pool.IdeaVerdict(facts=[], answers=True, answer_correction="", question_correction="", contradicted="",
+                                weak_sites=[], title_fits=True, sensitivity=[], doubt="")
+    monkeypatch.setattr(free_llm, "structured", structured)
+    world.sheet("Amber Kettle")
+    record = _record("Amber Kettle")
+    sheet = topic_intake.sheet_on_file(tp.bank_topic(record))
+    verdict, news, model = pool._ask_second(record, sheet, None)
+    assert [a[0] for a in asked] == ["checker", "checker"] and (news, model) == ("a 2025 paper", "checker")
+    assert "The Amber Kettle took 10 years, probably." in asked[1][1] and "a 2025 paper" in asked[1][1]
+    assert len(pool._faults(record, sheet, verdict)) == 6            # a fact it did not judge is a fault
+
+
+# ------------------------------------------------------------------ the night
+def test_the_night_proves_the_best_first_at_most_six_and_stops_when_enough_wait(prover):
+    fields = [*ideas.FIELDS, "art"]
+    prover.listed(*[_idea(name, n, score=40 + 4 * n, field=fields[n], region=f"R{n}")
+                    for n, name in enumerate(NAMES)])
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    pool.night(prover.db, prover.notify)
+    assert prover.ready() == set(NAMES[-pool.NIGHT_IDEAS:]) and pool.NIGHT_IDEAS == 6
+    prover.monkeypatch.setattr(pool, "POOL_FULL", 7)
+    pool.night(prover.db, prover.notify)
+    assert len(prover.ready()) == 7
+
+
+@pytest.mark.parametrize("stop, words", [
+    (lambda m: m.setattr(cadence, "_too_dear", lambda *a: "the billed AI cap is nearly spent"), "cap is nearly spent"),
+    (lambda m: m.setattr(cadence, "_too_dear", lambda *a: None), "could not be read"),
+    (lambda m: m.setattr(ap, "rate_limit_hold", lambda *a: datetime.now(UTC)), "Wikimedia asked for a pause"),
+    (lambda m: m.setattr(ap, "documentary_step_fits", lambda *a: False), "the daily run was near"),
+    (lambda m: m.setattr(tp, "look_up", _raises(Refusal("The $5 cap is reached."))), "The $5 cap is reached")])
+def test_the_night_stops_for_money_time_and_wikimedia_and_the_page_says_why(prover, stop, words):
+    prover.listed(*[_idea(name, n) for n, name in enumerate(NAMES[:3])])
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    stop(prover.monkeypatch)
+    pool.night(prover.db, prover.notify)
+    assert "facts" not in prover.paid and not prover.ready()
+    text = prover.tap("cideas", "")[0]
+    assert "Last night it stopped" in text and words in text
+
+
+def test_a_fault_in_the_night_never_leaves_it(prover):
+    prover.monkeypatch.setattr(pool, "_prove_some", _raises(ZeroDivisionError()))
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    pool.night(prover.db, prover.notify)
+    assert "stopped with a fault" in prover.tap("cideas", "")[0]
+
+
+def test_the_cost_is_measured_and_shown_once(prover):
+    look = tp.look_up
+
+    def paid(idea):
+        prover.db.record_llm_usage("m", 1, 1, 0, 0.4, task="paid-fallback:heavy")
+        return look(idea)
+    prover.monkeypatch.setattr(tp, "look_up", paid)
+    assert "about $" in pool.cost_line(prover.db)
+    pool.prove(prover.db, _idea("Amber Kettle"))
+    pool.prove(prover.db, _idea("Brass Lantern"))
+    text = prover.tap("cideas", "")[0]
+    assert "$0.40 per proven idea · $0.80 this month" in text and text.count("$0.40") == 1
+
+
+def test_an_estimate_doubles_with_the_price_on_1_january(monkeypatch):
+    monkeypatch.setattr(free_llm, "_today", lambda: datetime(2026, 12, 31).date())
+    assert ideas.price() == "about $0.25"
+    monkeypatch.setattr(free_llm, "_today", lambda: datetime(2027, 1, 1).date())
+    assert ideas.price() == "about $0.50"
+
+
+# ------------------------------------------------------------------ the stock
+def test_the_stock_line_uses_the_real_pass_rate_and_the_reels_a_day(world):
+    world.listed(*[_idea(f"{chr(65 + n // 26)}{chr(97 + n % 26)}xo Item", n) for n in range(140)])
+    assert "140 ideas left to check · enough for about 5 weeks" in world.tap("cideas", "")[0]    # 1 in 4, one a day
+    pool._count(world.db, judged=40, passed=20)
+    assert pool.weeks_left(world.db) == 10
+    world.monkeypatch.setattr(cadence, "two", lambda db: True)
+    assert pool.weeks_left(world.db) == 5
+
+
+def test_a_low_list_is_searched_for_once_a_night_in_the_field_with_the_fewest(prover):
+    asked, fields = [], [f for f in ideas.FIELDS if f != "fossils"] + ["art", "art"]
+    prover.listed(*[_idea(name, n, field=fields[n]) for n, name in enumerate(NAMES)])
+    prover.monkeypatch.setattr(tp, "propose", lambda db, n, field: asked.append((n, field)) or [])
+    pool.night(prover.db, prover.notify)
+    assert asked == [(pool.REFILL, "fossils")]
+    needs = [s for s in prover.said if s[0] == pool.LOW]
+    assert len(needs) == 1 and needs[0][1] == "needs" and "Ideas run low" in needs[0][2]
+
+
+def test_a_full_list_is_not_searched_for_and_not_warned_of(prover):
+    prover.monkeypatch.setattr(tp, "propose", _raises(AssertionError("no search was needed")))
+    prover.monkeypatch.setattr(pool, "left_to_check", lambda db: 400)
+    pool.night(prover.db, prover.notify)
+    assert prover.said == [] and not prover.db.get_setting(pool.PAUSED_KEY)
+
+
+def test_a_limit_of_zero_searches_nothing_and_the_page_says_so(prover):
+    prover.monkeypatch.setattr(tp, "propose", _raises(AssertionError("nobody can pay for it")))
+    prover.monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.0)
+    prover.monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
+    pool.night(prover.db, prover.notify)
+    assert prover.said == [] and "switched off" in prover.tap("cideas", "")[0]
+
+
+def test_what_a_search_finds_is_proven_like_the_rest_before_it_is_offered(prover):
+    prover.db.set_setting(tp.PENDING_KEY, json.dumps({"kettle_x": _record("Amber Kettle", slug="kettle_x")}))
+    assert not prover.ready() and pool.undecided(prover.db) == {}
+    with pytest.raises(ValueError, match="not checked yet"):
+        tp.add(prover.db, "kettle_x")
+    assert "not checked yet" in prover.tap("ptadd", "0:kettle_x")[0]        # an earlier release's card
+    prover.monkeypatch.setattr(pool, "STOCK_LOW", 0)
+    pool.night(prover.db, prover.notify)
+    assert prover.ready() == {"Amber Kettle"} and list(tp.pending(prover.db)) == [SLUG]
+
+
+# ------------------------------------------------------------------ the search and the look-up
+def _found(name, **change):
+    fields = _record(name) | {"location": ProposedLocation(name="Site", city="", region="", country="Fiji"),
+                              "sources": [Source(title="s", url="https://museum.example/a")], **change}
+    return tp.LookedUp(**({"holds": True, "problem": ""} | fields))
+
+
+PAGES = [Source(title="s", url="https://museum.example/a"), Source(title="w", url="https://en.wikipedia.org/x")]
+
+
+@pytest.fixture
+def model(world, monkeypatch):
+    monkeypatch.setattr(tp, "claude_available", lambda: True)
+    monkeypatch.setattr(free_llm, "claude_engine", lambda: True)
+    monkeypatch.setattr(tp, "research", lambda s, p, **k: world.calls.append((s, p)) or ("notes", PAGES))
+    return lambda answer: monkeypatch.setattr(tp, "structured_call", lambda *a, **k: answer)
+
+
+def test_the_search_covers_the_whole_range_with_the_rules_that_proved_themselves(world, model):
+    world.listed(_idea("Brass Lantern"), {"n": 2, "title": "Dented Helmet", "state": "dropped", "why": "x"})
+    ideas.decide(world.db, "Copper Whistle", ideas.NOT_FOR_US)
+    model(SimpleNamespace(topics=[_found("Amber Kettle"), _found("The Brass Lantern"), _found("Dented Helmet"),
+                                  _found("Copper Whistle")]))
+    assert [p.title for p in tp.propose(world.db, field="fossils")] == ["Amber Kettle"]
+    system, prompt = world.calls[-1]
+    for words in ("presidents", "Black and Native history", "art", "dinosaurs", "inventions", "codes", "old maps",
+                  "folklore", "most US adults know", "clashes with what they believe", "at most 12 words", "ANSWER",
+                  "At least 6 provable facts", "never the only one", "said as disputed",
+                  "At least 9 different pictures",
+                  "Share-alike", "not sensitive", "No pseudo-archaeology"):
+        assert words in system, words
+    assert "Ancient Marvels" not in system and "Dinosaurs, fossils" in prompt and "Oceania 1" in prompt
+    assert all(f"- {t}" in prompt for t in ("Brass Lantern", "Dented Helmet", "Copper Whistle"))
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"holds": False, "problem": "It is a legend."}, "It is a legend."),
+    ({"key_facts": ["One.", "Two.", "Two.", "Three."]}, "Only 3 facts were found"),
+    ({"answer": " "}, "do not answer"),
+    ({"sources": PAGES[1:]}, "Wikipedia alone is not enough"),
+    ({"sources": [Source(title="w", url="https://made-up.example/x")]}, "No serious source")])
+def test_a_look_up_that_does_not_hold_says_why_and_writes_nothing(world, model, change, words):
+    model(_found("Whatever it calls it", **change))
+    with pytest.raises(tp.NotProven, match=words):
+        tp.look_up(_idea("Amber Kettle"))
+    model(_found("Whatever it calls it"))
+    assert tp.look_up(_idea("Amber Kettle"))["slug"] == SLUG and tp.pending(world.db) == {}
+
+
+def test_a_search_that_names_no_pages_proves_nothing(world, model, monkeypatch):
+    model(SimpleNamespace(topics=[_found("Amber Kettle")]))
+    monkeypatch.setattr(tp, "research", lambda *a, **k: ("notes", []))
+    with pytest.raises(Refusal, match="named no pages"):
+        tp.propose(world.db)
+
+
+def test_no_page_or_tap_waits_for_a_search_that_runs(world, model, monkeypatch):
+    """The search held the topic store's lock for its minutes, so a tap that writes stood still meanwhile."""
+    world.passed("Amber Kettle")
+    model(SimpleNamespace(topics=[]))
+    done = []
+
+    def meanwhile():
+        world.tap("cideas", "")
+        tp.skip(world.db, SLUG)
+        done.append(1)
+
+    def research(*_a, **_k):
+        t = threading.Thread(target=meanwhile)
+        t.start()
+        t.join(20)
+        assert done
+        return "notes", PAGES
+    monkeypatch.setattr(tp, "research", research)
+    tp.propose(world.db)
+
+
+# ------------------------------------------------------------------ one by one
+def test_one_by_one_shows_one_idea_with_what_you_decide_on(world):
+    world.listed(_idea("Amber Kettle", 1, score=80), _idea("Copper Whistle", 3, photos=8),
+                 _idea("Brass Lantern", 2, field="art", sensitive=["deaths"], photos_unsure=True, state="checked"))
+    text, buttons = world.tap("v2.idea", "all")
+    for words in ("All fields · 2 left", "<b>Amber Kettle</b>", "“How did 40 smiths make the Amber Kettle?”",
+                  "Nobody expects it", "Treasures, objects · Oceania", "12 free pictures counted", "Not sensitive",
+                  "Not checked yet"):
+        assert words in text, words
+    assert [b["text"] for b in buttons[0]] == ["➕ Add to queue"]
+    text, buttons = _press(world, buttons, "v2.idea:all:2")
+    assert "Sensitive: deaths" in text and "some may show other things" in text and "question was checked" in text
+    for _ in range(2):                                      # two taps put away this one, not the next
+        text, after = world.tap("v2.ideano", "all:2")
+    assert "Not for us: Brass Lantern" in text and "<b>Amber Kettle</b>" in text
+    assert list(ideas.decided(world.db)) == ["Brass Lantern"]
+    assert "Back on the list" in _press(world, after, "v2.ideaback:")[0] and not ideas.decided(world.db)
+
+
+def test_a_field_filters_and_an_empty_one_offers_the_search(world):
+    world.listed(_idea("Amber Kettle", 1))
+    _, buttons = world.tap("v2.ideaf", "")
+    assert "Treasures, objects · 1" in str(buttons) and "Dinosaurs, fossils · 0" in str(buttons)
+    text, buttons = world.tap("v2.idea", "fossils")
+    assert "none left" in text and buttons[0][0]["text"] == "🔎 Search for new ideas"
+    _press(world, buttons, "v2.ideaseek:")
+    assert world.calls == [{"idea": None, "field": "fossils"}]
+
+
+def test_add_on_a_card_starts_one_check_and_a_second_tap_starts_none(world):
+    idea = _idea("Amber Kettle", 1)
+    world.listed(idea)
+    assert world.tap("v2.ideaadd", "all:1") is None and world.calls == [{"idea": idea, "field": ""}]
+    world.db.set_setting("operator_job:x", json.dumps({
+        "resource": "topic-research", "state": "running", "owner_pid": os.getpid(),
+        "updated_at": "2026-12-25T01:17:59+00:00"}))
+    assert "one look-up runs at a time" in world.tap("v2.ideaadd", "all:1")[0] and len(world.calls) == 1
+
+
+def test_an_idea_added_from_its_card_joins_only_once_it_passed_and_can_be_undone(prover):
+    prover.listed(_idea("Amber Kettle", 1), _idea("Brass Lantern", 2))
+    text, buttons = ideas.job(prover.db, _idea("Amber Kettle", 1))
+    assert "Added</b>: Amber Kettle" in text and _data(buttons, "v2.ideaundo:")
+    assert _bank_ids(prover.db) == [SLUG]
+    assert "in the queue already" in prover.tap("v2.ideaadd", "all:1")[0]
+    prover.facts_found = 2
+    text, _ = ideas.job(prover.db, _idea("Brass Lantern", 2))
+    assert "Not added: Brass Lantern" in text and _bank_ids(prover.db) == [SLUG]
+
+
+# ------------------------------------------------------------------ the look, old buttons, a step back
+def test_every_label_shows_whole_and_every_new_code_is_registered(world):
+    from src.telegram_ui import BUTTONS, SCREENS, long_labels
+    world.passed(*NAMES[:12])
+    world.passed("Onyx Chariot", stage="decide")
+    world.listed(_idea("Painted Windmill"))
+    pages = [world.tap(c, a) for c, a in (("cideas", ""), ("v2.idealist", "0"), ("v2.idea", "all"), ("v2.ideaf", ""),
+                                          ("cprop", ""), ("v2.idea", "fossils"))]
+    for _, buttons in pages:
+        assert long_labels(buttons) == []
+        for b in (b for row in buttons for b in row):
+            code = b["callback_data"].partition(":")[0]
+            assert code in BUTTONS and len(b["callback_data"].encode()) <= 64, b
+            assert not code.startswith("v2.") or code in SCREENS
+    assert all(len(line) <= 90 for line in pages[0][0].splitlines())
+
+
+@pytest.mark.parametrize("code", ["cdisc:subterranean:2", "uadd:123::0", "uskip:123:0", "discoverpanel:x"])
+def test_a_button_of_the_unesco_browser_does_nothing_and_opens_ideas(world, monkeypatch, code):
+    from src.telegram_bot import OLD_BUTTON, TelegramApprovalBot
+    bot = TelegramApprovalBot(db=world.db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
+    shown, answers = [], []
+    monkeypatch.setattr(bot, "show_dashboard", lambda text=None, buttons=None, **k: shown.append(text))
+    monkeypatch.setattr(bot, "_answer_callback", lambda i, text, **k: answers.append(text))
+    before = world.db.topic_bank_file.read_bytes()
+    assert bot._answer_old_button({"id": "1", "data": code, "from": {"id": 555}, "message": {"message_id": 7}})
+    assert answers == [OLD_BUTTON] and "passed every check" in shown[0]
+    assert world.db.topic_bank_file.read_bytes() == before
+
+
+def test_a_step_back_to_rc92_reads_the_waiting_ideas_and_does_nothing_on_the_new_buttons(world):
+    """rc92 reads every waiting idea with its own model, which has none of the new fields, and answers a code that
+    starts with v2. and it does not know as an old button."""
+    from src.telegram_ui import BUTTONS
+    world.passed("Amber Kettle", stage="decide", doubt="x")
+    record = tp.pending(world.db)[SLUG]
+    rc92 = {"slug", "title", "sub_theme", "hook", "location", "key_facts", "hashtags", "image_queries",
+            "image_keywords", "why_it_works", "sources", "region_group", "sensitivity"}
+    assert rc92 <= set(record) and tp.TopicProposal.model_config.get("extra") is None    # others are passed over
+    assert topic_policy.intake_problems(record) == [] and len(record["key_facts"]) >= 3
+    known = {"v2.ok", "v2.undo", "v2.off", "v2.reels", "v2.reelset"} | set(
+        (ROOT / "tests/fixtures/rc89_buttons.txt").read_text(encoding="utf-8").split())
+    assert {b for b in BUTTONS - known if not b.startswith("v2.idea")} == set()

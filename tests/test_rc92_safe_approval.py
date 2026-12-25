@@ -775,7 +775,8 @@ def test_every_button_drawn_is_known_and_no_typed_command_is_a_button():
 
 def test_every_rc89_button_is_known_or_old_and_every_new_code_starts_with_v2():
     assert len(RC89) > 150
-    assert {b for b in RC89 if old_button(b + ":1")} == {"approve", "rva"}   # Approve: it opens its review instead
+    # Approve: it opens its review instead; the UNESCO browser's four: they open Ideas (rc93)
+    assert {b for b in RC89 if old_button(b + ":1")} == {"approve", "rva"} | telegram_ui.OLD_IDEAS
     assert {b for b in telegram_ui.BUTTONS - RC89 if not b.startswith("v2.")} == set()
     from src.telegram_commands import normalise_command
     assert not [b for b in telegram_ui.BUTTONS - RC89 if not normalise_command(b, "1")[0].startswith("v2.")]

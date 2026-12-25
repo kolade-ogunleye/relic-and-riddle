@@ -328,12 +328,12 @@
    "B007": 1,
    "B905": 1,
    "E402": 5,
-   "E501": 146,
+   "E501": 132,
    "E731": 3,
    "E741": 1,
    "F401": 1,
    "UP006": 100,
-   "UP017": 14,
+   "UP017": 13,
    "UP035": 4,
    "UP045": 43
   },
@@ -865,7 +865,7 @@
    "UP045": 3
   },
   "src/topic_proposer.py": {
-   "E501": 3,
+   "E501": 2,
    "UP017": 1,
    "UP045": 1
   },
@@ -884,10 +884,10 @@
   },
   "src/unesco.py": {
    "B023": 1,
-   "E501": 3,
-   "UP006": 14,
+   "E501": 2,
+   "UP006": 9,
    "UP035": 2,
-   "UP045": 17
+   "UP045": 15
   },
   "src/upscale.py": {
    "UP006": 6,
@@ -1157,7 +1157,7 @@
    "E731": 1
   },
   "tests/test_control.py": {
-   "E501": 36,
+   "E501": 32,
    "F401": 1,
    "UP017": 1
   },
@@ -2223,7 +2223,7 @@
    "E501": 9
   },
   "tests/test_telegram_release_safety.py": {
-   "E501": 11,
+   "E501": 10,
    "UP017": 1
   },
   "tests/test_telegram_ux.py": {
@@ -2272,7 +2272,7 @@
    "F401": 1
   },
   "tests/test_topic_proposer.py": {
-   "E501": 6
+   "E501": 4
   },
   "tests/test_trace_false_positives_2026_10_29.py": {
    "E501": 2
@@ -2322,7 +2322,7 @@
    "F401": 1
   },
   "tests/test_unesco_and_upgrades.py": {
-   "E501": 4,
+   "E501": 3,
    "W293": 1
   },
   "tests/test_upscale.py": {

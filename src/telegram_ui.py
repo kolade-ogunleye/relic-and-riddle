@@ -21,8 +21,15 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cprog": ("⏳", "Progress", HOME_CB),
     "qrefresh": ("📋", "Queue", HOME_CB), "qpage": ("📋", "Queue", HOME_CB),
     "pickbump": ("⬆️", "Bump a topic", "qrefresh:"), "pickdrop": ("🗑", "Drop a topic", "qrefresh:"),
-    "cideas": ("💡", "Ideas", "qrefresh:"), "cprop": ("💡", "Waiting ideas", "cideas:"),
-    "cdisc": ("🏛", "UNESCO marvels", "cideas:"), "discoverpanel": ("🏛", "UNESCO marvels", "cideas:"),
+    # rc93: Ideas, its list, its cards one by one with their filter, and the ideas only you can decide on
+    "cideas": ("💡", "Ideas", "qrefresh:"), "cprop": ("❓", "Decide", "cideas:"),
+    "v2.idealist": ("📋", "Ideas that passed", "cideas:"), "v2.idealeave": ("📋", "Ideas that passed", "cideas:"),
+    "v2.idea": ("👆", "One by one", "cideas:"), "v2.ideaf": ("🗂", "Fields", "v2.idea:"),
+    "v2.ideaadd": ("👆", "One by one", "cideas:"), "v2.ideano": ("👆", "One by one", "cideas:"),
+    "v2.ideaback": ("👆", "One by one", "cideas:"), "v2.ideaseek": ("👆", "One by one", "cideas:"),
+    "ptadd": ("❓", "Decide", "cideas:"), "ptskip": ("❓", "Decide", "cideas:"),
+    "v2.ideaall": ("💡", "Ideas", "qrefresh:"), "v2.ideabest": ("💡", "Ideas", "qrefresh:"),
+    "v2.ideaundo": ("💡", "Ideas", "qrefresh:"), "v2.ideafill": ("💡", "Ideas", "qrefresh:"),
     "creviews": ("🎬", "Reviews", HOME_CB), "chistory": ("📚", "History", "creviews:"), "chist": ("📚", "Review", "chistory:"),
     "cposts": ("🗓", "Posting", HOME_CB), "cpost": ("🗓", "Episode", "cposts:"), "cslots": ("🗓", "Slots", "cposts:"),
     "v2.reels": ("🎬", "Reels a day", "cslots:"), "v2.reelset": ("🎬", "Reels a day", "cslots:"),   # rc92
@@ -100,7 +107,7 @@ NOTE_PAGES = {"np", "rvp", "rvt", "rvi", "rvshow", "rvx", "v2.off", "page"}   # 
 TYPED_SCREENS = {
     "queue": "qrefresh", "progress": "cprog", "status": "cstat", "reviews": "creviews", "history": "chistory",
     "posts": "cposts", "photos": "cimages", "images": "cimages", "image": "imagehelp", "music": "cmusic",
-    "covers": "ccov", "ideas": "cideas", "proposals": "cprop", "discover": "cdisc", "alerts": "calerts",
+    "covers": "ccov", "ideas": "cideas", "proposals": "cprop", "alerts": "calerts",
     "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart", "improve": "cimprove",
     "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
 }
@@ -122,8 +129,10 @@ BUTTONS = (frozenset(SCREENS) - {"photosubject"}) | PANEL_KINDS | {
     # photos, film, music, covers
     "imgok", "imgcancel", "phundo", "fetchimages", "filmfind", "filmlist", "filmundo", "footundo", "mfetch", "mkeep",
     "photoundo", "mdel", "mnext", "mcancel", "cov", "covlock", "uploadcancel", "uploadlic", "uploadnew", "uploadown",
-    # ideas and marvels, improvement proposals
-    "propose", "cpropose", "ptadd", "ptskip", "uadd", "uskip", "tadd", "tskip", "impok", "impno", "imprev"}
+    # ideas (an older card's Research, Add and Skip), improvement proposals
+    "propose", "cpropose", "tadd", "tskip", "impok", "impno", "imprev"}
+# rc93: the buttons of the UNESCO browser, which the catalogue replaces: old, and their page is Ideas
+OLD_IDEAS = {"cdisc", "discoverpanel", "uadd", "uskip"}
 SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 
@@ -133,7 +142,8 @@ NOT_REPLAYABLE = {"runstop", "runstopok", "jobcancel", "jobok", "jobkeep",
                   "edit", "upload", "review", "restore", "photosubject", "pickbump", "pickdrop", "mreview", "mfmenu",
                   "unqueue", "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno",
                   "fbpask", "fbpgo", "fbpskip", "fbpundo", "fbpok", "fbpno", "ttok", "ttno",
-                  "shfind", "shlive", "shnot", "shundo", "v2.reelset"}
+                  "shfind", "shlive", "shnot", "shundo", "v2.reelset", "ptadd", "ptskip", "v2.idealeave", "v2.ideaadd",
+                  "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill"}
 # Of those, the screens that only open a question or a look-up (Cancel run?, Post this text?, the Short's check, an
 # edit): never replayed, yet no answer either; the answer is the screen's own button. A notification item offering one
 # stays open when it is tapped (notifications.opens_a_screen): the Short's check closed its "YouTube Short

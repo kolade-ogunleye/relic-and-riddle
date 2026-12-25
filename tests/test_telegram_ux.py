@@ -35,7 +35,7 @@ def test_labels_are_cut_at_a_word_never_mid_word():
     (("reviews", "history"), ("history", "")), (("posts", "now 5"), ("postsdo", "now 5")), (("posts", ""), ("posts", "")),
     (("photos", ""), ("images", "")), (("photos", "4"), ("image", "4")), (("photos", "4 review"), ("review", "4")),
     (("photos", "4 keep 2 7"), ("keep", "4 2 7")), (("photos", "upload 4"), ("upload", "4")),
-    (("photos", "4 unkeep 2"), ("unkeep", "4 2")), (("ideas", "unesco"), ("discover", "")),
+    (("photos", "4 unkeep 2"), ("unkeep", "4 2")), (("ideas", "waiting"), ("proposals", "")),
     (("ideas", "research"), ("propose", "")), (("activity", "10"), ("audit", "10")),
     (("music", "find mysterious"), ("music", "fetch mysterious")), (("start", ""), ("dashboard", "")),
 ])

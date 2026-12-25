@@ -69,7 +69,7 @@ def service_message(msg: dict[str, Any] | None) -> bool:
     return bool(msg) and not any(msg.get(key) for key in MESSAGE_CONTENT_KEYS)
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
-SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
+SLOW_COMMANDS = {"status", "add", "issue", "music", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
                  "filmfind", "fbtextset", "photosubject"}
 
 from .telegram_ui import HOME as DONE_BUTTON
@@ -94,7 +94,9 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "restore", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp",
+                 "v2.idea", "v2.ideaf", "v2.ideaadd", "v2.ideano", "v2.ideaback", "v2.ideaseek", "v2.idealist",
+                 "v2.idealeave", "v2.ideaall", "v2.ideabest", "v2.ideaundo", "v2.ideafill", "ptadd", "ptskip",   # rc93
                  "impinfo"}   # a proposal's card opens in the panel it was tapped in, never as a message (2026-12-19)
 # An improvement proposal's decisions: in the clean chat a toast and the Improvements list in place (2026-12-19),
 # as an item's action answers, so no receipt is left in the chat.
@@ -102,9 +104,9 @@ PROPOSAL_DECISIONS = {"impok", "impno", "imprev"}
 # A photo set's own actions (its sheet's buttons): refused for a set that is gone, their way on is Pictures.
 PHOTO_SET_ACTIONS = {"imgok", "keep", "drop", "unkeep", "photoundo", "phundo"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
-DELETE_FIRST = {"tskip"}
+DELETE_FIRST: set[str] = set()
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
-ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
+ONE_SHOT = {"imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
             "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
             "newversion", "carredraw", "carspace", "carexpire", "shlive", "shnot", "shundo"}
 # Of those, the ones that upload the YouTube Short once their confirmation (<run>:<token>) is taken: Post Short now and
@@ -138,29 +140,26 @@ UNDELIVERED = "undelivered"
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
-EDIT_IN_PLACE = {"uadd", "tadd", "simpub", "rsn", "impok", "impno", "imprev"}
+EDIT_IN_PLACE = {"simpub", "rsn", "impok", "impno", "imprev"}
 
 # Plain names for jobs in /jobs and progress panels (never the internal button name).
 JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "filmfind": "Finding archive film", "mfetch": "Finding documentary music", "caccounts": "Checking accounts",
-              "ccov": "Covers", "cmusic": "Music", "cstat": "Status", "cprop": "Waiting ideas",
-              "cdisc": "UNESCO marvels", "mreview": "Music review", "mlibrary": "Music library", "mkeep": "Keeping a track",
-              "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "uadd": "Adding a marvel",
-              "tadd": "Adding an idea", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
-              "status": "Status", "accounts": "Checking accounts", "discover": "UNESCO marvels",
+              "ccov": "Covers", "cmusic": "Music", "cstat": "Status",
+              "mreview": "Music review", "mlibrary": "Music library", "mkeep": "Keeping a track",
+              "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
+              "status": "Status", "accounts": "Checking accounts",
               "propose": "Researching topic ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
               "fbtextset": "Checking your text post", "photosubject": "Setting the subject page"}
 
 # The screen a background job was started from, by its resource (the part before ":"): its card
 # offers a way back one level, not only to the dashboard (topic research had only ← Dashboard).
 JOB_PARENTS = {
-    "topic-research": ("← Topic ideas", "cideas:"),
-    "propose": ("← Topic ideas", "cideas:"),
-    "tadd": ("← Topic ideas", "cideas:"),
+    "topic-research": ("← Ideas", "cideas:"),
+    "propose": ("← Ideas", "cideas:"),
     "fetchimages": ("← Pictures", "cimages:"),
     "photosubject": ("← Pictures", "cimages:"),
     "imagepick": ("← Pictures", "cimages:"),
     "mfetch": ("← Music", "cmusic:"),
-    "uadd": ("← UNESCO marvels", "cdisc:"),
 }
 
 
@@ -187,7 +186,7 @@ def job_parent(resource: str) -> Optional[Dict[str, str]]:
 # Names for screens a job can be started from, so its back button says where it goes.
 # The names come from telegram_ui.SCREENS, the one table of screen names (these said "Full status", "Images",
 # "Audit" and "Storyboards" after the screens were renamed: review, 2026-10-25).
-SCREEN_NAMES = {"cideas", "cdisc", "cprop", "cimages", "imagepick", "cmusic", "mfmenu", "mlibrary", "creviews",
+SCREEN_NAMES = {"cideas", "v2.idea", "v2.ideaf", "cprop", "cimages", "imagepick", "cmusic", "mfmenu", "mlibrary", "creviews",
                 "covers", "ccov", "qrefresh", "cstat", "caudit", "cimprove", "reviewpick"}
 
 
@@ -3135,7 +3134,13 @@ class TelegramApprovalBot:
             if tapped and tapped == slot_message(self.db, NOTIFICATIONS):
                 self.layout.redraw()
                 return True
-        self.show_dashboard()
+        from .telegram_ui import OLD_IDEAS, with_nav
+        if action in OLD_IDEAS:   # rc93: the UNESCO browser's page is Ideas now
+            from .ideas import home
+            text, buttons = home(self.db)
+            self.show_dashboard(text, with_nav(buttons, "qrefresh:"))
+        else:
+            self.show_dashboard()
         return True
 
     def _keeps_dashboard_keyboard(self, method: str, data: dict) -> bool:
@@ -7386,11 +7391,11 @@ class TelegramApprovalBot:
 
     @staticmethod
     def warm_up() -> threading.Thread:
-        """Imports the modules behind the slower panels in the background, so the first tap on Ideas or
-        Discoveries does not pay a ~4 s import (the LLM SDKs and the UNESCO list)."""
+        """Imports the modules behind the slower panels in the background, so the first tap on Ideas does not pay a
+        ~4 s import (the LLM SDKs)."""
         def load():
             import importlib
-            for name in ("src.topic_proposer", "src.unesco", "src.music", "src.accounts"):
+            for name in ("src.topic_proposer", "src.idea_pool", "src.music", "src.accounts"):
                 try:
                     importlib.import_module(name)
                 except Exception as exc:  # a failed warm-up only costs the first tap its import time
@@ -8178,7 +8183,7 @@ class TelegramApprovalBot:
                     if on_dashboard and (started or not clean_chat()):   # a refusal is never drawn over
                         self.show_dashboard()
                     return
-                if action in {'ccar', 'fetchimages', 'filmfind', 'caccounts', 'mfetch', 'cstat', 'ccov', 'cmusic', 'mreview', 'review', 'cdisc', 'cprop', 'uadd', 'tadd', 'edittext', 'mkeep', 'mdel', 'mnext', 'mreview', 'mlibrary'}:
+                if action in {'ccar', 'fetchimages', 'filmfind', 'caccounts', 'mfetch', 'cstat', 'ccov', 'cmusic', 'mreview', 'review', 'edittext', 'mkeep', 'mdel', 'mnext', 'mreview', 'mlibrary'}:
                     refused = self._reference_refusal(command_handler, action, target)
                     if refused:   # rc86 A9: answered at once on the screen tapped; no job is started for it
                         self._answer_callback(cq['id'], 'That is no longer here')

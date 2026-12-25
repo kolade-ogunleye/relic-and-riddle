@@ -399,12 +399,13 @@ def test_the_item_of_a_process_that_died_closes_at_the_next_start(world):
 def _ideas(monkeypatch, tasks=None):
     from src import free_llm, gemini, topic_proposer
     from src.llm import current_task
+    from src.models import Source
     monkeypatch.setattr(gemini, "available", lambda: True)
     monkeypatch.setattr(free_llm, "claude_engine", lambda: False)
     monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
     monkeypatch.setattr(topic_proposer, "_bank", lambda: {"topics": []})
     monkeypatch.setattr(gemini, "research", lambda *a, **k: (tasks if tasks is not None else []).append(
-        current_task()) or ("notes", []))
+        current_task()) or ("notes", [Source(title="s", url="https://real.org/a")]))
     monkeypatch.setattr(gemini, "structured", lambda *a, **k: SimpleNamespace(topics=[]))
     return topic_proposer
 
@@ -465,10 +466,10 @@ def test_with_a_limit_of_zero_the_ideas_screen_and_the_button_say_it_is_switched
     with pytest.raises(Refusal, match=r"switched off: the monthly limit for heavy AI tasks is \$0"):
         proposer.propose(db)
     text, _ = control.make_command_handler(db, lambda: None, lambda **kw: "")("cideas", "")
-    assert "Research is switched off" in text and "One press costs" not in text
+    assert "Checking ideas is switched off" in text and "per proven idea" not in text
     monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 5.0)
     text, _ = control.make_command_handler(db, lambda: None, lambda **kw: "")("cideas", "")
-    assert "One press costs about $0.10" in text
+    assert "per proven idea" in text
 
 
 @pytest.mark.parametrize("key, title", [("photos-moved-back", "Topics moved back: too few photos for every line"),

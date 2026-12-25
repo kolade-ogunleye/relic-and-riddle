@@ -75,8 +75,11 @@ operations; numeric `/music N` still opens that pending track. `/queue all` and
 
 `/start` (Telegram's own) still opens Dashboard. Historical decision/navigation callbacks remain
 for existing cards: removing their implementation would strand pending reviews.
-They are not all separate slash commands in autocomplete. `/ideas unesco` and
-Dashboard → Queue → Ideas → UNESCO open the compact paged panel. `/queue undo` undoes the newest
+They are not all separate slash commands in autocomplete. `/ideas` and Dashboard → Queue → Ideas
+(rc93) add every idea that passed all checks in one tap, with Undo for 10 minutes; `/ideas research`
+looks for new ones, `/ideas waiting` shows those only you can decide on. Ideas are proven at night
+(`src/idea_pool.py`): at least 6 facts from 2 sources (Wikipedia at most one of them), a second
+model's check, 9 usable pictures, not sensitive, no repeat. Nothing there can publish. `/queue undo` undoes the newest
 queue archive once, recorded in the database so it survives a restart; a topic
 requeued, made or published since keeps that state (QF-193). Music deletion
 does not claim to be undoable. Hidden implementation callbacks are not a second public command menu.

@@ -506,13 +506,6 @@ def test_extended_deletion_and_inplace_transform(db, monkeypatch):
     monkeypatch.setattr(bot, "edit_message_text", lambda mid, txt, **kw: edited_text.update({mid: txt}) or True)
     monkeypatch.setattr(bot, "edit_message_any", lambda mid, txt, is_media=False, **kw: edited_any.update({mid: txt}) or True)
 
-    # 1. tskip and uskip delete cards
-    click_tskip = {"id": "q1", "data": "tskip:topic1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 81}}
-    monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 1, "callback_query": click_tskip}] if m == "getUpdates" else {})
-    bot.poll_once(lambda a, t: "skipped")
-    bot.drain()
-    assert 81 in deleted_ids
-
     # 2. Music removal keeps its panel; storyboard cancellation returns to the topic's image menu
     click_mdel = {"id": "q2", "data": "mdel:track1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 82}}
     monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 2, "callback_query": click_mdel}] if m == "getUpdates" else {})
@@ -525,14 +518,6 @@ def test_extended_deletion_and_inplace_transform(db, monkeypatch):
     bot.poll_once(lambda a, t: ("cancelled", [[{"text": "← Topic images", "callback_data": "imagehelp:t1"}]]))
     bot.drain()
     assert 83 not in deleted_ids and 83 in edited_text
-
-    # 3. uadd transforms in-place via edit_message_text
-    click_uadd = {"id": "q4", "data": "uadd:wonder1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 84}}
-    monkeypatch.setattr(bot, "_api", lambda m, **kw: [{"update_id": 4, "callback_query": click_uadd}] if m == "getUpdates" else {})
-    bot.poll_once(lambda a, t: "Wonder Queued Successfully")
-    bot.drain()
-    assert 84 in edited_text
-    assert "Wonder Queued" in edited_text[84]
 
     # 4. imgok and mkeep transform in-place via edit_message_any
     click_imgok = {"id": "q5", "data": "imgok:t1", "from": {"id": 555}, "message": {"chat": {"id": 555}, "message_id": 85, "photo": [{"file_id": "p1"}]}}

@@ -85,16 +85,22 @@ def set_allowed(db: Any, most: str) -> None:
         _change(db, allowed=2)
 
 
+def ready_topics(db: Any) -> tuple[int, int]:
+    """(the topics ready to be made, those whose record could not be read): what two a day and Keep the queue full
+    (idea_pool.fill) both count."""
+    from .topic_intake import UNREADABLE, state as intake
+    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
+    return sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+
+
 def check(db: Any, notify: Callable[..., Any], now: datetime | None = None) -> None:
     """The nightly count of ready topics: two a day from TWO_FROM, one a day under ONE_UNDER, said when it changes."""
     from .notifications import say
-    from .topic_intake import UNREADABLE, state as intake
     state, now = _setting(db, STATE), now or datetime.now(UTC)
     day = post_schedule.day_slots(now.astimezone(post_schedule.tz()).date())
     if state.get("allowed") != 2 or len(day) < 2:
         return
-    kinds = [intake(t) for t in db.list_all_topics() if t.get("status") == "queued" and not t.get("hold")]
-    ready, unread = sum(k.ready for k in kinds), sum(k.kind == UNREADABLE for k in kinds)
+    ready, unread = ready_topics(db)
     if _setting(db, STATE).get("allowed") != 2:   # tapped while the topics were counted
         return
     before = state.get("two") is True

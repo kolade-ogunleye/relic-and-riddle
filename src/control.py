@@ -456,7 +456,11 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
     topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
     sets = sorted(_fetched_sets(assets_dir), key=lambda d: topics.get(d.name, (len(topics) + 1,))[0])
 
+    from . import idea_pool
+    ideas = idea_pool.slugs(db) if db is not None else set()   # rc93: their pictures are looked for before they join
     for d in sets:
+        if d.name in ideas and d.name not in topics:
+            continue
         status = _photo_set_status(d)
         if status is None:   # a damaged record is listed as unreadable, never counted (TG-G4 review S1-2)
             unreadable.append(html.escape(topics[d.name][1] if d.name in topics else d.name.replace("_", " ")))
@@ -748,7 +752,8 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
                "unqueue": "Cancel a queued version",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
-               "cideas": "Topic ideas", "cdisc": "UNESCO marvels", "cprop": "Waiting ideas", "cpropose": "Research ideas",
+               "cdisc": "UNESCO marvels (older)", "cpropose": "Research ideas",
+               "ptadd": "Add idea", "ptskip": "Not for us",
                "cimages": "Images", "cmusic": "Music", "cstat": "Full status", "jobs": "Jobs", "jobcancel": "Cancel job",
                "uadd": "Add marvel", "uskip": "Skip marvel", "tadd": "Add idea", "tskip": "Skip idea",
                "cpause": "Pause", "cresume": "Resume", "caccounts": "Check accounts", "cov": "Cover", "covlock": "Lock cover",
@@ -3594,8 +3599,11 @@ def _what_happened(db, item: dict[str, Any]) -> tuple[str, list[list[dict[str, s
             + (f"\n\n{item['body']}" if item.get("body") else ""))
     back = (not quiet and item["state"] in (notes.DISMISSED, notes.DROPPED, notes.EXPIRED)
             and not notes.superseded(db, item["id"]))   # QF-200: a replaced notice is history, without Restore
-    return text, ([[{"text": "↩️ Restore", "callback_data": f"cnotices:restore {item['id']}"}]] if back else []) + nav(
-        "cnotices:")
+    from . import idea_pool
+    undo = [[a] for a in item.get("actions") or [] if str(a.get("callback_data")).startswith("v2.ideaundo:")   # rc93
+            and a["callback_data"].partition(":")[2] in {x["token"] for x in idea_pool.additions(db)}]
+    return text, undo + ([[{"text": "↩️ Restore", "callback_data": f"cnotices:restore {item['id']}"}]] if back else []
+                         ) + nav("cnotices:")
 
 
 def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[str]],
@@ -4681,29 +4689,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append(f"⏱ <b>Elapsed:</b> {elapsed_sec // 60:02d}:{elapsed_sec % 60:02d} · <b>Time left:</b> {eta}")
             lines.append(f"Last stage update: {show_time(active_prog.get('updated_at'), '%H:%M:%S %Z') if active_prog.get('updated_at') else 'unknown'}")
             return "\n".join(lines)
-        if command in ("ideas", "cideas"):
-            from . import free_llm
-            text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
-                    "already waiting (each has Add/Skip).\n\n<i>" + (
-                        "Research is switched off: the monthly limit for heavy AI tasks is $0."
-                        if config.PAID_FALLBACK_HEAVY_MONTHLY_USD <= 0 and not free_llm.claude_engine() else
-                        "Research runs only when you press it. One press costs about $0.10, inside the monthly AI "
-                        "limit.") + "</i>")
-            started = running_job(db, "topic-research")
-            research = ({"text": "🧰 Research running: Jobs", "callback_data": "jobs:"} if started else
-                        {"text": "🔬 Research 3 new ideas", "callback_data": "cpropose:"})
-            if started:
-                text += f"\n\n🔬 <b>Research is running</b> (started {started}). Its result opens here when it finishes; keep browsing meanwhile."
-            buttons = [[research],
-                       [{"text": "🏛️ UNESCO marvels", "callback_data": "cdisc:"},
-                        {"text": "📥 Waiting ideas", "callback_data": "cprop:"}],
-                       [HOME]]
-            if command == "cideas":
-                return text, buttons
-            if send_message:
-                send_message(text, buttons)
-                return ""
-            return text
+        if command in ("ideas", "cideas") or command.startswith("v2.idea"):   # rc93
+            from . import ideas
+            return ideas.answer(db, command, args, propose_topics) if command.startswith("v2.") else ideas.home(db)
         if command == "edit":
             ref, _, user = args.strip().partition(" ")
             ref, _, wanted = ref.partition("@")   # a card's Edit names the revision it was delivered at
@@ -4875,26 +4863,24 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return Outcome("That button only works while the daemon is running.", done=False)
             return on_episode(db, booking_run(db, args.strip()), action(args.strip()))   # rc84 item 4: in place
         if command == "cprop":
-            from . import topic_proposer
-            from .models import TopicProposal
-            waiting = topic_proposer.pending(db)
-            if not waiting:
-                return "💡 No topic proposals waiting. Research new ideas from Topic ideas.", [[{"text": "← Topic ideas", "callback_data": "cideas:"}], [HOME]]
-            slugs = list(waiting)
-            index = slugs.index(args) if args in waiting else min(int(args), len(slugs) - 1) if args.isdigit() else 0
-            slug = slugs[index]
-            p = TopicProposal.model_validate(waiting[slug])
-            text = f"💡 <b>Waiting idea {index + 1} of {len(slugs)}</b>\n\n" + topic_proposer.proposal_text(p)
-            return text, [[{"text": "➕ Add", "callback_data": f"ptadd:{index}:{slug}"}, {"text": "✖ Skip", "callback_data": f"ptskip:{index}:{slug}"}],
-                          *pager("cprop:", index, len(slugs)), [{"text": "← Topic ideas", "callback_data": "cideas:"}], [HOME]]
-        if command in ("ptadd", "ptskip"):
-            from . import topic_proposer
-            index, _, slug = args.partition(":") if args.partition(":")[0].isdigit() else ("0", "", args)
-            if slug in topic_proposer.pending(db):
-                (topic_proposer.add if command == "ptadd" else topic_proposer.skip)(db, slug)
-            return handle("cprop", index)  # the idea that moved into this place
-        if command == "cdisc":
-            return handle("discoverpanel", args or ":0")   # every theme, as typed /ideas unesco shows
+            from .ideas import decide_screen
+            return decide_screen(db, args)
+        if command in ("ptadd", "ptskip", "tadd", "tskip"):   # tadd, tskip: an older card's (rc93)
+            from . import idea_pool, topic_proposer
+            from .ideas import decide_screen
+            slug = args.rpartition(":")[2]
+            name = html.escape((topic_proposer.pending(db).get(slug) or {}).get("title") or "")
+            if not name:   # a second tap: decided already
+                return decide_screen(db)
+            if command in ("ptskip", "tskip"):
+                topic_proposer.skip(db, slug)
+                return decide_screen(db, "", f"✖ Not for us: {name}\nIt is not offered again.")
+            if slug in idea_pool.undecided(db):
+                topic_id = topic_proposer.add(db, slug)
+                return decide_screen(db, "", f"➕ Added <b>{name}</b> (<code>{html.escape(topic_id)}</code>)")
+            if idea_pool.add_one(db, slug):
+                return decide_screen(db, "", f"➕ Added <b>{name}</b>")
+            return decide_screen(db, "", f"Not added: {name} is not checked yet. It is checked at night.")
         if command == "cmusic":
             return handle("music", "")
         if command in ("mfmenu", "musicmenu") or (command == "music" and not args):
@@ -5567,25 +5553,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return result
         if command == "proposals":
             return handle("cprop", args)
-        if command in ("propose", "cpropose"):
-            started = running_job(db, "topic-research")
-            if started:  # a second tap must not look like a failure, nor start a duplicate (and its cost)
-                return (f"🔬 <b>Research is already running</b> (started {started}).\n\nIts result opens here "
-                        "when it finishes, usually within a few minutes.",
-                        [[{"text": "🧰 Jobs", "callback_data": "jobs:"}], [{"text": "← Topic ideas", "callback_data": "cideas:"}], [HOME]])
-            if not propose_topics:
-                return "Topic proposals need the bot or daemon running with a script engine configured."
-            # The research job now owns the panel ("⏳ Researching topic ideas", then its result): None tells
-            # the bot not to draw over it with an empty "Done".
-            return propose_topics() or None
-        if command == "tadd":
-            from . import topic_proposer
-            topic_id = topic_proposer.add(db, args)
-            return (f"➕ Added <code>{html.escape(topic_id)}</code>. {JOINS}", _added_buttons(topic_id))
-        if command == "tskip":
-            from . import topic_proposer
-            topic_proposer.skip(db, args)
-            return f"✖ Skipped {html.escape(args)}."
+        if command in ("propose", "cpropose"):   # /ideas research, and an older card's Research button
+            return handle("v2.ideaseek", args or "all")
         if command == "upd":
             if apply_updates is None:
                 from .notifications import Outcome
@@ -5860,91 +5829,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     f"🎬 <b>Documentary Shot Archetypes:</b>{arch_summary}\n\n"
                     f"Open <code>/photos {html.escape(topic_id)}</code> to upload or review photos.",
                     _added_buttons(topic_id))
-        if command in ("discover", "discoverpanel"):
-            from .unesco import UNESCOEngine
-            from . import topic_proposer
-            engine = UNESCOEngine()
-            bank = topic_proposer._bank()
-            existing_titles = [t["title"] for t in bank.get("topics", [])]
-            skipped = json.loads(db.get_setting("unesco_skipped", "[]"))
-            existing_titles += [s.site for key, s in engine.load_sites().items() if str(key) in skipped]
-
-            theme = None
-            offset = 0
-            if command == "discoverpanel":
-                parts = args.split(":", 1)
-                theme = parts[0].strip() or None
-                if len(parts) > 1 and parts[1].strip().isdigit():
-                    offset = int(parts[1].strip())
-            else:
-                parts = args.strip().split()
-                if parts:
-                    if not parts[0].isdigit():
-                        theme = parts[0]
-                        if len(parts) > 1 and parts[1].isdigit():
-                            offset = int(parts[1])
-                    else:
-                        offset = int(parts[0])
-
-            # One marvel per page, like Waiting ideas: its full text wraps in the message, and the buttons stay
-            # short (three per page cut both the descriptions and the "Add <name>" buttons off).
-            back = [[{"text": "← Topic ideas", "callback_data": "cideas:"}], [HOME]]
-            matches = engine.discover_engineering_wonders(limit=10_000, offset=0, sub_theme=theme, exclude_titles=existing_titles)
-            if not matches:
-                return (f"🏛️ No unqueued UNESCO engineering marvels found for '{html.escape(theme or 'all')}'. "
-                        "Every matching site has been added or skipped."), back
-            index = min(offset, len(matches) - 1)
-            w = matches[index]
-            about = (w.get("short_description") or "").strip()
-            if len(about) > 900:
-                about = about[:900].rsplit(" ", 1)[0] + "…"
-            text = (f"🏛️ <b>UNESCO marvel {index + 1} of {len(matches)}</b>" + (f" · {html.escape(theme)}" if theme else "")
-                    + f"\n\n<b>{html.escape(w['title'])}</b> · {html.escape(w['country'].replace(',', ', '))}\n\n{collapsible(about)}")
-            place = f"{w['id_number']}:{theme or ''}:{index}"
-            buttons = [[{"text": "➕ Add", "callback_data": f"uadd:{place}"}, {"text": "✖ Skip", "callback_data": f"uskip:{place}"}]]
-            buttons += [[{**b, "callback_data": f"cdisc:{theme or ''}:{b['callback_data'].rpartition(':')[2]}"} for b in row]
-                        for row in pager("cdisc:", index, len(matches))]
-            # A switch between themes (the button always opened "subterranean", with no way to another: 2026-10-25)
-            from .unesco import THEME_KEYWORDS
-            themes = [("", "All")] + [(k, k.replace("_", " ").capitalize()) for k in THEME_KEYWORDS]
-            row = [{"text": ("✓ " if (theme or "") == k else "") + name, "callback_data": f"cdisc:{k}:0"} for k, name in themes]
-            buttons += [row[i:i + 3] for i in range(0, len(row), 3)]
-            return text, buttons + back
-
-        if command == "uadd":
-            ref, _, place = args.strip().partition(":")  # place: "<theme>:<index>" when added from the panel
-            if not ref.isdigit():
-                return "Usage: uadd:&lt;unesco_id&gt;"
-            from .unesco import UNESCOEngine
-            engine = UNESCOEngine()
-            sites = engine.load_sites()
-            site = sites.get(int(ref))
-            if not site:
-                return f"⚠️ UNESCO site #{html.escape(ref)} not found in database."
-            try:
-                topic_id, u_tag, decomp = _add_topic_to_bank(db, site.site, u_site=site)
-            except ValueError as e:
-                err_str = str(e)
-                if "Duplicate detected" in err_str:
-                    return f"ℹ️ <b>{html.escape(site.site)}</b> is already queued in the topic bank."
-                return f"⚠️ {html.escape(err_str)}"
-            added = (f"➕ Added UNESCO Marvel <b>{html.escape(site.site)}</b> (<code>{html.escape(topic_id)}</code>). {JOINS}{u_tag}\n\n"
-                     f"Open <code>/photos {html.escape(topic_id)}</code> to fetch, upload or review photos.")
-            if place:  # from the panel: the next marvel moves into this place
-                text, buttons = handle("discoverpanel", place)
-                return added.split("\n\n")[0] + "\n\n" + text, buttons
-            return added
-        if command == "uskip":
-            with db._conn() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT value FROM settings WHERE key='unesco_skipped'").fetchone()
-                skipped = set(json.loads(row[0]) if row else [])
-                site_id, _, page = args.strip().partition(":")
-                skipped.add(site_id)
-                conn.execute("INSERT OR REPLACE INTO settings (key,value,updated_at) VALUES ('unesco_skipped',?,?)", (json.dumps(sorted(skipped)), datetime.now(timezone.utc).isoformat()))
-            if page:  # from the panel: show the same page again, without the skipped site
-                return handle("discoverpanel", page)
-            return f"Skipped UNESCO site #{html.escape(site_id)}."
         if command == "ask":
             from .probe import probe_system
             return probe_system(args.strip(), db=db, assets_dir=assets_dir)

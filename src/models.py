@@ -411,6 +411,7 @@ class TopicProposal(BaseModel):
     image_keywords: List[str] # words a relevant file title must contain
     why_it_works: str
     sources: List[Source]
+    answer: str = ""          # rc93: the hook's answer; "" for an idea that waited since before
     # QF-73: the broad geographic region, and the reasons for editorial care ([] after assessing none). A proposal
     # without an assessment counts as sensitive (topic_policy.UNASSESSED) until you edit the bank.
     region_group: str = "unclassified"

@@ -171,9 +171,11 @@ def _text_blocks(data: Dict[str, Any]) -> List[Dict[str, Any]]:
             for c in step.get("content", []) if c.get("type") == "text"]
 
 
-def research(system: str, prompt: str) -> Tuple[str, List[Source]]:
-    """Search-grounded answer; sources come from the response's url_citation annotations or grounded text.
+def research(system: str, prompt: str, model: str = "") -> Tuple[str, List[Source]]:
+    """Search-grounded answer, by GEMINI_MODEL or the `model` named (a check by another one than the writer's);
+    sources come from the response's url_citation annotations or grounded text.
     last_usage() then holds the tokens of every request it made, also when it fails."""
+    model = model or GEMINI_MODEL
     spent = [0, 0]
     _set_usage(0, 0)
 
@@ -182,7 +184,7 @@ def research(system: str, prompt: str) -> Tuple[str, List[Source]]:
         spent[1] += int(tokens_out or 0)
         _set_usage(*spent)
     for attempt in (1, 2):  # a grounded answer occasionally comes back without citations: ask once more
-        data = _post({"model": GEMINI_MODEL, "system_instruction": system, "input": prompt,
+        data = _post({"model": model, "system_instruction": system, "input": prompt,
                       "tools": [{"type": "google_search"}]})
         used = data.get("usage") or {}
         count(used.get("total_input_tokens"), used.get("total_output_tokens"))
@@ -211,7 +213,7 @@ def research(system: str, prompt: str) -> Tuple[str, List[Source]]:
             break
     if not sources and is_configured(GEMINI_API_KEY):
         try:
-            gc_url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+            gc_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             gc_body = {
                 "system_instruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],

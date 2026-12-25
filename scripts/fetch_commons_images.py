@@ -489,7 +489,9 @@ def main() -> int:
     from src.topic_store import read_queries
     specs = read_queries(TOPICS_DIR / "image_queries.json")   # with this host's own topics' searches (QF-111)
     db = PipelineDatabase()
-    topics = [db.get_topic_by_id(args.topic_id)] if args.topic_id else db.list_all_topics()
+    from src.idea_pool import topic_being_proven   # an idea's pictures are looked for before it is a topic (rc93)
+    topics = ([db.get_topic_by_id(args.topic_id) or topic_being_proven(db, args.topic_id)] if args.topic_id else
+              db.list_all_topics())
     if not topics or topics[0] is None:
         print("Unknown topic")
         return 1

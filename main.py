@@ -10884,22 +10884,18 @@ def start_private_shorts(coordinator: "PipelineCoordinator", stop: threading.Eve
 
 
 def _proposal_trigger(db: PipelineDatabase, bot) -> Any:
-    """Research is an operator job: cancellable and tied to its originating panel. Only the Ideas button
-    starts it (operator, 2026-12-25: no scheduled idea search)."""
-    def work():
-        from src import topic_proposer
-        proposals = topic_proposer.propose(db)
-        text = (f"💡 Research complete: {len(proposals)} new idea(s). Open Waiting ideas to review them."
-                if proposals else "💡 No new verified topic ideas this time.")
-        return text, [[{"text": "Waiting ideas", "callback_data": "cprop:"}],
-                      [{"text": "← Topic ideas", "callback_data": "cideas:"}],
-                      [{"text": "🏠 Dashboard", "callback_data": "cdash:"}]]
+    """Proving one idea, or a search for new ones, is an operator job: cancellable and tied to its originating panel.
+    Only a tap starts it (operator, 2026-12-25: no scheduled idea search)."""
+    def trigger(idea: dict[str, Any] | None = None, field: str = "") -> str:
+        from src import ideas
+        from src.telegram_ui import with_nav
 
-    def trigger() -> str:
-        bot.start_operator_job("Researching topic ideas", work, resource="topic-research", late=True)
+        def work():
+            text, buttons = ideas.job(db, idea, field)
+            return text, with_nav(buttons, "cideas:")
+        bot.start_operator_job(f"Checking {idea['title']}" if idea else "Searching for ideas", work,
+                               resource=ideas.RESOURCE, late=True)
         return ""
-
-    trigger.run_now = trigger
     return trigger
 
 
@@ -11006,7 +11002,7 @@ def main(argv=None) -> int:
     topic_sub.add_parser("requeue").add_argument("topic_id")
     topic_sub.add_parser("repair", help="Requeue topics wrongly counted as published by simulated runs")
     topic_sub.add_parser("propose", help="Research new topic ideas (they wait for 'topic add')")
-    topic_sub.add_parser("add", help="Add a pending proposal to the topic bank").add_argument("slug")
+    topic_sub.add_parser("add", help="Add a proven idea to the topic bank").add_argument("slug")
 
     assets_p = sub.add_parser("assets", help="Review fetched scene images")
     assets_sub = assets_p.add_subparsers(dest="assets_action")
@@ -12070,6 +12066,9 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
             prebuild_sheets(coordinator.db, bot, sheets)
+            if not args.dry_run:   # rc93: after the queue's own topics
+                from src import idea_pool
+                idea_pool.night(coordinator.db, bot.notify)
             if POST_SCHEDULING and not args.dry_run:
                 cadence.check(coordinator.db, bot.notify)   # rc92: one or two Reels a day, by the topics ready now
 

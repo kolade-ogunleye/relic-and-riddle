@@ -31,14 +31,16 @@ def test_what_the_fact_check_warned_of_is_not_said():
     """One case for each warning that a script would most easily fall into."""
     text = {t["id"]: json.dumps({k: t[k] for k in ("title", "hook", "key_facts")}, ensure_ascii=False).lower()
             for t in NEW}
-    never = {"new_madrid_river_backwards": ("for hours", "killed"), "missing_faberge_eggs": ("murder", "execut", "found two"),
+    never = {"new_madrid_river_backwards": ("for hours", "killed"),
+             "missing_faberge_eggs": ("murder", "execut", "found two"),
              "joyeuse_charlemagne_sword": ("oldest part", "fake"), "mary_anning_seashells": ("proved false", "cancer"),
              "washington_empty_tomb": ("1826",), "tulip_mania_ruin": ("bitcoin", "drown", "invest"),
              "baalbek_giant_stones": ("alien", "crack"), "baghdad_battery": ("looted", "2003"),
              "muisca_raft_el_dorado": ("proves", "skull", "treasure"), "wheeled_animals_mexico": ("primitive", "grave"),
              "sequoyah_syllabary": ("could not read", "couldn't read", "witch", "bible"),
              "unicorn_throne_denmark": ("fooled",), "ponce_de_leon_fountain": ("impoten", "landed at st. augustine"),
-             "lenox_globe_dragons": ("the only map", "only two"), "hadrosaurus_missing_skull": ("nearly complete", "stolen"),
+             "lenox_globe_dragons": ("the only map", "only two"),
+             "hadrosaurus_missing_skull": ("nearly complete", "stolen"),
              "pompeii_woman_not_sappho": ("eruption", "who is this woman"), "baja_painted_giants": ("solved",),
              "skellig_michael_monks": ("waterproof", "viking", "549")}
     assert [(tid, w) for tid, words in never.items() for w in words if w in text[tid]] == []

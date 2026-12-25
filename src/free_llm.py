@@ -369,7 +369,7 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
     return result
 
 
-def billed(ask: Callable[[], R], what: str, task_class: str = "heavy") -> R:
+def billed(ask: Callable[[], R], what: str, task_class: str = "heavy", model: str = "") -> R:
     """A direct call on the billed key (`ask`: gemini.research or gemini.structured, which leave their tokens in
     gemini.last_usage), inside the class's monthly cap and written to llm_usage as every paid fallback is, also when it
     fails after it was paid for. FreeQuotaUnavailable, before anything is asked, once the cap is spent or is zero."""
@@ -387,9 +387,9 @@ def billed(ask: Callable[[], R], what: str, task_class: str = "heavy") -> R:
     finally:
         tokens_in, tokens_out = gemini.last_usage()
         if tokens_in or tokens_out:
-            price_in, price_out = paid_price(config.GEMINI_MODEL)
+            price_in, price_out = paid_price(model or config.GEMINI_MODEL)
             PipelineDatabase().record_llm_usage(
-                f"{config.GEMINI_MODEL} ({what})", tokens_in, tokens_out, 0,
+                f"{model or config.GEMINI_MODEL} ({what})", tokens_in, tokens_out, 0,
                 round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 6), task=f"paid-fallback:{task_class}")
 
 

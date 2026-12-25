@@ -342,9 +342,11 @@ def _host(url: str) -> str:
 
 
 @llm_task("fact_sheet")
-def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False) -> Dict[str, Any]:
+def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False,
+          least: int = MIN_VERIFIED_FACTS) -> Dict[str, Any]:
     """Research the topic, extract evidence-cited facts, apply the deterministic rules, save and return. `deep`: the
-    documentary's sheet (doc-S2), from more evidence, saved to its own file (path_for(deep=True))."""
+    documentary's sheet (doc-S2), from more evidence, saved to its own file (path_for(deep=True)). `least`: an idea's
+    sheet is kept from idea_pool.SHORT_FACTS on (rc93); no run is ever made from one under MIN_VERIFIED_FACTS."""
     loc = topic.get("location", {})
     max_quotes = DEEP_MAX_QUOTES if deep else MAX_QUOTES
     if free_llm.enabled():
@@ -431,16 +433,16 @@ def build(topic: Dict[str, Any], web_search_uses: int = 10, deep: bool = False) 
     facts = relevance["kept"]
     for fid, why in dropped:
         log.info("Fact sheet: dropped %s (%s).", fid, why)
-    why = topic_subject.off_subject({"facts": facts, "sources": sources}, topic, MIN_VERIFIED_FACTS)
-    if why and (relevance["off_subject"] or len(facts) >= MIN_VERIFIED_FACTS):
+    why = topic_subject.off_subject({"facts": facts, "sources": sources}, topic, least)
+    if why and (relevance["off_subject"] or len(facts) >= least):
         raise OffSubjectSheetError(
             f"The research for '{topic.get('title') or topic['id']}' is not about its subject: {why}"
             + (f" ({len(relevance['off_subject'])} facts from pages about something else were dropped)"
                if relevance["off_subject"] else "")
             + ". Nothing was written from it. Give the topic a source about its subject, or retitle it.")
-    if len(facts) < MIN_VERIFIED_FACTS:
+    if len(facts) < least:
         raise FactStarvedTopicError(
-            f"Topic '{topic['id']}' yielded only {len(facts)} verified facts ({MIN_VERIFIED_FACTS} required to sustain a zero-hallucination documentary)."
+            f"Topic '{topic['id']}' yielded only {len(facts)} verified facts ({least} required to sustain a zero-hallucination documentary)."
         )
     facts = mark_conflicts(facts, {f.id: f.conflicts_with for f in draft.facts})
     sheet = {"topic_id": topic["id"], "built_at": datetime.now(timezone.utc).isoformat(), "facts": facts,

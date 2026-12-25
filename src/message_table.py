@@ -139,6 +139,8 @@ TABLE = (
     Kind("policy:weekly", NOTED, 0, "The weekly look at Meta's rules", "What happened"),
     Kind("policy:failed", WAITS, 18, "Meta's rules could not be read two weeks in a row", "Status"),
     Kind("digest-ready", NOTED, 0, "The weekly report is ready", "Status"),
+    Kind("ideas-low", RINGS, 9, "The ideas left to check are enough for under four weeks, although it looks for more"),
+    Kind("ideas-added:", NOTED, 0, "Topics that Keep the queue full added by itself, with Undo", "What happened"),
     Kind("cond:proposals", WAITS, 19, "Suggested fixes", "Improvements"),
     Kind("improvement-cycle", WAITS, 19, "The search for fixes did not finish", "Improvements"),
     # ---- places kept for the other changes of rc92

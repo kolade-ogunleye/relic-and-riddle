@@ -87,6 +87,7 @@ EVENTS = [{"year": -500, "approximate": True, "label": "Begins"}, {"year": 500, 
 def test_a_timeline_shows_only_the_dates_its_beat_says():
     plan = bc.plan("timeline", EVENTS, beat("From about 500 B.C. until AD 500 they drew lines on it all day", 6.0))
     assert plan.items == (0, 1) and plan.starts == (pytest.approx(0.7), pytest.approx(2.3))
+    assert "place is not known" in bc.plan("map", None, beat("in the town of Nowhere it stood", 5.0)).why
     assert "two of its dates" in bc.plan("timeline", EVENTS, beat("listed in 1994 by the body", 5.0)).why
 
 
@@ -111,11 +112,11 @@ def test_a_drawing_waits_for_its_figure_in_its_own_unit():
     fact = {"value": 280.0, "unit": "ft", "subject": "Depth"}
     plan = bc.plan("scale", fact, beat("it goes down some 280 feet below the town above it and no more than that", 7.0),
                    designed)
-    assert plan.starts == (pytest.approx(1.9),) and plan.shift == pytest.approx(1.5)
+    assert plan.starts == (pytest.approx(1.5),) and plan.shift == pytest.approx(1.1)
     with bc.drawing(plan):
-        assert graphics.clip_time(round(1.9 * graphics.VIDEO_FPS)) == pytest.approx(0.4)
+        assert graphics.clip_time(round(1.5 * graphics.VIDEO_FPS)) == pytest.approx(0.4)
     rows = {r["name"]: r["start"] for r in bc.shifted(designed, plan.shift)["items"]}
-    assert rows["subject"] == 0.1 and rows["figure"] == pytest.approx(1.9) and rows["ref_label"] == pytest.approx(3.9)
+    assert rows["subject"] == 0.1 and rows["figure"] == pytest.approx(1.5) and rows["ref_label"] == pytest.approx(3.5)
     assert "not said" in bc.plan("scale", fact, beat("or 85 metres below the town above it", 7.0), designed).why
 
 

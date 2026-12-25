@@ -179,6 +179,10 @@ GRAPHIC_INPUTS: dict[str, Callable] = {
     "render_map": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_map(
         {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}, out,
         width=size[0], height=size[1]),
+    # rc92: the locator map of the documentary and the carousel slide; on a Reel render_map draws src/map_card.py
+    "render_locator": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_locator(
+        {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey", "approximate": False}, out,
+        width=size[0], height=size[1]),
     "render_timeline": lambda ctx, out, size: __import__("src.graphics", fromlist=["x"]).render_timeline(
         [{"year": 1300, "label": "The Knights of St John reach Rhodes", "approximate": True},
          {"year": 1522, "label": "Suleiman the Magnificent takes the city"},

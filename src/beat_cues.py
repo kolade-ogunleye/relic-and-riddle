@@ -267,6 +267,8 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
         shift = start - figure_at(drawn)
         return _judged(beat, None, (start,), shifted(drawn, shift), shift)
     if kind == "map":
+        if not spec:
+            return Plan(beat, why="its place is not known")
         rows = [(str(spec.get("label") or ""), 0.0), (str(spec.get("region") or spec.get("city") or "") + ", "
                                                     + str(spec.get("country") or ""), 0.0)]
         return _judged(beat, None, (), _reading(rows))

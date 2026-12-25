@@ -71,6 +71,10 @@ Measured over 60 development and 34 production episodes, 17 topic fetches and 77
   key's terms do not cover production), Smithsonian, NASA. No episode used a picture of their own. A picture already
   held from one of them keeps its licence, credit and checks (`tests/test_removed_sources.py`).
 - Openverse **music** (`scripts/fetch_music.py`) is a separate tool, run by hand.
+- **UNESCO World Heritage List:** the open data service's dataset `whc001`
+  (https://data.unesco.org/explore/dataset/whc001/, CC BY-SA 4.0), about once in 30 days, 13 requests. A list that is
+  not whole is never taken; the copy on disk stays (`src/unesco.py`). The service offers this API on the
+  dataset's page, yet its robots.txt (read 2026-12-24) lists `/api/` among the paths crawlers should leave alone.
 - **OpenAlex** (scholarly abstracts, no key): a refusal for load is logged and its wait respected
   (`src/free_evidence.py`).
 

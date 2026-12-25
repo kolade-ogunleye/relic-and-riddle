@@ -2,7 +2,10 @@
 src/unesco.py
 =============
 Automated ingestion and querying of the official UNESCO World Heritage Open Dataset.
-Dataset source: https://whc.unesco.org/en/list/xml/ (1,199 inscribed sites).
+Dataset source: UNESCO's open data service, dataset whc001 (https://data.unesco.org/explore/dataset/whc001/, CC BY-SA
+4.0). Until rc92 it was the list's own XML address, https://whc.unesco.org/en/list/xml/, which answered HTTP 403 to a
+plain client on 24 December 2026. The copy kept on disk is still that XML (id_number, site, states...), so every
+release reads it.
 
 Provides:
 1. Local-first caching of the UNESCO World Heritage registry.
@@ -33,7 +36,13 @@ def _clean_title(title: str) -> str:
 
 log = logging.getLogger(__name__)
 
-UNESCO_XML_URL = "https://whc.unesco.org/en/list/xml/"
+OPEN_DATA_URL = "https://data.unesco.org/api/explore/v2.1/catalog/datasets/whc001/records"
+# The dataset's fields read here -> the kept copy's names, as the service answered on 24 December 2026
+OPEN_DATA_FIELDS = {"id_no": "id_number", "name_en": "site", "states_names": "states", "criteria_txt": "criteria_txt",
+                    "date_inscribed": "date_inscribed", "short_description_en": "short_description"}
+OPEN_DATA_PAGE = 100   # records in one answer: the service's most
+CARRIED = ("category", "justification")   # not read from the service: kept from the copy on disk, site by site
+SMALLEST_SHARE = 0.9   # a new list with fewer sites than this share of the copy on disk is not taken
 CACHE_DIR = config.BASE_DIR / "cache" / "unesco"
 CACHE_FILE = CACHE_DIR / "sites.xml"
 CACHE_TTL_DAYS = 30
@@ -49,6 +58,51 @@ def _rows(content: bytes) -> int:
         return 0
     return sum(1 for row in root.iter("row")
                if (row.findtext("id_number") or "").strip().isdigit())
+
+
+def _site_row(record: dict) -> ET.Element:
+    """One record of the open data service as a row of the kept copy. A site with one point gets its coordinates; one
+    with several parts gets none, as no part stands for the whole."""
+    row = ET.Element("row")
+    for field, name in OPEN_DATA_FIELDS.items():
+        value = record.get(field)
+        ET.SubElement(row, name).text = ",".join(map(str, value)) if isinstance(value, list) else str(value or "")
+    points = (((record.get("coordinates") or {}).get("geometry") or {}).get("coordinates")) or []
+    if len(points) == 1 and len(points[0]) == 2:   # GeoJSON: longitude first
+        ET.SubElement(row, "longitude").text, ET.SubElement(row, "latitude").text = map(str, points[0])
+    return row
+
+
+def _download(old: bytes = b"") -> bytes:
+    """The whole list from the open data service, as the kept copy's XML, with CARRIED taken from the copy on disk
+    (`old`). Raises on any failed request and on a list that is not whole: a page missing, a site twice, or far fewer
+    sites than `old` holds."""
+    rows: dict[str, ET.Element] = {}
+    offset, total = 0, 1
+    while offset < total:
+        resp = requests.get(OPEN_DATA_URL, timeout=30, params={
+            "select": ",".join([*OPEN_DATA_FIELDS, "coordinates"]), "order_by": "id_no", "limit": OPEN_DATA_PAGE,
+            "offset": offset}, headers={"User-Agent": "RelicAndRiddlePipeline/2.0 (Historical Research Project)"})
+        resp.raise_for_status()
+        answer = resp.json()
+        total, records = int(answer["total_count"]), answer["results"]
+        if not records:
+            break
+        rows.update((str(record["id_no"]), _site_row(record)) for record in records)
+        offset += len(records)
+    if not rows or len(rows) != total:
+        raise ValueError(f"the download lists {len(rows)} of {total} sites")
+    if len(rows) < _rows(old) * SMALLEST_SHARE:
+        raise ValueError(f"the download lists {len(rows)} sites, the copy on disk {_rows(old)}")
+    for kept in ET.fromstring(old).iter("row") if _rows(old) else ():
+        row = rows.get((kept.findtext("id_number") or "").strip())
+        if row is None:
+            continue
+        for name in CARRIED:
+            ET.SubElement(row, name).text = kept.findtext(name) or ""
+    root = ET.Element("query")
+    root.extend(rows.values())
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def has_dataset(path: Optional[Path] = None) -> bool:
@@ -136,21 +190,16 @@ class UNESCOEngine:
         if failed is not None and time.time() - failed < DOWNLOAD_RETRY_SECONDS:
             return path if valid else None
         try:
-            log.info("Downloading official UNESCO World Heritage dataset from %s...", UNESCO_XML_URL)
-            resp = requests.get(
-                UNESCO_XML_URL,
-                timeout=30,
-                headers={"User-Agent": "RelicAndRiddlePipeline/2.0 (Historical Research Project)"},
-            )
-            resp.raise_for_status()
-            if not _rows(resp.content):
+            log.info("Downloading official UNESCO World Heritage dataset from %s...", OPEN_DATA_URL)
+            content = _download(path.read_bytes() if valid else b"")
+            if not _rows(content):   # as it will be read back: a character XML does not allow is found here
                 raise ValueError("the download lists no sites")
             path.parent.mkdir(parents=True, exist_ok=True)
             partial = path.with_name(path.name + ".partial")
-            partial.write_bytes(resp.content)
+            partial.write_bytes(content)
             partial.replace(path)
             _failed_downloads.pop(str(path), None)
-            log.info("Saved UNESCO dataset (%d bytes) to %s.", len(resp.content), path)
+            log.info("Saved UNESCO dataset (%d bytes) to %s.", len(content), path)
             return path
         except Exception as e:
             _failed_downloads[str(path)] = time.time()

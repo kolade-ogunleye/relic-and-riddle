@@ -2181,7 +2181,7 @@
       },
       "key_facts": [
         "Nobody knows for sure: the question has puzzled scientists for more than a century.",
-        "A 2026 study of meat-eating dinosaurs links shorter arms to stronger skulls, which took over the attack.",
+        "A 2026 study of meat-eating dinosaurs links shorter arms to stronger skulls; its authors think the head took over the attack.",
         "Another idea is that short arms were less at risk of a bite when several animals fed together.",
         "Tyrannosaurus rex could measure 45 feet from snout to tail, but its arms were only about 3 feet long.",
         "Its arms were about 30 percent of the length of its legs; in people it is about 66 percent."
@@ -2912,7 +2912,7 @@
       "key_facts": [
         "On 17 February 1864 the Hunley sank the USS Housatonic off Charleston, the first enemy ship sunk by a submarine in combat.",
         "The Hunley had a crew of eight, and none of them came back.",
-        "Why it was lost was a mystery for more than 150 years.",
+        "Why it was lost is still disputed: earlier naval research found the blast too weak to have done serious harm.",
         "A 2017 study argues that the blast of its own 135-pound torpedo killed the crew.",
         "An older idea is that the crew ran out of air; the author of the study found that implausible.",
         "The wreck was found in April 1995, some four miles from the shore, and raised on 8 August 2000."
@@ -2939,6 +2939,10 @@
         {
           "title": "Smithsonian Magazine: one scientist takes on the mystery",
           "url": "https://www.smithsonianmag.com/science-nature/one-scientist-takes-on-mystery-why-civil-war-submarine-sank-180964587/"
+        },
+        {
+          "title": "WRAL: researchers still disagree on what sank the Hunley",
+          "url": "https://www.wral.com/archive/16900644/"
         }
       ],
       "region_group": "North America",

@@ -1040,7 +1040,7 @@ def fit_to_lines(beats: List[Dict[str, Any]], scenes: List[Path], pool: List[Pat
                                        only=("located_crop", "archive_film") if named else (
                                            MARKED_TIERS if mark_of[k] else None),
                                        subject=mark_of[k] or " ".join(_subject_terms(line, topic)),
-                                       look=crop_looks_for(k), skip=skip, beat=beats[k])
+                                       look=crop_looks_for(k), skip=skip, beat=beats[k], marked=bool(mark_of[k]))
                 if filled is None and named:
                     if _illustrate(k, line, out, durations, report, ictx, pick, entry, visual_of, tiered):
                         continue
@@ -2177,7 +2177,8 @@ def _crop_hold_ok(out: list[Path], durations: list[float], k: int, photo: Path) 
 def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], durations: list[float],
                   crop_regions: dict[str, list], work_dir: Path | None, stopped: str,
                   only: tuple[str, ...] | None = None, subject: str = "", look=None,
-                  skip: set | None = None, beat: dict[str, Any] | None = None) -> tuple[str, Path] | None:
+                  skip: set | None = None, beat: dict[str, Any] | None = None,
+                  marked: bool = False) -> tuple[str, Path] | None:
     """The cascade's middle tiers for beat k (0-based) whose line no photo shows (src/picture_coverage.py), in
     order: a detail crop of one of the topic's strongest approved photos on a region not yet shown (unused photos
     first; in a Reel never past the hold limit beside its own photograph, _crop_hold_ok), archive film whose record
@@ -2185,7 +2186,8 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
     graphics caps). `only`: just these tiers; "located_crop" (a named subject's): a crop around the named feature
     `subject`, located and confirmed by two vision checks (picture_coverage.located_crop), never once the checks
     stopped. `skip`: tiers this line may not be filled from (picture_coverage.repair_round's demotions). `beat`: the
-    beat itself (its word times), for the graphics lane's checks of what it carries.
+    beat itself (its word times), for the graphics lane's checks of what it carries. `marked`: `subject` is a made
+    mark the plan found in an abstract line (rc92 A); only then do the located calls count in the run's crop cap.
 
     A detail crop is ranked by `look(crop)` (rc92: fit_to_lines' crop look, picture_coverage.crop_look: is it a
     recognisable part of the topic, not a scan's margin, a colour chart, bare ground, plants or an obstruction): the
@@ -2207,18 +2209,18 @@ def _cascade_fill(k: int, line: str, out: list[Path], pool: list[Path], duration
         strong.sort(key=lambda p: (picture_id(p) in in_use, len(crop_regions.get(picture_id(p), []))))
         aspect = config.VIDEO_WIDTH / config.VIDEO_HEIGHT
 
-        def counted(check):   # a located crop's two calls count in the run's crop-look cap (rc92 review 5)
+        def counted(check):   # a made mark's two located calls count in the run's crop-look cap (rc92 review 5)
             def call(*a, **kw):
                 pc.count_crop_look(Path(work_dir))
                 return check(*a, **kw)
             return call
+        checks = {"locate": counted(pc.locate_feature), "confirm": counted(pc.crop_shows)} if marked else {}
         for src in strong[:LOCATE_TRIES]:
-            if not pc.crop_looks_left(Path(work_dir), 2):
+            if marked and not pc.crop_looks_left(Path(work_dir), 2):
                 break
             pid = picture_id(src)
             got = pc.located_crop(src, Path(work_dir), crop_regions.get(pid, []), aspect, subject, line,
-                                  min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)),
-                                  locate=counted(pc.locate_feature), confirm=counted(pc.crop_shows))
+                                  min_width=int(getattr(config, "DETAIL_CROP_MIN_WIDTH", 600)), **checks)
             if got is not None:
                 crop_regions.setdefault(pid, []).append(got[1])
                 return pc.DETAIL_CROP, got[0]

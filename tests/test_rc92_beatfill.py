@@ -452,3 +452,24 @@ def test_a_graphic_its_beat_does_not_carry_is_no_rung_below(tmp_path, monkeypatc
     import inspect
     assert "beat" in inspect.signature(scene_planner._cascade_fill).parameters
     assert "beat" in inspect.signature(scene_planner._lower_rung).parameters
+
+
+def test_an_ordinary_named_subject_locates_its_crop_outside_the_cap(tmp_path, monkeypatch):
+    calls: list = []
+    _looks(monkeypatch, calls)
+    pool, plan = _plan(tmp_path)
+    run = tmp_path / "run"
+    beats = _beats()
+    beats[2] = dict(beats[2], text="The Osiris Gate stands at the northern end.")
+    run.mkdir()
+    (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": [
+        {"sentence": b["text"], "kind": "unshown", "visual": "named_subject" if i == 2 else "shown"}
+        for i, b in enumerate(beats)], "photos": []}), encoding="utf-8")
+    (run / pc.DETAIL_DIR).mkdir()
+    (run / pc.DETAIL_DIR / pc.CROP_LOOKS_FILE).write_text('{"looks": 6}', encoding="utf-8")   # the cap is spent
+    asked: list = []
+    monkeypatch.setattr(pc, "locate_feature", lambda photo, subject, line="": asked.append(subject) or None)
+    monkeypatch.setattr(beat_images, "picture_look", lambda path, query, size=512, ask=None: {
+        "checked": True, "shows": "Osiris" not in query, "burned_in_text": False, "reason": "r"})
+    scene_planner.fit_to_lines(beats, list(plan), pool, "Karnak", work_dir=run)
+    assert len(asked) == scene_planner.LOCATE_TRIES and pc._crop_looks(run) == 6   # as in base, never counted

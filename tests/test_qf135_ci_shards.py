@@ -477,13 +477,14 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     # (2026-12-03, 14,012 ids, map data present): 31 skips (real run inputs 12, UNESCO 8, dev photo 3, dev social
     # or runs 3, run photo 2, depth model 1, capsule 1, verified script 1), none over baseline in verify; the
     # timings below are that run's ci-shard-timings artifact.
-    assert cs.load_suite_baseline(TIMINGS) == 31
+    # rc91 (2026-12-24): 31 - 2 skips of tests/test_privacy_blur_2026_10_28.py, deleted with the face blur = 29.
+    assert cs.load_suite_baseline(TIMINGS) == 29
     files = data["files"]
     assert len(files) >= 380 and all(f.startswith("tests/") and f.endswith(".py") for f in files)
     # Measured on CI (the mean of this row's runs): the per-file baselines and the skipped ids add up to the
     # suite's, so the per-file and per-shard skip checks are on.
     assert len(data["suite"]["runs"]) >= 1
-    assert sum(row["skipped"] for row in files.values()) == 31 == len(data["skipped_tests"])
+    assert sum(row["skipped"] for row in files.values()) == 29 == len(data["skipped_tests"])
     assert all(row["seconds"] >= 0 and row["skipped"] >= 0 for row in files.values())
     assert all(cs.file_of(t) in files for t in list(data["tests"]) + data["skipped_tests"])
     on_disk = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").glob("test_*.py")}

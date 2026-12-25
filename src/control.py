@@ -4558,9 +4558,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append(f"Last stage update: {show_time(active_prog.get('updated_at'), '%H:%M:%S %Z') if active_prog.get('updated_at') else 'unknown'}")
             return "\n".join(lines)
         if command in ("ideas", "cideas"):
+            from . import free_llm
             text = ("💡 <b>Ideas</b>\n\nResearch new ones, browse UNESCO marvels, or decide on ideas "
-                    "already waiting (each has Add/Skip).\n\n<i>Research runs only when you press it. One press costs "
-                    "about $0.10, inside the monthly AI limit.</i>")
+                    "already waiting (each has Add/Skip).\n\n<i>" + (
+                        "Research is switched off: the monthly limit for heavy AI tasks is $0."
+                        if config.PAID_FALLBACK_HEAVY_MONTHLY_USD <= 0 and not free_llm.claude_engine() else
+                        "Research runs only when you press it. One press costs about $0.10, inside the monthly AI "
+                        "limit.") + "</i>")
             started = running_job(db, "topic-research")
             research = ({"text": "🧰 Research running: Jobs", "callback_data": "jobs:"} if started else
                         {"text": "🔬 Research 3 new ideas", "callback_data": "cpropose:"})

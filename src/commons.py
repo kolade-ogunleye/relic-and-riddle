@@ -676,6 +676,8 @@ def topic_anchor(topic: dict, place: str = "", photos: Optional[List[dict]] = No
         lat, lon = _float(loc.get("latitude")), _float(loc.get("longitude"))
         if lat is not None and lon is not None and (lat, lon) != (0.0, 0.0):
             found = {"kind": "near", "lat": lat, "lon": lon}
+    if found is None and search_rest_seconds():
+        return None   # the category search was too busy: asked again next time
     _ANCHORS[key] = (time.monotonic(), found)
     return found
 

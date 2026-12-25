@@ -493,12 +493,13 @@ _EVENT_PATTERNS = ("not-ready:%", "gate:%", "autoapprove-illustration:%", "autoa
                    "missed:%", notes.VERSION_WAIT + "%")
 _DECIDED_OUT = (None, "", "pending", "timeout")   # an approval still waiting: a timed-out review waits too (QF-70)
 _IN_REVIEW = ("producing", "pending_approval", "timeout")   # a run on its way to, or in, its review
-_EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
+_EVENT_KEYS = ("photos-not-ready", "photos-moved-back", "queue-empty", "run-skipped")
 
 
 def resolve_events(db) -> int:
     """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
-    nightly "Photo sets not ready" of a release before rc92, "No topic is ready" and "Today's run was skipped" once
+    nightly "Photo sets not ready" and "Topics moved back" of a release before rc92,
+    "No topic is ready" and "Today's run was skipped" once
     the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
     an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
     block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,
@@ -528,7 +529,7 @@ def resolve_events(db) -> int:
                 emoji, title, subject, body = notes.parse(not_ready_text(topics[ref], not_ready_reason(ref)))
                 notes.post(db, item["section"], key, title, body, emoji=emoji, subject=subject,
                            actions=NOT_READY_ACTIONS, replace=True, ring=False, keep_time=True)
-        elif key == "photos-not-ready":
+        elif key in ("photos-not-ready", "photos-moved-back"):
             done = True   # rc92: no longer sent (a waiting topic is on Queue); one from before the update closes
         elif key in ("queue-empty", "run-skipped"):
             try:   # the selector's own answer (QF-194); a refusal (QueueEmpty) or a failed read keeps the item

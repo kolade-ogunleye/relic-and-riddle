@@ -628,6 +628,16 @@ class PipelineCoordinator:
                          hold.strftime("%d %b %H:%M"), len(waits), len(ranked))
             with choosing():
                 topic = first_ready(ranked, skipped=skipped)
+                give_up = datetime.now(UTC) + SEARCH_WAIT_LIMIT
+                for _ in range(SEARCH_WAITS):   # rc92: only a day that would end empty waits, and only for this
+                    rests = search_rests()
+                    if topic is not None or rests is None or rests > give_up:
+                        break
+                    _wait_for_search(self, rests)
+                    ranked, intake = topic_intake.choose(ranked)
+                    skipped.clear()
+                    topic = first_ready(ranked, skipped=skipped)
+                notifications.resolve(self.db, SEARCH_WAIT_ITEM)
             # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28).
             # rc92: only of a topic that was in the queue or that you bumped; what a waiting one needs is on Queue
             failed = [(t, why) for t, why in skipped if t["id"] not in intake or intake[t["id"]].ready
@@ -10429,6 +10439,30 @@ def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
                         + (f" {why}" if why else ""),
             group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
             actions=notifications.failure_actions(db, run_id))
+
+
+# rc92: Commons' search, too busy at a run's start (commons.busy_error: it rests for 10 minutes), is waited for when no
+# topic can be made without it, at most three times and never past 35 minutes from the first choice. A daily run at 9:00
+# Eastern then still starts by 9:35, is in review about an hour and a half later, and has the noon slot ahead of it.
+SEARCH_WAITS = 3
+SEARCH_WAIT_LIMIT = timedelta(minutes=35)
+SEARCH_WAIT_ITEM = "commons-search-busy"
+
+
+def _wait_for_search(owner, rests: datetime) -> None:
+    """Until Commons' search may be asked again, in short sleeps, so a cancelled worker stops at once; said once, as an
+    item that does not ring and closes when the choice is made."""
+    log.info("No topic is ready and Commons' search is too busy; chosen again at %s UTC.", rests.strftime("%H:%M"))
+    try:
+        _notice(owner, "🖼 <b>Waiting for Commons</b>\n\nIts picture search is too busy just now, and no topic is ready "
+                       f"without it. Today's run tries again at {until_words(rests)}.", section="info",
+                key=SEARCH_WAIT_ITEM, replace=True)
+    except Exception as e:  # noqa: BLE001 - a notice never costs the run
+        log.warning("Could not say that the run waits: %s", e)
+    from src.operator_jobs import checkpoint
+    while (left := (rests - datetime.now(UTC)).total_seconds()) > -1:   # a second past its end
+        checkpoint()
+        time.sleep(min(5.0, left + 1.1))
 
 
 def prebuild_candidates(db: PipelineDatabase, n: int, waiting: int = 0) -> list:

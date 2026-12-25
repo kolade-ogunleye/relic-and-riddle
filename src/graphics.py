@@ -3467,7 +3467,19 @@ def region_line(place: dict[str, Any]) -> str:
     country = " ".join(str(place.get("country") or "").split()).upper()
     if not area or area == label or area in label:
         return ""
-    return ", ".join(dict.fromkeys(x for x in (area, country) if x and x != label))
+    return ", ".join(dict.fromkeys(x for x in (*(p.strip() for p in area.split(",")), country) if x and x != label))
+
+
+def unclaimed(place: Mapping[str, Any]) -> dict[str, Any]:
+    """A place on contested ground as every map may word it: no country, and no part of its region or city that is any
+    country's name or the one its topic gives (the slide of Taipei wrote "TAIPEI REGION, TAIWAN, TAIWAN")."""
+    given = geo.fold(str(place.get("country") or "").strip())
+    out = {key: value for key, value in place.items() if key != "country"}
+    for key in ("region", "city"):
+        parts = [p.strip() for p in str(place.get(key) or "").split(",")]
+        out[key] = ", ".join(p for p in parts if p and geo.fold(p) != given and geo.find_country(p) is None
+                             and geo.find_country(p, source=True) is None)
+    return out
 
 
 REGION_YIELD_RULE = ("a site's region line is drawn under its name, inside the text box and clear of the marker, or "
@@ -6616,6 +6628,7 @@ def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: i
     with geo.detail_view():
         place, home, contested = resolved_site(place)
         reason = "neutral or unmatched ground; no country name or highlight" if contested else ""
+        place = unclaimed(place) if contested else place
         try:
             return _render_map(place, out, width, height, open_sea=home is None, home_entity=home,
                                resolved=True, home_reason=reason)

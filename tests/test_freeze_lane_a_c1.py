@@ -363,6 +363,7 @@ def test_the_diagram_slide_copy_is_the_graphics_own_verified_words(tmp_path, pla
     ({"label": "Wieliczka", "city": "Wieliczka", "country": "Poland"}, ""),
     ({"label": "Kailasa Temple, Ellora Caves", "region": "Ellora Caves", "country": "India"}, ""),
     ({"label": "Pantheon", "city": "Rome", "country": "Italy"}, "ROME, ITALY"),
+    ({"label": "Derinkuyu", "region": "Cappadocia, Turkey", "country": "Turkey"}, "CAPPADOCIA, TURKEY"),
 ])
 def test_the_region_line_names_the_recorded_region_never_the_site_again(place, want):
     assert graphics.region_line(place) == want

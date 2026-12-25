@@ -56,6 +56,16 @@ def test_contested_ground_is_no_claimants(name, lat, lon, claimant):
             assert not (home_on & inside).any()
 
 
+@pytest.mark.parametrize("claimant", ["China", "Taiwan"])
+def test_the_slide_and_the_documentary_name_no_claimant_either(claimant, monkeypatch, tmp_path):
+    """The slide of Taipei wrote "TAIPEI REGION, TAIWAN, TAIWAN" where the topic's region held the country."""
+    drawn = []
+    monkeypatch.setattr(graphics, "_render_map", lambda place_, *a, **k: drawn.append(place_))
+    graphics.render_locator(place("Taipei", 25.033, 121.5654, claimant, region=f"Taipei region, {claimant}"),
+                            tmp_path / "graphic_map.mp4", 1440, 1800)
+    assert graphics.region_line(drawn[0]) == "TAIPEI REGION" and geo.fold(claimant) not in geo.fold(str(drawn[0]))
+
+
 def test_a_country_round_the_far_side_of_the_world_is_no_land_here():
     """From Xi'an the point opposite lies in Chile: its outline is a ring round the whole view, and the wide base of
     the opening filled every sea with it."""

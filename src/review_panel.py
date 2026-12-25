@@ -89,6 +89,8 @@ NOT_YET_MOVED = ("☝️ Not approved yet: the screen had just changed when you 
                  "Tap Approve again if you meant it.")
 NOT_YET_AWAY = ("☝️ Not approved yet: the bot was away between drawing this button and your tap. "
                 "Tap Approve again if you meant it.")
+NOT_YET_REFUSED = ("☝️ Not approved yet: Telegram refuses to redraw this card. Tap Resend for review in the "
+                   "notifications, then Approve on the new card.")
 JUST_MOVED = "Nothing was done: the card had just changed. Tap it again if you meant it."
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 REASON_VERBS = {"rej": "Reject", "reg": "Regenerate"}   # a reason step's stamp -> the button that opens it again
@@ -687,7 +689,15 @@ class ReviewPanel:
             # Said on the card too; not drawn again when it says so already with the number that counts: a quick second
             # tap would start the wait again each time
             if view.get("notice") != why or view.get("number") != self.number() or set_back:
-                self.draw(view={**view, "notice": why})
+                drawn = self.draw(view={**view, "notice": why})
+                if not drawn and why == NOT_YET_AWAY and self.message() == mid and self._may_draw():
+                    # Its Approve keeps the old number while Telegram refuses the edit, so no tap on it can count:
+                    # the way on is a new card. Its item says so once, with the button (closed when a card is drawn)
+                    if not view.get("refused"):
+                        self._save({**self.view(), "refused": True})
+                        self._later(lambda: self.bot._review_undelivered(
+                            run_id, "Telegram refuses to redraw the review card."))
+                    return NOT_YET_REFUSED, None
             return why, None
         if not self._decide(view, int(mid), "approved", by):
             return self._refused_decision(view), None
@@ -774,7 +784,10 @@ class ReviewPanel:
         view = self.view()
         if not view or view.get("run") == run_id or old:
             view = self._summary_view(view, run_id)
-        if not self.draw(view=view):
+        shown = self.message()
+        if not self.draw(view=view) and not (old and shown and shown == self.message()
+                                             and self._replace_uncertain(shown, view)):
+            # A Resend whose edit Telegram refuses is a new card in place of the old one (rc92): that is what it is for
             raise RuntimeError("Telegram did not acknowledge the review panel.")
         self._kick()
         return self.message()
@@ -783,7 +796,7 @@ class ReviewPanel:
     def _summary_view(view: dict[str, Any], run_id: str) -> dict[str, Any]:
         # a refused decision's Resend belongs to that review only (TG G1 round 3e, R3D-1)
         return {**view, "run": run_id, "tab": "sum", "sub": 1, "face": None, "input": None, "notice": None,
-                "resend": None}
+                "resend": None, "refused": None}
 
     @_serial
     def redraw_if_asked(self) -> bool:
@@ -1673,6 +1686,9 @@ class ReviewPanel:
                 self._replace_uncertain(mid, view)
                 return False
             view["shown_at"] = self.clock()   # the card stands still from here (_still)
+            if view.pop("refused", None):   # Telegram takes its edits again: the item that asked for a Resend is done
+                run_id = view["run"]
+                self._later(lambda: self.bot.review_delivered(run_id))
             self._save(view, mid)
             restore = view
             return True

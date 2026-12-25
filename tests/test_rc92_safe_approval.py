@@ -452,6 +452,40 @@ def test_an_edit_telegram_refuses_leaves_it_approved_and_is_drawn_later(chat, mo
     assert c.codes()[0] == [LABEL] and "Approved · " in caption(c.fake, c.mid)
 
 
+def test_when_the_edits_are_refused_after_a_restart_the_answer_names_resend_and_it_works(chat, monkeypatch, db):
+    c = chat("one")
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")                 # the bot started again
+    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    refuse(c, monkeypatch, RuntimeError("Telegram editMessageMedia failed: HTTP 400 Bad Request"), "editMessageMedia")
+    old = c.data(APPROVE)
+    for _ in range(3):
+        assert c.after(20).tap(old) == review_panel.NOT_YET_REFUSED
+    assert c.decision("one") == "pending"
+    asked = items(db, "undelivered:one")
+    assert len(asked) == 1 and [a["text"] for a in asked[0]["actions"]] == ["Resend for review"]
+    run = db.get_run("one")                                               # what its button leads to, edits still refused
+    new = c.bot.send_approval_request(pathlib.Path(run["master_video_path"]), pathlib.Path(run["thumbnail_cover_path"]),
+                                      run["script_payload"], "one")
+    assert new != c.mid and c.mid in c.fake.deleted and not items(db, "undelivered:one")
+    assert c.after(4).tap(old, mid=c.mid) == review_panel.CHANGED_REVIEW and c.decision("one") == "pending"
+    c.after(4).tap(c.data(APPROVE, new), mid=new)
+    assert c.decision("one") == "approved"
+    assert real
+
+
+def test_the_item_that_asks_for_a_resend_closes_when_the_card_can_be_drawn_again(chat, monkeypatch, db):
+    c = chat("one")
+    db.set_setting(review_panel.APPROVE_NUMBER, "abc123")
+    real = refuse(c, monkeypatch, RuntimeError("Telegram editMessageCaption failed: HTTP 400 Bad Request"))
+    c.after(20).tap(APPROVE)
+    assert items(db, "undelivered:one")
+    monkeypatch.setattr(c.bot, "_api", real)
+    c.bot.review.tick(c.now())
+    assert not items(db, "undelivered:one")
+    c.after(4).tap(APPROVE)
+    assert c.decision("one") == "approved"
+
+
 def test_an_edit_whose_answer_was_lost_is_replaced_by_the_approved_card(chat, monkeypatch, db):
     c = chat("one", "two")
     c.after(4)

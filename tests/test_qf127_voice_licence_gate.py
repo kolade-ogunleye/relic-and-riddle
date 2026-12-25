@@ -874,7 +874,7 @@ def test_a_real_service_says_at_its_start_that_the_gate_is_off_as_one_needs_you_
     items = needs_items(db)
     assert [i["dedupe_key"] for i in items] == ["voice-gate-off"]
     item = items[0]
-    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Voice licence gate is off"
+    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Voice licence is not checked"
     assert len(item["title"]) <= notifications.TITLE_LIMIT
     assert "VOICE_REQUIRE_LICENSED=false" in item["body"] and "Set VOICE_REQUIRE_LICENSED=true" in item["body"]
     actions = json.loads(item["actions_json"]) if isinstance(item.get("actions_json"), str) else item.get("actions")

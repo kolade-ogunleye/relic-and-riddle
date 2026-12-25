@@ -198,7 +198,10 @@ def monetised_setting_notice(bot) -> str:
     log.warning(text)
     try:
         from . import notifications
-        notifications.say(bot.notify, "⚠️ " + text, group="needs", key="monetised-platforms")
+        notifications.say(bot.notify, "⚠️ <b>A platform name in the settings is wrong</b>\n\n"
+                          f"MONETISED_PLATFORMS names {', '.join(unknown)}. Until it is put right, every platform "
+                          "counts as one that earns money. Correct it, then restart the bot.", group="needs",
+                          key="monetised-platforms", matter=", ".join(unknown))
     except Exception as e:  # noqa: BLE001 - a settings notice never stops the daemon
         log.warning("MONETISED_PLATFORMS notice not sent: %s", type(e).__name__)
     return text

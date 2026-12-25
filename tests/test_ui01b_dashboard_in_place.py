@@ -128,12 +128,12 @@ def test_a_pending_review_is_a_needs_you_item_that_resolves_itself(db, tmp_path)
     counts = conditions().sync(db)
     assert counts["added"] >= 1
     [item] = open_by_key(db, "cond:reviews")
-    assert item["section"] == "needs" and item["title"] == "Review waiting" and item["emoji"] == "🎬"
+    assert item["section"] == "needs" and item["title"] == "Review ready" and item["emoji"] == "🎬"
     assert item["actions"] == [{"text": "🎬 Reviews", "callback_data": "creviews:"}]
     # its short name and run head it (rc-notehead); the long label is said nowhere (D-01)
-    assert item["body"].startswith("Closes at ") and item["subject"] == db.run_name(run) and item["run_id"] == run
+    assert item["body"].startswith("Decide by ") and item["subject"] == db.run_name(run) and item["run_id"] == run
     assert db.run_label(run) not in item["body"]
-    assert notes().pending_pushes(db) and notes().pending_pushes(db)[0]["alert"].startswith("Review waiting · ")
+    assert notes().pending_pushes(db) and notes().pending_pushes(db)[0]["alert"].startswith("Review ready · ")
     # no Dismiss on a condition: it resolves itself
     notes().set_view(db, 1, item["id"], 1)
     _, rows = notes().render(db)
@@ -155,7 +155,7 @@ def test_an_unchanged_condition_writes_nothing_and_a_new_review_rings_again(db, 
     a_pending_review(db, tmp_path, "rv2", expires=1_900_000_100.0)
     conditions().sync(db)
     [item] = open_by_key(db, "cond:reviews")
-    assert item["title"] == "Reviews waiting" and item["subject"] == "2"
+    assert item["title"] == "Reviews for you" and item["subject"] == "2"
     assert [i["id"] for i in notes().pending_pushes(db)] == [item["id"]]   # the count rose: it rings
 
 
@@ -186,18 +186,18 @@ def test_an_empty_queue_and_account_problems_are_needs_you_items(db, tmp_path, m
 
 
 def test_a_dismissed_info_condition_stays_dismissed_until_it_changes(db, monkeypatch):
-    from src import control
-    digest = {"label": "Week of 2-8 Nov"}
-    monkeypatch.setattr(control, "weekly_digest", lambda db_: digest)
+    from src import improve
+    ready = [{"id": "p1", "title": "Rule 1", "status": "ready"}]
+    monkeypatch.setattr(improve, "proposals", lambda db_, status=None: list(ready))
     conditions().sync(db)
-    [item] = open_by_key(db, "cond:digest")
-    assert item["section"] == "info" and item["actions"] == [{"text": "Open digest", "callback_data": "cdigest:"}]
+    [item] = open_by_key(db, "cond:proposals")
+    assert item["section"] == "info" and item["actions"] == [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]
     notes().dismiss_all_info(db)
     conditions().sync(db)
-    assert open_by_key(db, "cond:digest") == []
-    digest["label"] = "Week of 9-15 Nov"
+    assert open_by_key(db, "cond:proposals") == []
+    ready.append({"id": "p2", "title": "Rule 2", "status": "ready"})
     conditions().sync(db)
-    assert len(open_by_key(db, "cond:digest")) == 1
+    assert len(open_by_key(db, "cond:proposals")) == 1
 
 
 def test_a_run_failure_item_resolves_once_the_run_is_made_again(db):
@@ -390,7 +390,7 @@ def test_only_the_renderer_sends_the_panel(db, monkeypatch):
 
 
 def test_the_weekly_digest_arrives_silently(db, monkeypatch):
-    """Review blocking 2: info items arrive silently. The digest is the info item "Weekly digest ready", and
+    """Review blocking 2: info items arrive silently. The digest is a line in What happened (rc92), and
     nothing rings: no nudge, no push alert. The photo sets are counted before the first tick (QF-137): no count
     finishes between the two ticks, so every send after the first tick would be the digest's."""
     from src import control
@@ -400,14 +400,15 @@ def test_the_weekly_digest_arrives_silently(db, monkeypatch):
     monkeypatch.setattr(control, "weekly_digest", lambda db_: {"label": "Week 45"})
     assert counted_now(db) == 0
     bot.layout.tick(force=True)
-    assert [i["title"] for i in open_by_key(db, "cond:photos")] == ["Photo sets not ready"]   # there before the digest
+    assert [i["title"] for i in open_by_key(db, "cond:photos")] == ["Topics need pictures"]   # there before the digest
     assert notes().pending_pushes(db) == []
     sent_before = len(fake.sends())
     conditions().announce_digest(db, bot)
     bot.layout.tick(force=True)
     assert not control.counting()                                 # nothing was counted in the background
-    digest = [i for i in notes().open_items(db) if i["dedupe_key"] == "cond:digest"]
-    assert len(digest) == 1 and digest[0]["section"] == "info" and digest[0]["title"] == "Weekly digest ready"
+    digest = [i for i in notes().recent(db) if i["dedupe_key"] == "digest-ready"]   # rc92: a line in What happened
+    assert len(digest) == 1 and digest[0]["title"] == "The weekly report is ready" and "Week 45" in digest[0]["body"]
+    assert not open_by_key(db, "digest-ready")
     assert nudged == [] and len(fake.sends()) == sent_before      # nothing sent: no nudge, no alert
     assert notes().pending_pushes(db) == []                       # nor an alert held back by the one-a-minute gap
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
@@ -415,10 +416,10 @@ def test_the_weekly_digest_arrives_silently(db, monkeypatch):
     assert nudged == ["🔔 Dashboard updated: this week's digest is ready."]   # the earlier chat as it was
 
 
-def test_a_photo_count_that_finishes_between_ticks_rings_once_and_the_digest_stays_silent(db, monkeypatch):
+def test_a_photo_count_that_finishes_between_ticks_and_the_digest_stay_silent(db, monkeypatch):
     """QF-137: the other outcome, held deterministically. While the sets are being counted the ticks keep the photo
     item as it was (none here) and the digest arrives silently; once the count has finished, the next tick posts
-    "Photo sets not ready" and rings once, and a later tick rings nothing again."""
+    "Topics need pictures", which waits on the card and rings nothing (rc92)."""
     import threading
 
     from src import control
@@ -438,17 +439,17 @@ def test_a_photo_count_that_finishes_between_ticks_rings_once_and_the_digest_sta
     conditions().announce_digest(db, bot)
     bot.layout.tick(force=True)
     assert control.counting() and open_by_key(db, "cond:photos") == []      # still counting: the item stays as it was
-    assert [i["title"] for i in open_by_key(db, "cond:digest")] == ["Weekly digest ready"]
+    assert not open_by_key(db, "digest-ready") and notes().has_key(db, "digest-ready")   # rc92: What happened
     assert nudged == [] and len(fake.sends()) == sent_before and notes().pending_pushes(db) == []
     gate.set()
     counter_finished()
     bot.layout.tick(force=True)                                   # the count has finished: the item, and one alert
     [photos] = open_by_key(db, "cond:photos")
     assert (photos["section"], photos["title"], photos["body"]) == (
-        "needs", "Photo sets not ready", "Only 0 of 3 queued topics have photos ready.")
-    assert [d["text"] for d in fake.sends()[sent_before:]] == ["🔔 Photo sets not ready"]
+        "info", "Topics need pictures", "0 of 3 topics in the queue have their pictures.")
+    assert fake.sends()[sent_before:] == []                       # rc92: it waits on the card, and rings nothing
     bot.layout.tick(force=True)
-    assert len(fake.sends()) == sent_before + 1 and nudged == []  # rung once, not again
+    assert len(fake.sends()) == sent_before and nudged == []
     assert notes().pending_pushes(db) == []                       # nor waiting to ring behind the one-a-minute gap
 
 

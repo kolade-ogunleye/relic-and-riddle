@@ -16,7 +16,7 @@ import main
 from src import control
 from src import notice_conditions as conditions
 
-TITLE = "Regenerate did not start"
+TITLE = "The new version did not start"
 
 
 def _iso(epoch: float) -> str:
@@ -95,9 +95,12 @@ def test_the_regeneration_writes_its_start_record_before_the_reason_wait_and_rem
 
 
 def test_make_again_after_a_rejection_is_unchanged(db, monkeypatch, tmp_path):
-    """A rejected run is offered Make again at once: no grace (it is not waiting for anything)."""
+    """A rejected run is offered Make again at once: no grace (it is not waiting for anything). rc92: on History, where
+    you find what you rejected; no message says what you just did."""
     tid = db.list_all_topics()[0]["id"]
     db.create_run("run_rej", tid)
     db.update_run("run_rej", "rejected", master_video_path=str(tmp_path / "m.mp4"))
     monkeypatch.setattr(control.clock, "time", time.time)
-    assert any(item["title"] == "Rejected, can be made again" for item in conditions._late(db))
+    assert [r["run_id"] for r in control.rerenderable_runs(db)] == ["run_rej"] and not conditions._late(db)
+    buttons = control.history_details(db, db.run_key("run_rej"))[1]
+    assert any(b["callback_data"].startswith("rerender:") for row in buttons for b in row)

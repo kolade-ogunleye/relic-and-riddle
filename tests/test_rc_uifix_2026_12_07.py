@@ -255,7 +255,7 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
     label = db.run_name("run_resent")   # rc-notehead: its short name, and the run is the item's
     assert item["subject"] == label and item["run_id"] == "run_resent"
-    assert item["body"] == f"Closes at {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
     assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
     page, _ = notifications.render(db)
@@ -286,7 +286,7 @@ def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_di
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
     at = datetime.fromtimestamp(closes, UTC)
     stated = post_schedule.fmt(at)                                          # the card's own formatter
-    assert item["body"] == f"Closes at {html.escape(stated)}."
+    assert item["body"] == f"Decide by {html.escape(stated)}."
     audience = at.astimezone(ZoneInfo(audience_zone))
     mine = at.astimezone(ZoneInfo(operator_zone))
     assert audience.strftime("%H:%M %Z") in item["body"] and "audience" in item["body"]   # the ruled zone, labelled
@@ -324,12 +324,12 @@ def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, t
     monkeypatch.setattr(main.PipelineCoordinator, "_recredited", lambda self, run: run)
     main.PipelineCoordinator._request_approval(coordinator, "run_remade", True, True)
     assert db.get_approval("run_remade")["decision"] == "pending"           # reopened
-    assert seen == ["Waiting for you."]                                     # no close time while it was made
+    assert seen == ["It waits for you."]                                     # no close time while it was made
     closes = float(db.get_approval("run_remade")["expires_at"])
     assert closes > time.time()                                             # the delivery recorded the new window
     bot.layout.tick(force=True)
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
-    assert item["body"] == f"Closes at {html.escape(notice_conditions.closes_text(closes))}."
+    assert item["body"] == f"Decide by {html.escape(notice_conditions.closes_text(closes))}."
 
 
 # ------------------------------------------------------------------------------------------------ D-03
@@ -373,7 +373,7 @@ def test_d05_preparing_the_review_video_closes_once_the_card_is_delivered(db, tm
 
     def remade(run, on_encode=None):                                       # the proxy is made again (ffmpeg)
         on_encode()
-        preparing.extend(i["title"] for i in notifications.open_items(db) if "Preparing the review video" in
+        preparing.extend(i["title"] for i in notifications.recent(db) if "Preparing the review video" in
                          notifications.plain(i["title"] + " " + i["body"]))
         return root / "master.mp4"
     monkeypatch.setattr(telegram_state, "review_video", remade)
@@ -383,7 +383,7 @@ def test_d05_preparing_the_review_video_closes_once_the_card_is_delivered(db, tm
         send_prepared_review(bot, db, db.get_run(run_id), root / "thumbnail_cover.jpg", payload)
         return "Sending it for review again…"
     press(bot, f"resend:{key}", bot.review.message(), handler, 50)
-    assert preparing                                                        # said while it was made
+    assert preparing                                                        # noted while it was made (rc92)
     assert db.get_approval("run_reencode")["decision"] == "pending" and not db.review_stale("run_reencode")
     still = [i for i in notifications.open_items(db)
              if "Preparing the review video" in notifications.plain(i["title"] + " " + i["body"])]
@@ -591,7 +591,7 @@ def test_p02_a_preflight_refusal_is_said_once_never_as_a_crash(daemon_env, monke
     monkeypatch.setattr(main.subprocess, "Popen", popen)                     # only the worker's launch
     daily(content_format="reel")
     assert [item.get("key") for _, item in items] == ["preflight"]                  # said once, by the pre-flight
-    assert "Run not started: a pre-flight check failed" in items[0][0]
+    assert "No run could start" in items[0][0]
     assert not any("crashed" in str(n) or "ended without finishing" in str(n) for n in notes)
 
 
@@ -613,7 +613,7 @@ def test_p02_control_a_worker_that_really_crashes_is_still_reported_as_a_crash(d
                  if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     monkeypatch.setattr(main.subprocess, "Popen", popen)                     # only the worker's launch
     daily(content_format="reel")
-    assert items == [] and any("worker process crashed" in str(n) and f"exit {code}" in str(n) for n in notes)
+    assert items == [] and any("A run crashed" in str(n) and f"exit {code}" in str(n) for n in notes)
 
 
 # ------------------------------------------------------------------------------------------------ P-01
@@ -704,8 +704,8 @@ def test_p01_the_run_starts_and_says_the_fallback_voice_once_as_an_info_item(azu
     assert item["section"] == "info" and "Azure Speech rejected the key/region (HTTP 401)" in text
     assert "runs continue on ElevenLabs" in text and "AZURE_SPEECH_KEY" in text
     state, _ = azure_rejected
-    state["azure"] = 200                                                      # fixed: the next pre-flight closes it
-    assert notifications.has_open(db, "voice-fallback")
+    state["azure"] = 200                                                      # fixed: nothing more is said
+    assert notifications.has_key(db, "voice-fallback") and not notifications.has_open(db, "voice-fallback")   # rc92
     with pytest.raises(_Started):
         RUN_CYCLE(worker, dry_run=dry_run, require_live=True)
     assert not notifications.has_open(db, "voice-fallback") and len(items) == 1

@@ -227,8 +227,9 @@ def test_info_leaves_the_panel_after_a_day_and_stays_on_notices_with_restore(db,
     assert open_keys(db) == {"post-failed:1"}               # the info left; Needs you never leaves by time
     gone = next(i for i in n.recent(db) if i["dedupe_key"] == "job:1")
     assert gone["state"] == "expired"
-    text, buttons = notices_screen(db)
-    assert "Fetching images done" in text and "left the panel by its time" in text
+    assert "Fetching images done" in notices_screen(db)[0]
+    text, buttons = notices_screen(db, f"i{gone['id']}")     # rc92: the line opened whole
+    assert "Fetching images done" in text and "left the pinned card by its time" in text
     restore = [b for row in buttons for b in row if b["text"].startswith("↩️ Restore")]
     assert restore and restore[0]["callback_data"] == f"cnotices:restore {gone['id']}"
     assert n.restore(db, gone["id"]) == n.RESTORED and "job:1" in open_keys(db)
@@ -255,12 +256,12 @@ def test_an_info_item_open_on_its_page_when_it_leaves_says_where_it_went(db, mon
     n.set_view(db, 1, item["id"], 1, tapped=clock.at)       # its page is open when its day ends
     text, buttons = drawn(bot, chat)
     assert "Fetching images done" in text
-    assert "moved to 📊 Status › 🗒️ Notices" in text and "dealt with" not in text
+    assert "it stands in 📊 Status › 🗒️ What happened" in text and "dealt with" not in text
     assert buttons == ["← Back"]
     bot._notifications_tap({"id": "late", "from": {"id": 7}, "data": f"n:{item['id']}:x",
                             "message": {"message_id": 101, "chat": {"id": 100}}}, None)
     toast = [d.get("text") for m, d in chat.calls if m == "answerCallbackQuery"][-1]
-    assert toast == "This is older info: it moved to 📊 Status › 🗒️ Notices."
+    assert toast == "This is older: it stands in 📊 Status › 🗒️ What happened."
 
 
 def test_needs_you_and_condition_items_never_leave_by_time(db, monkeypatch):
@@ -365,7 +366,7 @@ def test_back_online_info_leaves_after_twelve_hours_and_the_needs_you_one_stays(
     _back_online(db, bot, clock, True, 3)
     clock.at += 12 * HOUR - 600
     text, _buttons = drawn_all(bot, chat)
-    assert "Back online" in text and "Nothing needs you" in text and "ℹ️ 1 info" in text
+    assert "Back online" in text and "Nothing needs you" in text and "Can wait" in text
     clock.at += 1200                                        # 12 hours and 10 minutes after it was written
     text, _buttons = drawn_all(bot, chat)
     assert "Back online" not in text and "All clear" in text
@@ -785,7 +786,7 @@ def test_over_48_hours_nothing_stays_in_the_panel_past_its_rule(db, monkeypatch)
             assert all(clock.at - 120 <= s <= clock.at for ln in checked for s in stamps(ln)), (k, checked)
     assert open_keys(db) == {"post-failed:1", "fail:gone", "cond:empty-queue", "cond:digest", "job:2"}
     assert left_at["service-state"] == pytest.approx(12, abs=0.2)
-    for key in ("job:1", "old-messages", "rejected:r9"):
+    for key in ("job:1", "rejected:r9"):   # rc92: "Older messages stay" never was on the card
         assert left_at[key] == pytest.approx(24, abs=0.2), key
     assert left_at["posted:r1"] == pytest.approx(30, abs=0.4)                   # with its Undo, not before
     states = {i["dedupe_key"]: i["state"] for i in n.recent(db, limit=50)}

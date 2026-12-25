@@ -29,3 +29,25 @@ def identity_problem(token: str | None, environment: str | None) -> str | None:
                 f"{actual or 'unknown'}. Nothing was started. Set RELIC_ENVIRONMENT to match the token, or use "
                 "this environment's own token.")
     return None
+
+
+# rc92: the first line of every card says which bot it is, from the token the bot asks Telegram with. A token of
+# neither bot claims nothing: such a process is refused at its start (identity_problem).
+TAGS = {PRODUCTION_BOT_ID: "🔴 LIVE", DEVELOPMENT_BOT_ID: "🧪 TEST"}
+
+
+def tag(token: str | None) -> str:
+    """"🔴 LIVE", "🧪 TEST", or "" while the identity is not proven."""
+    return TAGS.get(bot_id(token), "")
+
+
+def first_line(token: str | None, posts: bool) -> str:
+    """A card's first line (HTML): "🔴 <b>LIVE BOT</b> · posts for real". `posts`: whether this bot's runs post."""
+    icon, _, name = tag(token).partition(" ")
+    return f"{icon} <b>{name} BOT</b> · {'posts for real' if posts else 'nothing is posted'}" if name else ""
+
+
+def without_first_line(text: str) -> str:
+    """A card's text as it was before first_line, read back from Telegram (plain text)."""
+    head, _, rest = str(text or "").partition("\n")
+    return rest.lstrip("\n") if head.startswith(tuple(f"{t} BOT · " for t in TAGS.values())) else text

@@ -82,7 +82,9 @@ def test_activity_and_notices_say_their_zone(db):
     text = reply[0] if isinstance(reply, tuple) else reply
     assert re.search(r"\d\d [A-Z][a-z]{2} \d\d:\d\d:\d\d (ABT|MST|MDT)", text), text
     notes.post(db, "info", "fixture", "A fixture notice", "body", emoji="🧪")
-    text, _ = notices_screen(db)
+    text, _ = notices_screen(db)   # rc92: the day over its lines, each with its time; a line opened says both
+    assert re.search(r"[A-Z][a-z]{2} \d\d [A-Z][a-z]{2}</b>\n1\. \d\d:\d\d (ABT|MST|MDT) 🧪", text), text
+    text, _ = notices_screen(db, f"i{notes.recent(db)[0]['id']}")
     assert re.search(r"[A-Z][a-z]{2} \d\d [A-Z][a-z]{2} \d\d:\d\d (ABT|MST|MDT) · ", text), text
 
 

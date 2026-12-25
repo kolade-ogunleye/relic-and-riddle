@@ -384,22 +384,19 @@ def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_pick
 
 
 def test_p03_run_scoped_items_close_when_the_run_leaves_their_state(db, monkeypatch):
-    """A release-gate block once the run is re-rendered, an auto-approve refusal once its review is decided, an
-    unlicensed-voice block once the run is posted, simulated or rejected."""
+    """A release-gate block once the run is re-rendered, an unlicensed-voice block once the run is posted, simulated or
+    rejected."""
     co, bot, _ = coordinator(db, monkeypatch)
-    for run in ("r_gate", "r_auto", "r_voice"):
+    for run in ("r_gate", "r_voice"):
         db.create_run(run, "01_topic")
     db.update_run("r_gate", "failed", error="Blocked at the release gate")
-    db.record_approval("r_auto", "01_topic", 9)
     db.update_run("r_voice", "approved")
     co._alert("⛔ <b>Blocked at the release gate</b>", section="needs", key="gate:r_gate", run="r_gate")
-    co._alert("🏛 <b>Auto-approve refused</b>", section="needs", key="autoapprove-illustration:r_auto", run="r_auto")
     co._alert("🛑 <b>Blocked: unlicensed voice</b>", section="needs", key="unlicensed:r_voice", run="r_voice")
     notice_conditions.sync(db)
-    keys = ("gate:r_gate", "autoapprove-illustration:r_auto", "unlicensed:r_voice")
+    keys = ("gate:r_gate", "unlicensed:r_voice")
     assert all(open_item(db, k) for k in keys)                       # control: each cause still holds
     db.update_run("r_gate", "producing")
-    db.update_approval_decision("r_auto", "approved")
     db.update_run("r_voice", "simulated")
     notice_conditions.sync(db)
     assert [k for k in keys if open_item(db, k)] == []
@@ -424,16 +421,17 @@ def test_p03_a_new_batch_closes_the_stopped_ones_item(db, monkeypatch):
     assert open_item(db, "batch-stopped") is None
 
 
-def test_p03_host_copies_matching_the_release_close_the_shipped_changes_item(db, monkeypatch):
+def test_p03_a_release_that_changed_host_files_is_one_line_in_what_happened(db, monkeypatch):
+    """rc92: it is for the repairer, so it rings no more. The same files at every run are one line, counted."""
     from src import host_state
     co, bot, _ = coordinator(db, monkeypatch)
-    changed = ["data/host/music/library.json"]
-    monkeypatch.setattr(host_state, "shipped_changed", lambda: changed)
+    monkeypatch.setattr(host_state, "shipped_changed", lambda: ["data/host/music/library.json"])
+    monkeypatch.setattr(host_state, "worth_saying", lambda changed, *a: changed)
     main.warn_shipped_changes(co)
-    assert open_item(db, "shipped-changed")
-    changed.clear()
     main.warn_shipped_changes(co)
-    assert open_item(db, "shipped-changed") is None
+    assert open_item(db, "shipped-changed") is None and notifications.pending_pushes(db) == []
+    [line] = [r for r in notifications.recent(db) if r["dedupe_key"] == "shipped-changed"]
+    assert line["count"] == 2 and "library.json" in line["body"]
 
 
 def test_p03_a_settled_booking_closes_its_missed_slot_item(db, monkeypatch):
@@ -684,21 +682,6 @@ def test_r2_s3_booked_later_closes_once_the_reel_booking_settles(db, monkeypatch
     db.update_scheduled_post(pid, "cancelled")
     notice_conditions.sync(db)
     assert open_item(db, "missed:r_late") is None
-
-
-def test_r2_n1_a_timed_out_review_keeps_its_auto_approve_refusal(db, monkeypatch):
-    co, bot, _ = coordinator(db, monkeypatch)
-    db.create_run("r_auto", "01_topic")
-    db.update_run("r_auto", "pending_approval")
-    db.record_approval("r_auto", "01_topic", 9)
-    co._alert("🏛 <b>Auto-approve refused</b>", section="needs", key="autoapprove-flash:r_auto", run="r_auto")
-    db.update_approval_decision("r_auto", "timeout")
-    notice_conditions.sync(db)
-    assert open_item(db, "autoapprove-flash:r_auto") is not None     # it still waits (QF-70)
-    db.reopen_approval("r_auto")
-    db.update_approval_decision("r_auto", "rejected")
-    notice_conditions.sync(db)
-    assert open_item(db, "autoapprove-flash:r_auto") is None
 
 
 def test_r2_n2_a_429_waits_its_retry_after_or_is_not_retried_at_once(db, publishers, monkeypatch):

@@ -104,7 +104,7 @@ def test_the_photos_ready_counts_say_the_held_ones(db, assets, monkeypatch, kind
     text, _ = control.dashboard_text_and_buttons(db, assets_dir=assets)
     assert "🖼 Only 1 queued topic(s) have photos ready (1 held: Queue says why)" in text
     (item,) = [i for i in notice_conditions._queue(db) if i["key"].endswith("photos")]
-    assert item["body"] == "Only 1 of 3 queued topics have photos ready; 1 of them is held (Queue says why)."
+    assert item["body"] == "1 of 3 topics in the queue have their pictures; 1 of them is held (Queue says why)."
 
 
 def test_no_label_says_ready_to_render_beside_an_offer_line_that_none_is(db, assets):

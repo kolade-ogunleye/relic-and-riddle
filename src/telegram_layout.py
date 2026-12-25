@@ -244,6 +244,7 @@ class Layout:
             return False
         last_poll = float(self.db.get_setting("telegram_last_poll") or 0) or None
         with self._rebuild_lock:   # outermost (lock order); a re-post takes the dashboard lock and _lock itself
+            notes.apply_table(self.db)   # rc92: what an earlier release left open, as loud as its kind is now
             if self.repost.migrate() is None:
                 self.repost.reconcile()
             self.repost.back(last_poll)
@@ -429,7 +430,7 @@ class Layout:
         new_notes = old_notes
         if from_slot == NOTIFICATIONS:
             with self._lock:   # only while the panel itself is written (lock order)
-                text, rows = notes.render(self.db, self.clock(), self._run_key)
+                text, rows = notes.render(self.db, self.clock(), self._run_key, tag=self._tag())
                 new_notes = self._send(text, rows)
                 if not new_notes:
                     return None
@@ -461,6 +462,11 @@ class Layout:
             drawn = self.draw_notifications(force=True)
         self.repair()
         return drawn
+
+    def _tag(self) -> str:
+        """Which bot this is ("🔴 LIVE", "🧪 TEST"), from the token it uses; "" while that is neither bot's."""
+        from .bot_identity import tag
+        return tag(getattr(self.bot, "bot_token", None))
 
     def _run_key(self, run_id: str) -> str:
         try:
@@ -520,7 +526,7 @@ class Layout:
             notes.set_view(self.db, tapped=now)
         if not force and (now - self._rev_since < DEBOUNCE_SECONDS or now - self._last_edit < EDIT_GAP_SECONDS):
             return False   # still settling (ten writes in a second are one edit), or edited a moment ago
-        text, rows = notes.render(self.db, now, self._run_key, snap=snap)
+        text, rows = notes.render(self.db, now, self._run_key, snap=snap, tag=self._tag())
         drawn = self._drawn.get(NOTIFICATIONS)
         if drawn == (text, rows):
             return False
@@ -572,6 +578,7 @@ class Layout:
         if not waiting or now - float(self.db.get_setting(LAST_ALERT_KEY) or 0) < ALERT_GAP_SECONDS:
             return None
         text = alert_text(waiting, notes.needs_count(self.db, now, snap=snap))
+        text = f"{self._tag()} · {text}" if self._tag() else text   # rc92: the lock screen says which bot rings
         try:
             result = self.bot._api("sendMessage", data={"chat_id": self.bot.chat_id, "text": text,
                                                         "disable_web_page_preview": "true"})

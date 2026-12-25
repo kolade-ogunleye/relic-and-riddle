@@ -105,7 +105,7 @@ def test_the_dashboard_names_the_release(db, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "8837268021:test")
     monkeypatch.setattr("src.release_info.release_label", lambda root=None: "v1.0.0-rc11")
     text, _ = control.startup_dashboard_card(db, mode="daemon", time_str="07:00", timezone_str="UTC")
-    assert "PRODUCTION (v1.0.0-rc11)" in text
+    assert text.splitlines()[0].endswith(" · v1.0.0-rc11")   # rc92: LIVE or TEST is the card's own first line
 
 
 def test_the_dashboard_survives_an_unreadable_release(db, monkeypatch):
@@ -115,4 +115,4 @@ def test_the_dashboard_survives_an_unreadable_release(db, monkeypatch):
         raise OSError("unreadable")
     monkeypatch.setattr("src.release_info.release_label", broken)
     text, _ = control.startup_dashboard_card(db, mode="daemon", time_str="07:00", timezone_str="UTC")
-    assert "PRODUCTION" in text and "PRODUCTION (" not in text
+    assert text.startswith("🏛️") and "UNVERIFIED" not in text and " · " not in text.splitlines()[0]

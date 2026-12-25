@@ -358,7 +358,7 @@ def test_qf178_a_restart_says_taps_an_earlier_process_left_unfinished_and_never_
     deliver(bot, fake)
     assert _inbox(db, 55)["state"] == "interrupted" and _inbox(db, 56)["state"] == "done"
     item = [i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]
-    assert len(item) == 1 and "Approve" in item[0]["body"] and "not run again" in item[0]["body"]
+    assert len(item) == 1 and "Approve" in item[0]["body"] and "if not, tap again" in item[0]["body"]
     deliver(bot, fake)                                                   # said once a process
     assert len([i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]) == 1
 

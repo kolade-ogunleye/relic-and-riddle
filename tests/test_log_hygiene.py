@@ -94,7 +94,7 @@ def test_a_failed_improvement_cycle_is_said_in_telegram():
     from pathlib import Path
     source = Path(main.__file__).read_text(encoding="utf-8")  # the file, whatever other tests did to main.main
     cycle = source[source.index("def _improvement_cycle"):source.index("def weekly_digest")]
-    assert "bot.notify(" in cycle[cycle.index("Improvement cycle failed"):]
+    assert "The search for fixes stopped" in cycle[cycle.index("bot.notify("):]
 
 
 def test_a_message_known_to_be_gone_is_not_edited_again(db, monkeypatch, caplog):
@@ -123,11 +123,11 @@ def test_a_release_about_to_install_is_announced_once_per_phase(db, tmp_path, mo
     write("Testing v1.0.0-rc21 beside production.")
     assert control.deployer_notice(db) is None
     write("v1.0.0-rc21 is ready; waiting for production to be idle: run x is producing")
-    assert "ready to install" in control.deployer_notice(db)
+    assert "is ready</b>" in control.deployer_notice(db)
     write("v1.0.0-rc21 is ready; waiting for production to be idle: the daily run is at 07:00")
     assert control.deployer_notice(db) is None                       # the same phase, said already
     write("Installing v1.0.0-rc21 (was v1.0.0-rc20).")
-    assert control.deployer_notice(db).startswith("⏸ <b>Installing release v1.0.0-rc21.</b>")
+    assert control.deployer_notice(db).startswith("⏸ <b>Version v1.0.0-rc21 is being installed</b>")
     assert control.deployer_notice(db) is None
     write("Up to date on v1.0.0-rc21.")
     assert control.deployer_notice(db) is None

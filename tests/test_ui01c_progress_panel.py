@@ -164,8 +164,9 @@ def test_a_cancel_ends_the_panel_in_its_outcome_and_is_an_info_item(db, monkeypa
     db.update_run(run, "cancelled")
     bot.finish_progress_card(mid, "Petra", run, success=False)
     assert mid not in fake.deleted and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> cancelled at step 1/5")
-    [item] = items(db, "cancel:")
-    assert item["section"] == "info" and item["title"] == "Render cancelled" and item["emoji"] == "⏹️"
+    assert items(db, "cancel:") == []   # rc92: you did it, and the panel shows it: a line in What happened
+    [item] = [i for i in _conditions.notes.recent(db) if i["dedupe_key"].startswith("cancel:")]
+    assert item["section"] == "info" and item["title"] == "You cancelled this run" and item["emoji"] == "⏹️"
 
 
 def test_the_reaper_deletes_a_panel_whose_finisher_never_ran(db, monkeypatch):
@@ -198,7 +199,7 @@ REAL_CONDITIONS = _conditions.current   # the real conditions, before make_bot s
 
 
 def a_late_failure(db, monkeypatch, tmp_path, run_id="pr1"):
-    """A run that failed after its fact-checked script: the real condition "🔁 Failed after its fact check"
+    """A run that failed after its fact-checked script: the real condition "🔁 Stopped before it was made"
     holds for it (control.rerenderable, src/resume_points.py), as on a real failure."""
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
     run = a_run(db, run_id)
@@ -319,8 +320,8 @@ def test_a_run_that_just_ended_is_left_to_its_finisher_and_a_cancel_is_never_int
     assert bot.reap_progress_panels(now=time.time()) == 0 and mid not in fake.deleted
     assert bot.reap_progress_panels(now=time.time() + REAP_GRACE_SECONDS + 1) == 1 and mid in fake.deleted
     assert items(db, "fail:") == []
-    [item] = items(db, "cancel:")
-    assert item["section"] == "info" and item["title"] == "Render cancelled"
+    [item] = [i for i in _conditions.notes.recent(db) if i["dedupe_key"].startswith("cancel:")]
+    assert item["section"] == "info" and item["title"] == "You cancelled this run"
 
 
 def test_progress_brought_down_keeps_its_layout_row(db, monkeypatch):

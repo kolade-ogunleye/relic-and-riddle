@@ -50,6 +50,7 @@ UNDOABLE = ("approved", "rejected")
 UNDONE_BY = "undone"   # decided_by of a review an Undo reopened: the worker's wait goes on (it never acts on it)
 # QF-70: a review whose window passed undecided. It stays pending (never "timeout", never a failed topic) until a
 # decision or a new delivery of its card; the setting holds when it went stale.
+AGENT_SESSION = "agent_session"   # rc92: until when an agent works in the operator's chat (epoch seconds; "" none)
 REVIEW_STALE_PREFIX = "review-stale:"
 
 log = logging.getLogger(__name__)
@@ -1978,11 +1979,20 @@ class PipelineDatabase:
             return [dict(r) for r in rows]
 
     # ------------------------------------------------------------ audit log & telegram media cache
+    def agent_until(self) -> float | None:
+        """When an agent's marked session ends (control.agent_session), or None while there is none."""
+        try:
+            until = float(self.get_setting(AGENT_SESSION) or 0)
+        except (TypeError, ValueError):
+            return None
+        return until if until > time.time() else None
+
     def record_audit_event(self, user_id: str, username: Optional[str] = None, action: str = "command",
                            payload: Optional[str] = None, status: str = "allowed",
                            chat_id: Optional[str] = None, event_type: Optional[str] = None, **kwargs: Any) -> int:
         act = event_type or action
         now = _now()
+        username = "agent" if self.agent_until() else username   # rc92: its taps are counted apart from the operator's
         with self._conn() as conn:
             cur = conn.execute(
                 "INSERT INTO audit_log (user_id, username, action, payload, status, created_at) "

@@ -267,7 +267,7 @@ def test_a_stopped_worker_times_out_only_its_own_run_keeps_its_files_and_says_so
     assert db.get_run("other")["status"] == "producing"  # another worker's run
     assert db.get_run("review")["status"] == "pending_approval"  # a review waiting for you
     assert len(notes) == 1 and notes[0][1] == {"group": "needs"}
-    assert "180-minute production deadline" in notes[0][0] and "60 minutes after it" in notes[0][0]
+    assert "longer than 180 minutes" in notes[0][0] and "for 60 more" in notes[0][0]
     assert cards == [((77, "Topic 1", "late"), {"success": False, "error": "Passed its 180-minute production deadline"})]
     assert "180-minute" in db.get_run("late")["error"] and "240" not in db.get_run("late")["error"]
     assert not db.get_setting("active_progress")
@@ -281,7 +281,7 @@ def test_an_interrupted_upload_is_held_for_reconciliation_never_requeued(db, tmp
     deadline.finalize_stopped_worker(db, "attempt-a", lambda text, **kw: notes.append(text), 180, 60)
     assert db.get_run("upload")["status"] == "publish_unknown"
     assert db.get_topic_by_id("01_topic")["status"] == "publish_unknown"
-    assert "check the platform" in notes[0]
+    assert "look at the platform" in notes[0]
 
 
 # ------------------------------------------------------------ in the worker: a clean stop at a stage boundary

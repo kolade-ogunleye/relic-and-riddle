@@ -11,10 +11,11 @@ waiting"), and info and parked (Later) items folded to a line each, with their o
 opens the next one in place, with a line that says what was done (and Undo for a Dismiss or Later).
 
 An item is **Needs you** when nothing happens until the operator acts, or something is wrong that only the operator
-can fix; everything else is **info**. Items with the same `dedupe_key` that are still open are one item (the latest
-text, a count shown as ×n); replaceable keys (a weekly digest, the release notice) replace the older text instead.
+can fix; everything else is **info** (it can wait). Which of the two a message is, or whether it only leaves a line in
+🗒️ What happened, is read from src/message_table.py by its key (rc92). Items with the same `dedupe_key` that are
+still open are one item (the latest text, a count shown as ×n); replaceable keys (a weekly digest, the release notice) replace the older text instead.
 The panel shows the last 50 items; Needs-you items are never dropped; every row stays 90 days for 📊 Status ›
-🗒️ Notices.
+🗒️ What happened.
 """
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ FOLDED_LINES = 3           # lines a folded (expandable) quote shows closed
 LIST_ROOM = 6              # other Needs-you entries one page of Also waiting lists (numbers 2..7)
 ARROWS_PAST = 7            # ◀ ▶ under Also waiting only with more entries than this
 INFO_ROOM = 10             # lines a page of the info list holds
+CAN_WAIT = 3               # things that can wait named on the pinned card when nothing needs you
 TEXT_LIMIT = 4096
 TITLE_LIMIT = 40           # a title shows whole on the list
 # A list heading's room, in Telegram's visible units (tg_len): icon, event, short subject and run, never an ellipsis
@@ -85,8 +87,8 @@ PART = "p"                 # the verb of a long item's step to another part of i
 OPEN, HANDLED, DISMISSED, DROPPED, RESOLVED = "open", "handled", "dismissed", "dropped", "resolved"
 EXPIRED = "expired"        # an info item past its time: out of the panel, on Notices for RETAIN_DAYS (UI-01g)
 # What an item no longer in the panel says on its page, and to a tap on one of its buttons (the same words)
-GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ Notices.",
-              DISMISSED: "Dismissed from the panel: 📊 Status › 🗒️ Notices keeps it.",   # QF-200
+GONE_WORDS = {EXPIRED: "This is older: it stands in 📊 Status › 🗒️ What happened.",
+              DISMISSED: "Dismissed: 📊 Status › 🗒️ What happened keeps it.",   # QF-200
               "": "This has been dealt with."}
 RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "full", "superseded", "open", "gone"
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
@@ -132,7 +134,8 @@ def ensure(db) -> None:
                              # a write that changes it brings it back. due_at is the item's own deadline and slot_at
                              # the upcoming post it blocks: the Needs-you order (deadline, then slot, then first seen).
                              ("parked_until", "REAL"), ("parked_sig", "TEXT"), ("due_at", "REAL"),
-                             ("slot_at", "REAL")):
+                             ("slot_at", "REAL"),
+                             ("matter", "TEXT")):   # rc92: what you must do about it, as its last write said it
             if column not in have:
                 conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {decl}")
     _ready.add(path)
@@ -186,12 +189,70 @@ def said_sig(section: str, title: str, subject: str, body: str) -> str:
     return hashlib.sha1(said.encode()).hexdigest()[:16]
 
 
+def matter_of(actions: Sequence[dict[str, str]]) -> str:
+    """rc92: what a message asks of you, when its sender does not say: what its buttons do."""
+    return "\n".join(sorted(str(a.get("callback_data", "")) for a in actions if a.get("callback_data")))
+
+
+def _noted(conn, now: float, section: str, key: str, title: str, subject: str, body: str, emoji: str, payload: str,
+           run: str | None) -> tuple[int, bool]:
+    """rc92: a message that stands only in 🗒️ What happened (message_table.NOTED): a closed row, closed when written
+    (its mark there: noted_only). The same words again are the same line, counted, with its newest time. Returns its id
+    and whether it took an item out of the panel (one an earlier release had put there)."""
+    row = conn.execute("SELECT * FROM notifications WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (key,)).fetchone()
+    opened = bool(row) and row["state"] == OPEN
+    again = bool(row) and not opened and noted_only(row) and said_sig(
+        "", title, subject, body) == said_sig("", row["title"], row["subject"], row["body"])
+    if opened or again:
+        conn.execute("UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?, "
+                     "run_id = COALESCE(?, run_id), count = count + ?, state = ?, updated_at = ?, closed_at = ?, "
+                     "push_pending = 0 WHERE id = ?",
+                     (INFO, emoji, title, subject, body, payload, run, int(again), EXPIRED, now, now, row["id"]))
+        return int(row["id"]), opened
+    cur = conn.execute("INSERT INTO notifications (dedupe_key, section, emoji, title, subject, body, actions, run_id, "
+                       "state, created_at, updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (key, INFO, emoji, title, subject, body, payload, run, EXPIRED, now, now, now))
+    return int(cur.lastrowid), False
+
+
+def noted_only(item) -> bool:
+    """Whether a row was never in the panel: a line of What happened from the start (_noted)."""
+    return item["state"] == EXPIRED and item["closed_at"] is not None and item["closed_at"] == item["updated_at"]
+
+
+def apply_table(db) -> int:
+    """rc92, at the bot's start: open items an earlier release left as Needs you, whose kind only waits now, wait; those
+    whose kind is only noted leave the panel for What happened. Nothing rings. Returns how many changed."""
+    from . import message_table as table
+    ensure(db)
+    changed, now = 0, time.time()
+    with db._conn() as conn:
+        for item in map(_row, conn.execute("SELECT * FROM notifications WHERE state = 'open'").fetchall()):
+            kind = table.find(item["dedupe_key"])
+            if kind and kind.where == table.WAITS and item["section"] == NEEDS:
+                conn.execute("UPDATE notifications SET section = ?, push_pending = 0, updated_at = ? WHERE id = ?",
+                             (INFO, now, item["id"]))
+            elif kind and kind.where == table.NOTED:
+                conn.execute("UPDATE notifications SET section = ?, state = ?, push_pending = 0, "
+                             "closed_at = updated_at WHERE id = ?", (INFO, EXPIRED, item["id"]))
+            else:
+                continue
+            changed += 1
+    if changed:
+        bump(db)
+    return changed
+
+
 def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str = "", subject: str = "",
          actions: Sequence[dict[str, str]] = (), run: str | None = None, replace: bool = False,
          now: float | None = None, ring: bool | None = None, alert: str | None = None,
          cond_count: int | None = None, keep_time: bool = False, due_at: float | None = None,
-         slot_at: float | None = None) -> dict[str, Any]:
-    """Writes one item and bumps the panel's revision; it never sends. Returns {"id", "push"}: push is True when
+         slot_at: float | None = None, matter: str | None = None) -> dict[str, Any]:
+    """rc92: the key's kind (src/message_table.py) says whether the message rings, waits or is only noted, whatever
+    `section` its sender gave; a kind left as before, or one the table does not know, is as its sender asked. A kind
+    that rings, rings again while open only when `matter` changed (what you must do: by default matter_of).
+
+    Writes one item and bumps the panel's revision; it never sends. Returns {"id", "push"}: push is True when
     the item should ring (a Needs-you item added, reopened or escalated, its key quiet for 6 h). `ring` overrides
     that rule for an item that is still open (a condition whose count rose rings, an unchanged one does not);
     `alert` is the alert's own line when it differs from the title. `keep_time` leaves an open item's time as it
@@ -201,13 +262,27 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
     stays parked, and silent, while it says the same; a write that changes what it says brings it back."""
     if section not in (NEEDS, INFO):
         raise ValueError(f"a notification needs a section (needs or info), not {section!r}")
+    from . import message_table as table
     ensure(db)
     now = time.time() if now is None else now
+    kind = table.find(key)
+    if kind is None:
+        log.warning("The message %r (%s) is not in src/message_table.py; shown as its sender asked.", key, title)
+    elif kind.where in (table.RINGS, table.WAITS):
+        section = NEEDS if kind.where == table.RINGS else INFO
     if run and hasattr(db, "run_name") and run_labelled(db, run, subject):
         subject = db.run_name(run)   # rc-notehead: a run's item is headed by its short name, never the hook title
     key = key or auto_key(title, subject, run)
     payload = json.dumps([{"text": str(a.get("text", "")), "callback_data": str(a.get("callback_data", ""))}
                           for a in actions if a.get("callback_data")])
+    if kind is not None and kind.where == table.NOTED:
+        with db._conn() as conn:
+            item_id, left = _noted(conn, now, section, key, title, subject, body, emoji, payload, run)
+            _retain(conn, now)
+        if left:
+            bump(db)
+        return {"id": item_id, "push": False}
+    matter = matter_of(actions) if matter is None else str(matter)
     with db._conn() as conn:
         row = conn.execute("SELECT * FROM notifications WHERE dedupe_key = ? AND state = 'open' ORDER BY id DESC LIMIT 1",
                            (key,)).fetchone()
@@ -222,8 +297,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             item = _row(row)
             escalated = item["section"] == INFO and section == NEEDS
             kept_section = NEEDS if NEEDS in (item["section"], section) else INFO
-            if replace and key.startswith(OUTCOME_PREFIXES):   # an outcome's section is its latest one (QF-198)
-                kept_section = section
+            if (replace and key.startswith(OUTCOME_PREFIXES)) or (kind and kind.where != table.AS_TODAY):
+                kept_section = section   # an outcome's section is its latest one (QF-198), a kind's the table's (rc92)
             parked = bool(item.get("parked_until")) and float(item["parked_until"]) > now
             # H2: a deadline or a slot it blocks takes an item out of Later at once (it never hides past its time)
             back = parked and (item.get("parked_sig") != said_sig(kept_section, title, subject, body)
@@ -235,6 +310,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
                 item, replace or replaceable(key))
             push = kept_section == NEEDS and (escalated or not item["pushed_at"]
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)
+            if kept_section == NEEDS and kind and kind.where == table.RINGS and item.get("matter") is not None:
+                push = escalated or not item["pushed_at"] or matter != item["matter"]   # rc92: one matter, one ring
             if ring is not None:
                 push = kept_section == NEEDS and (ring or escalated)
             if still:
@@ -242,23 +319,24 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
                             run_id = COALESCE(?, run_id), count = ?, updated_at = ?, pushed_at = ?,
                             push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL, members = ?,
+                            matter = ?,
                             due_at = COALESCE(?, due_at), slot_at = COALESCE(?, slot_at),
                             parked_until = CASE WHEN ? THEN NULL ELSE parked_until END,
                             parked_sig = CASE WHEN ? THEN NULL ELSE parked_sig END
                             WHERE id = ?""",
                          (kept_section, emoji, title, subject, body, payload, run, count,
                           float(item["updated_at"]) if keep_time else now,
-                          now if push else item["pushed_at"], int(push), alert, cond_count, members,
+                          now if push else item["pushed_at"], int(push), alert, cond_count, members, matter,
                           due_at, slot_at, int(back), int(back), item["id"]))
             item_id = item["id"]
         else:
             push = section == NEEDS and ring is not False
             cur = conn.execute("""INSERT INTO notifications (dedupe_key, section, emoji, title, subject, body, actions,
                                   run_id, count, state, created_at, updated_at, pushed_at, push_pending, alert,
-                                  cond_count, due_at, slot_at)
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  cond_count, due_at, slot_at, matter)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                                (key, section, emoji, title, subject, body, payload, run, now, now, now if push else None,
-                                int(push), alert, cond_count, due_at, slot_at))
+                                int(push), alert, cond_count, due_at, slot_at, matter))
             item_id = cur.lastrowid
         _retain(conn, now)
     bump(db)
@@ -580,13 +658,20 @@ def undo_dismiss_all(db, now: float | None = None, token: str | None = None) -> 
     return back
 
 
-def recent(db, days: int = RETAIN_DAYS, limit: int = 30) -> list[dict[str, Any]]:
-    """Every item of the last `days`, newest first, open or not (📊 Status › 🗒️ Notices)."""
+def recent(db, days: int = RETAIN_DAYS, limit: int = 30, offset: int = 0) -> list[dict[str, Any]]:
+    """Every item of the last `days`, newest first, open or not (📊 Status › 🗒️ What happened)."""
     ensure(db)
     with db._conn() as conn:
-        rows = conn.execute("SELECT * FROM notifications WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?",
-                            (time.time() - days * 86400, limit)).fetchall()
+        rows = conn.execute("SELECT * FROM notifications WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC "
+                            "LIMIT ? OFFSET ?", (time.time() - days * 86400, limit, offset)).fetchall()
     return [_row(r) for r in rows]
+
+
+def recent_count(db, days: int = RETAIN_DAYS) -> int:
+    ensure(db)
+    with db._conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM notifications WHERE updated_at >= ?",
+                                (time.time() - days * 86400,)).fetchone()[0])
 
 
 def note(db, item_id: int, text: str) -> None:
@@ -1048,7 +1133,8 @@ class Outcome(str):
         return reply
 
 
-ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due", "slot")   # the clean chat's, for say()
+# the clean chat's own fields, for say()
+ITEM_FIELDS = ("section", "key", "subject", "run", "replace", "actions", "due", "slot", "matter")
 
 
 def say(send, text: str, **kw: Any) -> Any:
@@ -1286,6 +1372,13 @@ def checks(db) -> str:
         return "failed"
 
 
+def pin_line(tag: str, count: int, checked: str = "ok") -> str:
+    """rc92: the pinned card's first line, which the pin strip leads with: which bot this is and how many things need
+    you ("🔴 LIVE · 2 need you")."""
+    return (f"{tag} · <b>{f'{count} ' + ('needs' if count == 1 else 'need') + ' you' if count else 'nothing needs you'}"
+            "</b>" + (" · checks incomplete" if checked == "failed" else ""))
+
+
 def needs_header(count: int, checked: str = "ok") -> str:
     """The panel's count line: "🔔 8 need you", the Needs-you ITEMS not parked (the push alert's count, needs_count),
     or "🔔 Nothing needs you". No position ("1 of 8"): QF-153 (operator, 2026-12-03) took it away, it read as a
@@ -1317,7 +1410,9 @@ def due_text(due: float, now: float, short: bool = False, zone: bool = False, da
 DUE_MARK = "⏳"   # a deadline's mark on a list line (R1): no item's own emoji (⏰ is "Review timed out")
 
 
-KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review timed out": "timed out",
+KIND_WORDS = {"review waiting": "review", "reviews waiting": "reviews", "review ready": "review",
+              "reviews for you": "reviews", "its checks stopped it": "blocked", "no video today": "no video",
+              "review timed out": "timed out",
               "run failed": "failed", "test run failed": "test failed", "render failed": "failed",
               "production failed": "failed", "rejected, can be made again": "rejected",
               "blocked at the release gate": "blocked", "carousel without a slot": "no slot",
@@ -1736,12 +1831,25 @@ def next_view(db, item_id: int, now: float | None = None) -> dict[str, Any]:
     return {}
 
 
-def render(db, now: float | None = None, run_key=None,
-           snap: dict[str, Any] | None = None) -> tuple[str, list[list[dict[str, str]]]]:
+def render(db, now: float | None = None, run_key=None, snap: dict[str, Any] | None = None,
+           tag: str = "") -> tuple[str, list[list[dict[str, str]]]]:
+    """The panel as it stands (_render), led by the bot's `tag` (bot_identity.tag: rc92) and the count, which then
+    stands on no other line."""
+    now = time.time() if now is None else now
+    snap = snapshot(db) if snap is None else snap
+    text, rows = _render(db, now, run_key, snap)
+    if not tag:   # a bot whose identity is not proven claims none
+        return text, rows
+    count, checked = needs_count(db, now, snap), checks(db)
+    head = needs_header(count, checked)
+    text = text.replace("\n" + head, "", 1) if "\n" + head in text else text.removeprefix(head).lstrip("\n")
+    return f"{pin_line(tag, count, checked)}\n\n{text}".rstrip(), rows
+
+
+def _render(db, now: float, run_key, snap: dict[str, Any]) -> tuple[str, list[list[dict[str, str]]]]:
     """The panel as it stands (design note 2026-12-18, ruling 12-19): by default the top Needs-you entry open with its
     own buttons, the other entries one line each under it, info and Later folded to a line each; or the info list,
     the Later list, or one info item's page. `snap`: the draw's snapshot (L2), the one its count was read with."""
-    now = time.time() if now is None else now
     st = panel_items(db, now, snap=snap)
     state = view(db)
     checked = checks(db)
@@ -1785,12 +1893,29 @@ def _footer(db, st: dict[str, Any], now: float) -> tuple[list[str], list[dict[st
     if stopped:   # "Bot stopped" is info, yet the pin must say it: its line stays out of the fold
         lines.append(_heading(stopped))
     if st["info"]:
-        lines.append(f"ℹ️ {len(st['info'])} info")
+        shown = [i for i in st["info"] if i is not stopped][:CAN_WAIT]
+        if st["entries"] or not shown:   # beside what needs you, one line (ruling 2026-12-19: one phone screen)
+            lines.append(f"ℹ️ {len(st['info'])} info")
+        else:   # rc92: with nothing else on the card, what can wait stands there by name; the rest is one tap away
+            rest = len(st["info"]) - len(shown) - bool(stopped)
+            lines += [("\n" if lines else "") + "<b>Can wait</b>", *map(_wait_line, shown),
+                      *([f"and {rest} more"] if rest else [])]
         row.append({"text": f"ℹ️ Info ({len(st['info'])})", "callback_data": "np:i1"})
     if st["later"]:
         lines.append(f"⏸ {len(st['later'])} later")
         row.append({"text": f"⏸ Later ({len(st['later'])})", "callback_data": "np:l1"})
     return lines, row
+
+
+def _wait_line(item: dict[str, Any]) -> str:
+    """One thing that can wait, on the pinned card: what happened and its name, within a phone's line."""
+    lead = f"{item['emoji']} " if item.get("emoji") else ""
+    if item.get("replaced_by"):
+        return html.escape(lead) + replaced_line(0, {**item, "emoji": ""}).removeprefix("0. ")
+    subject, title = " ".join(str(item.get("subject") or "").split()), " ".join(str(item["title"]).split())
+    room = LIST_LINE - tg_len(lead)
+    return html.escape(lead + (_fit(room, [f"{title}: {subject}", f"{subject} · {kind_word(item)}"], [title])
+                               if subject else _fit(room, [title], [title])))
 
 
 def _last_line(db, now: float) -> tuple[str, dict[str, str] | None]:
@@ -1943,7 +2068,7 @@ def _needs_view(db, st, state, item_id, now, run_key, checked):
     lines, tail = _footer(db, st, now)
     ents = st["entries"]
     if not ents:
-        return _quiet(st, lines, tail, checked)
+        return _quiet(db, st, lines, tail, checked, now)
     at = next((k for k, e in enumerate(ents) if any(i["id"] == int(item_id) for i in e)), 0) if item_id else 0
     entry, choose = ents[at], state.get("choose")
     item = next((i for i in entry if item_id and i["id"] == int(item_id)), entry[0])
@@ -2057,9 +2182,13 @@ def _group_page(st, entry, state, now, run_key, checked):
     return text, rows
 
 
-def _quiet(st, lines, tail, checked):
-    """Nothing needs you: the count line, then info and Later folded; with nothing at all, what happens next. QF-188:
-    nothing is claimed until every condition was read."""
+def _quiet(db, st, lines, tail, checked, now):
+    """Nothing needs you: the count line, then what can wait and Later; with nothing at all, what happens next. QF-188:
+    nothing is claimed until every condition was read; rc92: nor while everything is paused or today has no video."""
+    from . import today
+    trouble = today.not_in_order(db, now)
+    if trouble:
+        lines = [trouble, *(["\n" + lines[0], *lines[1:]] if lines else [])]
     if not st["info"] and not st["later"] and not lines:
         if checked != "ok":
             return ("🔔 <b>Checks incomplete</b>\n\nSome checks could not run yet, so this list may be missing "

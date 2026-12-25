@@ -57,8 +57,8 @@ STATE = "review-panel"              # telegram_state namespace: each delivered r
 HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
 JOURNAL = "review-edit-journal"     # telegram_state namespace: a panel edit in flight, by message ID (its controls are
                                     # suspended until Telegram's answer is known)
-CAPTION_LIMIT = 1024                # Telegram's caption, after entities (F9)
-ROOM = 1000                         # what a face's text may use: a margin for the head line's digits
+CAPTION_LIMIT = 1024 - 40           # Telegram's caption, after entities (F9), less the LIVE or TEST line (rc92)
+ROOM = CAPTION_LIMIT - 24                         # what a face's text may use: a margin for the head line's digits
 SENSITIVE_CHIP = "Sensitive topic · "   # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
 REASON_SECONDS = 300                # the reason step restores itself after this (design §6.5.1)
 REJECT_NOTE_SECONDS = 120           # a note after a Reject's reason can be typed this long

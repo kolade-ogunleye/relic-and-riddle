@@ -1,0 +1,299 @@
+# rc92, steps 2 and 3 of the bot remodel: messages, and replies where you type
+
+Branch `claude/rc92-messages`, on top of step 1. Built 2026-12-25. This is the builder's own record, not a review.
+
+## Step 2: clear and fewer messages
+
+| Rule | Where | Proof |
+|---|---|---|
+| Every card starts with LIVE or TEST, from the token the bot uses. A bot of neither identity claims none (it is refused at its start) | `bot_identity`, put on where a card leaves for Telegram (`_with_first_line`); the pinned card and the ringing line carry the short form | every kind of send and edit, both bots, the worker's own progress card |
+| How loud a message is stands in one table, read when the message is written | `src/message_table.py`, `notifications.post` | a test reads the source: a message whose key is not in the table fails; so does a row nobody sends, and a message sent past the cards listed there |
+| One matter, one message; it rings again only when what you must do has changed | the `matter` of an item | same fault 7 hours later: silent; another alert, another day without a video: rings |
+| Silent messages stand in What happened for 90 days | `_noted`, `notices_screen` | every line is reached, 10 a page, and opens whole |
+| Today's video on Home and Status, with the reason when there is none | `src/today.py` | made, waits, being made, stopped, cancelled, not started, paused, not due yet |
+| What is wrong stands first on Status; never "All in order" while paused or without a video | `control.wrong_lines`, `today.not_in_order` | Status, Home and the pinned card |
+| The bot was off when the video was due: "No video today" rings. Nothing missed: "Back online" only waits | `layout_repost.back` | six cases |
+| An agent marks its session with `/activity agent on`; it ends by itself after 60 minutes | `control.agent_session` | its taps are written as "agent" |
+
+No new setting in `.env`. No new button code: What happened uses its own code with a page or line number, which an earlier
+release answers with the first page.
+
+### Where the approved table did not fit the code
+
+| Row | What the code does | Built |
+|---|---|---|
+| "Waits for Wikipedia: goes on by itself" | It does not: a new version waits for your tap, and the day has no video | Both ring |
+| "Rejected: the card shows it" | Undo stands only on that message | Waits on the pinned card |
+| "Too few facts" rings | Mostly the next topic starts at once | Rings only when none starts |
+| "Facts not found at night", "updates not installed": only in What happened | They rang until now | Wait on the pinned card |
+| "The topic you named has too few pictures" | It is found out minutes later, by another process | Step 3: on the page where you asked, and on the pinned card |
+| (missing) | The credits page that is not up, since rc91 | Added; unchanged |
+
+### No fault is heard of later
+
+`fault_paths.py` tells every fault with the release's own senders: at once, 7 hours later, and the next day. In a process
+of its own for each release. "Card": it stands on the pinned card.
+
+| Fault | Before (at once / +7 h / next day) | Now | Heard later? |
+|---|---|---|---|
+| a check stops every run (a tool, a key, the voice) | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
+| no topic is ready when the run is due | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
+| every topic waits for a timed-out review | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
+| another run was still going | rings / rings / rings | card / card / card | by the approved rule: pinned card, Home and Status say it; rings no more (section 5, line 19) |
+| Wikipedia asked us to wait, no video | rings / rings / rings | rings / card / rings | no: rung once, stands on the card |
+| a new version waits for Wikipedia | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| the bot was off when the video was due | rings / card / card | rings / card / card | no |
+| the bot was off, nothing was missed | rings / card / card | card / card / card | by the approved rule: pinned card; what was missed has its own ring |
+| a run failed | rings / card / card | rings / card / card | no |
+| a run failed after its video was made | rings / card / card | rings / card / card | no |
+| a new version did not start | rings / card / card | rings / card / card | no |
+| a run passed its time | rings / card / card | rings / card / card | no |
+| the process of a run crashed | rings / rings / rings | rings / rings / rings | no |
+| a run was cut off by a restart | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| the checks stopped a video | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| a real run has no licensed voice | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| a re-render could not start | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| a batch stopped after two equal failures | rings / rings / rings | card / card / card | by the approved rule: pinned card; each failed episode has rung |
+| an episode of a batch failed before it began | card / card / card | rings / card / card | no |
+| few topics have pictures | rings / card / card | card / card / card | by the approved rule: pinned card, Home and Pictures; a day without a ready topic rings |
+| the next topics need pictures | rings / rings / rings | card / card / card | by the approved rule: pinned card, Pictures and Queue; a day without a ready topic rings |
+| the facts of a topic were not found at night | rings / rings / rings | card / card / card | by the approved rule: pinned card; its run looks again and rings if it stops |
+| a service is shut or at its limit | rings / card / card | rings / card / card | no |
+| the voice licence is not checked | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| the voice is not the approved one | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| the Facebook sign-in ends in 14 days | rings / card / card | rings / card / card | no |
+| a writing model is retired | rings / card / card | rings / card / card | no |
+| a platform name in the settings is wrong | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| a backup is late | rings / card / rings | rings / card / card | no: rung once, stands on the card |
+| the disk is nearly full | rings / card / card | rings / card / card | no |
+| a Meta rule asks you to act | card / card / card | rings / card / card | no |
+| a program part has a security flaw | card / card / card | card / card / card | no |
+| updates were not installed | rings / rings / rings | card / card / card | by the approved rule: pinned card (test bot only: production cannot install them) |
+| the search for fixes stopped | card / card / card | card / card / card | no |
+| a version changed files this computer keeps | rings / rings / rings | record / record / record | by the approved rule: What happened; it is for the repairer |
+| a tap that does something was lost | rings / card / card | rings / card / card | no |
+| a tap that only opened a page was lost | rings / card / card | record / nothing / nothing | by the approved rule: What happened; nothing was changed by it |
+| posting met an error | rings / card / card | rings / card / card | no |
+| a post is held | rings / rings / rings | rings / rings / rings | no |
+| a post missed its time | rings / rings / rings | rings / rings / rings | no |
+| a post failed | rings / rings / rings | rings / rings / rings | no |
+| a carousel is held | rings / rings / rings | rings / rings / rings | no |
+| a Reel failed on a platform | rings / rings / rings | rings / card / card | no: rung once, stands on the card |
+| nobody knows whether it was posted | rings / rings / rings | rings / rings / rings | no |
+| a YouTube Short failed | rings / rings / rings | rings / rings / rings | no |
+| a voice without a licence was blocked | rings / rings / rings | rings / rings / rings | no |
+| TikTok was not booked | rings / rings / rings | rings / rings / rings | no |
+| the check for repeats was skipped | rings / rings / rings | rings / rings / rings | no |
+| the credits page is not up | rings / rings / rings | rings / rings / rings | no |
+| a review could not be sent | rings / rings / rings | rings / rings / rings | no |
+| approved although it was blocked | rings / rings / rings | rings / rings / rings | no |
+| no more new versions | rings / rings / rings | rings / rings / rings | no |
+
+52 fault paths; heard later without an approval: 0.
+
+### How many rings remain
+
+`rings.py` reads a file of counts (kinds only, no texts) and looks each kind up in the table. The counts of the live bot
+are not kept here; the result is in the hand-back. It is a range, because the counts do not say what three kinds were.
+
+### Upgrade and step back
+
+`versions.py`: a database left by rc89 and by rc91 opened by this release, and the reverse. Nothing rings by the change
+alone, no message is lost, every page opens, and no button starts anything. What an earlier release left ringing takes
+its new place at the first start.
+
+### The pages, before and after (made-up records)
+
+`drawn.py`. Before, rc91:
+
+```
+--- The pinned card after the bot was off over the daily run, with a review waiting
+🎬 Nazca Lines · review · run 1 · closes Fri 10:20
+
+🔔 3 need you
+
+Closes at Fri 25 Dec 10:20 ABT (11:20 EST audience).
+10:20
+
+Also waiting
+2. 🖼 Photo sets not ready
+3. 🟢 Back online
+[ 🎬 Reviews ]
+[ 2 | 3 ]
+
+--- What the lock screen shows
+🔔 3 need you · newest: Photo sets not…
+
+--- Home
+🏛️ Relic & Riddle · PRODUCTION · 📡 LIVE posting
+
+Production
+▶️ Schedule active · next run Fri 25 Dec 09:00 ABT
+📋 Queue: 3 topics · 1 with photos ready
+➡️ Next up: 1. The Gol Gumbaz: A Whispering Vault
+🖼 No topic has its photos ready to render
+🗓 Posting: next free Reel slot Fri 25 Dec 18:00 ABT (19:00 EST audience) · nothing waiting to post
+
+This month
+💳 billed AI light $0.00/$0.00, heavy $0.00/$0.00 · AI motion $0.00/$0.00 · AI images $0.00 (same $0.00 media cap)
+
+Last 7 days
+🩺 1 run(s) · 1 reached review · 0 failed · card checks: no runs ended
+💓 Last heartbeat Fri 03:23 ABT
+[ 🎬 Reviews (1) ]
+[ 📋 Queue | 🗓 Posting ]
+[ 🖼 Pictures | 🎵 Music ]
+[ 📊 Status | ❓ Help ]
+[ ⏸ Pause ]
+
+--- Status
+📊 Status
+
+▶️ Schedule active
+
+Production
+• Next run: Fri 25 Dec 09:00 ABT
+• Next topic: 1. The Gol Gumbaz: A Whispering Vault
+• Waiting for your review: 1
+   ◦ "Nazca Lines" (X) · 23 Dec 10:20 ABT
+
+Recent runs
+🎬 Waiting for you · "Nazca Lines" (X) · 23 Dec 10:20 ABT
+
+Topics · 3 queued · 0 published · 3 total
+
+…
+[ 📈 Audience | 🔗 Accounts ]
+[ 🗒️ Notices | 🛡 Activity ]
+[ 🧭 Improvements | 📰 Digest ]
+[ 🧰 Jobs ]
+[ 🏠 Dashboard ]
+
+--- What happened (Notices before)
+🗒️ Notices
+
+The last 90 days, newest first: what the pinned panel showed, dismissed items included.
+
+🎙 Fallback voice unavailable
+Thu 24 Dec 10:20 ABT · in the panel
+
+⏸ Scheduled run skipped
+Thu 24 Dec 10:20 ABT · in the panel
+
+🖼 Photo sets not ready
+Thu 24 Dec 10:20 ABT · in the panel
+
+🎬 Review waiting · Nazca Lines
+Thu 24 Dec 10:20 ABT · in the panel
+
+🟢 Back online
+Thu 24 Dec 10:20 ABT · in the panel
+[ ← Status | 🏠 Dashboard ]
+
+--- The pinned card when nothing needs you
+🔔 Nothing needs you
+
+ℹ️ 1 info
+[ ℹ️ Info (1) ]
+```
+
+Now:
+
+```
+--- The pinned card after the bot was off over the daily run, with a review waiting
+🔴 LIVE · 2 need you
+
+🎬 Nazca Lines · review · run 1 · closes Fri 10:20
+
+Decide by Fri 25 Dec 10:20 ABT (11:20 EST audience).
+10:20
+
+Also waiting
+2. ⛔ No video today
+
+ℹ️ 2 info
+[ 🎬 Reviews ]
+[ 2 ]
+[ ℹ️ Info (2) ]
+
+--- What the lock screen shows
+🔴 LIVE · 🔔 2 need you · newest: Review ready
+
+--- Home
+🔴 LIVE BOT · posts for real
+
+🏛️ Relic & Riddle
+
+⛔ No video today. The bot was off from 08:50 ABT to 10:20 ABT.
+
+Production
+▶️ Schedule active · next run Fri 25 Dec 09:00 ABT
+📋 Queue: 3 topics · 1 with photos ready
+➡️ Next up: 1. The Gol Gumbaz: A Whispering Vault
+🖼 No topic has its photos ready to render
+🗓 Posting: next free Reel slot Fri 25 Dec 18:00 ABT (19:00 EST audience) · nothing waiting to post
+
+This month
+💳 billed AI light $0.00/$0.00, heavy $0.00/$0.00 · AI motion $0.00/$0.00 · AI images $0.00 (same $0.00 media cap)
+
+Last 7 days
+🩺 1 run(s) · 1 reached review · 0 failed · card checks: no runs ended
+💓 Last heartbeat Fri 03:22 ABT
+[ 🎬 Reviews (1) ]
+[ 📋 Queue | 🗓 Posting ]
+[ 🖼 Pictures | 🎵 Music ]
+[ 📊 Status ]
+[ ⏸ Pause | ❓ Help ]
+
+--- Status
+🔴 LIVE BOT · posts for real
+
+📊 Status
+
+1 thing needs a look
+⛔ No video today. The bot was off from 08:50 ABT to 10:20 ABT.
+
+▶️ Schedule active
+
+Production
+• Next run: Fri 25 Dec 09:00 ABT
+• Next topic: 1. The Gol Gumbaz: A Whispering Vault
+• Waiting for your review: 1
+   ◦ "Nazca Lines" (X) · 23 Dec 10:20 ABT
+
+Recent runs
+🎬 Waiting for you · "Nazca Lines" (X) · 23 Dec 10:20 ABT
+…
+[ 📈 Audience | 🔗 Accounts ]
+[ 🗒️ What happened | 🛡 Activity ]
+[ 🧭 Improvements | 📰 Digest ]
+[ 🧰 Jobs ]
+[ 🏠 Dashboard ]
+
+--- What happened (Notices before)
+🔴 LIVE BOT · posts for real
+
+🗒️ What happened
+
+Kept for 90 days, newest first
+
+Thu 24 Dec
+1. 10:20 ABT 🎙 Fallback voice unavailable
+2. 10:20 ABT ⏸ Scheduled run skipped
+3. 10:20 ABT 🖼 Topics need pictures
+4. 10:20 ABT 🎬 Review ready · Nazca Lines
+5. 10:20 ABT 🟢 Back online
+6. 10:20 ABT ⛔ No video today
+[ 1 | 2 | 3 | 4 | 5 ]
+[ 6 ]
+[ ← Status | 🏠 Dashboard ]
+
+--- The pinned card when nothing needs you
+🔴 LIVE · nothing needs you
+
+⛔ No video today. The bot was off from 08:50 ABT to 10:20 ABT.
+
+Can wait
+✅ Posted: Gol Gumbaz
+[ ℹ️ Info (1) ]
+```

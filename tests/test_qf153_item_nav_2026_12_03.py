@@ -139,7 +139,7 @@ def test_a_neighbour_that_is_gone_says_so_and_shows_the_default_view(db, monkeyp
     tap(bot, step["callback_data"])
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]
     assert answers[-1] == "That item has gone."
-    assert n.is_home(n.view(db)) and "ℹ️ 1 info" in fake.messages[101]["text"]
+    assert n.is_home(n.view(db)) and "Can wait" in fake.messages[101]["text"]
 
 
 def test_dismissing_an_info_item_opens_the_next_one(db, monkeypatch):

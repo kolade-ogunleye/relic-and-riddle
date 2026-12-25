@@ -4,7 +4,7 @@ src/notice_conditions.py
 The notifications panel's condition items (UI-01, design §6.1.2): derived from the state on every sync, not
 written by a sender. They are the same questions the dashboard's "Needs you" block asked (pending and timed-out
 reviews, ready proposals, account and provider problems, photo sets not ready, a re-renderable late failure, a
-post candidate, an empty queue, the weekly digest). A condition item appears while its condition holds and
+post candidate, an empty queue). A condition item appears while its condition holds and
 resolves itself when it clears, so the panel and the state never disagree; it carries no Dismiss.
 
 Every text here is built from the database's own records (run labels, the run's recorded error, account and
@@ -65,7 +65,7 @@ def current(db) -> list[dict[str, Any]]:
                        (_late, ("late:*",)), (_queued, ("queued:*",)),
                        (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
                        (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
-                       (_candidate, ("candidate:*",)), (_digest, ("digest",))):
+                       (_candidate, ("candidate:*",))):
         try:
             out += read(db)
         except Exception as err:  # noqa: BLE001 - one condition's failed read never clears or hides the others
@@ -91,20 +91,21 @@ def _reviews(db) -> list[dict[str, Any]]:
         names = [e(db.run_label(p["run_id"])) + (f" · {MADE_BEFORE_NOTE}" if p["run_id"] in stale else "")
                  for _, _, p in closing[:3]]
         if len(pending) == 1:   # its title is the item's subject already: said once (D-01)
-            body = f"Closes at {e(closes_text(first_at))}." if first_at != float("inf") else "Waiting for you."
+            body = f"Decide by {e(closes_text(first_at))}." if first_at != float("inf") else "It waits for you."
             if stale:
                 body += f"\n{MADE_BEFORE_NOTE[:1].upper() + MADE_BEFORE_NOTE[1:]}."
         else:
-            body = (f"{names[0]} closes first, at {e(closes_text(first_at))}." if first_at != float("inf")
-                    else f"{names[0]} is waiting.")
+            body = (f"{names[0]}: decide by {e(closes_text(first_at))}." if first_at != float("inf")
+                    else f"{names[0]} waits for you.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
         one = len(pending) == 1   # rc-notehead F1: one review is its run's item ("" clears a stored run)
         out.append({"key": PREFIX + "reviews", "section": notes.NEEDS, "emoji": "🎬",
-                    "title": "Review waiting" if one else "Reviews waiting",
+                    "title": "Review ready" if one else "Reviews for you",
+                    "matter": sorted(str(p["run_id"]) for p in pending),   # rc92: each review rings once
                     "subject": db.run_name(first["run_id"]) if one else str(len(pending)),
                     "run": first["run_id"] if one else "", "body": body, "count": len(pending),
-                    "alert": "Review waiting · " + f"{db.run_name(pending[0]['run_id'])} · run "
+                    "alert": "Review ready · " + f"{db.run_name(pending[0]['run_id'])} · run "
                              + db.run_key(pending[0]["run_id"]),
                     "due": first_at if first_at != float("inf") else None,   # the panel's order: deadline first
                     "actions": [_reviews_action(db)]})
@@ -169,8 +170,9 @@ def _providers(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     lines = provider_status.dashboard_lines()
     if lines:
-        out.append({"key": PREFIX + "providers", "section": notes.NEEDS, "emoji": "⛔", "title": "A provider is unavailable"
-                    if len(lines) == 1 else f"{len(lines)} providers unavailable", "subject": "",
+        out.append({"key": PREFIX + "providers", "section": notes.NEEDS, "emoji": "⛔",
+                    "title": "A service does not work" if len(lines) == 1 else f"{len(lines)} services do not work", "subject": "",
+                    "matter": sorted(ln.partition("</b>")[0] for ln in lines),
                     "body": "\n".join(ln.removeprefix("⛔ ") for ln in lines), "count": len(lines),
                     "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]})
     return out
@@ -201,9 +203,11 @@ def _queue(db) -> list[dict[str, Any]]:
     queued = [t for t in topics if t.get("status") == "queued"]
     unselectable = _selector_refusal(db)   # QF-194: the selector's own answer, never "no queued row" alone
     if unselectable:
+        if notes.has_open(db, "queue-empty") or notes.has_open(db, "run-skipped"):
+            return out   # rc92: "No video today" says it already: one matter, one message
         out.append({"key": PREFIX + "empty-queue", "section": notes.NEEDS, "emoji": "📭",
-                    "title": "No topic is ready to render", "subject": "",
-                    "body": e(unselectable) + " Scheduled runs are skipped until one is.", "count": 1,
+                    "title": "No topic is ready", "subject": "",
+                    "body": e(unselectable) + " There is no video until one is.", "count": 1,
                     # the button the reason names: Reviews for topics held by a timed-out review (review N2)
                     "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
                                 else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
@@ -216,8 +220,8 @@ def _queue(db) -> list[dict[str, Any]]:
             # the ready ones production will not pick now are said (r5): never read as startable
             held = control.held_ready(db, queued, db.topic_holds(), startable=False)
             said = f"; {held} of them {'is' if held == 1 else 'are'} held (Queue says why)." if held else "."
-            body = f"Only {ready_sets} of {len(queued)} queued topics have photos ready{said}"
-            out.append({"key": PREFIX + "photos", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo sets not ready",
+            body = f"{ready_sets} of {len(queued)} topics in the queue have their pictures{said}"
+            out.append({"key": PREFIX + "photos", "section": notes.INFO, "emoji": "🖼", "title": "Topics need pictures",
                         "subject": "", "body": body,
                         "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}]})
     return out
@@ -231,16 +235,18 @@ def _late(db) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     for late in control.rerenderable_runs(db) if not active else []:
+        if late.get("status") == "rejected":
+            continue   # rc92: you did it; History makes it again
         if notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
             continue   # the run's own failure item says it (one failure, one item; dismissed stays dismissed)
         if control.version_wait(db, late["run_id"]):
             continue   # rc89: the item that it waits for Wikimedia has the same button
         if control.regeneration_starting(db, late):
             continue   # rc84 item 6: its new version is still starting, so nothing "did not start" yet
-        what = {"rejected": "Rejected, can be made again", "regenerate": "Regenerate did not start",
+        what = {"regenerate": "The new version did not start",
                 "timed_out": "Stopped at its deadline"}.get(late.get("status"), "")
-        what = what or ("Failed after rendering" if late.get("master_video_path") else "Failed after its fact check")
-        verb = "Make again" if late.get("status") in ("rejected", "regenerate") else "Re-render"
+        what = what or ("Stopped after it was made" if late.get("master_video_path") else "Stopped before it was made")
+        verb = "Make again" if late.get("status") == "regenerate" else "Re-render"
         from .hold_advice import FAILED, for_surface
         # its advice in a failed run's words (UI-01h): this item offers Re-render or Make again, never Edit
         reason = control.short_reason(for_surface(late.get("error") or "", FAILED), limit=1000)
@@ -274,21 +280,11 @@ def _candidate(db) -> list[dict[str, Any]]:
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]
-        out.append({"key": PREFIX + "candidate:" + run_id, "section": notes.NEEDS, "emoji": "🚀", "title": "Post candidate",
+        out.append({"key": PREFIX + "candidate:" + run_id, "section": notes.INFO, "emoji": "🚀",
+                    "title": "A test run can be posted",
                     "subject": db.run_name(run_id), "run": run_id,
-                    "body": "A finished dry run that can be posted for real (you are asked to confirm first).", "count": 1,
+                    "body": "It is finished. Post for real asks you first.", "count": 1,
                     "actions": [{"text": "Post for real", "callback_data": f"postreal:{db.run_key(run_id)}"}]})
-    return out
-
-
-def _digest(db) -> list[dict[str, Any]]:
-    from . import control
-    out: list[dict[str, Any]] = []
-    digest = control.weekly_digest(db)
-    if digest:
-        out.append({"key": PREFIX + "digest", "section": notes.INFO, "emoji": "📰", "title": "Weekly digest ready",
-                    "subject": "", "body": html.escape(digest.get("label") or ""), "count": 1,
-                    "actions": [{"text": "Open digest", "callback_data": "cdigest:"}]})
     return out
 
 
@@ -411,9 +407,9 @@ def proposals_item(ready: list[dict[str, Any]]) -> dict[str, Any]:
     n = len(ready)
     names = ", ".join(html.escape(str(p.get("title") or p.get("id"))) for p in ready[:3])
     more = f" and {n - 3} more" if n > 3 else ""
-    return {"key": PREFIX + "proposals", "section": notes.NEEDS, "emoji": "🧭",
-            "title": f"{n} improvement proposal{'s' if n != 1 else ''}", "subject": "",
-            "body": f"Waiting for your decision: {names}{more}.\nAccept or decline each one in 🧭 Improvements.",
+    return {"key": PREFIX + "proposals", "section": notes.INFO, "emoji": "🧭",
+            "title": f"{n} suggested fix{'es' if n != 1 else ''}", "subject": "",
+            "body": f"{names}{more}.\nSay yes or no to each in 🧭 Improvements.",
             "count": n, "actions": [{"text": "🧭 Improvements", "callback_data": "cimprove:"}]}
 
 
@@ -451,16 +447,21 @@ def sync(db, now: float | None = None) -> dict[str, int]:
             # without ringing and without moving the item up the list
             notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
                        actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=False,
-                       alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True, due_at=c.get("due"))
+                       alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True, due_at=c.get("due"),
+                       matter="\n".join(c["matter"]) if c.get("matter") else None)
             counts["updated"] += 1
             continue
         if last and same and (last["state"] == notes.OPEN or last["state"] == notes.DISMISSED):
             continue
         rose = bool(last and last["state"] == notes.OPEN and int(c.get("count") or 1) > int(last.get("cond_count") or 0))
+        if last and last["state"] == notes.OPEN and c.get("matter") and last.get("matter"):
+            # rc92: something new among them rings, also when another one left at the same moment
+            rose = rose or bool(set(c["matter"]) - set(str(last["matter"]).split("\n")))
         ring = None if not last or last["state"] != notes.OPEN else rose
         notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
                    actions=c["actions"], run=c.get("run") or "", replace=True, now=now, ring=ring,
-                   alert=c.get("alert"), cond_count=int(c.get("count") or 1), due_at=c.get("due"))
+                   alert=c.get("alert"), cond_count=int(c.get("count") or 1), due_at=c.get("due"),
+                   matter="\n".join(c["matter"]) if c.get("matter") else None)
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():
         if row["state"] == notes.OPEN and key not in keys and not (kept_prefixes and key.startswith(kept_prefixes)):
@@ -489,18 +490,15 @@ def sync(db, now: float | None = None) -> dict[str, int]:
 
 # P-03: event items whose cause can be read from the state, closed as resolved once it is gone (the senders close
 # the others at their own resolving event, through notifications.resolve)
-_EVENT_PATTERNS = ("not-ready:%", "gate:%", "autoapprove-illustration:%", "autoapprove-flash:%", "unlicensed:%",
-                   "missed:%", notes.VERSION_WAIT + "%")
-_DECIDED_OUT = (None, "", "pending", "timeout")   # an approval still waiting: a timed-out review waits too (QF-70)
-_IN_REVIEW = ("producing", "pending_approval", "timeout")   # a run on its way to, or in, its review
-_EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
+_EVENT_PATTERNS = ("not-ready:%", "gate:%", "unlicensed:%", "missed:%", notes.VERSION_WAIT + "%")
+_EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped", "no-video")
 
 
 def resolve_events(db) -> int:
     """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
     nightly "Photo sets not ready" once every set it named is, "No topic is ready" and "Today's run was skipped" once
     the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
-    an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
+    an unlicensed-voice
     block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,
     cancelled, expired or rejected). Returns how many closed."""
     from .control import STOPPED, ready_pools
@@ -533,6 +531,11 @@ def resolve_events(db) -> int:
                 done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
             except (TypeError, ValueError):
                 done = False
+        elif key == "no-video":   # rc92: a run began since, or its day is over
+            from . import today
+            item = notes.open_item(db, key)
+            written = float((item or {}).get("updated_at") or 0)
+            done = today.began_since(db, written) or time.time() - written > notes.INFO_SECONDS
         elif key in ("queue-empty", "run-skipped"):
             try:   # the selector's own answer (QF-194); a refusal (QueueEmpty) or a failed read keeps the item
                 ranked = db.ranked_topics()
@@ -548,10 +551,6 @@ def resolve_events(db) -> int:
         elif kind == "gate":
             run = db.get_run(ref)
             done = bool(run) and run.get("status") not in STOPPED
-        elif kind.startswith("autoapprove-"):
-            decision = (db.get_approval(ref) or {}).get("decision")
-            run = db.get_run(ref)
-            done = decision not in _DECIDED_OUT or bool(run and run.get("status") not in _IN_REVIEW)
         elif kind == "missed":
             if ref.isdigit():
                 continue   # a booking's missed slot (missed:<post id>): closed by the poster once it settles
@@ -591,14 +590,13 @@ def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def announce_digest(db, bot) -> None:
-    """This week's digest is ready. The clean chat: the info item "📰 Weekly digest ready" (a condition), which
-    arrives silently (design §10.1: no buzz); the earlier chat buzzed a nudge that left after a minute (operator,
-    2026-10-25)."""
+    """This week's digest is ready: a line in What happened (rc92; Status has 📰 Digest). The earlier chat buzzed a
+    nudge that left after a minute (operator, 2026-10-25)."""
     from . import config
     if not getattr(config, "TELEGRAM_CLEAN_CHAT", False):
         bot.nudge("🔔 Dashboard updated: this week's digest is ready.")
         return
-    sync(db)
-    kick = getattr(getattr(bot, "layout", None), "kick", None)
-    if callable(kick):
-        kick()
+    from .control import weekly_digest
+    notes.say(bot.notify, "📰 <b>The weekly report is ready</b>\n\n"
+              + html.escape((weekly_digest(db) or {}).get("label") or "") + "\nStatus opens it.", group="info",
+              key="digest-ready")

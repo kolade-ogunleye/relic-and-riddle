@@ -911,7 +911,7 @@ def _dev_shape(db, now):
                                   subject="Nazca Lines", actions=resend, now=now - 86400 + k)["id"]
     n.post(db, n.NEEDS, "photos", "Photo sets not ready", "Only 2 of 21 queued topics have photos ready.",
            emoji="🖼", now=now - 3600)
-    n.post(db, n.NEEDS, "release", "A release changed files this host keeps", "Check them.", emoji="🗄",
+    n.post(db, n.NEEDS, "files", "A release changed files this host keeps", "Check them.", emoji="🗄",
            now=now - 3000)
     for k in range(2):
         ids[f"der{k}"] = n.post(db, n.NEEDS, f"der:{k}", "Review timed out", timed_out, emoji="⏰",

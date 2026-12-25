@@ -1013,10 +1013,14 @@ def _drop_superseded_music(text: str, required: list[dict[str, Any]]) -> str:
     return (text or "") if len(kept) == len(lines) else "\n".join(kept)
 
 
-def rewrite_share_alike(text: str) -> str:
+def rewrite_share_alike(text: str, used: bool = True) -> str:
     """`text` with the earlier share-alike sentence replaced by today's, in its place (rc92): whenever the credits of a
-    copy that is not approved yet are written. A copy that has both keeps today's."""
+    copy that is not approved yet are written. A copy that has both keeps today's. Without a share-alike picture in the
+    video (`used` False) neither sentence stays: nothing asks us to offer our edit."""
     lines = (text or "").splitlines()
+    if not used:
+        kept = [line for line in lines if line.strip() not in SHARE_ALIKE_NOTICES]
+        return (text or "") if len(kept) == len(lines) else re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip("\n")
     if not any(line.strip() == EARLIER_SHARE_ALIKE_NOTICE for line in lines):
         return text or ""
     has = any(line.strip() == SHARE_ALIKE_NOTICE for line in lines)
@@ -1075,10 +1079,11 @@ def add_provenance_attributions(payload, ledger, lookup=None):
     # Credit lines already in the copy (a regeneration's held lines, a run written before QF-42) are rewritten
     # first, so the line added below is not a second copy of an old one.
     rewrite_payload_credits(payload)
+    required = required_credits(data, Path(ledger).parent)
+    used = any(item["kind"] == "share_alike" for item in required)
     for field in CREDITED_TEXT_FIELDS:
         if isinstance(payload.get(field), str):
-            payload[field] = rewrite_share_alike(payload[field])
-    required = required_credits(data, Path(ledger).parent)
+            payload[field] = rewrite_share_alike(payload[field], used)
     if not required:
         return payload
 

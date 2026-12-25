@@ -793,6 +793,13 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
         return {"error": str(record["error"])}
     if not isinstance(record.get("copy"), dict) or record.get("posting") not in POSTINGS:
         return {"error": "The saved posting copy is incomplete."}
+    from .credits import EARLIER_SHARE_ALIKE_NOTICE
+    from .release import approved_before_posting
+    if not approved_before_posting(run) and any(EARLIER_SHARE_ALIKE_NOTICE in str(v) for v in record["copy"].values()):
+        # rc92: its report was saved as passed and its text is unchanged, so nothing else would hold it
+        return {"error": "Its captions offer the whole video under CC BY-SA 4.0, the sound too, which we may not "
+                         "offer: the card was made before this release, which offers the pictures only. Resend this "
+                         "review: its card then shows the text this release posts.", MADE_BEFORE_RELEASE: True}
     payload = run.get("script_payload") or {}
     try:
         mode = db.get_setting("run_mode:" + run["run_id"]) if run.get("run_id") else None

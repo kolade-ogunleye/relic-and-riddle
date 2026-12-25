@@ -8821,9 +8821,33 @@ def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
 POLL_BACKOFF_SECONDS, POLL_BACKOFF_MAX = 10, 120
 
 
+def booked_share_alike(db: Any) -> list[str]:
+    """Each run with a post still to go out whose approved copy has today's share-alike sentence: what a release before
+    rc92 would refuse (docs/deployment.md, "Recovery and rollback"). Read only."""
+    from src import publishable
+    from src.credits import SHARE_ALIKE_NOTICE
+    kinds: dict[str, list[str]] = {}
+    for post in db.list_scheduled_posts(("pending", "waiting", "blocked")):
+        kinds.setdefault(post["run_id"], []).append(f"{post['kind']} {post.get('due_at') or 'waiting for its slot'}")
+    out = []
+    for run_id, posts in kinds.items():
+        copy = publishable.shown_record(db, run_id).get("copy") or {}
+        payload = (db.get_run(run_id) or {}).get("script_payload") or {}
+        texts = [*copy.values(), payload.get("caption"), payload.get("description")]
+        if any(SHARE_ALIKE_NOTICE in str(text) for text in texts):
+            out.append(f"{db.run_label(run_id)} ({run_id}): {'; '.join(posts)}")
+    return out
+
+
 def credits_pages_command(db: Any, action: str, run_ids: list[str], out: Path | None, push: bool) -> int:
     """`credits-pages`: writes files only, into --out, unless --push says to publish them (rc91)."""
     from src import credits_page
+    if action == "share-alike":
+        booked = booked_share_alike(db)
+        print(f"{len(booked)} booked run(s) carry the share-alike sentence rc91 and rc89 do not know.")
+        for line in booked:
+            print(line)
+        return 0
     why = credits_page.setup_problem()
     if action == "status":
         print(f"Short captions are {'off: ' + why if why else 'on, at ' + credits_page.address_of('')}")
@@ -10705,8 +10729,9 @@ def main(argv=None) -> int:
     facts_p.add_argument("--next", type=int, default=3, help="Build for the next N queued topics without a fresh sheet")
     facts_p.add_argument("--force", action="store_true", help="Rebuild even if a fresh sheet exists")
     credits_p = sub.add_parser("credits-pages", help="The public credits pages of past episodes")
-    credits_p.add_argument("action", choices=("backfill", "status"),
-                           help="backfill: pages for past episodes; status: whether short captions are on, or why not")
+    credits_p.add_argument("action", choices=("backfill", "status", "share-alike"),
+                           help="backfill: pages for past episodes; status: whether short captions are on, or why not; "
+                                "share-alike: the booked posts a rollback to rc91 or rc89 would refuse")
     credits_p.add_argument("run_ids", nargs="*", help="only these runs (default: every run that has posted)")
     credits_p.add_argument("--out", type=Path, help="the folder to write the site into (required without --push)")
     credits_p.add_argument("--push", action="store_true", help="publish to the configured git remote")

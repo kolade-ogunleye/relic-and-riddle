@@ -636,6 +636,15 @@ def test_a_topic_whose_research_failed_is_tried_before_any_picture_search(world,
     assert made == [C] and searched == []
 
 
+def test_no_search_is_dated_the_year_one(world, monkeypatch):
+    """Review L6: a set reviewed before search dates were kept was written 0001-01-01, which breaks date arithmetic."""
+    _edit(world, "t0", images=[], review_note="Vision review 2026-10-22: kept 0 of 1")
+    _night(world, monkeypatch)
+    ti.look_for_pictures(_topics(1))
+    assert load_credits(world.assets / "t0")[ti.SEARCH_COMPLETE] == "2026-01-01T00:00:00+00:00"
+    assert ti.last_complete_search({ti.SEARCH_COMPLETE: "0001-01-01T00:00:00+00:00"}) == ti.LONG_AGO
+
+
 # ------------------------------------------------------------------------------------------------ declared sources
 
 LONG = "The Pavlopetri harbour was finished in 1450 by twelve masons working through a single winter."

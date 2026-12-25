@@ -69,17 +69,21 @@ def _when(value: object) -> datetime | None:
 SEARCH_COMPLETE = "pool_search_complete_at"   # in a set's credits.json: when a search last ran to its end ("": never)
 
 
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)   # before this project's first search: "searched, no one knows when"
+
+
 def last_complete_search(credits: dict[str, Any]) -> datetime | None:
     """When the set's pictures were last looked for to the end, or None. A search cut short (a Wikimedia hold, no
     network, a timeout) is not one. A record from before the mark was kept counts its recorded search date, or its
     review (a set reviewed was fetched), so the first day does not search every topic again."""
     if SEARCH_COMPLETE in credits:
-        return _when(credits[SEARCH_COMPLETE])
+        at = _when(credits[SEARCH_COMPLETE])
+        return max(at, LONG_AGO) if at else None   # (rc92's first build could write the year 1)
     if credits.get("fetch_held"):
         return None   # held before its search began
     if (at := _when(credits.get("pool_fetched_at"))) is not None:
         return at
-    return datetime.min.replace(tzinfo=UTC) if credits.get("review_note") or credits.get("reviewed") is True else None
+    return LONG_AGO if credits.get("review_note") or credits.get("reviewed") is True else None
 
 
 def _record(topic_id: str, assets_dir: Path | None) -> dict[str, Any]:
@@ -244,7 +248,7 @@ def why_none(states_: dict[str, Intake]) -> str:
 # ------------------------------------------------------------------ the nightly pass
 
 def _never(at: datetime | None) -> datetime:
-    return at or datetime.min.replace(tzinfo=UTC)
+    return at or LONG_AGO
 
 
 def due_for_search(topics: Sequence[dict[str, Any]], assets_dir: Path | None = None, now: datetime | None = None

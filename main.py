@@ -620,7 +620,10 @@ class PipelineCoordinator:
                 raise QueueEmpty("The only topic left waits for its new version: ask for it again from Notifications.")
             from src import topic_intake
             ranked, intake = topic_intake.choose(ranked)
-            waits: set = set()
+            from src.fact_sheet import unanswered
+            not_known = unanswered()   # rc92: Wikipedia's search did not answer for these in this very run: last
+            waits: set = {t["id"] for t in ranked if t["id"] in not_known and needs_research(t, deep=deep_only)}
+            ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
             if hold:   # those that can be made without research first, each order kept
                 waits = {t["id"] for t in ranked if needs_research(t, deep=deep_only)}
                 ranked = [t for t in ranked if t["id"] not in waits] + [t for t in ranked if t["id"] in waits]
@@ -658,7 +661,7 @@ class PipelineCoordinator:
                                  + (f" Photo searches wait for Wikimedia until {until_words(hold)}." if hold else "")
                                  + (" Commons' picture search was too busy just now." if search_rests() else ""))
             if topic["id"] in waits:   # every topic with photos ready needs research
-                return self._waits_for_research(hold)
+                return self._waits_for_research(hold or not_known[topic["id"]])
         tid = topic["id"]
         # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
         notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped",
@@ -854,11 +857,13 @@ class PipelineCoordinator:
         (`resumed`), or a documentary. A version's and a Re-render's item is the run's own, with the button that asks
         for the same again: the reason and note given stay recorded for that run (improve.operator_feedback)."""
         when = until_words(until)
+        from src.fact_sheet import unanswered
+        slow = ("whose search does not answer just now" if unanswered() and not research_hold() else
+                "which asked us to slow down (HTTP 429)")
         if topic is None:
             head = "This run waits for Wikimedia"
             what = (f"It waits until <b>{when}</b>. Every queued topic with its photos ready still "
-                    "needs its facts researched on Wikipedia, which "
-                    "asked us to slow down (HTTP 429). Nothing was made or spent, and every topic keeps its place.")
+                    f"needs its facts researched on Wikipedia, {slow}. Nothing was made or spent, and every topic keeps its place.")
             then = ("It is not tried again by itself today: the next daily run after that time makes it, or start one "
                     "from Queue then.")
         else:
@@ -867,7 +872,7 @@ class PipelineCoordinator:
                 + " waits for Wikimedia"
             name = html.escape(short_title(topic.get("title") or topic["id"]))
             what = (f"It waits until <b>{when}</b>. <b>{name}</b> needs its facts researched "
-                    "on Wikipedia, which asked us to slow down (HTTP 429). Nothing was set aside.")
+                    f"on Wikipedia, {slow}. Nothing was set aside.")
             then = ("It is not tried again by itself: tap 🔁 then." + ("" if resumed else " The reason and note you gave are "
                     "kept, and this try does not count as a new version.") if again else
                     "It is not tried again by itself: ask for it again then.")
@@ -10496,8 +10501,9 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
     those that need research are left for another night, with one log line and no item (the photo searches' own item
     says the hold); a hold met on the way does the same."""
     from src import fact_sheet
-    from src.commons import RateLimited
     from src import topic_intake
+    from src.commons import RateLimited
+    from src.free_evidence import SearchUnanswered
     said = False
     for t in prebuild_candidates(db, 3, waiting=topic_intake.SHEETS_PER_NIGHT):
         if (held := fact_sheet.research_hold()) and fact_sheet.needs_research(t):
@@ -10514,6 +10520,9 @@ def prebuild_sheets(db: PipelineDatabase, bot) -> None:
                 fact_sheet.build(t)   # missing, stale, or about something else (L2)
             notifications.resolve(db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
         except Exception as e:
+            if isinstance(e, SearchUnanswered):   # rc92: not known, so nothing is recorded and nothing is said
+                log.info("Fact sheet pre-build left for another night: %s: %s", t["id"], e)
+                continue
             if isinstance(e, RateLimited) and fact_sheet.research_hold():
                 log.info("Fact sheet pre-build stopped at %s: %s", t["id"], e)
                 said = True
@@ -10929,7 +10938,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "facts":
-        from src import fact_sheet
+        from src import fact_sheet, free_evidence
         db = PipelineDatabase()
         topics = [db.get_topic_by_id(args.topic_id)] if args.topic_id else prebuild_candidates(db, args.next)
         for t in topics:
@@ -10943,6 +10952,9 @@ def main(argv=None) -> int:
                 return 1
             try:
                 sheet = fact_sheet.build(t)
+            except free_evidence.SearchUnanswered as e:   # rc92: not known; nothing is recorded
+                print(f"{t['id']}: {e}")
+                continue
             except fact_sheet.OffSubjectSheetError as e:
                 fact_sheet.note_rebuild_refused(t["id"], str(e))
                 print(f"{t['id']}: {e}")

@@ -101,9 +101,9 @@ _search_rests_until: dict[str, float] = {}   # host -> time.monotonic(), for thi
 SEARCH_RESTS_LINE = "Commons search too busy, seconds to rest: "   # the fetch script's word to the process it serves
 
 
-def search_rest_seconds() -> int:
-    """How much longer this process leaves Commons' search alone (0: it may be asked)."""
-    return max(0, math.ceil(_search_rests_until.get("commons.wikimedia.org", 0) - time.monotonic()))
+def search_rest_seconds(host: str = "commons.wikimedia.org") -> int:
+    """How much longer this process leaves the search of `host` (Commons) alone (0: it may be asked)."""
+    return max(0, math.ceil(_search_rests_until.get(host, 0) - time.monotonic()))
 
 
 def _searches(params: dict | None) -> bool:

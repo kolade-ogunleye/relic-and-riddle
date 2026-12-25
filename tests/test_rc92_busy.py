@@ -59,6 +59,8 @@ def net(monkeypatch):
     monkeypatch.setattr(commons.time, "sleep", lambda s: None)
     monkeypatch.setattr(commons, "_search_rests_until", {})
     monkeypatch.setattr(commons, "_ANCHORS", {})
+    monkeypatch.setattr(free_evidence, "_waited_at", None)
+    monkeypatch.setattr(fact_sheet, "_unanswered", {})
     return state
 
 
@@ -83,7 +85,8 @@ def _reconfirm(tmp_path):
 
 CALLERS = {
     "research: the article search": (lambda t: free_evidence.find_article("Pavlopetri"), None),
-    "research: every quote": (lambda t: free_evidence.quotes_for(TOPIC, ["pavlopetri"]), ([], [])),
+    "research: every quote": (lambda t: free_evidence.quotes_for({**TOPIC, "sources": [
+        {"url": "https://en.wikipedia.org/wiki/Pavlopetri"}]}, ["pavlopetri"])[0], []),
     "the category search": (lambda t: commons.find_categories("Pavlopetri"), []),
     "the anchor of a widened search": (lambda t: commons.topic_anchor(TOPIC), None),
     "a line's pictures": (_beat_images, []),
@@ -146,6 +149,123 @@ def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch)
     coordinator._produce_and_publish = produce
     assert coordinator.run_cycle(None, dry_run=True)["status"] == "simulated"
     assert made == [A] and drafted == [True]                    # the subject's own article was read
+
+
+# ------------------------------------------------------------------------------------ the subject's own article
+class Clock:
+    """commons' and free_evidence's time: a sleep moves it."""
+
+    def __init__(self):
+        self.now, self.slept = 1000.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+    def time(self):
+        return self.now
+
+
+@pytest.fixture
+def research(world, net, monkeypatch):
+    """Real research (fact_sheet.build) whose search for the subject's article is too busy until `answers` rests have
+    passed; other evidence gives a model two facts, which alone is "too few"."""
+    from src import free_llm
+    clock, state = Clock(), SimpleNamespace(answers=99, sheets=0)
+    monkeypatch.setattr(commons, "time", clock)
+    monkeypatch.setattr(free_evidence, "time", clock)
+    monkeypatch.setattr(free_llm, "enabled", lambda: True)
+    monkeypatch.setattr("src.script_engine._ready", lambda: True)
+    monkeypatch.setattr(free_evidence, "fetch_openalex_scholarly_evidence", lambda *a, **k: ([
+        {"url": "https://doi.org/10.1/x", "title": "T", "quote": "Topic 1 is old and it is near the sea.", "tier": 1,
+         "fetch": "openalex"}], [{"title": "T", "url": "https://doi.org/10.1/x"}]))
+
+    def get(url, params=None, **k):
+        net.asked.append((url, dict(params or {})))
+        long = [s for s in clock.slept if s > 500]
+        if commons._searches(params) and len(long) < state.answers:
+            return Answer(BUSY)
+        return Answer({"query": {"search": [{"title": f"Topic {i}"} for i in (1, 2, 3)], "pages": {"1": {
+            "title": "Topic 1", "extract": "Topic 1 was built in 1450 by twelve masons in one winter. " * 3}}}})
+    monkeypatch.setattr(commons.requests, "get", get)
+
+    def draft(*a, **k):
+        state.sheets += 1
+        raise fact_sheet.FactStarvedTopicError("only 2 verified facts")
+    monkeypatch.setattr(free_llm, "call", draft)
+    state.waits = lambda: [s for s in clock.slept if s > 500]
+    return state
+
+
+def test_the_night_never_marks_a_topic_for_a_search_that_did_not_answer(world, research, monkeypatch):
+    """The delta review: the little other evidence gave the 7-day "too few facts" mark: a busy answer kept as "nothing
+    found"."""
+    for tid in (A, B):
+        world.pictures(tid)
+    monkeypatch.setattr("src.visual_engine.VisualEngine.get_scene_sequence", lambda self, t: ["x"])
+    rang = []
+    main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: rang.append(a)))
+    assert research.sheets == 0 and rang == [] and len(research.waits()) == 1       # one wait a night, not one a topic
+    for tid in (A, B):
+        assert not fact_sheet.rebuild_refused_recently(tid) and not world.state(tid).failed
+    research.answers = 1                                                              # the search answers now: judged
+    main.prebuild_sheets(world.db, SimpleNamespace(notify=lambda *a, **k: rang.append(a)))
+    assert research.sheets and fact_sheet.rebuild_refused_recently(A)
+
+
+def _researching(world, monkeypatch):
+    from src.script_engine import ScriptEngine
+    tried, made = [], []
+
+    def produce(topic, run_id, *a, **k):
+        tried.append(topic["id"])
+        engine = ScriptEngine.__new__(ScriptEngine)
+        engine._sheets, engine._starved, engine._report = {}, {}, lambda *a: None
+        engine._sheet(topic)
+        if topic["id"] in engine._starved:
+            raise engine._starved[topic["id"]]
+        made.append(topic["id"])
+        return {"status": "simulated", "run_id": run_id, "topic_id": topic["id"]}
+    coordinator = _run(world, monkeypatch, [])
+    coordinator._produce_and_publish = produce
+    return coordinator, tried, made
+
+
+def test_a_run_never_sets_a_topic_aside_for_a_search_that_did_not_answer(world, research, monkeypatch):
+    from src import notifications
+    for tid in (A, B):
+        world.pictures(tid)
+    coordinator, tried, made = _researching(world, monkeypatch)
+    result = coordinator.run_cycle(None, dry_run=True)
+    assert result["status"] == main.WAITED and sorted(tried) == [A, B] and made == []   # each once, never in a circle
+    assert len(research.waits()) == 1
+    assert {world.db.get_topic_by_id(t)["status"] for t in (A, B)} == {"queued"}
+    [item] = [i for i in notifications.open_items(world.db) if i["dedupe_key"] == main.RESEARCH_WAIT]
+    assert "whose search does not answer just now" in item["body"] and "HTTP 429" not in item["body"]
+
+
+def test_a_run_goes_on_with_a_topic_that_needs_no_search(world, research, monkeypatch):
+    for tid in (A, B):
+        world.pictures(tid)
+    world.db.bump_topic(A)
+    monkeypatch.setattr(fact_sheet, "_rechecked_cards", lambda *a: None)
+    world.facts(B)
+    coordinator, tried, made = _researching(world, monkeypatch)
+    coordinator.run_cycle(None, dry_run=True)
+    assert tried == [A, B] and made == [B] and world.db.get_topic_by_id(A)["status"] == "queued"
+
+
+def test_a_search_that_answers_after_its_rest_is_used(world, research, monkeypatch):
+    research.answers = 1
+    assert free_evidence.subject_article("Topic 1") == "Topic 1" and len(research.waits()) == 1
+    commons._search_rests_until.clear()
+    research.answers = 99
+    with pytest.raises(free_evidence.SearchUnanswered):
+        free_evidence.subject_article("Topic 2")
+    assert len(research.waits()) == 1                                                 # it has waited already
 
 
 # ------------------------------------------------------------------------------------------------ a day waits for it

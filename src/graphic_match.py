@@ -148,6 +148,12 @@ def early(path: Path, beat: Mapping[str, Any]) -> float:
     return plan.early if plan is not None and plan.holds else 0.0
 
 
+def cued(path: Path, beat: Mapping[str, Any]) -> bool:
+    """Whether the graphic's own words are cued by the beat's (beat_cues.Plan), and it holds there."""
+    plan = _plan(path, beat)
+    return plan is not None and plan.holds
+
+
 def carries(path: Path, beat: Mapping[str, Any]) -> bool:
     """Whether the beat says what the graphic shows, in time for it to be read (beat_cues.plan). A beat with no word
     times (the documentary's cuts) and a graphic that declares no spec are not judged here: True."""

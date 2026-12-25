@@ -2,12 +2,15 @@
 import json
 
 import pytest
+from omission_ledger import omission_ledger
 from PIL import Image, ImageDraw
 
 from src import beat_cues as bc
 from src import calm_place, figure_gate, figures, graphic_match, graphics, scene_planner, span_card
 from src import graphic_timing as gt
 from src.typography import get_font, plan_text
+
+pytestmark = pytest.mark.usefixtures(omission_ledger.__name__)      # the ledger round each test, as make_all opens it
 
 
 def said(text, start=0.0, step=0.4):

@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
+from omission_ledger import omission_ledger
 from PIL import Image
 
 from src import beat_cues, figure_gate, geo, graphic_match, graphics, map_card, multi_format, number_card, scene_planner
+
+pytestmark = pytest.mark.usefixtures(omission_ledger.__name__)      # the ledger round each test, as make_all opens it
 
 TURKEY = {"label": "Derinkuyu", "country": "Turkey", "lat": 38.37, "lon": 34.73, "approximate": False}
 
@@ -151,22 +154,13 @@ def test_no_other_beat_takes_the_map_by_a_word_it_shares(monkeypatch):
 
 
 # --------------------------------------------------------------------- 6. a figure that misses narrowly is still shown
-def test_a_card_is_read_as_it_is_drawn_and_its_line_shortened_before_it_is_dropped():
+def test_a_card_is_read_as_it_is_drawn_and_never_cut_to_fit_its_beat():
     words = said("By one estimate the city extends to a depth of about 280 feet, far below", step=0.35)
     beat = beat_cues.Beat.cut(words, 0.0, 6.2)
     plan = beat_cues.plan("numbers", [{"value": "About 280 ft (85 m)", "label": "Estimated depth"}], beat)
-    assert plan.holds and not plan.brief                       # the bracket and "Estimated" are not on the card
+    assert plan.holds                                          # the bracket and "Estimated" are not on the card
     long = [{"value": "About 280 ft", "label": "Depth of the lowest hall at the foot of the great northern shaft"}]
-    plan = beat_cues.plan("numbers", long, beat)
-    assert plan.holds and plan.brief
-
-
-@pytest.mark.parametrize(("label", "line"), [
-    ("Openwork stupas on the three round terraces", "Openwork stupas"), ("Survival rate, by one estimate", None),
-    ("Amber in the room (by one estimate)", "Amber, by one estimate"), ("Weight", None)])
-def test_a_shorter_line_keeps_its_subject_and_its_estimate(label, line):
-    st = number_card.shortened(number_card.statement_of("Over 13,000 lb", label))
-    assert (st and st.line) == line
+    assert "read by" in beat_cues.plan("numbers", long, beat).why       # QF-23: the photograph, not half a fact
 
 
 def test_the_review_card_names_a_lead_figure_no_graphic_shows(tmp_path, monkeypatch):

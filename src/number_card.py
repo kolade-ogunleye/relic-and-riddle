@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,8 +46,8 @@ UNIT_SHARE, UNIT_MIN = 0.40, 58     # of the digits' height; px
 LINE_PX = (56, 54, 44)     # px: the phrase, at the most and at the least; the last only for one of three lines
 WORD_GAP = 0.07            # of the figure's size, between two pieces of a row
 HEDGE_AIR, ROW_AIR, LINE_AIR = 28, 26, 40      # px clear under the hedge, between two rows, over the phrase
-COMMA = 0.17               # of the digits' height: how far a comma hangs into the row under it
-BLOCK = (320, 980)         # px of 1920: the block keeps between these, well clear of the captions
+COMMA, COMMA_AIR = 0.17, 12 # of the digits' height: how far a comma hangs into the row under it; px clear under it
+BLOCK = (332, 980)         # px of 1920: the block keeps between these: inside the safe box, well clear of the captions
 BLOCK_STEP = 44            # px between two heights tried
 PLACE = 4.8                # the contrast the words are planned for (the gate's 4.5 is read on the encoded frame)
 HALO_MOST = 0.16           # the letters' own shadow (the system's cap): the ground is darkened before a glow is drawn
@@ -135,21 +135,6 @@ def statement_of(value: str, label: str) -> Statement:
     return Statement(hedge, lo.upper(), to, hi.upper(), unit.upper(), line[:1].upper() + line[1:])
 
 
-_TAIL = re.compile(r",|\s(?:containing|with|within|in|on|at|from|during|for|across|among|inside|near|before|after)\s",
-                   re.IGNORECASE)
-
-
-def shortened(st: Statement) -> Statement | None:
-    """The statement with its line cut at its first later phrase ("Openwork stupas on the terraces" -> "Openwork
-    stupas"), what makes it an estimate kept; None where there is nothing to cut."""
-    said = re.search(r", (?:estimated|by one estimate)$", st.line)
-    body = st.line[:said.start()] if said else st.line
-    m = _TAIL.search(body)
-    if m is None or not m.start():
-        return None
-    return replace(st, line=body[:m.start()] + (said.group() if said else ""))
-
-
 DIMENSIONS = {"depth", "height", "length", "width", "weight", "diameter", "area", "age", "size", "volume", "distance"}
 
 
@@ -227,11 +212,11 @@ def set_statement(st: Statement, room: float, most: float = CAP_PX[0]) -> tuple[
             figure, unit, word, small = _faces(cap, cap * UNIT_SHARE)
             fonts = {"figure": figure, "unit": unit, "word": word, "small": small}
             rows, y, wide = [], 0.0, 0.0
-            hangs = cap * COMMA
+            hangs = cap * COMMA + COMMA_AIR
             for row in ([[("word", st.hedge)]] if st.hedge else []) + way:
                 x, pieces = 0.0, []
                 y += cap_height(fonts[row[0][0]]) + (0 if not rows else HEDGE_AIR if rows[-1][0].kind == "word" else
-                                                     ROW_AIR + hangs * any("," in p.text for p in rows[-1]))
+                                                     max(ROW_AIR, hangs * any("," in p.text for p in rows[-1])))
                 for j, (kind, text) in enumerate(row):
                     x0, _t, x1, _b = probe.textbbox((0, 0), text, font=fonts[kind], anchor="ls")
                     if j:
@@ -242,24 +227,24 @@ def set_statement(st: Statement, room: float, most: float = CAP_PX[0]) -> tuple[
                 wide = max(wide, x)
                 rows.append(pieces)
             if wide <= room:
-                return rows, y + hangs * any("," in p.text for p in rows[-1]), float(cap)
+                below = max(0.0, hangs - LINE_AIR / 2) if any("," in p.text for p in rows[-1]) else 0.0
+                return rows, y + below, float(cap)
     raise TextFitError(st.text, [st.text], figure, room, 3)
 
 
-def set_line(st: Statement, room: float) -> tuple[Statement, list[str], Any]:
-    """(the statement, its phrase's rows, their face): on two lines at the most, else shortened, else on three."""
+def set_line(st: Statement, room: float) -> tuple[list[str], Any]:
+    """(the phrase's rows, their face): whole, on two lines at the most, else on three smaller; else TextFitError
+    (QF-23: the card is refused, a checked fact is never drawn cut)."""
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    short = shortened(st)
-    tries = [(st, LINE_PX[1], 2), *([(short, LINE_PX[1], 2)] if short else []), (st, LINE_PX[2], 3)]
-    for k, (said, least, rows) in enumerate(tries):
-        try:
-            lines, font, _ = fit_text(probe, said.line or " ", cast(str, brand.TEXT_FONT), LINE_PX[0], int(room),
-                                      rows, least, weight=700, quiet=True, role="label")
-            return said, lines, font
-        except TextFitError:
-            if k == len(tries) - 1:
-                raise
-    raise AssertionError("unreachable")
+
+    def fitted(rows: int, least: int) -> tuple[list[str], Any]:
+        lines, font, _ = fit_text(probe, st.line or " ", cast(str, brand.TEXT_FONT), LINE_PX[0], int(room), rows, least,
+                                  weight=700, quiet=True, role="label")
+        return lines, font
+    try:
+        return fitted(2, LINE_PX[1])
+    except TextFitError:
+        return fitted(3, LINE_PX[2])
 
 
 def soft_shade(size: tuple[int, int], boxes: Sequence[Sequence[float]]) -> Any:
@@ -314,12 +299,11 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
     """The clip for the beat it is on (beat_cues.current), or its designed six seconds: `card` {"value", "label"}, its
     value already in the narration's units."""
     st, plan = statement_of(str(card.get("value") or ""), str(card.get("label") or "")), beat_cues.current()
-    if plan is not None and plan.brief:
-        st = shortened(st) or st
     x0, _top, x1, _bottom = g.get_text_box(width, height)
     top, bottom = (v * height / 1920 for v in BLOCK)
+    rise = RISE if g.STAT_ARRIVAL == "settle" else 0.0        # the number cards' one arrival setting
     room = x1 - x0
-    st, lines, f_line = set_line(st, room)
+    lines, f_line = set_line(st, room)
     rows, tall, cap = set_statement(st, room)
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     step = f_line.size * 1.22
@@ -366,7 +350,7 @@ def render(card: Mapping[str, Any], out: Path, photo: Path | None, width: int, h
             return im
         if depth > 0:
             im = darkened(np.asarray(im, np.float32), shade, depth * come["figure"])
-        return g.draw_set(im, [(pl, come[k], Move(dy=RISE * (1 - come[k]))) for k, pl in moving if come[k] > 0])
+        return g.draw_set(im, [(pl, come[k], Move(dy=rise * (1 - come[k]))) for k, pl in moving if come[k] > 0])
 
     def frames():
         for i in g.frame_numbers(n):

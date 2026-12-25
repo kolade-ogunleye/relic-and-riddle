@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src import brand, graphics
+from src import brand, graphics, number_card
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
 
 W, H = 1920, 1080
@@ -245,7 +245,9 @@ def test_vertical_count_up_figure_is_measured_as_one_element_on_gold_rock(tmp_pa
                                      tmp_path / "n.mp4", _photo(tmp_path / "rock.jpg"))
     rec = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     figures = [e for e in rec["elements"] if e["name"] == "figure"]
-    assert len(figures) == 1 and figures[0]["text"] == graphics.figure_parts(graphics.figure_text(value).upper())["num"]
+    # rc92: the Reel's element is the whole statement as said, its unit with it ("94 to 104 MILLION YEARS AGO")
+    st = number_card.statement_of(graphics.figure_text(value), "x")
+    assert len(figures) == 1 and figures[0]["text"] == st.text
     for e in rec["elements"]:
         assert e["drawn"] >= brand.TEXT_CONTRAST, e
         assert e["graded"] is None or e["graded"] >= brand.TEXT_CONTRAST, e

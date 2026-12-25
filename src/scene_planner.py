@@ -3088,8 +3088,7 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
             continue
-        cued = (beats[k].get("words") and graphic_match.kind_of(clip) != "route"
-                and graphic_match.carries(clip, beats[k]))      # its beat carries it as it is
+        cued = graphic_match.kind_of(clip) != "route" and graphic_match.cued(clip, beats[k])   # carried as it is
         short = graphic_match.early(clip, beats[k]) if cued else graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue

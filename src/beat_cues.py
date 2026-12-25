@@ -383,8 +383,7 @@ class Plan:
     items: tuple[int, ...] | None = None
     starts: tuple[float, ...] = ()
     why: str = ""
-    brief: bool = False    # its words cut short to be read in the beat: a span without its dates' labels, a number's
-    #                        line without its last phrase
+    brief: bool = False    # a span whose dates' labels the beat has no time to read: the dates and the interval alone
     place: Mapping[str, str] | None = None     # a map's: what of its place the beat names (place_said)
     early: float = 0.0     # s: how much earlier its beat must begin for its figure to be in on its word
     shift: float = 0.0     # s: how far a scale's or a section's design clock is moved, so its figure meets its word
@@ -424,16 +423,15 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
                       if (at := said_at(str(c.get("value") or ""), beat, str(c.get("label") or ""))) is not None)
         if not cued:
             return Plan(beat, why="its figure is not said in the beat")
-        # one figure a beat: the first said that the beat carries, read as it is drawn, its line whole before cut short
-        from .number_card import shortened, statement_of
+        # one figure a beat: the first said that the beat carries, read as it is drawn, whole (QF-23)
+        from .number_card import statement_of
         cards = {k: statement_of(str(spec[k].get("value") or ""), str(spec[k].get("label") or "")) for _at, k in cued}
         plans = [replace(_judged(beat, (k,), (max(0.0, at - NUMBER_IN_S),),
                                  _reading([(f"{st.text} {st.line}", max(0.0, at - NUMBER_IN_S))])),
-                         brief=brief, early=max(0.0, NUMBER_IN_S - at)) if at <= beat.seconds - NUMBER_HOLD_S else
+                         early=max(0.0, NUMBER_IN_S - at)) if at <= beat.seconds - NUMBER_HOLD_S else
                  Plan(beat, why=f"its figure is said {at:.2f} s into a {beat.seconds:.2f} s beat: too late to stand "
                                 f"{NUMBER_HOLD_S:g} s")
-                 for brief in (False, True) for at, k in cued
-                 if (st := shortened(cards[k]) if brief else cards[k]) is not None]
+                 for at, k in cued for st in (cards[k],)]
         return next((p for p in plans if p.holds), plans[0])
     if kind == "timeline":
         cued = [(at, k) for k, e in enumerate(spec or ()) if (at := year_said_at(int(e["year"]), beat)) is not None]

@@ -78,6 +78,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
 | `src/own_time.py` | A post at the operator's own day and time (rc93): Instantly, the plan's next free times, or typed words; what it does to the other posts; its Undo. `approve_effect` says the same of an approval. |
+| `src/operator_copy.py` | What the operator corrected with Edit text, carried into a new version that keeps the script (rc93). |
 | `src/cadence.py` | One or two Reels a day (rc92): two start by themselves while enough topics are ready, and the weeks of each are compared. |
 | `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
 | `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |

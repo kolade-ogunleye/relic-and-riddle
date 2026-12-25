@@ -1246,6 +1246,26 @@ class PipelineCoordinator:
         graphic_repair.restore_exclusions(saved, previous)
         return saved
 
+    def _with_operator_copy(self, topic: dict[str, Any], run_id: str, script: dict[str, Any]) -> dict[str, Any]:
+        """A kept script with the text the operator corrected on the review it comes from (src/operator_copy.py), the
+        changed sentences fact-checked again. Refused beside this script, a correction is left out and the card says so.
+        While no checker answers, the script goes on with it, unchecked: its final fact check then stops the run, which
+        can be resumed (_script_for_voice)."""
+        from src import operator_copy
+        from src.llm import ProviderUnavailable
+        corrected = operator_copy.put_in(self.db, run_id, script)
+        if corrected is script:
+            return script
+        try:
+            self._verify_final_copy(corrected, topic, approved=script)
+        except ProviderUnavailable as e:
+            log.warning("The operator's corrected text of %s is not checked yet: %s", run_id, e)
+        except ValueError as e:
+            log.warning("The operator's corrected text is not kept in %s: %s", run_id, e)
+            operator_copy.lose(self.db, run_id, script, operator_copy.REFUSED)
+            return script
+        return corrected
+
     @staticmethod
     def _passes_today(saved: Dict[str, Any], origin: str) -> bool:
         """A kept script must pass today's checks, not only those it passed when written (2026-10-25: a kept
@@ -2288,6 +2308,8 @@ class PipelineCoordinator:
         checkpoint()   # Cancel job, asked before anything is put in place, changes nothing
         if not self.db.commit_review_copy(run_id, appr.get("revision", 0), payload):
             return EDIT_OVERTAKEN   # decided or edited during the check
+        from src import operator_copy
+        operator_copy.edited(self.db, run_id, changes)   # a new version that keeps the script keeps them too
         from src.atomic_files import write_json
         write_json(run_dir / "script_metadata.json", payload)
         from src.release import ReleaseReportLocked, locked_report, write_release_report
@@ -4142,6 +4164,8 @@ class PipelineCoordinator:
             too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
                             and self._spoken_length_now(saved))
             kept_words = False  # a script carried over word for word: its voiceover carries over too
+            from src import operator_copy
+            operator_copy.carry(self.db, self._feedback().get("from_run") or getattr(self, "reuse_from", None), run_id)
             if too_long_now:
                 # A re-render of a run whose take ran over: the saved script is shortened for the voice's measured
                 # pace (ElevenLabs is never stretched), then fact-checked again as any revision is.
@@ -4151,8 +4175,11 @@ class PipelineCoordinator:
                 saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
                 checkpoints.complete("script", script_inputs, [saved_script])
             elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
-                payload = saved
+                payload = self._with_operator_copy(topic, run_id, saved)
                 log.info("Resuming with verified script inputs and intact metadata.")
+                if payload is not saved:
+                    saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                    checkpoints.complete("script", script_inputs, [saved_script])
             else:
                 fb = self._feedback()
                 if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
@@ -4169,7 +4196,7 @@ class PipelineCoordinator:
                     if kept is not None:
                         # The review was about pictures, sound or the cover: the script it passed stays word for
                         # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
-                        payload, kept_words = kept, True
+                        payload, kept_words = self._with_operator_copy(topic, run_id, kept), True
                         log.info("Script kept from %s: %s.", fb.get("from_run") or self.reuse_from,
                                  f"the review was about {fb.get('reason')}, not the words" if fb.get("from_run") else "reused as asked")
                     elif library is not None:
@@ -4303,6 +4330,8 @@ class PipelineCoordinator:
                                                            f"voiceover {'reused' if reusable else 'made'}, {vo_dur:.1f} s long")
                 except Exception:
                     pass
+            if lost := operator_copy.lose(self.db, run_id, payload):   # the words are final now: said on the card
+                payload["operator_copy_note"] = lost
             # Checked before any rendering: the master is exactly as long as the voiceover.
             from src.script_engine import duration_problem
             too_long_or_short = duration_problem(vo_dur)

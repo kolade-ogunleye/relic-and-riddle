@@ -28,6 +28,8 @@ from .config import BASE_DIR, OUTPUT_DIR, FONTS_DIR, is_configured
 _TELEGRAM_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{20,}")
 # Google API keys (Gemini) can appear in library-built URLs even though our own calls send a header.
 _GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z_-]{20,}")
+# GitHub's tokens by their published prefixes, so one is masked even where no setting names it (a mistyped setting)
+_GITHUB_TOKEN_RE = re.compile(r"(?:github_pat_|gh[pousr]_)[0-9A-Za-z_]{16,}")
 # Google OAuth credentials by their known prefixes (QF-34): an access token ("ya29."), a refresh token ("1//") and
 # a client secret ("GOCSPX-"), so a YouTube credential is masked even where no setting names it (the live access
 # token src/youtube_analytics.py exchanges the refresh token for, a value pasted into an error).
@@ -60,6 +62,7 @@ class SecretMasker:
         "YOUTUBE_ANALYTICS_CLIENT_ID",  # the three YouTube Analytics credentials (src/youtube_analytics.py)
         "YOUTUBE_ANALYTICS_CLIENT_SECRET",
         "YOUTUBE_ANALYTICS_REFRESH_TOKEN",
+        "CREDITS_PAGE_TOKEN",  # writes the public credits pages (src/github_branch.py): never shown, even in part
         "FACT_RECORD_KEY",  # signs fact-check records (src/record_signing.py): never shown, even in part
     )
 
@@ -85,11 +88,12 @@ class SecretMasker:
         if not text:
             return text
         sanitized = str(text)
-        whole = str(getattr(config, "FACT_RECORD_KEY", "") or "")
+        whole = {str(getattr(config, n, "") or "") for n in ("FACT_RECORD_KEY", "CREDITS_PAGE_TOKEN")}
         for token in self.sensitive_tokens:
-            replacement = token[:3] + "..." + token[-3:] if len(token) > 12 and token != whole else "***"
+            replacement = token[:3] + "..." + token[-3:] if len(token) > 12 and token not in whole else "***"
             sanitized = sanitized.replace(token, replacement)
         sanitized = _GOOGLE_KEY_RE.sub("AIza***", sanitized)
+        sanitized = _GITHUB_TOKEN_RE.sub("***", sanitized)
         for pattern, shown in _GOOGLE_OAUTH_RES:
             sanitized = pattern.sub(shown, sanitized)
         return _TELEGRAM_TOKEN_RE.sub("bot***", sanitized)

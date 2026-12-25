@@ -145,7 +145,7 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
             path.unlink(missing_ok=True)
         raise
     write_json(clip.with_suffix(".json"), {
-        **record, "shows": REAL if shows(record) == REAL else RECONSTRUCTION,
+        "clip_id": record["id"], **{k: v for k, v in record.items() if k != "id"}, "shows": REAL if shows(record) == REAL else RECONSTRUCTION,
         "match": "strong" if record.get("match") == "strong" else "context",
         "line_names": [str(n) for n in record.get("line_names") or []],
         "segment": {"start_s": round(start, 3), "seconds": round(seconds, 3)},

@@ -179,6 +179,19 @@ again, 45 minutes after the Reel: cancel them on Posting (**Cancel Stories booki
 episode rc91 made has no Story pictures and posts without them; its **Re-render** stops at the Story step on rc89, so
 use **Regenerate** there.
 
+**Before a rollback from rc92 to rc91 or earlier (film clips).** Those releases call every film clip real film and draw no
+word on it, so a clip that is not recorded as real is kept from them:
+
+- A clip approved or uploaded on rc92 is left out there; its log says "its rights record is for different bytes". That is
+  meant: do not repair the checksum. A clip recorded as real film is used.
+- A hand-cut clip still waiting on a film sheet can only be dropped there. Leave it: it is offered again after the upgrade.
+- A film the search found on rc92 and that nobody decided looks as it always did there. Decide it before the rollback, or
+  leave its sheet alone.
+- A finished Reel keeps its word: it is part of the video. Do not **Re-render** or **Regenerate** such an episode there: the
+  new version is made without the clip.
+- Clips approved before rc92 are used there as before, without a word. If one of them is a reconstruction, move its files
+  out of `assets/<topic>/footage` first.
+
 [Backup and restore](backup.md) documents encrypted snapshots, independent key
 custody and isolated drills. The managed service uses the custom OneDrive API
 folder, protected spool and separate encrypted cache. Desktop sync fallback is

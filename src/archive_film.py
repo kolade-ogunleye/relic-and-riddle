@@ -261,9 +261,12 @@ def _pending(folder: Path) -> list[tuple[Path, dict]]:
     out = []
     for p in sorted(folder.glob("*.mp4")) if folder.is_dir() else []:
         try:
-            out.append((p, json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))))
+            record = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if isinstance(record, dict) and "clip_id" in record:   # a hand-cut clip (footage.GUARD says why)
+            record = {"id": record["clip_id"], **{k: v for k, v in record.items() if k != "clip_id"}}
+        out.append((p, record))
     return out
 
 
@@ -448,7 +451,7 @@ def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use:
 
 def _decide(folder: Path, decided: dict, items, use: bool | str, stamp: str, by: str = "") -> list[str]:
     """Persist the exact attestation and destination before moving any assets."""
-    from .footage import shows
+    from .footage import guarded, shows
     occupied = {p.stem.casefold() for p in folder.iterdir()} | RESERVED_STEMS
     done = []
     for path, record in items:
@@ -475,7 +478,7 @@ def _decide(folder: Path, decided: dict, items, use: bool | str, stamp: str, by:
             record["shows_decided"] = {"shows": shows(record), "by": by or "operator",
                                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             record["check_note"] = "Found in an open archive; its licence checked; approved by the operator"
-            record["sha256"] = sha256_file(path)   # the approval vouches for these bytes only (footage ingest)
+            record["sha256"] = guarded(record, sha256_file(path))   # the approval vouches for these bytes only (footage ingest)
             from .image_rights import basis
             record["worldwide_basis"] = basis(
                 "archive-film-operator-approved",

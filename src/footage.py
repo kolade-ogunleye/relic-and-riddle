@@ -147,6 +147,21 @@ def shows(record: Any) -> str:
     return REAL if isinstance(record, dict) and record.get("shows") == REAL else RECONSTRUCTION
 
 
+# rc92 review M4: until rc91 every film clip was called "real archive film" and shown without a word. A checksum with this
+# mark reads there as other bytes, so an earlier release leaves the clip out (and a hand-cut clip still waiting has a
+# "clip_id" where it looks for an "id", so its sheet can only drop it: src/clips.py, archive_film._pending).
+GUARD = "rc92:"
+
+
+def guarded(record: Any, digest: str) -> str:
+    """The checksum a clip's record keeps: its bytes' own, behind GUARD unless the clip is recorded as real."""
+    return digest if shows(record) == REAL else GUARD + digest
+
+
+def recorded_digest(record: dict[str, Any]) -> str:
+    return str(record.get("sha256") or "").removeprefix(GUARD)
+
+
 def windowed(info: dict[str, Any]) -> bool:
     """Whether a clip is drawn whole on the ground: a hand-picked one (its record states its "segment") whenever its
     window is not the frame's own shape; any other when it is wider than 4:5, which a fill would crop most of away."""
@@ -265,7 +280,7 @@ def save_upload(folder: Path, staged: Path, record: dict[str, Any]) -> tuple[str
     from .publication_lock import publication_lock
     movie, rights = folder / UPLOAD_MOVIE, folder / UPLOAD_RIGHTS
     digest = sha256_file(staged)
-    record = {**record, "sha256": digest}
+    record = {**record, "sha256": guarded(record, digest)}
     with publication_lock(rights, "curated-footage", wait=10):
         try:
             current = json.loads(rights.read_text(encoding="utf-8"))
@@ -456,7 +471,7 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         # A record that names its clip's bytes vouches only for them (an uploaded clip's, an approved archive
         # film's): other bytes at that path carry no rights and are not used (TG-G3 review).
         from .credits import sha256_file
-        if cand.get("sha256") and sha256_file(p) != cand["sha256"]:
+        if cand.get("sha256") and sha256_file(p) != recorded_digest(cand):
             log.warning("Curated footage %s skipped: its rights record is for different bytes.", p.name)
             continue
         # QF-57: a public-domain film with no worldwide basis may not be released, so it is not used either (no
@@ -562,7 +577,7 @@ def approved_seconds(topic_id: str) -> list[float]:
             record = {}
         record = record if isinstance(record, dict) else {}
         try:
-            if ((record.get("sha256") and sha256_file(p) != record["sha256"]) or rights_held(record)
+            if ((record.get("sha256") and sha256_file(p) != recorded_digest(record)) or rights_held(record)
                     or clip_licence_problem({**record, "artist": record.get("artist") or record.get("uploader")
                                              or record.get("channel")})):
                 continue

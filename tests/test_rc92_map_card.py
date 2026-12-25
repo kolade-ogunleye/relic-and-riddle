@@ -224,6 +224,35 @@ def test_a_country_alone_has_no_pin(monkeypatch, tmp_path):
     assert layout["on"] == "plate" and not layout["pin"] and not drawn and layout["label"] == "Iceland"
 
 
+@pytest.mark.parametrize(("name", "country", "lat", "lon"), [
+    ("Easter Island", "Chile", -27.12, -109.35), ("Sicily", "Italy", 37.08, 15.28),
+    ("Sardinia", "Italy", 40.0, 9.1), ("Corsica", "France", 42.2, 9.1), ("Tasmania", "Australia", -42.0, 146.6),
+    ("Scotland", "United Kingdom", 56.8, -4.2)])
+def test_a_region_keeps_its_own_place_and_its_pin(name, country, lat, lon, monkeypatch):
+    """Rapa Nui's "EASTER ISLAND, Chile" stood on mainland Chile, "SICILY, Italy" near Rome: their names are among the
+    country's own hints. The pin's point is on the region's own ground, and the name beside it or on its plate."""
+    shown = {}
+    drawn = map_card.chosen
+
+    def keep(*a):
+        shown["best"], ground, shown["lat"], shown["lon"] = drawn(*a)
+        shown["whole"] = a[6]
+        raise StopIteration
+    monkeypatch.setattr(map_card, "Ground", lambda *a: None)
+    monkeypatch.setattr(map_card, "chosen", keep)
+    said = {"name": name, "level": "region"}
+    with geo.detail_view(), pytest.raises(StopIteration):
+        got, home, contested = graphics.resolved_site(place(name, lat, lon, country, region=name))
+        map_card._render(got, home, contested, said, "point", Path("x.mp4"), 1080, 1920)
+    assert not shown["whole"] and abs(shown["lat"] - lat) < 0.3 and abs(shown["lon"] - lon) < 0.4
+    best = shown["best"]
+    assert map_card.apart(best.view.title, best.view.pin, 1.0) <= map_card.BESIDE
+    with geo.detail_view():
+        from shapely import Point
+        near = map_card.home_near(shown["lat"], shown["lon"], home)
+        assert near.distance(Point(0, 0)) < 0.1                         # its own ground is at the pin's point
+
+
 PLACES = json.loads((Path(__file__).parent / "fixtures" / "rc92_map_places.json").read_text("utf-8"))
 
 

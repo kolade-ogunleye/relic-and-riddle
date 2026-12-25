@@ -842,7 +842,9 @@ def _render(place: dict[str, Any], home: Any, contested: bool, said: Mapping[str
     k = min(width, height) / 1080
     lat, lon = float(place["lat"]), float(place["lon"])
     # the line speaks of the country, or the topic is one: no site is pointed at
-    whole = said["level"] == "country" or (home is not None and geo._hint_matches(home, said["name"]))
+    # (its own name only: geo's hints hold a country's regions too, and Easter Island is no Chile)
+    whole = said["level"] == "country" or (home is not None and geo.fold(said["name"]).casefold() in {
+        geo.fold(str(home.get(key) or "")).casefold() for key in ("display", "full_name")})
     if whole:
         if home is None:
             log.warning("Map: the beat names a country and the site stands on none; no map.")

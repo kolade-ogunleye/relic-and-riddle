@@ -1544,10 +1544,10 @@ def is_credit_line(line: str) -> bool:
     per-item credit (asset_attribution's pipes, or the compact form), the caption's summary credit line, a footage or
     music credit, or the adapted / share-alike notice."""
     from .beat_images import CREDIT_PREFIXES
-    from .footage import CREDIT_PREFIX as FOOTAGE_PREFIX
+    from .footage import CLIP_PREFIX, CREDIT_PREFIX
     s = line.strip()
     return (s in (SHARE_ALIKE_NOTICE, ADAPTED_NOTICE, CLIPS_ADAPTED_NOTICE) or is_short_credit_line(s)
-            or s.startswith((*CREDIT_PREFIXES, FOOTAGE_PREFIX, "🎵 Music:"))
+            or s.startswith((*CREDIT_PREFIXES, CREDIT_PREFIX, CLIP_PREFIX, "🎵 Music:"))
             or bool(_CREDIT_SHAPE.match(s)) or bool(_COMPACT_SHAPE.match(s)))
 
 

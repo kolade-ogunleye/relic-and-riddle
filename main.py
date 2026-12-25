@@ -5810,7 +5810,7 @@ class PipelineCoordinator:
                     )
             payload["footage_credits"] = used_footage
             # follow-up ruling (freeze c6 opfb): each clip says what its own record makes it (footage.footage_kind)
-            payload["footage_note"] = (f"🎥 {len(used_footage)} footage clip(s): "
+            payload["footage_note"] = (f"🎥 {len(used_footage)} film clip(s): "
                                        + "; ".join(f"{footage.footage_kind(c)}, {c['provider']}: {c['source_url']}"
                                                    for c in used_footage)) if used_footage else ""
             # Freeze c6 opfb (F3): a curated clip offered and not placed says why (this attempt's plan; no model call)

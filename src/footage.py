@@ -59,7 +59,7 @@ ALLOWED_HOSTS = {
 # Still-image providers: a picture whose provider is not recorded (a Commons search result, a credits.json entry)
 # may come from any of their fixed hosts, never from a wildcard one.
 IMAGE_PROVIDERS = ("commons", "openverse", "loc", "artic", "met", "nasa", "smithsonian", "europeana")
-CREDIT_PREFIX = "🎥 Footage:"
+CREDIT_PREFIX, CLIP_PREFIX = "🎥 Footage:", "🎥 Film clip:"   # real film; one that is not recorded as real
 VIDEO_SUFFIXES = (".mp4", ".mov", ".mkv", ".webm")   # the files a footage folder offers as clips
 
 
@@ -705,7 +705,14 @@ def unused_note(records: List[Dict[str, Any]]) -> str:
 
 
 def credit_line(used: List[Dict[str, Any]]) -> str:
-    """One caption line naming each used clip's creator and source, as the licences/API terms ask."""
+    """A caption line naming each used clip's creator and source, as the licences/API terms ask: one for real film, one
+    for the clips not recorded as real, which are never called footage."""
+    real = [c for c in used if shows(c) == REAL]
+    lines = [_credit_line(real, CREDIT_PREFIX), _credit_line([c for c in used if c not in real], CLIP_PREFIX)]
+    return "\n".join(line for line in lines if line)
+
+
+def _credit_line(used: List[Dict[str, Any]], prefix: str) -> str:
     from .credits import author_name
     parts, seen = [], set()
     for c in used:
@@ -728,12 +735,12 @@ def credit_line(used: List[Dict[str, Any]]) -> str:
         if text not in seen:
             seen.add(text)
             parts.append(text)
-    return f"{CREDIT_PREFIX} " + "; ".join(parts) if parts else ""
+    return f"{prefix} " + "; ".join(parts) if parts else ""
 
 
 def with_credits(caption: str, used: List[Dict[str, Any]]) -> str:
     """Replaces any earlier footage line (idempotent on resume) with one for the clips used."""
-    kept = [ln for ln in caption.split("\n") if not ln.startswith(CREDIT_PREFIX)]
+    kept = [ln for ln in caption.split("\n") if not ln.startswith((CREDIT_PREFIX, CLIP_PREFIX))]
     body = "\n".join(kept).rstrip()
     line = credit_line(used)
     return f"{body}\n{line}" if line else body

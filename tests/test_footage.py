@@ -57,9 +57,9 @@ def test_probe_refuses_playlists(tmp_path):
 
 
 def test_credit_line_per_licence_and_idempotent():
-    used = [{"provider": "commons", "artist": "Ann", "license": "CC BY 4.0"},
-            {"provider": "archive.org", "artist": "Bo", "license": "Public Domain Mark 1.0"},
-            {"provider": "nasa", "artist": "NASA", "license": "Public domain"}]
+    used = [{"provider": "commons", "artist": "Ann", "license": "CC BY 4.0", "shows": "real"},
+            {"provider": "archive.org", "artist": "Bo", "license": "Public Domain Mark 1.0", "shows": "real"},
+            {"provider": "nasa", "artist": "NASA", "license": "Public domain", "shows": "real"}]
     line = footage.credit_line(used)
     assert line == "🎥 Footage: Ann (CC BY 4.0) via Wikimedia Commons; Bo (Public Domain Mark 1.0) via the Internet Archive; NASA"
     once = footage.with_credits("Story.\n📷 Images: X", used)

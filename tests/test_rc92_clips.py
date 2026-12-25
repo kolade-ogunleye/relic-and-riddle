@@ -518,3 +518,13 @@ def test_the_video_check_is_told_how_clips_are_drawn_now():
     said = " ".join(video_qa.SYSTEM.split())
     assert "blurred, darkened copy" not in said and "a window on a plain dark ground" in said
     assert "RECONSTRUCTION in its corner" in said
+
+
+def test_a_reconstruction_is_a_film_clip_in_the_caption_never_footage():
+    """Review L4. Before: "🎥 Footage: ..." for every clip."""
+    used = [{**BY, "shows": "real", "artist": "Ann Example"}, {**BY, "artist": "Bo Example"}]
+    text = footage.with_credits("Story.", used)
+    assert text.splitlines()[1:] == ["🎥 Footage: Ann Example (CC BY 4.0) via Wikimedia Commons",
+                                     "🎥 Film clip: Bo Example (CC BY 4.0) via Wikimedia Commons"]
+    assert footage.with_credits(text, used) == text and footage.with_credits(text, []) == "Story."
+    assert all(credits.is_credit_line(line) for line in text.splitlines()[1:])

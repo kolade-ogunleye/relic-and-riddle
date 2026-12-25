@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src import post_schedule as ps
+from tests.stand_ins import fixed_beats
 
 ET = ZoneInfo("America/New_York")
 TUE = datetime(2026, 11, 10, tzinfo=ET)
@@ -56,7 +57,7 @@ def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, 
     monkeypatch.setattr(main, "llm_available", lambda: True)
     monkeypatch.setattr(main.beat_images, "plan_queries", lambda beats, topic: None)
     monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="": ([beat_img], [3.0], "n"))
-    monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": 0, "end": 3, "text": "A door."}])
+    fixed_beats(monkeypatch, [{"start": 0, "end": 3, "text": "A door."}])
     monkeypatch.setattr(main, "render_parallax", lambda *a: None)
     from src.models import QAReport
     monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))

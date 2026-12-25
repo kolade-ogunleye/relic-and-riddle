@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import commons, config, free_llm, graphic_match, prompt_fence
+from .beat_cues import AFTER_WORDS, sentence_before
 from .config import FOOTAGE_MAX_SHARE
 from .llm import LLMError, claude_available, image_block, structured_call, task as llm_task
 from .models import ScenePlan
@@ -115,7 +116,8 @@ def segment_beats(words: List[Dict[str, Any]], total: float) -> List[Dict[str, A
     for b in beats:   # the beat's words and their times, and the two after it: what a graphic is cued by (beat_cues)
         first, end = b["word_span"]
         b["words"] = [(w["word"], w["start"]) for w in words[first:end]]
-        b["after"] = [w["word"] for w in words[end:end + 2]]
+        b["after"] = [w["word"] for w in words[end:end + AFTER_WORDS]]
+        b["before"] = list(sentence_before([str(w["word"]) for w in words], first))
     return beats
 
 

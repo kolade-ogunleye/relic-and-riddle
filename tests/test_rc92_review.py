@@ -85,6 +85,36 @@ def test_an_approved_graphic_stays_where_its_line_says_it_and_the_card_says_what
     assert first == "before" and "approved storyboard" in second and f"beat {at + 1}" in second
 
 
+# ----------------------------------------------------------------------------- 4. a number is a fact only with its noun
+@pytest.mark.parametrize(("value", "label", "text", "at"), [
+    ("About 180 ft", "Depth of the shaft", "The city held 180 rooms for families and their animals below.", None),
+    ("80% copper", "Share", "a force of 80 men poured it", None),
+    ("30 miles", "Longest line", "it is 30 metres wide", None),
+    ("73 days", "Siege", "and 73 men held it", None),
+    ("73 days", "Siege", "and 73 men held it for 73 days before", 6),         # the mention with its own unit
+    ("About 180 ft", "Depth", "it goes down 180 feet to the well", 3),
+    ("80 percent", "Survival rate", "climbing over time to 80% of patients", 4),
+    ("Est. 144 ft (44 m)", "Dome", "under a 144-foot dome", 2),
+    ("7,000", "Estimated human remains", "held approximately 7,000 individuals", 2),
+    ("2,670", "Narrative relief panels", "surveys count 2,670 reliefs and panels", 2),
+    ("36", "Chambers", "after 36 years the roof fell", None),
+    ("Thousands", "Statues remaining", "Thousands of men worked there", None),
+    ("Some two millennia", "Age", "Two thousand years later it stands", 0),
+    ("Nearly 1,090 to 1,168 tonnes", "Weight", "from nearly 1,090 tonnes to 1,168", 2),
+])
+def test_a_figure_is_cued_only_where_its_own_fact_is_said(value, label, text, at):
+    words = said(text)
+    got = beat_cues.said_at(value, beat_cues.Beat.cut(words, 0.0, len(words) * 0.4), label)
+    assert got == (None if at is None else pytest.approx(at * 0.4))
+
+
+def test_the_label_may_be_said_before_the_cut_in_the_same_sentence():
+    words = said("Rockwell hardness of the blades ran high, at a range of 62 to 67 overall. Then 62 to 67 men")
+    cards = [{"value": "62 to 67", "label": "Rockwell hardness"}]
+    assert beat_cues.said_at(cards[0]["value"], beat_cues.Beat.cut(words, 4.0, 2.0), cards[0]["label"]) is not None
+    assert beat_cues.said_at(cards[0]["value"], beat_cues.Beat.cut(words, 6.0, 2.0), cards[0]["label"]) is None
+
+
 # --------------------------------------------------------------------------- 9. a stored poster and the code that drew it
 def test_every_module_that_draws_a_graphic_is_in_its_stamp(monkeypatch):
     here = Path(graphics.__file__).parent

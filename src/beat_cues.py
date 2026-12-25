@@ -49,20 +49,22 @@ _SUFFIX = {"m": 1e6, "bn": 1e9, "k": 1e3}
 @dataclass(frozen=True)
 class Said:
     """One number of a text: its value ("17th": an ordinal, told apart), when it starts to be said and, for a year,
-    its era ("BC", "AD" or "")."""
+    its era ("BC", "AD" or ""), and the few words said straight after it ("144 | feet across at")."""
     value: float
     at: float
     ordinal: bool = False
     era: str = ""
+    then: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Beat:
-    """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, and the few words said
-    after its cut (an era that closes a year: "400 | BCE")."""
+    """A graphic's time on screen: its seconds, its words as (word, start) on its own clock, the few words said after
+    its cut (an era or a unit: "400 | BCE") and the words of its sentence said before it began."""
     seconds: float
     words: tuple[tuple[str, float], ...] = ()
     after: tuple[str, ...] = ()
+    before: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, beat: Mapping[str, Any]) -> Beat | None:
@@ -72,15 +74,28 @@ class Beat:
             return None
         start = float(beat["start"])
         return cls(float(beat["end"]) - start, tuple((str(w), float(t) - start) for w, t in said),
-                   tuple(beat.get("after") or ()))
+                   tuple(beat.get("after") or ()), tuple(beat.get("before") or ()))
 
     @classmethod
     def cut(cls, words: Sequence[Mapping[str, Any]], start: float, seconds: float) -> Beat:
         """The beat of `seconds` from `start` of a narration's words (words.json)."""
         end = start + seconds
         inside = [w for w in words if start - 1e-3 <= float(w["start"]) < end - 1e-3]
-        rest = [str(w["word"]) for w in words if float(w["start"]) >= end - 1e-3][:2]
-        return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside), tuple(rest))
+        spoken = [str(w["word"]) for w in words]
+        first = sum(float(w["start"]) < start - 1e-3 for w in words)
+        return cls(float(seconds), tuple((str(w["word"]), float(w["start"]) - start) for w in inside),
+                   tuple(spoken[first + len(inside):][:AFTER_WORDS]), sentence_before(spoken, first))
+
+
+AFTER_WORDS = 4
+
+
+def sentence_before(words: Sequence[str], first: int) -> tuple[str, ...]:
+    """The words of word `first`'s sentence said before it."""
+    j = first
+    while j > 0 and words[j - 1].rstrip("\"')\u201d")[-1:] not in (".", "!", "?"):
+        j -= 1
+    return tuple(words[j:first])
 
 
 def _pieces(words: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
@@ -105,6 +120,9 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
     def era(j: int) -> str:
         nxt = " ".join(t for t, _ in toks[j:j + 2])
         return "BC" if _ERA_BC.match(nxt) else "AD" if _ERA_AD.match(nxt) else ""
+
+    def then(j: int) -> tuple[str, ...]:
+        return ("percent",) * ("%" in toks[j - 1][0]) + tuple(t for t, _ in toks[j:j + AFTER_WORDS])
     i = 0
     while i < n:
         word, at = toks[i]
@@ -119,11 +137,11 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
             value *= _SUFFIX.get(suffix, 1.0)
             before = toks[i - 1][0].lower().rstrip(".,") if i else ""
             e = era(j) or ("AD" if before in ("ad", "a.d", "ce") else "")
-            out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e))
+            out.append(Said(value, at, suffix in ("st", "nd", "rd", "th"), e, then(j)))
             i = j
             continue
         if low in _ORDINAL and i + 1 < len(toks) and (low != "second" or _is_century(toks, i)):
-            out.append(Said(float(_ORDINAL[low]), at, True))
+            out.append(Said(float(_ORDINAL[low]), at, True, then=then(i + 1)))
             i += 1
             continue
         if low in _SMALL or low in _SCALES:
@@ -144,7 +162,7 @@ def numbers(words: Sequence[tuple[str, float]], after: Sequence[str] = ()) -> li
                     break
                 last, j = toks[j][1], j + 1
             if not (j == i + 1 and low == "one"):
-                out.append(Said(total + current, at, era=era(j)))
+                out.append(Said(total + current, at, era=era(j), then=then(j)))
             i = max(j, i + 1)
             continue
         i += 1
@@ -160,22 +178,76 @@ def _vague(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z]+", text.lower()) if w in _MULTIPLES}
 
 
-def said_at(text: str, beat: Beat) -> float | None:
+_UNITS = {"ft": "foot", "feet": "foot", "m": "metre", "meter": "metre", "km": "kilometre", "kilometer": "kilometre",
+          "mi": "mile", "lb": "pound", "t": "tonne", "%": "percent", "yr": "year", "yrs": "year", "millennia": "year",
+          "millennium": "year", "hr": "hour", "hrs": "hour", "lbs": "pound", "in": "inch",
+          "inche": "inch", "mph": "hour", "kg": "kilogram", "sq": "square", "centurie": "century"}
+_NO_UNIT = {"about", "est", "estimated", "approx", "approximately", "around", "roughly", "nearly", "almost", "some",
+            "over", "under", "up", "to", "and", "between", "from", "more", "less", "than", "at", "least", "most", "ago",
+            "by", "one", "estimate", "as", "early", "late", "many", "much", "circa", "c", "bc", "bce", "ad", "ce", "of",
+            "the", "a", "an", "in", "perhaps", "probably", "possibly", "single", "per", "cent"}
+_PEOPLE = {"people", "person", "individual", "human", "worker", "labourer", "laborer", "soldier", "prisoner", "victim",
+           "civilian", "inhabitant", "resident", "body", "bodie", "remain", "burial", "skeleton", "dead"}
+
+
+def _nouns(text: str) -> set[str]:
+    """The words of a text that name what it counts or measures: units in one form, a people word as "people"."""
+    from .graphic_match import _stem
+    text = re.sub(r"(?<=\d)%", " percent ", text)
+    out = set()
+    for word in re.findall(r"[a-z%]+", _pieces_text(text)):
+        plain = _UNITS.get(word) or _UNITS.get(_stem(word)) or _stem(word)
+        if word not in _NO_UNIT and word not in _SCALES and word not in _SMALL and word not in _MULTIPLES:
+            out.add("people" if plain in _PEOPLE else plain)
+    return out
+
+
+def _pieces_text(text: str) -> str:
+    from .unesco import _fold
+    return re.sub(r"\d[\d,.]*(?:st|nd|rd|th|bn|k)?\b", " ", str(_fold(text)).lower())
+
+
+def said_at(text: str, beat: Beat, label: str | None = None) -> float | None:
     """When the beat first says the quantity `text` shows (a card's value): every number of it said in the beat, in
-    any form, a bracketed conversion apart; a quantity in words ("Thousands") by the same word. None: not said."""
-    shown = numbers([(w, 0.0) for w in re.sub(r"\([^)]*\)", " ", text).split()])
+    any form, a bracketed conversion apart; a quantity in words ("Thousands") by the same word. None: not said.
+
+    A number alone is no fact ("180 ft" is not "180 rooms"): with the card's `label` the mention taken is the one its
+    own unit follows, or, for a value without a unit, the one nearest a telling word of the label in its sentence."""
+    text = re.sub(r"\([^)]*\)", " ", text)
+    shown = numbers([(w, 0.0) for w in text.split()])
     said = numbers(beat.words, beat.after)
+    unit = _nouns(text) if label is not None else set()
+    about = _nouns(label or "") - {w for w in ("estimated", "total", "number")}
+    near = [(at, w) for word, at in [*((w, -0.4 * k) for k, w in enumerate(reversed(beat.before), 1)), *beat.words,
+                                     *((w, beat.seconds) for w in beat.after)] for w in _nouns(word)]
+    told = [at for at, w in near if w in about]
+
+    def its_own(mentions: Sequence[Said], at: float) -> float | None:
+        """How far the mention stands from what the card counts; None where it counts something else."""
+        if label is None:
+            return 0.0
+        if unit:
+            return 0.0 if any(unit & _nouns(" ".join(m.then)) for m in mentions) else None
+        return min((abs(t - at) for t in told), default=None)
     if not shown:
         vague = _vague(text)
-        return next((at for w, at in beat.words if vague and vague & _vague(w)), None)
-    times = []
-    for want in shown:
-        got = [s.at for s in said if s.ordinal == want.ordinal and not (s.era and want.era and s.era != want.era)
-               and math.isclose(s.value, want.value, rel_tol=1e-9)]
-        if not got:
-            return None
-        times.append(min(got))
-    return min(times)
+        got = [(far, at) for w, at in beat.words if vague and vague & _vague(w)
+               and (far := its_own((), at)) is not None]
+        return min(got)[1] if got else None
+
+    def same(s: Said, want: Said) -> bool:
+        return (s.ordinal == want.ordinal and not (s.era and want.era and s.era != want.era)
+                and math.isclose(s.value, want.value, rel_tol=1e-9))
+    ways = []
+    for k, first in enumerate(said):
+        if not same(first, shown[0]):
+            continue
+        rest = [next((s for s in said[k + 1:] if same(s, want)), None) for want in shown[1:]]
+        mentions = [first, *(s for s in rest if s is not None)]
+        far = its_own(mentions, first.at)
+        if len(mentions) == len(shown) and far is not None:
+            ways.append((far, first.at))
+    return min(ways)[1] if ways else None
 
 
 def year_said_at(year: int, beat: Beat) -> float | None:
@@ -322,7 +394,7 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
     scale or a section is read by (a number card's and a timeline's are their spec's own)."""
     if kind == "numbers":
         cued = sorted((at, k) for k, c in enumerate(spec or ())
-                      if (at := said_at(str(c.get("value") or ""), beat)) is not None)
+                      if (at := said_at(str(c.get("value") or ""), beat, str(c.get("label") or ""))) is not None)
         if not cued:
             return Plan(beat, why="its figure is not said in the beat")
         # one figure a beat: the first said that the beat carries
@@ -352,10 +424,11 @@ def plan(kind: str, spec: Any, beat: Beat, drawn: Mapping[str, Any] | None = Non
     if kind in ("scale", "cross-section"):
         if not drawn:
             return Plan(beat, why="its designed clip has no record of its words")
-        said = numbers(beat.words, beat.after)
+        said, unit = numbers(beat.words, beat.after), _nouns(str((spec or {}).get("unit") or "ft"))
         times = []
         for value in _measures(kind, spec):      # in the unit it leads with: "85 metres" is no cue for a drawn 280 FEET
-            got = [s.at for s in said if not s.ordinal and s.value in (value, float(round(value)))]
+            got = [s.at for s in said if not s.ordinal and s.value in (value, float(round(value)))
+                   and unit & _nouns(" ".join(s.then))]
             if not got:
                 return Plan(beat, why="a figure it draws is not said in the beat")
             times.append(min(got))

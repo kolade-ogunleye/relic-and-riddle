@@ -62,6 +62,7 @@ FRESH_SECONDS, FAILED_SECONDS = 120, 30     # how long one reading of a live pag
 MAX_BYTES = 4 * 1024 * 1024
 READ_SECONDS = 20                           # the whole reading of a page, however slowly it comes
 GIT_SECONDS = 90
+SSH = "ssh"                                 # git runs it by its shell: a name, or a quoted path
 _CACHE: dict[str, tuple[float, Any]] = {}
 
 
@@ -542,7 +543,7 @@ def _git(site: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     key, hosts = config.CREDITS_PAGE_DEPLOY_KEY, config.CREDITS_PAGE_KNOWN_HOSTS
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
+    ssh = [SSH, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
     if key:
         ssh += ["-o", "IdentitiesOnly=yes", "-i", f'"{Path(key).as_posix()}"']

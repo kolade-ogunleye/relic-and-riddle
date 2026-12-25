@@ -894,21 +894,22 @@ def test_a_carousel_names_the_museum_too(stone, web, page_on, monkeypatch):
 
 
 def test_a_stalled_ssh_is_stopped_with_git(stone, page_on, monkeypatch, tmp_path):
-    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes."""
-    import os
+    """F2 (test H): git was stopped at its limit, and its ssh child then held this process by the output pipes. The
+    stand-in is named by its path: Git for Windows puts its own ssh before the PATH it was given (Windows CI)."""
     import time
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / "ssh").write_text("#!/bin/sh\nsleep 45\n", encoding="utf-8", newline="\n")
+    ran = tmp_path / "ran"
+    (fake / "ssh").write_text(f"#!/bin/sh\n: > '{ran.as_posix()}'\nsleep 45\n", encoding="utf-8", newline="\n")
     (fake / "ssh").chmod(0o755)
-    monkeypatch.setenv("PATH", str(fake) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(page_on, "SSH", f'"{(fake / "ssh").as_posix()}"')
     monkeypatch.setattr(config, "CREDITS_PAGE_GIT_REMOTE", "ssh://git@example.invalid/x.git")
     monkeypatch.setattr(page_on, "GIT_SECONDS", 5)
     monkeypatch.setattr(page_on, "PUSHES", 1)
     started = time.monotonic()
     with pytest.raises(page_on.PageProblem, match="did not finish"):
         _publish(page_on, stone[0])
-    assert time.monotonic() - started < 30
+    assert time.monotonic() - started < 30 and ran.exists()
 
 
 @pytest.mark.parametrize("bad", ["<![x[", "<![if IE]>", "<!DOCTYPE [<!x", "<![CDATA[", "\x00", "<!-", "<section id='",

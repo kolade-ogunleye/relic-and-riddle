@@ -43,6 +43,14 @@ Beat 7, "verses carved onto the statue recorded multiple visits with Emperor Had
 - tests: tests/test_rc92_beatfill.py (new; every test runs as a Reel, 9:16, and as a documentary, 16:9).
   tests/test_picture_coverage_2026_11_02.py: its source check reads the new `write` call.
 
+## After the second review (179e6fc7)
+- A demotion never counts the failed tier as the rung below (`_lower_rung` takes `skip`).
+- `_lower_rung` takes the beat, passes `beat=` to `_cascade_fill` (which takes it, as rc92-graphics' does) and asks
+  `graphic_match.carries` where it exists.
+- Only a made mark's located calls count in the cap of 6; an ordinary named subject locates as in base.
+- `planned_visuals` gives a marked line's own class (`visual_was`), so findings on its beat are graded as today.
+- A kept picture's tier, related and unshown rows are written when it is placed, before any beat is judged.
+
 ## Measurements
 A. Override rule, measured on every verdict list found: the production sample (18 runs) plus the dev checkout's
 runs (read only). There are 388 verdicts and 190 unique sentences the model called abstract. With each run's own

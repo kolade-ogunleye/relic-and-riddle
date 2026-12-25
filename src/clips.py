@@ -116,10 +116,11 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
         raise Refused(refused)
     info = probe(original)
     if info["pixels"] not in ("", "N/A", "0:1", "1:1"):
-        raise Refused(f"the original's pixels are not square ({info['pixels']}): it would be drawn squeezed. Convert it to "
-                      "square pixels first")
+        raise Refused(f"the original's pixels are not square ({info['pixels']}): it would be drawn squeezed. Convert "
+                      "it to square pixels first")
     if info["rotation"]:
-        raise Refused(f"the original is a turned video ({info['rotation']} degrees, set in its file). Save it upright first")
+        raise Refused(f"the original is a turned video ({info['rotation']} degrees, set in its file). Save it upright "
+                      "first")
     x, y, w, h = window
     if not SECONDS[0] <= seconds <= SECONDS[1]:
         raise Refused(f"a segment is {SECONDS[0]:g} to {SECONDS[1]:g} s long, not {seconds:g}")
@@ -150,7 +151,8 @@ def cut(original: Path, record: dict[str, Any], out_dir: Path, start: float, win
             path.unlink(missing_ok=True)
         raise
     write_json(clip.with_suffix(".json"), {
-        "clip_id": record["id"], **{k: v for k, v in record.items() if k != "id"}, "shows": REAL if shows(record) == REAL else RECONSTRUCTION,
+        "clip_id": record["id"], **{k: v for k, v in record.items() if k != "id"},
+        "shows": REAL if shows(record) == REAL else RECONSTRUCTION,
         "match": "strong" if record.get("match") == "strong" else "context",
         "line_names": [str(n) for n in record.get("line_names") or []],
         "segment": {"start_s": round(start, 3), "seconds": round(seconds, 3)},

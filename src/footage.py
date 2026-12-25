@@ -712,7 +712,7 @@ def credit_line(used: List[Dict[str, Any]]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _credit_line(used: List[Dict[str, Any]], prefix: str) -> str:
+def _credit_line(used: list[dict[str, Any]], prefix: str) -> str:
     from .credits import author_name
     parts, seen = [], set()
     for c in used:

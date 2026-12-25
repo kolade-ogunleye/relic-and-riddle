@@ -469,13 +469,13 @@ def test_the_bot_passes_who_chose_real_film(tmp_path, monkeypatch):
 
 
 def test_an_earlier_release_leaves_a_reconstruction_out(tmp_path, monkeypatch):
-    """Review M4: rc91's own two rules, as they stood: a record's "sha256" must be the file's, and a pending film needs an
-    "id". Before: rc91 took the clip and called it real archive film."""
+    """Review M4: rc91's own two rules, as they stood: a record's "sha256" must be the file's, and a pending film needs
+    an "id". Before: rc91 took the clip and called it real archive film."""
     from src.credits import sha256_file
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
     folder = tmp_path / "t" / "footage"
-    pending = _clip(folder / "pending", {"clip_id": "x1", "segment": {"start_s": 0, "seconds": 6}, "match": "strong", **BY},
-                    "01_x1.mp4")
+    pending = _clip(folder / "pending", {"clip_id": "x1", "segment": {"start_s": 0, "seconds": 6}, "match": "strong",
+                                          **BY}, "01_x1.mp4")
     assert not json.loads(pending.with_suffix(".json").read_text(encoding="utf-8")).get("id")
     (_path, record), = archive_film.pending_list(tmp_path, "t")
     assert record["id"] == "x1" and archive_film.complete(record)
@@ -494,11 +494,12 @@ def test_an_earlier_release_leaves_a_reconstruction_out(tmp_path, monkeypatch):
 
 @needs_ffmpeg
 def test_an_original_with_other_pixels_or_a_turned_one_is_refused_in_words(tmp_path):
-    """Review L1 and L5. Before: 1440x1080 with 4:3 pixels was drawn a quarter too narrow, and a turned phone video failed
-    with ffmpeg's own error."""
+    """Review L1 and L5. Before: 1440x1080 with 4:3 pixels was drawn a quarter too narrow, and a turned phone video
+    failed with ffmpeg's own error."""
     film, record = _film(tmp_path / "film.mp4", "testsrc2=s=1440x1080:r=25:d=5"), {"id": "x1", **BY}
     for name, args, said in (("wide.mp4", ["-i", str(film), "-vf", "setsar=4/3", "-pix_fmt", "yuv420p"], "not square"),
-                             ("turned.mp4", ["-display_rotation", "90", "-i", str(film), "-c", "copy"], "turned video")):
+                             ("turned.mp4", ["-display_rotation", "90", "-i", str(film), "-c", "copy"],
+                              "turned video")):
         subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(tmp_path / name)], check=True)
         with pytest.raises(clips.Refused, match=said):
             clips.cut(tmp_path / name, record, tmp_path / "out", 0.0, (0, 0, 1000, 1080), 4.0)
@@ -509,7 +510,8 @@ def test_an_original_with_other_pixels_or_a_turned_one_is_refused_in_words(tmp_p
 def test_a_damaged_segment_does_not_break_the_film_sheet(tmp_path, damage):
     """Review L2. Before: one such record made the topic's whole sheet fail."""
     card = archive_film.card(tmp_path, {"id": "t", "title": "T"}, items=[
-        (_clip(tmp_path, {}), {"id": "x", **BY, **damage}), (_clip(tmp_path, {}, "b.mp4"), {"id": "y", **BY, "title": "B"})])
+        (_clip(tmp_path, {}), {"id": "x", **BY, **damage}),
+        (_clip(tmp_path, {}, "b.mp4"), {"id": "y", **BY, "title": "B"})])
     assert "1. <b>Old Temple" in card and "2. <b>B" in card
 
 

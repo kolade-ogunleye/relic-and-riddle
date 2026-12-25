@@ -478,7 +478,7 @@ def _decide(folder: Path, decided: dict, items, use: bool | str, stamp: str, by:
             record["shows_decided"] = {"shows": shows(record), "by": by or "operator",
                                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             record["check_note"] = "Found in an open archive; its licence checked; approved by the operator"
-            record["sha256"] = guarded(record, sha256_file(path))   # the approval vouches for these bytes only (footage ingest)
+            record["sha256"] = guarded(record, sha256_file(path))   # it vouches for these bytes only
             from .image_rights import basis
             record["worldwide_basis"] = basis(
                 "archive-film-operator-approved",

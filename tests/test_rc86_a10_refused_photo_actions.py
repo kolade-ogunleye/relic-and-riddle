@@ -58,8 +58,8 @@ def test_a_stale_tap_on_a_set_that_exists_still_offers_the_current_set(db, tmp_p
     bot, wire, handle, panel, has_set, none = _rig(db, monkeypatch, tmp_path)
     _tap(bot, handle, panel, f"imgok:{none}")
     assert wire.messages[panel]["text"].startswith("🤔 That is no longer here.")    # base: "the photo sheet"
-    _tap(bot, handle, panel, f"imgok:{topic_ref(has_set)}:deadbeef")
-    assert wire.messages[panel]["text"].startswith("These photos changed. Open the current set.")
+    _tap(bot, handle, panel, f"imgok:{topic_ref(has_set)}@deadbeef")
+    assert wire.messages[panel]["text"].startswith("Images changed since this review. Open its photo set again")
 
 
 def test_keep_and_drop_are_typed_and_no_button_runs_them(db, tmp_path, monkeypatch):

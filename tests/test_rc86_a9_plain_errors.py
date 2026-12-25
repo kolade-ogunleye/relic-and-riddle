@@ -158,6 +158,7 @@ def test_posts_past_the_last_page_says_so_and_shows_the_last_page(db, tmp_path, 
     assert text.startswith("<i>That page does not exist: Posting has 1 page. This is the last one.</i>\n\n"
                            "🗓 <b>Posting</b>")
     _type(bot, handle, "/posts", 5002)
+    panel = bot._current_panel(panel)                                  # rc92: it came down under the text that stays
     assert _shown(wire, panel)[0].startswith("🗓 <b>Posting</b>")       # a page that exists says nothing more
 
 

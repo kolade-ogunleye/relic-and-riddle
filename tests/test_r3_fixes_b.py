@@ -438,8 +438,7 @@ def test_8_the_daily_run_skipped_for_the_pause_or_the_lock_is_listed(monkeypatch
         assert said == [("Daily run", "skipped: production is paused. Send /resume to re-enable.")]
     else:
         daily(manual=True)
-        assert inner["after"][len(inner["said"]):] == [
-            ("Daily run", "skipped: another run was still in progress when it was due.")]
+        assert inner["after"] == inner["said"]   # rc92: not skipped any more: it waits (test_rc92_lost_days)
 
 
 def test_8_ask_reports_a_run_that_did_not_start_with_its_masked_reason(db, monkeypatch):

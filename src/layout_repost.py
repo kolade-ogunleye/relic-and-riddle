@@ -752,26 +752,17 @@ class Repost:
         """The bot was off when the daily run was due and none has begun since (rc92): rings, with the way to make one;
         Jobs lists it, so Home and Status give the same reason."""
         from . import notifications as notes
-        from .control import render_offer
+        from .control import make_now_buttons
         from .local_time import show
         from .operator_jobs import record_not_started
-        from .telegram_images import topic_ref
         off = (f"the bot was off from {show(since, '%H:%M %Z')} to {show(now, '%H:%M %Z')}" if due.timestamp() >= since
                else f"the bot stopped at {show(since, '%H:%M %Z')}, while the video was being prepared")
         record_not_started(self.db, "Daily run", off)
         same_day = show(due.timestamp(), "%Y%m%d") == show(now, "%Y%m%d")
         day = "today" if same_day else f"on {show(due.timestamp(), '%A')}"
-        try:
-            offer = render_offer(self.db)[0] or {}
-            number = next((i for i, t in enumerate(self.db.list_all_topics(), 1) if t["id"] == offer.get("id")), 0)
-        except Exception as e:  # noqa: BLE001 - said without the button
-            log.debug("No topic to offer: %s", e)
-            offer, number = {}, 0
-        actions = ([{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
-                   if number else []) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
         notes.say(self.bot.notify, f"⛔ <b>No video {day}</b>\n\n{off[:1].upper() + off[1:]}. It was due at "
                   f"{show(due.timestamp(), '%H:%M %Z')}, and nothing was made.", group="needs", key="no-video", replace=True,
-                  matter=show(due.timestamp(), "%Y-%m-%d"), actions=actions)
+                  matter=show(due.timestamp(), "%Y-%m-%d"), actions=make_now_buttons(self.db))
 
     def _look_for_a_lost_start(self, since: float, now: float) -> None:
         """The timetable against what is on record (rc92): a daily run that got lost is the message, and it rings."""

@@ -8817,7 +8817,7 @@ def _receipt_outcomes(pub: dict[str, Any], requested: list[str]) -> dict[str, di
 
 # What a worker's result file carries: "handed_off" too, or the launcher never learnt its review was handed over (the
 # daemon read every hand-off as an undelivered review, and stopped the batch)
-WORKER_RESULT_KEYS = ("status", "run_id", "handed_off", "error")
+WORKER_RESULT_KEYS = ("status", "run_id", "handed_off", "error", "reason")
 
 
 def _write_result(path: Optional[str], result: Dict[str, Any]) -> None:
@@ -10444,6 +10444,43 @@ def say_queue_empty(bot, result: dict[str, Any]) -> None:
                           group="needs", key="queue-empty", replace=True, matter=_day_matter())
 
 
+def say_no_video(db, bot, why: str) -> None:
+    """The day has no video, and nothing else says so (rc92): rings once a day, with the way to make one."""
+    from src.control import make_now_buttons
+    notifications.say(bot.notify, f"⛔ <b>No video today</b>\n\n{html.escape(why)}", group="needs", key="no-video",
+                      replace=True, matter=_day_matter(), actions=make_now_buttons(db))
+
+
+def said_by_its_run(db, since: float) -> bool:
+    """Whether a run was made since `since` whose own message tells how it ended. A topic set aside for too few facts is
+    none: its message only says that the next topic starts."""
+    from src import today
+    return any(not notifications.has_key(db, f"fact-starved-next:{run['run_id']}") for run in today.runs_since(db, since))
+
+
+def say_run_not_begun(coordinator, bot, daily: bool, why: str, since: float) -> None:
+    """A run that ended before it had a record of its own (rc92, review B3): its message comes from the run, so there
+    was none. The daily run: the day has no video. One you asked for: it did not start. A batch says it in batch_step.
+    Never fails the launcher."""
+    try:
+        db = coordinator.db
+        if said_by_its_run(db, since) or (daily and is_paused(db)):
+            return
+        why = re.sub(r"^\w+(?:Error|Exception): ", "", why.strip())[:300] or "It ended before it began, with no reason given."
+        why = why[:1].upper() + why[1:]
+        from src import today
+        if not today.refused_since(db, since):
+            not_started(coordinator, "Daily run" if daily else "Run", why)
+        if daily:
+            say_no_video(db, bot, f"The daily run could not begin. {why}")
+        else:
+            notifications.say(bot.notify, f"⛔ <b>The run did not start</b>\n\n{html.escape(why)}", group="needs",
+                              key="rerender-refused", replace=True, matter=why,
+                              actions=[{"text": "📋 Queue", "callback_data": "qrefresh:"}])
+    except Exception as e:  # noqa: BLE001 - the log has the failure itself
+        log.warning("The run that did not begin was not said: %s", e)
+
+
 def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
     """A crashed worker's item, claiming only what the stored state proves (QF-194 round 2): a run cleared from
     "producing" posted nothing; a run left "publishing" crashed mid-upload, so it is quarantined as unknown
@@ -11510,6 +11547,7 @@ def main(argv=None) -> int:
                         say_worker_crash(coordinator.db, bot, code, cleared)
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
+                result = {**result, "error": result.get("error") or f"{type(e).__name__}: {e}"}
             finally:
                 try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
                     from src.control import end_run_starting
@@ -11517,6 +11555,9 @@ def main(argv=None) -> int:
                 except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
                     log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
+                if status in (None, "failed", "paused") and not batch and not resume:
+                    say_run_not_begun(coordinator, bot, not manual, str(result.get("error") or result.get("reason") or ""),
+                                      run_started)
                 try:
                     if not handed_off:   # a handed-off review's wait continues the batch once it is decided
                         made = launch_run_id(coordinator.db, result, run_started, batch, extra, resume)

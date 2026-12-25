@@ -1512,6 +1512,18 @@ def held_ready(db: PipelineDatabase, topics: list[dict[str, Any]], holds: dict[s
     return n
 
 
+def make_now_buttons(db: PipelineDatabase) -> list[dict[str, str]]:
+    """What "No video today" offers: the topic a run can start on now (render_offer), and the Queue."""
+    try:
+        offer = render_offer(db)[0] or {}
+        number = next((i for i, t in enumerate(db.list_all_topics(), 1) if t["id"] == offer.get("id")), 0)
+    except Exception as e:  # noqa: BLE001 - said without the button
+        log.debug("No topic to offer: %s", e)
+        offer, number = {}, 0
+    return ([{"text": f"🎬 Make #{number} now", "callback_data": f"qrender:{topic_ref(offer['id'])}"}]
+            if number else []) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+
+
 def no_offer_words(held: int) -> str:
     """Why there is no one-tap Render: no topic production can pick has a ready photo set; with `held` ready ones
     held (an undecided or timed-out review, an outage, an editorial hold or sensitive spacing), that they are."""

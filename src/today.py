@@ -52,7 +52,7 @@ def missed_between(db, since: float, until: float) -> datetime | None:
 
 def began_since(db, at: float) -> bool:
     """Whether a run was begun since `at` (its daily run, or one you started)."""
-    return bool(_runs(db, at))
+    return bool(runs_since(db, at))
 
 
 def made_on(db, due: datetime) -> bool:
@@ -60,7 +60,7 @@ def made_on(db, due: datetime) -> bool:
     from .local_time import local
     day = local(due.timestamp()).date()
     start = local(due.timestamp()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    return any(r["status"] == "pending_approval" or r["status"] in MADE for r in _runs(db, start)
+    return any(r["status"] == "pending_approval" or r["status"] in MADE for r in runs_since(db, start)
                if local(datetime.fromisoformat(str(r["created_at"])).timestamp()).date() == day)
 
 
@@ -69,12 +69,13 @@ def missed_start(db, since: float, until: float) -> datetime | None:
     bot off, or shortly before it went off, and there is neither a run begun since nor a start on record that was
     refused (each of those has its own message), nor another video of that day."""
     due = missed_between(db, since - PREPARING.total_seconds(), until)
-    if due is None or began_since(db, due.timestamp()) or _not_started(db, due.timestamp()) or made_on(db, due):
+    if due is None or began_since(db, due.timestamp()) or refused_since(db, due.timestamp()) or made_on(db, due):
         return None
     return due
 
 
-def _runs(db, day_start: float) -> list[dict[str, Any]]:
+def runs_since(db, day_start: float) -> list[dict[str, Any]]:
+    """The runs made since, the newest first; a documentary is not the day's video."""
     out = []
     for run in db.list_recent_runs(limit=20):   # newest first
         try:
@@ -86,7 +87,7 @@ def _runs(db, day_start: float) -> list[dict[str, Any]]:
     return out
 
 
-def _not_started(db, day_start: float) -> str:
+def refused_since(db, day_start: float) -> str:
     """Why the day's last start did not happen, as Jobs lists it, in short; "" when nothing is on record."""
     from .operator_jobs import NOT_STARTED
     with db._conn() as conn:
@@ -120,7 +121,7 @@ def video(db, now: float | None = None) -> Today:
     from .local_time import local, show
     now = time.time() if now is None else now
     day_start = local(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    runs = _runs(db, day_start)
+    runs = runs_since(db, day_start)
 
     def name(run: dict[str, Any]) -> str:
         return html.escape(db.run_name(run["run_id"]))
@@ -141,7 +142,7 @@ def video(db, now: float | None = None) -> Today:
         how = "was cancelled" if stopped["status"] == "cancelled" else "stopped before it was finished"
         why = f"{db.run_name(stopped['run_id'])} {how}."
     else:
-        why = _not_started(db, day_start)
+        why = refused_since(db, day_start)
     if due and now < (due + START_GRACE).timestamp():
         return Today(True, f"Today's video starts at {html.escape(show(due.timestamp(), '%H:%M %Z'))}", "🗓")
     if not due and not why:

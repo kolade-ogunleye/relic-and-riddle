@@ -55,7 +55,7 @@ class ReviewWire:
 
     def approve_button(self, mid):
         return next(b["callback_data"] for row in rows(self.chat, mid) for b in row
-                    if b.get("callback_data", "").startswith("rva:"))
+                    if b.get("callback_data", "").startswith("v2.ok:"))
 
 
 @pytest.fixture
@@ -216,7 +216,7 @@ def test_preupgrade_panel_recovers_through_an_explicit_delivery(db, tmp_path, mo
     assert rows(wire.chat, mid) == [[{"text": "Resend for review", "callback_data": f"resend:{key}"}]]
     screen = control.make_command_handler(db, lambda: None, lambda: "")
     assert any(b.get("callback_data") == f"resend:{key}" for row in screen("creviews", "")[1] for b in row)
-    assert wire.tap(f"rva:{key}", mid) is None and db.get_approval("older")["decision"] == "pending"
+    assert wire.tap(f"v2.ok:{key}", mid) is None and db.get_approval("older")["decision"] == "pending"
     assert deliver(bot, db, root, payload, "older") == mid
     assert wire.tap(wire.approve_button(mid), mid) == "approved"
 

@@ -4,9 +4,10 @@
 One video message carries every review waiting, soonest-closing first, "Review k of N" in its caption; paging swaps
 the media with editMessageMedia from the video's file_id (one upload per file, ever); five tabs within a 1,024-character
 caption (Posts replaces "In full", Pictures the albums); a blocked gate shows "⛔ Why it's blocked" (rc-blockline);
-Approve & post is one tap with Undo on an item; Reject and Regenerate open the reason step (improve.REASONS, "In my
-words"); typed input is asked inside the panel; a timeout becomes a Needs-you item with Resend; the panel goes with
-its last review. A fake Bot API keeps ids, media, file ids and deletions; nothing calls Telegram."""
+Approve & post is one tap; the card stays with its Undo (rc92: tests/test_rc92_safe_approval.py) and an item has it
+too; Reject and Regenerate open the reason step (improve.REASONS, "In my words"); typed input is asked inside the
+panel; a timeout becomes a Needs-you item with Resend; the panel goes with its last review. A fake Bot API keeps ids,
+media, file ids and deletions; nothing calls Telegram."""
 import json
 import shutil
 import time
@@ -148,7 +149,8 @@ def tap(bot, data, mid, qid=None):
     # Exercise the delivered keyboard, including the cut and prompt carried by decision controls.
     if mid in getattr(bot._api, "messages", {}):
         data = next((b["callback_data"] for row in rows(bot._api, mid) for b in row
-                     if b.get("callback_data", "").rpartition(":")[0] == data), data)
+                     if b.get("callback_data", "").rpartition(":")[0] == data
+                     or (data.startswith("v2.ok:") and b.get("callback_data", "").startswith(data + ":"))), data)
     return bot.review.tap({"id": qid or f"q{next(_QUERIES)}", "data": data, "from": {"id": 7, "first_name": "Op"},
                            "message": {"message_id": mid, "chat": {"id": 100}}}, None)
 
@@ -191,11 +193,11 @@ def test_a_review_is_one_silent_video_message_with_its_summary_face_and_nothing_
     assert ("sendVideo", ["cover", "video"]) in fake.uploads              # the video and its cover, uploaded once
     assert db.get_telegram_card("layout:review")["message_id"] == mid
     assert caption(fake, mid).startswith("<b>🎬 Review 1 of 1</b>\n")
-    assert labels(fake, mid) == [["Approve & post"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
+    assert labels(fake, mid) == [["Approve & post · Topic 1"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
                                  ["Script", "Posts"], ["Checks", "Pictures · 2"]]
     approve = rows(fake, mid)[0][0]
     assert approve["style"] == "success"
-    assert approve["callback_data"] == f"rva:{db.run_key('rv1')}:{db.get_approval('rv1')['revision']:x}"
+    assert approve["callback_data"] == f"v2.ok:{db.run_key('rv1')}:0:{db.get_approval('rv1')['revision']:x}"
     assert rows(fake, mid)[2][1]["style"] == "danger"                     # Reject: danger, last, on the right
     assert (db.get_approval("rv1") or {})["telegram_message_id"] == mid
     record = bot.review.record("rv1")
@@ -297,35 +299,35 @@ def test_a_blocked_gate_shows_why_its_blocked_and_approve_cannot_decide(db, tmp_
     mid = deliver(bot, db, root, payload, "blk")
     first = rows(fake, mid)[0]
     assert [b["text"] for b in first] == ["⛔ Why it's blocked"] and not first[0].get("disabled")   # rc-blockline
-    assert not any(b["callback_data"].startswith("rva:") for row in rows(fake, mid) for b in row)
+    assert not any(b["callback_data"].startswith("v2.ok:") for row in rows(fake, mid) for b in row)
     assert "Can't be approved yet" in caption(fake, mid)
-    assert tap(bot, f"rva:{db.run_key('blk')}", mid) is None
+    assert tap(bot, f"v2.ok:{db.run_key('blk')}", mid) is None
     assert (db.get_approval("blk") or {})["decision"] == "pending"
     tap(bot, f"rvb:{db.run_key('blk')}", mid)
     assert answers(fake)[-1].startswith("A check blocks this version: Source files.")   # D-12
 
 
 # ------------------------------------------------------------------------------------------------ decisions
-def test_approve_is_one_tap_the_review_leaves_and_the_item_keeps_undo(db, tmp_path, monkeypatch):
+def test_approve_is_one_tap_the_card_stays_and_the_item_has_undo_too(db, tmp_path, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "ap")
     mid = deliver(bot, db, root, payload, "ap")
-    assert tap(bot, f"rva:{db.run_key('ap')}", mid) == "approved"
+    assert tap(bot, f"v2.ok:{db.run_key('ap')}", mid) == "approved"
     assert (db.get_approval("ap") or {})["decision"] == "approved"
-    assert mid in fake.deleted and db.get_telegram_card("layout:review") is None   # the pager is empty: it goes
+    assert mid not in fake.deleted and bot.review.waiting() == []   # no review waits, and the card says "Approved"
     item = items(db, "posted:ap")[0]
     assert item["section"] == "info" and item["title"] == "Approved" and item["emoji"] == "✅"
     assert item["actions"] == [{"text": "Undo approval", "callback_data": f"rvua:{db.run_key('ap')}"}]
     assert "Undo until" in item["body"]
     # the UI-02 rule is kept: a decision on the panel waits out the Undo window before the worker acts
     assert telegram_bot.v2_card_decision(db, "ap", db.get_approval("ap"))
-    # Undo from the item: the review is back in the pager, in a panel of its own again
+    # Undo from the item: the review is back on its card
     tap(bot, f"rvua:{db.run_key('ap')}", mid)
     assert (db.get_approval("ap") or {})["decision"] == "pending"
     new = db.get_telegram_card("layout:review")["message_id"]
-    assert new != mid and caption(fake, new).startswith("<b>🎬 Review 1 of 1</b>")
+    assert new == mid and caption(fake, new).startswith("<b>🎬 Review 1 of 1</b>")
     assert items(db, "posted:ap") == []
-    assert tap(bot, f"rva:{db.run_key('ap')}", new) == "approved"         # the restored Approve decides
+    assert tap(bot, f"v2.ok:{db.run_key('ap')}", new) == "approved"         # the restored Approve decides
 
 
 def test_a_claimed_post_now_drops_undo_and_a_booked_slot_keeps_it_until_15_minutes_before(db, tmp_path, monkeypatch):
@@ -333,12 +335,13 @@ def test_a_claimed_post_now_drops_undo_and_a_booked_slot_keeps_it_until_15_minut
     bot, _fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "cl")
     mid = deliver(bot, db, root, payload, "cl")
-    tap(bot, f"rva:{db.run_key('cl')}", mid)
+    tap(bot, f"v2.ok:{db.run_key('cl')}", mid)
     bot.close_undo("cl")                                                     # the worker claimed it: post now
     assert items(db, "posted:cl")[0]["actions"] == [] and "Undo until" not in items(db, "posted:cl")[0]["body"]
     root2, payload2 = a_review(db, tmp_path, monkeypatch, "bk")
     mid2 = deliver(bot, db, root2, payload2, "bk")
-    tap(bot, f"rva:{db.run_key('bk')}", mid2)
+    tap(bot, f"rvp:{db.run_key('bk')}", mid2)   # rc92: the approved card stays until Next is tapped
+    tap(bot, f"v2.ok:{db.run_key('bk')}", mid2)
     slot = datetime.now(UTC) + timedelta(hours=3)
     db.add_scheduled_post("bk", "reel", slot.isoformat(), [])
     bot.review.booked("bk")
@@ -362,7 +365,7 @@ def test_reject_opens_the_reason_step_and_a_reason_rejects_with_a_note_and_undo(
     assert [b["text"] for b in chips] == [*(v for k, v in REASONS.items() if k != "other"), "In my words"]
     assert all(len(row) == 2 for row in rows(fake, mid)[:-1]) and labels(fake, mid)[-1] == ["← Keep it"]
     tap(bot, f"rvk:{key}", mid)                                              # ← Keep it restores the face
-    assert labels(fake, mid)[0] == ["Approve & post"]
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
     tap(bot, f"rvr:{key}", mid)
     assert tap(bot, f"rvs:{key}:hook", mid) == "rejected"
     assert json.loads(db.get_setting("decision_reason:rj"))["reason"] == "hook"
@@ -371,7 +374,8 @@ def test_reject_opens_the_reason_step_and_a_reason_rejects_with_a_note_and_undo(
     item = items(db, "rejected:rj")[0]
     assert item["actions"][0]["callback_data"] == f"rvua:{key}" and "Hook / story" in item["body"]
     tap(bot, f"rvu:{key}", mid)                                              # Undo on the face
-    assert (db.get_approval("rj") or {})["decision"] == "pending" and labels(fake, mid)[0] == ["Approve & post"]
+    assert (db.get_approval("rj") or {})["decision"] == "pending"
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
 
 
 def test_the_reason_step_restores_itself_after_five_minutes(db, tmp_path, monkeypatch):
@@ -384,7 +388,7 @@ def test_the_reason_step_restores_itself_after_five_minutes(db, tmp_path, monkey
     bot.review.tick(clock[0] + 299)
     assert "Reject this version?" in caption(fake, mid)
     bot.review.tick(clock[0] + 301)
-    assert labels(fake, mid)[0] == ["Approve & post"]
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
 
 
 def test_regenerate_has_its_estimate_and_redo_without_a_note(db, tmp_path, monkeypatch):
@@ -599,7 +603,7 @@ def test_a_process_that_is_not_the_renderer_only_records_the_review_and_the_rend
     assert bot.review.redraw_if_asked()
     mid = db.get_telegram_card("layout:review")["message_id"]
     assert (db.get_approval("wk") or {})["telegram_message_id"] == mid
-    assert tap(bot, f"rva:{db.run_key('wk')}", mid) == "approved"            # its taps decide
+    assert tap(bot, f"v2.ok:{db.run_key('wk')}", mid) == "approved"            # its taps decide
 
 
 def test_the_panel_never_calls_the_layout_or_the_dashboard_while_it_holds_its_lock(db, tmp_path, monkeypatch):
@@ -612,7 +616,7 @@ def test_the_panel_never_calls_the_layout_or_the_dashboard_while_it_holds_its_lo
     mid = deliver(bot, db, root, payload, "lk")
     bot._awaiting = ("ask", bot.review.clock() + 600)                         # an input waiting elsewhere
     tap(bot, f"rve:{db.run_key('lk')}", mid)                                 # moves it: the dashboard says so
-    tap(bot, f"rva:{db.run_key('lk')}", mid)
+    tap(bot, f"v2.ok:{db.run_key('lk')}", mid)
     assert ("dashboard", 0) in held and ("kick", 0) in held
     assert all(depth == 0 for _, depth in held)
 
@@ -624,7 +628,7 @@ def test_undoing_a_booked_approve_runs_postings_cancel_outside_the_panels_lock(d
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "cb")
     mid = deliver(bot, db, root, payload, "cb")
-    tap(bot, f"rva:{db.run_key('cb')}", mid)
+    tap(bot, f"v2.ok:{db.run_key('cb')}", mid)
     db.add_scheduled_post("cb", "reel", (datetime.now(UTC) + timedelta(hours=3)).isoformat(), [])
     monkeypatch.setattr(telegram_bot, "undo_minutes", lambda: 0.0)            # past UI-02's window: the booking
     seen = []
@@ -668,7 +672,7 @@ def test_undo_approval_from_the_item_closes_it_only_when_undone(db, tmp_path, mo
     bot, _fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "ua")
     mid = deliver(bot, db, root, payload, "ua")
-    assert tap(bot, f"rva:{db.run_key('ua')}", mid) == "approved"
+    assert tap(bot, f"v2.ok:{db.run_key('ua')}", mid) == "approved"
     item = items(db, "posted:ua")[0]
     notifications.set_view(db, 1, item["id"], 1)
     _text, page = notifications.render(db)
@@ -678,7 +682,7 @@ def test_undo_approval_from_the_item_closes_it_only_when_undone(db, tmp_path, mo
     assert notifications.get(db, item["id"])["state"] == "handled"
     # a second approval whose Undo window has passed: the refusal is said, the item stays
     new = db.get_telegram_card("layout:review")["message_id"]
-    assert tap(bot, f"rva:{db.run_key('ua')}", new) == "approved"
+    assert tap(bot, f"v2.ok:{db.run_key('ua')}", new) == "approved"
     item = items(db, "posted:ua")[0]
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0.0, raising=False)
     item_tap(bot, item, f"rvua:{db.run_key('ua')}")

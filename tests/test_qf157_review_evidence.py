@@ -65,13 +65,13 @@ def button(fake, mid, label):
 ])
 def test_panel_offer_posts_and_stale_tap_agree(db, tmp_path, monkeypatch, fault):
     bot, fake, root, _, mid = clean_review(db, tmp_path, monkeypatch)
-    approved = button(fake, mid, "Approve & post")
+    approved = button(fake, mid, "Approve & post · Topic 1")
     damage(db, root, fault)
 
     assert bot._handle_callback(callback(approved, mid, "stale", 7, 100)) is None
     assert db.get_approval(root.name)["decision"] == "pending"
     bot.review.draw()
-    assert "Approve & post" not in [b["text"] for row in panel.rows(fake, mid) for b in row]
+    assert "Approve & post · Topic 1" not in [b["text"] for row in panel.rows(fake, mid) for b in row]
     copy_held = fault in ("copy-error", "changed-copy", "corrupt-record", "missing-carousel",
                           "changed-mode", "malformed-hashtags")
     why = "Posting held · post text needs attention" if copy_held else "Release checks unavailable"
@@ -91,7 +91,7 @@ def test_panel_offer_posts_and_stale_tap_agree(db, tmp_path, monkeypatch, fault)
 def test_clean_approval_checks_evidence_after_verifying_media(db, tmp_path, monkeypatch, fault, tab):
     from src import telegram_state
     bot, fake, root, _, mid = clean_review(db, tmp_path, monkeypatch)
-    approved = button(fake, mid, "Approve & post")
+    approved = button(fake, mid, "Approve & post · Topic 1")
     gate = root / "release_report.json"
     report, posted = gate.read_bytes(), publishable.load_record(db, root.name)
     matches = telegram_state.card_matches
@@ -138,7 +138,7 @@ def test_failed_recheck_holds_old_pass_and_resend_recovers_missing_gate(db, tmp_
 
     monkeypatch.setattr(release, "write_release_report", recheck)
     mid = panel.deliver(bot, db, root, payload, root.name)
-    data = button(fake, mid, "Approve & post")
+    data = button(fake, mid, "Approve & post · Topic 1")
     assert bot._handle_callback(callback(data, mid, "current", 7, 100)) == "approved"
     assert db.get_approval(root.name)["decision"] == "approved"
 
@@ -213,7 +213,7 @@ def test_open_gate_uses_actual_posting_mode(db, tmp_path, monkeypatch, mode):
     db.set_setting("run_mode:" + root.name, mode)
     mid = panel.deliver(bot, db, root, payload, root.name)
     if mode == "dry_run":
-        data = button(fake, mid, "Approve & post")
+        data = button(fake, mid, "Approve & post · Topic 1")
         assert bot._handle_callback(callback(data, mid, "dry", 7, 100)) == "approved"
     else:
         assert button(fake, mid, "⛔ Why it's blocked")   # rc-blockline

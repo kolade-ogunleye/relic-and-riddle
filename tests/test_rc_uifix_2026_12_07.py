@@ -3,6 +3,7 @@ real dispatch (`_process_update`) with a fake Bot API that keeps ids, edits, del
 Telegram (tests/telegram_guard.py stays on)."""
 import html
 import json
+import time
 
 import pytest
 import test_daemon_wiring
@@ -140,6 +141,7 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_pane
 
     from src.control import make_command_handler
     bot, fake = make_bot(db, monkeypatch)
+    bot._heard_at = time.time()   # polling already: a started bot gives the review's Approve a new number (rc92)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])

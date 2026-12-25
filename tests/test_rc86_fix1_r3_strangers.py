@@ -47,6 +47,8 @@ class Rig:
         monkeypatch.setattr(self.bot, "_answer_callback", lambda qid, text="", **kw: self.answers.append(text))
         # the poll's own timestamp (telegram_last_poll, once a minute whoever sends) is no part of what is measured
         monkeypatch.setattr(self.bot, "_offline_gap", lambda: False)
+        # nor is the number a starting bot gives Approve (rc92), whoever's tap its first poll brings
+        self.bot._heard_at = time.time()
 
     def handler(self, action, args):
         self.handled.append((action, args))
@@ -107,7 +109,7 @@ def _wrong(seen, answers, status="denied"):
 
 # The reviewer's 43: every family of button, three with data nothing can use (a reference whose record is gone, a
 # number longer than any id, a digit that is not 0-9)
-TAPS = ["cdash:", "cq:", "render:1", "approve:1", "regen:1", "reject:1", "cancel:1", "rva:1:0.s.x", "rvg:1", "rvr:1",
+TAPS = ["cdash:", "cq:", "render:1", "approve:1", "regen:1", "reject:1", "cancel:1", "v2.ok:1:0.s.x", "rvg:1", "rvr:1",
         "n:1", "n:1:x", "np:1", "nall:", "pstop:1", "pstopok:1", "cprog:", "jobcancel:1", "jobs:", "cov:46:a",
         "covlock:46:a", "pause:", "resume:", "postnow:1", "promote:1", "newversion:1", "rerender:1", "requeue:1",
         "imgok:1", "keep:1:2", "drop:1:2", "fetchimages:1", "uadd:x", "tadd:x", "impok:1", "done:", "ref:deadbeef",
@@ -244,7 +246,7 @@ def test_a_row_never_carries_a_strangers_words_and_names_a_kept_button(db, monke
     rig = Rig(db, monkeypatch)
     rig.send({"message": {"message_id": 1, "chat": {"id": CHAT}, "from": {"id": STRANGER}, "date": int(time.time()),
                           "text": "hello there"}})
-    long = "rva:" + "x" * 80
+    long = "v2.ok:" + "x" * 80
     ref = encode(db, long)
     assert ref.startswith("ref:")
     rig.tap(ref)
@@ -270,17 +272,17 @@ def test_the_issue_reply_branch_is_never_reached_by_a_stranger_whoever_calls(db,
 
 def test_the_operator_is_still_answered_in_those_branches(db, monkeypatch):
     """The controls: the same updates from the operator keep their own answers (nothing is refused for them)."""
-    from src.telegram_bot import EXPIRED_BUTTON, OFFLINE_TAP, UNKNOWN_BUTTON
+    from src.telegram_bot import OFFLINE_TAP, OLD_BUTTON
     rig = Rig(db, monkeypatch)
     rig.tap("ref:deadbeef", sender=OPERATOR)
     rig.tap("cq:99999999999999999999999", sender=OPERATOR)
-    assert rig.answers == [EXPIRED_BUTTON, UNKNOWN_BUTTON]
+    assert rig.answers == [OLD_BUTTON, OLD_BUTTON]
     monkeypatch.setattr(rig.bot, "_offline_gap", lambda: True)
-    rig.tap("render:1", sender=OPERATOR)
+    rig.tap("qrender:1", sender=OPERATOR)
     assert rig.answers[-1] == OFFLINE_TAP
     monkeypatch.setattr(rig.bot, "_offline_gap", lambda: False)
     monkeypatch.setattr(rig.bot, "_slot_free", lambda: False)
-    rig.tap("cq:", sender=OPERATOR)
+    rig.tap("cstat:", sender=OPERATOR)
     assert rig.answers[-1] == rig.bot.BUSY_TAP
     monkeypatch.setattr(rig.bot, "_slot_free", lambda: True)
     rig.send({"message": {"message_id": 9, "chat": {"id": CHAT}, "from": {"id": OPERATOR}, "date": int(time.time()),

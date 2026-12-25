@@ -803,7 +803,7 @@ def test_a_stale_undo_with_the_window_off_says_so(db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0)
     calls.clear()
     assert bot._handle_callback(tap(f"undoappr:{key}", qid="u")) is None
-    assert answers(calls) == ["Undo is turned off."]
+    assert answers(calls) == ["Nothing was undone: Undo is turned off."]
     assert db.get_approval("v2u")["decision"] == "approved"
 
 

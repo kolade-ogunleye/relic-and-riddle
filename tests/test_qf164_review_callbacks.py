@@ -16,16 +16,16 @@ def test_undo_requires_a_fresh_approve(db, tmp_path, monkeypatch, shared):
     if shared:
         root, payload = a_review(db, tmp_path, monkeypatch, "second")
         deliver(bot, db, root, payload, "second")
-    old_approve = callback_for(wire, original, "Approve & post")
+    old_approve = callback_for(wire, original, "Approve & post · Topic 1")
     assert tap(bot, old_approve, original, "approve") == "approved"
     tap(bot, f"rvua:{db.run_key('first')}", original, "undo")
     current = bot.review.message()
-    assert (original, current) == ((102, 102) if shared else (102, 103))
+    assert (original, current) == (102, 102)   # rc92: the approved card stays; the Undo brings the review back on it
 
     assert tap(bot, old_approve, original, "old-approve") is None
     assert db.get_approval("first")["decision"] == "pending"
     assert answers(wire)[-1] == "This review changed since this card was drawn, so nothing was done."
-    assert tap(bot, callback_for(wire, current, "Approve & post"), current, "new-approve") == "approved"
+    assert tap(bot, callback_for(wire, current, "Approve & post · Topic 1"), current, "new-approve") == "approved"
 
 
 @pytest.mark.parametrize("other_run", [False, True], ids=["same-run", "different-run"])

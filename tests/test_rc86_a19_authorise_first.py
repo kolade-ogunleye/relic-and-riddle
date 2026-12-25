@@ -89,12 +89,10 @@ def test_the_operators_cover_button_still_runs(db, monkeypatch):
 @pytest.mark.parametrize("data", [None, "", "  "])
 def test_a_button_with_no_data_runs_nothing_and_is_not_written_as_allowed(db, monkeypatch, data):
     bot, fake, dash, tap, say, answers, handled = _rig(db, monkeypatch)
-    before = fake.messages[dash]["text"]
     tap(data)
-    assert handled == [] and fake.messages[dash]["text"] == before    # base: the handler ran "", "Unknown command /"
+    assert handled == [] and "Unknown command" not in fake.messages[dash]["text"]   # base: the handler ran ""
     assert [r[2] for r in _rows(db)] == ["ignored"]                    # base: "allowed"
-    assert answers == ["This button points to nothing that exists, so nothing was done. Send /start for the "
-                       "current screen."]
+    assert answers == ["That button is old. Nothing was done."]
     tap(data, sender=999)
     assert [r[2] for r in _rows(db)] == ["ignored", "denied"] and answers[-1] == "Not authorized."
 

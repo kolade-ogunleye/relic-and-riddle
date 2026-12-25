@@ -59,8 +59,8 @@ def test_regenerate_at_the_limit_says_so_and_goes_back_to_the_review(db, tmp_pat
     assert answers(fake)[-1] == "No more new versions"
     _nothing_was_decided(db, bot, fake, "lim")
     tap(bot, f"rvt:{key}:sum", mid)                                        # the way back
-    assert labels(fake, mid)[0] == ["Approve & post"] and "No more new versions" not in caption(fake, mid)
-    assert tap(bot, f"rva:{key}", mid) == "approved"                       # and the review can still be decided
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"] and "No more new versions" not in caption(fake, mid)
+    assert tap(bot, f"v2.ok:{key}", mid) == "approved"                       # and the review can still be decided
 
 
 def test_the_limit_face_goes_back_by_itself_like_a_reason_step(db, tmp_path, monkeypatch):
@@ -71,7 +71,7 @@ def test_the_limit_face_goes_back_by_itself_like_a_reason_step(db, tmp_path, mon
     bot.review.tick(clock[0] + 299)
     assert "No more new versions" in caption(fake, mid)
     bot.review.tick(clock[0] + 301)
-    assert labels(fake, mid)[0] == ["Approve & post"]
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]
 
 
 def _reason_step_from_before(bot, db, run_id, mid, key):

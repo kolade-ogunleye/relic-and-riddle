@@ -42,7 +42,7 @@ def _card(db, tmp_path, monkeypatch, *, legacy=False):
     bot, fake = panel.make_bot(db, monkeypatch)
     root, payload = panel.a_review(db, tmp_path, monkeypatch, "episode")
     mid = panel.deliver(bot, db, root, payload, root.name)
-    assert button(fake, mid, "Approve & post")   # what rc81 wrote, rc81 posts
+    assert button(fake, mid, "Approve & post · Topic 1")   # what rc81 wrote, rc81 posts
     record = publishable.load_record(db, root.name)
     if legacy:
         old = {k: v for k, v in record.items() if k not in ("built_by", "made_from")}
@@ -67,7 +67,7 @@ def test_a_card_an_earlier_release_wrote_says_so_and_offers_resend(db, tmp_path,
     shown = panel.caption(fake, mid)
     assert MADE_BEFORE in shown and EDIT_HOLD not in shown
     offered = [b["text"] for row in panel.rows(fake, mid) for b in row]
-    assert "Approve & post" not in offered                                # still held: it never posts as it is
+    assert "Approve & post · Topic 1" not in offered                      # still held: it never posts as it is
     assert button(fake, mid, "Resend for review") == f"resend:{db.run_key(root.name)}"
     bot._handle_callback(callback(button(fake, mid, "Open Posts"), mid, "posts", 7, 100))
     posts = panel.caption(fake, mid)
@@ -81,7 +81,7 @@ def test_approve_on_a_card_an_earlier_release_wrote_is_refused_in_its_words(db, 
     bot, fake = panel.make_bot(db, monkeypatch)
     root, payload = panel.a_review(db, tmp_path, monkeypatch, "episode")
     mid = panel.deliver(bot, db, root, payload, root.name)
-    approve = button(fake, mid, "Approve & post")
+    approve = button(fake, mid, "Approve & post · Topic 1")
     _release(monkeypatch, "v1.0.0-rc82")
     _new_writer(monkeypatch)
     assert bot._handle_callback(callback(approve, mid, "stale", 7, 100)) is None

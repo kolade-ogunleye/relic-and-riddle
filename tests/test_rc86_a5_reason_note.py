@@ -123,7 +123,7 @@ def test_a_reason_tapped_after_the_five_minutes_says_the_prompt_timed_out(db, tm
     assert tap(bot, delayed, mid) is None
     assert answers(fake)[-1] == f"That prompt timed out, so nothing was done. Tap {verb} again."
     assert db.get_approval("late")["decision"] == "pending" and _stored(db, "late") is None
-    assert labels(fake, mid)[0] == ["Approve & post"]                    # the Summary is back, with the way to reopen
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"]          # the Summary is back, with the way to reopen
     assert verb in [b for row in labels(fake, mid) for b in row]
 
 

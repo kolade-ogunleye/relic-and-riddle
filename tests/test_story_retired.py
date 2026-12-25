@@ -132,7 +132,7 @@ def test_a_waiting_review_held_by_a_story_finding_alone_can_be_approved(db, tmp_
     from src import release
     release._ui01e_reports[str(root)] = report
     mid = deliver(bot, db, root, payload, "old")
-    assert labels(fake, mid)[0] == ["Approve & post"] and "30 px" not in caption(fake, mid)
+    assert labels(fake, mid)[0] == ["Approve & post · Topic 1"] and "30 px" not in caption(fake, mid)
 
 
 # ------------------------------------------------------------------ the bookings still open at the upgrade

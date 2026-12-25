@@ -112,7 +112,7 @@ def test_why_its_blocked_opens_the_blocking_checks_with_what_to_do_and_approve_s
     first = rows(fake, mid)[0]
     assert [b["text"] for b in first] == ["⛔ Why it's blocked"] and not first[0].get("disabled")
     assert len(first[0]["text"]) <= 28
-    assert not any(b["callback_data"].startswith("rva:") for row in rows(fake, mid) for b in row)
+    assert not any(b["callback_data"].startswith("v2.ok:") for row in rows(fake, mid) for b in row)
     tap(bot, f"rvb:{db.run_key('run52')}", mid)
     text = caption(fake, mid)
     assert "Checks" in text.split("\n", 1)[0]                              # the Checks tab, its first page
@@ -124,9 +124,9 @@ def test_why_its_blocked_opens_the_blocking_checks_with_what_to_do_and_approve_s
     assert body.index("What you can do") < body.index("Open, not blocking")
     assert answers(fake)[-1] == "A check blocks this version: Video check. Below: why, and what you can do."
     assert labels(fake, mid)[-1] == ["Edit text", "Regenerate", "Reject"]
-    assert not any(b["callback_data"].startswith("rva:") for row in rows(fake, mid) for b in row)
+    assert not any(b["callback_data"].startswith("v2.ok:") for row in rows(fake, mid) for b in row)
     assert _visible(text) <= ROOM + 40
-    assert tap(bot, f"rva:{db.run_key('run52')}", mid) is None
+    assert tap(bot, f"v2.ok:{db.run_key('run52')}", mid) is None
     assert (db.get_approval("run52") or {})["decision"] == "pending"
     tap(bot, f"rve:{db.run_key('run52')}", mid)                            # Edit text from Checks: its prompt
     assert "Edit the post text" in caption(fake, mid)
@@ -260,11 +260,11 @@ def test_why_its_blocked_on_a_version_nothing_blocks_now_says_so_and_redraws(db,
     run = db.get_run("run52")
     assert bot.send_approval_request(Path(root) / "master.mp4", Path(root) / "thumbnail_cover.jpg",
                                      run["script_payload"], "run52") == mid
-    assert "Approve & post" in [b["text"] for row in rows(fake, mid) for b in row]
+    assert "Approve & post · Topic 1" in [b["text"] for row in rows(fake, mid) for b in row]
     tap(bot, stale, mid)
     assert answers(fake)[-1] == "Nothing blocks this version now: the card is redrawn."
     assert "Summary" in caption(fake, mid).split("\n", 1)[0] or "Checks" not in caption(fake, mid).split("\n", 1)[0]
-    assert "Approve & post" in [b["text"] for row in rows(fake, mid) for b in row]
+    assert "Approve & post · Topic 1" in [b["text"] for row in rows(fake, mid) for b in row]
 
 
 def test_why_its_blocked_with_the_checks_unavailable_gives_that_holds_way_out(db, tmp_path, monkeypatch):

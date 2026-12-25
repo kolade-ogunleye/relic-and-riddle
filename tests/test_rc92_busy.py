@@ -144,3 +144,69 @@ def test_a_run_whose_article_search_is_too_busy_goes_on(world, net, monkeypatch)
     coordinator._produce_and_publish = produce
     assert coordinator.run_cycle(None, dry_run=True)["status"] == "simulated"
     assert made == [A] and drafted == [True]                    # the subject's own article was read
+
+
+# ------------------------------------------------------------------------------------------------ a day waits for it
+@pytest.fixture
+def busy_run(world, monkeypatch):  # noqa: F811
+    """A real run_cycle over the real _fetch; the first `n` fetch scripts meet a search that is too busy, the others
+    find 12 pictures. No time passes: a sleep moves the clock."""
+    clock = {"passed": timedelta(0)}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + clock["passed"]
+    monkeypatch.setattr(main, "datetime", Clock)
+    monkeypatch.setattr(ap, "datetime", Clock)
+    monkeypatch.setattr(main.time, "sleep", lambda s: clock.update(passed=clock["passed"] + timedelta(seconds=s)))
+    monkeypatch.setattr("src.asset_pipeline.pool_busy", lambda folder: False)
+
+    def start(n):
+        made, asked = [], []
+        coordinator = _run(world, monkeypatch, made)
+        monkeypatch.setattr(ap, "_fetch", world.fetch)
+
+        def script(cmd, **k):
+            tid = cmd[cmd.index("--topic-id") + 1]
+            asked.append(tid)
+            if len(asked) <= n:
+                return SimpleNamespace(returncode=ap.FETCH_SHORT_EXIT, stderr="",
+                                       stdout=f"{commons.SEARCH_RESTS_LINE}600\n")
+            world.pictures(tid, 12)
+            return SimpleNamespace(returncode=0, stderr="", stdout="")
+        monkeypatch.setattr(ap.subprocess, "run", script)
+        return coordinator, made, asked, clock
+    return start
+
+
+@pytest.mark.parametrize("busy", [1, 2, 3])
+def test_a_day_with_nothing_ready_waits_for_a_search_that_is_too_busy(busy_run, world, busy):  # noqa: F811
+    """The review's case: one busy answer ended the day's searches, and the day (development copy: 6 videos, base 9)."""
+    from src import notifications
+    coordinator, made, asked, clock = busy_run(busy)
+    coordinator.run_cycle(None, dry_run=True)
+    assert len(made) == 1 and len(asked) == busy + 1
+    assert timedelta(minutes=10 * busy) <= clock["passed"] <= timedelta(minutes=10 * busy + 1)
+    assert notifications.open_items(world.db) == []                    # its item is closed
+
+
+def test_the_wait_has_an_end_and_the_day_says_why(busy_run):
+    coordinator, made, asked, clock = busy_run(99)
+    with pytest.raises(QueueEmpty, match="picture search was too busy just now"):
+        coordinator.run_cycle(None, dry_run=True)
+    assert made == [] and len(asked) == 4 and clock["passed"] <= main.SEARCH_WAIT_LIMIT
+
+
+def test_nothing_else_waits_for_it(busy_run, world):  # noqa: F811
+    world.db.bump_topic(A)
+    world.pictures(B)
+    world.facts(B)
+    coordinator, made, _, clock = busy_run(99)
+    coordinator.run_cycle(None, dry_run=True)                           # another topic is ready: made at once
+    assert made == [B] and clock["passed"] == timedelta(0)
+    assert coordinator.run_cycle(A, dry_run=True, named=True)["status"] == "not_ready"
+    assert clock["passed"] == timedelta(0)                              # a topic asked for by name: answered at once
+
+
+# ------------------------------------------------------------------------------------------------ the idea search

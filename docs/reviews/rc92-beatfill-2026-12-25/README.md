@@ -17,30 +17,31 @@ Beat 7, "verses carved onto the statue recorded multiple visits with Emperor Had
 4. In round 2 the video check flagged beats 4 and 5, which were pinned and unchanged and had passed in round 1
    (southern vs northern colossus).
 
-## What changed (file: what)
-- src/prevoice_lines.py: `made_mark` (the rule for A) and `planned_visual`, which plans an abstract verdict that names
-  a made mark on a part of the topic as a named subject, with `visual_subject` (the words to locate) and `visual_was`.
-  The record before the voice is not rewritten: the line's kind stays as the model gave it, so the writer path does not change.
-- src/picture_coverage.py: `beat_verdicts` applies `planned_visual` against the record's own photo descriptions and
-  the topic's title (new `subject` argument). This also covers a line whose own photo was refused for its licence.
-  New: `discard_crop` (now also used by `located_crop`), the per-run crop-look cap (`CROP_LOOKS_PER_RUN`,
-  `crop_looks_left`, `count_crop_look`, kept in detail_crops/looks.json), and the repair-round record (`line_key`,
-  `repair_round`, `kept_fallbacks`, `demotions`, `flagged_unchanged`).
-- src/scene_planner.py: `fit_to_lines` takes `kept` and `demoted`. A kept lower-tier picture is placed on its tier
-  with no look (report["kept_fallback"]). A demoted rung is skipped (same_kind, the filler graphic and, through
-  `_cascade_fill`, the crop, film and map). A named subject's crop is located on `visual_subject` when there is one.
-  `_cascade_fill` takes `look` and `skip`: a plain detail crop enters the plan only once fit_to_lines' own
-  picture-line look (its cache, its budget, its stop) passes it. A rejected crop is removed and the next photo is
-  tried, at most `DETAIL_LOOKS` (3) a beat and `CROP_LOOKS_PER_RUN` (6) new looks a run. With no look, no crop goes
-  in. New: `_crop_box`. `_illustration_context` passes the topic title to `beat_verdicts`.
-- main.py: in `PipelineCoordinator`, the scene-plan loop keeps `repair_rounds`. After each check it records the round
-  (`picture_coverage.repair_round`, with tiers from the fit report). The next plan gets `kept_fallbacks` and
-  `demotions`. A beat flagged unchanged after it passed is logged and written to
-  self_healing_actions[-1]["flagged_unchanged"]; the finding stands. The dead `fit_mismatches` is removed.
-  `_fit_pictures` passes `kept` and `demoted` through.
-- tests: tests/test_rc92_beatfill.py (new). In tests/test_qf58b_crop_holds.py and
-  tests/test_picture_coverage_2026_11_02.py the fake looks now pass the crop, because a crop must now be seen.
-  Those tests are about the hold limits and tiers, not the look.
+## What changed (file: what), after the independent review (NOT YET at b8b7b2b8)
+- src/prevoice_lines.py: `made_mark` (the rule for A) and `planned_visual`. A line the model called abstract that
+  names a made mark on a part of the topic ("verses carved onto the statue", "carved deep into the statue's legs",
+  "inscriptions on the statue") gets `visual_subject` (the words to locate) and keeps the model's class in
+  `visual_was`. "written", "cut" and "stamped" are not read (treaties, roads, rivers).
+- src/picture_coverage.py: `beat_verdicts`, `planned_visuals` and `write` take the topic's title. New: the crop
+  tier's own look (`crop_question`, `crop_look`: "is this a recognisable part of the topic, not a scan's margin, a
+  colour chart, bare ground, plants or an obstruction", its own cache key `crop-tier v1|`), `discard_crop`, the
+  per-run cap of new crop looks (`CROP_LOOKS_PER_RUN` 6, detail_crops/looks.json; a cached answer is free), and the
+  repair-round record (`repair_round` reads each beat's tier from `coverage()`, never by file name; `kept_fallbacks`
+  keeps only same_kind and detail_crop; `demotions`, `flagged_unchanged`).
+- src/scene_planner.py: `_cascade_fill` ranks the plain detail crops by the crop look: the first that passes is
+  used; when none passes, or no look is possible (none given, the checks stopped, the cap spent, the model down),
+  today's crop (the first by detail) is used, so no plan is worse than today's and no run stops for this lane. At
+  most 3 new looks a beat. A line naming a made mark first tries a crop located on the mark (`MARKED_TIERS`), its two
+  calls counted in the same cap; otherwise its plan is as for the model's own class. `_place_kept` places a kept
+  picture before any beat is judged, only while its photograph is still offered, no other beat shows that photograph
+  and the hold stays within the Reel limit (`_crop_hold_ok`); its crop region is reserved, a kept same-kind photo
+  keeps its "related" declaration. A demotion (D) applies only when `_lower_rung` finds film, the map or a graphic
+  within the caps; otherwise the crop stays.
+- main.py: the scene-plan loop keeps `repair_rounds` (`repair_round(beats, planned, disqualified_beats,
+  fit_report)`), passes `kept_fallbacks` and `demotions` to the next plan, records `flagged_unchanged` in
+  self_healing_actions, passes the topic title to `picture_coverage.write`. The dead `fit_mismatches` is removed.
+- tests: tests/test_rc92_beatfill.py (new; every test runs as a Reel, 9:16, and as a documentary, 16:9).
+  tests/test_picture_coverage_2026_11_02.py: its source check reads the new `write` call.
 
 ## Measurements
 A. Override rule, measured on every verdict list found: the production sample (18 runs) plus the dev checkout's
@@ -52,26 +53,28 @@ line and "...the name of a sign of the zodiac inscribed on each face" (a physica
 the 4,408 sentence literals in the committed tests, the worst case gives 12 pattern hits. Each was read; after the
 rule's time, question and likeness exclusions, none is a number, date, comparison or question line.
 
-B. Extra calls: one light picture-line look per detail crop chosen by detail alone. It is cached by the crop's bytes
-and line, so a re-render pays nothing. The cap is at most 3 a beat and 6 new looks a run. Mean recorded cost of a
-picture look is 1,619 tokens in and 111 out (1,079 picture_check calls in the dev runs' llm_calls.jsonl). At Gemini
-Flash's doubled rate from 1 Jan 2027 (1.50 / 7.50 USD per million tokens in/out), that is **$0.0033 a look** and at
-most **$0.020 a run**. The Colossi replay uses 3 looks (chart refused, ground refused, 07 passed), about $0.010.
+B. Extra calls: at most 3 new crop looks a beat and 6 a run (located-crop calls included), cached by the crop's
+bytes and the topic, so a re-render pays nothing. Mean recorded cost of a picture look is 1,619 tokens in and 111 out
+(1,079 picture_check calls in the dev runs' llm_calls.jsonl). At Gemini Flash's doubled rate (1.50 / 7.50 USD per
+million tokens in/out), that is **$0.0033 a look** and at most **$0.020 a run**.
 
-C/D. Replay of Colossi beat 7 (test_replay_of_the_colossi_beat_7_rounds_converges, with the recorded looks faked):
-the chart and the ground are refused before any plan. The crop of 07 is planned in round 1 and kept, unchanged, in
-rounds 2 and 3. Beat 7 is never flagged, and the ground crop is drawn once and never enters a plan. With A on, beat 7
-is a named subject. Its crop is located on "verses carved onto the statue" and confirmed, or it gets none: no crop
-chosen by detail. What stands under it then is the illustration, map, hold or stand-in path for named subjects; no
-live run was made.
+Replay of the 14 recorded dev Reel runs with a crop (the reviewer's replay.py, real photos, recorded verdicts, 9:16):
+plan gate ok **14 of 14** with every crop look refused and **14 of 14** with every one passed (base 14 of 14; the
+reviewed b8b7b2b8 3 of 14). With every look refused or passed, each crop beat gets today's crop: the lane changes a
+beat only when a live look refuses today's crop and passes another, so no changed beat can be shown before the live
+looks: the chosen crops are byte-identical to base in both replays.
 
-Before and after: beat7_before_after.jpg shows the run's three recorded crops (half size, viewed at full size). The
-round-2 crop shows the statue's base. No carved verses can be read in it; the video check passed it anyway. So the
-B and C path converges on the picture the check accepted. That is not proof that the line is shown. With A on, this
-line no longer takes a crop chosen by detail. A live look decides whether a located crop of the inscriptions exists,
-and none was made here (no paid calls). If none exists, the named-subject path takes over: an illustration only with
-references and descriptors, then the locator map if the line names its place, then the previous shot held or a
-declared stand-in, which the card says.
+C/D. test_replay_of_the_colossi_beat_7_rounds_converges (looks faked as the pictures show): the chart and the
+ground are refused before any plan, the crop of 07 is planned in round 1 and kept, unchanged, in rounds 2 and 3.
+beat7_before_after.jpg (half size, viewed at full size): the run's three recorded crops, 12 (colour chart), 07
+(the statue's base, passed by the video check; no carved verses can be read) and 06 (bare ground and a tree).
+
+**The yes rate of the crop tier's new question is unmeasured.** The up to 60 development-key looks ruled for it and
+for the Colossi inscriptions were not made: the session's permission check refused the run, and it is not to be run
+another way. The next development episode records it in the run's own record: payload["picture_fit"]["crop_summary"]
+(new looks, yes, no, no answer, cap spent, the run's cap used with located-crop calls, and per crop beat the crop used,
+how many looks it took and whether a look passed it) and payload["picture_fit"]["crop_check"] (each answer, its beat,
+crop and reason). Whether a located crop of the carved verses exists is also unmeasured.
 
 E. Flips: in every log readable (the dev run.log files and pipeline.log, plus the production sample), 9 render
 segments had a repair round. In them, 92 pinned beats that had passed and stayed unchanged were judged again, and
@@ -82,5 +85,5 @@ finding stands, the beat is not pinned, and the flip is recorded for the operato
 trade-off is that an occasional false flag still costs a repair round.
 
 ## Tests
-See the hand-back for the exact counts (local and TZ=UTC0). All 16 tests of tests/test_rc92_beatfill.py that existed
-at the time fail on a clean 2818896b; the 17th, the located-crop subject test, was added later and was not run there.
+See the hand-back for the exact counts (local and TZ=UTC0). The tests of tests/test_rc92_beatfill.py fail on a clean
+2818896b.

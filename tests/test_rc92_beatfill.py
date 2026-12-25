@@ -76,13 +76,13 @@ def _record(run: Path, sentences=None, photos=PHOTOS) -> None:
     (run / pl.RECORD_FILE).write_text(json.dumps({"verdicts": verdicts, "photos": photos}), encoding="utf-8")
 
 
-def test_the_render_plans_beat_7_as_a_named_subject(tmp_path):
-    """Before: planned_visual abstract (beat_coverage.json beat 7); after: named subject, on the run's record."""
+def test_the_render_plans_beat_7_on_its_made_mark(tmp_path):
+    """Before: nothing to locate on beat 7; after: the verses carved onto the statue, on the run's record."""
     _record(tmp_path)
     beats = [{"text": OTHERS[3]}, {"text": "recording the earliest account. In November 130 AD,"}, {"text": BEAT7}]
-    assert pc.planned_visuals(tmp_path, beats) == [pc.ABSTRACT, pc.ABSTRACT, pc.NAMED_SUBJECT]
-    _record(tmp_path, photos=[])                                       # no photo names the statue: the model's class
-    assert pc.planned_visuals(tmp_path, beats)[2] == pc.ABSTRACT
+    assert pc.beat_verdicts(tmp_path, beats)[2]["visual_subject"] == "verses carved onto the statue recorded"
+    _record(tmp_path, photos=[])                                       # no photo names the statue: nothing found
+    assert "visual_subject" not in pc.beat_verdicts(tmp_path, beats)[2]
     # every photo refused (a share-alike licence, rc92 licence lane): the topic's own title still names the part
     assert pc.beat_verdicts(tmp_path, beats, subject="The singing statue of Memnon")[2]["visual"] == pc.NAMED_SUBJECT
 
@@ -473,3 +473,10 @@ def test_an_ordinary_named_subject_locates_its_crop_outside_the_cap(tmp_path, mo
         "checked": True, "shows": "Osiris" not in query, "burned_in_text": False, "reason": "r"})
     scene_planner.fit_to_lines(beats, list(plan), pool, "Karnak", work_dir=run)
     assert len(asked) == scene_planner.LOCATE_TRIES and pc._crop_looks(run) == 6   # as in base, never counted
+
+
+def test_a_marked_line_keeps_the_model_s_class_in_the_coverage_record(tmp_path):
+    run = tmp_path / "run"
+    _record(run, sentences=[LINE])
+    assert pc.beat_verdicts(run, [{"text": BEAT7}], "Colossi of Memnon")[0]["visual_subject"]
+    assert pc.planned_visuals(run, [{"text": BEAT7}], "Colossi of Memnon") == [pc.ABSTRACT]

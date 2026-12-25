@@ -534,10 +534,11 @@ def placed_verdicts(run_dir: Path | None, beats: list[dict[str, Any]]) -> list[d
 
 def planned_visuals(run_dir: Path, beats: list[dict[str, Any]], subject: str = "") -> list[str | None]:
     """Each beat's planned visual class from the check before the voice (prevoice_lines.RECORD_FILE's verdicts):
-    the class of the sentence that carries the beat's words (the sentence the beat starts in), None when unknown."""
+    the class of the sentence that carries the beat's words (the sentence the beat starts in), None when unknown. A
+    line naming a made mark keeps the model's class (visual_was), so a finding on its beat is graded as today."""
     out: list[str | None] = []
     for v in beat_verdicts(run_dir, beats, subject):
-        vis = (v or {}).get("visual")
+        vis = (v or {}).get("visual_was") or (v or {}).get("visual")
         out.append(vis if vis in VISUAL_CLASSES else None)
     return out
 
